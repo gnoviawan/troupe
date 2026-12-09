@@ -474,8 +474,6 @@ pub struct DeviceAuthenticatePayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairing_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connect_grant: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -523,20 +521,13 @@ pub enum DeviceOrigin {
     Paired,
     #[serde(rename = "legacy-enrolled")]
     LegacyEnrolled,
-    #[serde(rename = "connect")]
-    Connect,
     #[serde(rename = "compat")]
     Compat,
 }
 
 impl DeviceOrigin {
     /// Every value, in declaration order.
-    pub const ALL: &'static [Self] = &[
-        Self::Paired,
-        Self::LegacyEnrolled,
-        Self::Connect,
-        Self::Compat,
-    ];
+    pub const ALL: &'static [Self] = &[Self::Paired, Self::LegacyEnrolled, Self::Compat];
 
     /// The wire string.
     #[must_use]
@@ -544,7 +535,6 @@ impl DeviceOrigin {
         match self {
             Self::Paired => "paired",
             Self::LegacyEnrolled => "legacy-enrolled",
-            Self::Connect => "connect",
             Self::Compat => "compat",
         }
     }
@@ -757,7 +747,7 @@ impl std::fmt::Debug for DeviceAuthenticateReply {
 
 wire_enum! {
     /// Address transport advertised by the host.
-    pub enum RouteKind { Lan = "lan", Tailnet = "tailnet", Tunnel = "tunnel", Relay = "relay", Custom = "custom", }
+    pub enum RouteKind { Lan = "lan", Tailnet = "tailnet", Tunnel = "tunnel", Custom = "custom", }
 }
 wire_enum! {
     /// Origin of a host route.

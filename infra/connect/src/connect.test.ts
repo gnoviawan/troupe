@@ -346,7 +346,14 @@ describe('Troupe Connect control plane, 3-host Free limit, billing upgrade, reap
           })
         )
       } else if (msg.type === 'http_req' && msg.reqId) {
-        const body = JSON.stringify({ success: true, path: msg.path })
+        const receivedHeaders = (msg as { headers?: Record<string, string> }).headers ?? {}
+        const body = JSON.stringify({
+          success: true,
+          path: msg.path,
+          leakedConnectHeader:
+            'x-troupe-connect-authorization' in receivedHeaders ||
+            'X-Troupe-Connect-Authorization' in receivedHeaders
+        })
         hostWs.send(
           JSON.stringify({
             type: 'http_res',
@@ -372,10 +379,31 @@ describe('Troupe Connect control plane, 3-host Free limit, billing upgrade, reap
     expect(echoed).toBe('e2ee_reply:e2ee:iv_abc123:ciphertext_opaque_payload')
     expect(wireCaptured.some((f) => f.includes('ciphertext_opaque_payload'))).toBe(true)
 
-    // 6. Client forwards an HTTP request over /v1/relay/vps-headless/projects
-    const httpRes = await fetch(`${s.url}/v1/relay/vps-headless/projects?active=1`)
+    // 6. Unauthenticated & cross-account relayed HTTP requests are rejected at edge; owner succeeds with Connect header stripped
+    const unauthHttpRes = await fetch(`${s.url}/v1/relay/vps-headless/projects?active=1`)
+    expect(unauthHttpRes.status).toBe(401)
+    expect(unauthHttpRes.headers.get('access-control-allow-credentials')).toBeNull()
+
+    const otherUserRes = await fetch(`${s.url}/v1/auth/token-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ devLogin: 'intruder', devUserId: 999999 })
+    })
+    const otherAuth = (await otherUserRes.json()) as { sessionToken: string }
+    const forbiddenHttpRes = await fetch(`${s.url}/v1/relay/vps-headless/projects?active=1`, {
+      headers: { 'X-Troupe-Connect-Authorization': `Bearer ${otherAuth.sessionToken}` }
+    })
+    expect(forbiddenHttpRes.status).toBe(403)
+
+    const httpRes = await fetch(`${s.url}/v1/relay/vps-headless/projects?active=1`, {
+      headers: { 'X-Troupe-Connect-Authorization': `Bearer ${auth.sessionToken}` }
+    })
     expect(httpRes.status).toBe(200)
-    expect(await httpRes.json()).toEqual({ success: true, path: '/projects?active=1' })
+    expect(await httpRes.json()).toEqual({
+      success: true,
+      path: '/projects?active=1',
+      leakedConnectHeader: false
+    })
 
     // 7. Mint 1-hour single-repo clone token
     const repoTokRes = await fetch(`${s.url}/v1/github/repo-token`, {
@@ -389,6 +417,65 @@ describe('Troupe Connect control plane, 3-host Free limit, billing upgrade, reap
     expect(repoTokRes.status).toBe(200)
     const repoTok = (await repoTokRes.json()) as { token: string; expiresAtMs: number }
     expect(repoTok.token.startsWith('ghs_dev_marketing-site_')).toBe(true)
+
+    // 8. At-rest storage audit: raw session token is SHA-256 hashed and GitHub token is AES-256-GCM encrypted
+    const storedUser = s.runtime.store.getUser(202)
+    expect(storedUser?.githubAccessToken?.startsWith('enc:v1:')).toBe(true)
+    expect(s.runtime.store.getUserBySession(auth.sessionToken, Date.now())).toBeNull()
+
+    // 9. 6-digit headless approval code brute-force lockout after 5 wrong guesses
+    const bruteHostKey = await generateP256KeyPair()
+    const bruteReqRes = await fetch(`${s.url}/v1/host-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetGithubLogin: 'gnoviawan',
+        hostId: 'brute-target',
+        displayName: 'Brute Target',
+        publicSpki: bruteHostKey.publicSpki
+      })
+    })
+    const bruteReq = (await bruteReqRes.json()) as { requestId: string; code: string }
+    const wrongCode = bruteReq.code === '000000' ? '999999' : '000000'
+    for (let i = 1; i <= 4; i++) {
+      const attemptRes = await fetch(`${s.url}/v1/host-requests/${bruteReq.requestId}/approve`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${auth.sessionToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ code: wrongCode })
+      })
+      expect(attemptRes.status).toBe(400)
+    }
+    const fifthAttempt = await fetch(`${s.url}/v1/host-requests/${bruteReq.requestId}/approve`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${auth.sessionToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ code: wrongCode })
+    })
+    expect(fifthAttempt.status).toBe(429)
+
+    // Even the real code now fails with 404 because the request was invalidated
+    const afterLockout = await fetch(`${s.url}/v1/host-requests/${bruteReq.requestId}/approve`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${auth.sessionToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ code: bruteReq.code })
+    })
+    expect(afterLockout.status).toBe(404)
+
+    // 10. Worker edge blocks external /__internal/* paths with 404
+    const workerMod = await import('./worker')
+    const internalProbe = await workerMod.default.fetch(
+      new Request('https://connect.usetroupe.dev/__internal/host-key/vps-headless'),
+      {} as never
+    )
+    expect(internalProbe.status).toBe(404)
 
     clientWs.close()
     hostWs.close()

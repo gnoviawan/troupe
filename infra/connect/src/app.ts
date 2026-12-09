@@ -1,4 +1,6 @@
 import {
+  decryptSecretAtRest,
+  encryptSecretAtRest,
   generateP256KeyPair,
   hostAttestationTranscript,
   isValidP256Spki,
@@ -23,7 +25,9 @@ import {
   ENROLLMENT_GRANT_TTL_MS,
   HOST_ONLINE_WINDOW_MS,
   HOST_REQUEST_TTL_MS,
+  MAX_HOST_REQUEST_ATTEMPTS,
   type PlanTier,
+  RELAY_CONNECT_AUTH_HEADER,
   SESSION_TTL_MS
 } from './types'
 
@@ -66,14 +70,30 @@ export async function createConnectRuntime(input: {
   }
 }
 
-function corsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get('Origin') || '*'
+export function atRestSecretMaterial(rt: ConnectRuntime): string {
+  return rt.config.tokenEncryptionSecret || rt.issuerPrivatePkcs8
+}
+
+export async function sessionTokenStorageId(rawToken: string): Promise<string> {
+  return `sha256:${await sha256B64Url(rawToken)}`
+}
+
+export async function resolveSessionUserByToken(
+  rt: Pick<ConnectRuntime, 'store'>,
+  rawToken: string,
+  nowMs: number
+): Promise<ConnectUser | null> {
+  const hashedId = await sessionTokenStorageId(rawToken)
+  return rt.store.getUserBySession(hashedId, nowMs) ?? rt.store.getUserBySession(rawToken, nowMs)
+}
+
+export function connectCorsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin')
   return {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers':
-      'Content-Type, Authorization, X-Troupe-Dpop, X-Billing-Signature, X-Device-Id, X-Device-Timestamp, X-Device-Nonce, X-Device-Signature',
-    'Access-Control-Allow-Credentials': 'true'
+    'Access-Control-Allow-Origin': origin || '*',
+    ...(origin ? { Vary: 'Origin' } : {}),
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': `Content-Type, Authorization, ${RELAY_CONNECT_AUTH_HEADER}, X-Command-Id, X-Troupe-Dpop, X-Billing-Signature, X-Device-Id, X-Device-Timestamp, X-Device-Nonce, X-Device-Signature`
   }
 }
 
@@ -82,31 +102,100 @@ function jsonResponse(request: Request, status: number, body: unknown): Response
     status,
     headers: {
       'Content-Type': 'application/json',
-      ...corsHeaders(request)
+      ...connectCorsHeaders(request)
     }
   })
 }
 
-function bearerToken(request: Request): string | null {
-  const auth = request.headers.get('Authorization')
-  if (!auth?.startsWith('Bearer ')) return null
-  const tok = auth.slice('Bearer '.length).trim()
-  return tok.length > 0 ? tok : null
+function extractBearerValue(headerVal: string | null): string | null {
+  if (!headerVal) return null
+  const match = headerVal.match(/^Bearer\s+(.+)$/i)
+  const tok = match?.[1]?.trim()
+  return tok && tok.length > 0 ? tok : null
 }
 
-function requireSessionUser(
+function bearerToken(request: Request): string | null {
+  return extractBearerValue(request.headers.get('Authorization'))
+}
+
+async function requireSessionUser(
   rt: ConnectRuntime,
   request: Request,
   nowMs: number
-): ConnectUser | null {
+): Promise<ConnectUser | null> {
   const token = bearerToken(request)
   if (!token) return null
-  return rt.store.getUserBySession(token, nowMs)
+  return resolveSessionUserByToken(rt, token, nowMs)
+}
+
+export async function authorizeRelayHttpAccess(input: {
+  store: ConnectStore
+  hostId: string
+  subpath: string
+  connectAuthHeader: string | null
+  authorizationHeader: string | null
+  nowMs: number
+}): Promise<{ ok: true } | { ok: false; status: number; code: string; error: string }> {
+  const host = input.store.getHost(input.hostId)
+  if (!host) {
+    return { ok: false, status: 404, code: 'HOST_NOT_FOUND', error: 'Host not found' }
+  }
+  const cleanPath = input.subpath.split('?')[0] || '/'
+  if (cleanPath === '/health') {
+    return { ok: true }
+  }
+  const explicitToken = extractBearerValue(input.connectAuthHeader)
+  const fallbackAuth = extractBearerValue(input.authorizationHeader)
+  const token = explicitToken ?? (fallbackAuth?.startsWith('tcs_') ? fallbackAuth : null)
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'UNAUTHORIZED',
+      error: 'Troupe Connect session required for relayed HTTP access'
+    }
+  }
+  const user = await resolveSessionUserByToken({ store: input.store }, token, input.nowMs)
+  if (!user) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'UNAUTHORIZED',
+      error: 'Invalid or expired Troupe Connect session'
+    }
+  }
+  if (host.githubUserId !== user.githubUserId) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN',
+      error: 'Host does not belong to this Troupe Connect account'
+    }
+  }
+  if (host.e2eeOnly) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'E2EE_ONLY',
+      error: 'Host enforces E2EE-only mode; plaintext HTTP relay is disabled'
+    }
+  }
+  return { ok: true }
+}
+
+export function stripConnectRelayHeaders(request: Request): Request {
+  const headers = new Headers(request.headers)
+  headers.delete(RELAY_CONNECT_AUTH_HEADER)
+  const auth = extractBearerValue(headers.get('Authorization'))
+  if (auth?.startsWith('tcs_')) {
+    headers.delete('Authorization')
+  }
+  return new Request(request, { headers })
 }
 
 export async function handleConnectHttp(rt: ConnectRuntime, request: Request): Promise<Response> {
   if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders(request) })
+    return new Response(null, { status: 204, headers: connectCorsHeaders(request) })
   }
 
   const nowMs = rt.now ? rt.now() : Date.now()
@@ -128,15 +217,31 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     })
   }
 
-  // Relay HTTP pass-through: /v1/relay/:hostId/*
+  // Relay HTTP pass-through: /v1/relay/:hostId/* (owner-authenticated & sanitized)
   if (path.startsWith('/v1/relay/')) {
     const rest = path.slice('/v1/relay/'.length)
     const slash = rest.indexOf('/')
     const hostId = decodeURIComponent(slash === -1 ? rest : rest.slice(0, slash))
     const subpath = (slash === -1 ? '/' : rest.slice(slash)) + url.search
-    const res = await rt.relayHub.room(hostId).forwardHttp(request, subpath)
+    const verdict = await authorizeRelayHttpAccess({
+      store: rt.store,
+      hostId,
+      subpath,
+      connectAuthHeader: request.headers.get(RELAY_CONNECT_AUTH_HEADER),
+      authorizationHeader: request.headers.get('Authorization'),
+      nowMs
+    })
+    if (!verdict.ok) {
+      return jsonResponse(request, verdict.status, {
+        success: false,
+        error: verdict.error,
+        code: verdict.code
+      })
+    }
+    const sanitized = stripConnectRelayHeaders(request)
+    const res = await rt.relayHub.room(hostId).forwardHttp(sanitized, subpath)
     const mergedHeaders = new Headers(res.headers)
-    for (const [k, v] of Object.entries(corsHeaders(request))) mergedHeaders.set(k, v)
+    for (const [k, v] of Object.entries(connectCorsHeaders(request))) mergedHeaders.set(k, v)
     return new Response(res.body, { status: res.status, headers: mergedHeaders })
   }
 
@@ -180,16 +285,25 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
         return jsonResponse(request, 401, { error: 'Invalid GitHub token', code: 'AUTH_INVALID' })
       }
       const ghUser = (await userRes.json()) as { id: number; login: string; avatar_url?: string }
+      const encryptedAccessToken = await encryptSecretAtRest(
+        body.githubToken,
+        atRestSecretMaterial(rt)
+      )
       const user = rt.store.upsertUser({
         githubUserId: ghUser.id,
         githubLogin: ghUser.login,
         avatarUrl: ghUser.avatar_url ?? null,
-        githubAccessToken: body.githubToken,
+        githubAccessToken: encryptedAccessToken,
         nowMs,
         defaultMaxHosts: rt.config.defaultMaxHosts
       })
       const sessionToken = `tcs_${randomToken(32)}`
-      rt.store.createSession(sessionToken, user.githubUserId, nowMs, SESSION_TTL_MS)
+      rt.store.createSession(
+        await sessionTokenStorageId(sessionToken),
+        user.githubUserId,
+        nowMs,
+        SESSION_TTL_MS
+      )
       const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
       return jsonResponse(request, 200, {
         sessionToken,
@@ -206,16 +320,25 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     if (rt.config.enableDevAuth && body.devLogin) {
       const login = body.devLogin.trim()
       const userId = body.devUserId ?? 72639723
+      const encryptedDevToken = await encryptSecretAtRest(
+        `dev_tok_${login}`,
+        atRestSecretMaterial(rt)
+      )
       const user = rt.store.upsertUser({
         githubUserId: userId,
         githubLogin: login,
         avatarUrl: null,
-        githubAccessToken: `dev_tok_${login}`,
+        githubAccessToken: encryptedDevToken,
         nowMs,
         defaultMaxHosts: rt.config.defaultMaxHosts
       })
       const sessionToken = `tcs_${randomToken(32)}`
-      rt.store.createSession(sessionToken, user.githubUserId, nowMs, SESSION_TTL_MS)
+      rt.store.createSession(
+        await sessionTokenStorageId(sessionToken),
+        user.githubUserId,
+        nowMs,
+        SESSION_TTL_MS
+      )
       const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
       return jsonResponse(request, 200, {
         sessionToken,
@@ -234,12 +357,15 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   if (request.method === 'POST' && path === '/v1/auth/logout') {
     const token = bearerToken(request)
-    if (token) rt.store.deleteSession(token)
+    if (token) {
+      rt.store.deleteSession(await sessionTokenStorageId(token))
+      rt.store.deleteSession(token)
+    }
     return jsonResponse(request, 200, { ok: true })
   }
 
   if (request.method === 'GET' && path === '/v1/me') {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
     const hosts = rt.store.listHostsForUser(user.githubUserId)
@@ -257,7 +383,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   // Fleet list + pending headless requests
   if (request.method === 'GET' && path === '/v1/fleet') {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
     const rawHosts = rt.store.listHostsForUser(user.githubUserId)
@@ -331,7 +457,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   // Mint short-lived DPoP-bound AccountEnrollmentGrant for a client device key
   if (request.method === 'POST' && path === '/v1/grants') {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const dpopRaw = request.headers.get('X-Troupe-Dpop')
     if (!dpopRaw) {
@@ -379,7 +505,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   // Link a host directly with user session + HostLinkAttestation P-256 signature
   if (request.method === 'POST' && path === '/v1/hosts/link') {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const body = (await request.json().catch(() => ({}))) as {
       hostId?: string
@@ -440,7 +566,10 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       })
 
       let managedHostname = host.managedHostname
-      let managedTunnelToken = host.managedTunnelToken
+      let managedTunnelToken = await decryptSecretAtRest(
+        host.managedTunnelToken,
+        atRestSecretMaterial(rt)
+      )
       if (!host.e2eeOnly && !managedTunnelToken) {
         const alloc = await rt.tunnels.provision({
           githubUserId: user.githubUserId,
@@ -448,7 +577,13 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
           originPort: body.originPort
         })
         if (alloc) {
-          rt.store.saveManagedTunnel(host.hostId, alloc)
+          const encryptedTunnelToken =
+            (await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))) ??
+            alloc.tunnelToken
+          rt.store.saveManagedTunnel(host.hostId, {
+            ...alloc,
+            tunnelToken: encryptedTunnelToken
+          })
           managedHostname = alloc.hostname
           managedTunnelToken = alloc.tunnelToken
         }
@@ -522,7 +657,10 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
     // Recreate managed tunnel automatically if it was reaped while sleeping
     let managedHostname = updated.managedHostname
-    let managedTunnelToken = updated.managedTunnelToken
+    let managedTunnelToken = await decryptSecretAtRest(
+      updated.managedTunnelToken,
+      atRestSecretMaterial(rt)
+    )
     if (!updated.e2eeOnly && !managedTunnelToken) {
       const alloc = await rt.tunnels.provision({
         githubUserId: updated.githubUserId,
@@ -530,7 +668,13 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
         originPort: body.originPort
       })
       if (alloc) {
-        rt.store.saveManagedTunnel(updated.hostId, alloc)
+        const encryptedTunnelToken =
+          (await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))) ??
+          alloc.tunnelToken
+        rt.store.saveManagedTunnel(updated.hostId, {
+          ...alloc,
+          tunnelToken: encryptedTunnelToken
+        })
         managedHostname = alloc.hostname
         managedTunnelToken = alloc.tunnelToken
       }
@@ -549,7 +693,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     const existing = rt.store.getHost(hostId)
     if (!existing) return jsonResponse(request, 200, { ok: true })
 
-    const sessionUser = requireSessionUser(rt, request, nowMs)
+    const sessionUser = await requireSessionUser(rt, request, nowMs)
     const token = bearerToken(request)
     const tokenHash = token ? await sha256B64Url(token) : null
     const authorizedByUser = sessionUser?.githubUserId === existing.githubUserId
@@ -611,7 +755,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     path.endsWith('/approve') &&
     path.startsWith('/v1/host-requests/')
   ) {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const requestId = decodeURIComponent(
       path.slice('/v1/host-requests/'.length, path.length - '/approve'.length)
@@ -631,10 +775,19 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       })
     }
     if (reqRecord.code !== body.code.trim()) {
+      const attempt = rt.store.recordFailedHostLinkAttempt(requestId, MAX_HOST_REQUEST_ATTEMPTS)
+      if (attempt.invalidated) {
+        return jsonResponse(request, 429, {
+          error: 'Too many invalid verification attempts; request invalidated',
+          code: 'TOO_MANY_ATTEMPTS'
+        })
+      }
       return jsonResponse(request, 400, { error: 'Code does not match', code: 'CODE_INVALID' })
     }
     const hostLinkToken = `thl_${randomToken(32)}`
     const hostLinkTokenHash = await sha256B64Url(hostLinkToken)
+    const encryptedHostLinkToken =
+      (await encryptSecretAtRest(hostLinkToken, atRestSecretMaterial(rt))) ?? hostLinkToken
     try {
       rt.store.linkHostWithCapacity({
         hostId: reqRecord.hostId,
@@ -648,7 +801,13 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
         nowMs,
         defaultMaxHosts: rt.config.defaultMaxHosts
       })
-      rt.store.approveHostLinkRequest(requestId, body.code, user.githubUserId, hostLinkToken, nowMs)
+      rt.store.approveHostLinkRequest(
+        requestId,
+        body.code,
+        user.githubUserId,
+        encryptedHostLinkToken,
+        nowMs
+      )
       return jsonResponse(request, 200, { ok: true, hostId: reqRecord.hostId })
     } catch (err) {
       if (err instanceof HostLimitExceededError) {
@@ -673,7 +832,9 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       reqRecord.approvedGithubUserId
     ) {
       const user = rt.store.getUser(reqRecord.approvedGithubUserId)
-      const token = reqRecord.hostLinkToken
+      const token =
+        (await decryptSecretAtRest(reqRecord.hostLinkToken, atRestSecretMaterial(rt))) ??
+        reqRecord.hostLinkToken
       rt.store.markHostLinkRequestClaimed(requestId)
       return jsonResponse(request, 200, {
         status: 'approved',
@@ -689,23 +850,34 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   // List accessible GitHub repositories for the signed-in user
   if (request.method === 'GET' && path === '/v1/github/repos') {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
-    const repos = await listUserGithubRepos(user, rt.config, rt.fetchImpl)
+    const decryptedUser: ConnectUser = {
+      ...user,
+      githubAccessToken: await decryptSecretAtRest(user.githubAccessToken, atRestSecretMaterial(rt))
+    }
+    const repos = await listUserGithubRepos(decryptedUser, rt.config, rt.fetchImpl)
     return jsonResponse(request, 200, { login: user.githubLogin, repos })
   }
 
   // Mint a 1-hour single-repository clone token for automatic repo setup
   if (request.method === 'POST' && path === '/v1/github/repo-token') {
-    const user = requireSessionUser(rt, request, nowMs)
+    const user = await requireSessionUser(rt, request, nowMs)
     if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const body = (await request.json().catch(() => ({}))) as { repoFullName?: string }
     if (!body.repoFullName) {
       return jsonResponse(request, 400, { error: 'Missing repoFullName', code: 'INVALID_REQUEST' })
     }
     try {
+      const decryptedUser: ConnectUser = {
+        ...user,
+        githubAccessToken: await decryptSecretAtRest(
+          user.githubAccessToken,
+          atRestSecretMaterial(rt)
+        )
+      }
       const minted = await mintEphemeralRepoCloneToken(
-        user,
+        decryptedUser,
         body.repoFullName,
         rt.config,
         nowMs,

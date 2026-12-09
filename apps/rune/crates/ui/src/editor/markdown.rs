@@ -271,7 +271,7 @@ impl Editors {
     /// Shows `path` as a document (true) or as source.
     pub fn set_preview(&mut self, path: &str, preview: bool) {
         if let Some(pane) = self.panes.get_mut(path) {
-            pane.preview = preview && pane.markdown;
+            pane.preview = preview && (pane.markdown || pane.svg);
         }
     }
 
@@ -311,5 +311,198 @@ impl Editors {
 /// Whether `path` opens in the Markdown editor (`textPreviewForPath`).
 #[must_use]
 pub fn is_markdown(path: &str) -> bool {
-    path.rsplit(['/', '\\']).next().and_then(|n| n.rsplit_once('.')).is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("md"))
+    extension_is(path, "md")
+}
+
+/// Whether `path` opens as an SVG preview (`textPreviewForPath` kind `svg`).
+#[must_use]
+pub fn is_svg(path: &str) -> bool {
+    extension_is(path, "svg")
+}
+
+fn extension_is(path: &str, want: &str) -> bool {
+    path.rsplit(['/', '\\']).next().and_then(|n| n.rsplit_once('.')).is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case(want))
+}
+
+/// The SVG file's preview: the drawing centered, as an `<img>` of the buffer (`SvgPreview`).
+/// Scripts in the file do not run. `image` is the raster the app made from `text`.
+/// The SVG's own width and height, in points. An `<img>` shows the file at this size.
+pub fn svg_points(text: &str) -> (f32, f32) {
+    let tag = svg_root_tag(text).unwrap_or("");
+    let w = svg_length(tag, "width");
+    let h = svg_length(tag, "height");
+    if let (Some(w), Some(h)) = (w, h) {
+        return (w, h);
+    }
+    if let Some(box_size) = svg_view_box(tag) {
+        return box_size;
+    }
+    (w.unwrap_or(300.0), h.unwrap_or(150.0))
+}
+
+/// The root `<svg ...>` start tag, without its closing `>`. Nested tags are not included.
+fn svg_root_tag(text: &str) -> Option<&str> {
+    let start = text.find("<svg")?;
+    let after = start + 4;
+    let next = text[after..].chars().next();
+    if next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let mut quote = None;
+    for (i, c) in text[after..].char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == '>' => return Some(&text[start..after + i]),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A length attribute of `tag`. `stroke-width` does not match `width`. `100%` and other units are skipped.
+fn svg_length(tag: &str, name: &str) -> Option<f32> {
+    attr_value(tag, name).and_then(length_px)
+}
+
+/// The quoted value of attribute `name` in `tag`. The name must start after whitespace.
+fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    let mut seen = 0;
+    while let Some(rel) = rest.find(name) {
+        let i = seen + rel;
+        let before = tag[..i].chars().next_back().is_none_or(|c| c.is_ascii_whitespace());
+        let after = i + name.len();
+        let boundary = tag[after..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        if before && boundary {
+            let tail = tag[after..].trim_start();
+            if let Some(tail) = tail.strip_prefix('=') {
+                if let Some(value) = quoted(tail.trim_start()) {
+                    return Some(value);
+                }
+            }
+        }
+        let next = rel + name.len();
+        seen += next;
+        rest = &rest[next..];
+    }
+    None
+}
+
+fn quoted(text: &str) -> Option<&str> {
+    let quote = text.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let rest = &text[quote.len_utf8()..];
+    let end = rest.find(quote)?;
+    Some(&rest[..end])
+}
+
+/// A bare number or a `px` length, at most 4096. Percentages and other units are not a pixel size.
+fn length_px(value: &str) -> Option<f32> {
+    let value = strip_px(value.trim());
+    if value.is_empty() || value.chars().any(|c| !(c.is_ascii_digit() || c == '.')) {
+        return None;
+    }
+    let n: f32 = value.parse().ok()?;
+    (n > 0.0 && n <= 4096.0).then_some(n)
+}
+
+/// Drops a trailing `px` by characters, so a value like `10€` cannot split a byte.
+fn strip_px(value: &str) -> &str {
+    let mut chars = value.char_indices().rev();
+    let Some((_, c2)) = chars.next() else { return value };
+    let Some((i1, c1)) = chars.next() else { return value };
+    if c1.eq_ignore_ascii_case(&'p') && c2.eq_ignore_ascii_case(&'x') { &value[..i1] } else { value }
+}
+
+fn svg_view_box(tag: &str) -> Option<(f32, f32)> {
+    let value = attr_value(tag, "viewBox")?;
+    let nums: Vec<f32> = value.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
+    if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 && nums[2] <= 4096.0 && nums[3] <= 4096.0 {
+        Some((nums[2], nums[3]))
+    } else {
+        None
+    }
+}
+
+pub(super) fn svg_preview(t: &'static Tokens, name: &str, image: Option<&rune::Image>, width: f32, height: f32) -> El {
+    let mut picture = el().key("svg-preview").role("img").label(name.to_owned()).absolute(0.0, 0.0).size(width, height);
+    if let Some(image) = image
+        && image.size().is_some()
+    {
+        picture = picture.pixels(image.pixels());
+    }
+    let drawn = el().size(width, height).child(checkerboard(t, width, height)).child(picture);
+    col()
+        .key("svg-preview-frame")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .fill(t.colors.background)
+        .padding(16.0)
+        .center()
+        .child(drawn)
+}
+
+/// The img's checkerboard (`CHECKERBOARD_CLASS`): 8 px squares of `muted` on `background`.
+/// A large drawing uses larger squares, at most 16 along each side, so the frame stays small.
+fn checkerboard(t: &'static Tokens, width: f32, height: f32) -> El {
+    const CELL: f32 = 8.0;
+    const MAX: i32 = 16;
+    let cols = ((width / CELL).ceil() as i32).clamp(1, MAX);
+    let rows = ((height / CELL).ceil() as i32).clamp(1, MAX);
+    let cw = width / cols as f32;
+    let rh = height / rows as f32;
+    let mut board = el().key("svg-checker").size(width, height).fill(t.colors.background).a11y_hidden();
+    for y in 0..rows {
+        for x in 0..cols {
+            if (x + y) % 2 == 0 {
+                board = board.child(el().absolute(x as f32 * cw, y as f32 * rh).size(cw, rh).fill(t.colors.muted));
+            }
+        }
+    }
+    board
+}
+
+/// Preview / Source for an SVG, without the Markdown outline (`VIEW_MODES` `preview`, `code`).
+pub(super) fn svg_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell) -> El {
+    let picked = path.to_owned();
+    let switch = icon_switch(t, path, preview, move |s: &mut S, i| lens(s).set_preview(&picked, i == 0));
+    bar(t, lens, path, switch, shell, None)
+}
+
+/// Preview and Source with the Eye and Code2 icons, plus the words (`EditorToolbar`).
+fn icon_switch<S: 'static>(t: &'static Tokens, path: &str, preview: bool, on_pick: impl Fn(&mut S, usize) + Clone + 'static) -> El {
+    let c = &t.colors;
+    let items: [(&str, &rune::Icon); 2] = [("Preview", &theme::icons::EYE), ("Source", &theme::icons::CODE2)];
+    let active = usize::from(!preview);
+    let mut track = row().role("tablist").label("View mode").gap(2.0).padding(3.0).radius(8.0).fill(c.card).border(1.0, c.border);
+    for (i, (name, glyph)) in items.iter().enumerate() {
+        let on = i == active;
+        let ink = if on { c.foreground } else { c.muted_foreground };
+        let mut seg = row()
+            .key(crate::Segmented::segment_key(&format!("editor-view-mode-{path}"), i))
+            .role("tab")
+            .label((*name).to_owned())
+            .checked(on)
+            .h(28.0)
+            .px(8.0)
+            .gap(4.0)
+            .center()
+            .radius(6.0)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .child(rune::icon(glyph, 12.0).color(ink).a11y_hidden())
+            .child(text((*name).to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink));
+        let pick = on_pick.clone();
+        seg = seg.on_press(move |s: &mut S| pick(s, i));
+        if on {
+            seg = crate::paint::shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);
+        }
+        track = track.child(seg);
+    }
+    track
 }

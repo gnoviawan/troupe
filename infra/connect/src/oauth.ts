@@ -1,5 +1,6 @@
 import type { ConnectRuntime } from './app'
-import { randomToken } from './crypto'
+import { atRestSecretMaterial, resolveSessionUserByToken, sessionTokenStorageId } from './app'
+import { decryptSecretAtRest, encryptSecretAtRest, randomToken } from './crypto'
 import { SESSION_TTL_MS } from './types'
 
 const BROWSER_POLL_TTL_MS = 5 * 60 * 1000
@@ -174,16 +175,21 @@ export async function handleGithubOAuthCallback(
     return jsonError(401, { error: 'GitHub user profile fetch failed', code: 'OAUTH_FAILED' })
   }
   const ghUser = (await userRes.json()) as { id: number; login: string; avatar_url?: string }
+  const encryptedAccessToken = await encryptSecretAtRest(
+    tokData.access_token,
+    atRestSecretMaterial(rt)
+  )
   rt.store.upsertUser({
     githubUserId: ghUser.id,
     githubLogin: ghUser.login,
     avatarUrl: ghUser.avatar_url ?? null,
-    githubAccessToken: tokData.access_token,
+    githubAccessToken: encryptedAccessToken,
     nowMs,
     defaultMaxHosts: rt.config.defaultMaxHosts
   })
   const sessionToken = `tcs_${randomToken(32)}`
-  rt.store.createSession(sessionToken, ghUser.id, nowMs, SESSION_TTL_MS)
+  const sessionId = await sessionTokenStorageId(sessionToken)
+  rt.store.createSession(sessionId, ghUser.id, nowMs, SESSION_TTL_MS)
 
   let redirectBack = rt.config.appPublicUrl
   let browserPoll: string | undefined
@@ -212,7 +218,9 @@ export async function handleGithubOAuthCallback(
   }
 
   if (browserPoll) {
-    rt.store.saveBrowserPollSession(browserPoll, sessionToken, nowMs + BROWSER_POLL_TTL_MS)
+    const encryptedPollToken =
+      (await encryptSecretAtRest(sessionToken, atRestSecretMaterial(rt))) ?? sessionToken
+    rt.store.saveBrowserPollSession(browserPoll, encryptedPollToken, nowMs + BROWSER_POLL_TTL_MS)
     return new Response(browserPollCompleteHtml(ghUser.login, rt.config.appPublicUrl), {
       status: 200,
       headers: { 'Content-Type': 'text/html; charset=utf-8' }
@@ -224,17 +232,23 @@ export async function handleGithubOAuthCallback(
   return Response.redirect(dest.toString(), 302)
 }
 
-export function handleBrowserPollClaim(
+export async function handleBrowserPollClaim(
   rt: ConnectRuntime,
   pollId: string,
   nowMs: number,
   jsonReply: (status: number, body: unknown) => Response
-): Response {
-  const sessionToken = rt.store.claimBrowserPollSession(pollId, nowMs)
+): Promise<Response> {
+  const claimedStored = rt.store.claimBrowserPollSession(pollId, nowMs)
+  if (!claimedStored) {
+    return jsonReply(200, { status: 'pending' })
+  }
+  const sessionToken = await decryptSecretAtRest(claimedStored, atRestSecretMaterial(rt)).catch(
+    () => null
+  )
   if (!sessionToken) {
     return jsonReply(200, { status: 'pending' })
   }
-  const user = rt.store.getUserBySession(sessionToken, nowMs)
+  const user = await resolveSessionUserByToken(rt, sessionToken, nowMs)
   if (!user) {
     return jsonReply(200, { status: 'pending' })
   }

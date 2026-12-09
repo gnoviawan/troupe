@@ -2,12 +2,19 @@
  * Cloudflare Worker + SQLite Durable Objects (`ControlPlaneRoom` & `RelayHostRoom`)
  * entrypoint for `connect.usetroupe.dev` / `connect-dev.usetroupe.dev`.
  */
-import { type ConnectRuntime, createConnectRuntime, handleConnectHttp } from './app'
+import {
+  authorizeRelayHttpAccess,
+  type ConnectRuntime,
+  connectCorsHeaders,
+  createConnectRuntime,
+  handleConnectHttp,
+  stripConnectRelayHeaders
+} from './app'
 import { hostRelayAuthTranscript, verifyP256Transcript } from './crypto'
 import { HostRelayRoom, RelayRoomHub } from './relay-room'
 import { ConnectStore, type SqlDriver, type SqlParam } from './store-core'
 import { createTunnelProvider, reapIdleTunnels } from './tunnels'
-import { type ConnectConfig, DPOP_SKEW_MS } from './types'
+import { type ConnectConfig, DPOP_SKEW_MS, RELAY_CONNECT_AUTH_HEADER } from './types'
 
 interface DoSqlCursor {
   toArray(): Record<string, unknown>[]
@@ -39,6 +46,7 @@ export interface WorkerEnv {
   ENABLE_DEV_AUTH?: string
   ISSUER_PRIVATE_KEY_PKCS8?: string
   ISSUER_PUBLIC_KEY_SPKI?: string
+  TOKEN_ENCRYPTION_SECRET?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string
   BILLING_WEBHOOK_SECRET?: string
@@ -93,6 +101,7 @@ function buildConfigFromEnv(env: WorkerEnv, requestOrigin: string): ConnectConfi
     enableDevAuth: env.ENABLE_DEV_AUTH === 'true' || env.ENABLE_DEV_AUTH === '1',
     issuerPrivateKeyPkcs8: env.ISSUER_PRIVATE_KEY_PKCS8,
     issuerPublicKeySpki: env.ISSUER_PUBLIC_KEY_SPKI,
+    tokenEncryptionSecret: env.TOKEN_ENCRYPTION_SECRET,
     githubClientId: env.GITHUB_CLIENT_ID,
     githubClientSecret: env.GITHUB_CLIENT_SECRET,
     billingWebhookSecret: env.BILLING_WEBHOOK_SECRET,
@@ -100,17 +109,6 @@ function buildConfigFromEnv(env: WorkerEnv, requestOrigin: string): ConnectConfi
     cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID,
     cloudflareTunnelZoneId: env.CLOUDFLARE_TUNNEL_ZONE_ID,
     cloudflareTunnelDomain: env.CLOUDFLARE_TUNNEL_DOMAIN
-  }
-}
-
-function corsHeaders(request: Request): Record<string, string> {
-  const origin = request.headers.get('Origin') || '*'
-  return {
-    'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers':
-      'Content-Type, Authorization, X-Troupe-Dpop, X-Billing-Signature, X-Device-Id, X-Device-Timestamp, X-Device-Nonce, X-Device-Signature',
-    'Access-Control-Allow-Credentials': 'true'
   }
 }
 
@@ -161,6 +159,24 @@ export class ControlPlaneRoom {
       return Response.json({ hostId: host.hostId, publicSpki: host.publicSpki })
     }
 
+    if (request.method === 'POST' && url.pathname === '/__internal/authorize-relay-http') {
+      const body = (await request.json().catch(() => ({}))) as {
+        hostId?: string
+        subpath?: string
+        connectAuthHeader?: string | null
+        authorizationHeader?: string | null
+      }
+      const verdict = await authorizeRelayHttpAccess({
+        store: this.store,
+        hostId: body.hostId ?? '',
+        subpath: body.subpath ?? '/',
+        connectAuthHeader: body.connectAuthHeader ?? null,
+        authorizationHeader: body.authorizationHeader ?? null,
+        nowMs: Date.now()
+      })
+      return Response.json(verdict, { status: verdict.ok ? 200 : verdict.status })
+    }
+
     if (request.method === 'POST' && url.pathname === '/__internal/reap') {
       const rt = await this.getRuntime(url.origin)
       const reaped = await reapIdleTunnels(this.store, rt.tunnels, Date.now())
@@ -186,7 +202,7 @@ export class RelayHostRoom {
     }
 
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(request) })
+      return new Response(null, { status: 204, headers: connectCorsHeaders(request) })
     }
 
     const upgrade = request.headers.get('Upgrade')?.toLowerCase()
@@ -243,7 +259,7 @@ export class RelayHostRoom {
     const subpath = (slash === -1 ? '/' : rest.slice(slash)) + url.search
     const res = await this.inner.forwardHttp(request, subpath)
     const mergedHeaders = new Headers(res.headers)
-    for (const [k, v] of Object.entries(corsHeaders(request))) mergedHeaders.set(k, v)
+    for (const [k, v] of Object.entries(connectCorsHeaders(request))) mergedHeaders.set(k, v)
     return new Response(res.body, { status: res.status, headers: mergedHeaders })
   }
 }
@@ -251,47 +267,97 @@ export class RelayHostRoom {
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url)
+    // Never expose Durable Object internal RPC paths to external callers.
+    if (url.pathname.startsWith('/__internal/')) {
+      return new Response('Not found', { status: 404 })
+    }
+
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: corsHeaders(request) })
+      return new Response(null, { status: 204, headers: connectCorsHeaders(request) })
     }
 
     if (url.pathname.startsWith('/v1/relay/')) {
       const rest = url.pathname.slice('/v1/relay/'.length)
       const slash = rest.indexOf('/')
       if (slash === -1) {
-        return new Response('Invalid relay path', { status: 400, headers: corsHeaders(request) })
+        return new Response('Invalid relay path', {
+          status: 400,
+          headers: connectCorsHeaders(request)
+        })
       }
       const hostId = decodeURIComponent(rest.slice(0, slash))
       const suffix = rest.slice(slash)
       const upgrade = request.headers.get('Upgrade')?.toLowerCase()
 
-      if (upgrade === 'websocket' && suffix === '/host') {
-        const ts = Number(url.searchParams.get('ts') ?? '0')
-        const sig = url.searchParams.get('sig') ?? ''
-        const nowMs = Date.now()
-        if (!ts || !sig || Math.abs(nowMs - ts) > DPOP_SKEW_MS) {
-          return new Response('Unauthorized host relay auth', { status: 401 })
+      if (upgrade === 'websocket') {
+        if (suffix === '/host') {
+          const ts = Number(url.searchParams.get('ts') ?? '0')
+          const sig = url.searchParams.get('sig') ?? ''
+          const nowMs = Date.now()
+          if (!ts || !sig || Math.abs(nowMs - ts) > DPOP_SKEW_MS) {
+            return new Response('Unauthorized host relay auth', { status: 401 })
+          }
+          const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))
+          const keyRes = await cpStub.fetch(
+            new Request(`https://cp.internal/__internal/host-key/${encodeURIComponent(hostId)}`)
+          )
+          if (!keyRes.ok) {
+            return new Response('Unknown host', { status: 401 })
+          }
+          const { publicSpki } = (await keyRes.json()) as { publicSpki: string }
+          const valid = await verifyP256Transcript(
+            publicSpki,
+            hostRelayAuthTranscript(hostId, ts),
+            sig
+          )
+          if (!valid) {
+            return new Response('Invalid host relay signature', { status: 401 })
+          }
+        } else if (suffix !== '/ws' && suffix !== '/terminal/ws') {
+          return new Response('Invalid relay websocket target', { status: 404 })
         }
-        const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))
-        const keyRes = await cpStub.fetch(
-          new Request(`https://cp.internal/__internal/host-key/${encodeURIComponent(hostId)}`)
-        )
-        if (!keyRes.ok) {
-          return new Response('Unknown host', { status: 401 })
-        }
-        const { publicSpki } = (await keyRes.json()) as { publicSpki: string }
-        const valid = await verifyP256Transcript(
-          publicSpki,
-          hostRelayAuthTranscript(hostId, ts),
-          sig
-        )
-        if (!valid) {
-          return new Response('Invalid host relay signature', { status: 401 })
-        }
+        const roomStub = env.RELAY_ROOMS.get(env.RELAY_ROOMS.idFromName(hostId))
+        return roomStub.fetch(request)
       }
 
+      // Non-WebSocket relayed HTTP: verify account ownership & E2EE policy at edge before touching RelayHostRoom
+      const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))
+      const authRes = await cpStub.fetch(
+        new Request('https://cp.internal/__internal/authorize-relay-http', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            hostId,
+            subpath: suffix + url.search,
+            connectAuthHeader: request.headers.get(RELAY_CONNECT_AUTH_HEADER),
+            authorizationHeader: request.headers.get('Authorization')
+          })
+        })
+      )
+      if (!authRes.ok) {
+        const verdict = (await authRes.json().catch(() => ({
+          error: 'Unauthorized',
+          code: 'UNAUTHORIZED'
+        }))) as { error?: string; code?: string }
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: verdict.error ?? 'Unauthorized',
+            code: verdict.code ?? 'UNAUTHORIZED'
+          }),
+          {
+            status: authRes.status,
+            headers: {
+              'Content-Type': 'application/json',
+              ...connectCorsHeaders(request)
+            }
+          }
+        )
+      }
+
+      const sanitized = stripConnectRelayHeaders(request)
       const roomStub = env.RELAY_ROOMS.get(env.RELAY_ROOMS.idFromName(hostId))
-      return roomStub.fetch(request)
+      return roomStub.fetch(sanitized)
     }
 
     const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))

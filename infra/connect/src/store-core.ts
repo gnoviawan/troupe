@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS host_link_requests (
   status TEXT NOT NULL,
   approved_github_user_id INTEGER,
   host_link_token TEXT,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
   expires_at_ms INTEGER NOT NULL,
   created_at_ms INTEGER NOT NULL
 );
@@ -133,6 +134,13 @@ export interface UpsertHostInput {
 export class ConnectStore {
   constructor(protected readonly sql: SqlDriver) {
     this.sql.execScript(INIT_SCHEMA_SQL)
+    try {
+      this.sql.run(
+        'ALTER TABLE host_link_requests ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0'
+      )
+    } catch {
+      // Column already exists on fresh or already-migrated SQLite instances.
+    }
   }
 
   close(): void {
@@ -531,6 +539,29 @@ export class ConnectStore {
     return this.getHostLinkRequest(requestId)
   }
 
+  recordFailedHostLinkAttempt(
+    requestId: string,
+    maxAttempts: number
+  ): { attempts: number; invalidated: boolean } {
+    return this.sql.transaction(() => {
+      const row = this.sql.get(
+        'SELECT failed_attempts FROM host_link_requests WHERE request_id = ?',
+        [requestId]
+      )
+      if (!row) return { attempts: maxAttempts, invalidated: true }
+      const nextAttempts = Number(row.failed_attempts ?? 0) + 1
+      if (nextAttempts >= maxAttempts) {
+        this.sql.run('DELETE FROM host_link_requests WHERE request_id = ?', [requestId])
+        return { attempts: nextAttempts, invalidated: true }
+      }
+      this.sql.run('UPDATE host_link_requests SET failed_attempts = ? WHERE request_id = ?', [
+        nextAttempts,
+        requestId
+      ])
+      return { attempts: nextAttempts, invalidated: false }
+    })
+  }
+
   markHostLinkRequestClaimed(requestId: string): void {
     this.sql.run(
       `UPDATE host_link_requests SET status = 'claimed', host_link_token = NULL WHERE request_id = ?`,
@@ -571,6 +602,7 @@ export class ConnectStore {
       approvedGithubUserId:
         row.approved_github_user_id != null ? Number(row.approved_github_user_id) : null,
       hostLinkToken: (row.host_link_token as string | null) ?? null,
+      failedAttempts: Number(row.failed_attempts ?? 0),
       expiresAtMs: Number(row.expires_at_ms),
       createdAtMs: Number(row.created_at_ms)
     }

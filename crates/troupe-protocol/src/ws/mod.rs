@@ -20,8 +20,3 @@ mod push;
 pub use push::*;
 #[cfg(test)]
 mod push_tests;
-
-mod connect;
-pub use connect::*;
-#[cfg(test)]
-mod connect_tests;

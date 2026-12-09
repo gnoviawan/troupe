@@ -8,6 +8,7 @@ export interface ConnectConfig {
   teamMaxHosts: number
   issuerPrivateKeyPkcs8?: string
   issuerPublicKeySpki?: string
+  tokenEncryptionSecret?: string
   githubClientId?: string
   githubClientSecret?: string
   githubAppId?: string
@@ -82,6 +83,7 @@ export interface HostLinkRequestRecord {
   status: 'pending' | 'approved' | 'claimed' | 'cancelled'
   approvedGithubUserId: number | null
   hostLinkToken: string | null
+  failedAttempts?: number
   expiresAtMs: number
   createdAtMs: number
 }
@@ -99,3 +101,5 @@ export const ENROLLMENT_GRANT_TTL_MS = 5 * 60 * 1000
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const HOST_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const DPOP_SKEW_MS = 60_000
+export const MAX_HOST_REQUEST_ATTEMPTS = 5
+export const RELAY_CONNECT_AUTH_HEADER = 'X-Troupe-Connect-Authorization'

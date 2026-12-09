@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS host_link_requests (
   status TEXT NOT NULL,
   approved_github_user_id INTEGER,
   host_link_token TEXT,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
   expires_at_ms INTEGER NOT NULL,
   created_at_ms INTEGER NOT NULL
 );

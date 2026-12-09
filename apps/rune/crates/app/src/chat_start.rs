@@ -97,6 +97,12 @@ fn hero(s: &State, t: &'static Tokens, session_id: &str) -> El {
     ui::shell::launcher_heading(t, project.map_or("this folder", |p| p.name.as_str()))
 }
 
+/// The ASCII glow under an empty chat (`ChatStartGlow`). It covers the chat and fades out
+/// on the first send. Reduced motion removes it at once.
+pub(crate) fn glow(t: &'static Tokens, session_id: &str) -> El {
+    ui::glow::backdrop(format!("chat-glow-{session_id}"), t.colors.foreground, ui::base::shimmer_text::reduced_motion())
+}
+
 /// The start screen in the chat's stage. Phone: the greeting in the middle of the room above
 /// the docked composer, 28 points kept under it (`CHAT_START_PHONE_HERO_CLASS`). Desktop: the
 /// greeting 24 points over the composer, centred in the free height with a 44-point basis

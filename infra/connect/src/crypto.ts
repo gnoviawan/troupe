@@ -11,10 +11,10 @@ export function toBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
 }
 
-export function fromBase64Url(input: string): Uint8Array {
+export function fromBase64Url(input: string): Uint8Array<ArrayBuffer> {
   const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4)
   const binary = atob(padded)
-  const out = new Uint8Array(binary.length)
+  const out = new Uint8Array(new ArrayBuffer(binary.length))
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
   return out
 }
@@ -237,4 +237,47 @@ export async function verifyHmacSha256Hex(
     diff |= computed.charCodeAt(i) ^ expectedHex.charCodeAt(i)
   }
   return diff === 0
+}
+
+const AT_REST_PREFIX = 'enc:v1:'
+
+async function deriveAtRestAesKey(secretMaterial: string): Promise<CryptoKey> {
+  const rawHash = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`troupe-connect-at-rest-v1:${secretMaterial}`)
+  )
+  return crypto.subtle.importKey('raw', rawHash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+}
+
+export async function encryptSecretAtRest(
+  plaintext: string | null | undefined,
+  secretMaterial: string
+): Promise<string | null> {
+  if (!plaintext) return null
+  if (plaintext.startsWith(AT_REST_PREFIX)) return plaintext
+  const key = await deriveAtRestAesKey(secretMaterial)
+  const iv = new Uint8Array(12)
+  crypto.getRandomValues(iv)
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(plaintext)
+  )
+  return `${AT_REST_PREFIX}${toBase64Url(iv)}:${toBase64Url(new Uint8Array(ciphertext))}`
+}
+
+export async function decryptSecretAtRest(
+  stored: string | null | undefined,
+  secretMaterial: string
+): Promise<string | null> {
+  if (!stored) return null
+  if (!stored.startsWith(AT_REST_PREFIX)) return stored
+  const rest = stored.slice(AT_REST_PREFIX.length)
+  const sep = rest.indexOf(':')
+  if (sep === -1) throw new Error('Malformed encrypted secret')
+  const iv = fromBase64Url(rest.slice(0, sep))
+  const ciphertext = fromBase64Url(rest.slice(sep + 1))
+  const key = await deriveAtRestAesKey(secretMaterial)
+  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext)
+  return new TextDecoder().decode(plainBuf)
 }

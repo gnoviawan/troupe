@@ -5,7 +5,7 @@ use client::ws::{Command, Output};
 use rune::Runtime;
 use serde_json::{Value, json};
 
-use super::tests::{state_with_agent_tab, state_with_project, stop_agent};
+use super::tests::{accept_local_probe, state_with_agent_tab, state_with_project, stop_agent};
 use crate::State;
 use crate::tests::present;
 
@@ -13,6 +13,7 @@ use crate::tests::present;
 pub(super) fn live_tab() -> (State, String) {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    accept_local_probe(&mut s, true);
     let call = s
         .sync
         .sent

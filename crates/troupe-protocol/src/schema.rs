@@ -160,13 +160,6 @@ pub fn protocol_schema() -> Value {
     add::<ws::WsCanvasReplyPayload>(g);
     add::<ws::WsAgentSummary>(g);
     add::<ws::BackgroundCommandList>(g);
-    add::<ws::AccountEnrollmentGrantClaims>(g);
-    add::<ws::EphemeralGithubCloneToken>(g);
-    add::<ws::EnsureGithubRepoRequest>(g);
-    add::<ws::EnsureGithubRepoReply>(g);
-    add::<ws::GithubAccessibleRepo>(g);
-    add::<ws::GithubReposReply>(g);
-    add::<ws::ConnectLinkStatus>(g);
     add::<terminal::WebTerminalRequestType>(g);
     add::<terminal::WebTerminalErrorCode>(g);
     add::<terminal::WebTerminalRequest>(g);

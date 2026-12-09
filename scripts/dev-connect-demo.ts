@@ -15,14 +15,15 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { startConnectServer } from '../infra/connect/src/server'
 
 const REPO_ROOT = resolve(import.meta.dir, '..')
 const TROUPE_SERVER_BIN = resolve(REPO_ROOT, 'src-tauri/target/debug/troupe-server')
 const DIST_WEB_DIR = resolve(REPO_ROOT, 'dist-web')
-const DEMO_ROOT = '/tmp/troupe-connect-live-demo'
+const DEMO_ROOT = mkdtempSync(join(tmpdir(), 'troupe-connect-demo-'))
 
 const GIT_PORT = 8788
 const CONNECT_PORT = 8787
@@ -30,18 +31,17 @@ const HOST1_WEB_PORT = 5173
 const HOST2_PORT = 4124
 
 if (!existsSync(TROUPE_SERVER_BIN)) {
+  rmSync(DEMO_ROOT, { recursive: true, force: true })
   console.error(`Missing binary: ${TROUPE_SERVER_BIN}`)
   process.exit(1)
 }
 if (!existsSync(join(DIST_WEB_DIR, 'index.html'))) {
+  rmSync(DEMO_ROOT, { recursive: true, force: true })
   console.error(
     `Missing dist-web/index.html. Run: VITE_TROUPE_CONNECT_URL=http://localhost:${CONNECT_PORT} bun run build:web`
   )
   process.exit(1)
 }
-
-rmSync(DEMO_ROOT, { recursive: true, force: true })
-mkdirSync(DEMO_ROOT, { recursive: true })
 
 function runGit(cwd: string, args: string[]): void {
   const res = spawnSync('git', args, {

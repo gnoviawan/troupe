@@ -1,7 +1,7 @@
 import { fromBase64Url, randomToken, toBase64Url } from './crypto'
 
 export interface RelaySocketLike {
-  send(data: string | Uint8Array): void
+  send(data: string | Uint8Array<ArrayBuffer>): void
   close(code?: number, reason?: string): void
 }
 
@@ -123,7 +123,7 @@ export class HostRelayRoom {
       if (!pending) return
       this.pendingHttp.delete(frame.reqId)
       clearTimeout(pending.timer)
-      const body = frame.bodyB64 ? fromBase64Url(frame.bodyB64) : new Uint8Array(0)
+      const body = frame.bodyB64 ? fromBase64Url(frame.bodyB64) : new Uint8Array(new ArrayBuffer(0))
       const cleanHeaders: Record<string, string> = {}
       for (const [k, v] of Object.entries(frame.headers ?? {})) {
         const lower = k.toLowerCase()

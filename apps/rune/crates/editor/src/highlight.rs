@@ -75,13 +75,24 @@ impl Tag {
 /// it loads a grammar for it.
 #[must_use]
 pub fn language_for_path(path: &str) -> Option<&'static str> {
+    match bracket_language(path) {
+        Some("scss") => Some("css"),
+        other => other,
+    }
+}
+
+/// The name [`crate::matching::Lex::for_language`] uses for `path`.
+/// SCSS stays `scss` here. [`language_for_path`] maps it to the CSS grammar.
+#[must_use]
+pub fn bracket_language(path: &str) -> Option<&'static str> {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let dot = name.rfind('.').filter(|i| *i > 0)?;
     match name[dot + 1..].to_ascii_lowercase().as_str() {
         "ts" | "tsx" => Some("typescript"),
         "js" | "jsx" => Some("javascript"),
         "json" => Some("json"),
-        "css" | "scss" => Some("css"),
+        "css" => Some("css"),
+        "scss" => Some("scss"),
         "html" | "htm" => Some("html"),
         "md" => Some("markdown"),
         "yaml" | "yml" => Some("yaml"),

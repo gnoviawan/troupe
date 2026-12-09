@@ -192,7 +192,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
             handle.update(move |s, _| toast(s, notice));
         });
     }
-    automation::install_with(app, troupe_canvas::CanvasCompositor::new())
+    automation::install_with(app, troupe_app::shell_compositor())
 }
 
 /// What the window says when the server stops and comes back. A hidden window says it in a
