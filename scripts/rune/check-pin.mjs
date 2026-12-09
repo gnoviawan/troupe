@@ -77,10 +77,28 @@ export function check(toml, pin) {
 
 // The disagreements between one member crate's Cargo.toml and the pinned rev:
 // any dependency taken from the Rune repository at another rev.
+// A Rune git dependency without a full 40-character `rev` (a short rev, a
+// branch or a tag) is a disagreement too.
 export function checkMember(toml, pin, label) {
-  return entries(toml)
-    .filter((e) => e.git !== null && RUNE_GIT.test(e.git) && e.rev !== pin)
-    .map((e) => `${label} [${e.table}] ${e.name} rev ${e.rev} != rune.pin ${pin}`)
+  const errors = []
+  let table = ''
+  for (const raw of toml.split('\n')) {
+    const line = raw.replace(/#.*$/, '').trim()
+    if (!line) continue
+    const header = line.match(TABLE)
+    if (header) {
+      table = header[1].trim()
+      continue
+    }
+    const git = line.match(GIT)
+    if (!git || !RUNE_GIT.test(git[1])) continue
+    const name = line.match(ENTRY)?.[1] ?? '?'
+    const rev = line.match(/rev\s*=\s*"([^"]*)"/)?.[1]
+    if (rev === undefined)
+      errors.push(`${label} [${table}] ${name} has no rev; pin it to rune.pin ${pin}`)
+    else if (rev !== pin) errors.push(`${label} [${table}] ${name} rev ${rev} != rune.pin ${pin}`)
+  }
+  return errors
 }
 
 // Every member crate manifest under `root`, as [relative path, text].

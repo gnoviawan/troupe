@@ -113,3 +113,11 @@ test('the script exits 1 when a member crate pins another Rune rev', () => {
     (error) => error.status === 1
   )
 })
+
+test('a member crate fails on a short Rune rev or a branch, and passes on the full pin', () => {
+  const dep = (spec) =>
+    `[dependencies]\nrune-notify = { git = "https://github.com/anomalyco/rune.git", ${spec} }\n`
+  assert.match(checkMember(dep('rev = "9d4b463"'), PIN, 'desktop')[0], /rev 9d4b463 != rune.pin/)
+  assert.match(checkMember(dep('branch = "dev"'), PIN, 'desktop')[0], /has no rev/)
+  assert.deepEqual(checkMember(dep(`rev = "${PIN}"`), PIN, 'desktop'), [])
+})
