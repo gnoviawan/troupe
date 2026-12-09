@@ -451,6 +451,13 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
   },
   {
     categoryId: 'about',
+    label: 'Paired devices',
+    description: 'Approve, reject, or revoke devices paired with this Troupe host.',
+    keywords: ['devices', 'pair', 'approve', 'reject', 'revoke', 'trust', 'remote', 'phone'],
+    anchorId: rowId('paired-devices')
+  },
+  {
+    categoryId: 'about',
     label: 'Connect another device',
     description: 'Scan a QR code to open this Troupe server on a phone or tablet.',
     keywords: ['qr', 'qrcode', 'barcode', 'phone', 'mobile', 'tablet', 'scan', 'connect', 'link'],

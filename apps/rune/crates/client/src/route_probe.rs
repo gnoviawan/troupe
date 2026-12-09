@@ -11,7 +11,7 @@ use std::sync::Arc;
 use rune_core::machine::{Attempt, Effects, Seq};
 use serde_json::Value;
 use troupe_protocol::ws::{
-    AcpRuntimePolicy, AuthChallenge, AuthHost, HistoryMode, Route, WsEvent, WsEventType,
+    AcpRuntimePolicy, AuthChallenge, AuthDevice, AuthHost, HistoryMode, Route, WsEvent, WsEventType,
     WsReply, WsRequest, WsRequestType,
 };
 
@@ -53,6 +53,9 @@ pub struct ProbeSuccess {
     pub advertised_routes: Option<Vec<Route>>,
     pub history_mode: Option<HistoryMode>,
     pub runtime_policy: Option<AcpRuntimePolicy>,
+    /// The registry device this route authenticated as, so route adoption can
+    /// still tell the app which paired-device row is "This device".
+    pub device: Option<AuthDevice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +190,10 @@ impl RouteProbe {
             .cloned()
             .and_then(|policy| serde_json::from_value::<AcpRuntimePolicy>(policy).ok());
         let protocol_version = payload.get("protocolVersion").and_then(Value::as_u64).map(|version| version as u32);
+        let device = payload
+            .get("device")
+            .cloned()
+            .and_then(|device| serde_json::from_value::<AuthDevice>(device).ok());
         self.state = State::Done;
         Effects::one(Effect::Output(Output::Authenticated(ProbeSuccess {
             socket,
@@ -197,6 +204,7 @@ impl RouteProbe {
             advertised_routes,
             history_mode,
             runtime_policy,
+            device,
         })))
     }
 

@@ -20,6 +20,10 @@ fn a_preserved_entry_needs_this_tab_id_and_a_claim() {
 #[test]
 fn the_screens_rows_reach_the_accessibility_tree_as_text_runs() {
     let mut rt = crate::term_select::tests::shown(b"hello rows\r\nsecond line");
+    rt.update_if(|s, _| {
+        s.terms.views.get_mut("pty-1").expect("the terminal").screen_reader = true;
+        true
+    });
     rt.frame(0.1);
     let tree = rt.accessibility_tree();
     let runs: Vec<String> = tree
@@ -30,6 +34,15 @@ fn the_screens_rows_reach_the_accessibility_tree_as_text_runs() {
         .collect();
     assert_eq!(runs.get(..3), Some(&["hello rows\n".to_owned(), "second line\n".to_owned(), "\n".to_owned()][..]), "{runs:?}");
     assert_eq!(runs.len(), 24, "one run per screen row");
+}
+
+#[test]
+fn a_terminal_without_screen_reader_mode_hides_its_rows() {
+    let mut rt = crate::term_select::tests::shown(b"hello rows\r\nsecond line");
+    rt.frame(0.1);
+    let tree = format!("{:?}", rt.accessibility_tree());
+    assert!(!tree.contains("hello rows"), "{tree}");
+    assert!(!tree.contains("second line"), "{tree}");
 }
 
 #[test]
@@ -482,4 +495,172 @@ fn the_hosts_exit_event_shows_the_exited_line_under_the_screen() {
     rt.frame(0.2);
     assert!(shows(&rt, "Process exited with code 0"));
     assert_eq!(rt.state.terms.sessions.get("pty-1").map(|s| &s.status), Some(&model::terminal::Status::Exited { code: Some(0) }));
+}
+
+/// The shell on the newest spawn, or None when that spawn leaves the shell to the host.
+fn spawn_shell(s: &crate::State) -> Option<String> {
+    let payload = s.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => Some(payload),
+        _ => None,
+    });
+    payload.and_then(|payload| payload.get("shell").and_then(serde_json::Value::as_str).map(str::to_owned))
+}
+
+#[test]
+fn a_new_terminal_uses_the_project_shell_then_the_app_shell() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    s.set_setting("defaultShell", json!("/bin/zsh"));
+    s.spawn_terminal(None);
+    assert_eq!(spawn_shell(&s).as_deref(), Some("/bin/zsh"));
+    s.projects.store.projects.iter_mut().filter(|p| p.id == "p-a").for_each(|p| p.client.default_shell = Some("/bin/fish".into()));
+    s.spawn_terminal(None);
+    assert_eq!(spawn_shell(&s).as_deref(), Some("/bin/fish"), "the project shell wins");
+    s.spawn_terminal_with(None, None, Some("/bin/bash".into()));
+    assert_eq!(spawn_shell(&s).as_deref(), Some("/bin/bash"), "an explicit shell wins");
+    s.projects.store.projects.iter_mut().filter(|p| p.id == "p-a").for_each(|p| p.client.default_shell = None);
+    s.set_setting("defaultShell", json!(""));
+    let sent = s.terms.sent.len();
+    s.spawn_terminal(None);
+    assert!(s.terms.sent.len() > sent, "a terminal still opens");
+    assert_eq!(spawn_shell(&s), None, "an empty setting is the host's system shell");
+}
+
+#[test]
+fn a_new_terminal_gets_the_project_env_and_not_an_unloaded_secret() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    s.projects.store.projects.iter_mut().filter(|p| p.id == "p-a").for_each(|p| {
+        p.client.env_vars = Some(vec![
+            model::prefs::EnvVar { key: "PATH".into(), value: "/opt/bin".into(), is_secret: None },
+            model::prefs::EnvVar { key: "TOKEN".into(), value: "[REDACTED]".into(), is_secret: Some(true) },
+        ]);
+    });
+    s.spawn_terminal(None);
+    let payload = s.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => Some(payload),
+        _ => None,
+    }).expect("a spawn");
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+    assert!(payload["env"].get("TOKEN").is_none(), "the placeholder is not the secret: {}", payload["env"]);
+    s.project_secret_replied(
+        crate::project_secrets::SecretCall::Load { project_id: "p-a".into(), key: "TOKEN".into() },
+        Ok(json!("raw-secret")),
+    );
+    s.spawn_terminal(None);
+    let payload = s.terms.sent.iter().rev().find_map(|c| match c {
+        client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => Some(payload),
+        _ => None,
+    }).expect("a second spawn");
+    assert_eq!(payload["env"]["TOKEN"], "raw-secret");
+    assert_eq!(payload["env"]["PATH"], "/opt/bin");
+}
+
+#[test]
+fn scrollback_for_a_new_terminal_follows_the_setting() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    assert_eq!(super::terminal_scrollback(&s.settings), 10_000);
+    s.set_setting("terminalBufferSize", json!(5000));
+    assert_eq!(super::terminal_scrollback(&s.settings), 5000);
+    s.set_setting("terminalBufferSize", json!(1));
+    assert_eq!(super::terminal_scrollback(&s.settings), 1_000);
+    s.set_setting("terminalBufferSize", json!(9_000_000));
+    assert_eq!(super::terminal_scrollback(&s.settings), 50_000);
+}
+
+#[test]
+fn a_new_view_keeps_the_screen_reader_mode_it_opened_with() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    s.set_setting("terminalScreenReaderMode", json!(true));
+    let opened = s.terminal_view(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(4, 2))));
+    assert!(opened.screen_reader);
+    s.set_setting("terminalScreenReaderMode", json!(false));
+    assert!(opened.screen_reader, "an open terminal keeps the mode it was created with");
+    let later = s.terminal_view(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(4, 2))));
+    assert!(!later.screen_reader);
+}
+
+fn resize_payloads(s: &crate::State) -> Vec<serde_json::Value> {
+    s.terms
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Resize, payload, .. } => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_font_size_change_refits_a_measured_live_terminal() {
+    let mut s = alpha_with_layout(serde_json::Value::Null);
+    spawned(&mut s, 41, "pty-1");
+    let mut view = crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(40, 20))));
+    view.content = Some((1200.0, 600.0));
+    s.terms.views.insert("pty-1".into(), view);
+    assert!(s.pump_terminals(0.0));
+    assert_eq!(resize_payloads(&s).len(), 1, "the first layout uses the default font");
+    s.set_setting("terminalFontSize", json!(22));
+    assert!(s.pump_terminals(1.0));
+    let resized = resize_payloads(&s);
+    assert_eq!(resized.len(), 2);
+    assert_ne!(resized[0]["cols"], resized[1]["cols"], "a larger font fits fewer columns");
+    assert!((s.terms.metrics().style.size - 22.0).abs() < 0.01);
+    s.pump_terminals(2.0);
+    assert_eq!(resize_payloads(&s).len(), 2, "the same size does not resize again");
+}
+
+/// The `write` payloads sent to terminal `id`, joined.
+fn written_to(s: &crate::State, id: &str) -> String {
+    s.terms
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Write, payload, .. }
+                if payload["terminalId"] == id =>
+            {
+                payload["data"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// #2622: a new terminal takes the keys at once, as React's `ConnectedTerminal` focuses on
+/// mount, so typing straight after New terminal reaches the shell with no click first.
+#[test]
+fn a_new_terminal_takes_keyboard_focus_and_the_next_keys() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, _| {
+        // The test has no terminal link to open cells with, so the view stands in for them.
+        s.terms.views.insert("pty-2".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)))));
+        spawned(s, 90, "pty-2");
+        assert_eq!(s.terms.focus_new.as_deref(), Some("pty-2"), "the new tab is the active pane's active tab");
+        true
+    });
+    rt.update_if(|s, tx| {
+        s.focus_new_terminal(tx);
+        true
+    });
+    rt.frame(0.05);
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-2"), "no click needed");
+    assert_eq!(rt.state.terms.focused.as_deref(), Some("pty-2"));
+    for ch in "ls".chars() {
+        rt.key(rune::KeyEvent { key: rune::Key::Text(ch.to_string()), mods: rune::Mods::default() });
+    }
+    rt.invalidate();
+    rt.frame(0.1);
+    assert_eq!(written_to(&rt.state, "pty-2"), "ls", "the keys reach the new shell");
+}
+
+/// A spawn that lands behind another tab (its pane is not the active one) leaves focus alone.
+#[test]
+fn a_terminal_that_is_no_longer_the_active_tab_does_not_take_focus() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, tx| {
+        s.terms.focus_new = Some("pty-gone".into());
+        s.focus_new_terminal(tx);
+        assert!(s.terms.focus_new.is_none(), "asked once");
+        true
+    });
+    rt.frame(0.05);
+    assert_ne!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-gone"));
 }

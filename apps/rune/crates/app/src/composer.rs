@@ -70,11 +70,17 @@ pub struct Draft {
     pub switch_confirm: Option<String>,
     /// The agent and model selector's panel (`useSelectorPanelState`) and its search field.
     pub selector: model::selector::PanelUiState,
+    /// The open selector flyout focus has been inside (`selector_flyout_focus_tick`).
+    pub(crate) flyout_focused: Option<String>,
     pub selector_search: TextEdit,
     /// The in-picker sign-in's API key, gateway URL and gateway key fields.
     pub selector_api_key: TextEdit,
     pub selector_gateway_url: TextEdit,
     pub selector_gateway_key: TextEdit,
+    /// The Factory API key form (`FactoryApiKeyForm`) is open, and a save is in flight.
+    pub factory_key_open: bool,
+    pub factory_key_saving: bool,
+    pub factory_key: TextEdit,
     /// A chat's docked composer opened on focus (`useComposerFold`): two rows until focus
     /// leaves it empty or a send folds it.
     pub opened: bool,
@@ -84,6 +90,13 @@ pub struct Draft {
     pub(crate) mention_search: MentionSearch,
     /// The ArrowUp and ArrowDown prompt recall running in this draft.
     pub(crate) history: crate::composer_keys::Browse,
+    /// The field's laid-out width in points. Zero until the first layout. Prompt recall uses
+    /// it to measure soft-wrapped lines.
+    pub(crate) wrap_width: f32,
+    /// How many ArrowUp or ArrowDown presses the history hook took. Tests read it. The live
+    /// key path does not return the hook's bool.
+    #[cfg(test)]
+    pub(crate) history_hits: u32,
     /// The queue panel's last reorder words ("Moved to place 2 of 3").
     pub(crate) queue_announcement: String,
 }
@@ -116,14 +129,21 @@ impl Default for Draft {
             queue_toggled: false,
             switch_confirm: None,
             selector: model::selector::PanelUiState::default(),
+            flyout_focused: None,
             selector_search: crate::composer_selector::fresh_search(),
             selector_api_key: crate::composer_selector::fresh_search(),
             selector_gateway_url: crate::composer_selector::fresh_search(),
             selector_gateway_key: crate::composer_selector::fresh_search(),
+            factory_key_open: false,
+            factory_key_saving: false,
+            factory_key: crate::composer_selector::fresh_search(),
             opened: false,
             quiet_focus: false,
             mention_search: MentionSearch::default(),
             history: crate::composer_keys::Browse::default(),
+            wrap_width: 0.0,
+            #[cfg(test)]
+            history_hits: 0,
             queue_announcement: String::new(),
         }
     }
@@ -158,6 +178,14 @@ pub struct ComposerUi {
     /// Transcript reads a Send of `@conversation` pills waits on, by composer.
     pub(crate) mention_reads: BTreeMap<Host, crate::composer_mention_contexts::MentionRead>,
     pub(crate) mention_read_seq: u64,
+    /// The latest explicit Send's number, by composer. A canvas or transcript read records
+    /// the Send it serves; one left from an older Send neither resumes nor sends.
+    pub(crate) send_numbers: BTreeMap<Host, u64>,
+    /// What each launcher's latest explicit Send was pressed with (its agent and checkout):
+    /// a Send resuming by itself goes only if they still hold.
+    pub(crate) send_targets: BTreeMap<Host, Option<String>>,
+    /// The `@` menu's canvas listing and the canvas layers a Send waits on.
+    pub(crate) canvas: crate::composer_canvas::CanvasMentions,
     /// The running launch's mentioned-chat contexts, for its image relink.
     pub(crate) launch_chats: Option<ui::composer::ChatContexts>,
     pub agents: Vec<AgentConfig>,
@@ -173,6 +201,12 @@ pub struct ComposerUi {
     pub namespaces: BTreeMap<String, String>,
     /// The project and folder of each chat the launcher started, until the chat list names it.
     pub launched: BTreeMap<String, Launched>,
+    /// Empty chats started again elsewhere: the old session to its replacement, so a late
+    /// file read or pick for the old composer lands in the new one.
+    pub replaced: BTreeMap<String, String>,
+    /// Options the empty chat was showing when it started again (`optionsToPending`). The
+    /// new session applies them; the agent's saved record is not what was on screen.
+    pub(crate) restart_shown: BTreeMap<String, Value>,
     /// A new chat's first prompt held until the launcher's picks are applied, by request.
     pub(crate) launch_holds: BTreeMap<u64, crate::launch::LaunchHold>,
     /// The last request id a launch hold took.
@@ -268,6 +302,16 @@ impl State {
                 .filter(|b| !b.is_empty())
         });
         match host {
+            // An empty chat's start screen holds the launcher's strip (`ChatStartContextRow`).
+            Host::Chat(id) if crate::chat_start::on_start_screen(self, id) => {
+                match self.start_workspace(id, branch.as_deref()) {
+                    Some(workspace) => ui::composer::view::Foot::Launcher {
+                        branch,
+                        workspace: Some(workspace),
+                    },
+                    None => ui::composer::view::Foot::Chat { branch },
+                }
+            }
             Host::Chat(_) => ui::composer::view::Foot::Chat { branch },
             Host::Launcher(id) if id == crate::new_chat::QUICK => ui::composer::view::Foot::Quick,
             Host::Launcher(id) => {
@@ -298,8 +342,14 @@ impl State {
                 sections
             }
             TriggerKind::Mention => {
-                let panel = self.draft(host).map(|d| d.panel.clone()).unwrap_or_default();
-                let root = self.root_of(host).filter(|r| !r.is_empty()).map(|r| menu::normalize_root(&r));
+                let panel = self
+                    .draft(host)
+                    .map(|d| d.panel.clone())
+                    .unwrap_or_default();
+                let root = self
+                    .root_of(host)
+                    .filter(|r| !r.is_empty())
+                    .map(|r| menu::normalize_root(&r));
                 let skip = match host {
                     Host::Chat(id) => id.as_str(),
                     Host::Launcher(_) => NO_DRAFT,
@@ -334,9 +384,23 @@ impl State {
                         .collect(),
                     Host::Launcher(_) => Vec::new(),
                 };
-                let searching = self.draft(host).map(|d| d.mention_search.matches.as_slice()).unwrap_or(&[]);
+                let searching = self
+                    .draft(host)
+                    .map(|d| d.mention_search.matches.as_slice())
+                    .unwrap_or(&[]);
                 let recents = self.mention_recents(host);
-                menu::mention_sections(&panel, root.as_deref(), &chats, &notes, &trigger.query, listing, searching, recents)
+                let canvas = self.canvas_menu(host);
+                menu::mention_sections(
+                    &panel,
+                    root.as_deref(),
+                    &chats,
+                    &notes,
+                    &trigger.query,
+                    listing,
+                    searching,
+                    recents,
+                    canvas,
+                )
             }
         }
     }
@@ -350,21 +414,51 @@ impl State {
         let file_searching = trigger.kind == TriggerKind::Mention
             && matches!(draft.panel, Panel::Root | Panel::Explorer(_))
             && !trigger.query.trim().is_empty();
-        let mention_empty = if draft.mention_search.pending { menu::MENTION_SEARCHING } else { menu::MENTION_EMPTY };
+        let mention_empty = if draft.mention_search.pending {
+            menu::MENTION_SEARCHING
+        } else {
+            menu::MENTION_EMPTY
+        };
         let (title, crumb, empty) = match (trigger.kind, &draft.panel) {
-            (TriggerKind::Slash, _) => (None, String::new(), "No commands match. Try another name."),
-            (TriggerKind::Mention, Panel::Conversations) => {
-                (Some("Conversations".to_owned()), String::new(), "No chats match. Try another title.")
+            (TriggerKind::Slash, _) => {
+                (None, String::new(), "No commands match. Try another name.")
             }
-            (TriggerKind::Mention, Panel::Notes) => {
-                (Some("Notes".to_owned()), String::new(), "No notes match. Try another title.")
+            (TriggerKind::Mention, Panel::Conversations) => (
+                Some("Conversations".to_owned()),
+                String::new(),
+                "No chats match. Try another title.",
+            ),
+            (TriggerKind::Mention, Panel::Notes) => (
+                Some("Notes".to_owned()),
+                String::new(),
+                "No notes match. Try another title.",
+            ),
+            (TriggerKind::Mention, Panel::Canvas) => {
+                let empty = if trigger.query.trim().is_empty() {
+                    menu::CANVAS_EMPTY
+                } else {
+                    menu::CANVAS_NO_MATCH
+                };
+                (Some("Canvas".to_owned()), String::new(), empty)
             }
             (TriggerKind::Mention, Panel::Explorer(dir)) => {
-                let empty = if file_searching { mention_empty } else { "Nothing matches. Try another name." };
-                (Some("Explorer".to_owned()), menu::relative_dir(&root, dir), empty)
+                let empty = if file_searching {
+                    mention_empty
+                } else {
+                    "Nothing matches. Try another name."
+                };
+                (
+                    Some("Explorer".to_owned()),
+                    menu::relative_dir(&root, dir),
+                    empty,
+                )
             }
             (TriggerKind::Mention, Panel::Root) => {
-                let empty = if file_searching { mention_empty } else { "Nothing matches. Try another name." };
+                let empty = if file_searching {
+                    mention_empty
+                } else {
+                    "Nothing matches. Try another name."
+                };
                 (None, String::new(), empty)
             }
         };
@@ -386,7 +480,10 @@ impl State {
         let trigger = self.draft(host).and_then(|d| field::trigger(&d.edit));
         let draft = self.draft_mut(host);
         draft.highlight = 0;
-        if trigger.as_ref().is_none_or(|t| t.kind != TriggerKind::Mention) {
+        if trigger
+            .as_ref()
+            .is_none_or(|t| t.kind != TriggerKind::Mention)
+        {
             draft.reset_panels();
         }
         if draft
@@ -395,10 +492,16 @@ impl State {
         {
             draft.dismissed = None;
         }
-        if trigger.as_ref().is_some_and(|t| t.kind == TriggerKind::Slash) {
+        if trigger
+            .as_ref()
+            .is_some_and(|t| t.kind == TriggerKind::Slash)
+        {
             self.fetch_skills(host);
         }
-        if trigger.as_ref().is_some_and(|t| t.kind == TriggerKind::Mention) {
+        if trigger
+            .as_ref()
+            .is_some_and(|t| t.kind == TriggerKind::Mention)
+        {
             self.ensure_mention_recents(host, true);
         }
         self.sync_mention_search(host);
@@ -428,7 +531,11 @@ impl State {
         }
     }
 
-    pub(crate) fn skills_listed(&mut self, root: String, result: Result<Value, client::http::HttpError>) {
+    pub(crate) fn skills_listed(
+        &mut self,
+        root: String,
+        result: Result<Value, client::http::HttpError>,
+    ) {
         self.composer.skills_loading.remove(&root);
         match result.map(serde_json::from_value::<Vec<Skill>>) {
             Ok(Ok(list)) => {
@@ -463,7 +570,11 @@ impl State {
         let draft = self.draft_mut(host);
         match key.key {
             Key::Down | Key::Up if !items.is_empty() => {
-                let step = if key.key == Key::Down { 1 } else { items.len() - 1 };
+                let step = if key.key == Key::Down {
+                    1
+                } else {
+                    items.len() - 1
+                };
                 draft.highlight = (view.highlight + step) % items.len();
                 tx.scroll_into_view(format!("{}-row-{}", host.key(), draft.highlight));
             }
@@ -480,7 +591,10 @@ impl State {
             Key::Left | Key::Backspace if plain && query_empty && can_back => self.panel_back(host),
             Key::Right if plain => match items.get(view.highlight) {
                 Some(item)
-                    if matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Dir(_)) =>
+                    if matches!(
+                        item.row,
+                        Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas | Row::Dir(_)
+                    ) =>
                 {
                     self.composer_pick(host, item, tx)
                 }
@@ -528,15 +642,31 @@ impl State {
                 title: note.title.clone(),
                 note_id: note.id.clone(),
             },
+            Row::CanvasLayer(pick) => {
+                log::info!(
+                    "[composer] mention picked canvas {} ({} id(s))",
+                    if pick.selection { "selection" } else { "layer" },
+                    pick.ids.len()
+                );
+                Pill::Canvas {
+                    label: pick.label.clone(),
+                    ids: pick.ids.clone(),
+                }
+            }
+            Row::Canvas => return self.drill(host, Panel::Canvas, tx),
             Row::Conversations => return self.drill(host, Panel::Conversations, tx),
             Row::Notes => return self.drill(host, Panel::Notes, tx),
             Row::Explorer => {
                 // A project at `/` normalizes to `""`, which `listing_path` reads as `/`.
-                let Some(raw) = self.root_of(host).filter(|r| !r.is_empty()) else { return };
+                let Some(raw) = self.root_of(host).filter(|r| !r.is_empty()) else {
+                    return;
+                };
                 return self.drill(host, Panel::Explorer(menu::normalize_root(&raw)), tx);
             }
             Row::Dir(entry) => return self.drill(host, Panel::Explorer(entry.folder()), tx),
-            Row::Config { .. } | Row::Mode { .. } => return self.slash_option_pick(host, trigger.range, &item.row, tx),
+            Row::Config { .. } | Row::Mode { .. } => {
+                return self.slash_option_pick(host, trigger.range, &item.row, tx);
+            }
         };
         log::info!("[composer] pill {:?} into {}", pill_kind(&pill), host.key());
         let draft = self.draft_mut(host);
@@ -553,6 +683,9 @@ impl State {
     fn drill(&mut self, host: &Host, panel: Panel, tx: &mut Tx) {
         if let Panel::Explorer(dir) = &panel {
             self.read_listing(host, dir.clone());
+        }
+        if crate::composer_canvas::is_canvas(&panel) {
+            self.read_canvas_listing(host);
         }
         let draft = self.draft_mut(host);
         if let Some(t) = field::trigger(&draft.edit).filter(|t| !t.query.is_empty()) {
@@ -582,13 +715,21 @@ impl State {
         }
         let root = menu::normalize_root(&self.root_of(host).unwrap_or_default());
         self.composer.listings.insert(dir.clone(), Listing::Loading);
-        let path = format!("/fs/ls?path={}", ui::composer::encode_query(&menu::listing_path(&dir)));
+        let path = format!(
+            "/fs/ls?path={}",
+            ui::composer::encode_query(&menu::listing_path(&dir))
+        );
         if let Some(link) = &mut self.host {
             link.fetch(path, crate::host::Fetch::Listing { dir, root });
         }
     }
 
-    pub(crate) fn listing_read(&mut self, dir: String, root: &str, result: Result<Value, client::http::HttpError>) {
+    pub(crate) fn listing_read(
+        &mut self,
+        dir: String,
+        root: &str,
+        result: Result<Value, client::http::HttpError>,
+    ) {
         let listing = match result {
             Ok(value) => match menu::listing_entries(&value, &dir, root) {
                 Some(entries) => Listing::Ready(entries),
@@ -652,51 +793,43 @@ impl State {
     /// skill pills with.
     pub(crate) fn skill_paths(&self, host: &Host) -> Vec<(String, String)> {
         let root = self.root_of(host).unwrap_or_default();
-        self.composer.skills.get(&root).into_iter().flatten().map(|s| (s.name.clone(), s.path.clone())).collect()
+        self.composer
+            .skills
+            .get(&root)
+            .into_iter()
+            .flatten()
+            .map(|s| (s.name.clone(), s.path.clone()))
+            .collect()
     }
 
-    /// Send a chat's draft through the model (`ChatInputBar.submit`).
-    pub fn composer_send(&mut self, host: &Host) {
-        let Host::Chat(session) = host else {
-            self.launch_from(host);
-            return;
+    /// A chat draft's send as `ChatInputBar.submit` builds it: pruned note pills, skills,
+    /// mentioned chats' `chats`, the attachments, and each live note's body block.
+    pub(crate) fn compose_chat_send(
+        &self,
+        session: &str,
+        chats: Option<&ui::composer::ChatContexts>,
+    ) -> Result<Option<Send>, String> {
+        let host = Host::Chat(session.to_owned());
+        let Some(draft) = self.draft(&host) else {
+            return Ok(None);
         };
-        if !self.chat.loaded.contains(session) {
-            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
-            return;
-        }
-        let token_text = self.draft(host).map(|draft| field::doc_of(&draft.edit).display_text()).unwrap_or_default();
-        // A send into a stopped chat resumes it first (`handleSend`); the prompt queues behind
-        // the reopen.
-        if self.draft(host).is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty()) {
-            self.start_auto_resume(session);
-        }
-        if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text) {
-            return;
-        }
-        let chats = match self.mention_contexts(host, &token_text) {
-            MentionContexts::Ready(chats) => chats,
-            MentionContexts::Waiting => return,
-        };
-        let Some(draft) = self.draft(host) else { return };
         let mut doc = field::doc_of(&draft.edit);
         let notes = self.notes_of(session).to_vec();
         // `pruneNoteTokens`: a pill whose note was deleted never reaches the wire or bubble.
         doc.parts.retain(|part| match part {
-            ui::composer::doc::Part::Pill(Pill::Note { note_id, .. }) => notes.iter().any(|note| note.id == *note_id),
+            ui::composer::doc::Part::Pill(Pill::Note { note_id, .. }) => {
+                notes.iter().any(|note| note.id == *note_id)
+            }
             _ => true,
         });
         let note_blocks = ui::composer::send::resolve_note_contexts(&doc.display_text(), &notes);
-        let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
-            Ok(Some(send)) => send,
-            Ok(None) => return,
-            Err(e) => {
-                self.toast_error(&e.to_string(), "");
-                return;
-            }
+        let skills = self.skill_paths(&host);
+        let Some(send) = ui::composer::compose(&doc, &skills, chats, &draft.attachments)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(None);
         };
-        let send = if note_blocks.is_empty() {
+        Ok(Some(if note_blocks.is_empty() {
             send
         } else {
             // `resolveNoteContexts`: the inline `(note: … [troupe-note:id])` stays in the wire
@@ -707,8 +840,13 @@ impl State {
                     // must still show the pill, not the wire label and envelope.
                     let display = display.or_else(|| {
                         let display_text = doc.display_text();
-                        let lead = (!display_text.trim().is_empty()).then(|| serde_json::json!({ "type": "text", "text": display_text }));
-                        Some(lead.into_iter().chain(wire.iter().filter(|b| b["type"] != "text").cloned()).collect())
+                        let lead = (!display_text.trim().is_empty())
+                            .then(|| serde_json::json!({ "type": "text", "text": display_text }));
+                        Some(
+                            lead.into_iter()
+                                .chain(wire.iter().filter(|b| b["type"] != "text").cloned())
+                                .collect(),
+                        )
                     });
                     wire.extend(note_blocks.clone());
                     Send::Blocks { wire, display }
@@ -725,6 +863,61 @@ impl State {
                     Send::Blocks { wire, display }
                 }
             }
+        }))
+    }
+
+    /// Send a chat's draft through the model (`ChatInputBar.submit`).
+    pub fn composer_send(&mut self, host: &Host) {
+        self.note_explicit_send(host);
+        let Host::Chat(session) = host else {
+            self.launch_from(host);
+            return;
+        };
+        if !self.chat.loaded.contains(session) {
+            log::warn!("[composer] send to {session} before its transcript loaded; kept the draft");
+            return;
+        }
+        let token_text = self
+            .draft(host)
+            .map(|draft| field::doc_of(&draft.edit).display_text())
+            .unwrap_or_default();
+        // A send into a stopped chat resumes it first (`handleSend`); the prompt queues behind
+        // the reopen.
+        if self
+            .draft(host)
+            .is_some_and(|d| !d.edit.text.trim().is_empty() || !d.attachments.is_empty())
+        {
+            self.start_auto_resume(session);
+        }
+        if !self.notes_ready_for(session, &token_text) || !self.skills_ready_for(host, &token_text)
+        {
+            return;
+        }
+        // The canvas first: its reads keep their result, while taking the mentioned chats'
+        // contexts uses them up, so they must not be taken for a send that still waits.
+        if self.canvas_waiting(host, &token_text) {
+            return;
+        }
+        let chats = match self.mention_contexts(host, &token_text) {
+            MentionContexts::Ready(chats) => chats,
+            MentionContexts::Waiting => return,
+        };
+        let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else {
+            return;
+        };
+        let send = match self.compose_chat_send(session, chats.as_ref()) {
+            Ok(Some(send)) => send,
+            Ok(None) => return,
+            Err(e) => {
+                self.toast_error(&e, "");
+                return;
+            }
+        };
+        // An empty chat's first send applies its working-copy pick (`sendFromChatStart`).
+        let send = match self.send_from_chat_start(session, send) {
+            crate::chat_start_pick::StartSend::Normal(send) => send,
+            crate::chat_start_pick::StartSend::Restarted
+            | crate::chat_start_pick::StartSend::Blocked => return,
         };
         log::info!("[composer] send to {session}: {}", send_kind(&send));
         let event = match send {
@@ -777,7 +970,10 @@ impl State {
         self.command(
             WsRequestType::SendPrompt,
             payload,
-            Pending::Prompt { session_id, turn_id },
+            Pending::Prompt {
+                session_id,
+                turn_id,
+            },
         );
     }
 
@@ -786,7 +982,8 @@ impl State {
     pub(crate) fn selector_hooks(host: &Host) -> ui::composer::selector::SelectorHooks<State> {
         let (act_host, search_host) = (host.clone(), host.clone());
         let field = |f: fn(&mut crate::composer::Draft) -> &mut TextEdit, host: Host| {
-            Rc::new(edit_access(move |s: &mut State| f(s.draft_mut(&host)))) as Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit>
+            Rc::new(edit_access(move |s: &mut State| f(s.draft_mut(&host))))
+                as Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit>
         };
         ui::composer::selector::SelectorHooks {
             act: Rc::new(move |s: &mut State, act, tx: &mut Tx| s.selector_act(&act_host, act, tx)),
@@ -794,6 +991,7 @@ impl State {
             api_key_edit: field(|d| &mut d.selector_api_key, host.clone()),
             gateway_url_edit: field(|d| &mut d.selector_gateway_url, host.clone()),
             gateway_key_edit: field(|d| &mut d.selector_gateway_key, host.clone()),
+            factory_key_edit: field(|d| &mut d.factory_key, host.clone()),
         }
     }
 
@@ -801,9 +999,11 @@ impl State {
     pub fn composer_hooks(host: &Host) -> Hooks<State> {
         let h = |f: fn(&mut State, &Host, &mut Tx)| {
             let host = host.clone();
-            Rc::new(move |s: &mut State, tx: &mut Tx| f(s, &host, tx)) as Rc<dyn Fn(&mut State, &mut Tx)>
+            Rc::new(move |s: &mut State, tx: &mut Tx| f(s, &host, tx))
+                as Rc<dyn Fn(&mut State, &mut Tx)>
         };
-        let (agent_host, pick_agent_host, sheet_host, queue_host) = (host.clone(), host.clone(), host.clone(), host.clone());
+        let (agent_host, pick_agent_host, sheet_host, queue_host) =
+            (host.clone(), host.clone(), host.clone(), host.clone());
         let (control_host, switch_host) = (host.clone(), host.clone());
         let selector = Self::selector_hooks(host);
         let (edit_host, key_host, paste_host, pick_host, hover_host, menu_host, add_host, rm_host) = (
@@ -830,16 +1030,33 @@ impl State {
                 s.draft_started(host, false);
                 s.composer_changed(host);
             }),
-            key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_key(&key_host, k, tx)),
+            key: Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| {
+                s.composer_key(&key_host, k, tx)
+            }),
             history: {
                 let host = host.clone();
-                Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| s.composer_history_key(&host, k, tx))
+                Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| {
+                    s.composer_history_key(&host, k, tx)
+                })
+            },
+            field_width: {
+                let host = host.clone();
+                Rc::new(move |s: &mut State, w: f32, tx: &mut Tx| {
+                    let draft = s.draft_mut(&host);
+                    if (draft.wrap_width - w).abs() < 0.5 {
+                        tx.live_only();
+                        return;
+                    }
+                    draft.wrap_width = w;
+                })
             },
             paste: Rc::new(move |s: &mut State, c: &ClipboardContent, _: &mut Tx| {
                 s.draft_started(&paste_host, true);
                 s.composer_paste(&paste_host, c)
             }),
-            pick: Rc::new(move |s: &mut State, item: &Item, tx: &mut Tx| s.composer_pick(&pick_host, item, tx)),
+            pick: Rc::new(move |s: &mut State, item: &Item, tx: &mut Tx| {
+                s.composer_pick(&pick_host, item, tx)
+            }),
             hover: Rc::new(move |s: &mut State, n: usize| s.draft_mut(&hover_host).highlight = n),
             back: h(|s, host, tx| {
                 s.panel_back(host);
@@ -851,9 +1068,13 @@ impl State {
                 draft.add_open = open;
                 draft.tools_open &= open;
             }),
-            add: Rc::new(move |s: &mut State, what: &str, tx: &mut Tx| s.composer_add(&add_host, what, tx)),
+            add: Rc::new(move |s: &mut State, what: &str, tx: &mut Tx| {
+                s.composer_add(&add_host, what, tx)
+            }),
             add_sheet: Rc::new(move |s: &mut State, _: &mut Tx| s.open_add_sheet(&sheet_host)),
-            agent: Rc::new(move |s: &mut State, open: bool| s.composer_agent_menu(&agent_host, open)),
+            agent: Rc::new(move |s: &mut State, open: bool| {
+                s.composer_agent_menu(&agent_host, open)
+            }),
             control: Rc::new(move |s: &mut State, act| s.composer_control(&control_host, act)),
             workspace: {
                 let host = host.clone();
@@ -863,13 +1084,21 @@ impl State {
                 let host = host.clone();
                 Rc::new(move |s: &mut State, act| s.composer_connectors_act(&host, act))
             },
-            queue: Rc::new(move |s: &mut State, act: QueueAct, tx: &mut Tx| s.composer_queue(&queue_host, act, tx)),
-            pick_agent: Rc::new(move |s: &mut State, id: &str, tx: &mut Tx| s.composer_pick_agent(&pick_agent_host, id, tx)),
-            switch: Rc::new(move |s: &mut State, act, tx: &mut Tx| s.composer_switch(&switch_host, act, tx)),
+            queue: Rc::new(move |s: &mut State, act: QueueAct, tx: &mut Tx| {
+                s.composer_queue(&queue_host, act, tx)
+            }),
+            pick_agent: Rc::new(move |s: &mut State, id: &str, tx: &mut Tx| {
+                s.composer_pick_agent(&pick_agent_host, id, tx)
+            }),
+            switch: Rc::new(move |s: &mut State, act, tx: &mut Tx| {
+                s.composer_switch(&switch_host, act, tx)
+            }),
             selector,
             account: {
                 let account_host = host.clone();
-                Rc::new(move |s: &mut State, provider: &'static str, act| s.account_chip_act(&account_host, provider, act))
+                Rc::new(move |s: &mut State, provider: &'static str, act| {
+                    s.account_chip_act(&account_host, provider, act)
+                })
             },
             attachment: Rc::new(move |s: &mut State, act| s.composer_attachment(&rm_host, act)),
         }
@@ -877,8 +1106,12 @@ impl State {
 
     /// The chat's queued prompts as the panel's rows (`previewQueuedPrompt`, `editableText`).
     pub fn queue_rows(&self, host: &Host) -> Vec<QueueRow> {
-        let Host::Chat(id) = host else { return Vec::new() };
-        let Some(queue) = self.chat.acp.prompt_queues.get(id) else { return Vec::new() };
+        let Host::Chat(id) = host else {
+            return Vec::new();
+        };
+        let Some(queue) = self.chat.acp.prompt_queues.get(id) else {
+            return Vec::new();
+        };
         queue
             .iter()
             .filter_map(|item| {
@@ -887,7 +1120,11 @@ impl State {
                 let summary = Some(ui::composer::wire::queue_preview(&text))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "(queued message)".to_owned());
-                Some(QueueRow { id, summary, editable })
+                Some(QueueRow {
+                    id,
+                    summary,
+                    editable,
+                })
             })
             .collect()
     }
@@ -903,8 +1140,12 @@ impl State {
                 draft.queue_toggled = !draft.queue_toggled;
             }
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
-            QueueAct::Steer(id) => self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id))),
-            QueueAct::Remove(id) => self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id))),
+            QueueAct::Steer(id) => {
+                self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id)))
+            }
+            QueueAct::Remove(id) => {
+                self.acp_step(Event::RemoveQueuedPrompt(session, Value::String(id)))
+            }
             QueueAct::Move(id, to) => self.move_queued(&session, id, to),
             QueueAct::Edit(id) => {
                 let Some((text, true)) = self
@@ -912,7 +1153,10 @@ impl State {
                     .acp
                     .prompt_queues
                     .get(&session)
-                    .and_then(|q| q.iter().find(|item| item.get("id").and_then(Value::as_str) == Some(&id)))
+                    .and_then(|q| {
+                        q.iter()
+                            .find(|item| item.get("id").and_then(Value::as_str) == Some(&id))
+                    })
                     .map(queued_text)
                 else {
                     return;
@@ -922,7 +1166,10 @@ impl State {
                 let next = if ui::composer::js_trim(&current).is_empty() {
                     text
                 } else {
-                    format!("{}\n{text}", current.trim_end_matches(ui::composer::is_js_space))
+                    format!(
+                        "{}\n{text}",
+                        current.trim_end_matches(ui::composer::is_js_space)
+                    )
                 };
                 draft.edit = field::edit_of(&ui::composer::parse_display(&next));
                 draft.history = Default::default();
@@ -933,7 +1180,6 @@ impl State {
             }
         }
     }
-
 }
 
 /// A queued prompt's typed text (its display blocks, else its blocks), and whether it is
@@ -949,7 +1195,10 @@ fn queued_text(item: &Value) -> (String, bool) {
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
         .filter_map(|b| b.get("text").and_then(Value::as_str))
         .collect();
-    let editable = !blocks.is_empty() && blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text"));
+    let editable = !blocks.is_empty()
+        && blocks
+            .iter()
+            .all(|b| b.get("type").and_then(Value::as_str) == Some("text"));
     (text, editable)
 }
 
@@ -962,6 +1211,7 @@ fn pill_kind(pill: &Pill) -> &'static str {
         Pill::Conversation { .. } => "conversation",
         Pill::Tool { .. } => "tool",
         Pill::Note { .. } => "note",
+        Pill::Canvas { .. } => "canvas",
     }
 }
 

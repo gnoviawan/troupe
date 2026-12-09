@@ -70,6 +70,37 @@ fn a_silent_heartbeat_socket_is_probed_and_then_replaced() {
 }
 
 #[test]
+fn a_going_away_close_waits_offline_until_start() {
+    let (mut link, socket) = live(Liveness::Heartbeat);
+    let fx: Vec<_> = link
+        .step(LinkEvent::HostGone(socket), 10.0)
+        .into_iter()
+        .collect();
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, LinkEffect::Status(Status::HostOffline))),
+        "{fx:?}"
+    );
+    assert!(fx.iter().any(|e| matches!(e, LinkEffect::Down)));
+    assert_eq!(link.socket(), None);
+    assert!(
+        link.step(LinkEvent::Tick, 40.0)
+            .into_iter()
+            .next()
+            .is_none(),
+        "no backoff while the host is offline"
+    );
+    let again: Vec<_> = link.step(LinkEvent::Start, 41.0).into_iter().collect();
+    assert!(
+        again
+            .iter()
+            .any(|e| matches!(e, LinkEffect::Status(Status::Connecting))),
+        "{again:?}"
+    );
+    assert!(link.socket().is_some());
+}
+
+#[test]
 fn a_quiet_close_only_socket_stays_up() {
     let (mut link, socket) = live(Liveness::CloseOnly);
     let mut fx = Vec::new();

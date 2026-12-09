@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { listen, type UnlistenFn } from '@/lib/tauri-event'
 import { closeWorkspaceTab } from '@/lib/workspace-tab-close'
-import type { WorkspaceTab } from '@/stores/workspace-store'
+import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace-store'
 
 interface UseCloseActiveTabOptions {
   activeTab: WorkspaceTab | undefined
   isAgentLauncherOpen: boolean
-  closeEditorTab: (filePath: string) => boolean
+  closeEditorTab: (filePath: string, paneId?: string) => boolean
 }
 
 /**
@@ -27,6 +27,7 @@ export function useCloseActiveTab({
   /** Close the active tab (reused by keyboard shortcut and native menu event). */
   const closeActiveTab = useCallback(() => {
     if (!activeTab || activeTab.type === 'canvas') return
+    const activePaneId = useWorkspaceStore.getState().activePaneId
     closeWorkspaceTab(
       activeTab,
       {
@@ -34,9 +35,11 @@ export function useCloseActiveTab({
           handleCloseTerminalRef.current?.(tab.terminalId, tab.id)
           return false
         },
-        editor: (tab) => closeEditorTab(tab.filePath)
+        editor: (tab) =>
+          activePaneId ? closeEditorTab(tab.filePath, activePaneId) : closeEditorTab(tab.filePath)
       },
-      'WorkspaceLayout.closeActiveTab'
+      'WorkspaceLayout.closeActiveTab',
+      activePaneId
     )
   }, [activeTab, closeEditorTab])
 

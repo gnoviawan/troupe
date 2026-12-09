@@ -160,18 +160,28 @@ pub fn section_header(t: &Tokens, label: &str, count: usize, selected: usize, ac
 }
 
 /// `ChangesFilter`: the search glyph over the panel field.
-pub fn filter_field(t: &Tokens, edit: &TextEdit, touch: bool) -> El {
-    let field = crate::base::panel_styles::panel_field(t, edit, "Filter changes", touch)
+/// `field` keys the input itself and wires its edits, so a right-click lands on a keyed field.
+pub fn filter_field(t: &Tokens, edit: &TextEdit, touch: bool, field: impl FnOnce(El) -> El) -> El {
+    // The glyph draws under the field, whose fill moves to this box, so every press on the
+    // glyph lands on the field (`pointer-events-none` in React) and opens its menu.
+    let field = field(
+        crate::base::panel_styles::panel_field_h(t, edit, "Filter changes", touch, if touch { 44.0 } else { 28.0 })
+            .w_full()
+            .pl(28.0)
+            .fill(rune::Color::TRANSPARENT),
+    );
+    col()
         .w_full()
-        .h(if touch { 44.0 } else { 28.0 })
-        .pl(28.0);
-    col().w_full().child(field).child(
-        row()
-            .pin(Some(10.0), Some(0.0), None, Some(0.0))
-            .items_center()
-            .child(icon(glyph("Search"), 13.0).color(t.colors.muted_foreground))
-            .a11y_hidden(),
-    )
+        .radius(8.0)
+        .fill(t.colors.card)
+        .child(
+            row()
+                .pin(Some(10.0), Some(0.0), None, Some(0.0))
+                .items_center()
+                .child(icon(glyph("Search"), 13.0).color(t.colors.muted_foreground))
+                .a11y_hidden(),
+        )
+        .child(field)
 }
 
 /// The empty Changes section: a clean tree, a plain folder, or the status read's failure.

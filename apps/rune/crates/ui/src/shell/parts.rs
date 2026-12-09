@@ -1,7 +1,7 @@
 //! The main area's top row, the side panel's header and resize edge, the tool strip's buttons
 //! and the launcher heading the main area shows until a tab is open.
 
-use rune::{Color, Cursor, El, Icon, col, el, icon, row, text};
+use rune::{Color, Cursor, El, Icon, LoopSpec, col, el, icon, row, text};
 use theme::Tokens;
 
 use super::{TOOL_STRIP, TOP_ROW};
@@ -145,21 +145,53 @@ pub fn tool_button(
     }
 }
 
-/// The web client's connection lamp in the tool strip: the connection colour while live,
-/// muted while it reconnects.
-pub fn connection_lamp(t: &Tokens, live: bool) -> El {
-    let ink = if live {
-        t.colors.connection
-    } else {
-        t.colors.muted_foreground
+/// How the connection lamp is painted (`AgentConnectionLamp`'s tones).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LampTone {
+    /// Connection colour, steady.
+    Connected,
+    /// Warning colour, pulsing (connecting or reconnecting).
+    Busy,
+    /// Destructive colour, steady.
+    Down,
+    /// Muted, steady. The lamp is a button that retries.
+    Offline,
+}
+
+/// The web client's connection lamp. `summary` is the status name. `tip` is
+/// the tooltip. Offline uses the tip as the button name ("Host offline. Select
+/// to retry.").
+pub fn connection_lamp(
+    t: &Tokens,
+    tone: LampTone,
+    summary: String,
+    tip: String,
+    still: bool,
+) -> El {
+    let c = &t.colors;
+    let ink = match tone {
+        LampTone::Connected => c.connection,
+        LampTone::Busy => c.warning,
+        LampTone::Down => c.destructive,
+        LampTone::Offline => c.muted_foreground,
     };
+    let mut dot = el().w(8.0).h(8.0).radius(4.0).fill(ink).a11y_hidden();
+    if tone == LampTone::Busy && !still {
+        // `animate-pulse`: half opacity to full, every 2 s. Reduced motion holds it steady.
+        dot = dot.looping(LoopSpec::opacity(2.0, 0.0, 0.5, 1.0));
+    }
+    let offline = tone == LampTone::Offline;
     row()
+        .key("connection-lamp")
         .w(32.0)
         .h(32.0)
         .center()
-        .role("status")
-        .label(if live { "Connected" } else { "Reconnecting" })
-        .child(el().w(8.0).h(8.0).radius(4.0).fill(ink))
+        .role(if offline { "button" } else { "status" })
+        .label(if offline { tip.clone() } else { summary })
+        .help(tip)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(dot)
 }
 
 /// The launcher's greeting in the main area: the mark and "What should we do in <project>?".
@@ -180,9 +212,15 @@ pub fn launcher_question(t: &Tokens, question: String) -> El {
                 .label("Troupe"),
         )
         .child(
+            // `break-words text-center tracking-[-0.015em]`: a long project name wraps onto a
+            // centred second line instead of running past a 320 px phone's edges.
             text(question)
-                .font(sans(22.0, 400.0, 28.0))
+                .key("launcher-question")
+                .font(sans(22.0, 400.0, 28.0).tracking(-0.015 * 22.0))
                 .color(t.colors.foreground)
-                .role("heading"),
+                .role("heading")
+                .wrap_anywhere()
+                .align(rune::Align::Center)
+                .w_full(),
         )
 }

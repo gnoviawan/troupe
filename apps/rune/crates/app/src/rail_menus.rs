@@ -372,6 +372,15 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             s.open_chat_in_split(&split_id);
         }));
     }
+    if crate::thread_window::supported() {
+        let pop = id.clone();
+        menu = menu.item(
+            MenuItem::new("Open in new window").icon(glyph("PopOut")).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.pop_out_chat(&pop);
+            }),
+        );
+    }
     menu = menu.separator();
     if let Some(project) = project {
         menu = menu.item(

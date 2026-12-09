@@ -40,6 +40,7 @@ import { useChatNotifications } from './hooks/use-chat-notifications'
 import { useAppliedColorThemeSync } from './hooks/use-color-theme'
 import { useCrashRecovery } from './hooks/use-crash-recovery'
 import { useCwd } from './hooks/use-cwd'
+import { useDeviceTrustEvents } from './hooks/use-device-trust'
 import { useExitCode } from './hooks/use-exit-code'
 import { useGitBranch } from './hooks/use-git-branch'
 import { useGitStatus } from './hooks/use-git-status'
@@ -137,6 +138,8 @@ function AppEffects(): null {
   useAntigravityLimitProbe()
   // A chat agent's proposed automation opens for review. Both roots.
   useAutomationProposals()
+  // Live device-trust events (device.paired approval codes, approvals, revocations). Both roots.
+  useDeviceTrustEvents()
   useAcpMcp()
   usePreventFileDropNavigation()
   // Suppress the native webview context menu app-wide (BUBBLE phase) so

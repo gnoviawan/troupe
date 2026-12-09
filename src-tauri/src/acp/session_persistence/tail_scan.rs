@@ -163,7 +163,7 @@ pub(super) enum MessageKind {
 }
 
 impl MessageKind {
-    fn starts_turn(self) -> bool {
+    pub(super) fn starts_turn(self) -> bool {
         matches!(self, MessageKind::TurnStart | MessageKind::Switch)
     }
 }
@@ -264,6 +264,24 @@ pub(super) fn scan_messages_log(path: &Path, session_id: &str) -> Result<Message
         tool_log_records,
         parsed,
     })
+}
+
+/// `validate_and_sort` across both logs: no seq in both. Both slices are
+/// seq-ascending.
+pub(super) fn check_logs_disjoint(messages: &[MessageEntry], tools: &[ToolEntry]) -> Result<()> {
+    let (mut m, mut t) = (messages.iter().peekable(), tools.iter().peekable());
+    while let (Some(message), Some(tool)) = (m.peek(), t.peek()) {
+        match message.seq.cmp(&tool.seq) {
+            std::cmp::Ordering::Less => {
+                m.next();
+            }
+            std::cmp::Ordering::Greater => {
+                t.next();
+            }
+            std::cmp::Ordering::Equal => return Err(SessionPersistenceError::CorruptSession),
+        }
+    }
+    Ok(())
 }
 
 /// Parse the given `messages.jsonl` entries in full, in entry order.
@@ -645,7 +663,7 @@ fn tool_stub(seq: u64, tool_call: bool) -> PersistedEventRecord {
 /// Stubs for the tool-log records with seq `>= floor`: every `tool_call`,
 /// plus the newest record when it is not one (it may carry the payload's
 /// `lastSeq`).
-fn tool_stubs(tools: &ToolLogScan, floor: u64) -> Vec<PersistedEventRecord> {
+pub(super) fn tool_stubs(tools: &ToolLogScan, floor: u64) -> Vec<PersistedEventRecord> {
     let start = tools.entries.partition_point(|entry| entry.seq < floor);
     let mut stubs: Vec<_> = tools.entries[start..]
         .iter()
@@ -846,19 +864,7 @@ impl SessionPersistence {
             ToolLogOutcome::Scanned(tools) => tools,
             ToolLogOutcome::Unordered => return Ok(BoundedTail::Legacy),
         };
-        // `validate_and_sort` across both logs: no seq in both.
-        let (mut m, mut t) = (messages.entries.iter().peekable(), tools.entries.iter().peekable());
-        while let (Some(message), Some(tool)) = (m.peek(), t.peek()) {
-            match message.seq.cmp(&tool.seq) {
-                std::cmp::Ordering::Less => {
-                    m.next();
-                }
-                std::cmp::Ordering::Greater => {
-                    t.next();
-                }
-                std::cmp::Ordering::Equal => return Err(SessionPersistenceError::CorruptSession),
-            }
-        }
+        check_logs_disjoint(&messages.entries, &tools.entries)?;
         let entries = &messages.entries;
         let resets_at = |entry: &MessageEntry| {
             entry.kind.starts_turn() || entry.kind == MessageKind::ToolCall

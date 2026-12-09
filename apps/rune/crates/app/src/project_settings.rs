@@ -4,7 +4,7 @@
 //! the pages are `project_settings_view`.
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::prefs::EnvVar;
+use model::prefs::{EnvVar, REDACTED};
 use model::projects::{Event as ProjectEvent, Project};
 use model::settings::project::{self, Draft};
 use rune::TextEdit;
@@ -84,6 +84,7 @@ impl State {
         ui.target = project.map(str::to_owned);
         ui.page = page.and_then(|id| ui::settings::pages::PROJECT_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
+        self.settings_ui.target = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
@@ -173,9 +174,82 @@ impl State {
         let dirs = updates.client.symlink_dirs.clone().unwrap_or_default();
         self.project_ui.env = env.iter().map(EnvRow::of).collect();
         self.project_ui.dirs = dirs.iter().map(TextEdit::new).collect();
-        self.project_ui.base = self.project_draft();
+        let draft = self.project_draft();
+        if self.unloaded_secret_was_renamed(&id, &env) {
+            self.toast_error(
+                "Could not save project settings",
+                "This secret has not loaded. Enter its value, or restart the app and save again.",
+            );
+            return;
+        }
         self.projects_step(ProjectEvent::UpdateProject(id.clone(), updates));
+        self.projects_step(ProjectEvent::PersistProjectPrefs);
+        self.note_settings_save(&id, draft);
         self.save_project_accounts(&id);
+    }
+
+    /// A loaded secret replaced a placeholder. A dirty form keeps other edits and
+    /// fills the row with this key. A renamed row is filled only when this key is
+    /// the one saved name missing from the form and that row is the one new name.
+    pub(crate) fn merge_loaded_secret(&mut self, project_id: &str, key: &str, value: &str) {
+        if self.project_ui.inited.as_deref() != Some(project_id) {
+            return;
+        }
+        let mut matched = false;
+        for row in &mut self.project_ui.env {
+            if row.key.text == key && row.is_secret == Some(true) && row.value.text == REDACTED {
+                row.value = TextEdit::new(value).secure();
+                matched = true;
+            }
+        }
+        if !matched {
+            self.fill_renamed_secret(key, value);
+        }
+        for var in &mut self.project_ui.base.env_vars {
+            if var.key == key && var.is_secret == Some(true) && var.value == REDACTED {
+                var.value = value.to_owned();
+            }
+        }
+    }
+
+    /// The saved secret `key` is gone and one new placeholder name remains, so that
+    /// row is the rename. Any other placeholder keeps its own key.
+    fn fill_renamed_secret(&mut self, key: &str, value: &str) {
+        let known: Vec<String> = self
+            .project_ui
+            .base
+            .env_vars
+            .iter()
+            .filter(|var| var.is_secret == Some(true))
+            .map(|var| var.key.clone())
+            .collect();
+        let missing = known
+            .iter()
+            .filter(|name| !self.project_ui.env.iter().any(|row| row.key.text == **name))
+            .count();
+        if missing != 1 || !known.iter().any(|name| name == key) {
+            return;
+        }
+        if self.project_ui.env.iter().any(|row| row.key.text == key) {
+            return;
+        }
+        let renamed: Vec<usize> = self
+            .project_ui
+            .env
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                !row.key.text.is_empty()
+                    && row.is_secret == Some(true)
+                    && row.value.text == REDACTED
+                    && !known.iter().any(|name| name == &row.key.text)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if renamed.len() != 1 {
+            return;
+        }
+        self.project_ui.env[renamed[0]].value = TextEdit::new(value).secure();
     }
 
     /// `handleDiscard`.
@@ -306,6 +380,10 @@ impl State {
         let ui = &mut self.project_ui;
         if let Some(vars) = done.vars {
             ui.env = vars.iter().map(EnvRow::of).collect();
+            // The rows are keyed by position: a text field menu open on one would act on
+            // whichever row now sits there.
+            ui::overlay::text_menu::close_on("env-key-");
+            ui::overlay::text_menu::close_on("env-value-");
         }
         ui.import_error = done.error;
         ui.import_warning = done.warning;
@@ -367,6 +445,7 @@ impl State {
                 if !found.is_empty() {
                     ui.autofilled = Some(project.to_owned());
                     ui.dirs = found.iter().map(TextEdit::new).collect();
+                    ui::overlay::text_menu::close_on("dir-path-");
                 }
             }
             GitignoreRead::Sync => {
@@ -375,6 +454,8 @@ impl State {
                 if !new.is_empty() {
                     kept.extend(new);
                     ui.dirs = kept.iter().map(TextEdit::new).collect();
+                    // Positional keys, as with the environment rows above.
+                    ui::overlay::text_menu::close_on("dir-path-");
                 }
             }
         }

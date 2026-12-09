@@ -12,6 +12,7 @@
 
 pub mod cursor;
 pub mod device;
+pub mod device_trust;
 pub mod http;
 pub mod ledger;
 pub mod link;
@@ -29,9 +30,14 @@ pub mod browser_device;
 pub mod web;
 
 pub use device::DeviceAuth;
-pub use machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
+pub use machine::{
+    take_host_local_token, CallId, Config, Effect, Event, HostLocalCredential, HostLocalFragment,
+    Machine, SocketEvent,
+};
 pub use rune_core::machine::{Attempt, Effects};
 
+#[cfg(test)]
+mod machine_tests;
 #[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]

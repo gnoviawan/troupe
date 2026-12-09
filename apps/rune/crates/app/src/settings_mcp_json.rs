@@ -2,6 +2,7 @@
 //! "Edit as JSON" on Edit, "Use the form" back, and Save from the JSON. The rules are
 //! `model::settings::mcp_json`.
 
+use ui::overlay::FieldMenu as _;
 use model::acp::Event;
 use model::settings::mcp::{self as rules, Object};
 use model::settings::mcp_json as json_rules;
@@ -138,7 +139,7 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
         .disabled(d.saving)
         .build(t)
         .key("mcp-json")
-        .on_edit(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().and_then(|d| d.json.as_mut()).expect("the JSON view is open").text);
+        .on_edit_menu(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().and_then(|d| d.json.as_mut()).expect("the JSON view is open").text);
     let mut body = col()
         .key("mcp-json-view")
         .w_full()

@@ -5,19 +5,20 @@
 [workspace]
 resolver = "3"
 members = ["crates/app", "crates/automation", "crates/canvas", "crates/client", "crates/desktop", "crates/dev", "crates/editor", "crates/flow", "crates/gallery", "crates/hello", "crates/model", "crates/probe", "crates/term", "crates/theme", "crates/ui", "crates/web"]
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
 # `rune::machine` without the UI stack, for crates that must not link a renderer
 # (the client transport). Bump the rev with the `rune` pin above.
-rune-core = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+rune-core = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
 # The lexers rune-kit's syntax module wraps, used bare by the editor crate, which links no UI.
-rune-highlights = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
-rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227", default-features = false }
+rune-highlights = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada", default-features = false }
 serde_json = "1"
 # Pinned to the wasm-bindgen in Rune's own Cargo.lock at the rev above;
 # web-build.sh wants the CLI at this workspace's resolved version.
@@ -25,16 +26,19 @@ wasm-bindgen = "=0.2.129"
 
 # The crates Rune patches in its own workspace (Rune's AGENTS.md, `vendor/`): a
 # dependency's `[patch]` never reaches the workspace that depends on it, so apps
-# that build Rune patch the same six crates against the pinned rev. Patch winit
+# that build Rune patch the same nine crates against the pinned rev. Patch winit
 # and sctk-adwaita together: Rune's winit calls the vendored frame's
 # `AdwaitaFrame::content_corner_radius`. Bump the rev with the `rune` pin above.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
-parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+winit = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
 
 # FigCraft's egui fork (`crates/canvas`), the same rev and crates the figcraft workspace patches
 # at the tag `canvas/figcraft.pin` names. Its winit patch is not repeated: Rune's wins here, and
@@ -44,6 +48,9 @@ emath = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571
 epaint = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 egui = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
-egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+# egui-wgpu is that rev's crate, vendored with one change: Rune's Metal backend has no
+# `Queue::write_buffer_with`, which egui-wgpu's renderer used for every canvas paint (#2644).
+# See `vendor/egui-wgpu/README.md`; re-vendor it when the rev above moves.
+egui-wgpu = { path = "vendor/egui-wgpu" }
 egui_extras = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 krilla = { git = "https://github.com/storytold/craft-libs", rev = "e11f9d9aebea5f6b8e74643c1ea1ed172ba5f545" }

@@ -51,7 +51,9 @@ vi.mock('@/lib/acp-history-persistence', async (orig) => {
     // (the tail mock returns null when no cache is seeded → fallback runs).
     // The CAP-7 chain walk uses the (cache-backed) full loader for hop
     // resolution — the tail mock's null never blocks it.
-    loadSessionPayloadTail: vi.fn(async () => null)
+    loadSessionPayloadTail: vi.fn(async () => null),
+    // Scroll-up asks for one page first. Null keeps these tests on the cache.
+    loadSessionPayloadBefore: vi.fn(async () => null)
   }
 })
 vi.mock('@/lib/acp-mcp-persistence', async (orig) => {
@@ -586,6 +588,102 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     expect(installed.some((c) => c.toolCallId === 'p-100')).toBe(true)
   })
 
+  it('(c0) loadOlderMessages prepends a host page and does not read the full payload', async () => {
+    const sid = 's-page'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(5)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    const head = live[0]
+    const page = buildMessages(8).slice(3, 6)
+    vi.mocked(loadSessionPayloadBefore).mockResolvedValueOnce({
+      metadata: { ...fakeMetadata(sid, page.length), lastSeq: head.seq },
+      messages: page
+    })
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('loaded')
+    expect(loadSessionPayloadBefore).toHaveBeenCalledWith(sid, head.seq, 2)
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid].map((message) => message.id)).toEqual([
+      'm3',
+      'm4',
+      'm5',
+      'm6',
+      'm7'
+    ])
+  })
+
+  it('(c0c) a hidden-only page does not end scroll-back while the host is not exhausted', async () => {
+    const sid = 's-hidden-page'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(5)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    const head = live[0]
+    const hiddenUser = {
+      id: 'h-user',
+      role: 'user' as const,
+      blocks: [],
+      streaming: false,
+      timestamp: 0,
+      seq: 1
+    }
+    const hiddenAgent = {
+      id: 'h-agent',
+      role: 'agent' as const,
+      blocks: [{ type: 'text' as const, text: 'greeting' }],
+      streaming: false,
+      timestamp: 1,
+      seq: 2
+    }
+    const earlier = {
+      id: 'm-early',
+      role: 'user' as const,
+      blocks: [{ type: 'text' as const, text: 'earlier' }],
+      streaming: false,
+      timestamp: 0,
+      seq: 0
+    }
+    vi.mocked(loadSessionPayloadBefore)
+      .mockResolvedValueOnce({
+        metadata: fakeMetadata(sid, 3),
+        messages: [hiddenUser, hiddenAgent, head],
+        exhausted: false
+      })
+      .mockResolvedValueOnce({
+        metadata: fakeMetadata(sid, 4),
+        messages: [earlier, hiddenUser, hiddenAgent, head],
+        exhausted: true
+      })
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('loaded')
+    expect(loadSessionPayloadBefore).toHaveBeenNthCalledWith(2, sid, 1, 2)
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid].map((message) => message.id)).toContain('m-early')
+    expect(useAcpStore.getState().messages[sid].some((message) => message.id === 'h-agent')).toBe(
+      false
+    )
+  })
+
+  it('(c0b) a failed page read stays failed and does not read the full payload', async () => {
+    const sid = 's-page-fail'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(4).slice(2)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    vi.mocked(loadSessionPayloadBefore).mockRejectedValueOnce(new Error('disk'))
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('failed')
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid]).toHaveLength(2)
+  })
+
   it('(c) loadOlderMessages prepends older messages and is idempotent at history head', async () => {
     const sid = 's-older'
     seedSession(sid, 'agent-1', false)
@@ -678,6 +776,35 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     await useAcpStore.getState().loadOlderMessages(sid2, 50)
     expect(useAcpStore.getState().messages[sid2][0].id).toBe('msg-live-only')
     expect(useAcpStore.getState().messages[sid2].length).toBe(401)
+
+    // An unstamped live `turn:` row stores a renderer counter in `seq`.
+    // That counter must not select a host row with the same number.
+    const sid3 = 's-renderer-seq'
+    seedSession(sid3, 'agent-1', false)
+    const hostRows = [
+      { ...fullMessages[1], id: 'host-1', seq: 1 },
+      { ...fullMessages[2], id: 'host-2', seq: 2 },
+      { ...fullMessages[9], id: 'host-9', seq: 9 }
+    ]
+    setCachedSessionPayload(sid3, { metadata: fakeMetadata(sid3, 3), messages: hostRows })
+    useAcpStore.setState({
+      messages: {
+        [sid3]: [
+          {
+            id: 'turn:live',
+            role: 'user',
+            blocks: [{ type: 'text', text: 'hi' }],
+            streaming: false,
+            timestamp: 1,
+            seq: 2
+          }
+        ]
+      }
+    })
+    await expect(useAcpStore.getState().loadOlderMessages(sid3, 50)).resolves.toBe('failed')
+    expect(useAcpStore.getState().messages[sid3].map((message) => message.id)).toEqual([
+      'turn:live'
+    ])
     // The un-anchorable head logs a durable warn instead of silently stalling.
     expect(logFrontendError).toHaveBeenCalledWith(
       expect.objectContaining({ level: 'warn', source: 'acp.loadOlderMessages' })

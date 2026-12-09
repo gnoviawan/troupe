@@ -545,6 +545,40 @@ jobs:
           chmod +x "$shim_dir/xcrun"
           echo "$shim_dir" >> "$GITHUB_PATH"
 
+      # codesign asks timestamp.apple.com for a secure timestamp. On the
+      # macos-15-intel runners that request has failed ("A timestamp was
+      # expected but was not found") or hung until the job timeout, so
+      # Tauri's PATH lookup of codesign gets a shim that bounds each
+      # attempt and retries. Tauri always passes --force, so a retry
+      # re-signs cleanly.
+      - name: Retry codesign during the macOS build
+        if: startsWith(matrix.platform, 'macos-') && steps.apple.outputs.apple_ok == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shim_dir="$RUNNER_TEMP/codesign-shim"
+          mkdir -p "$shim_dir"
+          cat > "$shim_dir/codesign" <<'SH'
+          #!/bin/bash
+          for delay in 0 15 30 60; do
+            sleep "$delay"
+            /usr/bin/codesign "$@" &
+            pid=$!
+            # The watchdog writes to /dev/null so it never holds the pipe
+            # Tauri reads codesign's output from.
+            ( sleep 120; kill -TERM "$pid" ) >/dev/null 2>&1 &
+            watchdog=$!
+            status=0
+            wait "$pid" || status=$?
+            kill "$watchdog" 2>/dev/null || true
+            [ "$status" -eq 0 ] && exit 0
+            echo "codesign attempt exited $status; retrying" >&2
+          done
+          exit 1
+          SH
+          chmod +x "$shim_dir/codesign"
+          echo "$shim_dir" >> "$GITHUB_PATH"
+
       - name: Build platform artifacts locally
         id: tauri
         uses: tauri-apps/tauri-action@fce9c6108b31ea247710505d3aaaa893ee6768d4 # v0
@@ -847,7 +881,10 @@ jobs:
     # It tests dev, not the dispatched ref, so a dry run skips it.
     if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # The repo's Actions cache runs over its 10 GB cap, so this job's Rust
+    # cache is evicted between nights and every run compiles cold. On macOS
+    # that compile alone took 68 minutes (2026-12-08).
+    timeout-minutes: 110
     permissions:
       contents: read
     strategy:

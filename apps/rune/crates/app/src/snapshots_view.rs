@@ -3,6 +3,7 @@
 //! phone breakpoint it is the phone variant: a 48 px header, stacked cards with their actions
 //! always shown, and dialogs whose buttons stack full width with the confirm on top.
 
+use ui::overlay::FieldMenu as _;
 use model::snapshots::Snapshot;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -293,9 +294,9 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
                 .radius(4.0)
                 .fill(c.background)
                 .border(1.0, c.border)
-                .focus_ring(1.0, 0.0, c.focus_ring)
+                .focus_within_ring(1.0, -1.0, c.focus_ring)
                 .autofocus()
-                .on_edit(|s: &mut State| &mut s.snapshots.rename)
+                .on_edit_menu(|s: &mut State| &mut s.snapshots.rename)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.confirm_snapshot_rename()),
         );
     } else {
@@ -405,9 +406,9 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.snapshots.name)
+        .on_edit_menu(|s: &mut State| &mut s.snapshots.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_snapshot());
     let description = text_input(&ui.description, field_font)
         .key("snapshot-description")
@@ -421,8 +422,8 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
-        .on_edit(|s: &mut State| &mut s.snapshots.description);
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
+        .on_edit_menu(|s: &mut State| &mut s.snapshots.description);
     let can_create = !ui.name.text.trim().is_empty() && !ui.creating;
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)

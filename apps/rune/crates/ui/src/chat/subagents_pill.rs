@@ -80,6 +80,18 @@ pub struct Pill<'a> {
 /// background ones of older turns that still run (`withRunningBackground`). Each row's turn is
 /// `Superseded` before the boundary, else `Active` while the chat's turn runs and `Ended` after
 /// (`subagentParentTurn`).
+/// `subagentParentTurn` for one tool call, as the pill judges its rows: `Superseded` before
+/// the last user message, else `Active` while the chat's turn runs and `Ended` after.
+pub fn parent_turn_of(state: &model::acp::State, session_id: &str, tool: &Object) -> ParentTurn {
+    let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
+    let latest = last_user_boundary(messages).is_none_or(|b| after(tool, b));
+    match (latest, super::turn_active(state, session_id)) {
+        (false, _) => ParentTurn::Superseded,
+        (true, true) => ParentTurn::Active,
+        (true, false) => ParentTurn::Ended,
+    }
+}
+
 pub fn pill<'a>(state: &'a model::acp::State, session_id: &str) -> Pill<'a> {
     let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
@@ -275,10 +287,13 @@ pub fn segment<S: 'static>(t: &'static Tokens, state: &S, spec: Spec<'_>, lenses
     }
     let now = super::subagents::now_ms();
     let mut list = col().key(format!("{}-list", spec.key)).w_full().max_h(if spec.phone { 360.0 } else { 288.0 }).scroll(rune::ScrollSpec { stick_bottom: false });
+    // The pill's rows step among every subagent it lists (`ChatStatusChips`'s `subagentIds`).
+    let siblings: Rc<[String]> = spec.pill.rows.iter().map(|r| tool_id(r.tool)).collect();
     for r in &spec.pill.rows {
         let close = actions.open.clone();
         let before: super::subagents::BeforeOpen<S> = Rc::new(move |s: &mut S| close(s, false));
-        let row_el = row_view(t, state, spec.session, r.tool, r.status, lenses, now, Some(before));
+        let opens = super::subagents::Opens { siblings: siblings.clone(), before: Some(before), popover: true };
+        let row_el = row_view(t, state, spec.session, r.tool, r.status, lenses, now, opens);
         let mut item = row().key(format!("{}-item-{}", spec.key, tool_id(r.tool))).w_full().min_w(0.0).gap(4.0).items_center().child(col().grow(1.0).min_w(0.0).child(row_el));
         if spec.phone && let Some(stop) = row_stop(t, state, &spec, r, lenses, &actions) {
             item = item.child(stop);

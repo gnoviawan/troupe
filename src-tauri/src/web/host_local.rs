@@ -6,10 +6,13 @@
 //! token may grant the host's own credentials (SSH keys and sessions). A
 //! standalone server writes a fresh random credential to
 //! `<state dir>/host-local.token` at start, readable by the owner only. A
-//! client that presents it at `authenticate` (the Rune desktop app reads the
-//! file) on a token-gated loopback connection whose upgrade names no proxy
-//! is host-local (`capabilities::Capabilities::host_local`). Browser tabs
-//! never present it.
+//! client that presents it at `authenticate` on a token-gated loopback
+//! connection whose upgrade names no proxy is host-local
+//! (`capabilities::Capabilities::host_local`). The Rune desktop app reads the
+//! file. Rune web on this host presents the same credential from the page
+//! fragment `hostLocalToken`, on the legacy authenticate and on a signed
+//! device authenticate. A remote or proxied client is refused even when it
+//! sends the value.
 //!
 //! This is not a boundary against a bearer-token holder. The token opens a
 //! terminal running as the server's user, and that shell can read the file.

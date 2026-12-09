@@ -133,6 +133,27 @@ fn the_token_screen_and_the_wizard_draw_in_place_of_the_shell() {
     assert!(!crate::tests::present(&rt, "shell-rail"));
 }
 
+/// The first-run screens return before the shell's overlays, so they draw the text field
+/// menu themselves: a right-click on the token field opens it there.
+#[test]
+fn a_right_click_on_the_token_field_opens_the_text_field_menu() {
+    ui::overlay::text_menu::close();
+    let mut s = web();
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Unauthorized;
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("access-token").expect("the token field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    assert!(crate::tests::present(&rt, &menu), "the menu draws over the token screen");
+    ui::overlay::text_menu::close();
+}
+
 #[test]
 fn a_halt_for_the_token_brings_the_screen_back_after_a_network_error_probe() {
     let mut s = web();
@@ -366,4 +387,40 @@ fn policy_retry_resolves_after_startup_timeout() {
     s.first_run_replied(Ask::Health, Ok(json!({"status":"ok"})));
     assert!(s.remote_controls_allowed());
     assert!(s.remote_writes_allowed());
+}
+
+#[test]
+fn health_records_whether_the_host_is_a_standalone_server() {
+    let mut s = web();
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "standaloneServer": true })));
+    assert!(s.first_run.standalone_server);
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok" })));
+    assert!(!s.first_run.standalone_server);
+}
+
+/// A right-click on a field with an error keeps the error; typing in it clears it.
+#[test]
+fn a_right_click_on_the_port_keeps_its_error_and_typing_clears_it() {
+    ui::overlay::text_menu::close();
+    let mut s = web();
+    s.first_run_replied(Ask::Health, Ok(json!({ "setupRequired": true })));
+    s.first_run_replied(Ask::Status, Ok(defaults()));
+    s.first_run.wizard.port = rune::TextEdit::new("70000");
+    s.submit_wizard();
+    assert!(s.first_run.wizard.errors.contains_key("port"));
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("setup-port").expect("the port field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    assert!(rt.state.first_run.wizard.errors.contains_key("port"), "opening the menu keeps the error");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.064);
+    rt.key(rune::KeyEvent { key: rune::Key::Text("1".into()), mods: rune::Mods::default() });
+    rt.frame(0.080);
+    assert!(!rt.state.first_run.wizard.errors.contains_key("port"), "a change clears it");
+    ui::overlay::text_menu::close();
 }

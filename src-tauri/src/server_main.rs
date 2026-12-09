@@ -479,6 +479,10 @@ fn main() -> ExitCode {
             );
             tokio::task::spawn_blocking(desktop_mode::keychain_self_test);
         }
+        // MCP server icons (gh-2533) persist next to the catalog's icons.
+        termul_manager_lib::mcp_server_icon::init(
+            data_paths.state_dir.join("mcp-catalog").join("server-icons"),
+        );
         tokio::spawn(termul_manager_lib::mcp_catalog::McpCatalogService::run(
             data_paths.state_dir.join("mcp-catalog"),
         ));

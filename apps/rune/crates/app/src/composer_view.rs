@@ -48,6 +48,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         view::PLACEHOLDER
     };
     let spec = Spec {
+        chat: matches!(host, Host::Chat(_)),
         key: host.key(),
         edit: &draft.edit,
         place,
@@ -64,7 +65,9 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
             || match host {
                 Host::Launcher(id) => s.composer.launching.is_some() || !s.launcher_ready(id),
                 // A clean stop keeps its field: the first keystroke resumes it.
-                Host::Chat(id) => !s.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)),
+                // An empty chat starting again elsewhere keeps the draft it sent until the new chat
+                // takes its tab: edits made meanwhile would be lost.
+                Host::Chat(id) => !s.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
             },
         placeholder: placeholder.to_owned(),
         agent: s.agent_label(host),
@@ -86,7 +89,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         tools_open: draft.tools_open,
         matched: match host {
             Host::Launcher(id) => Some(morph_id(id)),
-            Host::Chat(id) => s.composer.morphed.get(id).map(|project| morph_id(project)),
+            Host::Chat(id) => s.composer.morphed.get(id).map(|project| morph_id(project)).or_else(|| crate::chat_start::morph_id(s, id)),
         },
         queue: s.queue_rows(host),
         // `defaultOpen={!isMobileShell}`.
@@ -176,14 +179,19 @@ fn heading(t: &'static Tokens, project_id: &str, name: &str) -> El {
     }
 }
 
+/// The ASCII glow under the launcher (`AgentLauncher` mounts `AsciiGlow` on every launcher).
+fn glow(t: &'static Tokens, project_id: &str) -> El {
+    ui::glow::backdrop(format!("launcher-glow-{project_id}"), t.colors.foreground, ui::base::shimmer_text::reduced_motion())
+}
+
 /// The launcher's start block (`chat-start.tsx`): the greeting 24 points over the composer,
 /// centred in the free height with a 44-point basis under it, so the block sits 22 points
 /// above the pane's middle (centred in the window, under the tab bar). Rune's `grow` has a
 /// zero basis, so the greeting and the 44 points stand outside the two growing parts.
+/// The glow sits on the full pane, behind that block, so the block's padding does not inset it.
 pub fn launcher(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> El {
     let host = Host::Launcher(project_id.to_owned());
-    col()
-        .key(format!("launcher-{project_id}"))
+    let block = col()
         .w_full()
         .h_full()
         .grow(1.0)
@@ -193,15 +201,15 @@ pub fn launcher(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> 
         .child(heading(t, project_id, name).mb(24.0))
         .child(col().w_full().max_w(680.0).child(composer(s, t, &host, Place::Start)))
         .child(el().key("launcher-bottom").grow(1.0).min_h(0.0))
-        .child(el().key("launcher-tab-bar").h(44.0))
+        .child(el().key("launcher-tab-bar").h(44.0));
+    el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)
 }
 
 /// The phone launcher (Paper "2.6g"): the greeting in the middle of the room above, 28 points
 /// kept under it, and the compact composer at the bottom, 16 points in from the sides.
 pub fn launcher_phone(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> El {
     let host = Host::Launcher(project_id.to_owned());
-    col()
-        .key(format!("launcher-{project_id}"))
+    let block = col()
         .w_full()
         .h_full()
         .grow(1.0)
@@ -222,5 +230,6 @@ pub fn launcher_phone(s: &State, t: &'static Tokens, project_id: &str, name: &st
                 .px(16.0)
                 .pb(24.0)
                 .child(composer(s, t, &host, Place::Phone)),
-        )
+        );
+    el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)
 }

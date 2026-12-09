@@ -2,6 +2,7 @@
 //! and Worktree symlinks, and the footer that holds Save and Discard while the draft is dirty.
 //! Accounts and Browser are later units' pages. The window frame is `settings_view`.
 
+use ui::overlay::FieldMenu as _;
 use model::settings::project::{self, NO_SHELL};
 use rune::{El, TextEdit, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -48,7 +49,7 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, label: String, placeholder: &st
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.6))
-        .focus_ring(2.0, -1.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 /// A `SettingsRow` that stacks under 35rem, as on a phone.
@@ -59,15 +60,15 @@ fn responsive(t: &Tokens, phone: bool, key: &str, label: &str, description: &str
 fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let ui = &s.project_ui;
     let sized = |e: El| if phone { e.grow(1.0).min_w(0.0) } else { e.w(240.0) };
-    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit(|s: &mut State| &mut s.project_ui.name));
-    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit(|s: &mut State| &mut s.project_ui.path));
+    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit_menu(|s: &mut State| &mut s.project_ui.name));
+    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit_menu(|s: &mut State| &mut s.project_ui.path));
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
         .build(t)
         .key("browse")
         .h(if phone { 44.0 } else { 32.0 })
-        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
     let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.project_ui.color = colour.to_owned());
     vec![described(
         t,
@@ -162,17 +163,17 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .items_center()
                 .child(
                     field(t, &v.key, format!("Name of {name}"), "KEY", true, phone)
-                        .key("key")
+                        .key(format!("env-key-{i}"))
                         .w_frac(0.4)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].key),
+                        .on_edit_menu(move |s: &mut State| &mut s.project_ui.env[i].key),
                 )
                 .child(
                     field(t, &v.value, format!("Value of {name}"), "value", true, phone)
-                        .key("value")
+                        .key(format!("env-value-{i}"))
                         .grow(1.0)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].value),
+                        .on_edit_menu(move |s: &mut State| &mut s.project_ui.env[i].value),
                 )
                 .child(remove_button(t, format!("Remove {name}"), phone).on_press(move |s: &mut State| s.remove_env_var(i)))
         })
@@ -224,10 +225,10 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
                 .items_center()
                 .child(
                     field(t, d, format!("Path of {name}"), "node_modules", true, false)
-                        .key("path")
+                        .key(format!("dir-path-{i}"))
                         .grow(1.0)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.dirs[i]),
+                        .on_edit_menu(move |s: &mut State| &mut s.project_ui.dirs[i]),
                 )
                 .child(remove_button(t, format!("Remove {name}"), false).on_press(move |s: &mut State| s.remove_symlink_dir(i)))
         })
