@@ -21,7 +21,7 @@ use crate::agent_icon::{AgentIconData, AgentIcons};
 
 pub use chip::selector_chip;
 pub use panel::selector_panel;
-pub use rows::tab_icon_data;
+pub use rows::{edit_flyout_id, is_edit_flyout, tab_icon_data};
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub struct SelectorSpec<'a> {
     pub pinned_name: String,
     /// Set of `favorite_id` keys currently starred.
     pub starred_ids: BTreeSet<String>,
-    /// Open flyout id (`"edit"` or a footer option id).
+    /// Open flyout id: a row's [`edit_flyout_id`] or a footer option id.
     pub open_flyout: Option<String>,
     /// When set, replaces the list body with `PanelAgentSetup`.
     pub setup: Option<SetupView<'a>>,

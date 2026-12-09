@@ -25,6 +25,7 @@ pub fn selector_panel<S: 'static>(
     t: &'static Tokens,
     spec: &SelectorSpec<'_>,
     hooks: &SelectorHooks<S>,
+    layer: &mut Vec<El>,
 ) -> El {
     let c = &t.colors;
     let p = &spec.projection;
@@ -33,7 +34,7 @@ pub fn selector_panel<S: 'static>(
 
     let search_band = search_bar(t, spec, hooks);
     let tab_strip = tab_strip(t, spec, hooks);
-    let body = panel_body(t, spec, hooks);
+    let body = panel_body(t, spec, hooks, layer);
 
     let list = col()
         .key(format!("{key}-selector-list"))
@@ -91,12 +92,13 @@ pub fn selector_panel<S: 'static>(
                     favorite_key: None,
                     starred: false,
                     edit_sections: Some(&spec.edit_sections),
-                    flyout_open: spec.open_flyout.as_deref() == Some("edit"),
+                    open_flyout: spec.open_flyout.as_deref(),
                     pick_config: p.effective_id.clone(),
                     pick_model: spec.model_value.clone().unwrap_or_default(),
                     pick_values: None,
                 },
                 hooks,
+                layer,
             ));
         panel = panel.child(pinned);
     }
@@ -110,6 +112,7 @@ pub fn selector_panel<S: 'static>(
             spec.disabled,
             spec.touch,
             hooks,
+            layer,
         )
     {
         panel = panel.child(opts);
@@ -156,6 +159,7 @@ fn panel_body<S: 'static>(
     t: &'static Tokens,
     spec: &SelectorSpec<'_>,
     hooks: &SelectorHooks<S>,
+    layer: &mut Vec<El>,
 ) -> El {
     let key = &spec.key;
     if let Some(setup) = &spec.setup {
@@ -236,12 +240,13 @@ fn panel_body<S: 'static>(
                         favorite_key: fk,
                         starred,
                         edit_sections: selected.then_some(spec.edit_sections.as_slice()),
-                        flyout_open: selected && spec.open_flyout.as_deref() == Some("edit"),
+                        open_flyout: spec.open_flyout.as_deref(),
                         pick_config: p.effective_id.clone(),
                         pick_model: model.value.clone(),
                         pick_values: None,
                     },
                     hooks,
+                    layer,
                 ));
                 idx += 1;
             }
@@ -268,12 +273,13 @@ fn panel_body<S: 'static>(
                         favorite_key: fk,
                         starred,
                         edit_sections: None,
-                        flyout_open: false,
+                        open_flyout: spec.open_flyout.as_deref(),
                         pick_config: Some(hit.config_id.clone()),
                         pick_model: hit.model.value.clone(),
                         pick_values: None,
                     },
                     hooks,
+                    layer,
                 ));
                 idx += 1;
             }
@@ -366,14 +372,13 @@ fn panel_body<S: 'static>(
                                 starred: true,
                                 edit_sections: (same_eff && selected)
                                     .then_some(spec.edit_sections.as_slice()),
-                                flyout_open: same_eff
-                                    && selected
-                                    && spec.open_flyout.as_deref() == Some("edit"),
+                                open_flyout: spec.open_flyout.as_deref(),
                                 pick_config: Some(fav.config_id.clone()),
                                 pick_model: fav.model.value.clone(),
                                 pick_values: fav.favorite.options.clone(),
                             },
                             hooks,
+                            layer,
                         ));
                     }
                     let heading = p
@@ -410,12 +415,13 @@ fn panel_body<S: 'static>(
                             favorite_key: fk,
                             starred,
                             edit_sections: selected.then_some(spec.edit_sections.as_slice()),
-                            flyout_open: selected && spec.open_flyout.as_deref() == Some("edit"),
+                            open_flyout: spec.open_flyout.as_deref(),
                             pick_config: p.effective_id.clone(),
                             pick_model: model.value.clone(),
                             pick_values: None,
                         },
                         hooks,
+                        layer,
                     ));
                 }
                 if let Some(st) = stale
@@ -469,12 +475,13 @@ fn panel_body<S: 'static>(
                             favorite_key: fk,
                             starred,
                             edit_sections: None,
-                            flyout_open: false,
+                            open_flyout: spec.open_flyout.as_deref(),
                             pick_config: p.view_id.clone(),
                             pick_model: model.value.clone(),
                             pick_values: None,
                         },
                         hooks,
+                        layer,
                     ));
                 }
             } else {
@@ -525,12 +532,13 @@ fn panel_body<S: 'static>(
                         favorite_key: fk,
                         starred,
                         edit_sections: None,
-                        flyout_open: false,
+                        open_flyout: spec.open_flyout.as_deref(),
                         pick_config: p.view_id.clone(),
                         pick_model: model.value.clone(),
                         pick_values: None,
                     },
                     hooks,
+                    layer,
                 ));
             }
             if *confirming {

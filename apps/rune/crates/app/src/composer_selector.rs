@@ -264,6 +264,12 @@ impl State {
             }
             SelectorAct::ToggleFlyout(id) => self.draft_mut(host).selector.open_flyout = id,
             SelectorAct::SetOption { option_id, value } => {
+                // A footer option's flyout closes on its pick (`OptionRow`); the Edit flyout
+                // stays open for Context and Fast mode (`EditableRow`).
+                let ui = &mut self.draft_mut(host).selector;
+                if ui.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
+                    ui.open_flyout = None;
+                }
                 self.selector_set_option(host, &option_id, Value::String(value))
             }
             SelectorAct::ToggleOption { option_id, checked } => {

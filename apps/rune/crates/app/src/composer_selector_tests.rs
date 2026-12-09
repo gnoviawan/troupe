@@ -727,3 +727,186 @@ fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     s.launcher_warm();
     assert_eq!(store_calls_of(&s, WsRequestType::SpawnAgent).len(), 1, "a key already preparing is left alone");
 }
+
+/// The launcher's panel open on a 1280 × 800 window over agent 1's warm session: Sonnet (picked)
+/// and Opus, Thinking at High of Low, Medium and High, and a footer Style choice.
+fn effort_panel() -> (rune::Runtime<crate::State>, Host) {
+    let (mut s, host) = with_catalog();
+    s.open_new_chat(None, None, "test");
+    let cwd = s.selector_ctx(&host).cwd;
+    s.install_new_chat("warm-a", "agent-a");
+    let options = json!([
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+          "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" }] },
+        { "id": "style", "name": "Style", "type": "select", "currentValue": "terse",
+          "options": [{ "value": "terse", "name": "Terse" }, { "value": "chatty", "name": "Chatty" }] }
+    ]);
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [
+        { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+    ]});
+    let session = s.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
+    session.rest.insert("configOptions".into(), options);
+    session.rest.insert("models".into(), models);
+    s.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.frame(0.1);
+    (rt, host)
+}
+
+fn element(rt: &rune::Runtime<crate::State>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// The first text drawn under the element keyed `key`.
+fn text_under(rt: &rune::Runtime<crate::State>, key: &str) -> String {
+    let parent = element(rt, key);
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.path.starts_with(&parent.path))
+        .find_map(|e| e.text)
+        .unwrap_or_default()
+}
+
+fn focused(rt: &rune::Runtime<crate::State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+}
+
+fn press(rt: &mut rune::Runtime<crate::State>, key: rune::Key) {
+    rt.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn open_flyout(rt: &rune::Runtime<crate::State>, host: &Host) -> Option<String> {
+    rt.state.draft(host).and_then(|d| d.selector.open_flyout.clone())
+}
+
+#[test]
+fn the_effort_picker_opens_in_a_flyout_beside_the_model_row_not_inline() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    let panel = element(&rt, &format!("{key}-agent-menu-content"));
+    let below = element(&rt, &format!("{key}-model-opus")).rect;
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "High", "Edit shows the Thinking level");
+
+    crate::tests::tap(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), Some(ui::composer::selector::edit_flyout_id(&row)));
+    assert_eq!(element(&rt, &format!("{row}-edit")).expanded, Some(true));
+
+    // `side="right" align="start" alignOffset={-4} sideOffset={8}`, 180 to 256 wide, out of the panel.
+    let surface = element(&rt, &format!("{row}-flyout-surface"));
+    let anchor = element(&rt, &row).rect;
+    assert!((surface.rect[0] - (anchor[0] + anchor[2] + 8.0)).abs() < 1.0, "8 right of the row: {surface:?} {anchor:?}");
+    assert!((surface.rect[1] - (anchor[1] - 4.0)).abs() < 1.0, "the first choice lines up with the row: {surface:?}");
+    assert!((180.0..=256.0).contains(&surface.rect[2]), "width {}", surface.rect[2]);
+    assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
+    // No inline expand: the list and the panel keep their size and places.
+    assert!(!crate::tests::present(&rt, &format!("{row}-wrap")), "no inline drawer");
+    assert_eq!(element(&rt, &format!("{key}-model-opus")).rect, below, "the next row stays put");
+    assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
+
+    // One section: the menu takes its name, the choices in the agent's order, the picked one filled.
+    let menu = element(&rt, &format!("{row}-flyout"));
+    assert_eq!((menu.role, menu.label.as_deref()), ("menu", Some("Thinking")));
+    let items: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.role == "menuitemradio" && e.path.starts_with(&menu.path))
+        .filter_map(|e| e.label)
+        .collect();
+    assert_eq!(items, ["Low", "Medium", "High"]);
+    assert!(element(&rt, &format!("{row}-flyout-thinking-high")).fill.a > 0.0, "the picked choice is filled");
+    assert_eq!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a, 0.0);
+    assert_eq!(focused(&rt).as_deref(), Some(format!("{row}-flyout-thinking-high").as_str()), "focus starts on the checked choice");
+
+    // A pick sets the level and the flyout stays open for the model's other options.
+    crate::tests::tap(&mut rt, &format!("{row}-flyout-thinking-low"));
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["configValues"]["effort"], "low");
+    assert_eq!(open_flyout(&rt, &host), Some(ui::composer::selector::edit_flyout_id(&row)), "the Edit flyout stays open");
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low");
+}
+
+#[test]
+fn the_effort_flyout_keyboard_matches_the_classic_picker() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    let choice = |v: &str| format!("{row}-flyout-thinking-{v}");
+
+    // Right on the active model's row opens its flyout on the checked choice.
+    rt.update(|_, tx| tx.focus(format!("{key}-model-sonnet-btn"), true));
+    rt.frame(0.016);
+    press(&mut rt, rune::Key::Right);
+    assert_eq!(open_flyout(&rt, &host), Some(ui::composer::selector::edit_flyout_id(&row)));
+    assert_eq!(focused(&rt), Some(choice("high")));
+    // Up, Down, Home and End move among the choices and stop at the ends.
+    press(&mut rt, rune::Key::Down);
+    assert_eq!(focused(&rt), Some(choice("high")), "Down stops at the last");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(choice("medium")));
+    press(&mut rt, rune::Key::Home);
+    assert_eq!(focused(&rt), Some(choice("low")));
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(choice("low")), "Up stops at the first");
+    press(&mut rt, rune::Key::End);
+    assert_eq!(focused(&rt), Some(choice("high")));
+
+    // Left closes it and focus goes back to the row; the panel stays open.
+    press(&mut rt, rune::Key::Left);
+    assert_eq!(open_flyout(&rt, &host), None);
+    assert!(!crate::tests::present(&rt, &format!("{row}-flyout-surface")));
+    assert_eq!(focused(&rt), Some(format!("{row}-btn")));
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "the panel stays open");
+
+    // Escape closes the flyout before the panel, then the panel.
+    press(&mut rt, rune::Key::Right);
+    assert_eq!(focused(&rt), Some(choice("high")));
+    press(&mut rt, rune::Key::Escape);
+    assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+    assert_eq!(focused(&rt), Some(format!("{row}-btn")));
+    press(&mut rt, rune::Key::Escape);
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "a second Escape closes the panel");
+}
+
+#[test]
+fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let opt = format!("{key}-opt-style");
+    assert_eq!(element(&rt, &opt).label.as_deref(), Some("Style: Terse"));
+    let panel = element(&rt, &format!("{key}-agent-menu-content"));
+
+    crate::tests::tap(&mut rt, &opt);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    let surface = element(&rt, &format!("{key}-opt-flyout-style-surface"));
+    let anchor = element(&rt, &opt).rect;
+    assert!(surface.rect[0] >= anchor[0] + anchor[2], "beside the row: {surface:?} {anchor:?}");
+    assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
+    assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
+    assert_eq!(element(&rt, &format!("{key}-opt-flyout-style")).label.as_deref(), Some("Style"));
+    assert_eq!(focused(&rt), Some(format!("{key}-opt-flyout-style-style-terse")));
+
+    // A pick closes it and focus goes back to the row (`OptionRow`).
+    crate::tests::tap(&mut rt, &format!("{key}-opt-flyout-style-style-chatty"));
+    assert_eq!(open_flyout(&rt, &host), None);
+    assert!(!crate::tests::present(&rt, &format!("{key}-opt-flyout-style-surface")));
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["configValues"]["style"], "chatty");
+
+    // Right on the row opens it again; a press elsewhere in the panel closes only the flyout.
+    rt.update(|_, tx| tx.focus(opt.clone(), true));
+    rt.frame(0.016);
+    press(&mut rt, rune::Key::Right);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    crate::tests::tap(&mut rt, &format!("{key}-selector-search"));
+    assert_eq!(open_flyout(&rt, &host), None, "a press outside closes the flyout");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and not the panel");
+}

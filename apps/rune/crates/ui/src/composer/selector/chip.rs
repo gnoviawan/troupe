@@ -120,15 +120,22 @@ pub fn selector_chip<S: 'static>(
                 on(s, SelectorAct::Open(next_open), tx);
             });
         }
-        Popover::new(format!("{}-agent-menu", spec.key), pill)
+        // The option flyouts anchor to rows inside the panel, so they mount after it.
+        let mut flyouts = Vec::new();
+        let panel = selector_panel(t, spec, hooks, &mut flyouts);
+        let trigger = Popover::new(format!("{}-agent-menu", spec.key), pill)
             .label("Agent and model selector")
             .width(300.0)
             .padding(0.0)
             .placement(Placement::TopEnd)
             .open(spec.open)
-            .child(selector_panel(t, spec, hooks))
+            .child(panel)
             .on_close(on_close)
-            .build(t, layer)
+            .build(t, layer);
+        if spec.open {
+            layer.extend(flyouts);
+        }
+        trigger
     };
 
     if !spec.armed {
