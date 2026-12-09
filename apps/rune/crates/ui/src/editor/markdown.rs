@@ -10,7 +10,7 @@ use troupe_editor::{Command, Selection};
 
 use super::{Editors, HtmlMode};
 use super::view::{Get, Lens, Lines, line_row};
-use crate::type_::{mono, sans};
+use crate::type_::sans;
 use model::editor::markdown::{self as md, Block, Kind};
 
 /// The document column's widest measure and its side padding.
@@ -37,7 +37,9 @@ pub(super) fn pieces(blocks: &[Block], caret_line: usize, editing: bool) -> Vec<
             out.push(Piece::Source(caret_line..caret_line + 1));
             blank_shown = true;
         }
-        out.push(if active == Some(i) { Piece::Source(block.lines.clone()) } else { Piece::Rendered(i) });
+        // Front matter stays the properties editor. React never turns it into source lines.
+        let source = active == Some(i) && block.kind != Kind::Frontmatter;
+        out.push(if source { Piece::Source(block.lines.clone()) } else { Piece::Rendered(i) });
     }
     if !blank_shown {
         out.push(Piece::Source(caret_line..caret_line + 1));
@@ -60,7 +62,7 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     for (n, piece) in pieces(&blocks, caret_line, editing).into_iter().enumerate() {
         page = page.child(match piece {
             Piece::Source(lines) => source(editors, lens, t, path, lines, n),
-            Piece::Rendered(i) => rendered(t, lens, path, rope, &blocks[i], i, editors.images.as_ref()),
+            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, editors.images.as_ref()),
         });
     }
     let end = path.to_owned();
@@ -96,25 +98,32 @@ fn source<S: 'static>(editors: &Editors, lens: Lens<S>, t: &'static Tokens, path
 }
 
 /// A block drawn as the reader sees it; a press puts the caret at its start.
-fn rendered<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, images: Option<&super::Images>) -> El {
+fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, images: Option<&super::Images>) -> El {
     let src = md::source(rope, block);
     let start = rope.line_to_char(block.lines.start);
-    let body = match block.kind {
-        Kind::Frontmatter => properties(t, &src),
-        _ => crate::markdown::markdown::<S>(t, src, false, &hooks(path, images)).render(&crate::markdown::markdown_style(t)),
+    let frontmatter = block.kind == Kind::Frontmatter;
+    let body = if frontmatter {
+        super::frontmatter::panel(editors, t, lens, path, &src)
+    } else {
+        crate::markdown::markdown::<S>(t, src, false, &hooks(path, images)).render(&crate::markdown::markdown_style(t))
     };
     let pressed = path.to_owned();
-    col()
+    let mut block_el = col()
         .key(format!("markdown-block-{i}-{}", block.lines.start))
         .w_full()
         .min_w(0.0)
-        .child(body)
-        .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+        .child(body);
+    // A press on the properties editor stays in its fields. Other blocks put the caret
+    // at their start so the block becomes source.
+    if !frontmatter {
+        block_el = block_el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
             if d.phase == Phase::Down {
                 lens(s).press(&pressed, start, false);
                 tx.focus(super::surface_key(&pressed), false);
             }
-        })
+        });
+    }
+    block_el
 }
 
 /// The preview's Markdown hooks: images resolve against `path` through the app's store.
@@ -125,21 +134,6 @@ fn hooks<S>(path: &str, images: Option<&super::Images>) -> crate::markdown::Hook
         hooks.images = std::rc::Rc::new(move |src: &str| images(&file, src));
     }
     hooks
-}
-
-/// Front matter as `FrontmatterProperties` lists it: each key beside its value.
-fn properties(t: &'static Tokens, src: &str) -> El {
-    let c = &t.colors;
-    let mut list = col().w_full().gap(4.0).py(8.0).mb(12.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border);
-    for (key, value) in md::properties(src) {
-        list = list.child(
-            row()
-                .gap(12.0)
-                .child(text(key).font(sans(13.0, 500.0, 20.0)).color(c.muted_foreground).w(140.0))
-                .child(text(value).font(mono(13.0, 400.0, 20.0)).color(c.foreground).grow(1.0).min_w(0.0)),
-        );
-    }
-    list
 }
 
 /// The phone shell's editor state the toolbar's Save button reads (`EditorToolbar`).

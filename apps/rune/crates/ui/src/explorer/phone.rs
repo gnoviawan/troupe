@@ -125,8 +125,8 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
                 x.step(Event::Browse(d.clone()));
             }
         });
-        new_file = new_file.on_press_tx(move |s: &mut S, tx: &mut Tx| start_create(s, lens, file_dir.clone(), Kind::File, tx));
-        new_folder = new_folder.on_press_tx(move |s: &mut S, tx: &mut Tx| start_create(s, lens, folder_dir.clone(), Kind::Folder, tx));
+        new_file = new_file.on_press(move |s: &mut S, tx: &mut Tx| start_create(s, lens, file_dir.clone(), Kind::File, tx));
+        new_folder = new_folder.on_press(move |s: &mut S, tx: &mut Tx| start_create(s, lens, folder_dir.clone(), Kind::Folder, tx));
     }
     let toolbar = row()
         .key("phone-files-toolbar")

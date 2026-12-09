@@ -612,7 +612,7 @@ fn panel_body<S: 'static>(
                                 .build(t)
                                 .key(format!("{key}-retry"))
                                 .w_full()
-                                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                                .on_press(move |s: &mut S, tx: &mut Tx| {
                                     on(s, SelectorAct::RetryModels, tx);
                                 }),
                         ),

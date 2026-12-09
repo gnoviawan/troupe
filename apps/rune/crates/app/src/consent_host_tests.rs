@@ -328,29 +328,39 @@ fn a_ticket_armed_on_the_strip_waits_again_in_the_chat_card() {
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "armed in the chat: the answer goes");
 }
 
-/// The one direct `El::modal` call: the helper's, in `ui/src/overlay/mod.rs`.
-const MODAL_HELPER: &str = "e.child(point).modal(click_outside, dismiss)";
-
-/// The lines of `src` that call `El::modal` or `El::modal_tx` directly, in any spelling.
-fn raw_modal_calls(src: &str) -> Vec<&str> {
-    src.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with("//"))
-        .filter(|l| [".modal(", ".modal::<", ".modal_tx(", ".modal_tx::<", "El::modal"].iter().any(|p| l.contains(p)))
-        .collect()
+/// The calls in `src` that reach `El::modal` or `El::modal_tx` directly, in any spelling and
+/// across line breaks: comment lines dropped, then all whitespace, so `.modal\n    (` counts.
+/// Each is the call's text from the method name on, whitespace removed.
+fn raw_modal_calls(src: &str) -> Vec<String> {
+    let compact: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(str::chars).filter(|c| !c.is_whitespace()).collect();
+    let patterns = [".modal(", ".modal::<", ".modal_tx(", ".modal_tx::<", "El::modal"];
+    let mut calls = Vec::new();
+    let mut from = 0;
+    while let Some((at, pattern)) = patterns.iter().filter_map(|p| compact[from..].find(p).map(|i| (from + i, *p))).min_by_key(|(i, _)| *i) {
+        let end = compact[at..].find(')').map_or(compact.len(), |i| at + i + 1);
+        calls.push(compact[at..end].to_owned());
+        from = at + pattern.len();
+    }
+    calls
 }
+
+/// The helper's own call, as [`raw_modal_calls`] reads it.
+const MODAL_HELPER_CALL: &str = ".modal(click_outside,dismiss)";
 
 #[test]
 fn the_raw_modal_guard_catches_every_spelling_of_a_direct_call() {
-    for call in [
-        "panel.modal(click_outside, dismiss)",
-        "panel.modal(true, |s: &mut State| s.close(KEY))",
-        ".modal(",
-        "panel.modal::<State>(false, f)",
-        "panel.modal_tx(true, tx)",
-        "El::modal(panel, true, f)",
+    for (call, read) in [
+        ("panel.modal(click_outside, dismiss)", ".modal(click_outside,dismiss)"),
+        ("panel.modal(true, |s: &mut State| s.close(KEY))", ".modal(true,|s:&mutState|s.close(KEY)"),
+        ("panel.modal::<State>(false, f)", ".modal::<State>(false,f)"),
+        ("panel.modal_tx(true, tx)", ".modal_tx(true,tx)"),
+        ("El::modal(panel, true, f)", "El::modal(panel,true,f)"),
+        // #2500 (5): a line break before `(` or around the dot no longer slips past.
+        ("panel\n    .modal\n    (true, f)", ".modal(true,f)"),
+        ("panel.\n    modal(true, f)", ".modal(true,f)"),
+        ("panel.modal (true, f)", ".modal(true,f)"),
     ] {
-        assert_eq!(raw_modal_calls(call), [call.trim()], "{call}");
+        assert_eq!(raw_modal_calls(call), [read], "{call:?}");
     }
     for fine in ["close.surface(panel)", "panel.modal_surface(true, f)", "ui::overlay::modal(panel, true, f)", "// [`El::modal`]"] {
         assert!(raw_modal_calls(fine).is_empty(), "{fine}");
@@ -370,7 +380,7 @@ fn every_modal_surface_is_noted_for_the_corner_host() {
                 let src = std::fs::read_to_string(&path).expect("a source file");
                 let helper = path.ends_with("ui/src/overlay/mod.rs");
                 for call in raw_modal_calls(&src) {
-                    if !(helper && call == MODAL_HELPER) {
+                    if !(helper && call == MODAL_HELPER_CALL) {
                         out.push(format!("{}: {call}", path.display()));
                     }
                 }
@@ -384,7 +394,7 @@ fn every_modal_surface_is_noted_for_the_corner_host() {
     }
     assert!(raw.is_empty(), "raw El::modal calls skip the corner host: {raw:?}");
     let helper = std::fs::read_to_string(crates.join("ui/src/overlay/mod.rs")).expect("the overlay module");
-    assert_eq!(raw_modal_calls(&helper), [MODAL_HELPER], "the helper makes the one direct call");
+    assert_eq!(raw_modal_calls(&helper), [MODAL_HELPER_CALL], "the helper makes the one direct call");
 }
 
 fn comu_permission(session: &str, request: &str) -> Value {
@@ -525,4 +535,89 @@ fn a_resubscribe_restores_a_browser_consent_and_an_agent_approval() {
     assert!(present(&rt, "browser-consent-host:ticket-1"), "the browser consent is back in the chat");
     assert!(rt.state.chat.acp.pending_permissions.contains_key("perm-1"), "the approval is back");
     assert!(!rt.state.chat.acp.pending_permissions.contains_key("host:ticket-1"), "the browser ticket is not an approval");
+}
+
+/// #2500 (1): a rail hover panel floats over the rail without covering the workspace. React
+/// doesn't count it as an interface overlay, so the chat keeps hosting its consent card.
+#[test]
+fn a_rail_hover_panel_leaves_the_card_in_the_chat() {
+    let mut rt = chat();
+    set(&mut rt, |s| s.layout.record.rail_expanded = false);
+    comu_ticket(&mut rt, "chat-1", "host:comu-11");
+    assert!(present(&rt, "comu-consent-host:comu-11"));
+    rt.update_if(|s, _| {
+        s.now = 50.0;
+        s.peek_hover(model::rail_peek::Target::Card("p-a".into()), true);
+        let at = s.now + model::rail_peek::OPEN_DELAY;
+        s.rail_peek_tick(at, None);
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(present(&rt, "rail-project-card"), "the project card floats over the rail");
+    assert!(present(&rt, "comu-consent-host:comu-11"), "the chat still hosts the card");
+    assert!(!present(&rt, "comu-consent-card-host"), "no corner copy for a floating panel");
+}
+
+/// #2500 (2): `ComuConsentCardHost` mounts outside the router, so an unknown route still
+/// answers a pending consent from the corner.
+#[test]
+fn an_unknown_route_answers_a_consent_from_the_corner() {
+    let mut rt = chat();
+    comu_ticket(&mut rt, "chat-1", "host:comu-12");
+    set(&mut rt, |s| s.route = crate::Route::NotFound("/nope".into()));
+    assert!(present(&rt, "comu-consent-corner-host:comu-12"), "the corner hosts it on the not-found page");
+    arm_consents(&mut rt);
+    tap(&mut rt, "comu-consent-corner-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:comu-12", "optionId": "allow_session" })]
+    );
+}
+
+/// #2500 (3): a press on a card that has not armed yet is swallowed by the card. It sends
+/// nothing, and it does not fall through to the modal's scrim beneath, which would close it.
+#[test]
+fn an_early_press_on_the_corner_card_is_swallowed_not_passed_to_the_modal() {
+    let mut rt = chat();
+    let field = new_project_open(&mut rt);
+    comu_ticket(&mut rt, "chat-1", "host:comu-17");
+    arm_poll(&mut rt);
+    assert!(present(&rt, "comu-consent-corner-host:comu-17"));
+    tap(&mut rt, "comu-consent-corner-allow_session");
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "too early: nothing sent");
+    assert!(rt.state.overlays.is_open(NEW_PROJECT), "the press did not reach the scrim under the card");
+    assert_eq!(focused(&rt), Some(field), "nor move focus out of the dialog");
+    assert!(present(&rt, "comu-consent-corner-host:comu-17"), "the card waits");
+}
+
+/// #2500 (4): a modal opened from a modal (New project, then its folder picker) with a corner
+/// card pending: the card paints above the top modal, takes a press there, and Escape closes
+/// only the top modal.
+#[test]
+fn a_nested_modal_keeps_the_corner_card_above_it_and_escape_closes_only_the_top() {
+    let mut rt = chat();
+    new_project_open(&mut rt);
+    comu_ticket(&mut rt, "chat-1", "host:comu-18");
+    set(&mut rt, |s| s.open_picker(crate::new_project::PickFor::NewProject));
+    rt.frame(rt.state.now + 0.5);
+    arm_poll(&mut rt);
+    assert!(rt.state.overlays.is_open(crate::new_project::PICKER), "the picker opened over the dialog");
+    assert!(present(&rt, "comu-consent-corner-host:comu-18"), "the card paints above the top modal");
+    let card = rect(&rt, "comu-consent-corner-allow_session");
+    let top = rt.element_at(card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
+    let path = top.as_ref().map(|p| p.path().to_owned()).unwrap_or_default();
+    assert!(path.contains("comu-consent-card-host"), "the card is on top where it sits: {path}");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(rt.state.now + 0.5);
+    assert!(!rt.state.overlays.is_open(crate::new_project::PICKER), "Escape closed the picker");
+    assert!(rt.state.overlays.is_open(NEW_PROJECT), "and only the picker");
+    assert!(present(&rt, "comu-consent-corner-host:comu-18"), "the card still waits above the dialog");
+    arm_consents(&mut rt);
+    tap(&mut rt, "comu-consent-corner-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:comu-18", "optionId": "allow_session" })]
+    );
+    assert!(rt.state.overlays.is_open(NEW_PROJECT), "answering leaves the dialog open");
 }

@@ -87,6 +87,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'rail.new-project-modal',
   'rail.new-group',
   'rail.chat-menu',
+  'rail.pop-out',
+  'chat.thread-window',
   'theme.picker',
   'shortcuts.menu',
   'phone.drawer',
@@ -101,6 +103,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'terminal.open',
   'chat.transcript',
   'chat.image-gallery',
+  'chat.subagents-running',
   'chat.table-download',
   'composer.mention',
   'composer.slash',
@@ -145,7 +148,9 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'explorer.inline-name',
   'explorer.create-during-search',
   'editor.fold',
-  'editor.svg'
+  'editor.svg',
+  'editor.frontmatter',
+  'editor.outline-depth'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

@@ -46,7 +46,7 @@ pub fn bar(s: &State, t: &'static Tokens, id: &str) -> El {
         .build(t)
         .key("terminal-keys-paste")
         .px(12.0)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.key_bar_paste(&paste_id, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| s.key_bar_paste(&paste_id, tx));
     let mut group = row()
         .key("terminal-keys")
         .role("group")
@@ -74,7 +74,7 @@ pub fn bar(s: &State, t: &'static Tokens, id: &str) -> El {
                 .fill(c.control_fill)
                 .hover(c.control_fill_hover)
                 .child(rune::text(label).font(mono(14.0, 500.0, 20.0)).color(c.foreground))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.key_bar_write(&id, bytes, tx));
+                .on_press(move |s: &mut State, tx: &mut Tx| s.key_bar_write(&id, bytes, tx));
             lane = lane.child(ui::paint::shadows(key, &t.shadows.shadow_control));
         }
         group = group.child(el().grow(1.0).min_w(0.0).child(lane).scroll_x());

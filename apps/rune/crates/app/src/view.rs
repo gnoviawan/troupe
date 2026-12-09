@@ -74,6 +74,25 @@ fn banded(screen: El, caption: Caption) -> El {
     col().w_full().h_full().child(titlebar_band()).child(screen.grow(1.0).min_h(0.0))
 }
 
+thread_local! {
+    /// How many of this frame's layer entries are floating non-modal panels (a rail hover
+    /// panel, the chat selection button): they don't cover the workspace.
+    static FLOATING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Pushes a floating, non-modal panel onto `layer`. React doesn't count these surfaces as an
+/// interface overlay, so they leave the chat's consent card where it is.
+pub(crate) fn push_floating(layer: &mut Vec<El>, el: El) {
+    FLOATING.with(|f| f.set(f.get() + 1));
+    layer.push(el);
+}
+
+/// Whether an overlay covers the workspace (`useInterfaceOverlayOpen`): a layer entry that is
+/// not a floating panel, or a modal the frame built (the phone drawer).
+fn overlay_open(layer: &[El]) -> bool {
+    layer.len() > FLOATING.with(std::cell::Cell::get) || ui::overlay::take_modal_built()
+}
+
 /// The screen, keyed `ROOT`; its overlays go onto `layer`.
 fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, layer: &mut Vec<El>) -> El {
     // The composers this frame draws record themselves: a page drop lands only in one of them.
@@ -85,6 +104,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.html_previews.shown_now.borrow_mut().clear();
     s.browser.embedded_now.borrow_mut().clear();
     s.zoom.apply(cx);
+    FLOATING.with(|f| f.set(0));
     ui::overlay::history::sync(s.overlays.depth());
     let size = cx.layout_size(ROOT);
     let phone = size.is_some_and(|[w, _]| w <= PHONE_MAX_WIDTH);
@@ -105,10 +125,29 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // A sign-in from the agents step can ask for a browser or device-code step; like
         // React's `BrowserAuthDialogHost`, it draws above the accounts dialogs.
         crate::agent_auth::dialog(s, t, layer);
+        // `ComuConsentCardHost` mounts outside the router, so a consent stays answerable here.
+        // No chat draws on this screen: every pending card goes to the corner.
+        crate::consent_host::corner(s, t, phone, window, true, layer);
+        toaster(s, t, layer);
+        return root.child(banded(screen, caption));
+    }
+    if let Route::ThreadWindow(id) = &s.route {
+        let id = id.clone();
+        let screen = crate::thread_window::screen(s, t, &id, phone);
+        // The chat's own overlays, as in the workspace: phone sheets (model, Add,
+        // message actions), the selection's Add to context, and the staged-image viewer.
+        // No rail sheet can open here, so `sheets` draws only the chat's.
+        crate::phone::sheets(s, t, window, layer);
+        crate::chat_view::layer(s, t, phone, layer);
+        crate::chat_select::selection_layer(s, t, cx, phone, layer);
+        crate::composer_attach::layer(s, t, window, layer);
+        crate::agent_auth::dialog(s, t, layer);
+        crate::link_open::menu(s, t, layer);
         toaster(s, t, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {
+        crate::consent_host::corner(s, t, phone, window, true, layer);
         return root.child(banded(not_found(t, path), caption));
     }
     let glass = !phone && glass_rail(s);
@@ -134,6 +173,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::composer_attach::layer(s, t, window, layer);
     crate::keys::build(s, t, window.1, layer);
     crate::term_menu::build(s, t, layer);
+    ui::editor::layer(s, editors, editors_mut, t, layer);
     crate::tool_strip::menu(s, t, layer);
     crate::strip_qr::overlay(s, t, layer);
     crate::term_close::build(s, t, phone, layer);
@@ -155,21 +195,29 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.browser_layer(t, layer);
     ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
     // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`), and so does a
-    // modal the frame built (the phone drawer).
-    let overlay = !layer.is_empty() || ui::overlay::take_modal_built();
+    // modal the frame built (the phone drawer). Floating panels don't.
+    let overlay = overlay_open(layer);
     s.sync_canvas_slots(cx, phone, overlay);
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
     crate::consent_host::corner(s, t, phone, window, overlay, layer);
-    toaster(s, t, layer);
+    // The open phone drawer is a modal in the frame, and a modal leaves what is outside it
+    // inert: the toasts draw inside it while it is on top (`phone::drawer`).
+    if !(phone && crate::phone::toasts_in_drawer(s)) {
+        toaster(s, t, layer);
+    }
     root
 }
 
 /// The toasts, above every overlay. Like React's `<Toaster />`, which `App.tsx` mounts outside
 /// the setup gate and the router, they draw over the first-run screens too.
 fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    layer.push(
-        row()
+    layer.push(toaster_el(s, t));
+}
+
+/// The toasts' region, pinned to the bottom-right of what holds it.
+pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
+    row()
             .key("toaster-layer")
             .paint_order(1)
             .pin(None, None, Some(16.0), Some(16.0))
@@ -188,10 +236,10 @@ fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);
                         s.fs_watch_action(id);
+                        s.popout_toast_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
-            )),
-    );
+            ))
 }
 
 fn workspace(s: &mut State) -> &mut ui::workspace::Workspace {

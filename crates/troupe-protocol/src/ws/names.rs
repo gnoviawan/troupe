@@ -81,6 +81,11 @@ wire_enum! {
         // messages + matching tool calls so the renderer can install the recent
         // transcript immediately and lazy-load the full payload on scroll-up.
         GetSessionPayloadTail = "get_session_payload_tail",
+        // The next older page of a transcript: `{ sessionId, beforeSeq, limit? }`.
+        // Messages at or before `beforeSeq`, at most `limit` older than the
+        // anchor. The client prepends them on scroll-up. It does not read the
+        // whole log.
+        GetSessionPayloadBefore = "get_session_payload_before",
         // CAP-6 / Story 8: host-owned ACP catalog resolution. The web client
         // resolves the catalog through `list_acp_catalog` (the host's OS/arch/
         // runtime + per-agent `SupportedAcpAgentStatus`) + `set_catalog_opt_in`

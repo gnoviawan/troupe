@@ -478,7 +478,7 @@ fn icon_picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .icon(glyphs("Upload"))
         .build(t)
         .key("upload-svg")
-        .on_press_tx(|s: &mut State, tx| s.custom_agent_icon_upload(tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.custom_agent_icon_upload(tx));
     let mut upload_box = col().key("upload").w_full().pt(8.0).gap(6.0).items_stretch().child(upload);
     if let Some(error) = &ui.icon_error {
         upload_box = upload_box.child(text(error.clone()).key("upload-error").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());

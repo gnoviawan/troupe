@@ -1,7 +1,7 @@
-From 5f37893e3a94337288fbd06fcd59ba9eb295506a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 8 Dec 2026 06:38:59 +0000
-Subject: [PATCH] fix(text_input): a single-line field centres its line
+Subject: [PATCH 3/3] fix(text_input): a single-line field centres its line
 
 A web <input> centres its line in its box. A Rune text field drew it at the
 top of its content box, so a single-line field given a fixed height taller
@@ -22,24 +22,24 @@ Upstream issue: drafted in Troupe's apps/rune/patches/README.md, not filed.
  create mode 100644 crates/rune/src/runtime/single_line_centre_tests.rs
 
 diff --git a/crates/rune/src/runtime.rs b/crates/rune/src/runtime.rs
-index 1100559..4f52a5a 100644
+index 9786e9f0c..56e554d12 100644
 --- a/crates/rune/src/runtime.rs
 +++ b/crates/rune/src/runtime.rs
-@@ -202,6 +202,8 @@ mod grid_tests;
+@@ -282,6 +282,8 @@ mod grid_tracks_tests;
  #[cfg(test)]
  mod truncate_tests;
  #[cfg(test)]
 +mod single_line_centre_tests;
 +#[cfg(test)]
- mod truncate_fade_tests;
+ mod clip_x_tests;
  #[cfg(test)]
- mod line_clamp_tests;
+ mod truncate_fade_tests;
 diff --git a/crates/rune/src/runtime/anchor.rs b/crates/rune/src/runtime/anchor.rs
-index daeb90f..42758d4 100644
+index d1e17ed45..b6fe1a8f4 100644
 --- a/crates/rune/src/runtime/anchor.rs
 +++ b/crates/rune/src/runtime/anchor.rs
-@@ -117,6 +117,22 @@ fn fit_bound(a: &Anchor, t: [f32; 4], len: f32, vp: (f32, f32)) -> Option<f32> {
-     Some((own.max(other) - 0.5).floor().max(0.0))
+@@ -325,6 +325,22 @@ pub(super) fn resolved_placement(
+     (side, align)
  }
  
 +/// A single-line text field taller than its line centres the line in its content box, as a web
@@ -47,7 +47,7 @@ index daeb90f..42758d4 100644
 +/// selection, hit testing and paint all read the line's top from `inset[1]`, so they follow.
 +/// A field whose line fills its box, or a multi-line one, keeps its insets.
 +fn centre_single_line(n: &Node, inset: &mut [f32; 4], h: f32) {
-+    let (Some(input), Some(text)) = (n.input.as_deref(), n.text.as_deref()) else { return };
++    let (Some(input), Some(text)) = (n.input.as_deref(), n.text_spec()) else { return };
 +    if !input.single_line {
 +        return;
 +    }
@@ -61,17 +61,17 @@ index daeb90f..42758d4 100644
  impl Measurement<'_> {
      /// Places every node from `taffy`'s layout: ids, local and window rects, insets, and
      /// anchored overlays beside their anchors.
-@@ -140,6 +156,7 @@ impl Measurement<'_> {
+@@ -349,6 +365,7 @@ impl Measurement<'_> {
              if nodes[i].flow == Flow::Rtl {
                  l.inset.swap(0, 2);
              }
 +            centre_single_line(&nodes[i], &mut l.inset, l.h);
              nodes[i].local = MRect::new(l.x, l.y, l.w, l.h);
-             let (px, py) = nodes[i].parent.map_or((0.0, 0.0), |p| (nodes[p].target[0], nodes[p].target[1]));
+             let (px, py) = nodes[i].parent().map_or((0.0, 0.0), |p| (nodes[p].target[0], nodes[p].target[1]));
              let mut x = px + l.x;
 diff --git a/crates/rune/src/runtime/single_line_centre_tests.rs b/crates/rune/src/runtime/single_line_centre_tests.rs
 new file mode 100644
-index 0000000..0d83803
+index 000000000..0d83803bd
 --- /dev/null
 +++ b/crates/rune/src/runtime/single_line_centre_tests.rs
 @@ -0,0 +1,45 @@

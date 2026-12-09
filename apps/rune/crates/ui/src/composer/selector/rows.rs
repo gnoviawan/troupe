@@ -180,7 +180,7 @@ pub(super) fn dense_model_row<S: 'static>(
         );
     }
     if !args.disabled {
-        main_btn = main_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        main_btn = main_btn.on_press(move |s: &mut S, tx: &mut Tx| {
             on_pick(s, pick_act.clone(), tx);
         });
         // Right on the active model's row opens its Edit flyout, as Edit does (not on touch).
@@ -248,7 +248,7 @@ pub(super) fn dense_model_row<S: 'static>(
             star = star.group_opacity(0.0, 1.0);
         }
         if !args.disabled {
-            star = star.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            star = star.on_press(move |s: &mut S, tx: &mut Tx| {
                 on_fav(s, fav_act.clone(), tx);
             });
         }
@@ -293,7 +293,7 @@ pub(super) fn dense_model_row<S: 'static>(
             edit_btn = crate::paint::shadows(edit_btn.fill(c.keycap_fill), &t.shadows.keycap_shadow);
         }
         if !args.disabled {
-            edit_btn = edit_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| match &next_fly {
+            edit_btn = edit_btn.on_press(move |s: &mut S, tx: &mut Tx| match &next_fly {
                 Some(id) => open_choices(&on_fly, s, id.clone(), first.as_deref(), false, tx),
                 None => on_fly(s, SelectorAct::ToggleFlyout(None), tx),
             });
@@ -380,7 +380,7 @@ pub(super) fn agent_row<S: 'static>(
         );
     }
     if !disabled {
-        r = r.on_press_tx(on_pick);
+        r = r.on_press(on_pick);
     }
     r
 }

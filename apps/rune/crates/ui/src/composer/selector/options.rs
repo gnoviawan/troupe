@@ -316,7 +316,7 @@ fn choice_list<S: 'static>(
                                 .color(c.muted_foreground),
                         );
                     } else if !disabled {
-                        item = item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        item = item.on_press(move |s: &mut S, tx: &mut Tx| {
                             on(
                                 s,
                                 SelectorAct::SetOption {
@@ -384,7 +384,7 @@ fn choice_list<S: 'static>(
                 }
                 item = item.child(sw);
                 if !disabled {
-                    item = item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    item = item.on_press(move |s: &mut S, tx: &mut Tx| {
                         on(
                             s,
                             SelectorAct::ToggleOption {
@@ -458,7 +458,7 @@ pub(super) fn session_options<S: 'static>(
                     let flip_id = option_id.clone();
                     let (me, stops) = (stop_of(section), stops.clone());
                     sw = sw
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             flip(
                                 s,
                                 SelectorAct::ToggleOption {
@@ -490,7 +490,7 @@ pub(super) fn session_options<S: 'static>(
                     )
                     .child(sw);
                 if !disabled {
-                    r = r.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    r = r.on_press(move |s: &mut S, tx: &mut Tx| {
                         on(
                             s,
                             SelectorAct::ToggleOption {
@@ -565,7 +565,7 @@ pub(super) fn session_options<S: 'static>(
                     let opens = id.clone();
                     let (me, stops) = (row_key.clone(), stops.clone());
                     r = r
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| match &next {
+                        .on_press(move |s: &mut S, tx: &mut Tx| match &next {
                             Some(id) => open_choices(&press, s, id.clone(), press_first.as_deref(), false, tx),
                             None => press(s, SelectorAct::ToggleFlyout(None), tx),
                         })

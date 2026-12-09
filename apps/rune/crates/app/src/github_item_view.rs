@@ -172,7 +172,7 @@ fn copy_branch_button(t: &'static Tokens, s: &State, at: &ItemRef, name: &str, p
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(mark, 14.0).color(ink).a11y_hidden())
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.github_copy_branch(&at, &name, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| s.github_copy_branch(&at, &name, tx))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -719,7 +719,7 @@ pub fn item_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
         s.close(ITEM_MENU);
         s.request_link_open(&url);
     }));
-    rows.push(row_of("Copy", "Copy link").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    rows.push(row_of("Copy", "Copy link").on_press(move |s: &mut State, tx: &mut Tx| {
         s.close(ITEM_MENU);
         tx.copy(copy.clone());
         s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Link copied", None);

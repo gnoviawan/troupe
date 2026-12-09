@@ -344,7 +344,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     };
     if form.minimized {
         let (h, rid) = (cx.hooks, cx.id.clone());
-        let resume = resume_button(t, "elicitation-q-resume".into(), phone).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        let resume = resume_button(t, "elicitation-q-resume".into(), phone).on_press(move |s: &mut S, tx: &mut Tx| {
             log::info!("[chat] elicitation questions restored");
             (h.form)(s, &rid).minimized = false;
             tx.focus("elicitation-q-minimize".to_owned(), true);
@@ -404,7 +404,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     };
     let minimize = {
         let (h, rid) = (cx.hooks, cx.id.clone());
-        window_button(t, &i::MINUS, "Minimize questions", "elicitation-q-minimize".into(), phone).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        window_button(t, &i::MINUS, "Minimize questions", "elicitation-q-minimize".into(), phone).on_press(move |s: &mut S, tx: &mut Tx| {
             log::info!("[chat] elicitation questions minimised");
             (h.form)(s, &rid).minimized = true;
             tx.focus("elicitation-q-resume".to_owned(), true);

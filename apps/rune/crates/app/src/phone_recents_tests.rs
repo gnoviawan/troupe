@@ -705,3 +705,22 @@ fn a_rename_and_its_rollback_retitle_the_open_chat_tab() {
         "the rollback retitles it too"
     );
 }
+
+fn drawer_focus(query: &str) -> (bool, bool) {
+    let mut s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({}));
+    s.open_chat("c1");
+    s.phone.query = rune::TextEdit::new(query);
+    let mut rt = runtime_with(s, PHONE);
+    tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    let focused: Vec<_> = rt.elements().into_iter().filter(|e| e.focused && !e.exiting).collect();
+    let close = focused.iter().any(|e| e.key.as_deref() == Some("drawer-close"));
+    let search = focused.iter().any(|e| e.label.as_deref() == Some("Search chats"));
+    (close, search)
+}
+
+#[test]
+fn a_leftover_search_that_hides_the_current_chat_lands_the_drawer_on_close() {
+    assert_eq!(drawer_focus("Title c2"), (true, false), "the row is filtered out: Close takes focus");
+    assert_eq!(drawer_focus(""), (false, false), "the row is listed: it takes focus, not the search");
+}

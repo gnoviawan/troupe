@@ -11,6 +11,9 @@
 //! and `rail_forms`, the theme picker in `theme_picker`, the shortcut menu and the key dispatch
 //! in `keys`, and the phone shell in `phone`. Tabs, panes and the side panel's views are
 //! placeholders here.
+// At Rune 067b993 proving the clip thread's closure `Send` walks wgpu-core's shader
+// validation types past the default depth of 128 (E0275 in `chat_clips.rs`).
+#![recursion_limit = "256"]
 
 #![forbid(unsafe_code)]
 
@@ -196,6 +199,8 @@ mod github_logic;
 mod github_tests;
 mod github_view;
 mod history_host;
+#[cfg(test)]
+mod history_host_tests;
 mod host;
 mod host_motion;
 mod html_preview_host;
@@ -270,6 +275,7 @@ mod rail_peek_view;
 mod rail_project_drag;
 mod rail_read;
 mod rail_view;
+mod thread_window;
 mod remote_hosts;
 mod remote_policy;
 mod session_effects;
@@ -379,7 +385,7 @@ pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
-pub use updater::{UpdaterHooks, set_updater};
+pub use updater::{UpdaterHooks, set_updater, updater_available};
 pub use view::view;
 
 /// What the window shows.
@@ -391,11 +397,16 @@ pub enum Route {
     Snapshots,
     /// The URL named no screen (`*` in the web client's router); holds the path it named.
     NotFound(String),
+    /// One chat in its own window (`#/popout/c/<sessionId>`). No rail, tool strip or tabs.
+    ThreadWindow(String),
 }
 
 impl Route {
     /// The screen a URL hash names, as the web client's hash router reads it.
     pub fn from_hash(hash: &str) -> Route {
+        if let Some(id) = model::thread_window::session_of(hash) {
+            return Route::ThreadWindow(id);
+        }
         match hash.trim_start_matches('#') {
             "" | "/" => Route::Workspace,
             "/snapshots" => Route::Snapshots,
@@ -452,6 +463,10 @@ pub struct State {
     /// The rail or side panel width while its edge is dragged; committed on release.
     pub drag_width: Option<(Edge, f64)>,
     pub chats: Chats,
+    /// The last chat-list read failed, and no list is loaded. A thread window offers Try again.
+    pub(crate) chats_list_error: bool,
+    /// Toast id and session after the browser blocked a pop-up. The action opens a tab.
+    pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
@@ -603,6 +618,8 @@ impl Default for State {
             preview: None,
             drag_width: None,
             chats: Chats::default(),
+            chats_list_error: false,
+            popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
             now: 0.0,
@@ -839,6 +856,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (qr_changed, next_qr) = state.strip_qr_tick();
     changed |= qr_changed;
     state.refocus_after_close(tx);
+    state.focus_new_terminal(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
@@ -866,6 +884,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let focused = tx.focused().map(str::to_owned);
     changed |= state.chat_rename_blur_tick(focused.as_deref());
     changed |= state.explorer_name_blur(focused.as_deref());
+    changed |= state.editors.frontmatter_blur(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.drain_attachments();
