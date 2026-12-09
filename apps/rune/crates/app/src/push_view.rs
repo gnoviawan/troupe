@@ -9,7 +9,7 @@ use ui::type_::sans;
 
 use crate::State;
 use crate::push::{
-    DESCRIPTION_HIDE_CONTENT, LABEL_HIDE_CONTENT, LABEL_TOGGLE, PushStatus,
+    DESCRIPTION_HIDE_CONTENT, LABEL_HIDE_CONTENT, LABEL_TOGGLE, PushStatus, SubscribeKind,
 };
 
 /// Extra rows for `notifications-card` and any status/error notices shown beneath it.
@@ -61,12 +61,24 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
             | PushStatus::Subscribing
             | PushStatus::Unsubscribing
     ) || (status == PushStatus::Denied && s.push.subscription_id.is_some());
-    rows.push(hide_content_row(t, s.push.hide_content, hide_disabled));
+    let hide_pending = s.push.env.is_web
+        && (s.push.hide_content != s.push.confirmed_hide_content
+            || s.push.hide_content_sync_needed
+            || matches!(
+                s.push.subscribe_in_flight,
+                Some(op) if op.kind == SubscribeKind::PrivacyUpdate
+            ));
+    let hide_description = if hide_pending {
+        "Updating notification privacy on the host…"
+    } else {
+        DESCRIPTION_HIDE_CONTENT
+    };
+    rows.push(hide_content_row(t, s.push.hide_content, hide_description, hide_disabled));
 
     (rows, notices)
 }
 
-fn hide_content_row(t: &Tokens, checked: bool, disabled: bool) -> El {
+fn hide_content_row(t: &Tokens, checked: bool, description: &str, disabled: bool) -> El {
     let c = &t.colors;
     let words = col()
         .key("words")
@@ -75,7 +87,7 @@ fn hide_content_row(t: &Tokens, checked: bool, disabled: bool) -> El {
         .gap(2.0)
         .child(text(LABEL_HIDE_CONTENT).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
         .child(
-            text(DESCRIPTION_HIDE_CONTENT)
+            text(description)
                 .font(sans(12.0, 400.0, 16.0))
                 .color(c.muted_foreground)
                 .wrap(),

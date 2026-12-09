@@ -458,4 +458,94 @@ describe('Rune web push bridge', () => {
       message: 'Incomplete push subscription'
     })
   })
+
+  test('subscribe replaces an existing subscription when its applicationServerKey differs', async () => {
+    const oldKey = new Uint8Array([1, 2, 3, 4])
+    const newKey = new Uint8Array([9, 8, 7, 6])
+    const newKeyB64 = Buffer.from(newKey).toString('base64url')
+    const oldKeyB64 = Buffer.from(oldKey).toString('base64url')
+    const p256dh = new Uint8Array(65).fill(3)
+    const auth = new Uint8Array(16).fill(5)
+
+    // 1. Mismatched key unsubscribes the old subscription and creates a fresh one.
+    let unsubscribed = 0
+    let subscribeCalls = 0
+    const staleSub = {
+      endpoint: 'https://push.example/old',
+      options: { applicationServerKey: oldKey.buffer },
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => {
+        unsubscribed += 1
+        return true
+      }
+    }
+    const freshSub = {
+      endpoint: 'https://push.example/new',
+      options: { applicationServerKey: newKey.buffer },
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer)
+    }
+    const mismatchBridge = installPushBridge({
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => staleSub,
+              subscribe: async () => {
+                subscribeCalls += 1
+                return freshSub
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const replaced = JSON.parse(await mismatchBridge.subscribe(newKeyB64))
+    expect(unsubscribed).toBe(1)
+    expect(subscribeCalls).toBe(1)
+    expect(replaced.ok).toBe(true)
+    expect(replaced.subscription.endpoint).toBe('https://push.example/new')
+
+    // 2. Matching key reuses the existing subscription without unsubscribing.
+    let reusedUnsub = 0
+    let reusedSubscribe = 0
+    const matchingSub = {
+      endpoint: 'https://push.example/keep',
+      options: { applicationServerKey: oldKey.buffer },
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => {
+        reusedUnsub += 1
+        return true
+      }
+    }
+    const matchBridge = installPushBridge({
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => matchingSub,
+              subscribe: async () => {
+                reusedSubscribe += 1
+                return freshSub
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const kept = JSON.parse(await matchBridge.subscribe(oldKeyB64))
+    expect(reusedUnsub).toBe(0)
+    expect(reusedSubscribe).toBe(0)
+    expect(kept.ok).toBe(true)
+    expect(kept.subscription.endpoint).toBe('https://push.example/keep')
+  })
 })

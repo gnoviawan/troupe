@@ -373,13 +373,26 @@ function installPushBridge(global = globalThis) {
                 if (!reg?.pushManager) {
                     return JSON.stringify({ ok: false, code: 'unsupported', message: 'PushManager is unavailable' });
                 }
+                const appServerKey = b64urlDecode(vapidPublicKey);
                 let sub = typeof reg.pushManager.getSubscription === 'function'
                     ? await reg.pushManager.getSubscription()
                     : null;
+                if (sub?.options?.applicationServerKey) {
+                    const rawKey = sub.options.applicationServerKey;
+                    const existingKey = ArrayBuffer.isView(rawKey)
+                        ? new Uint8Array(rawKey.buffer, rawKey.byteOffset, rawKey.byteLength)
+                        : new Uint8Array(rawKey);
+                    const sameKey = existingKey.length === appServerKey.length
+                        && existingKey.every((byte, idx) => byte === appServerKey[idx]);
+                    if (!sameKey && typeof sub.unsubscribe === 'function') {
+                        await sub.unsubscribe();
+                        sub = null;
+                    }
+                }
                 if (!sub) {
                     sub = await reg.pushManager.subscribe({
                         userVisibleOnly: true,
-                        applicationServerKey: b64urlDecode(vapidPublicKey),
+                        applicationServerKey: appServerKey,
                     });
                 }
                 const parsed = extractSubscription(sub);

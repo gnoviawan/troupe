@@ -172,8 +172,10 @@ pub(crate) mod storage {
     }
 
     pub fn save_hide_content(hide: bool) {
-        if let Some(store) = store() {
-            let _ = store.set_item(HIDE_KEY, if hide { "true" } else { "false" });
+        if let Some(store) = store()
+            && store.set_item(HIDE_KEY, if hide { "true" } else { "false" }).is_err()
+        {
+            log::warn!("[push] could not save notification privacy preference to localStorage");
         }
     }
 

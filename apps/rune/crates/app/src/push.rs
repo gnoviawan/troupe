@@ -324,10 +324,20 @@ impl State {
         self.push_deep_link_start(search);
     }
 
-    /// Passive environment check: reads capabilities and existing subscription without ever
-    /// prompting the user for notification permission.
+    /// Passive environment check: reads capabilities, cross-tab persisted preferences (when idle),
+    /// and existing subscription without ever prompting the user for notification permission.
     pub(crate) fn push_refresh_env(&mut self) {
         if let Some(env) = bridge::detect() {
+            if self.push.busy == PushBusy::Idle
+                && self.push.subscribe_in_flight.is_none()
+                && !self.push.hide_content_sync_needed
+            {
+                if let Some(hide) = storage::load_hide_content() {
+                    self.push.hide_content = hide;
+                    self.push.confirmed_hide_content = hide;
+                }
+                self.push.subscription_id = storage::load_subscription_id();
+            }
             self.push.env = env;
             if self.push.env.permission == PermissionState::Granted {
                 self.push.existing_lookup_failed = false;
@@ -624,6 +634,10 @@ impl State {
                     self.push.approval = approval;
                 }
                 self.push.busy = PushBusy::Idle;
+                if self.push.hide_content != self.push.confirmed_hide_content {
+                    self.push.hide_content = self.push.confirmed_hide_content;
+                    storage::save_hide_content(self.push.confirmed_hide_content);
+                }
                 self.push.error = Some(error.message);
             }
         }
@@ -796,6 +810,9 @@ impl State {
                 BridgeEvent::Unsubscribed(result) => {
                     if let Err(message) = result {
                         log::warn!("[push] browser push unsubscribe warning: {message}");
+                        self.push.error = Some(format!(
+                            "Push notifications were disabled on the host, but browser cleanup failed: {message}"
+                        ));
                     }
                     if self.push.busy == PushBusy::Unsubscribing {
                         self.push.busy = PushBusy::Idle;

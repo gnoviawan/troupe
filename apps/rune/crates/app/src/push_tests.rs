@@ -960,3 +960,62 @@ fn privacy_change_reverts_when_permission_denied_with_stored_subscription() {
     assert!(s.push.confirmed_hide_content);
     assert_eq!(s.push.error, None);
 }
+
+#[test]
+fn failed_unsubscribe_restores_last_confirmed_hide_content() {
+    let mut s = subscribed_web_state();
+
+    // Uncheck, re-check while first write is in flight, then click disable.
+    s.push_set_hide_content(false);
+    s.push_set_hide_content(true);
+    let first_call = match &s.sync.sent[0] {
+        Command::Call { call, .. } => *call,
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+    s.push_toggle();
+    assert_eq!(s.push_status(), PushStatus::Unsubscribing);
+
+    // First privacy update settles with hideContent=false, then unsubscribe starts and fails.
+    s.apply(Output::Reply { call: first_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(!s.push.confirmed_hide_content);
+    let unsub_call = match &s.sync.sent[1] {
+        Command::Call { call, kind, .. } => {
+            assert_eq!(*kind, WsRequestType::PushUnsubscribe);
+            *call
+        }
+        other => panic!("expected push.unsubscribe, got {other:?}"),
+    };
+    s.apply(Output::Reply {
+        call: unsub_call,
+        result: Err(WsError {
+            code: "PUSH_STORAGE".into(),
+            message: "storage busy".into(),
+            details: None,
+        }),
+    });
+
+    // Returning to On must restore the host-confirmed false value rather than showing checked.
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.error.as_deref(), Some("storage busy"));
+}
+
+#[test]
+fn pending_privacy_update_shows_pending_description_in_settings() {
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.env.permission = PermissionState::Granted;
+    s.push.approval = DeviceApproval::Approved;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.push.subscription_id = Some("sub-42".into());
+    s.push.active_subscription = Some(ActiveSubscription {
+        subscription: sample_subscription(),
+        origin: "https://troupe.example".into(),
+    });
+    s.push.hide_content = false;
+    s.push.confirmed_hide_content = false;
+    s.push_set_hide_content(true);
+    let rt = open_preferences(s);
+    assert!(shows(&rt, "Updating notification privacy on the host…"));
+}
