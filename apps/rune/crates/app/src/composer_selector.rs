@@ -54,9 +54,10 @@ pub struct SelectorUi {
     pub(crate) signing_in:
         std::collections::BTreeMap<String, crate::composer_selector_setup::SelectorSignIn>,
     /// A live chat's Thinking, Fast mode and on/off picks shown before the agent answers
-    /// (`useOptimisticSelect`, `useOptimisticSwitch`), by (session, option): the wire value.
-    /// The answer drops it; a refusal drops it too, so the advertised value shows again.
-    pub(crate) optimistic: BTreeMap<(String, String), Value>,
+    /// (`useOptimisticSelect`, `useOptimisticSwitch`), by (session, option): the wire value
+    /// and the call that sent it. That call's answer drops it; a refusal drops it too, so the
+    /// advertised value shows again. An earlier pick's answer leaves it (its generation).
+    pub(crate) optimistic: BTreeMap<(String, String), (Value, client::CallId)>,
 }
 
 /// How long a failed favorites read waits before it is asked again.
@@ -778,15 +779,20 @@ impl State {
                     return;
                 }
                 log::info!("[composer] a chat set an option");
-                if self.shows_before_ack(host, option_id) {
-                    self.composer.selector.optimistic.insert((session.clone(), option_id.to_owned()), value.clone());
-                }
+                let shows = self.shows_before_ack(host, option_id);
+                let before = self.sync.last_call();
                 self.acp_step(Event::SetConfigOption(
                     session.clone(),
                     option_id.to_owned(),
-                    value,
+                    value.clone(),
                     None,
                 ));
+                // The set goes out at once as the next call: the pick shows until that call
+                // settles (`useOptimisticSelect`'s generation); one never sent shows nothing.
+                if shows && self.sync.last_call() != before {
+                    let call = self.sync.last_call();
+                    self.composer.selector.optimistic.insert((session.clone(), option_id.to_owned()), (value, call));
+                }
             }
             Host::Launcher(_) => {
                 let Some(config_id) = self.shown_agent_id(host) else {
@@ -841,12 +847,13 @@ impl State {
             })
     }
 
-    /// The agent answered a set (`ok`) or refused it: a shown pick of that value is dropped,
-    /// for the answer's value or, refused, the advertised one. A later pick stays shown
-    /// (a newer selection soft-replaces the older one's settlement).
-    pub(crate) fn settle_optimistic(&mut self, session_id: &str, option_id: &str, value: &Value) {
+    /// The agent answered the set sent as `call` (`ok`) or refused it: the pick it showed is
+    /// dropped, for the answer's value or, refused, the advertised one. A later pick stays
+    /// shown, whatever its value: a newer selection soft-replaces the older one's settlement
+    /// (`useOptimisticSelect` ignores a superseded generation).
+    pub(crate) fn settle_optimistic(&mut self, call: client::CallId, session_id: &str, option_id: &str) {
         let key = (session_id.to_owned(), option_id.to_owned());
-        if self.composer.selector.optimistic.get(&key) == Some(value) {
+        if self.composer.selector.optimistic.get(&key).is_some_and(|(_, sent)| *sent == call) {
             self.composer.selector.optimistic.remove(&key);
         }
     }

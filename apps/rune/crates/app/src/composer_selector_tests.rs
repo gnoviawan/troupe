@@ -1104,6 +1104,91 @@ fn a_live_chats_thinking_pick_shows_at_once_and_reverts_when_the_agent_refuses()
     assert!(rt.state.composer.selector.optimistic.is_empty(), "the answer leaves the agent's value");
 }
 
+fn refuse(rt: &mut rune::Runtime<crate::State>, call: u64) {
+    rt.update_if(|s, _| {
+        let refused = WsError { code: "INVALID_PARAMS".into(), message: "no".into(), details: None };
+        s.apply(client::ws::Output::Reply { call, result: Err(refused) });
+        true
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_superseded_picks_refusal_leaves_the_latest_pick_marked() {
+    let (mut rt, host) = live_chat_panel();
+    let row = format!("{}-model-sonnet", host.key());
+    click(&mut rt, &format!("{row}-edit"));
+    // Low, Medium, then Low again, before the agent answers any.
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    let first_low = rt.state.sync.last_call();
+    click(&mut rt, &format!("{row}-flyout-thinking-medium"));
+    let medium = rt.state.sync.last_call();
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    let latest_low = rt.state.sync.last_call();
+    assert_eq!(set_config_calls(&rt.state), 3, "each pick goes to the agent");
+    assert!(first_low < medium && medium < latest_low);
+
+    // The first Low is refused while the latest Low is still on its way: React ignores a
+    // superseded generation's settlement, so the latest Low stays marked.
+    refuse(&mut rt, first_low);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low", "the latest pick still shows");
+    assert!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a > 0.0, "Low stays marked");
+    assert_eq!(element(&rt, &format!("{row}-flyout-thinking-high")).fill.a, 0.0);
+    refuse(&mut rt, medium);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low", "nor does Medium's answer clear it");
+
+    // The latest pick's own refusal puts the agent's value back.
+    refuse(&mut rt, latest_low);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "High");
+    assert!(rt.state.composer.selector.optimistic.is_empty());
+}
+
+#[test]
+fn a_live_chats_favorite_keeps_the_agents_confirmed_values_while_a_pick_is_on_its_way() {
+    let (mut rt, host) = live_chat_panel();
+    let row = format!("{}-model-sonnet", host.key());
+    // The chat runs the saved agent's config.
+    let high = sel_favorite("agent-1", "high");
+    rt.update_if(|s, _| {
+        s.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+        s.composer.selector.favorites.reload(vec![high.clone()]);
+        true
+    });
+    settle(&mut rt);
+    let active = |rt: &rune::Runtime<crate::State>| -> Vec<(Option<std::collections::BTreeMap<String, String>>, bool)> {
+        let ctx = rt.state.selector_ctx(&host);
+        match rt.state.selector_projection(&host, &ctx, false).view {
+            model::selector::PanelView::Effective { favorites, .. } => {
+                favorites.into_iter().map(|f| (f.favorite.options, f.active)).collect()
+            }
+            _ => panic!("not the model list"),
+        }
+    };
+    let high_options = high.options.clone();
+    assert_eq!(active(&rt), vec![(high_options.clone(), true)], "the High favorite matches the agent's High");
+
+    // Low on its way: the flyout marks Low at once, the favorite keeps the agent's High.
+    click(&mut rt, &format!("{row}-edit"));
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    assert!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a > 0.0, "the flyout shows the pick");
+    assert_eq!(active(&rt), vec![(high_options.clone(), true)], "the favorite reads the confirmed High");
+
+    // The agent refuses: still High, still the favorite.
+    let call = rt.state.sync.last_call();
+    refuse(&mut rt, call);
+    assert_eq!(active(&rt), vec![(high_options, true)]);
+}
+
+/// A favorite of `config`'s Sonnet at Effort `effort`.
+fn sel_favorite(config: &str, effort: &str) -> model::selector::FavoriteModel {
+    model::selector::FavoriteModel {
+        config_id: config.to_owned(),
+        model_id: "sonnet".to_owned(),
+        options: Some([("effort".to_owned(), effort.to_owned())].into_iter().collect()),
+        added_at: "2026-12-09T00:00:00.000Z".to_owned(),
+    }
+}
+
 #[test]
 fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone() {
     let (rt, host) = effort_panel();
@@ -1140,7 +1225,12 @@ fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
     let (mut rt, host) = effort_panel();
     let key = host.key();
     let row = format!("{key}-model-sonnet");
-    for (trigger, id) in [(format!("{key}-opt-style"), "style".to_owned()), (format!("{row}-edit"), format!("edit:{row}"))] {
+    // React's `onEscapeKeyDown={focusRow}`: focus goes to the flyout's row, the model row for
+    // Edit (a footer option's trigger is its row).
+    for (trigger, id, back) in [
+        (format!("{key}-opt-style"), "style".to_owned(), format!("{key}-opt-style")),
+        (format!("{row}-edit"), format!("edit:{row}"), format!("{row}-btn")),
+    ] {
         click(&mut rt, &trigger);
         assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()));
         // Shift+Tab out of the flyout lands on its trigger, which keeps it open.
@@ -1151,6 +1241,7 @@ fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
         key_in(&mut rt, rune::Key::Escape);
         assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
         assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+        assert_eq!(focused(&rt).as_deref(), Some(back.as_str()), "and focuses the flyout's row");
     }
     key_in(&mut rt, rune::Key::Escape);
     assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "with no flyout open, Escape closes the panel");

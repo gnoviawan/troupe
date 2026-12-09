@@ -268,7 +268,6 @@ impl Ids for Uuid {
 
 impl Sync {
     /// The id the last call went out under.
-    #[cfg(test)]
     pub(crate) fn last_call(&self) -> CallId {
         self.next_call
     }
@@ -1026,7 +1025,7 @@ impl State {
             Pending::BrowserConsent(ticket) => self.browser_consent_settled(*ticket, result),
             Pending::ComuConsent(ticket) => self.comu_consent_settled(*ticket, result),
             Pending::BrowserStop(session_id) => self.browser_stop_settled(session_id, result),
-            Pending::Control(effect) => self.control_settled(*effect, result),
+            Pending::Control(effect) => self.control_settled(call, *effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),
             Pending::Agent(effect) => self.agent_command_settled(*effect, result),

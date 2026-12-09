@@ -141,13 +141,16 @@ pub fn selector_panel<S: 'static>(
     // Escape closes an open flyout first and leaves the panel open, wherever focus is in the
     // panel: on its trigger after a Shift+Tab out of it too (Radix hands Escape to the top
     // dismissable layer, not the focused one). The flyout's own handler takes it inside it.
-    if spec.open_flyout.is_some() {
+    // Focus goes to the flyout's row, as from inside it (`onEscapeKeyDown={focusRow}`).
+    if let Some(open) = spec.open_flyout.as_deref() {
         let close = hooks.act.clone();
+        let back_to = flyout_row_key(key, open);
         panel = panel.on_key(move |s: &mut S, k: &rune::KeyEvent, tx: &mut Tx| {
             if k.key != rune::Key::Escape {
                 return false;
             }
             close(s, SelectorAct::ToggleFlyout(None), tx);
+            tx.focus(back_to.clone(), true);
             true
         });
     }
@@ -155,6 +158,14 @@ pub fn selector_panel<S: 'static>(
     panel
 }
 
+/// The row focus goes back to when the flyout `id` closes: an Edit flyout's model row, or a
+/// footer option's own row (the `back_to` of its `FlyoutList`).
+fn flyout_row_key(panel_key: &str, id: &str) -> String {
+    match id.strip_prefix("edit:") {
+        Some(row_key) => format!("{row_key}-btn"),
+        None => format!("{panel_key}-opt-{id}"),
+    }
+}
 
 fn tab_of<'a>(all: &'a [AgentTab], config_id: Option<&str>) -> Option<&'a AgentTab> {
     let cid = config_id?;

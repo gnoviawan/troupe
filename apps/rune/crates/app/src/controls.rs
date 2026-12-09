@@ -2,6 +2,7 @@
 //! send (`set_mode`, `set_model`, `set_config_option`), the saved picks a model pick reads
 //! first, and the wait for the agent to advertise its options again after a model switch.
 
+use client::CallId;
 use model::acp::{Effect, Event, RunId};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -148,10 +149,10 @@ impl State {
     }
 
     /// The host's answer to a set command.
-    pub(crate) fn control_settled(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
-        if let Effect::SetConfigOption { session_id, config_id, value, .. } = &effect {
-            let (session_id, config_id, value) = (session_id.clone(), config_id.clone(), value.clone());
-            self.settle_optimistic(&session_id, &config_id, &value);
+    pub(crate) fn control_settled(&mut self, call: CallId, effect: Effect, result: Result<Option<Value>, WsError>) {
+        if let Effect::SetConfigOption { session_id, config_id, .. } = &effect {
+            let (session_id, config_id) = (session_id.clone(), config_id.clone());
+            self.settle_optimistic(call, &session_id, &config_id);
         }
         match result {
             Ok(reply) => {

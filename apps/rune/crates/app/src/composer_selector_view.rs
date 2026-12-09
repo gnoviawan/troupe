@@ -39,6 +39,9 @@ pub(crate) struct SelectorCtx {
     /// still on its way, or the launcher's or an armed switch's held `configValues`. Read only
     /// through [`SelectorCtx::effective_value`].
     pub picks: serde_json::Map<String, Value>,
+    /// `picks` are a live chat's sets still on their way (`useOptimisticSelect`), not values
+    /// the selector is handed: favorites read past them ([`SelectorCtx::live_values`]).
+    pub picks_unacked: bool,
 }
 
 /// A catalog as the `model`-category option the panel lists (`modelOption`).
@@ -119,9 +122,15 @@ impl SelectorCtx {
             .collect()
     }
 
-    /// `liveOptionValues` over the shown values: the model-scoped ones (not `model` or `mode`
-    /// category), as a favorite's options snapshot keys them.
+    /// `liveOptionValues` over the selector's option props: the model-scoped ones (not `model`
+    /// or `mode` category), as a favorite's options snapshot keys them. A live chat's sets on
+    /// their way are not in them (React holds those inside `useOptimisticSelect`), so a
+    /// favorite's selected mark and its star key keep the agent's confirmed values; the
+    /// launcher's and an armed switch's held picks are (`overlayPendingLauncherOptions`).
     pub fn live_values(&self) -> BTreeMap<String, String> {
+        if self.picks_unacked {
+            return sel::live_option_values(&self.options);
+        }
         sel::live_option_values(&self.shown_options())
     }
 }
@@ -181,13 +190,14 @@ impl State {
                         .optimistic
                         .iter()
                         .filter(|((sid, _), _)| sid == id)
-                        .map(|((_, oid), v)| (oid.clone(), v.clone()))
+                        .map(|((_, oid), (v, _))| (oid.clone(), v.clone()))
                         .collect(),
                 };
                 SelectorCtx {
                     configs,
                     entries,
                     current: self.chat_config_id(id),
+                    picks_unacked: armed.is_none(),
                     armed,
                     options,
                     models,
@@ -215,6 +225,7 @@ impl State {
                     is_draft: true,
                     cwd,
                     picks: config_values(pending.as_ref()),
+                    picks_unacked: false,
                     pending,
                 }
             }
