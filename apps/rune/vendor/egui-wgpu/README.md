@@ -17,14 +17,17 @@ editor (`crates/canvas`) panicked on its first paint on every Mac, with
 every backend.
 
 Every other file is byte for byte the upstream one; `Cargo.toml` writes out the upstream
-manifest's `workspace = true` fields. Check with:
+manifest's `workspace = true` fields. Check from the Troupe root, with `EGUI` set to an egui
+checkout at the rev:
 
 ```sh
-git -C <egui checkout at the rev> diff --no-index crates/egui-wgpu/src apps/rune/vendor/egui-wgpu/src
+git diff --no-index --stat "$EGUI/crates/egui-wgpu/src" apps/rune/vendor/egui-wgpu/src
 ```
 
 ## When to drop it
 
-Point `egui-wgpu` back at the git rev, and delete this folder, when Rune's Metal backend
+Point `egui-wgpu` back at the git rev, delete this folder, and delete the vendor check in
+`crates/canvas/src/paint_tests.rs` (`the_vendored_renderer_never_asks_for_a_staging_view` and
+its `include_str!`s; the two-mesh draw test stays), when Rune's Metal backend
 implements `Queue::write_buffer_with`, or when the egui rev in use uploads with `write_buffer`.
 When the egui rev moves before then, vendor the new rev's crate and apply the change again.

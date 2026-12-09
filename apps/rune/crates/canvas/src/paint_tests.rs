@@ -13,15 +13,28 @@ const VENDORED_RENDERER: &str = include_str!("../../../vendor/egui-wgpu/src/rend
 
 #[test]
 fn the_vendored_renderer_never_asks_for_a_staging_view() {
+    // Code only, without comments or whitespace, so `write_buffer_with (` is caught too.
+    let code: String = VENDORED_RENDERER
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace())
+        .collect();
     assert!(
-        !VENDORED_RENDERER.contains("write_buffer_with("),
+        !code.contains("write_buffer_with("),
         "Rune's Metal backend has no Queue::write_buffer_with (#2644)"
     );
     let patch = WORKSPACE_MANIFEST
         .lines()
-        .find(|l| l.starts_with("egui-wgpu ="))
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .find(|l| l.starts_with("egui-wgpu"))
         .expect("an egui-wgpu patch");
-    assert_eq!(patch, r#"egui-wgpu = { path = "vendor/egui-wgpu" }"#);
+    let path = patch
+        .split("path")
+        .nth(1)
+        .and_then(|rest| rest.split('"').nth(1))
+        .expect("egui-wgpu is patched to a path");
+    assert_eq!(path, "vendor/egui-wgpu");
 }
 
 const SIZE: u32 = 64;
