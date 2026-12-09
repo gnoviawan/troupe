@@ -41,6 +41,9 @@ pub struct MessageChunkEvent {
     /// The subagent dispatch that wrote this chunk.
     #[serde(default)]
     pub parent_tool_call_id: Option<String>,
+    /// The parent agent that sent a subagent this `user` chunk (`subagent_send`).
+    #[serde(default)]
+    pub sender: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -567,7 +570,7 @@ impl State {
         if session.status == SessionStatus::Closed && session.replaying().is_none() {
             return;
         }
-        let Some(text) = subagent::chunk_text(event.role == Role::Agent, &event.content) else {
+        let Some((text, sender)) = subagent::chunk_text(event.role == Role::Agent, &event.content, event.sender.as_ref()) else {
             return;
         };
         let calls = self
@@ -584,7 +587,7 @@ impl State {
         let seq = replay_seq.unwrap_or_else(|| self.book.next_seq());
         let mut call = calls[idx].clone();
         let message_id = event.message_id.map(Value::String);
-        subagent::with_text(&mut call, text, (seq, env.now, message_id.as_ref()), calls);
+        subagent::with_text(&mut call, text, (seq, env.now, message_id.as_ref(), sender), calls);
         if let Some(calls) = self.tool_calls.get_mut(&session_id) {
             calls[idx] = call;
         }

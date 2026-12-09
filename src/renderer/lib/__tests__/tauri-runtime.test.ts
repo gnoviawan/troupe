@@ -343,19 +343,20 @@ describe('server write-admission capability cache (desktop branch)', () => {
     expect(serverAdmitsRemoteWrites()).toBe(true)
   })
 
-  it('seeds the snapshot admitted=true', () => {
+  it('seeds the snapshot admitted=true while keeping remotePolicy unresolved until remote_server_status resolves', () => {
     primeServerCapability()
     const snapshot = getServerCapabilitySnapshot()()
     expect(snapshot).toEqual({
       admitted: true,
       caseInsensitivePaths: true,
       standaloneServer: false,
-      remotePolicy: 'unrestricted',
+      remotePolicy: 'unresolved',
       inFlight: false,
       resolved: true,
       retryTimer: null,
       retryCount: 0
     })
+    expect(serverRemotePolicy()).toBe('unresolved')
   })
 })
 

@@ -148,7 +148,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
             crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
@@ -356,4 +356,94 @@ fn a_settled_group_opened_by_hand_folds_after_it_runs_and_settles_again() {
     assert!(!r.is_subagent_group_open("g", false), "all settle again: it folds, the old pick forgotten");
     r.toggle_subagent_group("g", false);
     assert!(r.is_subagent_group_open("g", false), "a pick made after the change still holds");
+}
+
+fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+}
+
+const GROUP: &str = "subagent-group-c1-a";
+const HEADER: &str = "4 subagents: 3 done, 1 failed";
+
+#[test]
+fn the_groups_chevron_turns_its_list_folds_on_the_tween_and_it_dims_once_folded() {
+    let mut rt = chat();
+    assert!((find(&rt, GROUP).expect("the group").opacity - DIMMED).abs() < 1e-3, "a folded, settled group is dimmed");
+    press(&mut rt, HEADER);
+    assert!((find(&rt, GROUP).expect("the group").opacity - 1.0).abs() < 1e-3, "an open group is not dimmed");
+    assert!(find(&rt, &format!("{GROUP}-body")).is_some_and(|e| !e.exiting), "the list shows");
+
+    // Fold it again and watch the first frames.
+    let e = rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref() == Some(HEADER)).expect("the header");
+    let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let body = find(&rt, &format!("{GROUP}-body")).expect("the list is still leaving");
+    assert!(body.exiting, "the list leaves on the fold tween, not at once");
+    let chevron = rt.presented_pose(&format!("{GROUP}-chevron")).expect("the chevron");
+    assert!(chevron.moving(), "the chevron turns over time");
+    assert!(chevron.rotation().abs() < 1e-6, "its glyph turns, not a layer: {}", chevron.rotation());
+    let mid = find(&rt, GROUP).expect("the group").opacity;
+    assert!(mid > DIMMED + 1e-3 && mid < 1.0 - 1e-3, "the dim fades in (transition-opacity): {mid}");
+
+    settle(&mut rt);
+    assert!(find(&rt, &format!("{GROUP}-body")).is_none(), "the list has gone");
+    assert!((find(&rt, GROUP).expect("the group").opacity - DIMMED).abs() < 1e-3, "and the group dims again");
+}
+
+#[test]
+fn reduced_motion_folds_the_group_at_once() {
+    crate::base::shimmer_text::sync_reduced_motion(true);
+    let mut rt = chat();
+    press(&mut rt, HEADER);
+    let e = rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref() == Some(HEADER)).expect("the header");
+    let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    let gone = find(&rt, &format!("{GROUP}-body")).is_none();
+    let dim = find(&rt, GROUP).expect("the group").opacity;
+    crate::base::shimmer_text::sync_reduced_motion(false);
+    assert!(gone, "the list leaves at once");
+    assert!((dim - DIMMED).abs() < 1e-3, "and the dim lands at once: {dim}");
+}
+
+#[test]
+fn a_row_under_36rem_hides_its_chips_and_status_word() {
+    let mut wide = chat();
+    press(&mut wide, HEADER);
+    let shown = texts(&wide);
+    assert!(shown.iter().any(|t| t == "Explore") && shown.iter().any(|t| t == "Done"), "a wide row shows its chip and word: {shown:?}");
+
+    let mut narrow = chat();
+    narrow.set_viewport((500.0, 900.0), 1.0);
+    settle(&mut narrow);
+    press(&mut narrow, HEADER);
+    let shown = texts(&narrow);
+    assert!(labels(&narrow).iter().any(|l| l == "Task d"), "the row still shows");
+    assert!(!shown.iter().any(|t| t == "Explore"), "no chip: {shown:?}");
+    assert!(!shown.iter().any(|t| t == "Done" || t == "Failed"), "the status keeps only its icon: {shown:?}");
+}
+
+#[test]
+fn the_row_whose_panel_is_open_wears_the_keycap() {
+    let mut rt = chat();
+    press(&mut rt, HEADER);
+    let siblings: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+    rt.update(|s, _| s.reader.open_subagent("c1", "d", &siblings));
+    settle(&mut rt);
+    let t = theme::tokens("termul", true);
+    let fill = |label: &str| rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref() == Some(label)).expect(label).fill;
+    assert_eq!(fill("Task d"), t.colors.keycap_fill, "the open row is selected");
+    assert_ne!(fill("Task a"), t.colors.keycap_fill, "its siblings are not");
+}
+
+#[test]
+fn a_running_subagent_spins_its_status_and_avatar_mark() {
+    let mut rt = Runtime::new(with_turns(false), view, (800.0, 900.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let loops = rt.elements().into_iter().filter(|e| !e.exiting && e.loop_phase.is_some()).count();
+    assert!(loops >= 2, "the status spinner and the avatar's mark turn: {loops}");
 }

@@ -3,6 +3,7 @@
 //! window; Return or a press applies it to `settings/app` (`colorTheme`, `appearanceMode`);
 //! Escape, the ✕ or a press outside put the saved theme back.
 
+use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
@@ -148,7 +149,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(6.0)
         .fill(c.secondary.alpha(0.5))
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.picker_key(None))
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
@@ -160,7 +161,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             s.picker_key(step);
             true
         })
-        .on_edit(|s: &mut State| &mut s.picker.query);
+        .on_edit_menu(|s: &mut State| &mut s.picker.query);
     let search_band = col()
         .key("picker-search-band")
         .w_full()
@@ -358,6 +359,7 @@ impl State {
             Shared::Shortcuts => self.shortcuts_loaded(value),
             Shared::PinnedCommands => self.pinned_commands_loaded(value),
             Shared::AcpAgents => self.agents_loaded(value),
+            Shared::AcpAuthMethods => self.auth_methods_loaded(value, false),
         }
     }
 
@@ -372,6 +374,7 @@ impl State {
             Shared::Shortcuts => self.shortcuts_loaded(Some(value)),
             Shared::PinnedCommands => self.pinned_commands_changed(value),
             Shared::AcpAgents => self.agents_loaded(Some(value)),
+            Shared::AcpAuthMethods => self.auth_methods_loaded(Some(value), true),
         }
     }
 }

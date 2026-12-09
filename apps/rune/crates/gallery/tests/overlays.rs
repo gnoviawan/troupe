@@ -91,8 +91,9 @@ fn open_surfaces_reach_the_accessibility_tree_with_their_roles() {
         assert!(menu.iter().any(|(r, n)| r == want.0 && n.contains(want.1)), "{want:?} in {menu:?}");
     }
     let select = roles(&scene("select"));
-    // The trigger is behind the open listbox, so the tree leaves it out, as `aria-modal` does.
+    // Since Rune 067b993 the trigger stays in the tree beside its open listbox (the ARIA
+    // combobox pattern), where it used to drop out as behind an `aria-modal` surface.
     assert!(select.iter().any(|(r, n)| r == "listbox" && n == "Branch"), "{select:?}");
-    assert!(!select.iter().any(|(r, _)| r == "combobox"), "{select:?}");
+    assert!(select.iter().any(|(r, n)| r == "combobox" && n == "Branch"), "{select:?}");
     assert!(select.iter().any(|(r, n)| r == "listboxoption" && n == "feature/canvas"), "{select:?}");
 }

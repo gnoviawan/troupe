@@ -28,6 +28,9 @@ mod chain;
 mod chain_tests;
 mod clamp;
 mod close;
+pub mod codex_auth;
+#[cfg(test)]
+mod codex_auth_tests;
 mod comu_consent;
 #[cfg(test)]
 mod close_tests;
@@ -100,6 +103,8 @@ mod setup_error_tests;
 mod spawn_env;
 mod splice;
 pub mod subagent;
+#[cfg(test)]
+mod subagent_tests;
 pub mod subagent_update;
 #[cfg(test)]
 mod subagent_update_tests;
@@ -128,6 +133,7 @@ pub use create::{CreateOptions, CreateRequest};
 pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
+pub use oneshot::BugReportInput;
 pub use chain::index_entry_from_summary;
 pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;
@@ -251,6 +257,10 @@ pub struct State {
     /// Per server id, the redacted reason a probe could not connect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_probe_error: BTreeMap<String, Value>,
+    /// Per server id, the trimmed `serverInfo` from a connected probe.
+    /// The icon route wants it back. Empty until a probe reports one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_server_info: BTreeMap<String, Value>,
     #[serde(
         default,
         rename = "mcpOAuthConnecting",
@@ -389,6 +399,9 @@ pub struct Book {
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
+    /// Sessions whose last older-page read failed. The chat offers Try again.
+    #[serde(skip)]
+    pub(crate) older_error: BTreeSet<String>,
     /// Per session, the window head that paging found no older history before. A load at
     /// the same head does nothing until the window trims, so each streamed row seen with the
     /// top on screen does not read the payload again.
@@ -463,6 +476,11 @@ impl State {
     /// Whether an older-history page is in flight for `session_id`.
     pub fn loading_older(&self, session_id: &str) -> bool {
         self.book.loading_older.contains(session_id)
+    }
+
+    /// Whether the last older-page read failed. Cleared when the next page starts.
+    pub fn older_failed(&self, session_id: &str) -> bool {
+        self.book.older_error.contains(session_id)
     }
 }
 

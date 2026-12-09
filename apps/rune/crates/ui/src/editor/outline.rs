@@ -16,7 +16,7 @@ pub(super) const MAX_WIDTH: f32 = 360.0;
 pub(super) const DEFAULT_WIDTH: f32 = 240.0;
 pub(super) const NARROW_PANE: f32 = 720.0;
 
-fn all_headings(doc: &model::editor::Doc) -> Vec<Heading> {
+pub(super) fn all_headings(doc: &model::editor::Doc) -> Vec<Heading> {
     outline::headings(doc.editor.rope())
 }
 
@@ -49,42 +49,6 @@ fn jump<S: 'static>(lens: Lens<S>, path: String, line: usize) -> impl Fn(&mut S,
             tx.scroll_into_view(super::view::caret_key(&path, caret));
         }
     }
-}
-
-fn icon_button<S: 'static>(
-    t: &Tokens,
-    glyph: &'static rune::Icon,
-    label: impl Into<String>,
-    pressed: bool,
-    on_press: impl Fn(&mut S) + 'static,
-) -> El {
-    let c = &t.colors;
-    row()
-        .role("button")
-        .label(label)
-        .w(24.0)
-        .h(24.0)
-        .center()
-        .radius(6.0)
-        .fill(if pressed {
-            c.row_hover
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(c.foreground.alpha(0.03))
-        .checked(pressed)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .on_press(on_press)
-        .child(
-            icon(glyph, 12.0)
-                .color(if pressed {
-                    c.foreground
-                } else {
-                    c.muted_foreground
-                })
-                .a11y_hidden(),
-        )
 }
 
 /// The toolbar's outline toggle (`PanelRight`, aria-pressed).
@@ -129,14 +93,17 @@ pub(super) fn toggle<S: 'static>(
         )
 }
 
-fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8) -> El {
+/// `OutlineDepthMenu`'s trigger: the depth label and a chevron; it opens the menu
+/// (`outline_menu::layer`) below its end.
+fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8, open: bool) -> El {
     let c = &t.colors;
     let label = outline::depth_label(depth);
     let p = path.to_owned();
     row()
-        .key(format!("toc-depth-{path}"))
+        .key(depth_key(path))
         .role("button")
         .label(format!("Heading depth {label}"))
+        .expanded(open)
         .h(24.0)
         .px(8.0)
         .gap(4.0)
@@ -146,17 +113,22 @@ fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8) ->
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .help("Outline depth")
-        .on_press(move |s: &mut S| lens(s).cycle_toc_depth(&p))
+        .on_press(move |s: &mut S| lens(s).toggle_toc_menu(&p))
         .child(
             text(label)
                 .font(sans(12.0, 500.0, 16.0))
-                .color(c.muted_foreground),
+                .color(if open { c.foreground } else { c.muted_foreground }),
         )
         .child(
             icon(&theme::icons::CHEVRON_DOWN, 12.0)
-                .color(c.muted_foreground)
+                .color(if open { c.foreground } else { c.muted_foreground })
                 .a11y_hidden(),
         )
+}
+
+/// The depth menu's trigger key, which the menu anchors to.
+pub(super) fn depth_key(path: &str) -> String {
+    format!("toc-depth-{path}")
 }
 
 fn heading_row<S: 'static>(
@@ -233,7 +205,7 @@ fn heading_row<S: 'static>(
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .help(text_value)
-        .on_press_tx(jump(lens, jump_path, line))
+        .on_press(jump(lens, jump_path, line))
         .child(disclosure)
         .child(
             text(item.heading.text)
@@ -375,15 +347,8 @@ pub(super) fn panel<S: 'static>(
     let (rows, hidden) = rows(doc, editors, path);
     let active = active_key(doc, &rows);
     let width = editors.toc.width.clamp(MIN_WIDTH, MAX_WIDTH);
-    let close_path = path.to_owned();
-    let depth = depth_button(t, lens, path, editors.toc.depth);
-    let close = icon_button(
-        t,
-        &theme::icons::X,
-        "Hide outline",
-        false,
-        move |s: &mut S| lens(s).toggle_toc(&close_path),
-    );
+    let menu_open = editors.toc_menu.as_deref() == Some(path);
+    let depth = depth_button(t, lens, path, editors.toc.depth, menu_open);
     let header = row()
         .key(format!("toc-header-{path}"))
         .h(40.0)
@@ -398,7 +363,7 @@ pub(super) fn panel<S: 'static>(
                 .color(c.foreground)
                 .role("heading"),
         )
-        .child(row().items_center().gap(2.0).child(depth).child(close));
+        .child(depth);
     let list_rows: Vec<El> = rows
         .into_iter()
         .map(|item| {
@@ -490,7 +455,7 @@ pub(super) fn panel<S: 'static>(
                 .focusable(true)
                 .focus_ring(2.0, 0.0, c.focus_ring)
                 .cursor(Cursor::Pointer)
-                .on_press_tx(jump(lens, path.to_owned(), 0))
+                .on_press(jump(lens, path.to_owned(), 0))
                 .child(icon(&theme::icons::ARROW_UP, 12.0).color(c.muted_foreground).a11y_hidden())
                 .child(
                     text("Top")
@@ -555,7 +520,7 @@ pub(super) fn strip<S: 'static>(
                 .justify_end()
                 .center()
                 .focusable(true)
-                .on_press_tx(jump(lens, p, line))
+                .on_press(jump(lens, p, line))
                 .child(el().w(width).h(2.0).radius(1.0).fill(if is_active {
                     c.foreground
                 } else {

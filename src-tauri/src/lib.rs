@@ -49,6 +49,7 @@ mod macos_bundle_name;
 #[cfg(test)]
 mod macos_bundle_name_tests;
 pub mod mcp_catalog;
+pub mod mcp_server_icon;
 mod media_bytes;
 mod migrations;
 // macOS: lift WKWebView's 60 fps pacing so the UI runs at the panel's rate.
@@ -56,12 +57,14 @@ mod migrations;
 mod native_frame_rate;
 mod path_validation;
 // Console-window hiding + Windows kill-on-close Job Objects for spawned processes.
+mod chat_image;
 mod link_preview;
 mod process_util;
 mod project_icon;
 mod pty;
 mod remote;
 mod rune_handoff;
+mod secrets;
 mod secure_storage;
 // Opt-in `termul-server` self-update subsystem. The library module itself is
 // intentionally NOT feature-gated so its full test suite — including signature
@@ -1744,6 +1747,8 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("failed to resolve app data directory: {error}"))?
                 .join("mcp-catalog");
+            // MCP server icons (gh-2533) persist next to the catalog's icons.
+            crate::mcp_server_icon::init(mcp_catalog_root.join("server-icons"));
             tauri::async_runtime::spawn(crate::mcp_catalog::McpCatalogService::run(
                 mcp_catalog_root,
             ));
@@ -2483,6 +2488,8 @@ pub fn run() {
             commands::project_icon_resolve,
             // Link preview (favicon + title) for links written in agent chat
             commands::link_preview_resolve,
+            // MCP server icons for the Connectors menu and tool-call rows
+            commands::mcp_server_icons_resolve,
             // Secure storage commands
             secure_storage::secure_storage_set,
             secure_storage::secure_storage_get,
@@ -2543,6 +2550,7 @@ pub fn run() {
             commands::acp_history_get,
             commands::acp_history_save,
             commands::acp_history_get_tail,
+            commands::acp_history_get_before,
             commands::acp_history_delete,
             commands::acp_history_flush,
             commands::acp_history_mark_legacy_import_complete,

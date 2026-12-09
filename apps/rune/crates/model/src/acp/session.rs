@@ -479,6 +479,7 @@ impl State {
     /// whose last tab closed, and forget its clamp logs.
     pub(crate) fn drop_session_transcript(&mut self, session_id: &str) {
         self.drop_session_bookkeeping(session_id, false);
+        self.book.older_error.remove(session_id);
         for call in self.tool_calls.get(session_id).into_iter().flatten() {
             let key = clamp::log_key(&js::string_of(call.get("toolCallId")));
             self.book.clamp_logged.retain(|logged| *logged != key);

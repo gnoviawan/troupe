@@ -19,7 +19,8 @@ interface Incoming {
 }
 
 const CHUNK_WORDS = 4
-const CHUNK_DELAY_MS = 18
+// Default matches the matrix. A recording can slow the chunks with STREAM_CHUNK_MS.
+const CHUNK_DELAY_MS = Number(process.env.STREAM_CHUNK_MS) || 18
 const TOOL_RUN_MS = 250
 
 const sessions = new Map<string, { cwd: string; prompts: number }>()

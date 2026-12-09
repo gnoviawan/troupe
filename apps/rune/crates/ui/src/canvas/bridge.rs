@@ -161,6 +161,12 @@ impl Bridge {
         Called::Waiting(id)
     }
 
+    /// Forgets a call its caller stopped waiting for: a late reply to it is dropped.
+    pub fn forget(&mut self, id: Ticket) {
+        self.pending.remove(&id);
+        self.queued.retain(|q| q.id != id);
+    }
+
     /// One message from the editor, at `now` on the deadlines' clock.
     pub fn receive(&mut self, message: &Value, now: f64) {
         if !message.is_object() {

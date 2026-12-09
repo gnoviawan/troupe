@@ -272,6 +272,34 @@ fn one_fast_exit_retries_and_a_run_clears_the_count() {
 }
 
 #[test]
+fn a_failed_start_waits_for_the_crashed_runes_server_to_release_the_data_dir() {
+    // #2645: the server a crashed Rune spawned still holds the lock for a moment; the React
+    // fallback must not open until it lets go, or it refuses to start.
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let mut server = crate::data_lock::DataLocks::new();
+    server.lock_dir(dir.path()).unwrap();
+    let hold = Duration::from_millis(400);
+    let released = std::thread::spawn(move || {
+        std::thread::sleep(hold);
+        drop(server);
+    });
+    let started = std::time::Instant::now();
+    let (mut spawner, _) = script(&[Some(false), Some(false)]);
+    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    assert_eq!(outcome, Outcome::OpenReact(Some(Fallback::Failed)));
+    assert!(started.elapsed() >= hold, "{:?}", started.elapsed());
+    released.join().unwrap();
+    // The fallback can take the lock now.
+    crate::data_lock::DataLocks::new()
+        .lock_dir(dir.path())
+        .expect("the data dir is free for the React host");
+    let log = fs::read_to_string(rune_root(dir.path()).join("handoff.log")).unwrap();
+    assert!(log.contains("to release the data dir (released)"), "{log}");
+}
+
+#[test]
 fn a_missing_install_falls_back_to_react() {
     let dir = tempfile::tempdir().unwrap();
     choose_rune(dir.path(), Some("9.9.1"));

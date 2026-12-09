@@ -146,7 +146,7 @@ interface MobileShellDrawerProps {
   onCloseTerminal?: (terminalId: string, tabId: string) => boolean
   onRenameTerminal?: (terminalId: string, name: string) => void
   /** Returns `true` only when the close opened the dirty-file confirm. */
-  onCloseEditorTab?: (filePath: string) => boolean
+  onCloseEditorTab?: (filePath: string, paneId?: string) => boolean
   /** Opens a git history tab in the active pane (desktop entry mirrors this). */
   onOpenGitHistory?: () => void
   /** Opens the active project's Automations tab. */

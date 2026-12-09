@@ -1,6 +1,7 @@
 //! The empty browser tab's start page (`BrowserStartPage`): an opener field,
 //! detected loopback development servers, recent pages, and shortcuts.
 
+use ui::overlay::FieldMenu as _;
 use model::browser::{format_recent_age, split_display_url};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -42,7 +43,7 @@ impl State {
                     .unwrap_or_default();
                 s.browser_navigate(&submit_id, &raw);
             })
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 s.ensure_browser_tab(&field_id);
                 let rt = s.browser.panes.get_mut(&field_id).expect("browser pane");
                 &mut rt.start_edit

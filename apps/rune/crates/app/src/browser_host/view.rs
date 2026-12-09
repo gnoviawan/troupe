@@ -1,5 +1,6 @@
 //! View, input/context-menu handling, and lifecycle pumping for server-hosted browser panes.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::browser::{ViewportPreset, resolve_viewport_dimensions};
@@ -70,6 +71,15 @@ impl State {
         let agent_controlled = self.browser_read_only(tab_id);
         // An HTML preview pane draws no find bar, so the page keeps its own Find shortcut.
         let embedded = self.browser.panes.get(tab_id).is_some_and(|rt| rt.embedded);
+        if key.is_command('l') && !key.mods.shift && !key.mods.alt && !agent_controlled && !embedded
+        {
+            if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+                let end = rt.url_edit.text.len();
+                rt.url_edit.set_selection(0, end);
+            }
+            tx.focus(format!("browser-url-input-{tab_id}"), true);
+            return KeyDisposition::Handled;
+        }
         if key.is_command('f') && !key.mods.shift && !key.mods.alt && !agent_controlled && !embedded
         {
             self.browser_open_find(tab_id);
@@ -317,6 +327,8 @@ impl State {
             tx.wake_after(std::time::Duration::from_millis(120));
         }
 
+        self.pump_offline_ports(tx);
+
         // The "Copied" pill reverts after 1.6 s (React's copied-check timeout);
         // wake then so the pill clears without waiting for unrelated input.
         for tab in self.browser.session.tabs.values() {
@@ -421,7 +433,7 @@ impl State {
                             .unwrap_or_default();
                         s.browser_navigate(&id_nav, &raw);
                     })
-                    .on_edit(move |s: &mut State| {
+                    .on_edit_menu(move |s: &mut State| {
                         s.ensure_browser_tab(&id_edit);
                         let rt = s.browser.panes.get_mut(&id_edit).expect("browser pane");
                         rt.url_dirty = true;
@@ -587,7 +599,12 @@ impl State {
             bar
         };
 
-        let viewport = if !crashed
+        let offline = !crashed
+            && !rt.is_some_and(|r| r.embedded)
+            && tab_state.is_some_and(|tb| tb.load_error.is_some());
+        let viewport = if offline {
+            self.browser_offline_page(t, &id, phone)
+        } else if !crashed
             && let Some(rt) = rt
             && (rt.host_tab_id.is_some() || rt.has_frame)
         {

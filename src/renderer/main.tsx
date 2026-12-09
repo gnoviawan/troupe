@@ -14,9 +14,13 @@
  *    - Desktop production entry remains: tauri-index.html -> tauri-main.tsx
  *      (static TauriApp import — unchanged).
  *
- * 2. Browser / web client: Renders App synchronously when not in Tauri.
- *    Real `@tauri-apps/*` packages are aliased to stubs in `vite.config.web.ts`
- *    so the App import graph does not ship native IPC code in `dist-web/`.
+ * 2. Browser / web client: Renders App when not in Tauri, or ThreadWindowApp
+ *    when the page is a thread window (`#/popout/c/<id>`, #2476): one chat in
+ *    a window of its own, without the workspace. A browser page waits for the
+ *    host transport and storage, and does not mount when a host switch is in
+ *    progress. Real `@tauri-apps/*` packages are aliased to stubs in
+ *    `vite.config.web.ts` so the App import graph does not ship native IPC
+ *    code in `dist-web/`.
  *
  * Context Detection:
  * -----------------
@@ -31,13 +35,15 @@
 
 import { createRoot } from 'react-dom/client'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import App from './App'
+import { hostClientCanMount, hostStorageReady } from './lib/host-context'
 import { installGlobalErrorForwarding } from './lib/log-api'
 // Import fontsource CSS as Vite CSS modules so its relative .woff2 URLs are
 // resolved and emitted as local build assets.
 import '@fontsource-variable/inter/index.css'
 import '@fontsource-variable/inter/wght-italic.css'
+import { adoptOpenerTheme } from './layouts/thread-window/adopt-opener-theme'
 import { registerServiceWorker } from './lib/pwa-register'
+import { parseThreadWindowSessionId } from './lib/thread-window'
 // Streamdown keyframes (sd-fadeIn for the chat stream) load before index.css.
 import 'streamdown/styles.css'
 import './index.css'
@@ -46,7 +52,7 @@ import './index.css'
  * Bootstrap the appropriate app component based on runtime context
  *
  * - Tauri context: dynamic-import TauriApp (desktop shell + window APIs)
- * - Browser/web context: render App without ever loading TauriApp
+ * - Browser/web context: render App, or a thread window, without ever loading TauriApp
  */
 const root = createRoot(document.getElementById('root')!)
 
@@ -58,21 +64,49 @@ const root = createRoot(document.getElementById('root')!)
 // `installGlobalErrorForwarding` is idempotent and a no-op outside a browser.
 installGlobalErrorForwarding()
 
-if (isTauriContext()) {
-  void import('./TauriApp')
-    .then(({ default: TauriApp }) => {
-      root.render(<TauriApp />)
-    })
-    .catch((err) => {
-      console.error('Failed to load TauriApp; falling back to App', err)
-      root.render(<App />)
-    })
-} else {
-  root.render(<App />)
-  // PWA: gated SW registration (secure-context web client only). Deferred to
-  // window load internally and never blocks or throws — see pwa-register.ts.
-  registerServiceWorker()
+// A thread window (#2476) is browser-only. Paint the opener's theme before
+// the async host gate, so the first frame is not the default theme.
+const threadWindowSessionId = isTauriContext()
+  ? null
+  : parseThreadWindowSessionId(window.location.hash)
+if (threadWindowSessionId !== null) adoptOpenerTheme()
+
+async function mount(): Promise<void> {
+  if (!isTauriContext()) {
+    const { getAcpTransport } = await import('./lib/acp-transport')
+    try {
+      await getAcpTransport().connect()
+    } catch {
+      // A restored host can still open its offline cache.
+    }
+    await hostStorageReady()
+  }
+  if (!isTauriContext() && !hostClientCanMount()) return
+  if (threadWindowSessionId !== null) {
+    const { ThreadWindowApp } = await import('./layouts/thread-window/ThreadWindowApp')
+    if (!hostClientCanMount()) return
+    root.render(<ThreadWindowApp sessionId={threadWindowSessionId} />)
+    return
+  }
+  const { default: App } = await import('./App')
+  if (!isTauriContext() && !hostClientCanMount()) return
+  if (isTauriContext()) {
+    void import('./TauriApp')
+      .then(({ default: TauriApp }) => {
+        root.render(<TauriApp />)
+      })
+      .catch((err) => {
+        console.error('Failed to load TauriApp; falling back to App', err)
+        root.render(<App />)
+      })
+  } else {
+    root.render(<App />)
+    // PWA: gated SW registration (secure-context web client only). Deferred to
+    // window load internally and never blocks or throws — see pwa-register.ts.
+    registerServiceWorker()
+  }
 }
+void mount()
 
 // Prime CodeMirror language caches (js/ts/json) so the first open of these
 // common file types doesn't pay the dynamic-import latency. Fire-and-forget;

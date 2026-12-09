@@ -3,6 +3,7 @@ import { AUTOMATIONS } from './automations'
 import { CHAT } from './chat'
 import { CHROME } from './chrome'
 import { COMPOSER } from './composer'
+import { DEVICE_TRUST_SURFACES } from './device-trust'
 import { EDITOR } from './editor'
 import { EXPLORER } from './explorer'
 import { GIT } from './git'
@@ -27,6 +28,7 @@ export const SURFACES: Surface[] = [
   ...TERMINAL,
   ...CHROME,
   ...SETTINGS,
+  ...DEVICE_TRUST_SURFACES,
   ...SSH,
   ...SNAPSHOTS,
   ...AUTOMATIONS,

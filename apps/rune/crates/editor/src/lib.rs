@@ -14,7 +14,9 @@
 #![forbid(unsafe_code)]
 
 pub mod find;
+pub mod fold;
 pub mod highlight;
+pub mod matching;
 mod history;
 mod motion;
 mod recut;
@@ -25,7 +27,11 @@ mod buffer_tests;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
+mod fold_tests;
+#[cfg(test)]
 mod highlight_tests;
+#[cfg(test)]
+mod matching_tests;
 #[cfg(test)]
 mod wrap_tests;
 

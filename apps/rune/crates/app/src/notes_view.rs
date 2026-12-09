@@ -2,6 +2,7 @@
 //! the chat's note cards newest-on-top, excerpt wells that jump back to their source message,
 //! comment editing, deletion with undo, and the foot's quick-add field.
 
+use ui::overlay::FieldMenu as _;
 use model::note_markdown::{CheckItem, NoteSegment};
 use model::notes::{self, NoteColor, NoteKind, ThreadNote};
 use rune::{Color, El, Key, col, el, row, text, text_input};
@@ -56,7 +57,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         IconActionButton::new(&i::AT_SIGN, "Mention in the composer")
             .size(IconActionSize::Sm)
             .build(t)
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.mention_note(&mention_chat, &mention_id, tx)),
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.mention_note(&mention_chat, &mention_id, tx)),
     );
     if !editing {
         let edit_id = id.clone();
@@ -99,7 +100,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
                 .role("button")
                 .label(format!("Jump to the excerpt in the chat: {title}"))
                 .focusable(true)
-                .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx));
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx));
         } else if matches!(source, notes::NoteSource::Gone) {
             well = well.child(
                 text("The message this came from was deleted or compacted")
@@ -114,6 +115,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     if editing {
         let edit = s.chat.notes.edits.get(&note.id).cloned().unwrap_or_else(|| rune::TextEdit::new(&note.comment));
         let (edit_chat, edit_id, cancel_id) = (chat.to_owned(), id.clone(), id.clone());
+        let seed = note.comment.clone();
         let field = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 19.0))
             .key(format!("note-edit-{id}"))
             .label(if note.kind == NoteKind::Excerpt { "Your note on this excerpt" } else { "Note" })
@@ -126,8 +128,8 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .radius(8.0)
             .fill(c.card)
             .border(1.0, c.field_border)
-            .focus_ring(1.0, 0.0, c.focus_ring)
-            .on_edit(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(""))));
+            .focus_within_ring(1.0, -1.0, c.focus_ring)
+            .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(&seed))));
         let save_chat = edit_chat.clone();
         let save_id = id.clone();
         let buttons = row()
@@ -194,7 +196,7 @@ fn quick_add_field(t: &'static Tokens, chat: &str, draft: &rune::TextEdit, phone
         .min_h(if phone { 40.0 } else { 28.0 })
         .px(10.0)
         .py(5.0)
-        .on_edit(rune::edit_access(move |s: &mut State| s.chat.notes.draft_mut(&chat_edit)))
+        .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.draft_mut(&chat_edit)))
         .on_input_key(move |s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
             if key.key == Key::Enter && !key.mods.shift {
                 s.submit_note(&chat_key);
@@ -309,7 +311,11 @@ fn note_markdown(t: &'static Tokens, chat: &str, id: &str, source: &str, phone: 
     let mut out = col().w_full().gap(4.0);
     for (n, segment) in model::note_markdown::note_segments(source).into_iter().enumerate() {
         out = out.child(match segment {
-            NoteSegment::Prose(md) => ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &Hooks::default()),
+            NoteSegment::Prose(md) => {
+                let mut hooks = Hooks::default();
+                crate::link_open::bind(&mut hooks);
+                ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &hooks)
+            },
             NoteSegment::Checklist(items) => col().w_full().children(items.into_iter().map(|item| check_row(t, chat, id, item, phone))),
         });
     }
@@ -418,5 +424,5 @@ fn rail_dot(t: &'static Tokens, chat: &str, note: &ThreadNote) -> El {
         .radius(RAIL_WIDTH / 2.0)
         .focusable(true)
         .child(el().size(6.0, 6.0).radius(3.0).fill(color(t, note)).border(2.0, t.colors.background).a11y_hidden())
-        .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.note_jump(&jump_chat, &jump_id, tx))
 }

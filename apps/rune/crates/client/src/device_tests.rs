@@ -16,6 +16,13 @@ const WS_SIGNATURE: &str =
 const HTTP_SIGNATURE: &str =
     "IxyR7kYxos3So-C8FIgOr3pjIbMg5Biwgas-lCdvygPDWpSCU1yOQdyYQxifnQZi1S5RiaGYkFef5K8e-CIekA";
 
+#[test]
+fn a_blank_os_name_is_not_sent_as_the_platform() {
+    assert_eq!(platform_label(""), "web");
+    assert_eq!(platform_label("linux"), "linux");
+    assert!(!device_platform().is_empty());
+}
+
 fn challenge() -> AuthChallenge {
     AuthChallenge {
         version: 2,

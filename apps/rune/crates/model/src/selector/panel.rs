@@ -212,7 +212,7 @@ pub struct PanelUiState {
     pub confirm: Option<(String, SwitchModelPick)>,
     pub setup_config_id: Option<String>,
     pub setup_save: SaveState,
-    /// Open flyout id in desktop V2 (`"edit"` or a rest-section option id).
+    /// Open flyout id in desktop V2 (`edit:<row key>` or a rest-section option id).
     pub open_flyout: Option<String>,
     /// Highlighted row index during keyboard navigation.
     pub highlight: usize,

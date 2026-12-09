@@ -765,17 +765,20 @@ describe('ChatInputBar + menu', () => {
 })
 
 describe('ChatInputBar Composer V2 (desktop)', () => {
-  it('nests a raised card and a foot row in the tray', () => {
+  it('nests a raised card flush with the tray, and a foot row under it', () => {
     const { container } = renderInputBar({
       worktree: <span data-testid="foot-worktree">rail-icons · feat/rail</span>
     })
     const tray = container.querySelector('[data-chat-composer="true"]') as HTMLElement
-    expect(tray).toHaveClass('rounded-[20px]', 'bg-card', 'px-1.5', 'pt-1.5')
+    expect(tray).toHaveClass('rounded-[20px]', 'bg-card')
+    // The raised card shares the tray's top and side edges: no inset between them.
+    expect(tray).not.toHaveClass('px-1.5')
+    expect(tray).not.toHaveClass('pt-1.5')
     const [raised, foot] = Array.from(tray.children).filter(
       (child) => !child.hasAttribute('aria-hidden')
     )
     expect(raised).toHaveAttribute('data-composer-raised', 'true')
-    expect(raised).toHaveClass('rounded-[14px]', 'bg-popover', 'shadow-control')
+    expect(raised).toHaveClass('rounded-[20px]', 'bg-popover', 'shadow-control')
     expect(foot).toHaveAttribute('data-composer-foot-row', 'true')
     expect(within(foot as HTMLElement).getByTestId('foot-worktree')).toBeInTheDocument()
     expect(

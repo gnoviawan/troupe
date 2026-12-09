@@ -32,3 +32,39 @@ fn links_classify_as_files_urls_or_fragments() {
     assert_eq!(classify("https://reactrouter.com/x"), LinkTarget::Url("https://reactrouter.com/x".into()));
     assert_eq!(classify("#usage"), LinkTarget::Fragment("usage".into()));
 }
+
+/// A multi-byte character where a drive letter's `:/` would sit is not sliced through: a
+/// terminal row hovered over `a中/foo.rs` used to panic (CodeRabbit on #2539).
+#[test]
+fn a_wide_character_after_the_first_letter_does_not_panic() {
+    assert_eq!(found("see a中/b/foo.rs here"), ["a中/b/foo.rs"]);
+    assert_eq!(found("C:/w/app.ts"), ["C:/w/app.ts"], "an ASCII drive path still links");
+}
+
+/// `FILE_PATH_LINK_REGEX` never matches across a `:`, so React finds the path after a
+/// diagnostic prefix (CodeRabbit on #2539).
+#[test]
+fn a_path_after_a_diagnostic_prefix_links() {
+    assert_eq!(found("error:src/main.rs:12:4"), ["src/main.rs:12:4"]);
+    assert_eq!(found("warn:a:./lib/x.ts"), ["./lib/x.ts"]);
+    assert_eq!(found("see src/a.rs:12:4 ok"), ["src/a.rs:12:4"], "a line suffix stays on the path");
+}
+
+/// A run that goes on past a line suffix resumes at the next character, not the next byte
+/// (CodeRabbit on #2539: `src/a.rs:12中` panicked).
+#[test]
+fn a_wide_character_right_after_a_line_suffix_does_not_panic() {
+    assert_eq!(found("src/a.rs:12中 ok"), ["src/a.rs:12"]);
+    assert_eq!(found("src/a.rs:12x/b.rs"), ["src/a.rs:12", "x/b.rs"], "as React's pattern matches again after the suffix");
+}
+
+/// One long colon-separated run (a `PATH`-like value) is scanned once, not once more after
+/// each colon (CodeRabbit on #2539): 60,000 entries take milliseconds, not minutes.
+#[test]
+fn a_long_colon_separated_run_scans_in_linear_time() {
+    let text = format!("{}src/a.rs", "ab:".repeat(60_000));
+    let started = std::time::Instant::now();
+    assert_eq!(found(&text), ["src/a.rs"]);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+}

@@ -1,3 +1,5 @@
+import { hostStorageKey } from './host-context'
+
 /**
  * Tab↔session focus pointer for the browser / web client (architecture D6).
  *
@@ -27,7 +29,7 @@ function canUseSessionStorage(): boolean {
 export function getTabFocusedSessionId(): string | null {
   if (!canUseSessionStorage()) return null
   try {
-    const value = sessionStorage.getItem(STORAGE_KEY)
+    const value = sessionStorage.getItem(hostStorageKey(sessionStorage, STORAGE_KEY))
     return value && value.length > 0 ? value : null
   } catch {
     return null
@@ -39,9 +41,9 @@ export function setTabFocusedSessionId(sessionId: string | null): void {
   if (!canUseSessionStorage()) return
   try {
     if (sessionId === null || sessionId === '') {
-      sessionStorage.removeItem(STORAGE_KEY)
+      sessionStorage.removeItem(hostStorageKey(sessionStorage, STORAGE_KEY))
     } else {
-      sessionStorage.setItem(STORAGE_KEY, sessionId)
+      sessionStorage.setItem(hostStorageKey(sessionStorage, STORAGE_KEY), sessionId)
     }
   } catch {
     // Ignore quota / private-mode failures — focus is best-effort.

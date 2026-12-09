@@ -114,7 +114,8 @@ fn the_visible_chat_reads_its_folder_and_again_after_its_tools_change() {
     rt.state.chat_changes_tick();
     assert!(rt.state.git.unsent.is_empty(), "nothing changed: no second read");
     rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
-    let due = rt.state.chat_changes_tick().expect("a debounced read");
+    let (_, due) = rt.state.chat_changes_tick();
+    let due = due.expect("a debounced read");
     assert!(rt.state.git.unsent.is_empty());
     rt.state.now = due;
     rt.state.chat_changes_tick();
@@ -288,7 +289,8 @@ fn the_changes_skeleton_waits_400_ms_into_the_first_read() {
     rt.state.git.cache.bump_status_revision();
     assert!(rt.state.chat_changes(CHAT).expect("a view").first_read);
     rt.state.now = 10.0;
-    let due = rt.state.chat_changes_tick().expect("a wake for the skeleton");
+    let (_, due) = rt.state.chat_changes_tick();
+    let due = due.expect("a wake for the skeleton");
     assert!((due - 10.4).abs() < 1e-9, "due {due}");
     assert!(!rt.state.changes_skeleton_shown(CHAT), "no skeleton before 400 ms");
     rt.state.now = 10.39;

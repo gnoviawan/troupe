@@ -2,6 +2,7 @@
 //! the form view), and the OAuth paste-back (`McpOAuthPasteDialog.tsx`), which opens for a web
 //! sign-in once the host knows its link.
 
+use ui::overlay::FieldMenu as _;
 use model::acp::Event;
 use model::settings::mcp::{self as rules, Auth, Draft, Field, Kind, Local, Object, Remote, Row, Transport};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -336,17 +337,18 @@ fn rows(t: &Tokens, list: &[RowEdit], key: &str, noun: &str, placeholders: (&str
             .label(format!("{label} name"))
             .invalid(problem == Some("Needs a name."))
             .build(t)
-            .key("name")
+            // Unique, so the text field menu refocuses this row's field and not another's.
+            .key(format!("{key}-{i}-name"))
             .grow(2.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut State| &mut of(s.mcp_ui.dialog.as_mut().expect("the dialog is open"))[i].name);
+            .on_edit_menu(move |s: &mut State| &mut of(s.mcp_ui.dialog.as_mut().expect("the dialog is open"))[i].name);
         let value = Input::new(&r.value).placeholder(placeholders.1).label(format!("{label} value")).invalid(problem == Some("Needs a value.")).build(t);
         let value = if secret_name(&r.name.text) { value.secure() } else { value };
         let value = value
-            .key("value")
+            .key(format!("{key}-{i}-value"))
             .grow(3.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut State| &mut of(s.mcp_ui.dialog.as_mut().expect("the dialog is open"))[i].value);
+            .on_edit_menu(move |s: &mut State| &mut of(s.mcp_ui.dialog.as_mut().expect("the dialog is open"))[i].value);
         let remove = ui::quiet_icon_button(t, glyph("X"), format!("Remove {}", label.to_lowercase()), 32.0, 14.0).key("remove").on_press(move |s: &mut State| {
             s.with_dialog(|d| {
                 let list = of(d);
@@ -403,7 +405,7 @@ fn dialog_select(s: &State, t: &'static Tokens, menus: &mut Vec<El>, (id, label)
 fn remote_fields(s: &State, t: &'static Tokens, d: &ServerDialog, errors: &[(Field, String)], menus: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
     let in_advanced = d.auth == Auth::Browser;
-    let url = Input::new(&d.url).placeholder("https://mcp.example.com/mcp").label("Server URL").invalid(errors.iter().any(|(f, _)| *f == Field::Url)).build(t).key("url-input").on_edit(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().expect("the dialog is open").url);
+    let url = Input::new(&d.url).placeholder("https://mcp.example.com/mcp").label("Server URL").invalid(errors.iter().any(|(f, _)| *f == Field::Url)).build(t).key("url-input").on_edit_menu(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().expect("the dialog is open").url);
     let auth = dialog_select(s, t, menus, (AUTH_SELECT, "Sign-in"), &["Browser sign-in, if the server asks", "API key or token"], usize::from(d.auth == Auth::Token), |s, i| {
         s.with_dialog(|d| {
             let next = if i == 1 { Auth::Token } else { Auth::Browser };
@@ -462,7 +464,7 @@ fn local_fields(t: &'static Tokens, d: &ServerDialog, errors: &[(Field, String)]
         .invalid(errors.iter().any(|(f, _)| *f == Field::CommandLine))
         .build(t)
         .key("command-input")
-        .on_edit(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().expect("the dialog is open").command);
+        .on_edit_menu(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().expect("the dialog is open").command);
     let mut starters = row().key("starters").w_full().flex_wrap().gap(8.0).items_center().child(hint(t, "Common:"));
     for starter in COMMAND_STARTERS {
         starters = starters.child(
@@ -516,7 +518,7 @@ pub fn server_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
         .invalid(errors.iter().any(|(f, _)| *f == Field::Name))
         .build(t)
         .key("name-input")
-        .on_edit(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().expect("the dialog is open").name);
+        .on_edit_menu(|s: &mut State| &mut s.mcp_ui.dialog.as_mut().expect("the dialog is open").name);
     let mut body = col()
         .key("mcp-server-form")
         .w_full()
@@ -576,12 +578,12 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .gap(8.0)
         .items_center()
         .child(text(auth_url).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
-        .child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        .child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&open_url) {
                 log::warn!("[settings.McpOAuthPasteDialog] the sign-in page did not open: {e}");
             }
         }))
-        .child(Button::new("Copy").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .child(Button::new("Copy").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(copy_url.clone());
             s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Sign-in link copied", None);
         }));
@@ -592,7 +594,7 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .disabled(final_error)
         .build(t)
         .key("address")
-        .on_edit(|s: &mut State| &mut s.mcp_ui.paste.address);
+        .on_edit_menu(|s: &mut State| &mut s.mcp_ui.paste.address);
     let mut body = col()
         .key("paste-body")
         .w_full()

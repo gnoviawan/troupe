@@ -498,6 +498,10 @@
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
       "properties": {
+        "onlyIfEmpty": {
+          "description": "Delete only a chat with no messages yet (the empty-chat discard after a\nfirst-send restart). A chat another client has sent to stays, and the\nreply is `{ \"deleted\": false, \"kept\": true }`.",
+          "type": "boolean"
+        },
         "sessionId": {
           "type": "string"
         }
@@ -2921,6 +2925,7 @@
         "recover_session_snapshot",
         "get_session_cursor",
         "get_session_payload_tail",
+        "get_session_payload_before",
         "list_acp_catalog",
         "set_catalog_opt_in",
         "fetch_acp_registry_snapshot",
