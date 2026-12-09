@@ -98,14 +98,35 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             "Remove \"{}\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.",
             target.display_name
         );
-        ConfirmDialog::new(REMOVE_CONFIRM, "Remove host", message)
+        let mut dialog = ConfirmDialog::new(REMOVE_CONFIRM, "Remove host", message)
             .confirm_label("Remove")
             .cancel_label("Cancel")
             .variant(ConfirmVariant::Danger)
+            .loading(s.host_switcher.removing)
             .open(true)
             .on_confirm(|s: &mut State| s.confirm_remove_host())
-            .on_cancel(|s: &mut State| s.cancel_remove_host())
-            .build(t, layer);
+            .on_cancel(|s: &mut State| s.cancel_remove_host());
+        if let Some(err) = &s.host_switcher.remove_error {
+            let c = &t.colors;
+            dialog = dialog.extra(
+                row()
+                    .key("host-remove-error")
+                    .role("alert")
+                    .w_full()
+                    .px(10.0)
+                    .py(8.0)
+                    .radius(6.0)
+                    .fill(c.destructive.alpha(0.1))
+                    .border(1.0, c.destructive.alpha(0.3))
+                    .child(
+                        text(err.clone())
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(c.destructive)
+                            .wrap(),
+                    ),
+            );
+        }
+        dialog.build(t, layer);
     }
 }
 
@@ -167,6 +188,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                     &active.display_name,
                     &chats,
                     reconnecting,
+                    s.host_switcher.blocked_route_reason.as_deref(),
                     Some(active.archived),
                     now_ms,
                 )),

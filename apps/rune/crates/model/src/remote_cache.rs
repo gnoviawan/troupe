@@ -13,6 +13,8 @@ use url::Url;
 pub const LOCAL_HOST_ID: &str = "local";
 pub const LOCAL_HOST_LABEL: &str = "This computer";
 pub const OFFLINE_SAVED_CHATS_LABEL: &str = "Offline - showing saved chats";
+/// Shared 50 MiB offline chat cache budget matching React's `OFFLINE_CHAT_BYTE_BUDGET`.
+pub const OFFLINE_CHAT_BYTE_BUDGET: usize = 50 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,38 +44,175 @@ pub struct OfflineCachedChat {
 }
 
 /// Per-host cached chats for offline reading. Pure state; the app persists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Enforces a total byte budget across all hosts with LRU eviction matching React.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflineChatCache {
     #[serde(default)]
     hosts: BTreeMap<String, BTreeMap<String, OfflineCachedChat>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    accessed: BTreeMap<String, BTreeMap<String, u64>>,
+    #[serde(skip)]
+    clock: u64,
+    #[serde(skip)]
+    budget: usize,
+}
+
+impl Default for OfflineChatCache {
+    fn default() -> Self {
+        Self {
+            hosts: BTreeMap::new(),
+            accessed: BTreeMap::new(),
+            clock: 0,
+            budget: OFFLINE_CHAT_BYTE_BUDGET,
+        }
+    }
+}
+
+fn chat_encoded_bytes(chat: &OfflineCachedChat) -> usize {
+    serde_json::to_vec(chat).map_or(usize::MAX, |bytes| bytes.len())
 }
 
 impl OfflineChatCache {
+    #[must_use]
+    pub fn with_budget(budget: usize) -> Self {
+        Self {
+            budget,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn budget(&self) -> usize {
+        if self.budget == 0 {
+            OFFLINE_CHAT_BYTE_BUDGET
+        } else {
+            self.budget
+        }
+    }
+
+    #[must_use]
+    pub fn total_bytes(&self) -> usize {
+        self.hosts
+            .values()
+            .flat_map(|chats| chats.values())
+            .map(chat_encoded_bytes)
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn next_tick(&mut self, hint: Option<u64>) -> u64 {
+        let max_recorded = self
+            .accessed
+            .values()
+            .flat_map(|chats| chats.values())
+            .copied()
+            .max()
+            .unwrap_or(0);
+        let floor = self.clock.max(max_recorded);
+        self.clock = floor.max(hint.unwrap_or(0)).saturating_add(1);
+        self.clock
+    }
+
+    fn record_access(&mut self, host_id: &str, chat_id: &str, tick: u64) {
+        self.accessed
+            .entry(host_id.to_owned())
+            .or_default()
+            .insert(chat_id.to_owned(), tick);
+    }
+
+    fn evict_to_budget(&mut self, keep_host: &str, keep_chat: &str) {
+        let budget = self.budget();
+        let mut entries: Vec<(u64, String, String, usize)> = Vec::new();
+        let mut total = 0usize;
+        for (host_id, chats) in &self.hosts {
+            let host_ticks = self.accessed.get(host_id);
+            for (chat_id, chat) in chats {
+                let bytes = chat_encoded_bytes(chat);
+                total = total.saturating_add(bytes);
+                if host_id == keep_host && chat_id == keep_chat {
+                    continue;
+                }
+                let tick = host_ticks
+                    .and_then(|map| map.get(chat_id))
+                    .copied()
+                    .unwrap_or_else(|| chat.updated_at.unwrap_or(0));
+                entries.push((tick, host_id.clone(), chat_id.clone(), bytes));
+            }
+        }
+        if total <= budget {
+            return;
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+        for (_, host_id, chat_id, bytes) in entries {
+            if total <= budget {
+                break;
+            }
+            if let Some(chats) = self.hosts.get_mut(&host_id) {
+                chats.remove(&chat_id);
+                if chats.is_empty() {
+                    self.hosts.remove(&host_id);
+                }
+            }
+            if let Some(ticks) = self.accessed.get_mut(&host_id) {
+                ticks.remove(&chat_id);
+                if ticks.is_empty() {
+                    self.accessed.remove(&host_id);
+                }
+            }
+            total = total.saturating_sub(bytes);
+        }
+    }
+
     /// Insert or update a cached chat under `host_id`. Local host chats are not stored here.
-    /// Returns `true` when the cache actually changed.
+    /// Entries larger than the total byte budget are skipped. Evicts least-recently-used
+    /// entries across hosts to stay within the budget. Returns `true` when the cache changed.
     pub fn upsert(&mut self, host_id: &str, chat: OfflineCachedChat) -> bool {
         if host_id.is_empty() || host_id == LOCAL_HOST_ID || chat.chat_id.is_empty() {
             return false;
         }
-        let entry = self.hosts.entry(host_id.to_owned()).or_default();
-        if let Some(existing) = entry.get_mut(&chat.chat_id) {
-            let before = existing.clone();
+        let chat_id = chat.chat_id.clone();
+        let merged = if let Some(existing) = self.hosts.get(host_id).and_then(|h| h.get(&chat_id)) {
+            let mut next = existing.clone();
             if !chat.title.is_empty() {
-                existing.title = chat.title;
+                next.title = chat.title;
             }
             if chat.updated_at.is_some() {
-                existing.updated_at = chat.updated_at;
+                next.updated_at = chat.updated_at;
             }
             if !chat.messages.is_empty() {
-                existing.preview = chat.preview;
-                existing.messages = chat.messages;
+                next.preview = chat.preview;
+                next.messages = chat.messages;
             } else if !chat.preview.is_empty() {
-                existing.preview = chat.preview;
+                next.preview = chat.preview;
             }
-            return *existing != before;
+            if next == *existing {
+                return false;
+            }
+            next
+        } else {
+            chat
+        };
+
+        if chat_encoded_bytes(&merged) > self.budget() {
+            return false;
         }
-        entry.insert(chat.chat_id.clone(), chat);
+        let tick = self.next_tick(merged.updated_at);
+        self.hosts
+            .entry(host_id.to_owned())
+            .or_default()
+            .insert(chat_id.clone(), merged);
+        self.record_access(host_id, &chat_id, tick);
+        self.evict_to_budget(host_id, &chat_id);
+        true
+    }
+
+    /// Mark an existing cached chat as recently accessed so LRU keeps it warm.
+    pub fn touch(&mut self, host_id: &str, chat_id: &str) -> bool {
+        if self.hosts.get(host_id).and_then(|h| h.get(chat_id)).is_none() {
+            return false;
+        }
+        let tick = self.next_tick(None);
+        self.record_access(host_id, chat_id, tick);
         true
     }
 
@@ -106,8 +245,38 @@ impl OfflineChatCache {
         if host_id.is_empty() || host_id == LOCAL_HOST_ID {
             return false;
         }
+        self.accessed.remove(host_id);
         self.hosts.remove(host_id).is_some()
     }
+}
+
+/// Encode a cached chat summary into the React-compatible session payload JSON stored
+/// in the shared `troupe-remote-v1` IndexedDB `chats` object store.
+#[must_use]
+pub fn offline_chat_payload_json(chat: &OfflineCachedChat) -> Value {
+    let mut metadata = serde_json::Map::new();
+    metadata.insert("title".to_owned(), Value::String(chat.title.clone()));
+    if let Some(updated_at) = chat.updated_at {
+        metadata.insert("lastActivityAt".to_owned(), Value::from(updated_at));
+    }
+    let messages: Vec<Value> = chat
+        .messages
+        .iter()
+        .map(|msg| {
+            let role = match msg.role {
+                CachedMessageRole::User => "user",
+                CachedMessageRole::Assistant => "agent",
+            };
+            serde_json::json!({
+                "role": role,
+                "blocks": [{ "type": "text", "text": msg.content }],
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "metadata": Value::Object(metadata),
+        "messages": messages,
+    })
 }
 
 fn extract_message_text(value: &Value) -> String {

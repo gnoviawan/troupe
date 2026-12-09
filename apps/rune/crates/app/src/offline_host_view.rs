@@ -81,6 +81,7 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
             &host_name,
             &chats,
             reconnecting,
+            s.host_switcher.blocked_route_reason.as_deref(),
             archived,
             now_ms,
         ));
@@ -107,6 +108,7 @@ pub(crate) fn offline_chats_section(
     host_name: &str,
     chats: &[OfflineCachedChat],
     reconnecting: bool,
+    blocked_reason: Option<&str>,
     archived: Option<bool>,
     now_ms: u64,
 ) -> El {
@@ -144,7 +146,11 @@ pub(crate) fn offline_chats_section(
                                 .wrap(),
                         )
                         .child(
-                            text(if reconnecting {
+                            text(if let Some(reason) = blocked_reason {
+                                format!(
+                                    "{reason}. Add an https:// route or open this host from a matching address."
+                                )
+                            } else if reconnecting {
                                 "Reconnecting…".to_owned()
                             } else {
                                 format!("{host_name} is currently unreachable.")

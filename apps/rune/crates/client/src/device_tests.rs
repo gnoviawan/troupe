@@ -316,4 +316,38 @@ mod native {
         assert!(auth.has_credential("host-beta"));
         assert_eq!(store.load("host-beta").and_then(|r| r.credential), Some("cred-beta".into()));
     }
+
+    #[test]
+    fn device_auth_try_clear_host_preserves_in_memory_credential_when_store_fails() {
+        struct FailingClearStore {
+            inner: MemoryDeviceStore,
+        }
+        impl DeviceCredentialStore for FailingClearStore {
+            fn load(&self, host_id: &str) -> Option<DeviceKeyRecord> {
+                self.inner.load(host_id)
+            }
+            fn save(&self, host_id: &str, record: &DeviceKeyRecord) {
+                self.inner.save(host_id, record);
+            }
+            fn clear(&self, host_id: &str) {
+                self.inner.clear(host_id);
+            }
+            fn try_clear(&self, _host_id: &str) -> Result<(), String> {
+                Err("disk full".into())
+            }
+        }
+
+        let store = Arc::new(FailingClearStore {
+            inner: MemoryDeviceStore::new(),
+        });
+        let mut alpha = generate_device_key().unwrap();
+        alpha.credential = Some("cred-alpha".into());
+        store.save("host-alpha", &alpha);
+
+        let auth = DeviceAuth::new(store.clone());
+        assert!(auth.restore("host-alpha"));
+        assert_eq!(auth.try_clear_host("host-alpha"), Err("disk full".into()));
+        assert!(auth.has_credential("host-alpha"));
+        assert_eq!(store.load("host-alpha").and_then(|r| r.credential), Some("cred-alpha".into()));
+    }
 }

@@ -166,7 +166,7 @@ mod host_switcher;
 mod host_switcher_tests;
 mod host_switcher_view;
 mod offline_host_view;
-pub use remote_hosts::resolve_web_launch_base_url;
+pub use remote_hosts::{WebBaseUrlResolution, resolve_web_launch_route};
 mod first_run;
 #[cfg(test)]
 mod first_run_tests;
@@ -593,11 +593,26 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
+        let remote_hosts = remote_hosts::load();
         let mut host_switcher = host_switcher::HostSwitcherUi::default();
         host_switcher.device_auth = launch.config.as_ref().and_then(|c| c.device.clone());
         host_switcher.is_local_supervised = launch.config.as_ref().is_some_and(|c| c.host_local.is_some());
+        if launch.config.is_none() && host_switcher.active_host_id != model::remote_cache::LOCAL_HOST_ID {
+            let now = crate::ids::now_ms() as u64;
+            if let remote_hosts::WebBaseUrlResolution::BlockedMixedContent { reason, .. } =
+                remote_hosts::resolve_web_base_url(
+                    "",
+                    &host_switcher.active_host_id,
+                    &remote_hosts,
+                    remote_hosts::page_protocol().as_deref(),
+                    now,
+                )
+            {
+                host_switcher.blocked_route_reason = Some(reason.to_owned());
+            }
+        }
         let mut state = State {
-            remote_hosts: remote_hosts::load(),
+            remote_hosts,
             offline_chats: remote_hosts::load_offline_chats(),
             host_switcher,
             device_security: launch.device_security,
@@ -889,6 +904,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.close_top();
     }
     changed |= state.pump(now);
+    changed |= state.host_switcher_tick();
     changed |= state.worktree_autoname();
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();

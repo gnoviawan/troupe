@@ -97,3 +97,45 @@ fn format_relative_time_ms_matches_compact_units() {
     assert_eq!(format_relative_time_ms(now - 2 * 86_400_000, now), "2d");
     assert_eq!(format_relative_time_ms(now - 14 * 86_400_000, now), "2w");
 }
+
+#[test]
+fn offline_cache_enforces_byte_budget_and_lru_eviction_across_hosts() {
+    assert_eq!(OFFLINE_CHAT_BYTE_BUDGET, 50 * 1024 * 1024);
+
+    let make = |id: &str, body: &str| OfflineCachedChat {
+        chat_id: id.into(),
+        title: id.into(),
+        updated_at: Some(1_000),
+        preview: body.into(),
+        messages: vec![CachedChatMessage {
+            role: CachedMessageRole::User,
+            content: body.into(),
+        }],
+    };
+
+    let sample_bytes = serde_json::to_vec(&make("chat-1", &"a".repeat(80))).unwrap().len();
+    let mut cache = OfflineChatCache::with_budget(sample_bytes * 2 + 16);
+
+    assert!(cache.upsert("host-a", make("chat-1", &"a".repeat(80))));
+    assert!(cache.upsert("host-b", make("chat-2", &"b".repeat(80))));
+    // Touching chat-1 makes chat-2 the least recently used entry.
+    assert!(cache.touch("host-a", "chat-1"));
+    assert!(cache.upsert("host-c", make("chat-3", &"c".repeat(80))));
+
+    assert!(cache.get_chat("host-a", "chat-1").is_some(), "touched chat stays cached");
+    assert!(cache.get_chat("host-c", "chat-3").is_some(), "new chat is cached");
+    assert!(cache.get_chat("host-b", "chat-2").is_none(), "least recently used chat is evicted");
+    assert!(cache.total_bytes() <= cache.budget());
+
+    // Entries larger than the total budget are skipped without evicting existing entries.
+    assert!(!cache.upsert("host-d", make("oversized", &"x".repeat(sample_bytes * 4))));
+    assert!(cache.get_chat("host-d", "oversized").is_none());
+    assert!(cache.get_chat("host-a", "chat-1").is_some());
+
+    // Payload round-trip stays React-compatible.
+    let payload = offline_chat_payload_json(&cache.get_chat("host-a", "chat-1").unwrap());
+    let round_tripped = extract_offline_chat("chat-1", &payload, 2_000);
+    assert_eq!(round_tripped.title, "chat-1");
+    assert_eq!(round_tripped.messages.len(), 1);
+    assert_eq!(round_tripped.messages[0].content, "a".repeat(80));
+}

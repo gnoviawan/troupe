@@ -131,19 +131,25 @@ mod page {
         let protocol = location.protocol().ok();
         let now_ms = js_sys::Date::now().max(0.0) as u64;
         let base_url = if pairing.is_some() {
-            origin.clone()
+            Some(origin.clone())
         } else {
-            troupe_app::resolve_web_launch_base_url(&origin, protocol.as_deref(), now_ms)
+            match troupe_app::resolve_web_launch_route(&origin, protocol.as_deref(), now_ms) {
+                troupe_app::WebBaseUrlResolution::Url(url) => Some(url),
+                troupe_app::WebBaseUrlResolution::BlockedMixedContent { host_id, reason } => {
+                    log::warn!("[web] refusing insecure route for saved host {host_id}: {reason}");
+                    None
+                }
+            }
         };
-        // Only send the local origin's legacy bearer token or host-local credential to that same origin;
-        // switched remote hosts authenticate with their own enrolled device credential.
-        let same_origin = base_url == origin;
-        let token = if same_origin { read(storage.as_ref(), TOKEN_KEY) } else { None };
-        let host_token = if same_origin { host_token } else { None };
         let seed = u64::from_str_radix(&random_hex(2), 16).unwrap_or(1);
         let secure = window.is_secure_context() && client::browser_device::available();
-        Launch {
-            config: Some(client::Config {
+        let config = base_url.map(|base_url| {
+            // Only send the local origin's legacy bearer token or host-local credential to that same origin;
+            // switched remote hosts authenticate with their own enrolled device credential.
+            let same_origin = base_url == origin;
+            let token = if same_origin { read(storage.as_ref(), TOKEN_KEY) } else { None };
+            let host_token = if same_origin { host_token } else { None };
+            client::Config {
                 base_url,
                 token,
                 device_id: device_id(storage.as_ref()),
@@ -157,7 +163,10 @@ mod page {
                         None => client::DeviceAuth::new(store),
                     }
                 }),
-            }),
+            }
+        });
+        Launch {
+            config,
             route,
             device_security: if secure {
                 client::device::DeviceSecurityState::Ready

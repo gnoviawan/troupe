@@ -254,3 +254,276 @@ describe('Rune web startup ordering', () => {
     expect(await gateWebGpu({}, 50, () => {})).toBe(false)
   })
 })
+
+/** Minimal in-memory IndexedDB fake supporting `troupe-remote-v1` v3 stores and fault injection. */
+function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } = {}) {
+  const stores = new Map<string, Map<string, unknown>>()
+  let version = 0
+  let quotaRemaining = options.quotaOnce ? 1 : 0
+  let failWrite: Error | undefined = options.failWrite
+  const writes: Array<{ store: string; op: string; key?: unknown }> = []
+
+  const keyStr = (k: unknown) => JSON.stringify(k)
+  const recordKey = (storeName: string, value: unknown, explicitKey?: unknown) => {
+    if (explicitKey !== undefined) return keyStr(explicitKey)
+    if (storeName === 'chats' && value && typeof value === 'object') {
+      const row = value as { hostId: string; chatId: string }
+      return keyStr([row.hostId, row.chatId])
+    }
+    if (storeName === 'hosts' && value && typeof value === 'object') {
+      return keyStr((value as { id: string }).id)
+    }
+    return keyStr(value)
+  }
+
+  const fakeIdb = {
+    stores,
+    writes,
+    setFailWrite(err: Error | undefined) {
+      failWrite = err
+    },
+    open(_name: string, requestedVersion?: number) {
+      const req: Record<string, unknown> = {}
+      const db = {
+        objectStoreNames: {
+          contains: (name: string) => stores.has(name)
+        },
+        createObjectStore: (name: string) => {
+          if (!stores.has(name)) stores.set(name, new Map())
+        },
+        close: () => {},
+        transaction: (storeName: string, mode: string) => {
+          const map = stores.get(storeName) ?? new Map<string, unknown>()
+          stores.set(storeName, map)
+          const staged = new Map(map)
+          const tx: Record<string, unknown> = {}
+          let aborted = false
+          const scheduleCommit = () => {
+            queueMicrotask(() => {
+              if (aborted) return
+              if (mode === 'readwrite' && failWrite) {
+                tx.error = failWrite
+                ;(tx.onabort as (() => void) | undefined)?.()
+                return
+              }
+              if (mode === 'readwrite' && quotaRemaining > 0 && storeName === 'chats') {
+                quotaRemaining -= 1
+                const err = new Error('Quota exceeded')
+                err.name = 'QuotaExceededError'
+                tx.error = err
+                ;(tx.onabort as (() => void) | undefined)?.()
+                return
+              }
+              if (mode === 'readwrite') {
+                stores.set(storeName, staged)
+              }
+              ;(tx.oncomplete as (() => void) | undefined)?.()
+            })
+          }
+          let commitScheduled = false
+          const ensureCommit = () => {
+            if (!commitScheduled) {
+              commitScheduled = true
+              scheduleCommit()
+            }
+          }
+          const makeReq = <T>(compute: () => T) => {
+            const r: Record<string, unknown> = {}
+            queueMicrotask(() => {
+              try {
+                r.result = compute()
+                ;(r.onsuccess as (() => void) | undefined)?.()
+              } catch (error) {
+                aborted = true
+                r.error = error
+                tx.error = error
+                ;(r.onerror as (() => void) | undefined)?.()
+                ;(tx.onerror as (() => void) | undefined)?.()
+              }
+              ensureCommit()
+            })
+            return r
+          }
+          tx.objectStore = () => ({
+            getAll: () => makeReq(() => [...staged.values()]),
+            get: (k: unknown) => makeReq(() => staged.get(keyStr(k))),
+            put: (value: unknown, explicitKey?: unknown) => {
+              writes.push({ store: storeName, op: 'put', key: explicitKey })
+              return makeReq(() => {
+                staged.set(recordKey(storeName, value, explicitKey), value)
+                return undefined
+              })
+            },
+            delete: (k: unknown) => {
+              writes.push({ store: storeName, op: 'delete', key: k })
+              return makeReq(() => {
+                staged.delete(keyStr(k))
+                return undefined
+              })
+            },
+            openCursor: () => {
+              const entries = [...staged.entries()]
+              let idx = 0
+              const r: Record<string, unknown> = {}
+              const step = () => {
+                queueMicrotask(() => {
+                  if (idx >= entries.length) {
+                    r.result = null
+                    ;(r.onsuccess as (() => void) | undefined)?.()
+                    ensureCommit()
+                    return
+                  }
+                  const [rawKey, value] = entries[idx]!
+                  idx += 1
+                  r.result = {
+                    key: JSON.parse(rawKey),
+                    value,
+                    continue: step
+                  }
+                  ;(r.onsuccess as (() => void) | undefined)?.()
+                })
+              }
+              step()
+              return r
+            }
+          })
+          return tx
+        }
+      }
+      queueMicrotask(() => {
+        req.result = db
+        if (requestedVersion && requestedVersion > version) {
+          version = requestedVersion
+          ;(req.onupgradeneeded as (() => void) | undefined)?.()
+        }
+        ;(req.onsuccess as (() => void) | undefined)?.()
+      })
+      return req
+    }
+  }
+  return fakeIdb
+}
+
+describe('Rune web IndexedDB offline chat cache and device clearAsync bridges', () => {
+  const bridges = new Function(
+    `${block('deviceBridge')}\n${block('offlineChatsBridge')}\nreturn { installDeviceBridge, installOfflineChatsBridge }`
+  )() as {
+    installDeviceBridge: () => Promise<void>
+    installOfflineChatsBridge: (options?: { budget?: number; indexedDB?: unknown }) => Promise<{
+      budget: number
+      snapshotJson: () => string
+      put: (hostId: string, chatId: string, payloadJson: string) => boolean
+      touch: (hostId: string, chatId: string) => boolean
+      deleteHost: (hostId: string) => Promise<void>
+      flush: () => Promise<void>
+      isMemoryOnly: () => boolean
+    }>
+  }
+
+  test('offlineChatsBridge uses shared troupe-remote-v1 v3 chats store with 50 MiB default budget and single-row LRU writes', async () => {
+    const idb = makeFakeIndexedDb()
+    const defaultBridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+    expect(defaultBridge.budget).toBe(50 * 1024 * 1024)
+    expect([...idb.stores.keys()].sort()).toEqual(['chats', 'hosts', 'keys'])
+
+    const payloadA = JSON.stringify({
+      metadata: { title: 'A' },
+      messages: [{ role: 'user', blocks: [{ type: 'text', text: 'a'.repeat(40) }] }]
+    })
+    const payloadB = JSON.stringify({
+      metadata: { title: 'B' },
+      messages: [{ role: 'user', blocks: [{ type: 'text', text: 'b'.repeat(40) }] }]
+    })
+    const payloadC = JSON.stringify({
+      metadata: { title: 'C' },
+      messages: [{ role: 'user', blocks: [{ type: 'text', text: 'c'.repeat(40) }] }]
+    })
+    const rowBytes = new TextEncoder().encode(payloadA).byteLength
+
+    const small = await bridges.installOfflineChatsBridge({
+      indexedDB: idb,
+      budget: rowBytes * 2 + 10
+    })
+    expect(small.put('host-alpha', 'chat-1', payloadA)).toBe(true)
+    expect(small.put('host-beta', 'chat-2', payloadB)).toBe(true)
+    await small.flush()
+    expect(idb.stores.get('chats')?.size).toBe(2)
+
+    // Touch chat-1 so chat-2 becomes the LRU victim when chat-3 exceeds the budget.
+    expect(small.touch('host-alpha', 'chat-1')).toBe(true)
+    expect(small.put('host-gamma', 'chat-3', payloadC)).toBe(true)
+    await small.flush()
+
+    const remainingIds = [...(idb.stores.get('chats')?.values() ?? [])].map(
+      (r) => `${(r as { hostId: string }).hostId}:${(r as { chatId: string }).chatId}`
+    )
+    expect(remainingIds.sort()).toEqual(['host-alpha:chat-1', 'host-gamma:chat-3'])
+
+    // deleteHost removes only the target host's rows and leaves other hosts intact.
+    await small.deleteHost('host-alpha')
+    const afterDelete = [...(idb.stores.get('chats')?.values() ?? [])].map(
+      (r) => `${(r as { hostId: string }).hostId}:${(r as { chatId: string }).chatId}`
+    )
+    expect(afterDelete).toEqual(['host-gamma:chat-3'])
+
+    // Durable delete failures propagate so host removal keeps the saved-host row for retry.
+    idb.setFailWrite(new Error('disk locked'))
+    await expect(small.deleteHost('host-gamma')).rejects.toThrow('disk locked')
+    expect(idb.stores.get('chats')?.size).toBe(1)
+  })
+
+  test('offlineChatsBridge recovers from QuotaExceededError without touching hosts or keys', async () => {
+    const idb = makeFakeIndexedDb({ quotaOnce: true })
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+    idb.stores.get('hosts')?.set('"host-1"', { id: 'host-1' })
+    idb.stores.get('keys')?.set('"host-1"', { publicSpki: 'spki-1' })
+    const payload = JSON.stringify({ metadata: { title: 'Recovered' }, messages: [] })
+    expect(bridge.put('host-1', 'chat-1', payload)).toBe(true)
+    await bridge.flush()
+
+    expect(bridge.isMemoryOnly()).toBe(false)
+    expect(idb.stores.get('chats')?.size).toBe(1)
+    expect(idb.stores.get('hosts')?.has('"host-1"')).toBe(true)
+    expect(idb.stores.get('keys')?.has('"host-1"')).toBe(true)
+  })
+
+  test('deviceBridge clearAsync waits for IndexedDB commit and propagates failures without dropping in-memory keys', async () => {
+    const idb = makeFakeIndexedDb()
+    const prevIdb = globalThis.indexedDB
+    const prevDevice = (globalThis as Record<string, unknown>).TROUPE_DEVICE
+    try {
+      ;(globalThis as Record<string, unknown>).indexedDB = idb
+      await bridges.installDeviceBridge()
+      const dev = (globalThis as Record<string, unknown>).TROUPE_DEVICE as {
+        snapshotJson: () => string
+        takeKeyJson: () => string | null
+        save: (hostId: string, metadataJson: string) => boolean
+        clearAsync: (hostId: string) => Promise<boolean>
+      }
+      const keyA = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
+      const keyB = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
+      expect(dev.save('host-alpha', JSON.stringify({ ...keyA, credential: 'cred-a' }))).toBe(true)
+      expect(dev.save('host-beta', JSON.stringify({ ...keyB, credential: 'cred-b' }))).toBe(true)
+      await tick()
+
+      // Failing IDB delete rejects and preserves in-memory record so user can retry.
+      idb.setFailWrite(new Error('idb locked'))
+      await expect(dev.clearAsync('host-alpha')).rejects.toThrow('idb locked')
+      const afterFail = JSON.parse(dev.snapshotJson()) as { records: Record<string, unknown> }
+      expect(afterFail.records['host-alpha']).toBeDefined()
+      expect(afterFail.records['host-beta']).toBeDefined()
+
+      // Succeeding IDB delete commits durably and clears only host-alpha.
+      idb.setFailWrite(undefined)
+      await expect(dev.clearAsync('host-alpha')).resolves.toBe(true)
+      const afterOk = JSON.parse(dev.snapshotJson()) as { records: Record<string, unknown> }
+      expect(afterOk.records['host-alpha']).toBeUndefined()
+      expect(afterOk.records['host-beta']).toBeDefined()
+      expect(idb.stores.get('keys')?.has('"host-alpha"')).toBe(false)
+      expect(idb.stores.get('keys')?.has('"host-beta"')).toBe(true)
+    } finally {
+      ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
+    }
+  })
+})

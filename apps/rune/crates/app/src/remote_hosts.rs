@@ -4,8 +4,10 @@
 //! credential material belongs to `client::device`; removal clears only the
 //! target host's credential and local cache, never another host's.
 
-use model::remote::SavedHosts;
+use model::remote::{MIXED_CONTENT_ROUTE_REASON, SavedHosts};
 use model::remote_cache::{LOCAL_HOST_ID, OfflineCachedChat, OfflineChatCache, extract_offline_chat};
+#[cfg(target_arch = "wasm32")]
+use model::remote_cache::offline_chat_payload_json;
 use troupe_protocol::ws::{Route, RoutesChanged};
 
 use crate::State;
@@ -13,9 +15,20 @@ use crate::State;
 #[cfg(target_arch = "wasm32")]
 const STORAGE_KEY: &str = "troupe.remoteHosts.v1";
 #[cfg(target_arch = "wasm32")]
-const OFFLINE_CHATS_KEY: &str = "troupe.offlineChats.v1";
-#[cfg(target_arch = "wasm32")]
 const ACTIVE_HOST_KEY: &str = "troupe.activeHostId";
+
+/// Outcome of resolving the web client's launch base URL for the restored active host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebBaseUrlResolution {
+    /// Connect to this permitted URL (`origin` for local/unmatched host, or a permitted saved route).
+    Url(String),
+    /// The saved host has routes, but none are permitted from this secure (`https:`) page
+    /// because every saved route uses `http:`. Do not attempt a forbidden mixed-content connection.
+    BlockedMixedContent {
+        host_id: String,
+        reason: &'static str,
+    },
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod store {
@@ -71,43 +84,53 @@ pub(crate) mod store {
         client::device::native_file::save_hosts(&file, hosts);
     }
 
+    pub fn try_save(hosts: &SavedHosts) -> Result<(), String> {
+        let Some(file) = file() else {
+            return Ok(());
+        };
+        client::device::native_file::try_save_hosts(&file, hosts).map_err(|e| e.to_string())
+    }
+
+    fn read_offline_chats_file(file: &Path) -> Result<OfflineChatCache, String> {
+        if fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("refusing symlinked offline chat cache {}", file.display()));
+        }
+        let data = match fs::read(file) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(OfflineChatCache::default());
+            }
+            Err(e) => return Err(format!("could not read {}: {e}", file.display())),
+        };
+        serde_json::from_slice::<OfflineChatCache>(&data)
+            .map_err(|e| format!("unreadable offline chat cache {}: {e}", file.display()))
+    }
+
     pub fn load_offline_chats() -> OfflineChatCache {
         let Some(file) = offline_chats_file() else {
             return OfflineChatCache::default();
         };
-        if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
-            log::warn!("[remote] refusing symlinked offline chat cache {}", file.display());
-            return OfflineChatCache::default();
-        }
-        let data = match fs::read(&file) {
-            Ok(data) => data,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return OfflineChatCache::default(),
-            Err(e) => {
-                log::warn!("[remote] could not read {}: {e}", file.display());
-                return OfflineChatCache::default();
-            }
-        };
-        match serde_json::from_slice::<OfflineChatCache>(&data) {
+        match read_offline_chats_file(&file) {
             Ok(cache) => cache,
             Err(e) => {
-                log::warn!("[remote] ignoring unreadable offline chat cache {}: {e}", file.display());
+                log::warn!("[remote] {e}");
                 OfflineChatCache::default()
             }
         }
     }
 
-    pub fn save_offline_chats(cache: &OfflineChatCache) {
-        let Some(file) = offline_chats_file() else { return };
-        let Some(dir) = file.parent() else { return };
+    pub fn try_save_offline_chats(cache: &OfflineChatCache) -> Result<(), String> {
+        let Some(file) = offline_chats_file() else {
+            return Ok(());
+        };
+        let Some(dir) = file.parent() else {
+            return Err("offline chat cache path has no parent directory".to_owned());
+        };
         if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
-            log::warn!("[remote] refusing to overwrite symlinked offline chat cache {}", file.display());
-            return;
+            return Err(format!("refusing to overwrite symlinked offline chat cache {}", file.display()));
         }
-        let Ok(bytes) = serde_json::to_vec(cache) else { return };
-        if let Err(e) = fs::create_dir_all(dir) {
-            log::warn!("[remote] could not create {}: {e}", dir.display());
-            return;
-        }
+        let bytes = serde_json::to_vec(cache).map_err(|e| e.to_string())?;
+        fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -131,18 +154,44 @@ pub(crate) mod store {
             out.write_all(&bytes)?;
             out.sync_all()?;
             drop(out);
+            if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(std::io::Error::other("offline chat cache target is a symlink"));
+            }
             fs::rename(&tmp, &file)?;
+            #[cfg(unix)]
+            fs::File::open(dir)?.sync_all()?;
             Ok(())
         })();
         if let Err(e) = write {
             let _ = fs::remove_file(&tmp);
-            log::warn!("[remote] could not write {}: {e}", file.display());
+            return Err(format!("could not write {}: {e}", file.display()));
+        }
+        Ok(())
+    }
+
+    pub fn save_offline_chats(cache: &OfflineChatCache) {
+        if let Err(e) = try_save_offline_chats(cache) {
+            log::warn!("[remote] {e}");
         }
     }
 
-    pub fn clear_credential(host_id: &str) {
-        let Some(file) = file() else { return };
-        client::device::native_file::clear_credential(&file, host_id);
+    pub fn try_delete_offline_host(host_id: &str) -> Result<(), String> {
+        let Some(file) = offline_chats_file() else {
+            return Ok(());
+        };
+        let mut disk = read_offline_chats_file(&file)?;
+        if disk.delete_host(host_id) {
+            try_save_offline_chats(&disk)?;
+        }
+        Ok(())
+    }
+
+    pub fn try_clear_credential(host_id: &str) -> Result<(), String> {
+        let Some(file) = file() else {
+            return Ok(());
+        };
+        client::device::native_file::try_clear_credential(&file, host_id)
+            .map_err(|e| e.to_string())
     }
 
     pub fn device_store_dir() -> Option<PathBuf> {
@@ -152,7 +201,21 @@ pub(crate) mod store {
 
 #[cfg(target_arch = "wasm32")]
 mod store {
+    use serde::Deserialize;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::prelude::JsValue;
+
     use super::*;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct BridgeChatRow {
+        host_id: String,
+        chat_id: String,
+        json: String,
+        #[serde(default)]
+        accessed: u64,
+    }
 
     fn local_storage() -> Option<web_sys::Storage> {
         web_sys::window()?.local_storage().ok().flatten()
@@ -160,6 +223,12 @@ mod store {
 
     fn session_storage() -> Option<web_sys::Storage> {
         web_sys::window()?.session_storage().ok().flatten()
+    }
+
+    fn chats_bridge() -> Option<JsValue> {
+        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("TROUPE_OFFLINE_CHATS"))
+            .ok()
+            .filter(|value| !value.is_undefined() && !value.is_null())
     }
 
     pub fn load() -> SavedHosts {
@@ -175,58 +244,139 @@ mod store {
         }
     }
 
+    pub fn try_save(hosts: &SavedHosts) -> Result<(), String> {
+        let text = serde_json::to_string(hosts).map_err(|e| e.to_string())?;
+        let Some(storage) = local_storage() else {
+            return Err("Browser localStorage is unavailable".to_owned());
+        };
+        storage
+            .set_item(STORAGE_KEY, &text)
+            .map_err(|_| "Could not write saved hosts to browser storage".to_owned())
+    }
+
     pub fn save(hosts: &SavedHosts) {
-        let Ok(text) = serde_json::to_string(hosts) else { return };
-        if let Some(storage) = local_storage()
-            && storage.set_item(STORAGE_KEY, &text).is_err()
-        {
-            log::warn!("[remote] could not write saved hosts to browser storage");
+        if let Err(e) = try_save(hosts) {
+            log::warn!("[remote] {e}");
         }
     }
 
     pub fn load_offline_chats() -> OfflineChatCache {
-        let Some(text) = local_storage().and_then(|storage| storage.get_item(OFFLINE_CHATS_KEY).ok().flatten()) else {
+        let Some(bridge) = chats_bridge() else {
             return OfflineChatCache::default();
         };
-        match serde_json::from_str(&text) {
-            Ok(cache) => cache,
+        let Some(function) = js_sys::Reflect::get(&bridge, &JsValue::from_str("snapshotJson"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+        else {
+            return OfflineChatCache::default();
+        };
+        let Some(text) = function.call0(&bridge).ok().and_then(|v| v.as_string()) else {
+            return OfflineChatCache::default();
+        };
+        let rows: Vec<BridgeChatRow> = match serde_json::from_str(&text) {
+            Ok(rows) => rows,
             Err(e) => {
-                log::warn!("[remote] ignoring unreadable offline chats in browser storage: {e}");
-                OfflineChatCache::default()
+                log::warn!("[remote] ignoring unreadable offline chats snapshot: {e}");
+                return OfflineChatCache::default();
             }
+        };
+        let mut cache = OfflineChatCache::default();
+        for row in rows {
+            let Ok(payload) = serde_json::from_str::<serde_json::Value>(&row.json) else {
+                continue;
+            };
+            let chat = extract_offline_chat(&row.chat_id, &payload, row.accessed);
+            cache.upsert(&row.host_id, chat);
         }
+        cache
     }
 
-    pub fn save_offline_chats(cache: &OfflineChatCache) {
-        let Ok(text) = serde_json::to_string(cache) else { return };
-        if let Some(storage) = local_storage()
-            && storage.set_item(OFFLINE_CHATS_KEY, &text).is_err()
-        {
-            log::warn!("[remote] could not write offline chats to browser storage");
-        }
+    pub fn put_offline_chat_json(host_id: &str, chat_id: &str, payload_json: &str) {
+        let Some(bridge) = chats_bridge() else {
+            return;
+        };
+        let Ok(function) = js_sys::Reflect::get(&bridge, &JsValue::from_str("put"))
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        else {
+            return;
+        };
+        let _ = function.call3(
+            &bridge,
+            &JsValue::from_str(host_id),
+            &JsValue::from_str(chat_id),
+            &JsValue::from_str(payload_json),
+        );
     }
 
-    pub fn clear_credential(host_id: &str) {
+    pub fn touch_offline_chat(host_id: &str, chat_id: &str) {
+        let Some(bridge) = chats_bridge() else {
+            return;
+        };
+        let Ok(function) = js_sys::Reflect::get(&bridge, &JsValue::from_str("touch"))
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        else {
+            return;
+        };
+        let _ = function.call2(&bridge, &JsValue::from_str(host_id), &JsValue::from_str(chat_id));
+    }
+
+    pub async fn delete_offline_host_async(host_id: &str) -> Result<(), String> {
+        let Some(bridge) = chats_bridge() else {
+            return Ok(());
+        };
+        let function = js_sys::Reflect::get(&bridge, &JsValue::from_str("deleteHost"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+            .ok_or_else(|| "Offline chat cache deletion is unavailable".to_owned())?;
+        let value = function
+            .call1(&bridge, &JsValue::from_str(host_id))
+            .map_err(|_| "Could not start offline chat cache deletion".to_owned())?;
+        let promise = value
+            .dyn_into::<js_sys::Promise>()
+            .map_err(|_| "Offline chat cache deletion did not return a promise".to_owned())?;
+        wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map_err(|_| "IndexedDB failed to delete cached chats for this host".to_owned())?;
+        Ok(())
+    }
+
+    pub fn clear_host_namespaced_storage_strict(host_id: &str) -> Result<(), String> {
+        if host_id.is_empty() || host_id == LOCAL_HOST_ID {
+            return Ok(());
+        }
         let prefix = format!("troupe-host:{}:", ui::composer::encode_query(host_id));
         for storage in [local_storage(), session_storage()].into_iter().flatten() {
-            let Ok(len) = storage.length() else { continue };
+            let len = storage
+                .length()
+                .map_err(|_| "Could not read local browser storage for this host".to_owned())?;
             let mut to_remove = Vec::new();
             for index in 0..len {
-                if let Ok(Some(key)) = storage.key(index)
+                let key = storage
+                    .key(index)
+                    .map_err(|_| "Could not enumerate local browser storage for this host".to_owned())?;
+                if let Some(key) = key
                     && key.starts_with(&prefix)
                 {
                     to_remove.push(key);
                 }
             }
             for key in to_remove {
-                let _ = storage.remove_item(&key);
+                storage
+                    .remove_item(&key)
+                    .map_err(|_| "Could not clear local browser storage for this host".to_owned())?;
             }
         }
-        if let Some(session) = session_storage()
-            && session.get_item(ACTIVE_HOST_KEY).ok().flatten().as_deref() == Some(host_id)
-        {
-            let _ = session.remove_item(ACTIVE_HOST_KEY);
+        if let Some(session) = session_storage() {
+            let active = session
+                .get_item(ACTIVE_HOST_KEY)
+                .map_err(|_| "Could not read active host selection from session storage".to_owned())?;
+            if active.as_deref() == Some(host_id) {
+                session
+                    .remove_item(ACTIVE_HOST_KEY)
+                    .map_err(|_| "Could not clear active host selection from session storage".to_owned())?;
+            }
         }
+        Ok(())
     }
 
     pub fn restored_active_host_id() -> String {
@@ -290,6 +440,10 @@ pub(crate) fn save(hosts: &SavedHosts) {
     store::save(hosts);
 }
 
+pub(crate) fn try_save(hosts: &SavedHosts) -> Result<(), String> {
+    store::try_save(hosts)
+}
+
 pub fn load_offline_chats() -> OfflineChatCache {
     store::load_offline_chats()
 }
@@ -323,12 +477,12 @@ pub(crate) fn resolve_web_base_url(
     hosts: &SavedHosts,
     page_protocol: Option<&str>,
     now_ms: u64,
-) -> String {
+) -> WebBaseUrlResolution {
     if active_host_id.is_empty() || active_host_id == LOCAL_HOST_ID {
-        return origin.to_owned();
+        return WebBaseUrlResolution::Url(origin.to_owned());
     }
     let Some(host) = hosts.get(active_host_id, now_ms) else {
-        return origin.to_owned();
+        return WebBaseUrlResolution::Url(origin.to_owned());
     };
     let https_page = page_protocol == Some("https:");
     let hint_url = host
@@ -339,27 +493,44 @@ pub(crate) fn resolve_web_base_url(
         .map(|hint| hint.route_url.trim_end_matches('/').to_owned())
         .filter(|url| !url.is_empty());
     if let Some(url) = hint_url {
-        return url;
+        return WebBaseUrlResolution::Url(url);
     }
     let pick = host
         .routes
         .iter()
         .filter(|route| !https_page || route.url.starts_with("https://"))
         .max_by_key(|route| route.last_seen_at)
-        .or_else(|| host.routes.first());
-    pick.map(|route| route.url.trim_end_matches('/').to_owned())
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| origin.to_owned())
+        .map(|route| route.url.trim_end_matches('/').to_owned())
+        .filter(|url| !url.is_empty());
+    if let Some(url) = pick {
+        return WebBaseUrlResolution::Url(url);
+    }
+    if https_page
+        && (host.routes.iter().any(|route| route.url.starts_with("http://"))
+            || host.network_hints.iter().any(|hint| hint.route_url.starts_with("http://")))
+    {
+        return WebBaseUrlResolution::BlockedMixedContent {
+            host_id: host.id,
+            reason: MIXED_CONTENT_ROUTE_REASON,
+        };
+    }
+    WebBaseUrlResolution::Url(origin.to_owned())
 }
 
 /// Resolve the base URL the web client should connect to at boot: the restored saved host
-/// selected via the host switcher, or the page's own origin when no remote host is active.
-pub fn resolve_web_launch_base_url(origin: &str, page_protocol: Option<&str>, now_ms: u64) -> String {
+/// selected via the host switcher, or `BlockedMixedContent` when an `https:` page only has
+/// insecure `http:` routes for that saved host.
+pub fn resolve_web_launch_route(
+    origin: &str,
+    page_protocol: Option<&str>,
+    now_ms: u64,
+) -> WebBaseUrlResolution {
     let active_host_id = restored_active_host_id();
     let hosts = load();
     resolve_web_base_url(origin, &active_host_id, &hosts, page_protocol, now_ms)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn persist_offline_host_upserts(host_id: &str, chats: &[OfflineCachedChat]) {
     if host_id.is_empty() || host_id == LOCAL_HOST_ID || chats.is_empty() {
         return;
@@ -372,26 +543,49 @@ pub(crate) fn persist_offline_host_upserts(host_id: &str, chats: &[OfflineCached
         }
     }
     if changed {
-        save_offline_chats(&disk);
+        store::save_offline_chats(&disk);
     }
 }
 
-pub(crate) fn persist_offline_host_delete(host_id: &str) {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_delete_offline_host(host_id: &str) -> Result<(), String> {
     if host_id.is_empty() || host_id == LOCAL_HOST_ID {
-        return;
+        return Ok(());
     }
-    let mut disk = load_offline_chats();
-    if disk.delete_host(host_id) {
-        save_offline_chats(&disk);
-    }
+    store::try_delete_offline_host(host_id)
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn delete_offline_host_async(host_id: &str) -> Result<(), String> {
+    if host_id.is_empty() || host_id == LOCAL_HOST_ID {
+        return Ok(());
+    }
+    store::delete_offline_host_async(host_id).await
+}
+
+#[cfg(all(not(target_arch = "wasm32"), test))]
 pub(crate) fn save_offline_chats(cache: &OfflineChatCache) {
     store::save_offline_chats(cache);
 }
 
-pub(crate) fn clear_host_credential_storage(host_id: &str) {
-    store::clear_credential(host_id);
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_clear_host_credential_storage(host_id: &str) -> Result<(), String> {
+    if host_id.is_empty() || host_id == LOCAL_HOST_ID {
+        return Ok(());
+    }
+    store::try_clear_credential(host_id)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn clear_host_namespaced_storage_strict(host_id: &str) -> Result<(), String> {
+    store::clear_host_namespaced_storage_strict(host_id)
+}
+
+pub(crate) fn touch_offline_chat(host_id: &str, chat_id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    store::touch_offline_chat(host_id, chat_id);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (host_id, chat_id);
 }
 
 pub(crate) fn restored_active_host_id() -> String {
@@ -456,6 +650,7 @@ impl State {
                     self.host_switcher.active_host_id = current.id.clone();
                 }
                 self.host_switcher.offline_reconnecting = false;
+                self.host_switcher.blocked_route_reason = None;
                 self.remote_host = Some(current);
                 save(&self.remote_hosts);
             }
@@ -493,6 +688,7 @@ impl State {
         if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
         let mut updates = Vec::new();
         for chat in &self.chats.list {
             let updated_at = (chat.last_activity_at.is_finite() && chat.last_activity_at > 0.0)
@@ -505,9 +701,17 @@ impl State {
                 messages: Vec::new(),
             };
             if self.offline_chats.upsert(&host_id, entry.clone()) {
+                #[cfg(target_arch = "wasm32")]
+                if let Some(merged) = self.offline_chats.get_chat(&host_id, &entry.chat_id)
+                    && let Ok(json) = serde_json::to_string(&offline_chat_payload_json(&merged))
+                {
+                    store::put_offline_chat_json(&host_id, &merged.chat_id, &json);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
                 updates.push(entry);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if !updates.is_empty() {
             persist_offline_host_upserts(&host_id, &updates);
         }
@@ -524,6 +728,11 @@ impl State {
         let now = crate::ids::now_ms() as u64;
         let cached = extract_offline_chat(session_id, payload, now);
         if self.offline_chats.upsert(&host_id, cached.clone()) {
+            #[cfg(target_arch = "wasm32")]
+            if let Ok(json) = serde_json::to_string(payload) {
+                store::put_offline_chat_json(&host_id, session_id, &json);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             persist_offline_host_upserts(&host_id, &[cached]);
         }
     }

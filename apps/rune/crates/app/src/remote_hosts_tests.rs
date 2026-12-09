@@ -225,7 +225,7 @@ fn build_switch_url_replaces_or_clears_troupe_host_id() {
 }
 
 #[test]
-fn resolve_web_base_url_selects_saved_host_route_and_falls_back_to_origin() {
+fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_https() {
     let mut hosts = model::remote::SavedHosts::default();
     hosts
         .upsert_host(
@@ -249,7 +249,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_falls_back_to_origin() {
             Some("https:"),
             1_700_000_000_000,
         ),
-        "https://host-1.trycloudflare.com"
+        super::WebBaseUrlResolution::Url("https://host-1.trycloudflare.com".into())
     );
     assert_eq!(
         super::resolve_web_base_url(
@@ -259,7 +259,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_falls_back_to_origin() {
             Some("https:"),
             1_700_000_000_000,
         ),
-        "https://origin-a.example"
+        super::WebBaseUrlResolution::Url("https://origin-a.example".into())
     );
     assert_eq!(
         super::resolve_web_base_url(
@@ -269,6 +269,36 @@ fn resolve_web_base_url_selects_saved_host_route_and_falls_back_to_origin() {
             Some("https:"),
             1_700_000_000_000,
         ),
-        "https://origin-a.example"
+        super::WebBaseUrlResolution::Url("https://origin-a.example".into())
+    );
+
+    // An HTTPS page must never fall back to an insecure http:// LAN route.
+    let mut lan_only = model::remote::SavedHosts::default();
+    lan_only
+        .upsert_host(&auth_host(), &[lan()], 1_700_000_000_000)
+        .unwrap();
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "host-1",
+            &lan_only,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::BlockedMixedContent {
+            host_id: "host-1".into(),
+            reason: model::remote::MIXED_CONTENT_ROUTE_REASON,
+        }
+    );
+    // An HTTP page may still use the http:// LAN route.
+    assert_eq!(
+        super::resolve_web_base_url(
+            "http://origin-a.local:8190",
+            "host-1",
+            &lan_only,
+            Some("http:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::Url("http://192.168.1.20:8080".into())
     );
 }

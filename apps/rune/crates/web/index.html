@@ -106,18 +106,24 @@ async function installDeviceBridge() {
     if (!globalThis.indexedDB || !globalThis.crypto?.subtle) return;
     const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
         .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    const openKeys = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open('troupe-remote-v1', 2);
+    const openRemoteDb = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('troupe-remote-v1', 3);
         req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
             if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
         };
         req.onerror = () => reject(req.error);
-        req.onsuccess = () => resolve(req.result);
+        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+        req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();
+            resolve(db);
+        };
     });
     const transact = async (mode, operation) => {
-        const db = await openKeys();
+        const db = await openRemoteDb();
         try {
             return await new Promise((resolve, reject) => {
                 const transaction = db.transaction('keys', mode);
@@ -125,15 +131,15 @@ async function installDeviceBridge() {
                 let result;
                 if (req) req.onsuccess = () => { result = req.result; };
                 transaction.oncomplete = () => resolve(result);
-                transaction.onabort = () => reject(transaction.error);
-                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('IndexedDB transaction aborted'));
+                transaction.onerror = () => reject(transaction.error || new Error('IndexedDB transaction failed'));
             });
         } finally {
             db.close();
         }
     };
     const loadRows = async () => {
-        const db = await openKeys();
+        const db = await openRemoteDb();
         try {
             return await new Promise((resolve, reject) => {
                 const rows = [];
@@ -217,6 +223,13 @@ async function installDeviceBridge() {
                 console.warn('troupe: could not clear the device credential', error);
             });
         },
+        async clearAsync(hostId) {
+            await transact('readwrite', (store) => store.delete(hostId));
+            const record = records.get(hostId);
+            records.delete(hostId);
+            if (record?.publicSpki) keysByPublic.delete(record.publicSpki);
+            return true;
+        },
         sign(publicSpki, transcript) {
             const privateKey = keysByPublic.get(publicSpki);
             if (!privateKey) return Promise.resolve(null);
@@ -230,11 +243,271 @@ async function installDeviceBridge() {
 }
 // END deviceBridge
 
+// Offline chat cache backed by React's `troupe-remote-v1` (v3) `chats` IndexedDB store.
+// Enforces the same 50 MiB byte budget, cross-host LRU eviction, QuotaExceededError recovery,
+// serialized single-row writes, and durable host deletion without localStorage serialization.
+// BEGIN offlineChatsBridge
+async function installOfflineChatsBridge(options = {}) {
+    const budget = typeof options.budget === 'number' && options.budget > 0
+        ? options.budget
+        : 50 * 1024 * 1024;
+    const idb = options.indexedDB ?? globalThis.indexedDB;
+    const openRemoteDb = () => new Promise((resolve, reject) => {
+        if (!idb) {
+            reject(new Error('IndexedDB is unavailable'));
+            return;
+        }
+        const req = idb.open('troupe-remote-v1', 3);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        };
+        req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
+        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+        req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();
+            resolve(db);
+        };
+    });
+
+    const memory = new Map();
+    let memoryOnly = !idb;
+    let tail = Promise.resolve();
+    let clock = 0;
+    const key = (hostId, chatId) => JSON.stringify([hostId, chatId]);
+    const enqueue = (operation) => {
+        const result = tail.then(operation);
+        tail = result.then(() => {}, () => {});
+        return result;
+    };
+    const fallback = () => {
+        if (!memoryOnly) {
+            console.warn('troupe: offline chat storage unavailable; using bounded page memory');
+        }
+        memoryOnly = true;
+    };
+    const pruneMemory = () => {
+        let total = 0;
+        for (const row of memory.values()) total += row.bytes;
+        if (total <= budget) return;
+        const ordered = [...memory.values()].sort((a, b) => a.accessed - b.accessed);
+        for (const row of ordered) {
+            if (total <= budget) break;
+            memory.delete(key(row.hostId, row.chatId));
+            total -= row.bytes;
+        }
+    };
+    const withBudgetLock = (operation) => {
+        if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+            return navigator.locks.request('troupe-offline-chat-budget', operation);
+        }
+        return operation();
+    };
+    const writeBudgeted = async (row, evictAll) => {
+        if (row.bytes > budget) return false;
+        const db = await openRemoteDb();
+        try {
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction('chats', 'readwrite');
+                tx.oncomplete = () => resolve(true);
+                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                const store = tx.objectStore('chats');
+                const read = store.getAll();
+                read.onsuccess = () => {
+                    const rows = (read.result || [])
+                        .filter((r) => r.hostId !== row.hostId || r.chatId !== row.chatId)
+                        .sort((a, b) => a.accessed - b.accessed);
+                    let total = rows.reduce((sum, r) => sum + (r.bytes || 0), row.bytes);
+                    for (const victim of rows) {
+                        if (!evictAll && total <= budget) break;
+                        store.delete([victim.hostId, victim.chatId]);
+                        total -= victim.bytes || 0;
+                    }
+                    store.put(row);
+                };
+                read.onerror = () => reject(read.error || new Error('IndexedDB read failed'));
+            });
+        } finally {
+            db.close();
+        }
+    };
+    const persistRow = (row) => withBudgetLock(async () => {
+        if (memoryOnly || row.bytes > budget) return false;
+        try {
+            try {
+                return await writeBudgeted(row, false);
+            } catch (error) {
+                if (!(error && typeof error === 'object' && error.name === 'QuotaExceededError')) {
+                    throw error;
+                }
+                // Evict disposable chat rows only; hosts and keys stores remain untouched.
+                return await writeBudgeted(row, true);
+            }
+        } catch {
+            fallback();
+            return false;
+        }
+    });
+
+    if (!memoryOnly) {
+        try {
+            const db = await openRemoteDb();
+            try {
+                const rows = await new Promise((resolve, reject) => {
+                    const req = db.transaction('chats', 'readonly').objectStore('chats').getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+                });
+                for (const row of rows) {
+                    if (!row || typeof row.hostId !== 'string' || typeof row.chatId !== 'string' || typeof row.json !== 'string') {
+                        continue;
+                    }
+                    const bytes = typeof row.bytes === 'number'
+                        ? row.bytes
+                        : new TextEncoder().encode(row.json).byteLength;
+                    const accessed = typeof row.accessed === 'number' ? row.accessed : 0;
+                    if (accessed > clock) clock = accessed;
+                    memory.set(key(row.hostId, row.chatId), {
+                        hostId: row.hostId,
+                        chatId: row.chatId,
+                        json: row.json,
+                        bytes,
+                        accessed,
+                    });
+                }
+                pruneMemory();
+            } finally {
+                db.close();
+            }
+        } catch {
+            fallback();
+        }
+    }
+
+    // Drop legacy whole-cache localStorage key if a previous build created it.
+    try {
+        globalThis.localStorage?.removeItem('troupe.offlineChats.v1');
+    } catch {
+        // Ignore storage restrictions.
+    }
+
+    const api = {
+        budget,
+        snapshotJson() {
+            const out = [];
+            for (const row of memory.values()) {
+                out.push({
+                    hostId: row.hostId,
+                    chatId: row.chatId,
+                    json: row.json,
+                    accessed: row.accessed,
+                });
+            }
+            return JSON.stringify(out);
+        },
+        put(hostId, chatId, payloadJson) {
+            if (!hostId || hostId === 'local' || !chatId || typeof payloadJson !== 'string') {
+                return false;
+            }
+            const bytes = new TextEncoder().encode(payloadJson).byteLength;
+            if (bytes > budget) return false;
+            clock = Math.max(Date.now(), clock + 1);
+            const row = { hostId, chatId, json: payloadJson, bytes, accessed: clock };
+            memory.delete(key(hostId, chatId));
+            memory.set(key(hostId, chatId), row);
+            pruneMemory();
+            void enqueue(() => persistRow(row));
+            return true;
+        },
+        touch(hostId, chatId) {
+            const k = key(hostId, chatId);
+            const existing = memory.get(k);
+            if (!existing) return false;
+            clock = Math.max(Date.now(), clock + 1);
+            const accessed = clock;
+            memory.set(k, { ...existing, accessed });
+            if (!memoryOnly) {
+                void enqueue(async () => {
+                    try {
+                        const db = await openRemoteDb();
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const tx = db.transaction('chats', 'readwrite');
+                                tx.oncomplete = () => resolve();
+                                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                                const store = tx.objectStore('chats');
+                                const read = store.get([hostId, chatId]);
+                                read.onsuccess = () => {
+                                    if (read.result) store.put({ ...read.result, accessed });
+                                };
+                            });
+                        } finally {
+                            db.close();
+                        }
+                    } catch {
+                        fallback();
+                    }
+                });
+            }
+            return true;
+        },
+        deleteHost(hostId) {
+            return enqueue(async () => {
+                if (idb) {
+                    const db = await openRemoteDb();
+                    try {
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('chats', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            const store = tx.objectStore('chats');
+                            const read = store.getAll();
+                            read.onsuccess = () => {
+                                for (const row of read.result || []) {
+                                    if (row.hostId === hostId) {
+                                        store.delete([row.hostId, row.chatId]);
+                                    }
+                                }
+                            };
+                            read.onerror = () => reject(read.error || new Error('IndexedDB read failed'));
+                        });
+                    } finally {
+                        db.close();
+                    }
+                }
+                for (const [k, row] of memory.entries()) {
+                    if (row.hostId === hostId) memory.delete(k);
+                }
+            });
+        },
+        flush() {
+            return tail;
+        },
+        isMemoryOnly() {
+            return memoryOnly;
+        },
+    };
+    globalThis.TROUPE_OFFLINE_CHATS = api;
+    return api;
+}
+// END offlineChatsBridge
+
 try {
     try {
         await installDeviceBridge();
     } catch (error) {
         console.warn('troupe: device credential storage is unavailable', error);
+    }
+    try {
+        await installOfflineChatsBridge();
+    } catch (error) {
+        console.warn('troupe: offline chat cache storage is unavailable', error);
     }
     await startPage({
         init,
