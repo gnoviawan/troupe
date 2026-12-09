@@ -56,6 +56,36 @@ fn a_clip_that_cannot_start_says_it_could_not_be_read() {
 }
 
 #[test]
+fn audio_that_does_not_start_says_it_could_not_be_read() {
+    let clips = ChatClips::new(std::sync::Arc::new(|| {}));
+    let clip = ChatClip {
+        name: "tone.wav".into(),
+        kind: ClipKind::Audio,
+        source: ClipSource::Data("data:audio/wav,QQ==".into()),
+    };
+    clips.slots.borrow_mut().insert(
+        clip.source.key().to_owned(),
+        super::Slot {
+            clip: clip.clone(),
+            phase: super::Phase::Loading,
+            seen: false,
+            autoplay: false,
+            started: true,
+        },
+    );
+    {
+        let mut slots = clips.slots.borrow_mut();
+        let slot = slots.get_mut(clip.source.key()).expect("the slot");
+        super::fail_audio(slot, "ffplay missing");
+    }
+    let ClipFace::Failed(text) = clips.face(&clip) else {
+        panic!("expected the failure")
+    };
+    assert_eq!(text, "tone.wav couldn't be read");
+    assert!(!clips.playback_tick());
+}
+
+#[test]
 fn an_https_video_is_a_player_slot_before_it_is_fetched() {
     let clips = ChatClips::new(std::sync::Arc::new(|| {}));
     let clip = ChatClip {

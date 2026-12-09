@@ -6,19 +6,24 @@ mod imp {
     use std::rc::Rc;
 
     use wasm_bindgen::JsCast;
+    use wasm_bindgen::prelude::Closure;
     use web_sys::HtmlAudioElement;
 
     struct Inner {
         audio: HtmlAudioElement,
         url: String,
+        timer: std::rc::Rc<std::cell::Cell<Option<i32>>>,
+        tick: Closure<dyn FnMut()>,
+        ended: Closure<dyn FnMut()>,
     }
 
     #[derive(Clone)]
     pub struct Player(Rc<Inner>);
 
     impl Player {
-        /// `useBytesObjectUrl`: a blob URL, never a `data:` URL.
-        pub fn open(mime: &str, bytes: &[u8]) -> Result<Self, String> {
+        /// `useBytesObjectUrl`: a blob URL, never a `data:` URL. `wake` redraws the
+        /// clock while the clip plays, and once more when it ends.
+        pub fn open(mime: &str, bytes: &[u8], wake: rune::Waker) -> Result<Self, String> {
             let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
             let document = web_sys::window()
                 .and_then(|w| w.document())
@@ -45,7 +50,35 @@ mod imp {
                 .ok_or("no document body")?
                 .append_child(&audio)
                 .map_err(js)?;
-            Ok(Self(Rc::new(Inner { audio, url })))
+            let timer = std::rc::Rc::new(std::cell::Cell::new(None));
+            let tick = {
+                let (audio, timer, wake) = (audio.clone(), timer.clone(), wake.clone());
+                Closure::<dyn FnMut()>::new(move || {
+                    if (audio.paused() || audio.ended())
+                        && let (Some(id), Some(window)) = (timer.take(), web_sys::window())
+                    {
+                        window.clear_interval_with_handle(id);
+                    }
+                    wake();
+                })
+            };
+            let ended = {
+                let (timer, wake) = (timer.clone(), wake.clone());
+                Closure::<dyn FnMut()>::new(move || {
+                    if let (Some(id), Some(window)) = (timer.take(), web_sys::window()) {
+                        window.clear_interval_with_handle(id);
+                    }
+                    wake();
+                })
+            };
+            audio.set_onended(Some(ended.as_ref().unchecked_ref()));
+            Ok(Self(Rc::new(Inner {
+                audio,
+                url,
+                timer,
+                tick,
+                ended,
+            })))
         }
 
         #[must_use]
@@ -64,18 +97,46 @@ mod imp {
             !self.0.audio.paused() && !self.0.audio.ended()
         }
 
-        pub fn toggle(&self) {
+        pub fn toggle(&self) -> Result<(), String> {
             if self.playing() {
                 let _ = self.0.audio.pause();
+                self.stop_clock();
             } else {
                 let _ = self.0.audio.play();
+                self.start_clock();
+            }
+            Ok(())
+        }
+
+        fn start_clock(&self) {
+            if self.0.timer.get().is_some() {
+                return;
+            }
+            let Some(window) = web_sys::window() else {
+                return;
+            };
+            if let Ok(id) = window.set_interval_with_callback_and_timeout_and_arguments_0(
+                self.0.tick.as_ref().unchecked_ref(),
+                250,
+            ) {
+                self.0.timer.set(Some(id));
+            }
+        }
+
+        fn stop_clock(&self) {
+            if let (Some(id), Some(window)) = (self.0.timer.take(), web_sys::window()) {
+                window.clear_interval_with_handle(id);
             }
         }
     }
 
     impl Drop for Inner {
         fn drop(&mut self) {
+            if let (Some(id), Some(window)) = (self.timer.take(), web_sys::window()) {
+                window.clear_interval_with_handle(id);
+            }
             let _ = self.audio.pause();
+            self.audio.set_onended(None);
             self.audio.set_src("");
             self.audio.remove();
             let _ = web_sys::Url::revoke_object_url(&self.url);
@@ -125,7 +186,7 @@ mod imp {
     }
 
     impl Player {
-        pub fn open(mime: &str, bytes: &[u8]) -> Result<Self, String> {
+        pub fn open(mime: &str, bytes: &[u8], _wake: rune::Waker) -> Result<Self, String> {
             let _ = mime;
             let mut file = tempfile::Builder::new()
                 .prefix("troupe-audio-")
@@ -166,8 +227,9 @@ mod imp {
         }
 
         /// Pause stops a clip that is still playing. Play starts the bytes from the
-        /// beginning, including after the clip has already ended.
-        pub fn toggle(&self) {
+        /// beginning, including after the clip has already ended. A player that does
+        /// not start returns the error so the chat can show it.
+        pub fn toggle(&self) -> Result<(), String> {
             let mut child = self
                 .0
                 .child
@@ -178,12 +240,17 @@ mod imp {
             {
                 let _ = proc.kill();
                 let _ = proc.wait();
-                return;
+                return Ok(());
             }
-            if let Ok(proc) = command(&self.0.path).spawn() {
-                *child = Some(proc);
-            } else {
-                log::warn!("[chat] audio playback could not start again");
+            match command(&self.0.path).spawn() {
+                Ok(proc) => {
+                    *child = Some(proc);
+                    Ok(())
+                }
+                Err(error) => {
+                    log::warn!("[chat] audio playback could not start again: {error}");
+                    Err(error.to_string())
+                }
             }
         }
     }

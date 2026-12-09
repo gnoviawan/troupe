@@ -4,8 +4,8 @@ use model::chat_media::ChatImage;
 use rune::{Cx, El, Env, Image, Runtime};
 use theme::Tokens;
 
-use super::super::{prose, ChatMedia, Hooks};
-use super::{split, Piece};
+use super::super::{ChatMedia, Hooks, prose};
+use super::{Piece, split};
 
 /// A 1×1 PNG, the same fixture the attachment tiles decode.
 const PNG: [u8; 70] = [
@@ -115,6 +115,106 @@ fn a_strip_lays_out_112_point_tiles_that_share_one_viewer() {
     rt.pointer_up(x, y);
     rt.frame(1.0 / 30.0);
     assert_eq!(rt.state.viewer, Some((1, 2)));
+}
+
+#[test]
+fn images_inside_a_quote_or_a_list_stay_there() {
+    let quote = "> ![a](https://img.test/a.png)\n>\n> ![b](https://img.test/b.png)\n";
+    let list = "- ![a](https://img.test/a.png)\n- ![b](https://img.test/b.png)\n";
+    assert!(alts(quote).is_empty(), "a quote keeps its pictures");
+    assert!(alts(list).is_empty(), "a list keeps its pictures");
+}
+
+#[test]
+fn hidden_image_destinations_still_open_the_viewer() {
+    struct S {
+        viewer: Option<(usize, usize)>,
+    }
+    fn draw(_s: &S, _: &mut Cx<S>) -> El {
+        let t: &'static Tokens = theme::tokens("termul", true);
+        let shot = picture();
+        let images = Rc::new(move |src: &str| {
+            (src == "https://img.test/a.png" || src == "https://img.test/b.png")
+                .then(|| shot.clone())
+        });
+        let chips: super::super::LinkChips = Rc::new(|_: &str, _: bool| None);
+        let hooks = Hooks {
+            images,
+            link_chips: Some(chips),
+            chat_media: Some(ChatMedia {
+                open: Rc::new(|s: &mut S, images: Vec<ChatImage>, at| {
+                    s.viewer = Some((at, images.len()))
+                }),
+                cwd: None,
+                workspace: None,
+                clips: None,
+                mark: None,
+            }),
+            ..Hooks::default()
+        };
+        prose(
+            t,
+            "reply",
+            "![a](https://img.test/a.png)\n\n![b](https://img.test/b.png)\n",
+            false,
+            &hooks,
+        )
+    }
+    let mut rt = Runtime::new(
+        S { viewer: None },
+        draw,
+        (760.0, 400.0),
+        Env::new(true, 1.0),
+    );
+    for _ in 0..8 {
+        rt.frame(1.0 / 30.0);
+    }
+    let tile = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.label.as_deref() == Some("Open image: b"))
+        .expect("the chip prefix is unwrapped");
+    let (x, y) = (tile.rect[0] + 4.0, tile.rect[1] + 4.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 30.0);
+    assert_eq!(rt.state.viewer, Some((1, 2)));
+}
+
+#[test]
+fn a_reference_before_the_images_still_links() {
+    fn draw(_s: &(), _: &mut Cx<()>) -> El {
+        let t: &'static Tokens = theme::tokens("termul", true);
+        let hooks = Hooks {
+            chat_media: Some(ChatMedia {
+                open: Rc::new(|_: &mut (), _, _| {}),
+                cwd: None,
+                workspace: None,
+                clips: None,
+                mark: None,
+            }),
+            ..Hooks::default()
+        };
+        prose(
+            t,
+            "reply",
+            "See [docs][d].\n\n![a](https://img.test/a.png)\n\n![b](https://img.test/b.png)\n\n[d]: https://guide.test/d\n",
+            false,
+            &hooks,
+        )
+    }
+    let mut rt = Runtime::new((), draw, (760.0, 400.0), Env::new(true, 1.0));
+    for _ in 0..4 {
+        rt.frame(1.0 / 30.0);
+    }
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("docs") && !text.contains("[d]")),
+        "{texts:?}"
+    );
 }
 
 #[test]

@@ -43,6 +43,8 @@ mod imp {
                 .set_property("object-fit", "contain")
                 .map_err(js)?;
             video.style().set_property("display", "none").map_err(js)?;
+            // The canvas draws dialogs. This element is on the body, so a high z-index would
+            // sit on top of them. The chat hides it while an overlay is open.
             document
                 .body()
                 .ok_or("no document body")?
@@ -64,6 +66,11 @@ mod imp {
             let _ = style.set_property("top", &format!("{y}px"));
             let _ = style.set_property("width", &format!("{w}px"));
             let _ = style.set_property("height", &format!("{h}px"));
+        }
+
+        /// Pause without dropping the element. Hiding the slot does not pause on its own.
+        pub fn pause(&self) {
+            let _ = self.0.video.pause();
         }
     }
 
@@ -88,6 +95,8 @@ mod imp {
         }
 
         pub fn place(&self, _rect: Option<[f32; 4]>) {}
+
+        pub fn pause(&self) {}
     }
 }
 

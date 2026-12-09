@@ -253,8 +253,11 @@ mod imp {
             }
         }
 
-        /// `el` showing the picture.
+        /// `el` showing the picture. A surface has no image pixels, so the height
+        /// follows the frame. The caller still caps it with `max_h`.
         pub fn show(&self, el: El) -> El {
+            let ratio = self.0.meta.width as f32 / self.0.meta.height as f32;
+            let el = if ratio.is_finite() && ratio > 0.0 { el.aspect_ratio(ratio) } else { el };
             el.native_surface(&self.0.surface, SurfaceFit::Fit)
         }
     }

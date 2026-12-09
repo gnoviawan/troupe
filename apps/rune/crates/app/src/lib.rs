@@ -932,6 +932,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_browsers(tx);
     state.pump_editor_images();
     state.pump_chat_images();
+    changed |= state.chat.clips.playback_tick();
     let next_html_preview = state.pump_html_previews(now);
     let next_terminal_layout = state.terminal_layout_tick();
     let (live_changed, next_live) = state.rail_live_tick(now);

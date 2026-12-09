@@ -5,9 +5,9 @@
 
 use std::rc::Rc;
 
-use model::chat_media::{markdown_image, ChatImage};
+use model::chat_media::{ChatImage, markdown_image};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use rune::{el, row, text, El, SurfaceFit};
+use rune::{El, SurfaceFit, el, row, text};
 
 use super::{Hooks, Live};
 use crate::type_::sans;
@@ -64,16 +64,18 @@ fn paragraphs(src: &str) -> Vec<Para> {
     let mut in_image = false;
     let mut url = String::new();
     let mut alt = String::new();
+    // A paragraph inside a quote or a list stays there. Pulling it out would drop the container.
+    let mut depth = 0i32;
     for (event, range) in Parser::new_ext(src, options()).into_offset_iter() {
         match event {
-            Event::Start(Tag::Paragraph) => {
+            Event::Start(Tag::Paragraph) if depth == 0 => {
                 start = Some(range.start);
                 end = range.end;
                 images.clear();
                 only = true;
                 in_image = false;
             }
-            Event::End(TagEnd::Paragraph) => {
+            Event::End(TagEnd::Paragraph) if start.is_some() => {
                 if let Some(start) = start.take() {
                     out.push(Para {
                         start,
@@ -85,7 +87,8 @@ fn paragraphs(src: &str) -> Vec<Para> {
             }
             Event::Start(Tag::Image { dest_url, .. }) if start.is_some() => {
                 in_image = true;
-                url = dest_url.to_string();
+                // Link chips hide an explicit destination behind `termul-explicit:`.
+                url = super::chips::image_source(dest_url.as_ref()).to_owned();
                 alt.clear();
             }
             Event::End(TagEnd::Image) if in_image => {
@@ -106,6 +109,8 @@ fn paragraphs(src: &str) -> Vec<Para> {
             Event::Text(value) if in_image => alt.push_str(&value),
             Event::SoftBreak | Event::HardBreak if start.is_some() && !in_image => {}
             Event::Text(value) if start.is_some() && value.trim().is_empty() => {}
+            Event::Start(_) if start.is_none() => depth += 1,
+            Event::End(_) if start.is_none() => depth = depth.saturating_sub(1),
             _ if start.is_some() && !in_image => only = false,
             _ => {}
         }
@@ -165,21 +170,30 @@ pub(super) fn view<S: 'static>(
 ) -> El {
     let pieces = split(src);
     let last = pieces.len().saturating_sub(1);
+    // A link before the images still resolves a definition that the split left in a later piece.
+    let defs = super::segments::definition_prefix(src);
     let children = pieces.into_iter().enumerate().map(|(n, piece)| {
         let piece_live = Live {
             parse: live.parse && n == last,
             fade: live.fade,
         };
         match piece {
-            Piece::Text(text) => super::render_markdown(
-                t,
-                &format!("{key}-md{n}"),
-                text.to_owned(),
-                piece_live,
-                streaming,
-                hooks,
-            )
-            .key(format!("md{n}")),
+            Piece::Text(text) => {
+                let text = if defs.is_empty() {
+                    text.to_owned()
+                } else {
+                    format!("{defs}{text}")
+                };
+                super::render_markdown(
+                    t,
+                    &format!("{key}-md{n}"),
+                    text,
+                    piece_live,
+                    streaming,
+                    hooks,
+                )
+                .key(format!("md{n}"))
+            }
             Piece::Gallery(items) => {
                 strip(t, &format!("{key}-gallery{n}"), &items, hooks).key(format!("gallery{n}"))
             }

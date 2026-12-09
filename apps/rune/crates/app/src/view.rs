@@ -44,6 +44,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = s.tokens();
     // Each build records afresh the chats it draws (`chat_view::tab_body`).
     s.chat.drawn.borrow_mut().clear();
+    // The https video is a page element. Hide it while a dialog is open.
+    s.chat.clips.set_covered(s.overlays.depth() > 0);
     // And the consent cards it draws; the modal surfaces it builds are counted afresh.
     s.consent_view_start();
     ui::overlay::take_modal_built();

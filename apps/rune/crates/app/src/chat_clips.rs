@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use model::chat_media::{play_failure, ChatClip, ClipKind, ClipSource};
-use rune::{el, Waker};
+use model::chat_media::{ChatClip, ClipKind, ClipSource, play_failure};
+use rune::{Waker, el};
 use ui::chat::playable::ClipFace;
 
 use crate::chat_images::data_payload;
@@ -50,6 +50,10 @@ pub struct ChatClips {
     rx: std::cell::RefCell<Receiver<Done>>,
     files: std::cell::RefCell<BTreeSet<String>>,
     web: std::cell::RefCell<BTreeSet<String>>,
+    /// A dialog is open. The browser video is a page element, so hide it until the dialog closes.
+    covered: std::cell::Cell<bool>,
+    /// Audio was playing on the last tick, so the frame it stops still redraws the Play label.
+    audio_was_playing: std::cell::Cell<bool>,
 }
 
 impl Default for ChatClips {
@@ -68,7 +72,27 @@ impl ChatClips {
             rx: std::cell::RefCell::new(rx),
             files: std::cell::RefCell::default(),
             web: std::cell::RefCell::default(),
+            covered: std::cell::Cell::new(false),
+            audio_was_playing: std::cell::Cell::new(false),
         }
+    }
+
+    /// Hide the browser video while a dialog covers the chat.
+    pub fn set_covered(&self, covered: bool) {
+        self.covered.set(covered);
+    }
+
+    /// True while inline audio is playing, and on the tick it stops, so the clock and the
+    /// Play label stay current. The web player also wakes the app on its own timer.
+    pub fn playback_tick(&self) -> bool {
+        let playing = self
+            .slots
+            .borrow()
+            .values()
+            .any(|slot| matches!(&slot.phase, Phase::Audio(player) if player.playing()));
+        let was = self.audio_was_playing.get();
+        self.audio_was_playing.set(playing);
+        playing || was
     }
 
     /// The control for `clip` this frame. The first draw registers it.
@@ -117,8 +141,15 @@ impl ChatClips {
             },
             #[cfg(target_arch = "wasm32")]
             Phase::Page(page) => {
-                let rect = rune::memo::layout_with(&key, |rect| rect);
-                page.place(rect);
+                if self.covered.get() {
+                    page.pause();
+                    page.place(None);
+                } else {
+                    // `layout_with` ignores scroll. The player is `position: fixed`, so it
+                    // needs the window rect.
+                    let rect = rune::memo::window_layout_with(&key, |rect| rect);
+                    page.place(rect);
+                }
                 ClipFace::Stage
             }
         }
@@ -130,7 +161,7 @@ impl ChatClips {
         let Some(slot) = slots.get_mut(key) else {
             return;
         };
-        match &slot.phase {
+        let audio_error = match &slot.phase {
             Phase::Prompt | Phase::Stage => {
                 log::info!(
                     "[chat] inline {} requested",
@@ -143,12 +174,19 @@ impl ChatClips {
                 slot.autoplay = true;
                 slot.phase = Phase::Loading;
                 slot.started = false;
+                None
             }
-            Phase::Video(player) => player.toggle(),
-            Phase::Audio(player) => player.toggle(),
-            Phase::Loading | Phase::Failed(_) => {}
+            Phase::Video(player) => {
+                player.toggle();
+                None
+            }
+            Phase::Audio(player) => player.toggle().err(),
+            Phase::Loading | Phase::Failed(_) => None,
             #[cfg(target_arch = "wasm32")]
-            Phase::Page(_) => {}
+            Phase::Page(_) => None,
+        };
+        if let Some(error) = audio_error {
+            fail_audio(slot, &error);
         }
     }
 
@@ -160,9 +198,18 @@ impl ChatClips {
             let mut slots = self.slots.borrow_mut();
             for slot in slots.values_mut() {
                 if !slot.seen {
-                    #[cfg(target_arch = "wasm32")]
-                    if let Phase::Page(page) = &slot.phase {
-                        page.place(None);
+                    // The controls left the screen. Pause, and keep the bytes for the next visit.
+                    match &slot.phase {
+                        Phase::Video(player) if player.playing() => player.toggle(),
+                        Phase::Audio(player) if player.playing() => {
+                            let _ = player.toggle();
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        Phase::Page(page) => {
+                            page.pause();
+                            page.place(None);
+                        }
+                        _ => {}
                     }
                 }
                 slot.seen = false;
@@ -269,7 +316,7 @@ impl ChatClips {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let result = open_wasm(&key, kind, &mime, bytes);
+            let result = open_wasm(&key, kind, &mime, bytes, wake.clone());
             let _ = tx.send(Done { key, result });
             wake();
         }
@@ -296,7 +343,12 @@ impl Slot {
 
 /// The open thread did not start. Tell the slot, or it stays on "Loading video".
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-fn report_open_failure(tx: &Sender<Done>, wake: &Waker, key: String, error: &dyn std::fmt::Display) {
+fn report_open_failure(
+    tx: &Sender<Done>,
+    wake: &Waker,
+    key: String,
+    error: &dyn std::fmt::Display,
+) {
     log::warn!("[chat] an inline clip could not start: {error}");
     let _ = tx.send(Done {
         key,
@@ -334,17 +386,29 @@ fn open_native(
         ClipKind::Video => {
             ui::viewers::video::Player::open(&named, bytes, Some(wake)).map(Opened::Video)
         }
-        ClipKind::Audio => ui::chat::audio::Player::open(mime, &bytes).map(Opened::Audio),
+        ClipKind::Audio => ui::chat::audio::Player::open(mime, &bytes, wake).map(Opened::Audio),
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn open_wasm(key: &str, kind: ClipKind, mime: &str, bytes: Vec<u8>) -> Result<Opened, String> {
+fn open_wasm(
+    key: &str,
+    kind: ClipKind,
+    mime: &str,
+    bytes: Vec<u8>,
+    wake: Waker,
+) -> Result<Opened, String> {
     let named = format!("{key}.{}", suffix(mime));
     match kind {
         ClipKind::Video => ui::viewers::video::Player::open(&named, bytes, None).map(Opened::Video),
-        ClipKind::Audio => ui::chat::audio::Player::open(mime, &bytes).map(Opened::Audio),
+        ClipKind::Audio => ui::chat::audio::Player::open(mime, &bytes, wake).map(Opened::Audio),
     }
+}
+
+/// The desktop player did not start. The slot shows the same words as a refused read.
+fn fail_audio(slot: &mut Slot, error: &str) {
+    log::warn!("[chat] audio playback could not start: {error}");
+    slot.phase = Phase::Failed(play_failure(&slot.clip.name, "READ_ERROR"));
 }
 
 #[cfg(test)]
