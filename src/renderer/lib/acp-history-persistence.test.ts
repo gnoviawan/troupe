@@ -1043,6 +1043,24 @@ describe('bounded full-payload cache', () => {
       throw new AcpTransportError('unsupported', 'persisted history is unavailable')
     })
     await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError(
+        'not_implemented',
+        '`get_session_payload_before` is not implemented by this server'
+      )
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError(
+        'forbidden',
+        '`get_session_payload_before` requires write capability; this connection is view-only'
+      )
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('forbidden', 'not allowed')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).rejects.toThrow('not allowed')
   })
 
   it('returns no tail in live-only mode and keeps the cached payload', async () => {

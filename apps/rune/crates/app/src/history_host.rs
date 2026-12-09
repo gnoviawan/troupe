@@ -33,7 +33,7 @@ impl State {
                     "limit": count,
                 });
                 log::info!("[chat] older page before seq {before}");
-                self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::Payload(Box::new(effect)));
+                self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::PagePayload(Box::new(effect)));
             }
             Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
                 let head = self.chat.acp.messages.get(session_id).and_then(|list| list.first());
@@ -53,7 +53,7 @@ impl State {
                         "limit": count,
                     });
                     log::info!("[chat] older page before seq {before}");
-                    self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::Payload(Box::new(effect)));
+                    self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::PagePayload(Box::new(effect)));
                 } else {
                     let payload = json!({ "sessionId": session_id });
                     self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
@@ -88,22 +88,28 @@ impl State {
     }
 
     /// The payload a history read asked for. A reopened chat is followed live from the end of
-    /// the history it installed.
-    pub(crate) fn history_payload_read(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
-        // A host built before the page route answers `unsupported`. Read the
-        // full transcript and page from that, as React does. A failed page
-        // read uses the same code with a different message and stays an error.
-        if let Effect::ReadSessionPayload {
-            session_id,
-            read: PayloadRead::Older { .. } | PayloadRead::OlderAt { .. },
-        } = &effect
-        {
-            if let Err(error) = &result {
-                if error.code == "unsupported" && !error.message.contains("failed to read session payload page") {
-                    let payload = json!({ "sessionId": session_id });
-                    log::info!("[chat] older page route is missing; reading the full transcript");
-                    self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
-                    return;
+    /// the history it installed. `page` is true for a `get_session_payload_before` reply.
+    /// A missing page route reads the full transcript once. A full-payload reply never
+    /// sends that read again.
+    pub(crate) fn history_payload_read(
+        &mut self,
+        effect: Effect,
+        page: bool,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        if page {
+            if let Effect::ReadSessionPayload {
+                session_id,
+                read: PayloadRead::Older { .. } | PayloadRead::OlderAt { .. },
+            } = &effect
+            {
+                if let Err(error) = &result {
+                    if missing_page_route(error) {
+                        let payload = json!({ "sessionId": session_id });
+                        log::info!("[chat] older page route is missing; reading the full transcript");
+                        self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
+                        return;
+                    }
                 }
             }
         }
@@ -134,5 +140,22 @@ impl State {
         log::info!("[chat] following {session_id} from seq {seq}");
         let cursor = Cursor { last_seq: seq, head_seq: seq, ..Cursor::default() };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
+    }
+}
+
+/// A page reply that means this host has no page route.
+///
+/// An old dispatch answers `not_implemented`. Some hosts answer `unsupported`.
+/// An old host also treats an unknown type as a write, so a view-only
+/// connection is refused with `forbidden` before dispatch. A page that failed
+/// to read uses `unsupported` and names the page read; that stays an error.
+fn missing_page_route(error: &WsError) -> bool {
+    if error.message.contains("failed to read session payload page") {
+        return false;
+    }
+    match error.code.as_str() {
+        "not_implemented" | "unsupported" => true,
+        "forbidden" => error.message.contains("view-only") || error.message.contains("write capability"),
+        _ => false,
     }
 }

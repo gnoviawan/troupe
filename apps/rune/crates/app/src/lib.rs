@@ -196,6 +196,8 @@ mod github_logic;
 mod github_tests;
 mod github_view;
 mod history_host;
+#[cfg(test)]
+mod history_host_tests;
 mod host;
 mod host_motion;
 mod html_preview_host;

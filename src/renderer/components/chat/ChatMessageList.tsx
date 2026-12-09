@@ -41,6 +41,7 @@ import {
   type TurnTimelineItem
 } from './chat-timeline'
 import { OlderHistoryBanner, type OlderHistoryPhase } from './OlderHistoryBanner'
+import { useOlderHistoryPhase } from './older-history-phase'
 import { opencodeStatusLine } from './opencode-status'
 import { RowReveal } from './RowReveal'
 import { SelectionContextLayer } from './SelectionContextLayer'
@@ -521,22 +522,7 @@ export function ChatMessageList({
   const itemIds = useMemo(() => items.map(timelineItemId), [items])
   const enter = useEnterTracker(sessionId, itemIds)
   const [atLiveEdge, setAtLiveEdge] = useState(true)
-  const [older, setOlder] = useState<{ id: SessionId; phase: OlderHistoryPhase }>({
-    id: sessionId,
-    phase: 'idle'
-  })
-  const olderPhase = older.id === sessionId ? older.phase : 'idle'
-  const setOlderPhase = useCallback(
-    (phase: OlderHistoryPhase) => {
-      setOlder((current) => {
-        // A completion for a chat the reader already left must not clear the
-        // banner of the chat now on screen.
-        if (phase !== 'loading' && current.id !== sessionId) return current
-        return { id: sessionId, phase }
-      })
-    },
-    [sessionId]
-  )
+  const { phase: olderPhase, setPhase: setOlderPhase } = useOlderHistoryPhase(sessionId)
   const atHistoryHead = useAcpStore((s) => isHistoryHeadLoaded(sessionId, s.messages[sessionId]))
   const retryOlder = useCallback(() => {
     setOlderPhase('loading')

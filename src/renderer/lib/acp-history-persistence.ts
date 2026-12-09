@@ -1052,20 +1052,24 @@ export async function loadSessionPayloadBefore(
     if (mode === 'tauri_store') return await acpHistoryApi.getBefore(id, beforeSeq, limit)
     return null
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    // A host with no page route answers `unsupported` for the request type.
-    // A page that failed to read uses the same code with this message, and
-    // the chat shows Try again instead of loading the whole transcript.
-    if (
-      error instanceof AcpTransportError &&
-      error.code === 'unsupported' &&
-      !message.includes('failed to read session payload page')
-    ) {
-      return null
-    }
-    if (/unknown command|not implemented/i.test(message)) return null
+    // A host with no page route has no handler (`not_implemented`), or it
+    // answers `unsupported`. An old host also classifies an unknown type as
+    // a write, so a view-only connection is refused (`forbidden`) before
+    // dispatch. Those answers read the full transcript. A page that failed
+    // to read stays an error the reader can try again.
+    if (pageRouteMissing(error)) return null
     throw error
   }
+}
+
+/** A page reply that means this host has no page route. */
+function pageRouteMissing(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes('failed to read session payload page')) return false
+  if (/unknown command|not implemented/i.test(message)) return true
+  if (!(error instanceof AcpTransportError)) return false
+  if (error.code === 'unsupported' || error.code === 'not_implemented') return true
+  return error.code === 'forbidden' && /view-only|write capability/i.test(message)
 }
 
 /**
