@@ -2,7 +2,8 @@
 //! (`model::chat_media::ImageSource`): a `data:` URL decodes in process; a file path is read
 //! once through the host's file route (`GET /fs/raw`, which also caps an image at 25 MiB)
 //! and decoded off the UI thread; an `https:` address is fetched as a browser loads an
-//! `<img>` (on web by the browser itself, on desktop by the app with no credentials). A read
+//! `<img>` (on the desktop by the app, on the web by the server so a host without CORS
+//! headers still shows). A read
 //! the host refuses, a failed fetch or bytes that do not decode show the file card or the
 //! broken-image glyph and the alt text.
 //!
@@ -21,7 +22,8 @@ use rune::{Image, ImageCache, Waker};
 pub struct Wanted {
     /// Absolute paths, read through the host.
     pub files: Vec<String>,
-    /// `https:` addresses the app fetches itself (desktop only; the browser fetches its own).
+    /// `https:` addresses. The desktop fetches them itself. The web client asks the server
+    /// (`GET /chat/image`), so a host that sends no CORS headers still shows.
     pub web: Vec<String>,
 }
 
@@ -35,6 +37,9 @@ pub struct ChatImages {
     wanted: RefCell<BTreeSet<String>>,
     /// Keys whose read or fetch is on its way.
     reading: RefCell<BTreeSet<String>>,
+    /// A 1×1 picture held so a video or audio image can be replaced by its player.
+    /// Kept alive: the web decoder drops a picture nobody holds.
+    clip_mark: RefCell<Option<Image>>,
 }
 
 impl ChatImages {
@@ -45,6 +50,7 @@ impl ChatImages {
             bytes: RefCell::default(),
             wanted: RefCell::default(),
             reading: RefCell::default(),
+            clip_mark: RefCell::default(),
         })
     }
 
@@ -55,11 +61,12 @@ impl ChatImages {
             return found.clone();
         }
         let image = match ImageSource::from_key(src) {
-            Some(ImageSource::Data(url)) => data_url_bytes(&url).map(|bytes| self.cache.load(bytes)),
+            Some(ImageSource::Data(url)) => {
+                data_url_bytes(&url).map(|bytes| self.cache.load(bytes))
+            }
             Some(ImageSource::File(_)) => return self.want(src),
-            #[cfg(target_arch = "wasm32")]
-            Some(ImageSource::Web(url)) => Some(self.cache.url(&url, 1024.0, 1.0)),
-            #[cfg(not(target_arch = "wasm32"))]
+            // On the web the host fetches through `/chat/image`, not the browser's `fetch`:
+            // `fetch` needs CORS headers and an `<img>` does not (#2468).
             Some(ImageSource::Web(_)) => return self.want(src),
             None => {
                 log::info!("[chat] no picture for an image source the chat cannot read");
@@ -68,6 +75,29 @@ impl ChatImages {
         };
         self.seen.borrow_mut().insert(src.to_owned(), image.clone());
         image
+    }
+
+    /// A decoded 1×1 picture for a video or audio image, so the reply can draw its player.
+    /// None on the web until the picture has decoded; the cache wakes the app for the next frame.
+    /// `Image::wait` cannot run on the web.
+    pub fn clip_mark(&self) -> Option<Image> {
+        const PNG: [u8; 70] = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 248,
+            207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+            96, 130,
+        ];
+        let mut slot = self.clip_mark.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(self.cache.load(PNG.to_vec()));
+        }
+        let image = (*slot).clone()?;
+        drop(slot);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !image.is_ready() {
+            image.wait().ok()?;
+        }
+        image.is_ready().then_some(image)
     }
 
     fn want(&self, key: &str) -> Option<Image> {
@@ -98,7 +128,9 @@ impl ChatImages {
         }
         let image = bytes.map(|b| {
             let shared: Arc<[u8]> = b.into();
-            self.bytes.borrow_mut().insert(key.to_owned(), shared.clone());
+            self.bytes
+                .borrow_mut()
+                .insert(key.to_owned(), shared.clone());
             self.cache.load(shared)
         });
         self.seen.borrow_mut().insert(key.to_owned(), image);
@@ -124,12 +156,36 @@ impl ChatImages {
 
 /// The bytes of a base64 `data:image/*` URL.
 pub fn data_url_bytes(src: &str) -> Option<Vec<u8>> {
-    let rest = src.strip_prefix("data:image/")?;
+    let (mime, bytes) = data_payload(src)?;
+    mime.starts_with("image/").then_some(bytes)
+}
+
+/// The MIME type and bytes of a base64 `data:` URL.
+pub(crate) fn data_payload(src: &str) -> Option<(String, Vec<u8>)> {
+    let rest = src
+        .get(5..)
+        .filter(|_| src.len() >= 5 && src[..5].eq_ignore_ascii_case("data:"))?;
     let (meta, payload) = rest.split_once(',')?;
     if !meta.split(';').any(|p| p == "base64") {
         return None;
     }
-    base64(payload)
+    let mime = meta.split(';').next().unwrap_or("").to_owned();
+    base64(payload).map(|bytes| (mime, bytes))
+}
+
+/// `GET /chat/image?url=` for a web picture. The browser fetches this same-origin route,
+/// so an image host that sends no CORS headers still shows (#2468).
+pub(crate) fn image_proxy_path(url: &str) -> String {
+    let mut out = String::from("/chat/image?url=");
+    for byte in url.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 fn base64(text: &str) -> Option<Vec<u8>> {
@@ -141,10 +197,17 @@ fn base64(text: &str) -> Option<Vec<u8>> {
         b'/' | b'_' => Some(63),
         _ => None,
     };
-    let digits: Vec<u8> = text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').map(value).collect::<Option<_>>()?;
+    let digits: Vec<u8> = text
+        .bytes()
+        .filter(|c| !c.is_ascii_whitespace() && *c != b'=')
+        .map(value)
+        .collect::<Option<_>>()?;
     let mut out = Vec::with_capacity(digits.len() * 3 / 4);
     for chunk in digits.chunks(4) {
-        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &d)| n | u32::from(d) << (18 - 6 * i));
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &d)| n | u32::from(d) << (18 - 6 * i));
         let bytes = n.to_be_bytes();
         out.extend_from_slice(&bytes[1..chunk.len()]);
     }

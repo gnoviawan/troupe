@@ -54,6 +54,7 @@ mod canvas_web;
 mod cards_tests;
 mod chat;
 mod chat_changes;
+mod chat_clips;
 mod pending_prompts;
 #[cfg(test)]
 mod pending_prompts_tests;
@@ -195,6 +196,8 @@ mod github_logic;
 mod github_tests;
 mod github_view;
 mod history_host;
+#[cfg(test)]
+mod history_host_tests;
 mod host;
 mod host_motion;
 mod html_preview_host;
@@ -378,7 +381,7 @@ pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
-pub use updater::{UpdaterHooks, set_updater};
+pub use updater::{UpdaterHooks, set_updater, updater_available};
 pub use view::view;
 
 /// What the window shows.
@@ -793,6 +796,7 @@ fn setup(state: &mut State, wake: Waker) {
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     state.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
+    state.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
     state.viewers.images = Some(rune::ImageCache::new(wake.clone()));
     let editor_images = editor_images::EditorImages::new(wake.clone());
@@ -837,6 +841,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (qr_changed, next_qr) = state.strip_qr_tick();
     changed |= qr_changed;
     state.refocus_after_close(tx);
+    state.focus_new_terminal(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
@@ -883,6 +888,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (consent_armed, next_consent) = state.consent_arm_tick(now);
     changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
+    changed |= state.editors.expire_saved_flash();
+    if let Some(wait) = state.editors.saved_flash_wait() {
+        tx.wake_at(now + wait);
+    }
     state.sync_drafts(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
@@ -932,6 +941,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_browsers(tx);
     state.pump_editor_images();
     state.pump_chat_images();
+    changed |= state.chat.clips.playback_tick();
     let next_html_preview = state.pump_html_previews(now);
     let next_terminal_layout = state.terminal_layout_tick();
     let (live_changed, next_live) = state.rail_live_tick(now);

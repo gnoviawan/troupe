@@ -244,6 +244,7 @@ fn view_only_may_read_but_not_mutate() {
         "open_persisted_session",
         "get_session_payload",
         "get_session_payload_tail",
+        "get_session_payload_before",
         "recover_session_snapshot",
         "get_session_cursor",
         "list_sessions",

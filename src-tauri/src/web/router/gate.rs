@@ -82,6 +82,8 @@ const GATED_PREFIXES: &[&str] = &[
     // Chat link previews (favicon + title) — the host fetches public pages
     // for the caller, so only an authenticated client may ask.
     "/link/",
+    // Chat images — the host fetches a public https image for the caller.
+    "/chat/",
     // The OpenAPI description of these routes.
     "/openapi.json",
     // Automations and their runs, agents and secrets.

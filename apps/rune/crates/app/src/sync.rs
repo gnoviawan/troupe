@@ -122,7 +122,11 @@ pub(crate) enum Pending {
         member: String,
     },
     WriteNotes(String),
+    /// A `get_session_payload_before` the model's older-page read asked for.
+    /// A missing page route falls back to [`Pending::Payload`] once.
+    PagePayload(Box<model::acp::Effect>),
     /// A session payload the model's history read asked for (`get_session_payload`).
+    /// This reply is never retried as another full read.
     Payload(Box<model::acp::Effect>),
     /// The agent configs (`acp/agents`).
     ReadAgents,
@@ -1132,7 +1136,8 @@ impl State {
                     }
                 }
             }
-            Pending::Payload(effect) => self.history_payload_read(*effect, result),
+            Pending::PagePayload(effect) => self.history_payload_read(*effect, true, result),
+            Pending::Payload(effect) => self.history_payload_read(*effect, false, result),
             Pending::ReadNotes(chat) => self.notes_loaded(chat, result),
             Pending::MentionTranscript { host, seq, member } => {
                 self.mention_transcript_read(host, seq, member, result)

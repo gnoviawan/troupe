@@ -9,9 +9,12 @@
 mod keys;
 mod markdown;
 mod outline;
+mod outline_menu;
 mod view;
 mod view_find;
 
+#[cfg(test)]
+mod fold_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -30,6 +33,7 @@ use troupe_editor::{Command, Selection};
 pub use keys::Outcome;
 pub use markdown::{is_markdown, is_svg, svg_points};
 pub use model::editor::html_preview::Mode as HtmlMode;
+pub use outline_menu::layer;
 pub use view::{LINE, PreviewHost, surface_key, view, view_with};
 pub(crate) use view::unavailable;
 
@@ -151,6 +155,12 @@ pub struct Pane {
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
     pub width: f32,
+    /// Opening lines the user folded (`foldState`).
+    pub closed: BTreeSet<usize>,
+    /// Bumped when `closed` changes, so the virtual rows measure their new height.
+    pub fold_gen: u64,
+    /// Fold ranges for the buffer version they were read at.
+    fold_cache: RefCell<Option<(Version, Vec<troupe_editor::fold::Span>)>>,
 }
 
 impl Pane {
@@ -172,7 +182,64 @@ impl Pane {
             washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
+            closed: BTreeSet::new(),
+            fold_gen: 0,
+            fold_cache: RefCell::new(None),
         }
+    }
+
+    /// Fold ranges of `doc`, read again only when the text changed.
+    pub fn fold_spans(&self, doc: &store::Doc) -> Vec<troupe_editor::fold::Span> {
+        let revision = doc.version();
+        let mut cache = self.fold_cache.borrow_mut();
+        if let Some((v, spans)) = cache.as_ref()
+            && *v == revision
+        {
+            return spans.clone();
+        }
+        let spans = troupe_editor::fold::spans_with(doc.editor.rope(), self.fold_lex());
+        *cache = Some((revision, spans.clone()));
+        spans
+    }
+
+    /// An edit of `delta` lines at `edit_line` moves folds that start below it.
+    /// `move_line` is set when the edit is at column 0, so the fold on that line moves too.
+    fn shift_closed(&mut self, edit_line: usize, delta: isize, move_line: bool) {
+        if delta == 0 {
+            return;
+        }
+        let moves = |start: usize| if move_line { start >= edit_line } else { start > edit_line };
+        let next: BTreeSet<usize> = self
+            .closed
+            .iter()
+            .filter_map(|start| {
+                if moves(*start) {
+                    start.checked_add_signed(delta).filter(|n| moves(*n))
+                } else {
+                    Some(*start)
+                }
+            })
+            .collect();
+        if next != self.closed {
+            self.closed = next;
+            self.fold_gen = self.fold_gen.wrapping_add(1);
+        }
+    }
+
+    /// Move folds for one edit, then drop a fold the caret landed in or that no longer exists.
+    fn retarget_closed(&mut self, edit_line: usize, delta: isize, move_line: bool, caret: usize, spans: &[troupe_editor::fold::Span]) {
+        self.shift_closed(edit_line, delta, move_line);
+        let before = self.closed.len();
+        self.closed.retain(|start| {
+            spans.iter().find(|s| s.start == *start).is_some_and(|s| caret <= s.start || caret >= s.end)
+        });
+        if self.closed.len() != before {
+            self.fold_gen = self.fold_gen.wrapping_add(1);
+        }
+    }
+
+    fn fold_lex(&self) -> troupe_editor::fold::Lex {
+        troupe_editor::fold::Lex::for_language(self.highlights.borrow().language())
     }
 
     /// `doc`'s Markdown blocks, split again only when the text changed.
@@ -211,8 +278,12 @@ pub struct Editors {
     pub svg: Option<std::rc::Rc<dyn Fn(&str) -> rune::Image>>,
     /// Shared Markdown outline settings (`toc-settings-store`).
     pub toc: TocSettings,
+    /// The file whose outline depth menu is open (`OutlineDepthMenu`).
+    pub toc_menu: Option<String>,
     /// The app's Save file binding, which saves the buffer before any editor key sees it.
     pub save_shortcut: Option<SaveShortcut>,
+    /// A save that landed: the tab shows its check until this epoch millisecond.
+    pub saved_until: BTreeMap<String, f64>,
 }
 
 /// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the
@@ -224,17 +295,112 @@ pub struct SaveShortcut {
     pub matches: std::rc::Rc<dyn Fn(&rune::KeyEvent) -> bool>,
 }
 
+/// The line a text change starts on, and whether that change is at column 0.
+fn changed_line(before: &troupe_editor::Rope, after: &troupe_editor::Rope) -> (usize, bool) {
+    let pre = common_prefix(before, after);
+    if pre >= before.len_chars() {
+        return (before.len_lines(), false);
+    }
+    let line = before.char_to_line(pre);
+    (line, pre == before.line_to_char(line))
+}
+
+fn common_prefix(before: &troupe_editor::Rope, after: &troupe_editor::Rope) -> usize {
+    let n = before.len_chars().min(after.len_chars());
+    let mut i = 0;
+    while i < n {
+        let step = (n - i).min(256);
+        if before.slice(i..i + step) != after.slice(i..i + step) {
+            let mut j = 0;
+            while j < step && before.char(i + j) == after.char(i + j) {
+                j += 1;
+            }
+            return i + j;
+        }
+        i += step;
+    }
+    n
+}
+
+/// A load, refresh, or kept draft replaces the buffer outside [`Editors::apply`].
+fn buffer_replaced(docs: &store::Docs, event: &Event) -> Option<String> {
+    match event {
+        Event::Loaded { path, result: Ok(_) } => Some(path.clone()),
+        Event::ResolveDraft { path, keep_draft: true } => Some(path.clone()),
+        Event::Refreshed { path, result: Ok(_) } => {
+            let doc = docs.docs.get(path)?;
+            let kept = doc.is_dirty() || doc.draft_conflict.is_some() || doc.saving.is_some() || doc.load == store::Load::Loading;
+            (!kept).then(|| path.clone())
+        }
+        _ => None,
+    }
+}
+
+/// What an editor tab's close slot shows (`operationStatus` on `EditorTab`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorSlot {
+    #[default]
+    Idle,
+    Saving,
+    Reloading,
+    Saved,
+}
+
 /// The app's picture for an image `src` of the Markdown file `path`, if it has one yet.
 pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 
 impl Editors {
     pub fn step(&mut self, event: Event) {
+        let replaced = buffer_replaced(&self.docs, &event);
+        let saving: Vec<String> = self.docs.docs.iter().filter(|(_, doc)| doc.saving.is_some()).map(|(path, _)| path.clone()).collect();
         let fx = store::step(&mut self.docs, event, self.now);
+        for effect in &fx {
+            if let Effect::Saved { path, .. } = effect
+                && saving.iter().any(|saved| saved == path)
+            {
+                self.saved_until.insert(path.clone(), self.now + 1500.0);
+            }
+        }
         self.effects.extend(fx);
+        if let Some(path) = replaced {
+            self.drop_folds(&path);
+        }
         let waiting: Vec<String> = self.lines.keys().cloned().collect();
         for path in waiting {
             self.settle_line(&path);
         }
+    }
+
+    /// The close slot for `path` (`EditorTab`'s saving, reloading and saved check).
+    #[must_use]
+    pub fn editor_slot(&self, path: &str) -> EditorSlot {
+        let Some(doc) = self.docs.docs.get(path) else {
+            return EditorSlot::Idle;
+        };
+        if doc.saving.is_some() {
+            return EditorSlot::Saving;
+        }
+        if doc.load == store::Load::Loading && doc.modified_at > 0.0 {
+            return EditorSlot::Reloading;
+        }
+        if self.saved_until.get(path).is_some_and(|until| *until > self.now) {
+            return EditorSlot::Saved;
+        }
+        EditorSlot::Idle
+    }
+
+    /// Drop checks whose 1500 ms have passed. True when one left the screen.
+    pub fn expire_saved_flash(&mut self) -> bool {
+        let now = self.now;
+        let before = self.saved_until.len();
+        self.saved_until.retain(|_, until| *until > now);
+        before != self.saved_until.len()
+    }
+
+    /// Seconds until the next saved check should leave, on the editor clock.
+    #[must_use]
+    pub fn saved_flash_wait(&self) -> Option<f64> {
+        self.saved_until.values().map(|until| (until - self.now) / 1000.0).filter(|wait| *wait > 0.0).reduce(f64::min)
     }
 
     /// Puts the caret at the start of `line` (1-based) and scrolls to it, now or once the file
@@ -274,6 +440,9 @@ impl Editors {
         if self.focused.as_deref() == Some(path) {
             self.focused = None;
         }
+        if self.toc_menu.as_deref() == Some(path) {
+            self.toc_menu = None;
+        }
         self.step(Event::Close { path: path.to_owned() });
     }
 
@@ -282,10 +451,28 @@ impl Editors {
         self.toc.open = !self.toc.open;
     }
 
-    /// Cycles the shared outline depth through H1 to H6. The React control is a menu; this
-    /// compact control keeps the same state until Rune's editor has its own overlay layer.
-    pub fn cycle_toc_depth(&mut self, _path: &str) {
-        self.toc.depth = if self.toc.depth >= 6 { 1 } else { self.toc.depth + 1 };
+    /// Sets the shared outline depth (`onMaxHeadingLevelChange`), H1 to H6.
+    pub fn set_toc_depth(&mut self, level: u8) {
+        self.toc.depth = level.clamp(1, 6);
+    }
+
+    /// Opens or closes `path`'s outline depth menu.
+    pub fn toggle_toc_menu(&mut self, path: &str) {
+        self.toc_menu = match self.toc_menu.as_deref() {
+            Some(open) if open == path => None,
+            _ => Some(path.to_owned()),
+        };
+    }
+
+    pub fn close_toc_menu(&mut self) {
+        self.toc_menu = None;
+    }
+
+    /// "Collapse all" and "Expand all": `path`'s outline collapses exactly `keys`.
+    pub fn set_toc_collapsed(&mut self, path: &str, keys: impl IntoIterator<Item = String>) {
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.toc.collapsed = keys.into_iter().collect();
+        }
     }
 
     pub fn toggle_toc_collapsed(&mut self, path: &str, key: &str) {
@@ -323,19 +510,54 @@ impl Editors {
     /// Runs `command` on `path`'s buffer, unless the buffer is read-only. Returns whether
     /// anything changed.
     pub fn apply(&mut self, path: &str, command: Command) -> bool {
+        let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
         let now = self.now / 1000.0;
-        let Some(doc) = self.docs.docs.get_mut(path) else {
-            return false;
+        let (changed, fold_touch) = {
+            let Some(doc) = self.docs.docs.get_mut(path) else {
+                return false;
+            };
+            let edits = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
+            if edits && doc.read_only() {
+                return false;
+            }
+            let lex = self.panes.get(path).map(|pane| pane.fold_lex()).unwrap_or_else(troupe_editor::fold::Lex::c_like);
+            // History stores the whole rope, not the edited line. The changed
+            // line is where the before and after text first differ.
+            let before = has_folds.then(|| doc.editor.rope().clone());
+            let changed = doc.editor.apply(command, now);
+            let fold_touch = if changed && let Some(before) = before {
+                let after = doc.editor.rope();
+                let (edit_line, move_line) = changed_line(&before, after);
+                let delta = after.len_lines() as isize - before.len_lines() as isize;
+                let caret = after.char_to_line(doc.editor.selection().head);
+                let spans = troupe_editor::fold::spans_with(after, lex);
+                Some((edit_line, delta, move_line, caret, spans))
+            } else {
+                None
+            };
+            (changed, fold_touch)
         };
-        let edits = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
-        if edits && doc.read_only() {
-            return false;
-        }
-        let changed = doc.editor.apply(command, now);
         if changed && let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
+            if let Some((edit_line, delta, move_line, caret, spans)) = fold_touch {
+                pane.retarget_closed(edit_line, delta, move_line, caret, &spans);
+            }
         }
         changed
+    }
+
+    /// The gutter click on `line` (`foldGutter`): fold its region, or open it.
+    pub fn toggle_fold(&mut self, path: &str, line: usize) {
+        let spans = {
+            let Some(doc) = self.docs.docs.get(path) else { return };
+            troupe_editor::fold::spans_with(doc.editor.rope(), self.panes.get(path).map(|pane| pane.fold_lex()).unwrap_or_else(troupe_editor::fold::Lex::c_like))
+        };
+        let Some(span) = troupe_editor::fold::opening(&spans, line) else { return };
+        let Some(pane) = self.panes.get_mut(path) else { return };
+        if !pane.closed.remove(&span.start) {
+            pane.closed.insert(span.start);
+        }
+        pane.fold_gen = pane.fold_gen.wrapping_add(1);
     }
 
     /// A press at char offset `at`; with `extend`, the selection grows to it.
@@ -398,28 +620,63 @@ impl Editors {
 
     pub fn replace_next(&mut self, path: &str) {
         let now = self.now / 1000.0;
-        let (Some(doc), Some(pane)) = (self.docs.docs.get_mut(path), self.panes.get_mut(path)) else {
-            return;
+        let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
+        let fold_touch = {
+            let Some(doc) = self.docs.docs.get_mut(path) else { return };
+            let Some(pane) = self.panes.get(path) else { return };
+            let Some(bar) = &pane.find else { return };
+            if doc.read_only() {
+                return;
+            }
+            let edit_line = doc.editor.rope().char_to_line(doc.editor.selection().range().start);
+            let before_lines = doc.editor.len_lines();
+            let lex = pane.fold_lex();
+            let replaced = find::replace_next(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now);
+            // A miss still selects the next match. That selection can sit inside a fold.
+            has_folds.then(|| {
+                let delta = if replaced { doc.editor.len_lines() as isize - before_lines as isize } else { 0 };
+                let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
+                let spans = troupe_editor::fold::spans_with(doc.editor.rope(), lex);
+                (edit_line, delta, caret, spans)
+            })
         };
-        let Some(bar) = &pane.find else { return };
-        if doc.read_only() {
-            return;
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.reveal = true;
+            if let Some((edit_line, delta, caret, spans)) = fold_touch {
+                pane.retarget_closed(edit_line, delta, false, caret, &spans);
+            }
         }
-        find::replace_next(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now);
-        pane.reveal = true;
     }
 
     pub fn replace_all(&mut self, path: &str) {
         let now = self.now / 1000.0;
-        let (Some(doc), Some(pane)) = (self.docs.docs.get_mut(path), self.panes.get_mut(path)) else {
-            return;
+        let n = {
+            let Some(doc) = self.docs.docs.get_mut(path) else { return };
+            let Some(pane) = self.panes.get(path) else { return };
+            let Some(bar) = &pane.find else { return };
+            if doc.read_only() {
+                return;
+            }
+            find::replace_all(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now)
         };
-        let Some(bar) = &pane.find else { return };
-        if doc.read_only() {
+        if n > 0 {
+            // One delta cannot describe edits at several lines. Drop the folds.
+            self.drop_folds(path);
+        }
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.reveal = true;
+        }
+        self.effects.push(Effect::Log { level: Level::Info, message: format!("editor replace all: {n} matches") });
+    }
+
+    /// A reload or a draft restore replaced the buffer, so the old fold lines no longer apply.
+    fn drop_folds(&mut self, path: &str) {
+        let Some(pane) = self.panes.get_mut(path) else { return };
+        if pane.closed.is_empty() {
             return;
         }
-        let n = find::replace_all(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now);
-        self.effects.push(Effect::Log { level: Level::Info, message: format!("editor replace all: {n} matches") });
+        pane.closed.clear();
+        pane.fold_gen = pane.fold_gen.wrapping_add(1);
     }
 
     /// Find as you type (`FindPanel.commit`): when the query's pattern changed, the match under
