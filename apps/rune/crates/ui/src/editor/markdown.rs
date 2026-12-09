@@ -420,7 +420,7 @@ fn strip_px(value: &str) -> &str {
 
 fn svg_view_box(tag: &str) -> Option<(f32, f32)> {
     let value = attr_value(tag, "viewBox")?;
-    let nums: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    let nums: Vec<f32> = value.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
     if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 && nums[2] <= 4096.0 && nums[3] <= 4096.0 {
         Some((nums[2], nums[3]))
     } else {
