@@ -344,6 +344,16 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     let badge = project.map_or_else(el, |p| crate::project_icons::view(s, t, p, 20.0));
     // `DrawerProjectRow`: the isolation detail, none for a non-git project.
     let detail = project.and_then(|_| place(s, true).isolation.detail());
+    // `onOpenAutoFocus`: the drawer lands on the row on screen. With none listed it lands on
+    // Close (React: the title), so the chat search never takes focus and raises the keyboard
+    // (#2525). The drawer opens with an empty search, so every chat of the list is listed.
+    let row_on_screen = match s.phone.section {
+        Section::Chats => header_chat(s).is_some_and(|id| {
+            project.is_some_and(|p| s.chats.of_project(&p.id).any(|c| c.session_id == id))
+                || s.chats.quick().any(|c| c.session_id == id)
+        }),
+        _ => true,
+    };
     let head = row()
         .key("drawer-head")
         .w_full()
@@ -379,7 +389,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .on_press(|s: &mut State| s.overlays.open(PROJECTS)),
         )
         .child(
-            mobile::icon_button(t, glyph("X"), "Close navigation")
+            crate::phone_recents::focus_on_open(mobile::icon_button(t, glyph("X"), "Close navigation"), !row_on_screen)
                 .key("drawer-close")
                 .on_press(|s: &mut State| s.close(DRAWER)),
         );
@@ -455,7 +465,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
             text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
                 .single_line()
                 .label("Search chats")
-                .placeholder("Search chats...".to_owned(), c.muted_foreground)
+                .placeholder("Search chats…".to_owned(), c.muted_foreground)
                 .color(c.foreground)
                 .w_full()
                 .py(10.0)

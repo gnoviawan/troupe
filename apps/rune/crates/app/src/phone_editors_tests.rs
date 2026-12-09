@@ -204,3 +204,15 @@ fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open
         "shared open file record stays open while pane 1 still holds a.ts"
     );
 }
+
+/// #2525 (6c, 6e): the drawer opens on its Close, not the chat search, so a phone keeps its
+/// keyboard down, and the search reads as React's ("Search chats…").
+#[test]
+fn the_drawer_opens_with_its_search_unfocused() {
+    let rt = drawer(|_| {});
+    let search = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Search chats")).expect("the search field");
+    assert!(!search.focused, "the search field does not take focus on open");
+    assert!(rt.elements().into_iter().any(|e| e.key.as_deref() == Some("drawer-close") && e.focused), "with no chat on screen it lands on Close");
+    let source = include_str!("phone.rs");
+    assert!(source.contains("\"Search chats…\""), "React's placeholder, with its ellipsis");
+}
