@@ -7,9 +7,11 @@ import {
   id,
   label,
   openChat,
+  press,
   see,
   step,
   txt,
+  type,
   wait,
   wheel
 } from './dsl'
@@ -141,8 +143,19 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Chat image gallery',
     source: { overlay: ['components/chat/ChatMedia.tsx'] },
-    blocked: NO_IMAGE,
-    steps: []
+    steps: [
+      DASHBOARD,
+      step(
+        'b-ask',
+        [
+          click(css('[contenteditable="true"], textarea')),
+          type('matrix media'),
+          press('Enter'),
+          wait(12000)
+        ],
+        see('Media samples', 'demo.mp4')
+      )
+    ]
   },
   {
     id: 'chat.attachment-viewer',

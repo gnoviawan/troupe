@@ -100,6 +100,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'terminal.strip-shells',
   'terminal.open',
   'chat.transcript',
+  'chat.image-gallery',
   'chat.table-download',
   'composer.mention',
   'composer.slash',

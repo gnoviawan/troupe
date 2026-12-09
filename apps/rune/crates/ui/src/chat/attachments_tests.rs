@@ -61,7 +61,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         root = root.child(block);
     }
     if let Some(reply) = &s.reply {
-        let hooks = Hooks::<S> { images: images.clone(), chat_media: Some(ChatMedia { open: open.clone(), cwd: Some("/w".into()), workspace: None, clips: None }), ..Hooks::default() };
+        let hooks = Hooks::<S> { images: images.clone(), chat_media: Some(ChatMedia { open: open.clone(), cwd: Some("/w".into()), workspace: None, clips: None, mark: None }), ..Hooks::default() };
         root = root.child(prose(t, "reply", reply, false, &hooks));
     }
     let mut layer = Vec::new();

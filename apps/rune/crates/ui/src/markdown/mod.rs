@@ -148,11 +148,14 @@ pub struct ChatMedia<S> {
     pub workspace: Option<String>,
     /// Inline video and audio. Without it a clip shows its alt text.
     pub clips: Option<crate::chat::playable::Clips<S>>,
+    /// A decoded 1×1 picture so a video or audio image can be replaced by its player.
+    /// None until that picture is ready. The image cache wakes the app when it is.
+    pub mark: Option<rune::Image>,
 }
 
 impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
-        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone(), clips: self.clips.clone() }
+        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone(), workspace: self.workspace.clone(), clips: self.clips.clone(), mark: self.mark.clone() }
     }
 }
 
@@ -297,13 +300,15 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         let images = hooks.images.clone();
         let cwd = media.cwd.clone();
         let clip_cwd = media.cwd.clone();
+        let mark = media.mark.clone();
         md = md
             .images(move |src| {
                 let raw = chips::image_source(src);
                 // A video or audio image has to resolve to a picture or rune-kit draws the broken
-                // glyph instead of letting `image_frame` swap in the player.
+                // glyph instead of letting `image_frame` swap in the player. On the web the
+                // picture is ready a frame later; `Image::wait` cannot run there.
                 if model::chat_media::markdown_clip(raw, "", clip_cwd.as_deref()).is_some() {
-                    return clip_placeholder();
+                    return mark.clone().filter(|image| image.is_ready());
                 }
                 model::chat_media::markdown_image(raw, cwd.as_deref()).and_then(|source| images(source.key()))
             })
@@ -324,21 +329,6 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
             });
     }
     md
-}
-
-/// A 1×1 picture so a video or audio image counts as shown and `image_frame` can replace it.
-fn clip_placeholder() -> Option<Image> {
-    const PNG: [u8; 70] = [
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 248, 207, 80, 15, 0, 3, 134, 1, 128, 90, 52, 125, 107, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-    ];
-    thread_local! {
-        static IMAGE: Option<Image> = {
-            let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
-            let image = cache.load(PNG.to_vec());
-            image.wait().ok().map(|_| image)
-        };
-    }
-    IMAGE.with(Clone::clone)
 }
 
 /// `ImageLightbox`'s trigger around a shown reply image: a button named "Open image: alt"

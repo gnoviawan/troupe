@@ -76,6 +76,7 @@ fn a_strip_lays_out_112_point_tiles_that_share_one_viewer() {
                 cwd: None,
                 workspace: None,
                 clips: None,
+                mark: None,
             }),
             ..Hooks::default()
         };

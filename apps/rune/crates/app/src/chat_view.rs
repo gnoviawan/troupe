@@ -91,6 +91,7 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
                 },
                 play: std::rc::Rc::new(|s: &mut State, key: &str| s.chat.clips.play(key)),
             }),
+            mark: images.as_ref().and_then(|cache| cache.clip_mark()),
         }),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
