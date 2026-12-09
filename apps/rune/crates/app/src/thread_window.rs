@@ -382,7 +382,7 @@ mod wasm {
             return OpenKind::Blocked;
         };
         if let Some(open) = WINDOWS.with(|windows| windows.borrow().get(name).cloned())
-            && !open.closed()
+            && open.closed().ok() == Some(false)
         {
             let _ = open.focus();
             return OpenKind::Focused;
