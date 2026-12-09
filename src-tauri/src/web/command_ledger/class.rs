@@ -312,6 +312,12 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("listeners_set_lan", CommandClass::idempotent()),
     ("listeners_set_tunnel", CommandClass::idempotent()),
     ("listeners_rotate_token", CommandClass::command(Replay::ReceiptOnly)),
+    ("connect.status", CommandClass::read()),
+    ("connect.link", CommandClass::idempotent()),
+    ("connect.unlink", CommandClass::idempotent()),
+    ("connect.settings", CommandClass::idempotent()),
+    ("connect.github_repos", CommandClass::read()),
+    ("projects.ensure_repo", CommandClass::idempotent()),
 ];
 
 /// The class of a `/ws` request type; `None` for a type the host does not

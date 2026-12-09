@@ -41,6 +41,31 @@ mod native_store {
         store::override_file(None);
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn a_save_on_another_thread_does_not_replace_this_threads_client_file() {
+        let _guard = super::STORE_TEST_LOCK.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("troupe-r5-thread-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("client.json");
+        std::fs::write(&file, b"{}").unwrap();
+        store::override_file(Some(file.clone()));
+        let joined = std::thread::spawn(|| {
+            let mut state = crate::State::default();
+            state.server = "http://127.0.0.1:8190".into();
+            state.remote_authenticated(&client::ws::AuthenticatedReply {
+                host: Some(super::auth_host()),
+                routes: Some(vec![super::lan()]),
+                ..Default::default()
+            });
+        })
+        .join();
+        let bytes = std::fs::read(&file);
+        store::override_file(None);
+        let _ = std::fs::remove_dir_all(&root);
+        joined.expect("the other thread finishes");
+        assert_eq!(bytes.expect("client file remains"), b"{}");
+    }
 }
 
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsEvent, WsEventType};

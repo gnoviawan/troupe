@@ -290,6 +290,9 @@ jobs:
             const path = require('node:path');
             console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
           ")
+          log=$(node ../../scripts/rune/apply-patches.mjs --in-place "$rune_root" --only 0004-web-a11y-text-field-name.patch)
+          printf '%s\n' "$log"
+          if [[ $log == *'applied '* ]]; then cargo clean -p rune --target wasm32-unknown-unknown --profile release; fi
           bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
           cp crates/web/index.html target/web-troupe/
           test -s target/web-troupe/index.html && test -s target/web-troupe/app_bg.wasm
@@ -543,6 +546,40 @@ jobs:
           exec /usr/bin/xcrun "$@"
           SH
           chmod +x "$shim_dir/xcrun"
+          echo "$shim_dir" >> "$GITHUB_PATH"
+
+      # codesign asks timestamp.apple.com for a secure timestamp. On the
+      # macos-15-intel runners that request has failed ("A timestamp was
+      # expected but was not found") or hung until the job timeout, so
+      # Tauri's PATH lookup of codesign gets a shim that bounds each
+      # attempt and retries. Tauri always passes --force, so a retry
+      # re-signs cleanly.
+      - name: Retry codesign during the macOS build
+        if: startsWith(matrix.platform, 'macos-') && steps.apple.outputs.apple_ok == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shim_dir="$RUNNER_TEMP/codesign-shim"
+          mkdir -p "$shim_dir"
+          cat > "$shim_dir/codesign" <<'SH'
+          #!/bin/bash
+          for delay in 0 15 30 60; do
+            sleep "$delay"
+            /usr/bin/codesign "$@" &
+            pid=$!
+            # The watchdog writes to /dev/null so it never holds the pipe
+            # Tauri reads codesign's output from.
+            ( sleep 120; kill -TERM "$pid" ) >/dev/null 2>&1 &
+            watchdog=$!
+            status=0
+            wait "$pid" || status=$?
+            kill "$watchdog" 2>/dev/null || true
+            [ "$status" -eq 0 ] && exit 0
+            echo "codesign attempt exited $status; retrying" >&2
+          done
+          exit 1
+          SH
+          chmod +x "$shim_dir/codesign"
           echo "$shim_dir" >> "$GITHUB_PATH"
 
       - name: Build platform artifacts locally
@@ -847,7 +884,10 @@ jobs:
     # It tests dev, not the dispatched ref, so a dry run skips it.
     if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # The repo's Actions cache runs over its 10 GB cap, so this job's Rust
+    # cache is evicted between nights and every run compiles cold. On macOS
+    # that compile alone took 68 minutes (2026-12-08).
+    timeout-minutes: 110
     permissions:
       contents: read
     strategy:

@@ -98,6 +98,18 @@ fn a_read_that_was_on_its_way_when_the_file_changed_is_dropped_and_read_again() 
 }
 
 #[test]
+fn two_svg_previews_stay_alive_together() {
+    let store = store();
+    let a = r#"<svg width="10" height="10"></svg>"#;
+    let b = r#"<svg width="20" height="20"></svg>"#;
+    store.raster_svg(a);
+    store.raster_svg(b);
+    assert_eq!(store.svg_held(), 2);
+    store.raster_svg(a);
+    assert_eq!(store.svg_held(), 2, "asking for the first drawing again does not drop the second");
+}
+
+#[test]
 fn forgetting_a_path_with_backslashes_matches_the_canonical_keys() {
     let store = store();
     store.get(FILE, "img/c.png");

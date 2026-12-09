@@ -324,6 +324,13 @@ wire_enum! {
         ListenersSetLan = "listeners_set_lan",
         ListenersSetTunnel = "listeners_set_tunnel",
         ListenersRotateToken = "listeners_rotate_token",
+        // Troupe Connect host administration and remote GitHub repo cloning.
+        ConnectStatus = "connect.status",
+        ConnectLink = "connect.link",
+        ConnectUnlink = "connect.unlink",
+        ConnectSettings = "connect.settings",
+        ConnectGithubRepos = "connect.github_repos",
+        ProjectsEnsureRepo = "projects.ensure_repo",
     }
 }
 

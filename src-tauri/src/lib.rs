@@ -63,6 +63,7 @@ mod project_icon;
 mod pty;
 mod remote;
 mod rune_handoff;
+mod secrets;
 mod secure_storage;
 // Opt-in `termul-server` self-update subsystem. The library module itself is
 // intentionally NOT feature-gated so its full test suite — including signature

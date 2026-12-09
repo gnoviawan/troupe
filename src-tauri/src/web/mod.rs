@@ -82,6 +82,7 @@ pub(crate) mod plugin_store_file;
 pub mod permissions;
 pub mod presence;
 pub mod project_icon_api;
+pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
 #[cfg(test)]

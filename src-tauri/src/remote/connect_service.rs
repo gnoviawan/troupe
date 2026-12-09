@@ -421,7 +421,7 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
     Ok(current_status(state_dir))
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, serde::Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateConnectSettingsInput {
     pub display_name: Option<String>,

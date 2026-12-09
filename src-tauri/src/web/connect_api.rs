@@ -95,7 +95,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<IpcBody<ConnectLi
     Json(IpcBody::ok(current_status(&dir)))
 }
 
-#[derive(Deserialize)]
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectLinkHttpRequest {
     pub session_token: String,

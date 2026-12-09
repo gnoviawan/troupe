@@ -25,16 +25,26 @@ fn seeded(chats: &[(&str, Option<&str>, f64)], activity: Value) -> State {
             row
         })
         .collect();
-    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(list))) });
+    s.apply(Output::Reply {
+        call: 6,
+        result: Ok(Some(json!(list))),
+    });
     // Alpha's workspace record and terminal layout: none saved.
     s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
-    s.apply(Output::WatchState { watch: WsWatchName::ChatActivity, scope: String::new(), state: json!({ "sessions": activity }) });
+    s.apply(Output::WatchState {
+        watch: WsWatchName::ChatActivity,
+        scope: String::new(),
+        state: json!({ "sessions": activity }),
+    });
     s
 }
 
 fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
-    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"))
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no {key}"))
 }
 
 fn label(rt: &Runtime<State>, key: &str) -> String {
@@ -42,7 +52,11 @@ fn label(rt: &Runtime<State>, key: &str) -> String {
 }
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
 }
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
@@ -51,7 +65,12 @@ fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { call, kind: k, payload, .. } if *k == kind => Some((*call, payload.clone())),
+            Command::Call {
+                call,
+                kind: k,
+                payload,
+                ..
+            } if *k == kind => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
@@ -68,9 +87,20 @@ fn open_drawer(rt: &mut Runtime<State>) {
 
 #[test]
 fn the_header_shows_how_many_other_chats_need_you() {
-    let s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0), ("c3", Some("p-b"), 3.0)], json!({ "c1": needs_you("p-a"), "c2": needs_you("p-a"), "c3": needs_you("p-b") }));
+    let s = seeded(
+        &[
+            ("c1", Some("p-a"), 1.0),
+            ("c2", Some("p-a"), 2.0),
+            ("c3", Some("p-b"), 3.0),
+        ],
+        json!({ "c1": needs_you("p-a"), "c2": needs_you("p-a"), "c3": needs_you("p-b") }),
+    );
     let mut rt = runtime_with(s, PHONE);
-    assert_eq!(label(&rt, "phone-attention"), "2 other chats need you", "beta's request is not alpha's");
+    assert_eq!(
+        label(&rt, "phone-attention"),
+        "2 other chats need you",
+        "beta's request is not alpha's"
+    );
     assert_eq!(label(&rt, "phone-menu"), "Open menu");
     assert!(!present(&rt, "phone-menu-dot"));
     tap(&mut rt, "phone-attention");
@@ -79,7 +109,10 @@ fn the_header_shows_how_many_other_chats_need_you() {
 
 #[test]
 fn the_chat_on_screen_is_not_counted() {
-    let mut s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({ "c1": needs_you("p-a"), "c2": needs_you("p-a") }));
+    let mut s = seeded(
+        &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
+        json!({ "c1": needs_you("p-a"), "c2": needs_you("p-a") }),
+    );
     s.open_chat("c1");
     let rt = runtime_with(s, PHONE);
     assert_eq!(label(&rt, "phone-attention"), "1 other chat needs you");
@@ -87,60 +120,112 @@ fn the_chat_on_screen_is_not_counted() {
 
 #[test]
 fn an_open_chat_that_cannot_resume_counts_without_a_host_request() {
-    let mut s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({}));
+    let mut s = seeded(
+        &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
+        json!({}),
+    );
     s.open_chat("c2");
     let session = json!({
         "id": "c2", "agentId": "a1", "status": "closed", "title": "Title c2", "activeTurn": false,
         "openTurnId": null, "projectId": "p-a", "lastError": "Resume failed: agent exited"
     });
-    s.chat.acp.sessions.insert("c2".into(), serde_json::from_value(session).expect("a session"));
+    s.chat.acp.sessions.insert(
+        "c2".into(),
+        serde_json::from_value(session).expect("a session"),
+    );
     s.open_chat("c1");
     let rt = runtime_with(s, PHONE);
-    assert_eq!(label(&rt, "phone-attention"), "1 other chat needs you", "c2's local session cannot resume by itself");
+    assert_eq!(
+        label(&rt, "phone-attention"),
+        "1 other chat needs you",
+        "c2's local session cannot resume by itself"
+    );
 }
 
 #[test]
 fn a_parked_projects_open_chat_still_counts_for_that_project() {
-    let mut s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({}));
+    let mut s = seeded(
+        &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
+        json!({}),
+    );
     s.open_chat("c2");
     let session = json!({
         "id": "c2", "agentId": "a1", "status": "closed", "title": "Title c2", "activeTurn": false,
         "openTurnId": null, "projectId": "p-a", "lastError": "Resume failed: agent exited"
     });
-    s.chat.acp.sessions.insert("c2".into(), serde_json::from_value(session).expect("a session"));
+    s.chat.acp.sessions.insert(
+        "c2".into(),
+        serde_json::from_value(session).expect("a session"),
+    );
     // Alpha's tree parks (another project shows); the tree on screen no longer has c2.
     let parked = s.workspace.store.tree.clone();
     s.workspace.store.parked_trees.insert("p-a".into(), parked);
     s.workspace.store.active_project_id = "p-b".into();
-    let tab = crate::phone_recents::open_chat_tabs(&s).into_iter().find(|(_, id)| id == "c2").expect("c2's tab").0;
+    let tab = crate::phone_recents::open_chat_tabs(&s)
+        .into_iter()
+        .find(|(_, id)| id == "c2")
+        .expect("c2's tab")
+        .0;
     s.workspace.step(model::workspace::Event::RemoveTab(tab));
-    assert!(crate::phone_recents::open_chat_tabs(&s).iter().all(|(_, id)| id != "c2"));
-    assert_eq!(s.needs_you_chats().get("c2").map(String::as_str), Some("p-a"));
+    assert!(
+        crate::phone_recents::open_chat_tabs(&s)
+            .iter()
+            .all(|(_, id)| id != "c2")
+    );
+    assert_eq!(
+        s.needs_you_chats().get("c2").map(String::as_str),
+        Some("p-a")
+    );
 }
 
 #[test]
 fn a_chat_not_open_here_needs_the_host_request() {
-    let mut s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({}));
+    let mut s = seeded(
+        &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
+        json!({}),
+    );
     let session = json!({
         "id": "c2", "agentId": "a1", "status": "closed", "title": "Title c2", "activeTurn": false,
         "openTurnId": null, "projectId": "p-a", "lastError": "Resume failed: agent exited"
     });
-    s.chat.acp.sessions.insert("c2".into(), serde_json::from_value(session).expect("a session"));
+    s.chat.acp.sessions.insert(
+        "c2".into(),
+        serde_json::from_value(session).expect("a session"),
+    );
     s.open_chat("c1");
     let rt = runtime_with(s, PHONE);
-    assert!(!present(&rt, "phone-attention"), "React reads the local session of an open chat only");
+    assert!(
+        !present(&rt, "phone-attention"),
+        "React reads the local session of an open chat only"
+    );
 }
 
 #[test]
 fn host_quick_chats_list_under_quick_chats_newest_created_first() {
     // q-old was created first but has the newest activity: Recents keeps creation order.
-    let mut s = seeded(&[("q-old", None, 1.0), ("q-new", None, 2.0), ("c1", Some("p-a"), 3.0)], json!({}));
+    let mut s = seeded(
+        &[
+            ("q-old", None, 1.0),
+            ("q-new", None, 2.0),
+            ("c1", Some("p-a"), 3.0),
+        ],
+        json!({}),
+    );
     let mut list = s.chats.list.clone();
-    list.iter_mut().find(|c| c.session_id == "q-old").unwrap().last_activity_at = 99.0;
+    list.iter_mut()
+        .find(|c| c.session_id == "q-old")
+        .unwrap()
+        .last_activity_at = 99.0;
     s.chats.replace(list);
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
-    let keys: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("recent-q")).collect();
+    let keys: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key)
+        .filter(|k| k.starts_with("recent-q"))
+        .collect();
     assert_eq!(keys, ["recent-q-new", "recent-q-old"]);
 }
 
@@ -153,7 +238,10 @@ fn no_pill_without_requests() {
 
 #[test]
 fn a_narrow_phone_folds_the_pill_into_a_dot_on_the_menu() {
-    let s = seeded(&[("c1", Some("p-a"), 1.0)], json!({ "c1": needs_you("p-a") }));
+    let s = seeded(
+        &[("c1", Some("p-a"), 1.0)],
+        json!({ "c1": needs_you("p-a") }),
+    );
     let rt = runtime_with(s, (340.0, 700.0));
     assert!(!present(&rt, "phone-attention"));
     assert!(present(&rt, "phone-menu-dot"));
@@ -165,35 +253,70 @@ fn the_drawer_project_row_follows_git_and_never_invents_main() {
     let s = seeded(&[], json!({}));
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
-    assert!(!present(&rt, "drawer-project-detail"), "a project not known to be git shows its name only");
+    assert!(
+        !present(&rt, "drawer-project-detail"),
+        "a project not known to be git shows its name only"
+    );
     assert!(!texts(&rt).iter().any(|t| t.contains("main · Local")));
 
     rt.update_if(|s, _| {
-        let alpha = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
+        let alpha = s
+            .projects
+            .store
+            .projects
+            .iter_mut()
+            .find(|p| p.id == "p-a")
+            .unwrap();
         alpha.client.is_git_repo = Some(true);
         alpha.client.git_branch = Some("dev".into());
         true
     });
     rt.frame(0.1);
-    assert_eq!(element(&rt, "drawer-project-detail").text.as_deref(), Some("dev · Local"));
+    assert_eq!(
+        element(&rt, "drawer-project-detail").text.as_deref(),
+        Some("dev · Local")
+    );
     rt.update_if(|s, _| {
-        s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap().client.git_branch = None;
+        s.projects
+            .store
+            .projects
+            .iter_mut()
+            .find(|p| p.id == "p-a")
+            .unwrap()
+            .client
+            .git_branch = None;
         true
     });
     rt.frame(0.2);
-    assert_eq!(element(&rt, "drawer-project-detail").text.as_deref(), Some("Detached HEAD · Local"));
+    assert_eq!(
+        element(&rt, "drawer-project-detail").text.as_deref(),
+        Some("Detached HEAD · Local")
+    );
 }
 
 #[test]
 fn the_header_subtitle_names_the_branch_only_when_there_is_one() {
     let mut s = seeded(&[], json!({}));
-    let alpha = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
+    let alpha = s
+        .projects
+        .store
+        .projects
+        .iter_mut()
+        .find(|p| p.id == "p-a")
+        .unwrap();
     alpha.client.is_git_repo = Some(true);
     alpha.client.git_branch = Some("dev".into());
     let rt = runtime_with(s, PHONE);
-    assert_eq!(label(&rt, "phone-project-line"), "alpha · dev, switch project");
+    assert_eq!(
+        label(&rt, "phone-project-line"),
+        "alpha · dev, switch project"
+    );
     let rt = runtime_with(seeded(&[], json!({})), PHONE);
-    assert_eq!(label(&rt, "phone-project-line"), "alpha, switch project", "no made-up main");
+    assert_eq!(
+        label(&rt, "phone-project-line"),
+        "alpha, switch project",
+        "no made-up main"
+    );
 }
 
 #[test]
@@ -215,7 +338,9 @@ fn recents_group_open_chats_first_then_by_creation_day() {
         .into_iter()
         .filter(|e| !e.exiting)
         .filter_map(|e| e.key)
-        .filter(|k| k.starts_with("recents-group-") || (k.starts_with("recent-") && k != "recent-status"))
+        .filter(|k| {
+            k.starts_with("recents-group-") || (k.starts_with("recent-") && k != "recent-status")
+        })
         .collect();
     assert_eq!(
         order,
@@ -232,13 +357,19 @@ fn recents_group_open_chats_first_then_by_creation_day() {
     );
     let shown = texts(&rt);
     let yesterday_clock = format!("Yesterday {}", crate::ids::clock_time(today - 1000.0));
-    assert!(shown.contains(&yesterday_clock), "a row shows when it was created: {shown:?}");
+    assert!(
+        shown.contains(&yesterday_clock),
+        "a row shows when it was created: {shown:?}"
+    );
     assert!(shown.contains(&crate::ids::clock_time(today + 1.0)));
 }
 
 #[test]
 fn an_open_chat_closes_from_its_recents_actions() {
-    let mut s = seeded(&[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)], json!({}));
+    let mut s = seeded(
+        &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
+        json!({}),
+    );
     s.open_chat("c1");
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
@@ -249,8 +380,14 @@ fn an_open_chat_closes_from_its_recents_actions() {
         true
     });
     rt.frame(0.1);
-    assert!(!present(&rt, "recents-close"), "a chat with no tab has nothing to close");
-    assert!(!present(&rt, "recents-rename"), "a project chat cannot be renamed");
+    assert!(
+        !present(&rt, "recents-close"),
+        "a chat with no tab has nothing to close"
+    );
+    assert!(
+        !present(&rt, "recents-rename"),
+        "a project chat cannot be renamed"
+    );
     rt.state.close(crate::phone::RECENTS);
     rt.update_if(|s, _| {
         s.phone.chat = Some("c1".into());
@@ -259,14 +396,23 @@ fn an_open_chat_closes_from_its_recents_actions() {
     });
     rt.frame(0.2);
     tap(&mut rt, "recents-close");
-    assert!(super::open_chat_tabs(&rt.state).is_empty(), "the chat's tab closed");
+    assert!(
+        super::open_chat_tabs(&rt.state).is_empty(),
+        "the chat's tab closed"
+    );
     assert!(!rt.state.overlays.is_open(crate::phone::RECENTS));
 }
 
 fn typed(rt: &mut Runtime<State>, words: &str) {
-    rt.key(KeyEvent { key: Key::Command('a'), mods: Mods::default() });
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods::default(),
+    });
     for ch in words.chars() {
-        rt.key(KeyEvent { key: Key::Text(ch.to_string()), mods: Mods::default() });
+        rt.key(KeyEvent {
+            key: Key::Text(ch.to_string()),
+            mods: Mods::default(),
+        });
     }
 }
 
@@ -285,21 +431,39 @@ fn a_quick_chat_renames_from_its_recents_actions_and_rolls_back_on_refusal() {
     assert!(present(&rt, super::RENAME_FIELD));
     assert_eq!(label(&rt, super::RENAME_FIELD), "Rename Title q1");
     typed(&mut rt, "Plans");
-    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
     rt.frame(0.2);
-    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Plans"), "the new title shows at once");
-    assert!(!rt.state.overlays.is_open(crate::phone::RECENTS), "Return closes the sheet");
+    assert_eq!(
+        rt.state.chats.get("q1").map(|c| c.title.as_str()),
+        Some("Plans"),
+        "the new title shows at once"
+    );
+    assert!(
+        !rt.state.overlays.is_open(crate::phone::RECENTS),
+        "Return closes the sheet"
+    );
     let sent = calls(&rt, WsRequestType::RenameSession);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].1, json!({ "sessionId": "q1", "title": "Plans" }));
     rt.update_if(|s, _| {
         s.apply(Output::Reply {
             call: sent[0].0,
-            result: Err(WsError { code: "NOT_FOUND".into(), message: "persisted session not found".into(), details: None }),
+            result: Err(WsError {
+                code: "NOT_FOUND".into(),
+                message: "persisted session not found".into(),
+                details: None,
+            }),
         });
         true
     });
-    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Title q1"), "a refusal puts the stored title back");
+    assert_eq!(
+        rt.state.chats.get("q1").map(|c| c.title.as_str()),
+        Some("Title q1"),
+        "a refusal puts the stored title back"
+    );
 }
 
 #[test]
@@ -314,12 +478,18 @@ fn escape_and_blank_titles_rename_nothing() {
     rt.frame(0.1);
     tap(&mut rt, "recents-rename");
     typed(&mut rt, "Nope");
-    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
     rt.frame(0.2);
     assert!(!present(&rt, super::RENAME_FIELD));
     assert!(rt.state.phone.chat_rename.is_none());
     assert!(!rt.state.rename_quick_chat("q1", "   "));
-    assert!(!rt.state.rename_quick_chat("q1", "\u{feff}"), "String.trim strips U+FEFF, so this title is blank");
+    assert!(
+        !rt.state.rename_quick_chat("q1", "\u{feff}"),
+        "String.trim strips U+FEFF, so this title is blank"
+    );
     assert!(!rt.state.rename_quick_chat("q1", "Title q1"));
     assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
 }
@@ -332,7 +502,11 @@ fn an_older_failed_rename_never_undoes_a_newer_one() {
     s.chat_renamed("q1", 1, "One", Err("refused".into()));
     assert_eq!(s.chats.get("q1").map(|c| c.title.as_str()), Some("Two"));
     s.chat_renamed("q1", 2, "Two", Err("refused".into()));
-    assert_eq!(s.chats.get("q1").map(|c| c.title.as_str()), Some("Title q1"), "back to what the host stored");
+    assert_eq!(
+        s.chats.get("q1").map(|c| c.title.as_str()),
+        Some("Title q1"),
+        "back to what the host stored"
+    );
 }
 
 #[test]
@@ -342,7 +516,11 @@ fn an_older_stored_rename_is_what_a_newer_refusal_goes_back_to() {
     assert!(s.rename_quick_chat("q1", "Two"));
     s.chat_renamed("q1", 1, "One", Ok(()));
     s.chat_renamed("q1", 2, "Two", Err("refused".into()));
-    assert_eq!(s.chats.get("q1").map(|c| c.title.as_str()), Some("One"), "the host stored One");
+    assert_eq!(
+        s.chats.get("q1").map(|c| c.title.as_str()),
+        Some("One"),
+        "the host stored One"
+    );
 }
 
 #[test]
@@ -353,7 +531,10 @@ fn an_open_chat_row_leaves_another_pane_fullscreen() {
     // Another pane fullscreen (the tree check for its leaf is not what this tests).
     s.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
     s.recents_open("c1", true);
-    assert_ne!(s.workspace.tree().fullscreen_pane_id.as_deref(), Some("elsewhere"));
+    assert_ne!(
+        s.workspace.tree().fullscreen_pane_id.as_deref(),
+        Some("elsewhere")
+    );
     assert_eq!(s.workspace.tree().active_pane_id, chat_pane);
 }
 
@@ -364,7 +545,10 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     s.apply(read_reply(8, Value::Null));
     let mut rt = runtime_with(s, PHONE);
     tap(&mut rt, "phone-more-button");
-    assert!(!present(&rt, "more-close-chat"), "nothing to close on an empty workspace");
+    assert!(
+        !present(&rt, "more-close-chat"),
+        "nothing to close on an empty workspace"
+    );
     assert!(!present(&rt, "more-close-tab"));
     rt.state.close(crate::phone::MORE);
 
@@ -377,11 +561,15 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     rt.frame(1.0);
     rt.frame(2.0);
     tap(&mut rt, "more-close-chat");
-    assert!(super::open_chat_tabs(&rt.state).is_empty(), "Close chat closed the chat tab");
+    assert!(
+        super::open_chat_tabs(&rt.state).is_empty(),
+        "Close chat closed the chat tab"
+    );
     assert!(!rt.state.overlays.is_open(crate::phone::MORE));
 
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
+        s.workspace
+            .step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
         true
     });
     rt.frame(2.5);
@@ -390,8 +578,102 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     rt.frame(4.5);
     assert!(!present(&rt, "more-close-chat"));
     tap(&mut rt, "more-close-tab");
-    let tabs: usize = model::workspace::leaves(rt.state.workspace.root()).iter().map(|l| l.tabs.len()).sum();
+    let tabs: usize = model::workspace::leaves(rt.state.workspace.root())
+        .iter()
+        .map(|l| l.tabs.len())
+        .sum();
     assert_eq!(tabs, 0, "Close tab closed the Git tab");
+}
+
+#[test]
+fn the_chats_tab_carries_the_attention_badge_and_empty_copy() {
+    let s = seeded(
+        &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
+        json!({ "c1": needs_you("p-a"), "c2": needs_you("p-a") }),
+    );
+    let mut rt = runtime_with(s, PHONE);
+    open_drawer(&mut rt);
+    assert_eq!(label(&rt, "drawer-tab-chats"), "Chats, 2 need you");
+    assert!(present(&rt, "drawer-attention-badge"));
+    let empty = seeded(&[], json!({}));
+    let mut rt = runtime_with(empty, PHONE);
+    open_drawer(&mut rt);
+    assert_eq!(label(&rt, "drawer-tab-chats"), "Chats");
+    assert!(texts(&rt).iter().any(|t| t.contains("No chats yet")));
+    assert!(
+        present(&rt, "drawer-new-quick"),
+        "an empty list still offers New quick chat"
+    );
+}
+
+#[test]
+fn a_search_can_be_cleared_and_says_when_nothing_matches() {
+    let s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    let mut rt = runtime_with(s, PHONE);
+    open_drawer(&mut rt);
+    rt.update_if(|s, _| {
+        s.phone.query = rune::TextEdit::new("zzzz");
+        true
+    });
+    rt.frame(0.016);
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t.contains("No chats match this search."))
+    );
+    assert!(
+        !present(&rt, "drawer-new-quick"),
+        "a search that matches nothing hides Quick chats, as React does"
+    );
+    assert!(present(&rt, "drawer-clear-search"));
+    tap(&mut rt, "drawer-clear-search");
+    assert!(rt.state.phone.query.text.is_empty());
+    assert!(!present(&rt, "drawer-clear-search"));
+    assert!(
+        present(&rt, "drawer-new-quick"),
+        "clearing the search brings New quick chat back"
+    );
+}
+
+#[test]
+fn the_projects_sheet_greys_archived_projects_and_has_an_empty_line() {
+    let mut s = showing_alpha();
+    s.projects.store.projects.push(model::projects::Project {
+        id: "p-arch".into(),
+        name: "Old".into(),
+        color: "#888".into(),
+        path: Some("/w/old".into()),
+        is_active: None,
+        is_default: None,
+        is_archived: Some(true),
+        client: Default::default(),
+    });
+    let mut rt = runtime_with(s, PHONE);
+    rt.update_if(|s, _| {
+        s.overlays.open(crate::phone::PROJECTS);
+        true
+    });
+    rt.frame(0.016);
+    assert!(
+        present(&rt, "sheet-project-p-arch"),
+        "an archived project stays in the sheet"
+    );
+    tap(&mut rt, "sheet-project-p-arch");
+    assert_eq!(
+        rt.state.active_project().map(|p| p.id.as_str()),
+        Some("p-a"),
+        "an archived project does not switch"
+    );
+    rt.update_if(|s, _| {
+        s.projects.store.projects.clear();
+        true
+    });
+    rt.frame(0.016);
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t.contains("No projects available"))
+    );
 }
 
 #[test]
@@ -401,11 +683,25 @@ fn a_rename_and_its_rollback_retitle_the_open_chat_tab() {
         "id": "q1", "agentId": "a1", "status": "active", "title": "Title q1", "activeTurn": false,
         "openTurnId": null, "projectId": "__unassigned__"
     });
-    s.chat.acp.sessions.insert("q1".into(), serde_json::from_value(session).expect("a session"));
-    let tab = model::workspace::Tab::AgentChat { id: "chat-q1".into(), session_id: "q1".into(), mount_key: None };
+    s.chat.acp.sessions.insert(
+        "q1".into(),
+        serde_json::from_value(session).expect("a session"),
+    );
+    let tab = model::workspace::Tab::AgentChat {
+        id: "chat-q1".into(),
+        session_id: "q1".into(),
+        mount_key: None,
+    };
     // The tab reads the live session's title first, so the record has to follow the rename.
     assert!(s.rename_quick_chat("q1", "Plans"));
-    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Plans"));
+    assert_eq!(
+        crate::chat_view::tab_title(&s, &tab).as_deref(),
+        Some("Plans")
+    );
     s.chat_renamed("q1", s.phone.rename_seq, "Plans", Err("refused".into()));
-    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Title q1"), "the rollback retitles it too");
+    assert_eq!(
+        crate::chat_view::tab_title(&s, &tab).as_deref(),
+        Some("Title q1"),
+        "the rollback retitles it too"
+    );
 }

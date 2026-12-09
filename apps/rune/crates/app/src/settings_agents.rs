@@ -32,6 +32,8 @@ pub(crate) enum Save {
     Path { id: String, name: String },
     Clear { id: String, name: String },
     Remove { id: String, name: String },
+    /// Onboarding saved a catalog-only agent: before its sign-in, or as the pick it lands on.
+    Onboarding { name: String, sign_in: bool },
 }
 
 #[derive(Default)]
@@ -66,6 +68,8 @@ pub enum AgentsCall {
     /// The registry opt-in an update's click carries, by config.
     OptIn(String),
     Install(String),
+    /// An install from onboarding's agents step, by agent id.
+    Onboarding(String),
 }
 
 /// `upsertAgentConfig` for the custom-agent dialog's append-or-replace write.
@@ -148,6 +152,7 @@ impl State {
                 let step = self.agents_ui.updates.opted_in(&config_id, result);
                 self.agents_run(step);
             }
+            AgentsCall::Onboarding(agent_id) => self.onboarding_installed(&agent_id, result),
             AgentsCall::Install(config_id) => {
                 let result = result.map_err(|e| e.message);
                 let step = self.agents_ui.updates.installed(&config_id, result);
@@ -300,6 +305,19 @@ impl State {
     }
 
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {
+        if let Save::Onboarding { name, sign_in } = &save {
+            // `AgentSetupRow` toasts a sign-in that could not start; `landOnboarding` only logs.
+            if let Err(message) = &result {
+                log::warn!("[onboarding] Saving the chosen agent failed");
+                if *sign_in {
+                    self.toasts.push(self.now, ToastKind::Error, format!("Could not start sign-in: {message}"), None);
+                }
+            } else {
+                log::info!("[onboarding] Saved {name}");
+            }
+            self.onboarding_saved(&result);
+            return;
+        }
         if let Save::Custom { name } = &save {
             if result.is_ok() {
                 self.toasts.push(self.now, ToastKind::Success, format!("Agent \"{name}\" saved"), None);
@@ -308,7 +326,7 @@ impl State {
             return;
         }
         let (ok, failed): (Option<String>, Option<String>) = match (&save, &result) {
-            (Save::Custom { .. }, _) => unreachable!("custom saves settle above"),
+            (Save::Custom { .. } | Save::Onboarding { .. }, _) => unreachable!("settled above"),
             (Save::Update(id), _) => {
                 let step = self.agents_ui.updates.saved(id, result.clone());
                 self.agents_run(step);
@@ -321,7 +339,7 @@ impl State {
         };
         let id = match &save {
             Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => id.clone(),
-            Save::Update(_) | Save::Custom { .. } => unreachable!("settled above"),
+            Save::Update(_) | Save::Custom { .. } | Save::Onboarding { .. } => unreachable!("settled above"),
         };
         self.agents_ui.busy.remove(&id);
         if result.is_ok() {

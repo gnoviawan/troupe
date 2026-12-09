@@ -6,21 +6,24 @@
 //! byte-for-byte so browser, phone, and Rune clients decrypt directly without
 //! extra JS dependencies while the relay sees only opaque ciphertext.
 
-use aes_gcm::{
-    aead::{Aead, KeyInit},
-    Aes256Gcm, Nonce,
-};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use hkdf::Hkdf;
 use ring::{
+    aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
     agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256},
+    hkdf::{KeyType, Salt, HKDF_SHA256},
     rand::SystemRandom,
     signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
 };
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 
 use crate::web::auth::{challenge::valid_spki, identity::HostIdentity};
+
+struct Aes256KeyLen;
+impl KeyType for Aes256KeyLen {
+    fn len(&self) -> usize {
+        32
+    }
+}
 
 const SPKI_P256_PREFIX: &[u8] = &[
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
@@ -88,11 +91,11 @@ fn sign_with_host_identity(host: &HostIdentity, transcript: &str) -> Result<Stri
     Ok(B64.encode(sig.as_ref()))
 }
 
-fn make_nonce(direction: u8, seq: u64) -> [u8; 12] {
+fn make_nonce(direction: u8, seq: u64) -> Nonce {
     let mut bytes = [0u8; 12];
     bytes[0] = direction;
     bytes[4..12].copy_from_slice(&seq.to_be_bytes());
-    bytes
+    Nonce::assume_unique_for_key(bytes)
 }
 
 pub struct HostE2eePending {
@@ -105,8 +108,8 @@ pub struct E2eeCipherPair {
     recv_dir: u8,
     send_seq: u64,
     recv_seq: u64,
-    send_cipher: Aes256Gcm,
-    recv_cipher: Aes256Gcm,
+    send_cipher: LessSafeKey,
+    recv_cipher: LessSafeKey,
 }
 
 impl HostE2eePending {
@@ -202,16 +205,22 @@ fn derive_pair(
     channel_id: &str,
     is_host: bool,
 ) -> Result<E2eeCipherPair, String> {
-    let hk = Hkdf::<Sha256>::new(Some(channel_id.as_bytes()), shared_secret);
+    let prk = Salt::new(HKDF_SHA256, channel_id.as_bytes()).extract(shared_secret);
     let mut c2h_key = [0u8; 32];
-    let mut h2c_key = [0u8; 32];
-    hk.expand(b"troupe-e2ee-c2h-v1", &mut c2h_key)
+    prk.expand(&[b"troupe-e2ee-c2h-v1"], Aes256KeyLen)
+        .and_then(|okm| okm.fill(&mut c2h_key))
         .map_err(|_| "hkdf expand c2h failed".to_string())?;
-    hk.expand(b"troupe-e2ee-h2c-v1", &mut h2c_key)
+    let mut h2c_key = [0u8; 32];
+    prk.expand(&[b"troupe-e2ee-h2c-v1"], Aes256KeyLen)
+        .and_then(|okm| okm.fill(&mut h2c_key))
         .map_err(|_| "hkdf expand h2c failed".to_string())?;
 
-    let c2h = Aes256Gcm::new_from_slice(&c2h_key).map_err(|_| "aes init failed".to_string())?;
-    let h2c = Aes256Gcm::new_from_slice(&h2c_key).map_err(|_| "aes init failed".to_string())?;
+    let c2h = LessSafeKey::new(
+        UnboundKey::new(&AES_256_GCM, &c2h_key).map_err(|_| "aes init failed".to_string())?,
+    );
+    let h2c = LessSafeKey::new(
+        UnboundKey::new(&AES_256_GCM, &h2c_key).map_err(|_| "aes init failed".to_string())?,
+    );
 
     if is_host {
         Ok(E2eeCipherPair {
@@ -241,15 +250,14 @@ impl E2eeCipherPair {
             .send_seq
             .checked_add(1)
             .ok_or_else(|| "E2EE sequence overflow".to_string())?;
-        let nonce = make_nonce(self.send_dir, seq);
-        let ct = self
-            .send_cipher
-            .encrypt(&Nonce::from(nonce), plaintext.as_bytes())
+        let mut in_out = plaintext.as_bytes().to_vec();
+        self.send_cipher
+            .seal_in_place_append_tag(make_nonce(self.send_dir, seq), Aad::empty(), &mut in_out)
             .map_err(|_| "E2EE encrypt failed".to_string())?;
         serde_json::to_string(&E2eeEncryptedFrame {
             kind: "e2ee_msg".into(),
             seq,
-            ct: B64.encode(ct),
+            ct: B64.encode(in_out),
         })
         .map_err(|e| e.to_string())
     }
@@ -266,16 +274,19 @@ impl E2eeCipherPair {
                 self.recv_seq, frame.seq
             ));
         }
-        let ct = B64
+        let mut buf = B64
             .decode(frame.ct.as_bytes())
             .map_err(|_| "invalid ciphertext base64url".to_string())?;
-        let nonce = make_nonce(self.recv_dir, frame.seq);
         let pt = self
             .recv_cipher
-            .decrypt(&Nonce::from(nonce), ct.as_ref())
+            .open_in_place(
+                make_nonce(self.recv_dir, frame.seq),
+                Aad::empty(),
+                &mut buf,
+            )
             .map_err(|_| "E2EE authentication tag failed".to_string())?;
         self.recv_seq += 1;
-        String::from_utf8(pt).map_err(|_| "decrypted frame not valid UTF-8".to_string())
+        String::from_utf8(pt.to_vec()).map_err(|_| "decrypted frame not valid UTF-8".to_string())
     }
 }
 
