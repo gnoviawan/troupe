@@ -83,6 +83,7 @@ mod chat_lightbox;
 mod chat_lifecycle;
 mod chat_restore;
 mod chat_snapshot;
+mod pending_prompts;
 mod session_effects;
 #[cfg(test)]
 mod chat_restore_tests;
@@ -90,6 +91,8 @@ mod chat_restore_tests;
 mod chat_lifecycle_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
+#[cfg(test)]
+mod pending_prompts_tests;
 #[cfg(test)]
 mod chat_effects_tests;
 mod chat_start;
@@ -99,6 +102,7 @@ mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
 mod chat_view;
+mod shell_frame;
 mod subagent_panel_view;
 #[cfg(test)]
 mod subagent_panel_tests;
@@ -819,6 +823,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
     changed |= state.chat_rename_blur_tick(focused.as_deref());
+    changed |= state.explorer_name_blur(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
@@ -963,6 +968,8 @@ fn on_key(state: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The app for `launch`. The entries call `run` on it, the desktop one after linking the live
 /// driver. Call it once per process.
+pub use shell_frame::shell_compositor;
+
 pub fn app(launch: Launch) -> rune::App<State> {
     app_with(spec(launch))
 }

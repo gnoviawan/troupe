@@ -1820,6 +1820,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontdue"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e796cb6894e6418daacea84b28dd4f98d3b32c74d5bb452ba1ecfbf5ad8e84ca"
+dependencies = [
+ "hashbrown 0.15.5",
+ "ttf-parser",
+]
+
+[[package]]
 name = "fontique"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2132,6 +2142,8 @@ version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash 0.1.5",
 ]
 
@@ -5905,7 +5917,6 @@ dependencies = [
  "tempfile",
  "theme",
  "troupe-app",
- "troupe-canvas",
  "troupe-update",
  "ui",
  "windows-sys 0.59.0",
@@ -5918,7 +5929,6 @@ dependencies = [
  "automation",
  "client",
  "troupe-app",
- "troupe-canvas",
 ]
 
 [[package]]
@@ -6051,6 +6061,7 @@ name = "ui"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "fontdue",
  "hayro",
  "jpeg-decoder",
  "js-sys",
@@ -6069,6 +6080,7 @@ dependencies = [
  "troupe-term",
  "wasm-bindgen",
  "web-sys",
+ "wgpu",
 ]
 
 [[package]]
