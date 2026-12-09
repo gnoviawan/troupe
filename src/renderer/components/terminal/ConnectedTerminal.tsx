@@ -1994,7 +1994,7 @@ function ConnectedTerminalComponent({
                       className="w-full sm:w-auto"
                       onClick={(e) => {
                         e.stopPropagation()
-                        if (targetId) restartTerminal(targetId)
+                        void respawnAfterSessionLoss()
                       }}
                     >
                       <RefreshCcw /> Reconnect Session

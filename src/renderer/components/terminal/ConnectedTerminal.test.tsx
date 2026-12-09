@@ -4319,6 +4319,36 @@ describe('ConnectedTerminal', () => {
 
       expect(container.textContent).toContain('Session Interrupted')
       expect(container.textContent).toContain('Reconnect Session')
+
+      vi.mocked(terminalApi).spawn.mockResolvedValueOnce({
+        success: true,
+        data: {
+          id: 'terminal-fresh-2621',
+          shell: 'bash',
+          cwd: '/home/user',
+          claim: 'fresh-lease-after-exit'
+        }
+      })
+
+      const reconnectButton = Array.from(container.querySelectorAll('button')).find((button) =>
+        (button.textContent ?? '').includes('Reconnect Session')
+      )
+      expect(reconnectButton).toBeTruthy()
+      await act(async () => {
+        reconnectButton?.click()
+      })
+
+      await vi.waitFor(() => expect(vi.mocked(terminalApi).spawn).toHaveBeenCalledTimes(1))
+      expect(mockTerminalStoreState.restartTerminal).not.toHaveBeenCalled()
+      expect(mockTerminalStoreState.setTerminalPtyId).toHaveBeenCalledWith(
+        'store-term-1',
+        'terminal-fresh-2621'
+      )
+      expect(mockTerminalStoreState.setTerminalHealthStatus).toHaveBeenCalledWith(
+        'store-term-1',
+        'running'
+      )
+
       mockTerminalStoreState.terminals = []
       mockTerminalStoreState.setTerminalHealthStatus.mockReset()
     })
