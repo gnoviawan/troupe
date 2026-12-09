@@ -680,6 +680,12 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `listeners_set_lan` | idempotent | Starts (`{enabled: true, port?}`) or stops the LAN listener and answers the status. |
 | `listeners_set_tunnel` | idempotent | Starts or stops the tunnel and answers the status. |
 | `listeners_rotate_token` | command, receipt-only | Replaces the remote token and restarts the running listeners. The reply carries the new URLs, so a resend answers a receipt only. |
+| `connect.status` | read | Returns this host's Troupe Connect link status, relay connection state, `e2eeOnly` policy, `workspaceRoot`, and account quota summary (`plan`, `maxHosts`, `activeHosts`) without exposing stored tokens. HTTP: `GET /connect/status`. |
+| `connect.link` | idempotent | Links this host to a Troupe Connect control plane using `{connectUrl, sessionToken, displayName?, e2eeOnly?, workspaceRoot?}`, persisting an owner-only `remote/connect.json` record and starting the outbound E2EE relay daemon. Refuses with `HOST_LIMIT_EXCEEDED` when the account's computer quota is full. HTTP: `POST /connect/link`. |
+| `connect.unlink` | idempotent | Unlinks this host from Troupe Connect, stops the outbound relay daemon, and clears the stored host link token. HTTP: `POST /connect/unlink`. |
+| `connect.settings` | idempotent | Updates `{displayName?, e2eeOnly?, workspaceRoot?}` for this host's Troupe Connect configuration and returns the updated status. HTTP: `POST /connect/settings`. |
+| `connect.github_repos` | read | Lists accessible GitHub repositories and whether each `owner/repo` is already cloned on this host using `{connectUrl, sessionToken}`. HTTP: `POST /github/repos`. |
+| `projects.ensure_repo` | idempotent | Ensures `{fullName, cloneUrl, branch?, worktreeBranch?, ephemeralToken?}` is cloned or fetched under `workspaceRoot`, passing `ephemeralToken` strictly in memory via `git -c http.extraHeader` so `.git/config` never persists credentials, and registers the project in `ProjectRegistry`. HTTP: `POST /projects/ensure-repo`. |
 
 ### Events
 
