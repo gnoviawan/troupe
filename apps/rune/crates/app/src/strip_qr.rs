@@ -231,10 +231,8 @@ impl State {
 }
 
 fn unix_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.0)
+    // `SystemTime::now` panics on wasm. The editor clock uses `Date.now` there.
+    crate::editor_host::epoch_ms()
 }
 
 /// The open popover, anchored to the strip button.
