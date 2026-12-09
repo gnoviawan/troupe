@@ -91,7 +91,8 @@ pub struct TerminalUi {
     pub(crate) assist_seq: u64,
     /// Restarts waiting for their new PTY: the spawn call and the terminal it replaces.
     pub restarts: BTreeMap<CallId, String>,
-    /// The saved tab name a respawned restored tab takes, by the spawn call.
+    /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
+    /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
@@ -149,11 +150,17 @@ impl State {
     /// (`handleCreateTerminalInPane`): a login shell in the active working copy (the active
     /// tab's worktree, else the switcher pick, else the project folder).
     pub(crate) fn new_terminal(&mut self, pane: Option<String>) {
+        self.open_terminal(pane, None);
+    }
+
+    /// A new terminal in the active working copy. `shell` is a detected shell
+    /// path; `None` lets the host resolve the saved default.
+    pub(crate) fn open_terminal(&mut self, pane: Option<String>, shell: Option<String>) {
         self.leave_ssh_workspace_if_open();
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");
-        self.spawn_terminal_in(pane, cwd);
+        self.spawn_terminal_with(pane, cwd, shell);
     }
 
     /// Asks the host for a shell in the visible project's folder; the spawn's call, when a
@@ -171,21 +178,26 @@ impl State {
     /// [`Self::spawn_terminal_in`] with a shell (a snapshot's restore). An empty shell follows
     /// the project shell, then the app default (`shellName || project.defaultShell || settings.defaultShell`).
     pub(crate) fn spawn_terminal_with(&mut self, pane: Option<String>, cwd: Option<String>, shell: Option<String>) -> Option<CallId> {
+        let options = TerminalSpawnOptions { shell, cwd, kind: Some(TerminalKind::Shell), ..TerminalSpawnOptions::default() };
+        self.spawn_terminal_options(pane, options)
+    }
+
+    /// Spawns `options` (a profile's program, args and env, or an agent's) for the visible
+    /// project in its folder unless `options` names one, at the default size.
+    pub(crate) fn spawn_terminal_options(&mut self, pane: Option<String>, options: TerminalSpawnOptions) -> Option<CallId> {
         let Some(project) = self.active_project().cloned() else {
             log::warn!("[term] new terminal with no project shown");
             return None;
         };
-        let shell = self.terminal_shell(shell);
+        let shell = self.terminal_shell(options.shell.clone());
         let shell_name = shell.as_deref().unwrap_or("system default").to_owned();
         let (cols, rows) = DEFAULT_SIZE;
         let options = TerminalSpawnOptions {
-            shell,
-            cwd: cwd.or_else(|| project.path.clone()),
+            cwd: options.cwd.clone().or_else(|| project.path.clone()),
             cols: Some(cols),
             rows: Some(rows),
-            kind: Some(TerminalKind::Shell),
             project_id: Some(project.id.clone()),
-            ..TerminalSpawnOptions::default()
+            ..options
         };
         let payload = serde_json::to_value(options).unwrap_or(Value::Null);
         let call = self.terms.request(WebTerminalRequestType::Spawn, payload, true);
@@ -286,7 +298,8 @@ impl State {
             },
             Output::Reply { call, result } if self.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
-            Output::Reply { .. } | Output::Status(_) | Output::Data { .. } | Output::Replay { .. } => {}
+            Output::Status(status) => self.connection.note_terminal(&status, self.now),
+            Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
             Output::Attached(attached) => log::info!("[term] attached {} (pid {})", attached.id, attached.pid),
             Output::Lost { terminal_id, error } => {
                 log::warn!("[term] lost {terminal_id}: {}", error.code);
@@ -334,16 +347,14 @@ impl State {
         self.terminal_attach(&s.id, &s.claim, cols, rows);
         self.snapshot_terminal_named(call, &s.id);
         match restarted {
-            Some(old) => {
-                self.terminal_restarted(&old, &s.id);
-                if let Some(name) = restored_name {
-                    self.terms.names.insert(s.id, name);
-                }
-            }
+            Some(old) => self.terminal_restarted(&old, &s.id),
             None => {
                 self.github_sign_in_spawned(call, &s.id);
-                self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id, pane));
+                self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id.clone(), pane));
             }
+        }
+        if let Some(name) = restored_name {
+            self.terms.names.insert(s.id, name);
         }
     }
 

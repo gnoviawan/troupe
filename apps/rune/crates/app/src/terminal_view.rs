@@ -51,7 +51,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, touch: bool) -> Option
         .on_drag({
             let id = id.clone();
             move |s: &mut State, d, tx| {
-                s.terminal_drag(&id, d);
+                s.terminal_drag(&id, d, tx);
                 s.terminal_path_click(&id, d, tx.mods());
             }
         })

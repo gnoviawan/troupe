@@ -136,6 +136,11 @@ mod consent_host_tests;
 mod controls;
 #[cfg(test)]
 mod controls_tests;
+mod device_trust;
+mod device_trust_gate_view;
+#[cfg(test)]
+mod device_trust_tests;
+mod device_trust_view;
 mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
@@ -174,6 +179,7 @@ mod git_history_view;
 #[cfg(test)]
 mod git_tests;
 mod git_view;
+mod first_run_agents;
 mod github;
 mod github_checks_view;
 mod github_handoff;
@@ -188,17 +194,20 @@ mod history_host;
 mod host;
 mod host_motion;
 mod html_preview_host;
+#[cfg(test)]
+mod host_tests;
 mod ids;
 mod import_chats;
 mod import_chats_view;
 mod keys;
+mod keys_route;
+mod link_previews;
 mod launch;
 #[cfg(test)]
 mod launch_claim_tests;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
-mod link_previews;
 mod mcp_card;
 #[cfg(test)]
 mod mcp_card_tests;
@@ -223,6 +232,7 @@ mod notify;
 #[cfg(test)]
 mod notify_tests;
 mod palette;
+mod palette_launch;
 mod phone;
 mod phone_editors;
 mod phone_files;
@@ -277,7 +287,8 @@ mod settings_mcp;
 mod settings_mcp_dialog;
 mod settings_mcp_json;
 mod settings_pages;
-mod settings_pairing;
+#[cfg(test)]
+mod settings_pairing_tests;
 mod settings_policy;
 mod settings_policy_view;
 mod settings_profiles;
@@ -316,6 +327,15 @@ mod term_keys;
 mod term_layout;
 mod term_menu;
 mod term_select;
+mod connection;
+mod link_open;
+mod tool_strip;
+#[cfg(test)]
+mod connection_tests;
+#[cfg(test)]
+mod link_open_tests;
+#[cfg(test)]
+mod tool_strip_tests;
 mod terminal;
 mod terminal_view;
 mod theme_picker;
@@ -404,6 +424,12 @@ pub struct State {
     pub(crate) device_id: String,
     pub(crate) server: String,
     pub status: Status,
+    /// The tool strip's connection lamp: both sockets, and the offline probe.
+    pub(crate) connection: connection::Book,
+    /// The "Open in Troupe browser" menu: the URL and where it was asked for.
+    pub link_menu: Option<(String, rune::PointerPress)>,
+    /// The tool strip terminal button's shell menu.
+    pub strip_menu: Option<rune::PointerPress>,
     pub projects: projects::Model,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
@@ -477,6 +503,7 @@ pub struct State {
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) remote_hosts: model::remote::SavedHosts,
     pub device_security: client::device::DeviceSecurityState,
+    pub device_trust: device_trust::DeviceTrustUi,
     pub(crate) remote_host: Option<model::remote::SavedHost>,
     pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
     pub(crate) sync: sync::Sync,
@@ -534,6 +561,7 @@ impl Default for State {
         let mut state = State {
             remote_hosts: remote_hosts::load(),
             device_security: launch.device_security,
+            device_trust: device_trust::DeviceTrustUi::default(),
             remote_host: None,
             remote_epoch: model::remote::ConnectivityEpoch::new(
                 launch.config.as_ref().map_or(1, |config| config.seed),
@@ -550,6 +578,9 @@ impl Default for State {
                 .map(|c| c.base_url.clone())
                 .unwrap_or_default(),
             status: Status::Stopped,
+            connection: connection::Book::default(),
+            link_menu: None,
+            strip_menu: None,
             projects: projects::Model::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
@@ -786,6 +817,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
+    let (connection_changed, next_connection) = state.connection_tick();
+    changed |= connection_changed;
     state.refocus_after_close(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
@@ -862,6 +895,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_completion = state.pump_command_editors(tx);
     state.history_tick();
     let next_first_run = state.first_run_tick(now);
+    let (device_trust_changed, next_device_trust) = state.device_trust_tick(now, tx);
+    changed |= device_trust_changed;
     state.bug_report_tick(tx);
     changed |= state.about_tick(tx);
     if state.route == Route::Snapshots {
@@ -914,6 +949,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_github,
         next_mcp,
         next_first_run,
+        next_device_trust,
         next_catalog,
         next_troupe_mcp,
         next_accounts,
@@ -937,6 +973,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_picker,
         next_notify,
         next_lifecycle,
+        next_connection,
     ];
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);

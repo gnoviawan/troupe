@@ -103,7 +103,7 @@ fn reset_waits_for_the_confirm_and_keeps_the_profiles() {
     write_reply(&mut rt, json!({ "revision": 4, "merged": false }));
     open(&mut rt);
     tap(&mut rt, "page-about");
-    // Updates sits above Reset, so the button starts below an 800 px window.
+    // About includes Paired devices, Logs and Updates above Reset: scroll to the button.
     rt.update_if(|_, tx| {
         tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, "reset-settings");
         true

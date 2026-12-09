@@ -86,6 +86,9 @@ pub struct FirstRun {
     pub wizard: Wizard,
     pub writes: Writes,
     pub remote_policy: Option<String>,
+    /// `/health` says this is a standalone troupe-server, whose Connect another device
+    /// card already offers pairing on the web client.
+    pub standalone_server: bool,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
     pub step: usize,
@@ -94,6 +97,8 @@ pub struct FirstRun {
     pub agent: Option<String>,
     /// The project the project step picked: one created from its new project modal.
     pub project: Option<String>,
+    /// The agents step's catalog read, toggle and row runs.
+    pub agents_step: crate::first_run_agents::AgentsStep,
     /// The projects there were when the step opened the modal; a new one becomes the pick.
     known_projects: Option<Vec<String>>,
     probes: u32,
@@ -198,12 +203,26 @@ impl State {
             let origin = setup::restart_origin(&applied.host, applied.port, &page::host());
             self.first_run_send(Ask::Restarted, HttpRequest::get(&origin));
         }
-        // A live link the host refused for its token: the token screen comes back (#907).
+        // A live link the host refused for its token or a dead pairing/device credential:
+        // the token screen comes back (#907, #2381).
         if self.first_run.gate != Gate::Off
             && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
-            && matches!(&self.status, client::link::Status::Halted { code, .. } if code.eq_ignore_ascii_case("unauthorized"))
+            && matches!(
+                &self.status,
+                client::link::Status::Halted { code, .. }
+                    if code.eq_ignore_ascii_case("unauthorized")
+                        || code == "DEVICE_AUTH_UNAVAILABLE"
+                        || code == "HOST_KEY_CHANGED"
+                        || matches!(
+                            client::device::device_refusal_kind(code),
+                            Some(
+                                client::device::RefusalKind::RePair
+                                    | client::device::RefusalKind::Revoked
+                            )
+                        )
+            )
         {
-            log::warn!("[first-run] the server refused this client's token; showing the token screen");
+            log::warn!("[first-run] the server refused this client's credentials; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;
         }
         self.onboarding_latch();
@@ -248,6 +267,7 @@ impl State {
     fn set_write_admission(&mut self, writes: Writes) {
         self.first_run.writes = writes;
         self.refresh_connect_link();
+        self.device_trust_reconcile();
     }
 
     /// React's resolved-policy coercion: unresolved and unrestricted answers stay as entered;
@@ -268,8 +288,20 @@ impl State {
     fn health_replied(&mut self, result: Result<Value, HttpError>) {
         match result {
             Ok(body) => {
-                self.first_run.remote_policy = Some(body["remotePolicy"].as_str().unwrap_or("unrestricted").to_owned());
+                if body["status"] == json!("ok") {
+                    self.first_run.remote_policy = match body.get("remotePolicy").and_then(Value::as_str) {
+                        Some("off") => Some("off".into()),
+                        Some("view-only") => Some("view-only".into()),
+                        Some("unrestricted") | None => Some("unrestricted".into()),
+                        Some(_) => Some("unresolved".into()),
+                    };
+                } else {
+                    self.first_run.remote_policy = None;
+                }
+                self.first_run.standalone_server =
+                    body["status"] == json!("ok") && body["standaloneServer"] == json!(true);
                 self.coerce_remote_policy_answers();
+                // `set_write_admission` reconciles device trust once both inputs are in.
                 let writes = if body["status"] == json!("ok") && body["allowRemoteWrites"] == json!(true) {
                     Writes::Admitted
                 } else {
@@ -283,7 +315,18 @@ impl State {
                         self.load_wizard();
                     } else {
                         self.first_run.gate = Gate::Ok;
-                        self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
+                        let has_device_auth = self
+                            .first_run
+                            .config
+                            .as_ref()
+                            .and_then(|c| c.device.as_ref())
+                            .is_some_and(|d| d.has_pairing() || d.has_stored_credential());
+                        if has_device_auth {
+                            self.first_run.auth = AuthGate::Ok;
+                            self.first_run_connect();
+                        } else {
+                            self.first_run_send(Ask::Projects { submitted: false }, HttpRequest::get("/projects"));
+                        }
                     }
                 }
             }
@@ -582,6 +625,9 @@ impl State {
     pub(crate) fn onboarding_step(&mut self, step: usize) {
         self.first_run.step = step.min(setup::STEPS.len() - 1);
         log::info!("[onboarding] Step {} ({})", self.first_run.step + 1, setup::STEPS[self.first_run.step]);
+        if self.first_run.step == 1 {
+            self.onboarding_agents_opened();
+        }
     }
 
     /// The project step's two choices open the new project modal over onboarding.
@@ -606,6 +652,16 @@ impl State {
             return;
         }
         self.first_run.landing = true;
+        if self.onboarding_land_agent() {
+            // `landOnboarding` awaits the pick's save before it leaves; Skip and Continue stay off.
+            self.first_run.agents_step.land_after_save = Some(project_id);
+            return;
+        }
+        self.complete_onboarding(project_id);
+    }
+
+    /// Records completion, leaves onboarding and opens the landing.
+    pub(crate) fn complete_onboarding(&mut self, project_id: Option<String>) {
         self.set_setting("onboardingCompletedAt", json!(model::snapshots::iso(crate::editor_host::epoch_ms())));
         self.first_run.latched = Some(Decision::Skip);
         let landing = setup::landing(self.first_run.agent.as_deref(), project_id.as_deref());

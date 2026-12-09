@@ -214,7 +214,7 @@ describe('PaneContent → WorkspaceTabBar onCloseTabs wiring', () => {
     fireEvent.click(await screen.findByText('Close All Git Tabs'))
 
     expect(onCloseTabs).toHaveBeenCalledTimes(1)
-    expect(onCloseTabs).toHaveBeenCalledWith([gitTab1, gitTab2])
+    expect(onCloseTabs).toHaveBeenCalledWith([gitTab1, gitTab2], 'pane-1')
   })
 
   it('delivers pane-scoped other-tabs targets through the same prop', async () => {
@@ -227,7 +227,7 @@ describe('PaneContent → WorkspaceTabBar onCloseTabs wiring', () => {
     fireEvent.click(await screen.findByText('Close Other Tabs'))
 
     expect(onCloseTabs).toHaveBeenCalledTimes(1)
-    expect(onCloseTabs).toHaveBeenCalledWith([gitTab2])
+    expect(onCloseTabs).toHaveBeenCalledWith([gitTab2], 'pane-1')
   })
 
   // Regression for the split-root prop drop: when the workspace root is a
@@ -257,6 +257,6 @@ describe('PaneContent → WorkspaceTabBar onCloseTabs wiring', () => {
     fireEvent.click(await screen.findByText('Close All Git Tabs'))
 
     expect(onCloseTabs).toHaveBeenCalledTimes(1)
-    expect(onCloseTabs).toHaveBeenCalledWith([gitTab1, gitTab2])
+    expect(onCloseTabs).toHaveBeenCalledWith([gitTab1, gitTab2], 'pane-1')
   })
 })

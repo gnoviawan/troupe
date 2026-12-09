@@ -100,6 +100,9 @@ impl State {
         log::info!("[settings] page {id}");
         match w {
             Window::App => {
+                if self.settings_ui.page == Some("about") && id != "about" {
+                    self.device_trust_left_about();
+                }
                 self.settings_ui.page = Some(id);
                 self.stop_recording();
                 self.settings_page_opened();
@@ -121,6 +124,9 @@ impl State {
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
     pub fn open_settings(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
+        if self.settings_ui.page == Some("about") && id != Some("about") && self.overlays.is_open(APP) {
+            self.device_trust_left_about();
+        }
         self.settings_ui.page = id.and_then(|id| APP_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
         self.settings_ui.target = None;
@@ -132,10 +138,6 @@ impl State {
         self.close_drawer_raw();
         if !self.overlays.is_open(APP) {
             self.overlays.open(APP);
-        }
-        // about_opened runs before the overlay exists, so a reopen cannot mint there.
-        if self.settings_ui.page == Some("about") {
-            self.ensure_pairing();
         }
     }
 
@@ -176,8 +178,8 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.stop_recording();
-        self.pairing_closed();
         self.settings_ui.custom_agent = Default::default();
+        self.device_trust_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);
@@ -483,6 +485,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_mcp_dialog::paste_dialog(s, t, layer);
     crate::mcp_install_view::install_dialog(s, t, phone, height, layer);
     crate::settings_browser::clear_confirm(s, t, layer);
+    crate::device_trust_view::revoke_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,
         "Reset all settings?",

@@ -12,6 +12,7 @@
 
 pub mod cursor;
 pub mod device;
+pub mod device_trust;
 pub mod http;
 pub mod ledger;
 pub mod link;

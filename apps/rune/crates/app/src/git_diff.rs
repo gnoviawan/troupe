@@ -1,7 +1,6 @@
 //! The diff tab (`components/git/DiffTab.tsx`): one working-tree file's staged or unstaged
 //! diff, drawn by `rune-kit`'s `DiffView` from the patch the server returns.
 
-use client::link::Status;
 use model::workspace::Tab;
 use rune::{El, col, icon, row, text};
 use rune_kit::diff::{DiffMode, DiffState, DiffView};
@@ -40,7 +39,7 @@ enum ModeRead {
 impl State {
     /// The saved layout is read once, as the first diff is about to show.
     pub(crate) fn read_diff_mode(&mut self) {
-        let down = matches!(self.status, Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped);
+        let down = crate::connection::link_is_down(&self.status);
         if down || self.git.diff_mode.read != ModeRead::Unasked {
             return;
         }

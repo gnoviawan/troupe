@@ -92,6 +92,8 @@ pub enum Fetch {
     },
     /// A Settings → About read or save (`/server/config`, the log row's `/log/diagnostics`).
     About(crate::settings_server::AboutFetch),
+    /// About's `GET /server/config`, by request generation so a superseded reply is ignored.
+    AboutServerConfig(u64),
     /// A catalog read on the MCP servers page.
     Catalog(crate::mcp_catalog::CatalogFetch),
     /// An `/api/automations` route.
@@ -110,8 +112,23 @@ pub enum Fetch {
     HtmlPreview(crate::html_preview_host::HtmlFetch),
     /// `POST /project/icon` for a project's logo, with the path it was asked for.
     ProjectIcon { project: String, path: String },
+    /// `GET /health` while a socket is host-offline.
+    HostHealth,
     /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
     McpIcons(String),
+}
+
+/// `/health` is bare JSON. [`client::http::parse_body`] rejects it as "not a Troupe body".
+pub(crate) fn bare_health(tag: &Fetch) -> bool {
+    matches!(
+        tag,
+        Fetch::HostHealth | Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
+    )
+}
+
+/// Read a `/health` body. The route has no `{success, data}` envelope.
+pub(crate) fn decode_bare_health(bytes: &[u8]) -> Result<Value, HttpError> {
+    serde_json::from_slice(bytes).map_err(|error| HttpError::Network(error.to_string()))
 }
 
 pub type Fetched = (Fetch, Result<Value, HttpError>);
@@ -342,24 +359,17 @@ mod imp {
                 self.fetched.0.clone(),
             );
             let failed = tag.clone();
-            let spawned = thread::Builder::new()
-                .name("troupe-http".into())
-                .spawn(move || {
-                    let result = if matches!(
-                        tag,
-                        Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
-                    ) {
-                        client::native::http_get_bytes(&config, "/health").and_then(|bytes| {
-                            serde_json::from_slice(&bytes)
-                                .map_err(|error| HttpError::Network(error.to_string()))
-                        })
-                    } else {
-                        client::native::http_send(&config, &request)
-                    };
-                    if done.send((tag, result)).is_ok() {
-                        wake();
-                    }
-                });
+            let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
+                let result = if bare_health(&tag) {
+                    client::native::http_get_bytes(&config, "/health")
+                        .and_then(|bytes| decode_bare_health(&bytes))
+                } else {
+                    client::native::http_send(&config, &request)
+                };
+                if done.send((tag, result)).is_ok() {
+                    wake();
+                }
+            });
             if let Err(e) = spawned {
                 log::warn!("[app] could not start an HTTP read: {e}");
                 let _ = self.fetched.0.send((
@@ -572,16 +582,10 @@ mod imp {
             let (config, wake, done) =
                 (self.config.clone(), self.wake.clone(), self.fetched.clone());
             wasm_bindgen_futures::spawn_local(async move {
-                let result = if matches!(
-                    tag,
-                    Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
-                ) {
+                let result = if bare_health(&tag) {
                     client::web::http_get_bytes(&config, "/health")
                         .await
-                        .and_then(|bytes| {
-                            serde_json::from_slice(&bytes)
-                                .map_err(|error| HttpError::Network(error.to_string()))
-                        })
+                        .and_then(|bytes| decode_bare_health(&bytes))
                 } else {
                     client::web::http_send(&config, &request).await
                 };

@@ -367,3 +367,12 @@ fn policy_retry_resolves_after_startup_timeout() {
     assert!(s.remote_controls_allowed());
     assert!(s.remote_writes_allowed());
 }
+
+#[test]
+fn health_records_whether_the_host_is_a_standalone_server() {
+    let mut s = web();
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "standaloneServer": true })));
+    assert!(s.first_run.standalone_server);
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok" })));
+    assert!(!s.first_run.standalone_server);
+}

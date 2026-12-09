@@ -176,7 +176,7 @@ impl State {
     }
 
     /// Applies a gesture; says why when it cannot.
-    fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
+    pub(crate) fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
         let Some(editor) = self.automations.editor.as_mut() else {
             return false;
         };
@@ -400,73 +400,18 @@ impl State {
         }
     }
 
-    /// A choice the inspector makes at once (a method, an operator, a trigger kind).
-    pub fn automation_set_spec(&mut self, id: &str, change: impl FnOnce(&mut NodeSpec)) {
-        self.automation_commit_fields();
-        let Some(node) = self
-            .automations
-            .editor
-            .as_ref()
-            .and_then(|e| e.draft.doc.graph.node(id))
-        else {
-            return;
-        };
-        let mut spec = node.spec.clone();
-        change(&mut spec);
-        if spec != node.spec {
-            let id = id.to_owned();
-            self.edit_apply(
-                vec![Op::UpdateNode {
-                    id: id.clone(),
-                    label: None,
-                    spec: Some(spec),
-                }],
-                LayoutPatch::new(),
-            );
-            self.sync_inspected_schema_json(&id);
-        }
-    }
-
     /// The schema JSON box shows the spec after a kind change, Add field, or undo.
-    fn sync_inspected_schema_json(&mut self, id: &str) {
+    pub(crate) fn sync_inspected_schema_json(&mut self, id: &str) {
         let Some(editor) = self.automations.editor.as_mut() else {
             return;
         };
         if editor.inspected.as_deref() != Some(id) {
             return;
-        }
+        };
         let Some(spec) = editor.draft.doc.graph.node(id).map(|node| node.spec.clone()) else {
             return;
         };
         crate::automation_step_fields::sync_schema_json(&mut editor.step, &spec);
-    }
-
-    pub fn automation_toggle_menu(&mut self, id: &'static str) {
-        let Some(editor) = self.automations.editor.as_mut() else {
-            return;
-        };
-        editor.menu = if editor.menu == Some(id) {
-            None
-        } else {
-            Some(id)
-        };
-    }
-
-    pub fn automation_close_menu(&mut self) {
-        if let Some(editor) = self.automations.editor.as_mut() {
-            editor.menu = None;
-        }
-    }
-
-    pub fn automation_set_trigger(&mut self, trigger: Trigger) {
-        let same = self
-            .automations
-            .editor
-            .as_ref()
-            .is_none_or(|e| e.draft.doc.trigger == trigger);
-        if !same && self.edit_apply(vec![Op::SetTrigger { trigger }], LayoutPatch::new()) {
-            self.automation_inspect(Some(TRIGGER.to_owned()));
-        }
     }
 
     /// Deletes the selected cards or edge (`removeSelected`); React's editor asks nothing

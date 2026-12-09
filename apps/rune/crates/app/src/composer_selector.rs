@@ -917,6 +917,7 @@ impl State {
     }
 
     pub(crate) fn acp_catalog_fetched(&mut self, result: Result<Value, client::http::HttpError>) {
+        self.onboarding_catalog_settled();
         match result {
             Ok(catalog) => {
                 self.agents_catalog_read(&Ok(catalog.clone()));

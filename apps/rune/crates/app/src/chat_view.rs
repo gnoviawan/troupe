@@ -184,6 +184,7 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
             };
             Some(LinkChipView { label, icon })
         })),
+        on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
     }
 }
 
@@ -735,7 +736,7 @@ impl State {
             return;
         };
         log::info!("[chat] opening an external link the user confirmed");
-        self.open_user_link(&url, tx);
+        self.open_confirmed_link(&url, tx);
     }
 }
 

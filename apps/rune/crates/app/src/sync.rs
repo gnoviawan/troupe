@@ -67,12 +67,9 @@ pub(crate) enum Pending {
     /// This device's automation suggestion snoozes.
     ReadSnoozes,
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
-    ReadMentionRecents {
-        partition: String,
-        legacy: bool,
-    },
-    /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`).
-    ReadDraft(crate::composer::Host),
+    ReadMentionRecents { partition: String, legacy: bool },
+    /// A composer's saved draft (`chat-draft/…`, `last-launch-draft/…`) and its read sequence.
+    ReadDraft(crate::composer::Host, u64),
     /// A saved draft's write or delete.
     WriteDraft(crate::composer::Host),
     WriteShared(Shared),
@@ -192,8 +189,8 @@ pub(crate) enum Pending {
     LimitResume(Box<crate::limits::ResumeCall>),
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
-    /// `pairing.create` for Settings → About → Connect another device. The number is the mint generation.
-    Pairing(u64),
+    /// A device-trust administration call (`pairing.create`, `devices.*`).
+    DeviceTrust(crate::device_trust::DeviceTrustCall),
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -268,6 +265,7 @@ impl State {
             self.new_project_link_replaced();
         }
         self.host = Some(host);
+        self.reset_host_probe();
         self.whats_new_start();
         self.begin();
         self.link_previews_tick();
@@ -371,10 +369,7 @@ impl State {
     /// The composers' agent reads (`acp/agents`, `agents/last-selected`); asked
     /// again after a reconnect. Settings can need them before a workspace shows.
     pub(crate) fn read_agents(&mut self) {
-        let down = matches!(
-            self.status,
-            Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped
-        );
+        let down = crate::connection::link_is_down(&self.status);
         if self.host.is_none() || down {
             return;
         }
@@ -403,10 +398,7 @@ impl State {
     /// `shared/lww/acp/auth-methods`. A failed read is asked again after a dropped socket,
     /// or once more when a remember is waiting. A refused read is not asked on every poll.
     fn read_auth_methods(&mut self) {
-        let down = matches!(
-            self.status,
-            Status::Reconnecting { .. } | Status::Halted { .. } | Status::Stopped
-        );
+        let down = crate::connection::link_is_down(&self.status);
         if down || (self.host.is_none() && !cfg!(test)) {
             return;
         }
@@ -464,10 +456,15 @@ impl State {
         self.request(kind, payload, pending, true);
     }
 
-    fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
+    pub(crate) fn next_ws_call_id(&mut self, pending: Pending) -> CallId {
         self.sync.next_call += 1;
         let call = self.sync.next_call;
         self.sync.pending.insert(call, pending);
+        call
+    }
+
+    fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
+        let call = self.next_ws_call_id(pending);
         self.send(Command::Call {
             call,
             kind,
@@ -575,6 +572,7 @@ impl State {
                     self.factory_key_saved(host, config_id, result)
                 }
                 crate::host::Fetch::About(tag) => self.about_fetched(tag, result),
+                crate::host::Fetch::AboutServerConfig(generation) => self.about_server_config_fetched(generation, result),
                 crate::host::Fetch::Catalog(tag) => self.catalog_fetched(tag, result),
                 crate::host::Fetch::Automation(tag) => self.automation_replied(tag, result),
                 crate::host::Fetch::Canvas(tag) => self.canvas_fetched(tag, result),
@@ -586,6 +584,7 @@ impl State {
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
+                crate::host::Fetch::HostHealth => self.host_health(result),
                 tag => self.editor_fetched(tag, result),
             }
         }
@@ -598,9 +597,11 @@ impl State {
             Output::Status(status) => {
                 if let Status::Halted { code, message } = &status {
                     log::warn!("[app] the server refused this client: {code}: {message}");
+                    self.device_trust_status_halted(code);
                 }
                 let previous = self.status.clone();
                 let became_live = status == Status::Live && previous != Status::Live;
+                self.connection.note_control(&status, self.now);
                 self.status = status;
                 self.note_link_status(&previous);
                 if became_live {
@@ -701,10 +702,15 @@ impl State {
                     self.fs_ended(&scope);
                 }
             }
-            Output::Authenticated(reply) => self.remote_authenticated(&reply),
+            Output::Authenticated(reply) => {
+                self.device_trust_authenticated(&reply);
+                self.remote_authenticated(&reply);
+            }
+            Output::DeviceWaiting { approval_code } => self.device_trust_waiting(approval_code),
             Output::Reply { call, result } => self.reply(call, result),
             Output::Event(event) => {
                 self.remote_routes_changed(&event);
+                self.device_trust_event(&event);
                 self.chat_event(event);
             }
             Output::Subscribed(reply) => {
@@ -788,7 +794,7 @@ impl State {
             Pending::ReadMentionRecents { partition, legacy } => {
                 self.mention_recents_read(partition, legacy, result)
             }
-            Pending::ReadDraft(host) => self.saved_draft_read(host, result),
+            Pending::ReadDraft(host, seq) => self.saved_draft_read_seq(host, Some(seq), result),
             Pending::WriteDraft(host) => self.saved_draft_written(host, result),
             Pending::ReadShared(shared) => match result {
                 Ok(reply) => {
@@ -939,7 +945,7 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
-            Pending::Pairing(generation) => self.pairing_replied(generation, result),
+            Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
             }

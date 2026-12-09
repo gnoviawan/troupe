@@ -125,6 +125,24 @@ pub fn short_date(ms: f64, now_ms: f64) -> String {
     }
 }
 
+/// A date as `toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })`
+/// prints it (`Nov 3, 2025`), in the local time zone.
+pub fn short_date_with_year(ms: f64) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&options, &"month".into(), &"short".into());
+        let _ = js_sys::Reflect::set(&options, &"day".into(), &"numeric".into());
+        let _ = js_sys::Reflect::set(&options, &"year".into(), &"numeric".into());
+        default_locale_string(&date, "toLocaleDateString", &options)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        short_date_with_year_in(ms, &chrono::Local)
+    }
+}
+
 /// `date[method](undefined, options)`: the browser's default locale, as React passes no
 /// locale. js-sys's typed bindings only take a locale string, so the call goes through
 /// `Reflect`.
@@ -171,6 +189,16 @@ pub(crate) fn short_date_in<Tz: chrono::TimeZone>(ms: f64, now_ms: f64, tz: &Tz)
     let (Some(at), Some(now)) = (local(ms, tz), local(now_ms, tz)) else { return String::new() };
     let name = MONTHS[at.month0() as usize];
     if at.year() == now.year() { format!("{name} {}", at.day()) } else { format!("{name} {}, {}", at.day(), at.year()) }
+}
+
+/// [`short_date_with_year`] in the zone `tz`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn short_date_with_year_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> String {
+    use chrono::Datelike;
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let Some(at) = local(ms, tz) else { return String::new() };
+    let name = MONTHS[at.month0() as usize];
+    format!("{name} {}, {}", at.day(), at.year())
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
