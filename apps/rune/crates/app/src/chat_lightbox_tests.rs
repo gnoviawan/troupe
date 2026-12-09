@@ -1,4 +1,5 @@
-use model::chat_media::{ChatImage, ImageSource};
+use model::chat_media::{ChatClip, ChatImage, ClipKind, ClipSource, ImageSource};
+use ui::chat::playable::ClipFace;
 
 use crate::State;
 use crate::chat_images::{ChatImages, Wanted};
@@ -78,4 +79,32 @@ fn a_file_with_a_literal_percent_is_read_and_shows() {
     assert_eq!(images.take_wanted().files, vec!["/w/100%.png".to_owned()], "the resolved key is not decoded again");
     assert!(images.loaded("/w/100%.png", Some(PNG.to_vec())));
     assert!(images.get("/w/100%.png").is_some());
+}
+
+#[test]
+fn a_clip_with_no_host_says_it_could_not_be_read() {
+    let mut s = State::default();
+    let file = ChatClip {
+        name: "demo.mp4".into(),
+        kind: ClipKind::Video,
+        source: ClipSource::File("/tmp/demo.mp4".into()),
+    };
+    let web = ChatClip {
+        name: "remote.mp4".into(),
+        kind: ClipKind::Video,
+        source: ClipSource::Web("https://cdn.example/a.mp4".into()),
+    };
+    assert!(matches!(s.chat.clips.face(&file), ClipFace::Prompt));
+    let _ = s.chat.clips.face(&web);
+    s.chat.clips.play("/tmp/demo.mp4");
+    s.chat.clips.play("https://cdn.example/a.mp4");
+    s.pump_chat_images();
+    let ClipFace::Failed(file_text) = s.chat.clips.face(&file) else {
+        panic!("the file clip stays on Loading")
+    };
+    let ClipFace::Failed(web_text) = s.chat.clips.face(&web) else {
+        panic!("the web clip stays on Loading")
+    };
+    assert_eq!(file_text, "demo.mp4 couldn't be read");
+    assert_eq!(web_text, "remote.mp4 couldn't be read");
 }

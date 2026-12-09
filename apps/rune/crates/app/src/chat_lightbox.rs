@@ -72,16 +72,24 @@ impl State {
     /// Starts the reads and fetches the chat's pictures asked for since the last poll.
     pub(crate) fn pump_chat_images(&mut self) {
         let (files, web) = self.chat.clips.pump();
-        if let Some(host) = &mut self.host {
-            for path in files {
-                host.fetch_bytes(path);
+        match &mut self.host {
+            Some(host) => {
+                for path in files {
+                    host.fetch_bytes(path);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                for url in web {
+                    host.fetch_web_video(url);
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = web;
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            for url in web {
-                host.fetch_web_video(url);
+            // No host can read the file. Same as a picture: the slot must not stay on Loading.
+            None => {
+                for key in files.into_iter().chain(web) {
+                    let _ = self.chat.clips.deliver(&key, &Err(("READ_ERROR".into(), String::new())));
+                }
             }
-            #[cfg(target_arch = "wasm32")]
-            let _ = web;
         }
         let Some(store) = self.chat.images.clone() else { return };
         let wanted = store.take_wanted();
