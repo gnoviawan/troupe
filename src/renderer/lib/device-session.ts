@@ -12,6 +12,7 @@
  * tokens, credentials, nonces, signatures, or session bearers.
  */
 
+import { getActiveHostBaseUrl } from './active-host-base'
 import { deviceRefusalKind } from './device-auth'
 import {
   type DeviceChallenge,
@@ -150,6 +151,8 @@ function applySharedTokenMigrationFlag(migrated: boolean): void {
 
 function originBase(): string {
   if (isTauriContext()) return ''
+  const activeRoute = getActiveHostBaseUrl()
+  if (activeRoute) return activeRoute
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
 }

@@ -7,6 +7,11 @@ import { randomUUID } from '@/lib/uuid'
 import { resolveWsUrl } from './acp-transport'
 import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/host-offline'
 import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
+import {
+  isSamePageOrigin,
+  resolveActiveHostBaseUrl,
+  resolveActiveHostWsUrl
+} from './active-host-route'
 import { getAuthRecoveryGeneration } from './auth-recovery-generation'
 import { buildDeviceCredentialPayload, SocketChallengeWaiter } from './device-auth'
 import {
@@ -69,6 +74,7 @@ export class WebStoreSocket {
   private hostOffline = false
   private readonly pending = new Map<string, PendingRequest>()
   private readonly wsUrl: string
+  private readonly explicitUrl: boolean
   private readonly wsCtor: typeof WebSocket
   private readonly deviceId: string | undefined
   private readonly authToken: () => string | null
@@ -93,6 +99,7 @@ export class WebStoreSocket {
     this.keepAliveMs = opts?.keepAliveMs ?? 0
     this.forceLegacyAuth = opts?.forceLegacyAuth === true
     this.silentFailure = opts?.silentFailure === true
+    this.explicitUrl = opts?.url !== undefined
     this.wsUrl =
       opts?.url ?? (typeof window !== 'undefined' ? resolveWsUrl() : 'ws://127.0.0.1:8080/ws')
     this.wsCtor = opts?.WebSocketImpl ?? WebSocket
@@ -148,18 +155,31 @@ export class WebStoreSocket {
     if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
     if (this.connecting) return this.connecting
     if (this.hostOffline) {
-      if (!(await probeHostHealth())) {
+      const base = this.explicitUrl ? null : await resolveActiveHostBaseUrl()
+      if (!(await probeHostHealth(base))) {
         throw { code: 'HOST_OFFLINE', message: 'host is offline' } satisfies StoreError
       }
       this.hostOffline = false
       if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
       if (this.connecting) return this.connecting
     }
-    this.connecting = this.open()
+    const connectPromise =
+      this.explicitUrl || getActiveHostId() === 'local'
+        ? this.open(this.wsUrl)
+        : resolveActiveHostWsUrl('/ws', this.wsUrl).then((targetUrl) => {
+            if (!targetUrl) {
+              throw {
+                code: 'HOST_OFFLINE',
+                message: 'Selected host has no usable route from this page'
+              } satisfies StoreError
+            }
+            return this.open(targetUrl)
+          })
+    this.connecting = connectPromise
     try {
-      await this.connecting
+      await connectPromise
     } finally {
-      this.connecting = null
+      if (this.connecting === connectPromise) this.connecting = null
     }
   }
 
@@ -186,7 +206,7 @@ export class WebStoreSocket {
     })
   }
 
-  private open(): Promise<void> {
+  private open(targetUrl: string): Promise<void> {
     return new Promise((resolve, reject) => {
       let settled = false
       let handshakeTimer: ReturnType<typeof setTimeout> | null = null
@@ -206,7 +226,7 @@ export class WebStoreSocket {
       }
       this.cancelOpen = settleErr
 
-      const ws = new this.wsCtor(this.wsUrl)
+      const ws = new this.wsCtor(targetUrl)
       this.socket = ws
       this.authed = false
       this._authenticatedDeviceId = null
@@ -220,9 +240,13 @@ export class WebStoreSocket {
         challengeWaiter.accept(payload)
       }
 
+      const allowPageToken = this.explicitUrl || isSamePageOrigin(targetUrl)
       ws.onopen = () => {
-        void this.authenticate(ws, challengeWaiter, () =>
-          this.socket === ws ? this.challengeHostId : null
+        void this.authenticate(
+          ws,
+          challengeWaiter,
+          () => (this.socket === ws ? this.challengeHostId : null),
+          allowPageToken
         ).then(() => {
           this.authed = true
           clearProtocolMismatchLatch()
@@ -338,7 +362,8 @@ export class WebStoreSocket {
   private authenticate(
     ws: WebSocket,
     challengeWaiter: SocketChallengeWaiter,
-    getChallengeHostId: () => string | null
+    getChallengeHostId: () => string | null,
+    allowPageToken = true
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const sendAuthenticate = (
@@ -438,9 +463,11 @@ export class WebStoreSocket {
       // CAP-1 interim gate: present the resolved web auth token (URL #token=
       // fragment → localStorage), falling back to the legacy 'dev' placeholder that
       // ungated servers accept. A carrier that is its own auth boundary (the
-      // desktop Channel) passes `authToken: () => null` and presents none.
+      // desktop Channel) passes `authToken: () => null` and presents none. Never
+      // send the page origin's legacy bearer token to another saved host's route.
+      const legacyToken = allowPageToken ? this.authToken() : null
       if (this.forceLegacyAuth || !canUseDeviceSession()) {
-        sendAuthenticate(buildAuthenticatePayload(this.authToken(), this.deviceId), null)
+        sendAuthenticate(buildAuthenticatePayload(legacyToken, this.deviceId), null)
         return
       }
       void (async () => {
@@ -501,7 +528,7 @@ export class WebStoreSocket {
               return
             }
           }
-          sendAuthenticate(buildAuthenticatePayload(this.authToken(), this.deviceId), null)
+          sendAuthenticate(buildAuthenticatePayload(legacyToken, this.deviceId), null)
         } catch (err) {
           if (this.socket !== ws) {
             reject({ code: 'WS_ERROR', message: 'WebSocket closed' })

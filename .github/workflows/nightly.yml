@@ -512,7 +512,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security default-keychain -s "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -t 3600 -u "$keychain"
+          # No auto-lock. A 3600 s timeout locked the keychain while macos-x64
+          # was still compiling, and codesign then hung on an unlock prompt.
+          security set-keychain-settings "$keychain"
           security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
           if ! security find-identity -v -p codesigning "$keychain" | grep -F "$APPLE_SIGNING_IDENTITY" >/dev/null; then
@@ -543,40 +545,6 @@ jobs:
           exec /usr/bin/xcrun "$@"
           SH
           chmod +x "$shim_dir/xcrun"
-          echo "$shim_dir" >> "$GITHUB_PATH"
-
-      # codesign asks timestamp.apple.com for a secure timestamp. On the
-      # macos-15-intel runners that request has failed ("A timestamp was
-      # expected but was not found") or hung until the job timeout, so
-      # Tauri's PATH lookup of codesign gets a shim that bounds each
-      # attempt and retries. Tauri always passes --force, so a retry
-      # re-signs cleanly.
-      - name: Retry codesign during the macOS build
-        if: startsWith(matrix.platform, 'macos-') && steps.apple.outputs.apple_ok == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          shim_dir="$RUNNER_TEMP/codesign-shim"
-          mkdir -p "$shim_dir"
-          cat > "$shim_dir/codesign" <<'SH'
-          #!/bin/bash
-          for delay in 0 15 30 60; do
-            sleep "$delay"
-            /usr/bin/codesign "$@" &
-            pid=$!
-            # The watchdog writes to /dev/null so it never holds the pipe
-            # Tauri reads codesign's output from.
-            ( sleep 120; kill -TERM "$pid" ) >/dev/null 2>&1 &
-            watchdog=$!
-            status=0
-            wait "$pid" || status=$?
-            kill "$watchdog" 2>/dev/null || true
-            [ "$status" -eq 0 ] && exit 0
-            echo "codesign attempt exited $status; retrying" >&2
-          done
-          exit 1
-          SH
-          chmod +x "$shim_dir/codesign"
           echo "$shim_dir" >> "$GITHUB_PATH"
 
       - name: Build platform artifacts locally
