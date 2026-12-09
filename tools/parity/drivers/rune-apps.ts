@@ -67,7 +67,10 @@ export type RuneAppName = keyof typeof RUNE_APPS
  * the side panel frame (R5a), the tab bar's `+` menu (R5b), and the rail's
  * overlays, the theme picker, the shortcut menu and the phone shell (R5c),
  * the chat transcript (R6b), the git Changes panel, diff tab, history, commit diff and their overlays (R9a),
- * the snapshots page with its three dialogs and the Report a Bug dialog (R9f).
+ * the snapshots page with its three dialogs and the Report a Bug dialog (R9f),
+ * and the settings pages and dialogs, project settings, worktree rail overlays,
+ * automations list and editor, terminal tab menus, the explorer tree and the
+ * phone journeys that a Rune run drove with every action and check passing.
  * `chat.table-zoom` waits: its click is a CSS selector, which
  * the Rune drivers act on at React's recorded point, after React scrolled the table into view.
  * Every other surface waits on the unit that ports its content, named by its
@@ -143,7 +146,58 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'automations.template-suggestions',
   'explorer.inline-name',
   'explorer.create-during-search',
-  'editor.svg'
+  'editor.svg',
+  'rail.project-settings',
+  'rail.directory-picker',
+  'rail.new-worktree',
+  'rail.project-card',
+  'rail.chat-peek',
+  'rail.worktree-switcher',
+  'chat.agent-launcher',
+  'chat.import',
+  'explorer.tree',
+  'explorer.more-menu',
+  'editor.markdown',
+  'terminal.context-menu',
+  'terminal.close-confirm',
+  'terminal.tab-menu',
+  'terminal.close-tabs',
+  'settings.app-terminal-profiles',
+  'settings.app-subagents',
+  'settings.app-skills',
+  'settings.app-mcp-servers',
+  'settings.app-browser',
+  'settings.project-shell',
+  'settings.project-env-vars',
+  'settings.project-symlinks',
+  'settings.project-provider',
+  'settings.project-browser',
+  'settings.project-unsaved',
+  'settings.reset-shortcuts',
+  'settings.terminal-profile',
+  'settings.mcp-server',
+  'settings.mcp-catalog-install',
+  'settings.add-account',
+  'settings.claude-account-menu',
+  'settings.rename-account',
+  'automations.list',
+  'automations.detail',
+  'automations.delete',
+  'automations.editor',
+  'automations.discard',
+  'automations.add-node',
+  'shell.chat-route',
+  'shell.canvas',
+  'phone.composer-add',
+  'phone.git-sheet',
+  'phone.journey-a11y-floor',
+  'phone.journey-composer-row',
+  'phone.journey-drawer-home',
+  'phone.journey-mobile-integration-reconcile',
+  'phone.journey-overlay-back-stack',
+  'phone.journey-shell-fixes',
+  'phone.journey-shell-header',
+  'phone.journey-terminal-key-bar'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {
