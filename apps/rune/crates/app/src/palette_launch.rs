@@ -120,7 +120,7 @@ impl State {
 /// A secret that is still `[REDACTED]` has not been read from the keychain,
 /// unless that text was the value the keychain returned. The placeholder is
 /// left out. A loaded secret is passed.
-fn project_env(s: &State, project: &model::projects::Project) -> BTreeMap<String, String> {
+pub(crate) fn project_env(s: &State, project: &model::projects::Project) -> BTreeMap<String, String> {
     project
         .client
         .env_vars
