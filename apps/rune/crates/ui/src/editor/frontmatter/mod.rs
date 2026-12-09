@@ -6,15 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::editor::markdown::{self as md, Kind};
-use rune::{El, Key, TextEdit, Tx, col, el, icon, row, text, text_input};
-use theme::Tokens;
-use theme::icons as i;
+use rune::TextEdit;
 use troupe_editor::{Command, Selection};
 
 use super::Editors;
-use super::view::Lens;
-use crate::base::{Button, ButtonSize, ButtonVariant};
-use crate::type_::{mono, sans};
 
 /// One file's property editor.
 #[derive(Default)]
@@ -26,6 +21,8 @@ pub struct File {
     /// The buffer value last loaded into each draft. A blur writes the draft only when
     /// the user changed it from this value.
     origins: BTreeMap<String, String>,
+    /// Buffer version last compared with the drafts. An unchanged poll does not parse again.
+    seen: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,7 +252,46 @@ fn flow_list(rest: &str) -> Option<Vec<String>> {
     if inner.contains('{') || inner.contains('[') {
         return None;
     }
-    Some(inner.split(',').map(|s| unquote(s.trim())).collect())
+    // A comma inside quotes is part of the item. `["a, b", c]` is two items.
+    let mut items = Vec::new();
+    let mut buf = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = inner.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if quote == Some('"') && ch == '\\' {
+            buf.push(ch);
+            buf.push(chars.next()?);
+            continue;
+        }
+        if quote == Some('\'') && ch == '\'' && chars.peek() == Some(&'\'') {
+            buf.push(ch);
+            buf.push(chars.next().unwrap());
+            continue;
+        }
+        if let Some(q) = quote {
+            buf.push(ch);
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            buf.push(ch);
+            continue;
+        }
+        if ch == ',' {
+            items.push(unquote(buf.trim()));
+            buf.clear();
+            continue;
+        }
+        buf.push(ch);
+    }
+    if quote.is_some() {
+        return None;
+    }
+    items.push(unquote(buf.trim()));
+    Some(items)
 }
 
 fn unquote(value: &str) -> String {
@@ -393,17 +429,6 @@ fn serialize(entries: &[Entry]) -> String {
     body
 }
 
-fn icon_for(key: &str) -> &'static rune::Icon {
-    match key {
-        "title" => &i::TYPE,
-        "type" => &i::TAG,
-        "created" => &i::CALENDAR,
-        "status" => &i::CIRCLE_DOT,
-        "context" => &i::FOLDER_OPEN,
-        _ => &i::HASH,
-    }
-}
-
 impl Editors {
     /// Refresh the property fields of `path` from its buffer.
     pub fn sync_frontmatter_path(&mut self, path: &str) {
@@ -416,7 +441,9 @@ impl Editors {
 
     fn sync_entries(&mut self, path: &str, src: &str) {
         let entries = parse(src);
+        let seen = self.docs.docs.get(path).map(|doc| doc.version());
         let file = self.fm.entry(path.to_owned()).or_default();
+        file.seen = seen;
         let keys: BTreeSet<String> = entries.iter().filter(|e| matches!(e.value, Value::Scalar { .. })).map(|e| e.key.clone()).collect();
         file.drafts.retain(|key, _| keys.contains(key));
         file.origins.retain(|key, _| keys.contains(key));
@@ -437,43 +464,58 @@ impl Editors {
     }
 
     /// Commit scalar fields whose text changed and that do not hold focus.
+    /// One path is parsed once. An unchanged buffer is not parsed again.
     pub fn frontmatter_blur(&mut self, focused: Option<&str>) -> bool {
-        let drafts: Vec<(String, String, String)> = self
-            .fm
-            .iter()
-            .flat_map(|(path, file)| file.drafts.iter().map(|(key, draft)| (path.clone(), key.clone(), draft.text.clone())))
-            .collect();
+        let paths: Vec<String> = self.fm.keys().cloned().collect();
         let mut pending = Vec::new();
-        for (path, key, text) in drafts {
-            let field = field_key(&path, &key);
-            if focused == Some(field.as_str()) {
+        for path in paths {
+            let version = self.docs.docs.get(&path).map(|doc| doc.version());
+            let drafts: Vec<(String, String)> = self
+                .fm
+                .get(&path)
+                .map(|file| file.drafts.iter().map(|(key, draft)| (key.clone(), draft.text.clone())).collect())
+                .unwrap_or_default();
+            let seen_ok = version.is_some() && self.fm.get(&path).is_some_and(|file| file.seen == version);
+            let idle = seen_ok
+                && drafts.iter().all(|(key, text)| {
+                    let field = field_key(&path, key);
+                    focused == Some(field.as_str()) || file_origin(self, &path, key) == *text
+                });
+            if idle {
                 continue;
             }
-            let current = self.docs.docs.get(&path).and_then(block_source).and_then(|src| {
-                parse(&src).into_iter().find(|e| e.key == key).and_then(|e| match e.value {
-                    Value::Scalar { text: v, .. } => Some(v),
-                    _ => None,
-                })
-            });
-            let origin = self.fm.get(&path).and_then(|f| f.origins.get(&key)).cloned().unwrap_or_default();
-            if current.as_deref() != Some(origin.as_str()) {
-                // The buffer changed under an unfocused field. Take that text. Do not write the draft back.
-                if let Some(file) = self.fm.get_mut(&path) {
-                    let next = current.clone().unwrap_or_default();
-                    file.drafts.insert(key.clone(), TextEdit::new(next.clone()));
-                    file.origins.insert(key, next);
+            let scalars = self.docs.docs.get(&path).and_then(block_source).map(|src| scalar_texts(&src)).unwrap_or_default();
+            let mut wrote = false;
+            for (key, text) in drafts {
+                let field = field_key(&path, &key);
+                if focused == Some(field.as_str()) {
+                    continue;
                 }
-                continue;
-            }
-            if text != origin {
-                if self.docs.docs.get(&path).is_some_and(|doc| doc.read_only()) {
-                    // The file is locked. Put the field back. Do not report a change every poll.
-                    if let Some(draft) = self.fm.get_mut(&path).and_then(|file| file.drafts.get_mut(&key)) {
-                        draft.text = origin;
+                let origin = file_origin(self, &path, &key);
+                let current = scalars.get(&key).cloned();
+                if current.as_deref() != Some(origin.as_str()) {
+                    // The buffer changed under an unfocused field. Take that text. Do not write the draft back.
+                    if let Some(file) = self.fm.get_mut(&path) {
+                        let next = current.unwrap_or_default();
+                        file.drafts.insert(key.clone(), TextEdit::new(next.clone()));
+                        file.origins.insert(key, next);
                     }
                     continue;
                 }
-                pending.push((path, key, text));
+                if text != origin {
+                    if self.docs.docs.get(&path).is_some_and(|doc| doc.read_only()) {
+                        // The file is locked. Put the field back. Do not report a change every poll.
+                        if let Some(draft) = self.fm.get_mut(&path).and_then(|file| file.drafts.get_mut(&key)) {
+                            draft.text = origin;
+                        }
+                        continue;
+                    }
+                    pending.push((path.clone(), key, text));
+                    wrote = true;
+                }
+            }
+            if !wrote && let Some(file) = self.fm.get_mut(&path) {
+                file.seen = version;
             }
         }
         let mut changed = false;
@@ -565,202 +607,19 @@ fn field_key(path: &str, key: &str) -> String {
     format!("fm-value-{path}-{key}")
 }
 
-/// `FrontmatterProperties` for the front matter block `src`.
-pub fn panel<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, src: &str) -> El {
-    let c = &t.colors;
-    let entries = parse(src);
-    let file = editors.fm.get(path);
-    let mut list = col().w_full().gap(4.0);
-    for entry in &entries {
-        if matches!(entry.value, Value::Kept(_)) {
-            continue;
-        }
-        list = list.child(row_for(editors, t, lens, path, entry));
-    }
-    let mut body = col()
-        .key(format!("frontmatter-{path}"))
-        .w_full()
-        .gap(4.0)
-        .py(8.0)
-        .mb(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .role("region")
-        .label("Properties")
-        .child(text("Properties").font(sans(11.0, 600.0, 16.0)).color(c.muted_foreground))
-        .child(list);
-    if file.is_some_and(|f| f.adding) {
-        body = body.child(add_form(t, lens, path, file));
-    } else {
-        let picked = path.to_owned();
-        body = body.child(
-            Button::new("Add property")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .icon(&i::PLUS)
-                .build(t)
-                .key(format!("fm-add-{path}"))
-                .on_press(move |s: &mut S| lens(s).start_add(&picked)),
-        );
-    }
-    body
+fn file_origin(editors: &Editors, path: &str, key: &str) -> String {
+    editors.fm.get(path).and_then(|file| file.origins.get(key)).cloned().unwrap_or_default()
 }
 
-fn row_for<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, entry: &Entry) -> El {
-    let c = &t.colors;
-    let key = entry.key.clone();
-    let mut row_el = row()
-        .key(format!("fm-row-{path}-{key}"))
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .child(icon(icon_for(&key), 14.0).color(c.muted_foreground))
-        .child(text(key.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).w(96.0));
-    row_el = row_el.child(value_el(editors, t, lens, path, entry));
-    let remove = path.to_owned();
-    let label = format!("Remove {key}");
-    row_el.child(
-        Button::icon_only(&i::TRASH2, label, ButtonSize::IconXs)
-            .variant(ButtonVariant::Ghost)
-            .build(t)
-            .key(format!("fm-remove-{path}-{key}"))
-            .on_press(move |s: &mut S| lens(s).edit_frontmatter(&remove, Edit::Remove { key: key.clone() })),
-    )
-}
-
-fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, entry: &Entry) -> El {
-    let c = &t.colors;
-    match &entry.value {
-        Value::Nested { display, .. } => text(display.clone())
-            .font(mono(12.0, 400.0, 16.0))
-            .color(c.muted_foreground)
-            .key(format!("fm-nested-{path}-{}", entry.key))
-            .role("group")
-            .label(entry.key.clone())
-            .help("Nested value (read-only)")
-            .grow(1.0)
-            .min_w(0.0),
-        Value::List { items, .. } => list_value(t, lens, path, &entry.key, items),
-        Value::Scalar { .. } => scalar_field(editors, t, lens, path, &entry.key),
-        Value::Kept(_) => el(),
-    }
-}
-
-fn scalar_field<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, key: &str) -> El {
-    let c = &t.colors;
-    let Some(edit) = editors.fm.get(path).and_then(|f| f.drafts.get(key)) else {
-        return el().grow(1.0);
-    };
-    let (path_e, key_e) = (path.to_owned(), key.to_owned());
-    text_input(edit, sans(13.0, 400.0, 20.0))
-        .single_line()
-        .key(field_key(path, key))
-        .label(key.to_owned())
-        .color(c.foreground)
-        .grow(1.0)
-        .min_w(0.0)
-        .h(32.0)
-        .on_edit(move |s: &mut S| {
-            let editors = lens(s);
-            if let Some(draft) = editors.fm.get_mut(&path_e).and_then(|f| f.drafts.get_mut(&key_e)) {
-                return draft;
-            }
-            &mut editors.spare
+fn scalar_texts(src: &str) -> BTreeMap<String, String> {
+    parse(src)
+        .into_iter()
+        .filter_map(|entry| match entry.value {
+            Value::Scalar { text, .. } => Some((entry.key, text)),
+            _ => None,
         })
-        .on_input_key(move |s: &mut S, ev: &rune::KeyEvent, _: &mut Tx| {
-            if matches!(ev.key, Key::Enter) {
-                lens(s).frontmatter_blur(None);
-                return true;
-            }
-            false
-        })
+        .collect()
 }
 
-fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &str, items: &[String]) -> El {
-    let c = &t.colors;
-    let mut wrap = row()
-        .key(format!("fm-list-{path}-{key}"))
-        .role("group")
-        .label(key.to_owned())
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(6.0);
-    if items.is_empty() {
-        wrap = wrap.child(text("[]").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
-    }
-    for (index, item) in items.iter().enumerate() {
-        let (path_i, key_i) = (path.to_owned(), key.to_owned());
-        let label = format!("Remove {item} from {key}");
-        wrap = wrap.child(
-            row()
-                .gap(4.0)
-                .items_center()
-                .fill(c.secondary)
-                .radius(6.0)
-                .px(6.0)
-                .h(24.0)
-                .child(icon(&i::LIST, 12.0).color(c.muted_foreground))
-                .child(text(item.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
-                .child(
-                    Button::icon_only(&i::X, label, ButtonSize::IconXs)
-                        .variant(ButtonVariant::Ghost)
-                        .build(t)
-                        .key(format!("fm-item-{path}-{key}-{index}"))
-                        .on_press(move |s: &mut S| {
-                            lens(s).edit_frontmatter(&path_i, Edit::RemoveItem { key: key_i.clone(), index });
-                        }),
-                ),
-        );
-    }
-    wrap
-}
-
-fn add_form<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, file: Option<&File>) -> El {
-    let c = &t.colors;
-    let Some(file) = file else { return el() };
-    let path_k = path.to_owned();
-    let path_a = path.to_owned();
-    let path_c = path.to_owned();
-    let path_add = path.to_owned();
-    let path_cancel = path.to_owned();
-    let mut form = col().gap(4.0).w_full();
-    form = form.child(
-        row()
-            .gap(8.0)
-            .items_center()
-            .child(
-                text_input(&file.key, sans(13.0, 400.0, 20.0))
-                    .single_line()
-                    .key(format!("fm-new-key-{path}"))
-                    .label("Property key")
-                    .placeholder("Property key".to_owned(), c.muted_foreground)
-                    .color(c.foreground)
-                    .grow(1.0)
-                    .h(32.0)
-                    .on_edit(move |s: &mut S| &mut lens(s).fm.entry(path_k.clone()).or_default().key)
-                    .on_input_key(move |s: &mut S, ev: &rune::KeyEvent, _: &mut Tx| {
-                        if matches!(ev.key, Key::Enter) {
-                            lens(s).commit_add(&path_a);
-                            return true;
-                        }
-                        if matches!(ev.key, Key::Escape) {
-                            lens(s).cancel_add(&path_c);
-                            return true;
-                        }
-                        false
-                    }),
-            )
-            .child(Button::new("Add").size(ButtonSize::Xs).build(t).key(format!("fm-commit-{path}")).on_press(move |s: &mut S| lens(s).commit_add(&path_add)))
-            .child(
-                Button::new("Cancel")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .build(t)
-                    .key(format!("fm-cancel-{path}"))
-                    .on_press(move |s: &mut S| lens(s).cancel_add(&path_cancel)),
-            ),
-    );
-    if let Some(error) = &file.error {
-        form = form.child(text(error.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).key(format!("fm-error-{path}")));
-    }
-    form
-}
+mod panel;
+pub use panel::panel;

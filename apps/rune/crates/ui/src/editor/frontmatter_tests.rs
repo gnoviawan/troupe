@@ -152,6 +152,40 @@ fn removing_one_map_item_keeps_the_other_map() {
 }
 
 #[test]
+fn a_quoted_flow_item_keeps_its_comma_when_another_item_is_removed() {
+    let block = "---\ntags: [\"a, b\", c]\n---\n";
+    let entries = frontmatter::parse(block);
+    match &entries[0].value {
+        Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned(), "c".to_owned()]),
+        other => panic!("{other:?}"),
+    }
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
+    assert!(next.contains("\"a, b\""), "{next}");
+    assert!(!next.contains("\\\"a"), "{next}");
+    let single = frontmatter::parse("---\ntags: ['a, b', c]\n---\n");
+    match &single[0].value {
+        Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned(), "c".to_owned()]),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_blur_commits_every_changed_field_from_one_read() {
+    let path = "/p/docs/meta.md";
+    let mut rt = open(DOC);
+    rt.update(|e, _| {
+        e.fm.get_mut(path).unwrap().drafts.get_mut("title").unwrap().text = "Next".into();
+        e.fm.get_mut(path).unwrap().drafts.get_mut("status").unwrap().text = "ready".into();
+        assert!(e.frontmatter_blur(None));
+        assert!(!e.frontmatter_blur(None));
+    });
+    let text = rt.state.docs.docs[path].editor.text();
+    assert!(text.contains("title: Next"), "{text}");
+    assert!(text.contains("status: ready"), "{text}");
+    assert!(text.contains("context:"), "{text}");
+}
+
+#[test]
 fn a_key_with_a_space_or_a_colon_stays_a_property() {
     let path = "/p/docs/meta.md";
     for sample in ["my key", "a: b", "-note", "say \"hi\""] {
