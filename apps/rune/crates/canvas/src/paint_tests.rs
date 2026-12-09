@@ -13,15 +13,24 @@ const VENDORED_RENDERER: &str = include_str!("../../../vendor/egui-wgpu/src/rend
 
 #[test]
 fn the_vendored_renderer_never_asks_for_a_staging_view() {
-    // Code only, without comments or whitespace, so `write_buffer_with (` is caught too.
-    let code: String = VENDORED_RENDERER
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .flat_map(str::chars)
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    // Code only: line and block comments go, so the README-style notes in the renderer don't
+    // count, and any use of the method, however spelled or split, does.
+    let mut code = String::new();
+    let mut rest = VENDORED_RENDERER;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("//") {
+            rest = after.split_once('\n').map_or("", |(_, next)| next);
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, next)| next);
+            code.push(' ');
+        } else {
+            let c = rest.chars().next().unwrap_or(' ');
+            code.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
     assert!(
-        !code.contains("write_buffer_with("),
+        !code.contains("write_buffer_with"),
         "Rune's Metal backend has no Queue::write_buffer_with (#2644)"
     );
     let patch = WORKSPACE_MANIFEST
