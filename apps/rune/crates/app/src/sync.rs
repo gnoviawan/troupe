@@ -87,6 +87,7 @@ pub(crate) enum Pending {
     WritePrefs {
         signature: String,
         drops: Vec<model::prefs::SecretName>,
+        generation: u64,
     },
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
@@ -907,7 +908,7 @@ impl State {
                     log::warn!("[app] writing {key} failed: {}: {}", e.code, e.message);
                 }
             }
-            Pending::WritePrefs { signature, drops } => {
+            Pending::WritePrefs { signature, drops, generation } => {
                 if let Err(e) = &result {
                     log::warn!(
                         "[app] writing the project prefs failed: {}: {}",
@@ -916,7 +917,7 @@ impl State {
                     );
                     self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
                 }
-                self.prefs_write_settled(drops, result.is_ok());
+                self.prefs_write_settled(drops, result.is_ok(), generation);
             }
             Pending::ProjectCommand(command, resent) => self.project_command_replied(*command, resent, result),
             Pending::RestoreProject(project) => self.project_restored(&project, result),

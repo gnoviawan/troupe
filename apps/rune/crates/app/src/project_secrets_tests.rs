@@ -281,6 +281,7 @@ fn a_removed_secret_is_deleted_only_after_the_prefs_write_succeeds() {
     s.projects_step(ProjectEvent::PersistProjectPrefs);
     let call = put_calls(&s).remove(0);
     s.project_secret_replied(call, Ok(json!(null)));
+    s.prefs_write_settled(Vec::new(), true, s.secrets.generation);
     s.projects.store.projects[0].client.env_vars = None;
     s.secrets.sent.clear();
     s.projects_step(ProjectEvent::PersistProjectPrefs);
@@ -292,7 +293,7 @@ fn a_removed_secret_is_deleted_only_after_the_prefs_write_succeeds() {
         "the delete waits for the prefs write"
     );
     let drops = s.secrets.pending_drops.clone();
-    s.prefs_write_settled(drops, true);
+    s.prefs_write_settled(drops, true, s.secrets.generation);
     assert!(
         s.secrets
             .sent
@@ -300,4 +301,88 @@ fn a_removed_secret_is_deleted_only_after_the_prefs_write_succeeds() {
             .any(|(call, _)| matches!(call, SecretCall::Drop { .. })),
         "the delete runs after the prefs write succeeds"
     );
+}
+
+#[test]
+fn a_failed_placeholder_edit_is_stored_again() {
+    let mut s = crate::State::default();
+    held(&mut s);
+    s.projects.store.projects[0]
+        .client
+        .env_vars
+        .as_mut()
+        .unwrap()[0]
+        .value = REDACTED.into();
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    let call = put_calls(&s).remove(0);
+    s.project_secret_replied(
+        call,
+        Err(client::http::HttpError::Refused {
+            status: 503,
+            code: "KEYRING_ERROR".into(),
+            message: "OS keychain unavailable".into(),
+        }),
+    );
+    s.secrets.sent.clear();
+    s.projects_step(ProjectEvent::PersistProjectPrefs);
+    let body = s.secrets.sent.iter().find_map(|(call, request)| match call {
+        SecretCall::Put { .. } => request.body.as_ref(),
+        _ => None,
+    });
+    assert_eq!(
+        body.and_then(|body| body["value"].as_str()),
+        Some(REDACTED),
+        "a failed store of the placeholder text is tried again"
+    );
+}
+
+#[test]
+fn an_older_prefs_ack_does_not_delete_a_secret_a_later_record_still_names() {
+    let mut s = crate::State::default();
+    s.secrets.hold = true;
+    let mut record = Record::default();
+    record.projects.insert(
+        "p-1".into(),
+        ClientFields {
+            env_vars: Some(vec![EnvVar {
+                key: "TOKEN".into(),
+                value: REDACTED.into(),
+                is_secret: Some(true),
+            }]),
+            ..ClientFields::default()
+        },
+    );
+    s.secrets.unacked.push(SentPrefs {
+        generation: 2,
+        record,
+    });
+    s.prefs_write_settled(
+        vec![SecretName {
+            project_id: "p-1".into(),
+            key: "TOKEN".into(),
+        }],
+        true,
+        1,
+    );
+    assert!(
+        s.secrets
+            .sent
+            .iter()
+            .all(|(call, _)| !matches!(call, SecretCall::Drop { .. })),
+        "a delete waits while a newer record write still names the secret"
+    );
+}
+
+#[test]
+fn an_older_prefs_ack_does_not_apply_a_newer_draft() {
+    let mut s = crate::State::default();
+    s.secrets.form = Some(FormHold {
+        project_id: "p-1".into(),
+        draft: Draft::default(),
+        generation: 2,
+    });
+    s.prefs_write_settled(Vec::new(), true, 1);
+    assert!(s.secrets.form.is_some(), "the newer draft stays dirty");
+    s.prefs_write_settled(Vec::new(), true, 2);
+    assert!(s.secrets.form.is_none(), "its own ack applies the draft");
 }

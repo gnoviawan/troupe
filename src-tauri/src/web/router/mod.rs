@@ -444,7 +444,8 @@ pub fn router(
                     allow_remote_writes,
                     shared_live_writes_denied,
                 },
-            ),
+            )
+            .with_auth(web_auth.clone()),
         ))
         // HTML preview: open/update/close are bearer-gated ("/html-preview/");
         // /preview/<token>/* is authorized by the session token in the path.
@@ -755,7 +756,8 @@ pub fn router_with_static(
                     allow_remote_writes,
                     shared_live_writes_denied,
                 },
-            ),
+            )
+            .with_auth(web_auth.clone()),
         ))
         .merge(crate::web::canvas_api::canvas_router(
             crate::web::canvas_api::CanvasState {

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Extension, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -24,8 +24,9 @@ use serde::{Deserialize, Serialize};
 use crate::secrets::{self, ProjectSecretStore, SecretError};
 use crate::web::auth::principal::DevicePrincipal;
 use crate::web::auth::registry::Access;
-use crate::web::capabilities::WriteFlags;
-use crate::web::fs_api::{check_local_only, IpcBody};
+use crate::web::auth::WebAuth;
+use crate::web::capabilities::{names_a_proxy, WriteFlags};
+use crate::web::fs_api::{check_local_only_with_policy_and_proof, IpcBody};
 
 const LOG_TARGET: &str = "termul::web::project_secrets";
 const PATH: &str = "/host/project-secrets";
@@ -35,6 +36,9 @@ const PATH: &str = "/host/project-secrets";
 pub struct RouteState {
     pub store: Arc<dyn ProjectSecretStore>,
     pub write_flags: WriteFlags,
+    /// The host-local credential, when the server is token-gated. A loopback
+    /// desktop request presents it and is admitted under a view-only policy.
+    web_auth: Option<Arc<WebAuth>>,
     /// PUT and DELETE acquire this before the keychain call, so an older write
     /// finishes before a later one for any account.
     order: Arc<tokio::sync::Mutex<()>>,
@@ -45,8 +49,14 @@ impl RouteState {
         Self {
             store,
             write_flags,
+            web_auth: None,
             order: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    pub fn with_auth(mut self, web_auth: Option<Arc<WebAuth>>) -> Self {
+        self.web_auth = web_auth;
+        self
     }
 }
 
@@ -99,11 +109,36 @@ fn forbidden() -> Response {
         .into_response()
 }
 
-fn refused(peer: SocketAddr, flags: WriteFlags) -> Option<Response> {
-    check_local_only::<()>(
+fn host_local_proof(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    shared_live_writes_denied: bool,
+    auth: Option<&WebAuth>,
+) -> bool {
+    peer.ip().is_loopback()
+        && !shared_live_writes_denied
+        && !names_a_proxy(headers)
+        && auth.is_some_and(|gate| {
+            headers
+                .get(troupe_protocol::HOST_LOCAL_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|presented| gate.accepts_host_local(presented))
+        })
+}
+
+fn refused(peer: SocketAddr, state: &RouteState, headers: &HeaderMap) -> Option<Response> {
+    let proof = host_local_proof(
         peer,
-        flags.allow_remote_writes,
-        flags.shared_live_writes_denied,
+        headers,
+        state.write_flags.shared_live_writes_denied,
+        state.web_auth.as_deref(),
+    );
+    check_local_only_with_policy_and_proof::<()>(
+        peer,
+        state.write_flags.allow_remote_writes,
+        state.write_flags.shared_live_writes_denied,
+        crate::web::host_policy::current(),
+        proof,
         PATH,
     )
     .map(|body| (StatusCode::FORBIDDEN, Json(body)).into_response())
@@ -307,10 +342,11 @@ fn bad_json() -> Response {
 pub async fn get_secret(
     State(state): State<RouteState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     principal: Option<Extension<DevicePrincipal>>,
     Query(query): Query<ProjectSecretQuery>,
 ) -> Response {
-    if let Some(response) = refused(peer, state.write_flags) {
+    if let Some(response) = refused(peer, &state, &headers) {
         return response;
     }
     if principal.as_ref().is_some_and(view_only) {
@@ -344,9 +380,10 @@ pub async fn get_secret(
 pub async fn put_secret(
     State(state): State<RouteState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Some(response) = refused(peer, state.write_flags) {
+    if let Some(response) = refused(peer, &state, &headers) {
         return response;
     }
     let Some(request) = parsed_put(&body) else {
@@ -387,9 +424,10 @@ pub async fn put_secret(
 pub async fn delete_secret(
     State(state): State<RouteState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Query(query): Query<ProjectSecretQuery>,
 ) -> Response {
-    if let Some(response) = refused(peer, state.write_flags) {
+    if let Some(response) = refused(peer, &state, &headers) {
         return response;
     }
     let Some(account) = secrets::account(&query.project_id, &query.key) else {

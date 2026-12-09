@@ -53,6 +53,15 @@ struct Held {
 struct FormHold {
     project_id: String,
     draft: Draft,
+    /// The save that held this draft. An older prefs reply does not apply it.
+    generation: u64,
+}
+
+/// A prefs record already sent, until its reply. A delete must not remove a
+/// secret that one of these records still names.
+struct SentPrefs {
+    generation: u64,
+    record: Record,
 }
 
 /// A save that waits until the secret calls already on the wire have finished.
@@ -83,8 +92,12 @@ pub(crate) struct Gate {
     retry_eager: bool,
     /// Placeholders whose keychain read failed. The next save asks again.
     retry_loads: Vec<SecretName>,
+    /// Prefs records sent and not yet acknowledged.
+    unacked: Vec<SentPrefs>,
     /// A prefs write is on the wire. The form stays dirty until it succeeds.
     awaiting_ack: bool,
+    /// The generation of the prefs write that set [`Self::awaiting_ack`].
+    ack_generation: u64,
     /// Secret calls sent and not yet answered.
     inflight: usize,
     told_drop: bool,
@@ -143,13 +156,19 @@ impl State {
     /// The prefs record write finished. The form stays dirty until this succeeds.
     /// Secret deletes run only after that, and only when no newer save can still
     /// publish the same key.
-    pub(crate) fn prefs_write_settled(&mut self, drops: Vec<SecretName>, ok: bool) {
+    pub(crate) fn prefs_write_settled(&mut self, drops: Vec<SecretName>, ok: bool, generation: u64) {
+        self.secrets.unacked.retain(|sent| sent.generation != generation);
+        let current = generation == self.secrets.ack_generation;
         if !ok {
-            self.secrets.awaiting_ack = false;
+            if current {
+                self.secrets.awaiting_ack = false;
+            }
             return;
         }
-        self.apply_saved_form();
-        self.secrets.awaiting_ack = false;
+        self.apply_saved_form(generation);
+        if current {
+            self.secrets.awaiting_ack = false;
+        }
         let still: Vec<SecretName> = drops
             .into_iter()
             .filter(|name| !self.secret_may_remain(name))
@@ -173,6 +192,7 @@ impl State {
             self.secrets.form = Some(FormHold {
                 project_id: project_id.to_owned(),
                 draft,
+                generation: self.secrets.generation,
             });
         } else if self.secrets.refused {
             self.secrets.refused = false;
@@ -416,7 +436,14 @@ impl State {
             (remembered, done)
         };
         if remembered.0.is_none() {
-            forget_held(&mut self.secrets, project_id, key);
+            let keep_held = self.secrets.batch.as_ref().is_some_and(|batch| {
+                batch.puts.iter().any(|put| {
+                    put.project_id == project_id && put.key == key && put.value == REDACTED
+                })
+            });
+            if !keep_held {
+                forget_held(&mut self.secrets, project_id, key);
+            }
         }
         if let Some(value) = remembered.0 {
             note_held(&mut self.secrets, project_id, key, &value);
@@ -438,7 +465,7 @@ impl State {
             return;
         }
         log::info!("[project-prefs] writing project prefs after secrets were stored");
-        self.write_prefs_record(batch.record, batch.signature, batch.drops);
+        self.write_prefs_record(batch.record, batch.signature, batch.drops, batch.generation);
     }
 
     fn begin_secret_commit(&mut self, queued: Queued) {
@@ -452,7 +479,7 @@ impl State {
         let puts = unchanged_secrets(puts, &self.secrets.held);
         if puts.is_empty() {
             log::info!("[project-prefs] writing project prefs");
-            self.write_prefs_record(record, signature, drops);
+            self.write_prefs_record(record, signature, drops, generation);
             self.flush_secret_queue();
             return;
         }
@@ -536,6 +563,9 @@ impl State {
         self.secrets
             .pending_drops
             .retain(|name| name.project_id != project_id);
+        for sent in &mut self.secrets.unacked {
+            sent.record.projects.remove(project_id);
+        }
     }
 
     /// A renamed secret still shows the placeholder, so its value is not known yet.
@@ -602,11 +632,17 @@ impl State {
                 return true;
             }
         }
-        false
+        self.secrets
+            .unacked
+            .iter()
+            .any(|sent| record_has(&sent.record, name))
     }
 
-    fn apply_saved_form(&mut self) {
-        if self.secrets.queued.is_some() {
+    fn apply_saved_form(&mut self, generation: u64) {
+        if self.secrets.queued.is_some() || self.secrets.batch.is_some() {
+            return;
+        }
+        if self.secrets.form.as_ref().is_some_and(|hold| hold.generation != generation) {
             return;
         }
         let Some(hold) = self.secrets.form.take() else {
@@ -617,13 +653,28 @@ impl State {
         }
     }
 
-    fn write_prefs_record(&mut self, record: Record, signature: String, drops: Vec<SecretName>) {
+    fn write_prefs_record(
+        &mut self,
+        record: Record,
+        signature: String,
+        drops: Vec<SecretName>,
+        generation: u64,
+    ) {
+        self.secrets.unacked.push(SentPrefs {
+            generation,
+            record: record.clone(),
+        });
         let value = serde_json::to_value(record).unwrap_or(Value::Null);
         self.secrets.awaiting_ack = true;
+        self.secrets.ack_generation = generation;
         self.write(
             PREFS_KEY,
             value,
-            crate::sync::Pending::WritePrefs { signature, drops },
+            crate::sync::Pending::WritePrefs {
+                signature,
+                drops,
+                generation,
+            },
         );
     }
 

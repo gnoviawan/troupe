@@ -178,7 +178,7 @@ impl State {
         if self.unloaded_secret_was_renamed(&id, &env) {
             self.toast_error(
                 "Could not save project settings",
-                "This secret has not loaded. Enter its value, or save again after it loads.",
+                "This secret has not loaded. Enter its value, or restart the app and save again.",
             );
             return;
         }

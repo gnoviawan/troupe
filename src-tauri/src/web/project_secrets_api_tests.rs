@@ -314,6 +314,62 @@ async fn a_view_only_device_cannot_read_a_secret() {
     assert_eq!(response.status().as_u16(), 200);
 }
 
+#[test]
+fn a_view_only_policy_admits_the_desktop_host_local_header() {
+    use axum::http::{HeaderMap, HeaderValue};
+
+    use crate::web::auth::{WebAuth, WebAuthToken};
+    use crate::web::fs_api::check_local_only_with_policy_and_proof;
+    use crate::web::host_policy::RemotePolicy;
+
+    let gate = WebAuth::new(WebAuthToken::new("remote-bearer-token").unwrap());
+    gate.set_host_local_credential(WebAuthToken::new("host-local-test-credential").unwrap());
+    let peer: SocketAddr = LOOPBACK.parse().unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        troupe_protocol::HOST_LOCAL_HEADER,
+        HeaderValue::from_static("host-local-test-credential"),
+    );
+    let proof = super::host_local_proof(peer, &headers, false, Some(&gate));
+    assert!(proof, "a direct loopback host-local header is proof");
+    assert!(
+        check_local_only_with_policy_and_proof::<()>(
+            peer,
+            false,
+            false,
+            RemotePolicy::ViewOnly,
+            proof,
+            super::PATH,
+        )
+        .is_none(),
+        "the desktop's own loopback request is admitted"
+    );
+    assert!(
+        check_local_only_with_policy_and_proof::<()>(
+            peer,
+            false,
+            false,
+            RemotePolicy::Off,
+            false,
+            super::PATH,
+        )
+        .is_some(),
+        "loopback without the host-local header stays refused"
+    );
+    assert!(
+        check_local_only_with_policy_and_proof::<()>(
+            peer,
+            false,
+            true,
+            RemotePolicy::ViewOnly,
+            true,
+            super::PATH,
+        )
+        .is_some(),
+        "shared-live denial still refuses the request"
+    );
+}
+
 #[tokio::test]
 async fn deleting_uses_the_query_and_a_missing_secret_succeeds() {
     let store = Arc::new(Memory::default());
