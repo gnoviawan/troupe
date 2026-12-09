@@ -7,7 +7,47 @@
 //! following lines are indented further is an indent span, the fold Python and YAML get
 //! from their language support.
 
+use std::collections::HashSet;
+
 use crate::{Rope, line_len};
+
+/// Which comments and quotes a language uses while scanning folds.
+/// JavaScript private names (`#field`) are not comments, so `#` is a comment
+/// only for Python and YAML.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lex {
+    hash_line: bool,
+    /// Rust: a `'` is a char literal (`'x'`, `'\n'`) or a lifetime, never a string
+    /// that runs to a later `'`.
+    char_quote: bool,
+}
+
+impl Lex {
+    /// `//`, `/* */`, and a `'` that closes on the same line.
+    #[must_use]
+    pub const fn c_like() -> Self {
+        Self {
+            hash_line: false,
+            char_quote: false,
+        }
+    }
+
+    /// Comment and quote rules for a [`crate::highlight::language_for_path`] name.
+    #[must_use]
+    pub fn for_language(lang: Option<&str>) -> Self {
+        match lang {
+            Some("python" | "yaml") => Self {
+                hash_line: true,
+                char_quote: false,
+            },
+            Some("rust") => Self {
+                hash_line: false,
+                char_quote: true,
+            },
+            _ => Self::c_like(),
+        }
+    }
+}
 
 /// A foldable region. `start` is the opening line (kept). Lines `start + 1..end` hide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,13 +81,19 @@ struct Mark {
 /// The foldable regions of `text`, innermost first when several open on one line.
 #[must_use]
 pub fn spans(text: &Rope) -> Vec<Span> {
+    spans_with(text, Lex::c_like())
+}
+
+/// [`spans`] for `lex`'s comments and quotes.
+#[must_use]
+pub fn spans_with(text: &Rope, lex: Lex) -> Vec<Span> {
     let n = text.len_lines();
     let mut lines = Vec::with_capacity(n);
     for i in 0..n {
         let start = text.line_to_char(i);
         lines.push(text.slice(start..start + line_len(text, i)).to_string());
     }
-    let mut out = brackets(&lines);
+    let mut out = brackets(&lines, lex);
     out.extend(indents(&lines, &out));
     out.sort_by_key(|s| (s.start, s.end));
     out.dedup();
@@ -75,7 +121,7 @@ pub fn hidden(spans: &[Span], closed: &std::collections::BTreeSet<usize>, line: 
     })
 }
 
-fn brackets(lines: &[String]) -> Vec<Span> {
+fn brackets(lines: &[String], lex: Lex) -> Vec<Span> {
     let mut out = Vec::new();
     let mut mode = Mode::Code;
     let mut stack: Vec<Mark> = Vec::new();
@@ -132,6 +178,10 @@ fn brackets(lines: &[String]) -> Vec<Span> {
                         mode = Mode::LineComment;
                         break;
                     }
+                    if lex.hash_line && ch == '#' {
+                        mode = Mode::LineComment;
+                        break;
+                    }
                     if ch == '/' && chars.get(i + 1) == Some(&'*') {
                         mode = Mode::Block { start: line_no };
                         i += 2;
@@ -140,7 +190,13 @@ fn brackets(lines: &[String]) -> Vec<Span> {
                     if ch == '\'' {
                         // A `'` with no mate on this line is a lifetime (`'a`) or an
                         // apostrophe (`don't`), not a string. A closed `'...'` is skipped.
-                        i = closing_quote(&chars, i).map(|end| end + 1).unwrap_or(i + 1);
+                        // Rust lifetimes are not a string even when another `'` is later
+                        // on the line (`S<'a> { x: &'a`).
+                        i = if lex.char_quote {
+                            skip_char_or_lifetime(&chars, i)
+                        } else {
+                            closing_quote(&chars, i).map(|end| end + 1).unwrap_or(i + 1)
+                        };
                         continue;
                     }
                     if ch == '"' || ch == '`' {
@@ -187,6 +243,23 @@ fn brackets(lines: &[String]) -> Vec<Span> {
     out
 }
 
+/// Past a Rust char literal (`'x'`, `'\n'`), or one past a lifetime tick.
+fn skip_char_or_lifetime(chars: &[char], open: usize) -> usize {
+    let Some(&next) = chars.get(open + 1) else {
+        return open + 1;
+    };
+    if next == '\\' {
+        if chars.get(open + 2).is_some_and(|c| *c != '\n') && chars.get(open + 3) == Some(&'\'') {
+            return open + 4;
+        }
+        return open + 1;
+    }
+    if next != '\'' && chars.get(open + 2) == Some(&'\'') {
+        return open + 3;
+    }
+    open + 1
+}
+
 /// The closing `chars[open]` on this line, if one exists. Escaped quotes do not close it.
 fn closing_quote(chars: &[char], open: usize) -> Option<usize> {
     let quote = chars[open];
@@ -230,9 +303,10 @@ fn indent_of(line: &str) -> Option<usize> {
 
 /// A line that ends with `:` folds the indented lines under it (Python, YAML).
 fn indents(lines: &[String], brackets: &[Span]) -> Vec<Span> {
+    let open_lines: HashSet<usize> = brackets.iter().map(|s| s.start).collect();
     let mut out = Vec::new();
     for (i, line) in lines.iter().enumerate() {
-        if brackets.iter().any(|s| s.start == i) || !line.trim_end().ends_with(':') {
+        if !line.trim_end().ends_with(':') || open_lines.contains(&i) {
             continue;
         }
         let Some(ind) = indent_of(line) else { continue };

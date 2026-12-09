@@ -192,22 +192,24 @@ impl Pane {
         {
             return spans.clone();
         }
-        let spans = troupe_editor::fold::spans(doc.editor.rope());
+        let spans = troupe_editor::fold::spans_with(doc.editor.rope(), self.fold_lex());
         *cache = Some((revision, spans.clone()));
         spans
     }
 
     /// An edit of `delta` lines at `edit_line` moves folds that start below it.
-    fn shift_closed(&mut self, edit_line: usize, delta: isize) {
+    /// `move_line` is set when the edit is at column 0, so the fold on that line moves too.
+    fn shift_closed(&mut self, edit_line: usize, delta: isize, move_line: bool) {
         if delta == 0 {
             return;
         }
+        let moves = |start: usize| if move_line { start >= edit_line } else { start > edit_line };
         let next: BTreeSet<usize> = self
             .closed
             .iter()
             .filter_map(|start| {
-                if *start > edit_line {
-                    start.checked_add_signed(delta).filter(|n| *n > edit_line)
+                if moves(*start) {
+                    start.checked_add_signed(delta).filter(|n| moves(*n))
                 } else {
                     Some(*start)
                 }
@@ -220,8 +222,8 @@ impl Pane {
     }
 
     /// Move folds for one edit, then drop a fold the caret landed in or that no longer exists.
-    fn retarget_closed(&mut self, edit_line: usize, delta: isize, caret: usize, spans: &[troupe_editor::fold::Span]) {
-        self.shift_closed(edit_line, delta);
+    fn retarget_closed(&mut self, edit_line: usize, delta: isize, move_line: bool, caret: usize, spans: &[troupe_editor::fold::Span]) {
+        self.shift_closed(edit_line, delta, move_line);
         let before = self.closed.len();
         self.closed.retain(|start| {
             spans.iter().find(|s| s.start == *start).is_some_and(|s| caret <= s.start || caret >= s.end)
@@ -229,6 +231,10 @@ impl Pane {
         if self.closed.len() != before {
             self.fold_gen = self.fold_gen.wrapping_add(1);
         }
+    }
+
+    fn fold_lex(&self) -> troupe_editor::fold::Lex {
+        troupe_editor::fold::Lex::for_language(self.highlights.borrow().language())
     }
 
     /// `doc`'s Markdown blocks, split again only when the text changed.
@@ -276,6 +282,33 @@ pub struct Editors {
 pub struct SaveShortcut {
     pub binding: String,
     pub matches: std::rc::Rc<dyn Fn(&rune::KeyEvent) -> bool>,
+}
+
+/// The line a text change starts on, and whether that change is at column 0.
+fn changed_line(before: &troupe_editor::Rope, after: &troupe_editor::Rope) -> (usize, bool) {
+    let pre = common_prefix(before, after);
+    if pre >= before.len_chars() {
+        return (before.len_lines(), false);
+    }
+    let line = before.char_to_line(pre);
+    (line, pre == before.line_to_char(line))
+}
+
+fn common_prefix(before: &troupe_editor::Rope, after: &troupe_editor::Rope) -> usize {
+    let n = before.len_chars().min(after.len_chars());
+    let mut i = 0;
+    while i < n {
+        let step = (n - i).min(256);
+        if before.slice(i..i + step) != after.slice(i..i + step) {
+            let mut j = 0;
+            while j < step && before.char(i + j) == after.char(i + j) {
+                j += 1;
+            }
+            return i + j;
+        }
+        i += step;
+    }
+    n
 }
 
 /// A load, refresh, or kept draft replaces the buffer outside [`Editors::apply`].
@@ -405,14 +438,18 @@ impl Editors {
             if edits && doc.read_only() {
                 return false;
             }
-            let edit_line = doc.editor.rope().char_to_line(doc.editor.selection().range().start);
-            let before_lines = doc.editor.len_lines();
+            let lex = self.panes.get(path).map(|pane| pane.fold_lex()).unwrap_or_else(troupe_editor::fold::Lex::c_like);
+            // History stores the whole rope, not the edited line. The changed
+            // line is where the before and after text first differ.
+            let before = has_folds.then(|| doc.editor.rope().clone());
             let changed = doc.editor.apply(command, now);
-            let fold_touch = if changed && has_folds {
-                let delta = doc.editor.len_lines() as isize - before_lines as isize;
-                let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
-                let spans = troupe_editor::fold::spans(doc.editor.rope());
-                Some((edit_line, delta, caret, spans))
+            let fold_touch = if changed && let Some(before) = before {
+                let after = doc.editor.rope();
+                let (edit_line, move_line) = changed_line(&before, after);
+                let delta = after.len_lines() as isize - before.len_lines() as isize;
+                let caret = after.char_to_line(doc.editor.selection().head);
+                let spans = troupe_editor::fold::spans_with(after, lex);
+                Some((edit_line, delta, move_line, caret, spans))
             } else {
                 None
             };
@@ -420,8 +457,8 @@ impl Editors {
         };
         if changed && let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
-            if let Some((edit_line, delta, caret, spans)) = fold_touch {
-                pane.retarget_closed(edit_line, delta, caret, &spans);
+            if let Some((edit_line, delta, move_line, caret, spans)) = fold_touch {
+                pane.retarget_closed(edit_line, delta, move_line, caret, &spans);
             }
         }
         changed
@@ -431,7 +468,7 @@ impl Editors {
     pub fn toggle_fold(&mut self, path: &str, line: usize) {
         let spans = {
             let Some(doc) = self.docs.docs.get(path) else { return };
-            troupe_editor::fold::spans(doc.editor.rope())
+            troupe_editor::fold::spans_with(doc.editor.rope(), self.panes.get(path).map(|pane| pane.fold_lex()).unwrap_or_else(troupe_editor::fold::Lex::c_like))
         };
         let Some(span) = troupe_editor::fold::opening(&spans, line) else { return };
         let Some(pane) = self.panes.get_mut(path) else { return };
@@ -511,20 +548,20 @@ impl Editors {
             }
             let edit_line = doc.editor.rope().char_to_line(doc.editor.selection().range().start);
             let before_lines = doc.editor.len_lines();
-            if !find::replace_next(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now) {
-                return;
-            }
+            let lex = pane.fold_lex();
+            let replaced = find::replace_next(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now);
+            // A miss still selects the next match. That selection can sit inside a fold.
             has_folds.then(|| {
-                let delta = doc.editor.len_lines() as isize - before_lines as isize;
+                let delta = if replaced { doc.editor.len_lines() as isize - before_lines as isize } else { 0 };
                 let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
-                let spans = troupe_editor::fold::spans(doc.editor.rope());
+                let spans = troupe_editor::fold::spans_with(doc.editor.rope(), lex);
                 (edit_line, delta, caret, spans)
             })
         };
         if let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
             if let Some((edit_line, delta, caret, spans)) = fold_touch {
-                pane.retarget_closed(edit_line, delta, caret, &spans);
+                pane.retarget_closed(edit_line, delta, false, caret, &spans);
             }
         }
     }

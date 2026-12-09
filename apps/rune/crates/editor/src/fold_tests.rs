@@ -54,6 +54,23 @@ fn a_block_comment_and_a_colon_block_fold() {
 }
 
 #[test]
+fn two_lifetimes_on_one_line_do_not_hide_the_brace() {
+    let text = "struct S<'a> { x: &'a str,\n}\n";
+    let found = fold::spans_with(&Rope::from_str(text), fold::Lex::for_language(Some("rust")));
+    assert_eq!(lines(&found), vec![(0, 2)]);
+}
+
+#[test]
+fn a_python_hash_comment_does_not_close_the_list() {
+    let text = "values = [\n    1, # ]\n    2,\n]\n";
+    let found = fold::spans_with(
+        &Rope::from_str(text),
+        fold::Lex::for_language(Some("python")),
+    );
+    assert_eq!(lines(&found), vec![(0, 4)]);
+}
+
+#[test]
 fn a_stray_apostrophe_does_not_hide_the_next_block() {
     let rust = "fn f(x: &'a str) {\n    let x = 1;\n}\n";
     assert_eq!(lines(&spans(rust)), vec![(0, 3)]);

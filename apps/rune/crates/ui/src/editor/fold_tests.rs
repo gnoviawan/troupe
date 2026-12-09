@@ -155,6 +155,49 @@ fn replace_all_drops_folds_when_matches_sit_on_several_lines() {
 }
 
 #[test]
+fn undo_moves_a_fold_that_a_newline_above_it_pushed_down() {
+    let path = "/p/src/app.ts";
+    let mut e = loaded(path, "top\nfn a() {\n  if ok {\n    x\n  }\n}\n");
+    e.toggle_fold(path, 1);
+    assert!(e.panes[path].closed.contains(&1));
+    let at = e.docs.docs[path].editor.rope().line_to_char(1);
+    e.apply(
+        path,
+        troupe_editor::Command::Select(troupe_editor::Selection::caret(at)),
+    );
+    e.apply(path, troupe_editor::Command::Insert("\n".into()));
+    assert!(
+        e.panes[path].closed.contains(&2),
+        "{:?}",
+        e.panes[path].closed
+    );
+    let end = e.docs.docs[path].editor.rope().len_chars();
+    e.apply(
+        path,
+        troupe_editor::Command::Select(troupe_editor::Selection::caret(end)),
+    );
+    e.apply(path, troupe_editor::Command::Undo);
+    assert_eq!(
+        e.panes[path].closed.iter().copied().collect::<Vec<_>>(),
+        vec![1]
+    );
+}
+
+#[test]
+fn replace_next_opens_a_fold_when_it_only_selects_the_match() {
+    let path = "/p/src/app.ts";
+    let mut e = loaded(path, "fn b() {\n  zz\n}\n");
+    e.toggle_fold(path, 0);
+    e.open_find(path, true);
+    e.panes.get_mut(path).unwrap().find.as_mut().unwrap().query = rune::TextEdit::new("zz");
+    e.replace_next(path);
+    assert!(
+        e.panes[path].closed.is_empty(),
+        "the selected match was inside the fold"
+    );
+}
+
+#[test]
 fn a_reload_drops_folds() {
     let path = "/p/src/app.ts";
     let mut e = loaded(path, TWO);
