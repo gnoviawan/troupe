@@ -163,14 +163,14 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .items_center()
                 .child(
                     field(t, &v.key, format!("Name of {name}"), "KEY", true, phone)
-                        .key("key")
+                        .key(format!("env-key-{i}"))
                         .w_frac(0.4)
                         .min_w(0.0)
                         .on_edit_menu(move |s: &mut State| &mut s.project_ui.env[i].key),
                 )
                 .child(
                     field(t, &v.value, format!("Value of {name}"), "value", true, phone)
-                        .key("value")
+                        .key(format!("env-value-{i}"))
                         .grow(1.0)
                         .min_w(0.0)
                         .on_edit_menu(move |s: &mut State| &mut s.project_ui.env[i].value),
@@ -225,7 +225,7 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
                 .items_center()
                 .child(
                     field(t, d, format!("Path of {name}"), "node_modules", true, false)
-                        .key("path")
+                        .key(format!("dir-path-{i}"))
                         .grow(1.0)
                         .min_w(0.0)
                         .on_edit_menu(move |s: &mut State| &mut s.project_ui.dirs[i]),

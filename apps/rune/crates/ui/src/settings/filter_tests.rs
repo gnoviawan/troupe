@@ -43,7 +43,7 @@ fn rect(rt: &Runtime<S>, suffix: &str) -> [f32; 4] {
 fn the_search_glyph_is_centred_in_the_field() {
     for coarse in [false, true] {
         let rt = run(coarse);
-        let (f, g) = (rect(&rt, "input"), rect(&rt, "search-icon"));
+        let (f, g) = (rect(&rt, "flt-input"), rect(&rt, "search-icon"));
         let (fc, gc) = (f[1] + f[3] / 2.0, g[1] + g[3] / 2.0);
         assert!((fc - gc).abs() < 0.6, "coarse {coarse}: field {f:?}, glyph {g:?}");
         assert_eq!(g[0] - f[0], 10.0, "left-2.5: {f:?} {g:?}");
@@ -66,7 +66,7 @@ fn a_focused_filter_shows_its_focus_edge_after_a_click() {
     let t = theme::tokens("termul", true);
     let ring = t.colors.focus_ring;
     let mut rt = run(false);
-    let f = rect(&rt, "input");
+    let f = rect(&rt, "flt-input");
     let probe = |rt: &Runtime<S>| {
         let (px, w) = paint(rt);
         let (x, y) = (f[0] as u32, (f[1] + f[3] / 2.0) as u32);

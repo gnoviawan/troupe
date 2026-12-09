@@ -3,7 +3,6 @@
 //! row's actions sheet (`MobileRecentsActionsSheet`): Rename for a quick chat, Copy chat
 //! reference, Close chat for an open chat, and Delete chat.
 
-use ui::overlay::FieldMenu as _;
 use model::chats::Chat;
 use model::phone_shell::{self, Group};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, text_input};
@@ -168,7 +167,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
-            .on_edit_menu(|s: &mut State| s.phone.chat_rename.get_or_insert_with(TextEdit::default))
+            .on_edit(|s: &mut State| s.phone.chat_rename.get_or_insert_with(TextEdit::default))
             .on_submit(|s: &mut State, _tx: &mut Tx| {
                 if s.recents_end_rename(true) {
                     s.close(RECENTS);
