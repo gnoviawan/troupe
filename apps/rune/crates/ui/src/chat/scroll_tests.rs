@@ -182,6 +182,25 @@ fn opening_a_chat_at_its_end_loads_nothing_older() {
 }
 
 #[test]
+fn a_page_in_flight_shows_loading_earlier_messages() {
+    let mut rt = chat(4);
+    rt.update_if(|s, _| {
+        let mut ids = NoIds;
+        acp::step(
+            &mut s.acp,
+            acp::Event::LoadOlderMessages("c1".into(), 50),
+            &mut acp::Env { now: 0.0, ids: &mut ids, server_history: true },
+        );
+        true
+    });
+    settle(&mut rt);
+    let shown = rt.elements().into_iter().any(|element| {
+        !element.exiting && element.text.as_deref() == Some("Loading earlier messages")
+    });
+    assert!(shown, "the transcript shows the spinner line while the page loads");
+}
+
+#[test]
 fn scrolling_up_to_the_first_row_pages_older_messages_in() {
     let mut rt = chat(30);
     scroll_to_top(&mut rt);

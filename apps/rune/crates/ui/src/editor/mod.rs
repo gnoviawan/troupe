@@ -10,6 +10,7 @@ mod frontmatter;
 mod keys;
 mod markdown;
 mod outline;
+mod outline_menu;
 mod view;
 mod view_find;
 
@@ -35,6 +36,7 @@ use troupe_editor::{Command, Selection};
 pub use keys::Outcome;
 pub use markdown::{is_markdown, is_svg, svg_points};
 pub use model::editor::html_preview::Mode as HtmlMode;
+pub use outline_menu::layer;
 pub use view::{LINE, PreviewHost, surface_key, view, view_with};
 pub(crate) use view::unavailable;
 
@@ -279,6 +281,8 @@ pub struct Editors {
     pub svg: Option<std::rc::Rc<dyn Fn(&str) -> rune::Image>>,
     /// Shared Markdown outline settings (`toc-settings-store`).
     pub toc: TocSettings,
+    /// The file whose outline depth menu is open (`OutlineDepthMenu`).
+    pub toc_menu: Option<String>,
     /// The app's Save file binding, which saves the buffer before any editor key sees it.
     pub save_shortcut: Option<SaveShortcut>,
     /// A save that landed: the tab shows its check until this epoch millisecond.
@@ -460,6 +464,9 @@ impl Editors {
         if self.focused.as_deref() == Some(path) {
             self.focused = None;
         }
+        if self.toc_menu.as_deref() == Some(path) {
+            self.toc_menu = None;
+        }
         self.step(Event::Close { path: path.to_owned() });
     }
 
@@ -468,10 +475,28 @@ impl Editors {
         self.toc.open = !self.toc.open;
     }
 
-    /// Cycles the shared outline depth through H1 to H6. The React control is a menu; this
-    /// compact control keeps the same state until Rune's editor has its own overlay layer.
-    pub fn cycle_toc_depth(&mut self, _path: &str) {
-        self.toc.depth = if self.toc.depth >= 6 { 1 } else { self.toc.depth + 1 };
+    /// Sets the shared outline depth (`onMaxHeadingLevelChange`), H1 to H6.
+    pub fn set_toc_depth(&mut self, level: u8) {
+        self.toc.depth = level.clamp(1, 6);
+    }
+
+    /// Opens or closes `path`'s outline depth menu.
+    pub fn toggle_toc_menu(&mut self, path: &str) {
+        self.toc_menu = match self.toc_menu.as_deref() {
+            Some(open) if open == path => None,
+            _ => Some(path.to_owned()),
+        };
+    }
+
+    pub fn close_toc_menu(&mut self) {
+        self.toc_menu = None;
+    }
+
+    /// "Collapse all" and "Expand all": `path`'s outline collapses exactly `keys`.
+    pub fn set_toc_collapsed(&mut self, path: &str, keys: impl IntoIterator<Item = String>) {
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.toc.collapsed = keys.into_iter().collect();
+        }
     }
 
     pub fn toggle_toc_collapsed(&mut self, path: &str, key: &str) {

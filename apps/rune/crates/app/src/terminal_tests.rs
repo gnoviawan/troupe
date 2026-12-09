@@ -607,3 +607,60 @@ fn a_font_size_change_refits_a_measured_live_terminal() {
     s.pump_terminals(2.0);
     assert_eq!(resize_payloads(&s).len(), 2, "the same size does not resize again");
 }
+
+/// The `write` payloads sent to terminal `id`, joined.
+fn written_to(s: &crate::State, id: &str) -> String {
+    s.terms
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            client::terminal::Command::Call { kind: troupe_protocol::terminal::WebTerminalRequestType::Write, payload, .. }
+                if payload["terminalId"] == id =>
+            {
+                payload["data"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// #2622: a new terminal takes the keys at once, as React's `ConnectedTerminal` focuses on
+/// mount, so typing straight after New terminal reaches the shell with no click first.
+#[test]
+fn a_new_terminal_takes_keyboard_focus_and_the_next_keys() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, _| {
+        // The test has no terminal link to open cells with, so the view stands in for them.
+        s.terms.views.insert("pty-2".into(), crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)))));
+        spawned(s, 90, "pty-2");
+        assert_eq!(s.terms.focus_new.as_deref(), Some("pty-2"), "the new tab is the active pane's active tab");
+        true
+    });
+    rt.update_if(|s, tx| {
+        s.focus_new_terminal(tx);
+        true
+    });
+    rt.frame(0.05);
+    assert_eq!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-2"), "no click needed");
+    assert_eq!(rt.state.terms.focused.as_deref(), Some("pty-2"));
+    for ch in "ls".chars() {
+        rt.key(rune::KeyEvent { key: rune::Key::Text(ch.to_string()), mods: rune::Mods::default() });
+    }
+    rt.invalidate();
+    rt.frame(0.1);
+    assert_eq!(written_to(&rt.state, "pty-2"), "ls", "the keys reach the new shell");
+}
+
+/// A spawn that lands behind another tab (its pane is not the active one) leaves focus alone.
+#[test]
+fn a_terminal_that_is_no_longer_the_active_tab_does_not_take_focus() {
+    let mut rt = crate::term_select::tests::shown(b"one");
+    rt.update_if(|s, tx| {
+        s.terms.focus_new = Some("pty-gone".into());
+        s.focus_new_terminal(tx);
+        assert!(s.terms.focus_new.is_none(), "asked once");
+        true
+    });
+    rt.frame(0.05);
+    assert_ne!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-gone"));
+}

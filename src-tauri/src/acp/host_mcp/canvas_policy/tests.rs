@@ -694,7 +694,7 @@ fn editor_with_team_library(url: &str) -> figcraft_mcp::Headless {
     let mut writer = zip::ZipWriter::new(&mut linked);
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).unwrap();
-        let name = entry.name().to_string();
+        let name = entry.name().unwrap().to_string();
         let mut data = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
         if name == "document.json" {
