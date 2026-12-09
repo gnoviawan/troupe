@@ -8,14 +8,22 @@
 //! broken-image glyph and the alt text.
 //!
 //! The bytes of reads and fetches stay with their picture so Download saves them as shown.
+//!
+//! The store keeps what it decoded up to a memory budget (#2468). Past it, the pictures used
+//! longest ago go first, never one drawn since the last poll; a picture that goes is read again
+//! when it shows again.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use model::chat_media::ImageSource;
 use rune::{Image, ImageCache, Waker};
+
+/// What the store keeps before it lets the least recently used pictures go: decoded pixels
+/// plus read bytes.
+pub const BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 /// What the app reads next for the chat's pictures.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -40,6 +48,11 @@ pub struct ChatImages {
     /// A 1×1 picture held so a video or audio image can be replaced by its player.
     /// Kept alive: the web decoder drops a picture nobody holds.
     clip_mark: RefCell<Option<Image>>,
+    /// The poll each key was last asked for or loaded in.
+    used: RefCell<HashMap<String, u64>>,
+    /// The poll count: `take_wanted` runs once per poll.
+    tick: Cell<u64>,
+    budget: Cell<usize>,
 }
 
 impl ChatImages {
@@ -51,12 +64,16 @@ impl ChatImages {
             wanted: RefCell::default(),
             reading: RefCell::default(),
             clip_mark: RefCell::default(),
+            used: RefCell::default(),
+            tick: Cell::new(0),
+            budget: Cell::new(BUDGET_BYTES),
         })
     }
 
     /// The picture for the source key `src`, decoded once per source; None while a read is on
     /// its way and for a source that has none.
     pub fn get(&self, src: &str) -> Option<Image> {
+        self.touch(src);
         if let Some(found) = self.seen.borrow().get(src) {
             return found.clone();
         }
@@ -107,8 +124,61 @@ impl ChatImages {
         None
     }
 
-    /// Moves the keys asked for into reading and returns them by where they come from.
+    fn touch(&self, key: &str) {
+        self.used.borrow_mut().insert(key.to_owned(), self.tick.get());
+    }
+
+    /// Sets the memory budget; tests use a small one.
+    pub fn set_budget(&self, bytes: usize) {
+        self.budget.set(bytes);
+    }
+
+    /// What a kept picture costs: its decoded pixels (once decoded) and its read bytes.
+    fn cost(&self, key: &str, image: Option<&Image>) -> usize {
+        let pixels = image.and_then(Image::size).map_or(0, |[w, h]| w as usize * h as usize * 4);
+        pixels + self.bytes.borrow().get(key).map_or(0, |b| b.len())
+    }
+
+    /// Lets the least recently used pictures go until the rest fit the budget. A picture asked
+    /// for since the last poll stays even over budget: it is on screen.
+    fn trim(&self) {
+        let now = self.tick.get();
+        let mut costs: Vec<(u64, String, usize)> = self
+            .seen
+            .borrow()
+            .iter()
+            .map(|(key, image)| {
+                let used = self.used.borrow().get(key).copied().unwrap_or(0);
+                (used, key.clone(), self.cost(key, image.as_ref()))
+            })
+            .collect();
+        let mut total: usize = costs.iter().map(|(_, _, cost)| cost).sum();
+        if total <= self.budget.get() {
+            return;
+        }
+        costs.sort();
+        let mut dropped = 0;
+        for (used, key, cost) in costs {
+            if total <= self.budget.get() || used >= now {
+                break;
+            }
+            if cost == 0 {
+                continue;
+            }
+            self.seen.borrow_mut().remove(&key);
+            self.bytes.borrow_mut().remove(&key);
+            self.used.borrow_mut().remove(&key);
+            total -= cost;
+            dropped += 1;
+        }
+        log::info!("[chat] let {dropped} chat picture(s) go to stay within the image budget");
+    }
+
+    /// Moves the keys asked for into reading and returns them by where they come from. Runs
+    /// once per poll, so it also keeps the store within its budget.
     pub fn take_wanted(&self) -> Wanted {
+        self.trim();
+        self.tick.set(self.tick.get() + 1);
         let wanted = std::mem::take(&mut *self.wanted.borrow_mut());
         let mut reading = self.reading.borrow_mut();
         let mut out = Wanted::default();
@@ -126,6 +196,7 @@ impl ChatImages {
         if !self.reading.borrow_mut().remove(key) {
             return false;
         }
+        self.touch(key);
         let image = bytes.map(|b| {
             let shared: Arc<[u8]> = b.into();
             self.bytes
