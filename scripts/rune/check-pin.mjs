@@ -85,8 +85,16 @@ export function check(toml, pin) {
 // (`name = { git = "...", rev = "..." }`), a dependency subtable
 // (`[dependencies.name]` with `git` and `rev` lines), dotted keys
 // (`name.git = "..."`), and bare, single- or double-quoted keys and strings.
-const KEY_PART = /\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*/y
+const KEY_PART = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*/y
 const STRING = /\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*/y
+const ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' }
+
+// A TOML basic string's body with its escapes decoded (`\\u0069` is `i`).
+function decodeBasic(body) {
+  return body.replace(/\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(.))/g, (_, u4, u8, c) =>
+    u4 || u8 ? String.fromCodePoint(Number.parseInt(u4 ?? u8, 16)) : (ESCAPES[c] ?? c)
+  )
+}
 
 // A dotted TOML key at `pos` in `text`, as [parts, end] or null.
 function readKey(text, pos) {
@@ -95,7 +103,7 @@ function readKey(text, pos) {
     KEY_PART.lastIndex = pos
     const m = KEY_PART.exec(text)
     if (!m) return null
-    parts.push(m[1] ?? m[2] ?? m[3])
+    parts.push(m[1] !== undefined ? decodeBasic(m[1]) : (m[2] ?? m[3]))
     pos = KEY_PART.lastIndex
     if (text[pos] !== '.') return [parts, pos]
     pos += 1
@@ -106,7 +114,7 @@ function readKey(text, pos) {
 function readString(text, pos) {
   STRING.lastIndex = pos
   const m = STRING.exec(text)
-  return m ? [m[1] ?? m[2], STRING.lastIndex] : null
+  return m ? [m[1] !== undefined ? decodeBasic(m[1]) : m[2], STRING.lastIndex] : null
 }
 
 // The `key = value` pairs of one line: [[keyParts, value]], where a value is a

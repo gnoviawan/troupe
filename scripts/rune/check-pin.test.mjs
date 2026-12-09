@@ -170,3 +170,12 @@ test('a member crate reads quoted keys and dotted keys', () => {
   const urlWithHash = `[dependencies]\nrune-notify = { git = "${git}", rev = "${OTHER}" } # note\n`
   assert.match(checkMember(urlWithHash, PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
 })
+
+test('a member crate decodes escapes in basic-string keys and values', () => {
+  const escapedKey = `[dependencies.rune-notify]\n"g\\u0069t" = "https://github.com/anomalyco/rune"\nrev = "${OTHER}"\n`
+  assert.match(checkMember(escapedKey, PIN, 'desktop')[0], /rune-notify rev 0123.* != rune.pin/)
+  const escapedValue = `[dependencies]\nrune-notify = { git = "https://github.com/anomalyco/r\\u0075ne", "r\\U00000065v" = "${PIN}" }\n`
+  assert.deepEqual(checkMember(escapedValue, PIN, 'desktop'), [])
+  const literalKeepsBackslash = `[dependencies.rune-notify]\n'g\\u0069t' = "https://github.com/anomalyco/rune"\nrev = "${OTHER}"\n`
+  assert.deepEqual(checkMember(literalKeepsBackslash, PIN, 'desktop'), [])
+})
