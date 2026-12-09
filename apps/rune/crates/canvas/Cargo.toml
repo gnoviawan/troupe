@@ -22,3 +22,8 @@ rune = { workspace = true }
 serde_json = { workspace = true }
 # Rune does not re-export wgpu; this matches its `~30.0.1` so `Frame::format` is the same type.
 wgpu = { version = "~30.0.1", default-features = false }
+
+# `metal_tests.rs`: egui-wgpu on Rune's native Metal backend. Bump the rev with the `rune` pin.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+pollster = "1"
+rune-gpu = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }

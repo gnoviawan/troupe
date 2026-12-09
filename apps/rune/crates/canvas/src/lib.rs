@@ -16,6 +16,8 @@ mod slot;
 
 #[cfg(test)]
 mod engine_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod metal_tests;
 #[cfg(test)]
 mod pin_tests;
 
