@@ -84,7 +84,9 @@ impl FieldMenu for El {
             OPEN.with(|o| *o.borrow_mut() = Some(Request { at, selected, field: None }));
             // The field takes the keyboard, as a browser's right-click focuses it, so the menu
             // hands focus back to it when it closes; a row focuses it again by its key.
-            tx.element_at(hit.0, hit.1, |_: &mut S, picked, tx| {
+            // Interactive targets only: a passive decoration drawn over the field, such as a
+            // search icon, is not the field the press went to.
+            tx.element_at_with(hit.0, hit.1, rune::Pick::new().interactive(true), |_: &mut S, picked, tx| {
                 let key = picked.and_then(|p| p.key().map(str::to_owned));
                 let Some(k) = key else {
                     // A row acts through the field's key; without one it could not act, so no

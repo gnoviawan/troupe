@@ -882,8 +882,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
-    changed |= state.chat_rename_blur_tick(focused.as_deref());
-    changed |= state.explorer_name_blur(focused.as_deref());
+    // The text field menu holds the keyboard while it is open: an inline rename or create
+    // it opened over is not blurred, as with the workspace rename below.
+    if !ui::overlay::text_menu::is_open() {
+        changed |= state.chat_rename_blur_tick(focused.as_deref());
+        changed |= state.explorer_name_blur(focused.as_deref());
+    }
     changed |= state.editors.frontmatter_blur(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
