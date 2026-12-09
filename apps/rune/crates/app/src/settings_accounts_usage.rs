@@ -177,9 +177,8 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
         .fill(c.foreground.alpha(0.06))
         .a11y_hidden()
         .child(crate::agent_icons::view(s, t, &provider_data(p), 14.0));
-    let mut head = row()
+    let mut identity = row()
         .key("head")
-        .w_full()
         .min_h(28.0)
         .gap(8.0)
         .items_center()
@@ -192,26 +191,28 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
                 .role("heading"),
         );
     if g.snapshot.is_some() && !failed {
-        head = head.child(
+        identity = identity.child(
             text(rules::count_text(accounts.len()))
                 .font(sans(12.0, 400.0, 16.0))
                 .color(c.muted_foreground)
                 .key("count"),
         );
     }
-    head = head.child(rune::el().key("spacer").grow(1.0));
     let checked = if p == Provider::Claude && !failed {
         rules::oldest_check(g.usage.values())
     } else {
         None
     };
-    let status = if g.refreshing {
+    let status_words = if g.refreshing {
         Some("Updating…".to_owned())
     } else {
         checked.map(|at| rules::format_checked(at, crate::editor_host::epoch_ms()))
     };
-    if let Some(words) = status {
-        head = head.child(
+    let mut status = row().key("status").gap(6.0).items_center();
+    let mut has_status = false;
+    if let Some(words) = status_words {
+        has_status = true;
+        status = status.child(
             text(words)
                 .font(sans(11.0, 400.0, 15.0))
                 .color(c.muted_foreground)
@@ -219,7 +220,8 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
         );
     }
     if p == Provider::Claude && !failed {
-        head = head.child(
+        has_status = true;
+        status = status.child(
             ui::quiet_icon_button(
                 t,
                 glyph("RefreshCw"),
@@ -232,34 +234,21 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
             .on_press(move |s: &mut State| s.accounts_usage(p, true)),
         );
     }
-    if !failed {
-        head = head.child(
-            Button::new("Add account")
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Xs)
-                .icon(glyph("Plus"))
-                .build(t)
-                .key("add-account")
-                .on_press(move |s: &mut State| s.accounts_open_add(p)),
-        );
-    }
-    let out = col()
-        .key(format!("{}-accounts", p.id()))
-        .role("group")
-        .label(p.heading())
-        .w_full()
-        .gap(12.0)
-        .items_stretch()
-        .child(head);
-    if g.loading {
-        return out.child(
-            text(format!("Loading {} accounts…", p.name()))
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .key("loading"),
-        );
-    }
-    if failed {
+    let add = (!failed).then(|| {
+        Button::new("Add account")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Xs)
+            .icon(glyph("Plus"))
+            .build(t)
+            .key("add-account")
+            .on_press(move |s: &mut State| s.accounts_open_add(p))
+    });
+    let body = if g.loading {
+        text(format!("Loading {} accounts…", p.name()))
+            .font(sans(12.0, 400.0, 16.0))
+            .color(c.muted_foreground)
+            .key("loading")
+    } else if failed {
         let why = g
             .error
             .as_ref()
@@ -271,9 +260,12 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
             .min_w(0.0)
             .gap(2.0)
             .child(
-                text(format!("{} accounts are not available right now", p.name()))
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.foreground),
+                text(format!(
+                    "{} accounts are not available right now",
+                    p.name()
+                ))
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.foreground),
             )
             .child(
                 text(format!(
@@ -290,40 +282,84 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
             .build(t)
             .key("retry")
             .on_press(move |s: &mut State| s.accounts_reload(p));
-        return out.child(
-            row()
-                .key("failed")
+        row()
+            .key("failed")
+            .w_full()
+            .py(16.0)
+            .gap(12.0)
+            .items_center()
+            .child(
+                rune::icon(glyph("WifiOff"), 16.0)
+                    .color(c.muted_foreground)
+                    .a11y_hidden(),
+            )
+            .child(words)
+            .child(retry)
+    } else {
+        let rows = accounts.iter().fold(
+            col()
+                .key("rows")
                 .w_full()
-                .py(16.0)
-                .gap(12.0)
-                .items_center()
-                .child(
-                    rune::icon(glyph("WifiOff"), 16.0)
-                        .color(c.muted_foreground)
-                        .a11y_hidden(),
-                )
-                .child(words)
-                .child(retry),
+                .px(16.0)
+                .radius(8.0)
+                .fill(c.card)
+                .border(1.0, c.border)
+                .items_stretch(),
+            |rows, a| rows.child(account_row(s, t, p, a, layer)),
+        );
+        let auto = g
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap["autoSwitch"].as_bool())
+            .unwrap_or(false);
+        col()
+            .key("cards")
+            .w_full()
+            .gap(12.0)
+            .items_stretch()
+            .child(rows)
+            .child(footer(t, p, accounts.len(), auto, g.saving_auto))
+    };
+    // Wide settings: the name, the usage time and Add account stack in the 240 px
+    // column. The account card sits beside that column, as React's split group.
+    if ui::settings::split() {
+        let mut left = col()
+            .key("identity")
+            .w(240.0)
+            .pt(4.0)
+            .gap(6.0)
+            .items_start()
+            .child(identity);
+        if has_status {
+            left = left.child(status);
+        }
+        if let Some(add) = add {
+            left = left.child(row().key("add").pt(6.0).child(add));
+        }
+        return ui::settings::split_row(
+            t,
+            &format!("{}-accounts", p.id()),
+            p.heading(),
+            left,
+            body.grow(1.0).min_w(0.0),
         );
     }
-    let rows = accounts.iter().fold(
-        col()
-            .key("rows")
-            .w_full()
-            .px(16.0)
-            .radius(8.0)
-            .fill(c.card)
-            .border(1.0, c.border)
-            .items_stretch(),
-        |rows, a| rows.child(account_row(s, t, p, a, layer)),
-    );
-    let auto = g
-        .snapshot
-        .as_ref()
-        .and_then(|snap| snap["autoSwitch"].as_bool())
-        .unwrap_or(false);
-    out.child(rows)
-        .child(footer(t, p, accounts.len(), auto, g.saving_auto))
+    let mut head = identity.child(rune::el().key("spacer").grow(1.0));
+    if has_status {
+        head = head.child(status);
+    }
+    if let Some(add) = add {
+        head = head.child(add);
+    }
+    col()
+        .key(format!("{}-accounts", p.id()))
+        .role("group")
+        .label(p.heading())
+        .w_full()
+        .gap(12.0)
+        .items_stretch()
+        .child(head)
+        .child(body)
 }
 
 /// The page.
