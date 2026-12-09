@@ -218,7 +218,9 @@ impl State {
                 self.strip_qr.sent = access;
                 self.strip_qr.face = Face::Loading;
                 log::info!("[shell] strip asks for a pairing code");
-                self.call(
+                // `pairing.create` is ledgered. `call` sends no commandId and the host
+                // refuses it (`invalid_command_id`).
+                self.command(
                     WsRequestType::PairingCreate,
                     json!({ "access": access.wire() }),
                     Pending::StripPairing(generation),

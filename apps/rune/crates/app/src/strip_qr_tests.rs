@@ -47,7 +47,7 @@ fn opening_the_strip_qr_asks_for_a_pairing_code() {
     assert!(rt.state.strip_qr.open);
     assert!(rt.state.sync.sent.iter().any(|command| matches!(
         command,
-        Command::Call { kind, payload, .. } if *kind == WsRequestType::PairingCreate && payload["access"] == "full-control"
+        Command::Call { kind, payload, ledgered, .. } if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "full-control"
     )));
     #[cfg(not(target_arch = "wasm32"))]
     assert!(
@@ -72,7 +72,7 @@ fn a_web_strip_without_server_config_asks_for_view_only() {
     });
     assert!(rt.state.sync.sent.iter().any(|command| matches!(
         command,
-        Command::Call { kind, payload, .. } if *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
+        Command::Call { kind, payload, ledgered, .. } if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
     )));
 }
 
@@ -89,8 +89,8 @@ fn a_loopback_page_uses_the_configured_write_flag() {
     assert!(
         rt.state.sync.sent.iter().any(|command| matches!(
             command,
-            Command::Call { kind, payload, .. }
-                if *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
+            Command::Call { kind, payload, ledgered, .. }
+                if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
         )),
         "loopback health admission does not enable Full control"
     );
@@ -105,7 +105,7 @@ fn a_loopback_page_uses_the_configured_write_flag() {
     });
     assert!(rt.state.sync.sent.iter().any(|command| matches!(
         command,
-        Command::Call { kind, payload, .. } if *kind == WsRequestType::PairingCreate && payload["access"] == "full-control"
+        Command::Call { kind, payload, ledgered, .. } if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "full-control"
     )));
 }
 
@@ -180,8 +180,8 @@ fn a_full_control_reply_is_dropped_when_only_view_only_is_allowed() {
         assert_ne!(s.strip_qr.face(), Face::Ready);
         assert!(s.sync.sent.iter().any(|command| matches!(
             command,
-            Command::Call { kind, payload, .. }
-                if *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
+            Command::Call { kind, payload, ledgered, .. }
+                if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
         )));
     });
     rt.frame(0.016);
