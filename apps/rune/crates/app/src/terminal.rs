@@ -96,6 +96,9 @@ pub struct TerminalUi {
     pub restored_names: BTreeMap<CallId, String>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
+    /// A terminal that just opened in the active pane's active tab and takes keyboard focus at
+    /// the next poll, as React's `ConnectedTerminal` focuses on mount.
+    pub focus_new: Option<String>,
     /// Focus as the last close-free poll saw it: Rune's focus rescue runs in the close's own
     /// commit, so the next poll cannot tell its landing spot from a control the user chose.
     pub focus_before_close: Option<String>,
@@ -359,9 +362,38 @@ impl State {
                 self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id.clone(), pane));
             }
         }
+        if self.shown_active_terminal().as_deref() == Some(s.id.as_str()) {
+            self.terms.focus_new = Some(s.id.clone());
+        }
         if let Some(name) = restored_name {
             self.terms.names.insert(s.id, name);
         }
+    }
+
+    /// The active pane's active tab, when it is a terminal this client shows.
+    fn shown_active_terminal(&self) -> Option<String> {
+        let active = &self.workspace.tree().active_pane_id;
+        model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .find(|leaf| &leaf.id == active)
+            .and_then(|leaf| leaf.tabs.iter().find(|tab| leaf.active_tab_id.as_deref() == Some(tab.id())))
+            .and_then(|tab| match tab {
+                Tab::Terminal { terminal_id, .. } if self.terms.views.contains_key(terminal_id) => Some(terminal_id.clone()),
+                _ => None,
+            })
+    }
+
+    /// A terminal that just opened takes the keys at once (`ConnectedTerminal`'s
+    /// `autoFocus && isActivePane && isVisible`), unless another tab took its place first.
+    pub(crate) fn focus_new_terminal(&mut self, tx: &mut Tx) {
+        let Some(id) = self.terms.focus_new.take() else { return };
+        if self.shown_active_terminal().as_deref() != Some(id.as_str()) {
+            log::info!("[term] {id} opened but is no longer the active tab; focus stays");
+            return;
+        }
+        log::info!("[term] {id} opened; it takes keyboard focus");
+        self.terms.focused = Some(id.clone());
+        tx.focus_when_shown(format!("terminal-surface-{id}"), false);
     }
 
     /// An SSH session's shell: its cells, attached with its claim from the start
@@ -487,16 +519,7 @@ impl State {
         if kept {
             return;
         }
-        let active = self.workspace.tree().active_pane_id.clone();
-        let target = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .find(|leaf| leaf.id == active)
-            .and_then(|leaf| leaf.tabs.iter().find(|tab| leaf.active_tab_id.as_deref() == Some(tab.id())))
-            .and_then(|tab| match tab {
-                Tab::Terminal { terminal_id, .. } if self.terms.views.contains_key(terminal_id) => Some(terminal_id.clone()),
-                _ => None,
-            });
-        if let Some(id) = target {
+        if let Some(id) = self.shown_active_terminal() {
             self.terms.focused = Some(id.clone());
             tx.focus_when_shown(format!("terminal-surface-{id}"), false);
         }

@@ -839,6 +839,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (qr_changed, next_qr) = state.strip_qr_tick();
     changed |= qr_changed;
     state.refocus_after_close(tx);
+    state.focus_new_terminal(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
