@@ -179,10 +179,11 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::whats_new::build(s, t, layer);
     // After the What's New scrim, so a right-click on a release-note link is selectable.
     crate::link_open::menu(s, t, layer);
-    // After every dialog, so a right-clicked field's menu draws above the dialog it sits in.
-    ui::overlay::text_menu::build::<State>(t, layer);
     s.browser_layer(t, layer);
     ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
+    // After every dialog (the browser's file chooser included), so a right-clicked field's
+    // menu draws above the dialog it sits in.
+    ui::overlay::text_menu::build::<State>(t, layer);
     // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`), and so does a
     // modal the frame built (the phone drawer). Floating panels don't.
     let overlay = overlay_open(layer);

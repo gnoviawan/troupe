@@ -5,7 +5,6 @@
 //! Follows the Troupe design system: semantic tokens only, no coloured left bars,
 //! neutral selection and badges, and 1:1 copy parity with the React client.
 
-use ui::overlay::FieldMenu as _;
 use model::device_trust::{
     DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, copy,
     device_display_state, format_device_access, format_device_last_seen_with, format_device_state,
@@ -481,7 +480,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
                 .fill(c.background)
                 .border(1.0, c.input)
                 .disabled(is_busy)
-                .on_edit_menu(move |s: &mut State| s.manual_code_edit(&dev_id))
+                .on_edit(move |s: &mut State| s.manual_code_edit(&dev_id))
                 .on_input_change(move |s: &mut State, _| s.sanitize_manual_code(&dev_id_change))
         };
         details = details.child(row().pt(4.0).items_center().gap(8.0).child(code_control));

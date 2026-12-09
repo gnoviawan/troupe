@@ -375,3 +375,35 @@ fn the_answer_carries_the_id_of_the_dialog_the_user_saw() {
     assert_eq!(sent.len(), 1);
     assert_eq!((sent[0]["dialogId"].clone(), sent[0]["action"].clone()), (json!(4), json!("accept")));
 }
+
+/// The file chooser dialog is built late in the frame: the text field menu draws after it, so
+/// a right-click on its Files input opens a menu whose rows act on that input.
+#[test]
+fn the_text_field_menu_draws_above_the_file_chooser() {
+    ui::overlay::text_menu::close();
+    let (mut s, tab) = live_tab();
+    s.browser.menu_point = Some((40.0, 60.0));
+    let mut tx = rune::Tx::default();
+    s.browser_context_action(&tab, ui::browser::ContextAction::ChooseFiles, &mut tx);
+    s.browser.panes.get_mut(&tab).unwrap().file_pick.as_mut().unwrap().edit = rune::TextEdit::new("docs/a.pdf");
+    let mut rt = render(s, (1280.0, 800.0));
+    let (x, y) = rt.find("browser-file-pick-input").expect("the Files input");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select All"))
+        .and_then(|e| e.key)
+        .expect("the Select All row");
+    let (x, y) = rt.find(&row).expect("the row on screen");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.064);
+    rt.frame(0.080);
+    let edit = &rt.state.browser.panes[&tab].file_pick.as_ref().expect("the chooser stays open").edit;
+    assert_eq!(edit.range(), (0, 10), "Select All reached the Files input");
+    ui::overlay::text_menu::close();
+}
