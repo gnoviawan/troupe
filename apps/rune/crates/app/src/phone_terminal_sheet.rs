@@ -6,6 +6,7 @@
 //! Report a bug; no New terminal, the header ✎ already is one), and Close terminal set apart
 //! below a divider.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::{Query, Reply, Tab};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, text_input};
 use theme::Tokens;
@@ -125,7 +126,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, name: &str) -> El {
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
-            .on_edit(|s: &mut State| {
+            .on_edit_menu(|s: &mut State| {
                 if s.phone.terminal_rename.is_none() {
                     s.phone.terminal_rename = Some((String::new(), TextEdit::default()));
                 }

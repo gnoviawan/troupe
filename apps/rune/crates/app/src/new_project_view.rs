@@ -2,6 +2,7 @@
 //! picker (`DirectoryPicker`). On a phone the fields and buttons are 44 px with 16 px text,
 //! and the footer stacks full width (`PHONE_MODAL_*`, `TOUCH_FIELD_CLASS`).
 
+use ui::overlay::FieldMenu as _;
 use model::new_project as np;
 use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -91,13 +92,13 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
                 .grow(1.0)
                 .min_w(0.0)
                 .autofocus()
-                .on_edit(|s: &mut State| &mut s.rail.project_path)
+                .on_edit_menu(|s: &mut State| &mut s.rail.project_path)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project()),
         )
         .child(browse);
     let name = field(t, &r.project_name, "My Project", "Project Name", phone)
         .key("project-name")
-        .on_edit(|s: &mut State| &mut s.rail.project_name)
+        .on_edit_menu(|s: &mut State| &mut s.rail.project_name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project());
     let existing = s.projects.store.projects.iter().map(|p| p.name.as_str());
     let warning = np::name_warning(&r.project_name.text, existing).map(|w| {

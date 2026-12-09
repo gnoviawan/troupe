@@ -1,5 +1,6 @@
 //! Trigger pill, `AgentTabStrip`, and search bar for `SelectorPanelV2`.
 
+use crate::overlay::FieldMenu as _;
 use model::selector::{PanelView, agent_tab_selected};
 use rune::{El, KeyEvent, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -183,7 +184,7 @@ pub(super) fn search_bar<S: 'static>(
     .placeholder("Search models…", c.muted_foreground)
     .color(c.foreground)
     .w_full()
-    .on_edit(rune::edit_access(move |s: &mut S| edit_access(s)))
+    .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)))
     .on_input_change(move |s: &mut S, tx: &mut Tx| {
         on_change(s, SelectorAct::SearchChanged, tx);
     })

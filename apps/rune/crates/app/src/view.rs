@@ -159,6 +159,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::keys::build(s, t, window.1, layer);
     crate::term_menu::build(s, t, layer);
     ui::editor::layer(s, editors, editors_mut, t, layer);
+    ui::overlay::text_menu::build::<State>(t, layer);
     crate::tool_strip::menu(s, t, layer);
     crate::strip_qr::overlay(s, t, layer);
     crate::term_close::build(s, t, phone, layer);

@@ -4,6 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
 use model::shortcuts::format_key_for_display;
@@ -415,7 +416,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
             s.palette_key(Some(step));
             true
         })
-        .on_edit(|s: &mut State| &mut s.palette.query);
+        .on_edit_menu(|s: &mut State| &mut s.palette.query);
     // `CommandInput`'s band: its hairline turns `focus-ring` while the field has focus.
     let mut band = vec![icon(search, 16.0).color(c.foreground).opacity(0.5).a11y_hidden(), field];
     if phone {

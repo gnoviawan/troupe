@@ -4,6 +4,7 @@
 //! track and `‹ i / N ›` pager, numbered rows, an Other row, Skip, and Next / Submit. A single
 //! pick moves on to the next question; Skip leaves the question unanswered.
 
+use crate::overlay::FieldMenu as _;
 use std::collections::BTreeMap;
 
 use model::acp::Event;
@@ -489,7 +490,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             .single_line()
             .grow(1.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut S| (h.form)(s, &rid).text(&name))
+            .on_edit_menu(move |s: &mut S| (h.form)(s, &rid).text(&name))
             .on_input_change(move |s: &mut S, _tx: &mut Tx| (h.form)(s, &rid2).question_other_changed(&field))
             .on_submit(move |s: &mut S, _tx: &mut Tx| submit.primary(s))
             // A field keeps its arrows: Up back to the last option is the stepper's (`moveRow`).

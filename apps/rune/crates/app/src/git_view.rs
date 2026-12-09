@@ -3,6 +3,7 @@
 //! the git dialogs (`GitPanelDialogs.tsx`): discard, amend, create branch, the branch switch
 //! with uncommitted changes, and stash.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::Tab;
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
@@ -25,7 +26,7 @@ pub fn changes_panel(s: &State, t: &'static Tokens, touch: bool) -> El {
         .child(col().w_full().px(8.0).pt(8.0).pb(2.0).child(
             parts::filter_field(t, &s.git.filter, touch)
                 .key("git-filter")
-                .on_edit(|s: &mut State| &mut s.git.filter),
+                .on_edit_menu(|s: &mut State| &mut s.git.filter),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, touch, None));
     col()
@@ -136,7 +137,7 @@ fn summary_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: &str
     } else {
         let (edit, submit) = (cwd.to_owned(), cwd.to_owned());
         field
-            .on_edit(move |s: &mut State| s.git_draft_mut(&edit).0)
+            .on_edit_menu(move |s: &mut State| s.git_draft_mut(&edit).0)
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.git_commit_in(&submit, false))
     }
 }
@@ -159,7 +160,7 @@ fn description_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: 
         field.disabled(true)
     } else {
         let cwd = cwd.to_owned();
-        field.on_edit(move |s: &mut State| s.git_draft_mut(&cwd).1)
+        field.on_edit_menu(move |s: &mut State| s.git_draft_mut(&cwd).1)
     }
 }
 
@@ -539,7 +540,7 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .h(32.0)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.git.new_branch)
+        .on_edit_menu(|s: &mut State| &mut s.git.new_branch)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_create_branch());
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-branch-cancel").on_press(|s: &mut State| s.close(CREATE_BRANCH));
     let create = Button::new("Create & Switch")
@@ -595,7 +596,7 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .h(32.0)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.git.stash_message)
+        .on_edit_menu(|s: &mut State| &mut s.git.stash_message)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_stash_save());
     let untracked = row()
         .key("git-stash-untracked")
@@ -663,7 +664,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     let body = col()
         .w_full()
         .child(col().w_full().px(8.0).pb(8.0).child(
-            parts::filter_field(t, &s.git.filter, true).key("git-filter").on_edit(|s: &mut State| &mut s.git.filter),
+            parts::filter_field(t, &s.git.filter, true).key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, true, None));
     col()
@@ -702,7 +703,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
             if i == 1 { vec![row().grow(1.0), action] } else { vec![action] }
         }));
     let filter = col().w_full().px(8.0).pb(8.0).child(
-        parts::filter_field(t, &s.git.filter, false).key("git-tab-filter").on_edit(|s: &mut State| &mut s.git.filter),
+        parts::filter_field(t, &s.git.filter, false).key("git-tab-filter").on_edit_menu(|s: &mut State| &mut s.git.filter),
     );
     let list = ui::base::scroll_area::scroll_area(t, "git-tab-scroll", crate::git_change_list::change_list(s, t, cwd, false, Some(id))).grow(1.0).min_h(0.0);
     let side = col()

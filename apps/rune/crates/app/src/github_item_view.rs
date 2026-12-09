@@ -7,6 +7,7 @@
 //! the comment box is pinned under the page. Every write is followed by a re-read; merging asks
 //! first, as React does.
 
+use ui::overlay::FieldMenu as _;
 use std::rc::Rc;
 
 use model::github::{
@@ -595,7 +596,7 @@ fn composer(t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &crate::githu
     let field = if draft.posting {
         field
     } else {
-        field.on_edit(move |s: &mut State| {
+        field.on_edit_menu(move |s: &mut State| {
             let item = s.github_item_ui(&edit_at);
             let draft = match &edit_thread {
                 Some(id) => item.replies.entry(id.clone()).or_default(),

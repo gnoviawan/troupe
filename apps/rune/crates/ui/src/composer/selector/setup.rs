@@ -1,6 +1,7 @@
 //! Status blocks, busy confirmation, install state, in-picker agent setup and
 //! sign-in forms (`SelectorRows.tsx`, `PanelAgentSetup.tsx`, `SignInActions.tsx`).
 
+use crate::overlay::FieldMenu as _;
 use model::selector::{AgentTab, ModelStatus, SetupPhase};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -275,7 +276,7 @@ pub(super) fn sign_in_actions<S: 'static>(
             .border(0.5, c.border)
             // Masked: bullets as the key is typed; no copy, undo or accessible text.
             .secure()
-            .on_edit(rune::edit_access(move |s: &mut S| edit_access(s)));
+            .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)));
         let btn = Button::new(method.name.clone())
             .variant(if runnable.is_empty() && idx == 0 {
                 ButtonVariant::Default
@@ -317,7 +318,7 @@ pub(super) fn sign_in_actions<S: 'static>(
             .radius(6.0)
             .fill(c.input)
             .border(0.5, c.border)
-            .on_edit(rune::edit_access(move |s: &mut S| url_access(s)));
+            .on_edit_menu(rune::edit_access(move |s: &mut S| url_access(s)));
         let key_input = text_input(sign.gateway_key_edit, sans(12.0, 400.0, 16.0))
             .key(format!("{key}-gw-key"))
             .label("Gateway API key")
@@ -330,7 +331,7 @@ pub(super) fn sign_in_actions<S: 'static>(
             .fill(c.input)
             .border(0.5, c.border)
             .secure()
-            .on_edit(rune::edit_access(move |s: &mut S| key_access(s)));
+            .on_edit_menu(rune::edit_access(move |s: &mut S| key_access(s)));
         let can_submit = !disabled && !sign.gateway_url_edit.text.trim().is_empty();
         let btn = Button::new(gw.name.clone())
             .variant(if runnable.is_empty() && api_keys.is_empty() {
@@ -381,7 +382,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                 .border(0.5, c.border)
                 .secure()
                 .disabled(sign.factory_saving)
-                .on_edit(rune::edit_access(move |s: &mut S| edit_access(s)));
+                .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)));
             let can_save = !sign.factory_saving && !sign.factory_key_edit.text.trim().is_empty();
             let save_on = on.clone();
             let save_id = cid.clone();

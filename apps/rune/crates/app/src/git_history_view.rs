@@ -2,6 +2,7 @@
 //! History tab (`GitHistoryView` with its toolbar, scope and author menus, commit table and
 //! detail pane), and the commit diff tab (`CommitDiffTab`).
 
+use ui::overlay::FieldMenu as _;
 use model::git::graph::{self, DESKTOP_GEOMETRY, Geometry, GraphLayout};
 use model::workspace::Tab;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, icon, row, text};
@@ -414,7 +415,7 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
     let filter = ui::base::panel_styles::panel_field_h(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false, 28.0)
         .key(FILTER)
         .w(260.0)
-        .on_edit(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
+        .on_edit_menu(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
         .on_input_key(move |s: &mut State, key, tx| s.history_filter_key(&key_cwd, &key_tab, key, tx));
     let mut authors: Vec<String> = match s.history.log.get(cwd) {
         Some(Read::Ready(commits)) => commits.iter().map(|c| c.author.clone()).collect(),

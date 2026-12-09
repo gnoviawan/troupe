@@ -6,6 +6,7 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
+use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use std::collections::BTreeMap;
 
@@ -282,7 +283,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             s.history_key(Some(step));
             true
         })
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             s.terms.history.lit = 0;
             &mut s.terms.history.query
         });

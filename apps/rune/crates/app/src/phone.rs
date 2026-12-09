@@ -4,6 +4,7 @@
 //! (`MobileHeaderMoreSheet`, the project sheet, `MobileRecentsActionsSheet`). Each sheet and the
 //! drawer is one key on the back stack, so system back closes one per press.
 
+use ui::overlay::FieldMenu as _;
 use model::chats::Chat;
 use model::phone_shell::{self, Isolation};
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
@@ -463,7 +464,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .pr(12.0)
                 .radius(22.0)
                 .fill(c.secondary)
-                .on_edit(|s: &mut State| &mut s.phone.query),
+                .on_edit_menu(|s: &mut State| &mut s.phone.query),
         )
         .child(
             el().absolute(12.0, 15.0)

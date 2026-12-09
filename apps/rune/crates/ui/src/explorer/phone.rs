@@ -3,6 +3,7 @@
 //! folder's rows. A folder row goes into the folder, a file row opens the file, and each row's
 //! ⋯ opens its actions (the app's bottom sheet: Rename, Duplicate, Delete).
 
+use crate::overlay::FieldMenu as _;
 use model::explorer::{Entry, Event, Inline, Kind, Listing, parent_of};
 use rune::{El, Key, ScrollSpec, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -255,7 +256,7 @@ fn name_field<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, label
         .px(12.0)
         .radius(6.0)
         .border(1.0, c.input)
-        .on_edit(move |s: &mut S| &mut lens(s).name)
+        .on_edit_menu(move |s: &mut S| &mut lens(s).name)
         .on_input_key(move |s: &mut S, key, _tx| match key.key {
             Key::Enter => {
                 lens(s).submit();

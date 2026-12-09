@@ -3,6 +3,7 @@
 //! pasted redirect addresses are credentials in transit: they cross only to the
 //! host route that needs them and are never logged.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
@@ -358,7 +359,7 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
         .disabled(browser.delivering)
         .build(t)
         .key("redirect")
-        .on_edit(move |s: &mut State| &mut s.agent_auth.browsers.entry(input_agent.clone()).or_default().redirect)
+        .on_edit_menu(move |s: &mut State| &mut s.agent_auth.browsers.entry(input_agent.clone()).or_default().redirect)
         .on_submit({
             let agent_id = agent_id.to_owned();
             move |s: &mut State, _tx: &mut Tx| {

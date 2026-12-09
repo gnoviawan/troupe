@@ -4,6 +4,7 @@
 //! over the tray (`composer-menu.tsx`). The host keeps the field's `TextEdit` and decides what
 //! each press does through [`Hooks`].
 
+use crate::overlay::FieldMenu as _;
 use std::rc::Rc;
 
 use rune::{ClipboardContent, El, KeyEvent, PillStyle, TextEdit, Tx, col, el, icon, row, text, text_input};
@@ -298,7 +299,7 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
         .color(c.foreground)
         .w_full()
         .pill_style(move |id| pill_look(t, id))
-        .on_edit(rune::edit_access(move |s: &mut S| edit(s)))
+        .on_edit_menu(rune::edit_access(move |s: &mut S| edit(s)))
         .on_input_change(move |s: &mut S, tx| change(s, tx))
         .on_input_key(move |s: &mut S, k, tx| key(s, k, tx))
         .on_input_paste(move |s: &mut S, content, tx| paste(s, content, tx))

@@ -2,6 +2,7 @@
 //! `AskUserQuestion` (the `QuestionStepper` chrome) in place of the composer. Both answer
 //! through the model's actions (`respondPermission`, `answerQuestion`).
 
+use crate::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::acp::Event;
@@ -568,7 +569,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .single_line()
             .grow(1.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut S| (lenses.reader_mut)(s).picks.other(&qid))
+            .on_edit_menu(move |s: &mut S| (lenses.reader_mut)(s).picks.other(&qid))
             .on_submit(move |s: &mut S, _tx: &mut rune::Tx| {
                 let values = (lenses.reader_mut)(s).picks.answer(&sent, multi);
                 if values.is_empty() {

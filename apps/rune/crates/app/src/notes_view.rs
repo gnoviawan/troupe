@@ -2,6 +2,7 @@
 //! the chat's note cards newest-on-top, excerpt wells that jump back to their source message,
 //! comment editing, deletion with undo, and the foot's quick-add field.
 
+use ui::overlay::FieldMenu as _;
 use model::note_markdown::{CheckItem, NoteSegment};
 use model::notes::{self, NoteColor, NoteKind, ThreadNote};
 use rune::{Color, El, Key, col, el, row, text, text_input};
@@ -127,7 +128,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .fill(c.card)
             .border(1.0, c.field_border)
             .focus_within_ring(1.0, -1.0, c.focus_ring)
-            .on_edit(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(""))));
+            .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.edits.entry(edit_id.clone()).or_insert_with(|| rune::TextEdit::new(""))));
         let save_chat = edit_chat.clone();
         let save_id = id.clone();
         let buttons = row()
@@ -194,7 +195,7 @@ fn quick_add_field(t: &'static Tokens, chat: &str, draft: &rune::TextEdit, phone
         .min_h(if phone { 40.0 } else { 28.0 })
         .px(10.0)
         .py(5.0)
-        .on_edit(rune::edit_access(move |s: &mut State| s.chat.notes.draft_mut(&chat_edit)))
+        .on_edit_menu(rune::edit_access(move |s: &mut State| s.chat.notes.draft_mut(&chat_edit)))
         .on_input_key(move |s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
             if key.key == Key::Enter && !key.mods.shift {
                 s.submit_note(&chat_key);

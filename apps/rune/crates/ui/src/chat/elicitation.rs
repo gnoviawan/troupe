@@ -4,6 +4,7 @@
 //! through the model's `respondElicitation`. A form shaped as an agent's question batch goes to
 //! the stepper in `elicitation_questions`.
 
+use crate::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
@@ -415,7 +416,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
                     if matches!(f.kind.as_str(), "number" | "integer") {
                         number_input(input, &rid, &name, hooks)
                     } else {
-                        input.on_edit(move |s: &mut S| (hooks.form)(s, &rid).text(&name))
+                        input.on_edit_menu(move |s: &mut S| (hooks.form)(s, &rid).text(&name))
                     }
                 }
             };
@@ -491,7 +492,7 @@ fn number_input<S: 'static>(input: El, rid: &str, name: &str, hooks: Hooks<S>) -
     let (key_id, key_name) = (rid.to_owned(), name.to_owned());
     input
         .role("spinbutton")
-        .on_edit(move |s: &mut S| (hooks.form)(s, &edit_id).text(&edit_name))
+        .on_edit_menu(move |s: &mut S| (hooks.form)(s, &edit_id).text(&edit_name))
         .on_input_change(move |s: &mut S, _tx: &mut Tx| {
             let edit = (hooks.form)(s, &change_id).text(&change_name);
             if let Some(kept) = number_chars(&edit.text) {

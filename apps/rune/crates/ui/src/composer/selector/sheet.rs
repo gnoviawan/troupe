@@ -8,6 +8,7 @@
 //! state is the desktop selector's ([`SelectorSpec`]); only the routes, the provider search, the
 //! Mode option, the model counts and the usage card are the sheet's own.
 
+use crate::overlay::FieldMenu as _;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -289,7 +290,7 @@ fn search_field<S: 'static>(
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
-        .on_edit(rune::edit_access(move |s: &mut S| access(s)))
+        .on_edit_menu(rune::edit_access(move |s: &mut S| access(s)))
         .on_input_change(on_change);
     row()
         .w_full()

@@ -2,6 +2,7 @@
 //! header, then, while a query is in it, the Content and Files tabs of the matches with the
 //! search's status and its truncation note.
 
+use crate::overlay::FieldMenu as _;
 use model::explorer::search::{FOLDED_MATCHES, FileHits, Tab, highlights, split_path};
 use rune::{El, Key, Span, Tx, col, el, icon, rich, row, text};
 use theme::Tokens;
@@ -32,7 +33,7 @@ pub fn field<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens) 
         .h(32.0)
         .pl(28.0)
         .pr(28.0)
-        .on_edit(move |s: &mut S| &mut lens(s).query)
+        .on_edit_menu(move |s: &mut S| &mut lens(s).query)
         .on_input_key(move |s: &mut S, key, tx| match key.key {
             Key::Escape if !lens(s).query.text.is_empty() => {
                 clear(s, lens, tx);

@@ -3,6 +3,7 @@
 //! actions (`explorer-header.tsx`), the row menu (`FileTreeContextMenu.tsx`) and the delete
 //! confirm.
 
+use crate::overlay::FieldMenu as _;
 use std::hash::{Hash, Hasher};
 
 use model::explorer::{Entry, Event, Inline, Kind, Listing, Nav, Row, Selection};
@@ -434,7 +435,7 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
         .radius(4.0)
         .border(1.0, c.border)
         .fill(c.card)
-        .on_edit(move |s: &mut S| &mut lens(s).name)
+        .on_edit_menu(move |s: &mut S| &mut lens(s).name)
         .on_input_key(move |s: &mut S, key, tx| match key.key {
             Key::Enter => {
                 let x = lens(s);

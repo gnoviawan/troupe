@@ -3,6 +3,7 @@
 //! `model::settings::custom_agents`; this module owns the in-dialog two-step arbitrary-command
 //! confirmation, icon selection and upload, and the optimistic save.
 
+use ui::overlay::FieldMenu as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -351,7 +352,7 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
         .disabled(ui.saving)
         .build(t)
         .key("json-input")
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             s.settings_ui.custom_agent.error = None;
             &mut s.settings_ui.custom_agent.json
         });

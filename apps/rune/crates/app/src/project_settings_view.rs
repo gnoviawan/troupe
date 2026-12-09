@@ -2,6 +2,7 @@
 //! and Worktree symlinks, and the footer that holds Save and Discard while the draft is dirty.
 //! Accounts and Browser are later units' pages. The window frame is `settings_view`.
 
+use ui::overlay::FieldMenu as _;
 use model::settings::project::{self, NO_SHELL};
 use rune::{El, TextEdit, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -59,8 +60,8 @@ fn responsive(t: &Tokens, phone: bool, key: &str, label: &str, description: &str
 fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let ui = &s.project_ui;
     let sized = |e: El| if phone { e.grow(1.0).min_w(0.0) } else { e.w(240.0) };
-    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit(|s: &mut State| &mut s.project_ui.name));
-    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit(|s: &mut State| &mut s.project_ui.path));
+    let name = sized(field(t, &ui.name, "Name".into(), "", false, phone).key("project-name").on_edit_menu(|s: &mut State| &mut s.project_ui.name));
+    let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit_menu(|s: &mut State| &mut s.project_ui.path));
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Outline)
         .size(ButtonSize::Sm)
@@ -165,14 +166,14 @@ fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                         .key("key")
                         .w_frac(0.4)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].key),
+                        .on_edit_menu(move |s: &mut State| &mut s.project_ui.env[i].key),
                 )
                 .child(
                     field(t, &v.value, format!("Value of {name}"), "value", true, phone)
                         .key("value")
                         .grow(1.0)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.env[i].value),
+                        .on_edit_menu(move |s: &mut State| &mut s.project_ui.env[i].value),
                 )
                 .child(remove_button(t, format!("Remove {name}"), phone).on_press(move |s: &mut State| s.remove_env_var(i)))
         })
@@ -227,7 +228,7 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
                         .key("path")
                         .grow(1.0)
                         .min_w(0.0)
-                        .on_edit(move |s: &mut State| &mut s.project_ui.dirs[i]),
+                        .on_edit_menu(move |s: &mut State| &mut s.project_ui.dirs[i]),
                 )
                 .child(remove_button(t, format!("Remove {name}"), false).on_press(move |s: &mut State| s.remove_symlink_dir(i)))
         })
