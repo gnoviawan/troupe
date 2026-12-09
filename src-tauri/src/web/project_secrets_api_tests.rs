@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Method, Request};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use super::{RouteState, router};
+use super::{router, RouteState};
 use crate::secrets::{ProjectSecretStore, SecretError};
 use crate::web::auth::principal::DevicePrincipal;
 use crate::web::auth::registry::{Access, Approval};
@@ -54,8 +54,7 @@ impl ProjectSecretStore for Memory {
 
 fn app(store: Arc<Memory>, flags: WriteFlags, peer: &str) -> axum::Router {
     let peer: SocketAddr = peer.parse().unwrap();
-    router::<()>(RouteState::new(store, flags))
-    .layer(MockConnectInfo(peer))
+    router::<()>(RouteState::new(store, flags)).layer(MockConnectInfo(peer))
 }
 
 fn open() -> WriteFlags {
@@ -213,6 +212,51 @@ async fn an_escaped_secret_is_stored_and_a_huge_body_is_refused() {
 }
 
 #[tokio::test]
+async fn a_unicode_escape_must_be_hex_digits() {
+    let store = Arc::new(Memory::default());
+    let app = app(store.clone(), open(), LOOPBACK);
+    let good = Request::builder()
+        .method(Method::PUT)
+        .uri("/host/project-secrets")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"projectId":"p-1","key":"TOKEN","value":"\u0041"}"#,
+        ))
+        .unwrap();
+    let response = app.clone().oneshot(good).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(
+        store
+            .map
+            .lock()
+            .unwrap()
+            .get("project:p-1:env:TOKEN")
+            .map(String::as_str),
+        Some("A")
+    );
+    let bad = Request::builder()
+        .method(Method::PUT)
+        .uri("/host/project-secrets")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"projectId":"p-1","key":"TOKEN","value":"\u+041"}"#,
+        ))
+        .unwrap();
+    let response = app.oneshot(bad).await.unwrap();
+    assert_eq!(response.status().as_u16(), 400);
+    assert_eq!(
+        store
+            .map
+            .lock()
+            .unwrap()
+            .get("project:p-1:env:TOKEN")
+            .map(String::as_str),
+        Some("A"),
+        "a non-hex escape does not replace the stored secret"
+    );
+}
+
+#[tokio::test]
 async fn a_trailing_comma_is_refused() {
     let store = Arc::new(Memory::default());
     let app = app(store.clone(), open(), LOOPBACK);
@@ -241,7 +285,7 @@ async fn a_view_only_device_cannot_read_a_secret() {
         allow_remote_writes: true,
         shared_live_writes_denied: false,
     };
-    let app = app(store, flags, LAN);
+    let router = app(store.clone(), flags, LAN);
     let mut request = Request::builder()
         .method(Method::GET)
         .uri("/host/project-secrets?projectId=p-1&key=TOKEN")
@@ -252,8 +296,22 @@ async fn a_view_only_device_cannot_read_a_secret() {
         access: Access::ViewOnly,
         approval: Approval::Approved,
     });
-    let response = app.oneshot(request).await.unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status().as_u16(), 403);
+
+    let full = router;
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri("/host/project-secrets?projectId=p-1&key=TOKEN")
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(DevicePrincipal::Device {
+        device_id: "desk".into(),
+        access: Access::FullControl,
+        approval: Approval::Approved,
+    });
+    let response = full.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
 }
 
 #[tokio::test]

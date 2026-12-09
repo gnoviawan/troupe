@@ -1,5 +1,5 @@
 use client::http::HttpError;
-use client::ws::Command;
+use client::ws::{Command, Output};
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
@@ -55,6 +55,35 @@ fn updates(rt: &Runtime<State>) -> Vec<Value> {
         .collect()
 }
 
+fn ack_prefs(rt: &mut Runtime<State>) {
+    edit(rt, |s| {
+        let call = s
+            .sync
+            .sent
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Command::Call {
+                    call,
+                    kind: WsRequestType::StoreWrite,
+                    payload,
+                    ..
+                } if payload["key"]
+                    .as_str()
+                    .is_some_and(|k| k.ends_with("/project-prefs")) =>
+                {
+                    Some(*call)
+                }
+                _ => None,
+            })
+            .expect("a project-prefs write");
+        s.apply(Output::Reply {
+            call,
+            result: Ok(None),
+        });
+    });
+}
+
 fn beta(rt: &Runtime<State>) -> &model::projects::Project {
     rt.state.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap()
 }
@@ -85,6 +114,8 @@ fn an_edit_shows_the_footer_and_save_sends_one_update_with_the_draft() {
     });
     tap(&mut rt, "add-env");
     tap(&mut rt, "save");
+    assert!(present(&rt, "settings-footer"), "the form stays dirty until the prefs write succeeds");
+    ack_prefs(&mut rt);
     assert_eq!(updates(&rt), vec![json!({ "projectId": "p-b", "name": "beta 2", "color": "red" })]);
     let p = beta(&rt);
     assert_eq!(p.client.env_vars.as_ref().map(|v| (v.len(), v[0].key.as_str())), Some((1, "API")), "the blank key is dropped, the other trimmed");
@@ -136,13 +167,15 @@ fn saving_a_secret_writes_a_placeholder_only_after_the_keychain_accepts_it() {
         .clone();
     assert_eq!(request.body.as_ref().and_then(|body| body["value"].as_str()), Some("raw-secret"));
     edit(&mut rt, move |s| s.project_secret_replied(call, Ok(Value::Null)));
+    assert!(present(&rt, "settings-footer"), "the form stays dirty until the prefs write succeeds");
+    ack_prefs(&mut rt);
     let record = prefs_records(&rt).pop().expect("the record is written after the keychain accepts the secret");
     let stored = &record["projects"]["p-b"]["envVars"][0];
     assert_eq!(stored["key"], "TOKEN");
     assert_eq!(stored["value"], "[REDACTED]");
     assert_eq!(stored["isSecret"], true);
     assert!(!record.to_string().contains("raw-secret"), "the raw secret is not in the record");
-    assert!(!present(&rt, "settings-footer"), "the form is clean once the secret is stored");
+    assert!(!present(&rt, "settings-footer"), "the form is clean once the prefs write succeeds");
 }
 
 #[test]

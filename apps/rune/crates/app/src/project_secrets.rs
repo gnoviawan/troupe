@@ -6,14 +6,14 @@
 //! This module puts them on the host write.
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::prefs::{ClientFields, REDACTED, Record, SecretName, SecretPut};
+use model::prefs::{ClientFields, Record, SecretName, SecretPut, REDACTED};
 use model::projects::Event as ProjectEvent;
 use model::settings::project::Draft;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
-use crate::State;
 use crate::host::Fetch;
 use crate::sync::PREFS_KEY;
+use crate::State;
 
 /// One keychain call. The secret value stays in the request body, not here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +81,10 @@ pub(crate) struct Gate {
     eager_drops: Vec<SecretName>,
     /// Send [`Self::eager_drops`] once the wire is idle.
     retry_eager: bool,
+    /// Placeholders whose keychain read failed. The next save asks again.
+    retry_loads: Vec<SecretName>,
+    /// A prefs write is on the wire. The form stays dirty until it succeeds.
+    awaiting_ack: bool,
     /// Secret calls sent and not yet answered.
     inflight: usize,
     told_drop: bool,
@@ -104,6 +108,7 @@ impl State {
         self.secrets.generation = self.secrets.generation.wrapping_add(1);
         self.secrets.refused = false;
         self.secrets.retry_eager = true;
+        self.retry_unloaded_secrets();
         let generation = self.secrets.generation;
         let mut puts = dedupe(record.apply_env(&self.projects.prefs.known));
         puts.extend(redacted_edits(
@@ -135,28 +140,36 @@ impl State {
         self.begin_secret_commit(queued);
     }
 
-    /// The prefs record write finished. Secret deletes run only after it succeeds.
+    /// The prefs record write finished. The form stays dirty until this succeeds.
+    /// Secret deletes run only after that, and only when no newer save can still
+    /// publish the same key.
     pub(crate) fn prefs_write_settled(&mut self, drops: Vec<SecretName>, ok: bool) {
         if !ok {
+            self.secrets.awaiting_ack = false;
             return;
         }
+        self.apply_saved_form();
+        self.secrets.awaiting_ack = false;
         let still: Vec<SecretName> = drops
             .into_iter()
-            .filter(|name| !self.known_has_secret(name))
+            .filter(|name| !self.secret_may_remain(name))
             .collect();
         for name in &still {
             self.secrets
                 .pending_drops
                 .retain(|kept| !same_name(kept, name));
         }
-        self.send_drops(still);
+        self.queue_drops(still);
     }
 
     /// The settings Save just ran. A secret store still in flight leaves the
     /// form dirty until it lands. The draft is applied only while this project
     /// is still the open form.
     pub(crate) fn note_settings_save(&mut self, project_id: &str, draft: Draft) {
-        if self.secrets.batch.is_some() || self.secrets.queued.is_some() {
+        if self.secrets.batch.is_some()
+            || self.secrets.queued.is_some()
+            || self.secrets.awaiting_ack
+        {
             self.secrets.form = Some(FormHold {
                 project_id: project_id.to_owned(),
                 draft,
@@ -207,7 +220,7 @@ impl State {
 
     /// A deleted project loses its keychain entries too.
     pub(crate) fn forget_project_secrets(&mut self, project_id: &str) {
-        let keys = self
+        let mut keys = self
             .projects
             .prefs
             .get(project_id)
@@ -219,6 +232,11 @@ impl State {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        for name in &self.secrets.pending_drops {
+            if name.project_id == project_id && !keys.iter().any(|key| key == &name.key) {
+                keys.push(name.key.clone());
+            }
+        }
         self.projects_step(ProjectEvent::ForgetProjectPrefs(project_id.to_owned()));
         self.omit_project_from_secret_saves(project_id);
         if keys.is_empty() {
@@ -277,6 +295,13 @@ impl State {
     fn loaded_secret(&mut self, project_id: &str, key: &str, result: Result<Value, HttpError>) {
         let Ok(value) = result else {
             log::warn!("[project-secrets] could not load a secret");
+            remember(
+                &mut self.secrets.retry_loads,
+                vec![SecretName {
+                    project_id: project_id.to_owned(),
+                    key: key.to_owned(),
+                }],
+            );
             return;
         };
         let Some(value) = value.as_str() else {
@@ -305,8 +330,57 @@ impl State {
         }
         if filled {
             note_held(&mut self.secrets, project_id, key, &value);
+            self.secrets
+                .retry_loads
+                .retain(|name| name.project_id != project_id || name.key != key);
         }
         self.merge_loaded_secret(project_id, key, &value);
+        self.patch_held_draft(project_id, key, &value);
+    }
+
+    fn retry_unloaded_secrets(&mut self) {
+        let loads = std::mem::take(&mut self.secrets.retry_loads);
+        for name in loads {
+            let still = self
+                .projects
+                .prefs
+                .get(&name.project_id)
+                .and_then(|fields| fields.env_vars.as_ref())
+                .is_some_and(|vars| {
+                    vars.iter().any(|var| {
+                        var.key == name.key && var.is_secret == Some(true) && var.value == REDACTED
+                    })
+                });
+            if !still {
+                continue;
+            }
+            let path = format!(
+                "/host/project-secrets?projectId={}&key={}",
+                query_component(&name.project_id),
+                query_component(&name.key)
+            );
+            self.secret_http(
+                HttpRequest::get(&path),
+                SecretCall::Load {
+                    project_id: name.project_id,
+                    key: name.key,
+                },
+            );
+        }
+    }
+
+    fn patch_held_draft(&mut self, project_id: &str, key: &str, value: &str) {
+        let Some(hold) = &mut self.secrets.form else {
+            return;
+        };
+        if hold.project_id != project_id {
+            return;
+        }
+        for var in &mut hold.draft.env_vars {
+            if var.key == key && var.is_secret == Some(true) && var.value == REDACTED {
+                var.value = value.to_owned();
+            }
+        }
     }
 
     fn put_finished(
@@ -365,7 +439,6 @@ impl State {
         }
         log::info!("[project-prefs] writing project prefs after secrets were stored");
         self.write_prefs_record(batch.record, batch.signature, batch.drops);
-        self.apply_saved_form();
     }
 
     fn begin_secret_commit(&mut self, queued: Queued) {
@@ -380,7 +453,6 @@ impl State {
         if puts.is_empty() {
             log::info!("[project-prefs] writing project prefs");
             self.write_prefs_record(record, signature, drops);
-            self.apply_saved_form();
             self.flush_secret_queue();
             return;
         }
@@ -436,9 +508,18 @@ impl State {
         let drops = std::mem::take(&mut self.secrets.eager_drops);
         let drops: Vec<SecretName> = drops
             .into_iter()
-            .filter(|name| !self.known_has_secret(name))
+            .filter(|name| !self.secret_may_remain(name))
             .collect();
         self.send_drops(drops);
+    }
+
+    fn queue_drops(&mut self, drops: Vec<SecretName>) {
+        if drops.is_empty() {
+            return;
+        }
+        remember(&mut self.secrets.eager_drops, drops);
+        self.secrets.retry_eager = true;
+        self.flush_secret_queue();
     }
 
     fn omit_project_from_secret_saves(&mut self, project_id: &str) {
@@ -487,6 +568,43 @@ impl State {
         })
     }
 
+    fn secret_may_remain(&self, name: &SecretName) -> bool {
+        fn record_has(record: &Record, name: &SecretName) -> bool {
+            record
+                .projects
+                .get(&name.project_id)
+                .and_then(|fields| fields.env_vars.as_ref())
+                .is_some_and(|vars| {
+                    vars.iter()
+                        .any(|var| var.key == name.key && var.is_secret == Some(true))
+                })
+        }
+        if self.known_has_secret(name) {
+            return true;
+        }
+        if let Some(batch) = &self.secrets.batch {
+            if record_has(&batch.record, name)
+                || batch
+                    .puts
+                    .iter()
+                    .any(|put| put.project_id == name.project_id && put.key == name.key)
+            {
+                return true;
+            }
+        }
+        if let Some(queued) = &self.secrets.queued {
+            if record_has(&queued.record, name)
+                || queued
+                    .puts
+                    .iter()
+                    .any(|put| put.project_id == name.project_id && put.key == name.key)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn apply_saved_form(&mut self) {
         if self.secrets.queued.is_some() {
             return;
@@ -501,6 +619,7 @@ impl State {
 
     fn write_prefs_record(&mut self, record: Record, signature: String, drops: Vec<SecretName>) {
         let value = serde_json::to_value(record).unwrap_or(Value::Null);
+        self.secrets.awaiting_ack = true;
         self.write(
             PREFS_KEY,
             value,

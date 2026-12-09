@@ -178,7 +178,7 @@ impl State {
         if self.unloaded_secret_was_renamed(&id, &env) {
             self.toast_error(
                 "Could not save project settings",
-                "A secret is still loading. Wait for it, then save again.",
+                "This secret has not loaded. Enter its value, or save again after it loads.",
             );
             return;
         }
@@ -194,9 +194,26 @@ impl State {
         if self.project_ui.inited.as_deref() != Some(project_id) {
             return;
         }
+        let mut matched = false;
         for row in &mut self.project_ui.env {
             if row.key.text == key && row.is_secret == Some(true) && row.value.text == REDACTED {
                 row.value = TextEdit::new(value).secure();
+                matched = true;
+            }
+        }
+        if !matched {
+            let placeholders = self
+                .project_ui
+                .env
+                .iter()
+                .filter(|row| row.is_secret == Some(true) && row.value.text == REDACTED)
+                .count();
+            if placeholders == 1 {
+                for row in &mut self.project_ui.env {
+                    if row.is_secret == Some(true) && row.value.text == REDACTED {
+                        row.value = TextEdit::new(value).secure();
+                    }
+                }
             }
         }
         for var in &mut self.project_ui.base.env_vars {

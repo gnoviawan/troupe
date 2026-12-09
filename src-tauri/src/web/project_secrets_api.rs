@@ -25,7 +25,7 @@ use crate::secrets::{self, ProjectSecretStore, SecretError};
 use crate::web::auth::principal::DevicePrincipal;
 use crate::web::auth::registry::Access;
 use crate::web::capabilities::WriteFlags;
-use crate::web::fs_api::{IpcBody, check_local_only};
+use crate::web::fs_api::{check_local_only, IpcBody};
 
 const LOG_TARGET: &str = "termul::web::project_secrets";
 const PATH: &str = "/host/project-secrets";
@@ -283,6 +283,9 @@ impl<'a> JsonObject<'a> {
 
     fn hex4(&mut self) -> Option<u32> {
         let hex = self.text.get(self.at..self.at + 4)?;
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
         let code = u32::from_str_radix(hex, 16).ok()?;
         self.at += 4;
         Some(code)
@@ -356,8 +359,13 @@ pub async fn put_secret(
     let value = request.value.clone();
     let project_id = request.project_id.clone();
     let key = request.key.clone();
-    let _order = state.order.lock().await;
-    let result = match tokio::task::spawn_blocking(move || store.set(&account, &value)).await {
+    let guard = state.order.clone().lock_owned().await;
+    let result = match tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        store.set(&account, &value)
+    })
+    .await
+    {
         Ok(result) => result,
         Err(_) => return unavailable(),
     };
@@ -390,8 +398,13 @@ pub async fn delete_secret(
     let store = state.store.clone();
     let project_id = query.project_id.clone();
     let key = query.key.clone();
-    let _order = state.order.lock().await;
-    let result = match tokio::task::spawn_blocking(move || store.delete(&account)).await {
+    let guard = state.order.clone().lock_owned().await;
+    let result = match tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        store.delete(&account)
+    })
+    .await
+    {
         Ok(result) => result,
         Err(_) => return unavailable(),
     };

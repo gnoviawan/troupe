@@ -106,8 +106,9 @@ pub enum Effect {
     /// Write the device's `project-prefs` record. On failure, send
     /// `prefsWriteFailed` with `signature` so the next persist retries.
     /// `drop_secrets` is not part of the recorded effect: the web store this
-    /// replays has no keychain. The app deletes those keys, then
-    /// [`prefs::Record::apply_env`] fills env vars onto `record`.
+    /// replays has no keychain. The app fills env vars onto `record` first.
+    /// It deletes those keys only after this prefs write succeeds, so a
+    /// stored record never points at a secret that was already removed.
     WritePrefs {
         record: prefs::Record,
         #[serde(skip_serializing)]
