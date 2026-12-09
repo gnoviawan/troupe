@@ -138,6 +138,18 @@ impl State {
         content.text().trim().is_empty()
     }
 
+    /// Stages PNG bytes, or any image the `image` crate can read.
+    pub(crate) fn stage_bug_memory(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let Ok(image) = image::load_from_memory(bytes) else { return false };
+        let mut png = Vec::new();
+        if image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).is_err() {
+            return false;
+        }
+        log::info!("[ReportBugDialog] staged a screenshot");
+        self.bug.shots.push(Shot { name: name.to_owned(), png });
+        true
+    }
+
     /// Stages a screenshot from a file. A file that is not an image is ignored.
     pub(crate) fn stage_bug_shot(&mut self, path: &Path) -> bool {
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
@@ -268,7 +280,7 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = tx;
-            if !pick_bug_shot_web(self.waker.clone()) {
+            if !web::pick(self.waker.clone()) {
                 self.bug_shot_rejected();
             }
         }
@@ -435,8 +447,8 @@ impl State {
             self.copy_bug_shot(index, tx);
         }
         #[cfg(target_arch = "wasm32")]
-        for (name, bytes) in take_picked_shots() {
-            if !self.stage_bug_bytes(&name, &bytes) {
+        for (name, bytes) in web::take_picked_shots() {
+            if !self.stage_bug_memory(&name, &bytes) {
                 self.bug_shot_rejected();
             }
         }
@@ -749,67 +761,5 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
 }
 
 #[cfg(target_arch = "wasm32")]
-thread_local! {
-    static PICKED_SHOTS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-#[cfg(target_arch = "wasm32")]
-fn take_picked_shots() -> Vec<(String, Vec<u8>)> {
-    PICKED_SHOTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
-}
-
-/// The browser file input. Bytes land on the next tick.
-#[cfg(target_arch = "wasm32")]
-fn pick_bug_shot_web(wake: Option<rune::Waker>) -> bool {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::closure::Closure;
-    let Some(wake) = wake else { return false };
-    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
-        return false;
-    };
-    let Some(body) = document.body() else {
-        return false;
-    };
-    let Some(input) = document
-        .create_element("input")
-        .ok()
-        .and_then(|e| e.dyn_into::<web_sys::HtmlInputElement>().ok())
-    else {
-        return false;
-    };
-    input.set_type("file");
-    input.set_accept("image/png,image/jpeg,image/gif");
-    let _ = input.style().set_property("display", "none");
-    if body.append_child(&input).is_err() {
-        return false;
-    }
-    let picked = input.clone();
-    let on_change = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
-        let file = (event.type_() == "change")
-            .then(|| picked.files())
-            .flatten()
-            .and_then(|list| list.get(0));
-        picked.remove();
-        let Some(file) = file else { return };
-        let name = file.name();
-        let wake = wake.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let Ok(buffer) = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await else {
-                return;
-            };
-            let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-            PICKED_SHOTS.with(|q| q.borrow_mut().push((name, bytes)));
-            wake.wake();
-        });
-    });
-    let function = on_change.as_ref().unchecked_ref();
-    if input
-        .add_event_listener_with_callback("change", function)
-        .is_err()
-    {
-        return false;
-    }
-    on_change.forget();
-    input.click();
-    true
-}
+#[path = "bug_report_web.rs"]
+mod web;
