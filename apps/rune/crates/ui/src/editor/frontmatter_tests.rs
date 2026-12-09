@@ -79,6 +79,26 @@ fn the_panel_rejects_an_empty_or_duplicate_key_and_removes_a_property() {
 }
 
 #[test]
+fn a_commit_keeps_the_field_that_just_took_focus() {
+    let path = "/p/docs/meta.md";
+    let mut rt = open(DOC);
+    rt.update(|e, _| {
+        e.fm.get_mut(path).unwrap().drafts.get_mut("title").unwrap().text = "Next".into();
+        let status = e.fm.get_mut(path).unwrap().drafts.get_mut("status").unwrap();
+        status.text = "wip".into();
+        status.anchor = 1;
+        status.focus = 1;
+        assert!(e.frontmatter_blur(Some(&format!("fm-value-{path}-status"))));
+    });
+    let text = rt.state.docs.docs[path].editor.text();
+    assert!(text.contains("title: Next"), "{text}");
+    assert!(text.contains("status: draft"), "{text}");
+    let status = &rt.state.fm[path].drafts["status"];
+    assert_eq!(status.text, "wip");
+    assert_eq!((status.anchor, status.focus), (1, 1));
+}
+
+#[test]
 fn a_scalar_commits_when_the_field_loses_focus() {
     let path = "/p/docs/meta.md";
     let mut rt = open(DOC);

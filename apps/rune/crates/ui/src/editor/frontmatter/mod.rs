@@ -470,17 +470,24 @@ impl Editors {
         file.drafts.retain(|key, _| keys.contains(key));
         file.origins.retain(|key, _| keys.contains(key));
         let mut refresh = Vec::new();
+        let mut catch_up = Vec::new();
         for entry in entries {
             if let Value::Scalar { text: value, .. } = entry.value {
                 let origin = file.origins.get(&entry.key).map(String::as_str).unwrap_or("");
                 let untouched = file.drafts.get(&entry.key).is_none_or(|draft| draft.text == origin);
                 if untouched && file.drafts.get(&entry.key).is_none_or(|draft| draft.text != value) {
                     refresh.push((entry.key, value));
+                } else if file.drafts.get(&entry.key).is_some_and(|draft| draft.text == value) && origin != value {
+                    // The draft already shows the buffer. Keep its caret. Move the origin.
+                    catch_up.push((entry.key.clone(), value));
                 }
             }
         }
         for (key, value) in refresh {
             file.drafts.insert(key.clone(), TextEdit::new(value.clone()));
+            file.origins.insert(key, value);
+        }
+        for (key, value) in catch_up {
             file.origins.insert(key, value);
         }
     }
@@ -601,12 +608,9 @@ impl Editors {
         let from = rope.line_to_char(block.lines.start);
         let to = if block.lines.end < rope.len_lines() { rope.line_to_char(block.lines.end) } else { rope.len_chars() };
         self.apply(path, Command::Select(Selection { anchor: from, head: to }));
+        // The insert syncs this path. Leave the other drafts in place: one of them
+        // may have just taken focus, and clearing it would drop its caret and text.
         self.apply(path, Command::Insert(next));
-        if let Some(file) = self.fm.get_mut(path) {
-            file.drafts.clear();
-            file.origins.clear();
-        }
-        self.sync_frontmatter_path(path);
     }
 }
 
