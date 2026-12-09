@@ -736,6 +736,7 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/projects/default",
         "/projects/p-1",
         "/link/preview",
+        "/chat/image",
         "/mcp-servers",
         "/mcp-servers/probe",
         "/mcp-servers/oauth/start",
