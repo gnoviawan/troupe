@@ -69,9 +69,17 @@ fn run(action: Action, s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// The native menu bar's items (macOS). Every item runs through `run`.
+/// The native menu bar's items (macOS). Every item runs through `run`. Check for Updates shows
+/// only where this build updates itself, so the entry never answers with a placeholder.
 pub fn native_items() -> Vec<rune::MenuItem<State>> {
-    ITEMS.iter().map(|&(menu, id, label, action)| rune::MenuItem::new(label, native_action(action)).id(id).menu(menu)).collect()
+    items(troupe_app::updater_available())
+        .map(|&(menu, id, label, action)| rune::MenuItem::new(label, native_action(action)).id(id).menu(menu))
+        .collect()
+}
+
+/// [`ITEMS`], without Check for Updates when there is no updater.
+fn items(updater: bool) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str, Action)> {
+    ITEMS.iter().filter(move |item| updater || item.3 != Action::CheckForUpdates)
 }
 
 /// A plain `fn` for each action, as native items take.

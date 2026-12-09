@@ -43,6 +43,10 @@ fn boundary(message: &ChatMessage) -> bool {
 
 /// `partitionTranscriptTurns`: the visible messages and the seq intervals
 /// of the hidden turns, whose tool cards do not render either.
+pub(super) fn visible_only(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    partition(messages).0
+}
+
 fn partition(messages: Vec<ChatMessage>) -> (Vec<ChatMessage>, Vec<(f64, f64)>) {
     let mut visible: Vec<ChatMessage> = Vec::new();
     let mut hidden = Vec::new();

@@ -459,26 +459,34 @@ mod imp {
             }
         }
 
+        /// Fetches a chat video's `https:` address, capped at the host's video limit. The bytes
+        /// come back through [`Host::media_fetched`] under the address.
+        pub fn fetch_web_video(&mut self, url: String) {
+            self.fetch_web(url, model::editor::media::MediaKind::Video.max_bytes());
+        }
+
         /// Fetches a chat image's `https:` address; the bytes come back through
         /// [`Host::media_fetched`] under the address.
         pub fn fetch_web_image(&mut self, url: String) {
+            self.fetch_web(url, client::native::MAX_IMAGE_BYTES);
+        }
+
+        fn fetch_web(&mut self, url: String, max_bytes: u64) {
             if !self.live {
                 return;
             }
             let (wake, done) = (self.wake.clone(), self.media.0.clone());
             let asked = url.clone();
-            let spawned = thread::Builder::new()
-                .name("troupe-web-image".into())
-                .spawn(move || {
-                    let result = client::native::http_get_image(&url);
-                    if result.is_err() {
-                        // The error can name the address; it stays out of the log.
-                        log::info!("[chat] a web image did not load");
-                    }
-                    if done.send((url, result)).is_ok() {
-                        wake();
-                    }
-                });
+            let spawned = thread::Builder::new().name("troupe-web-image".into()).spawn(move || {
+                let result = client::native::http_get_https(&url, max_bytes);
+                if result.is_err() {
+                    // The error can name the address; it stays out of the log.
+                    log::info!("[chat] a web image did not load");
+                }
+                if done.send((url, result)).is_ok() {
+                    wake();
+                }
+            });
             if let Err(e) = spawned {
                 log::warn!("[app] could not start a web image fetch: {e}");
                 let _ = self.media.0.send((
@@ -638,6 +646,21 @@ mod imp {
 
         pub fn media_fetched(&mut self) -> Vec<MediaFetched> {
             std::mem::take(&mut *self.media.borrow_mut())
+        }
+
+        /// Fetches a chat image's `https:` address through the server, so the page's `fetch`
+        /// stays same-origin and an image host without CORS headers still shows.
+        pub fn fetch_web_image(&mut self, url: String) {
+            let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+            let path = crate::chat_images::image_proxy_path(&url);
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = client::web::http_get_bytes(&config, &path).await;
+                if result.is_err() {
+                    log::info!("[chat] a web image did not load");
+                }
+                done.borrow_mut().push((url, result));
+                wake();
+            });
         }
 
         pub fn send(&mut self, command: ws::Command) {

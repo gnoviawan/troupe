@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, press, see, step, txt, type, wait } from './dsl'
+import { click, css, DASHBOARD, gone, label, press, see, step, txt, type, wait } from './dsl'
 import { openExplorer } from './explorer'
 
 const OPEN_APP = [
@@ -21,6 +21,18 @@ export const EDITOR: Surface[] = [
     title: 'Code editor on a TypeScript file',
     source: { screen: 'pane', name: 'editor' },
     steps: OPEN_APP
+  },
+  {
+    id: 'editor.fold',
+    area: 'editor',
+    title: 'Code folding',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer], see('fold.ts')),
+      step('c-open', [click(txt('fold.ts')), wait(600)], see('export function greet')),
+      step('d-fold', [click(txt('⌄')), wait(400)], [...see('…'), gone('Hello')])
+    ]
   },
   {
     id: 'editor.svg',

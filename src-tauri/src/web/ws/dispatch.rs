@@ -106,6 +106,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "get_session_payload_tail" => {
             handle_get_session_payload_tail(id, &req.payload, relay, history_mode).await
         }
+        "get_session_payload_before" => {
+            handle_get_session_payload_before(id, &req.payload, relay, history_mode).await
+        }
         "recover_session_snapshot" => {
             handle_recover_session_snapshot(
                 id,

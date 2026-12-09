@@ -33,7 +33,8 @@ thread_local! {
 /// (thought, tool call, worktree card and step rows) have no `Cx` and their chat `Ctx` carries no
 /// motion setting. (A wrapper loop hiding the band instead would be a cycle with children, which
 /// the toolkit's loop-only step refuses, so every frame would paint the whole scene again.)
-/// Streaming prose reads the same flag to leave its word fade out (`markdown::stream_reveal`).
+/// Streaming prose does not read it: a reply draws new words on the arrival frame
+/// (`markdown::stream_reveal`), the same result reduced motion used to force.
 pub fn sync_reduced_motion(on: bool) {
     REDUCED.with(|r| r.set(on));
 }

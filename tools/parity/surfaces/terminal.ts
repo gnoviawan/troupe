@@ -122,7 +122,7 @@ export const TERMINAL: Surface[] = [
       OPEN_TERMINAL,
       step(
         'c-exit',
-        [type('exit'), press('Enter'), wait(2500)],
+        [click(css('.xterm-screen')), type('exit'), press('Enter'), wait(2500)],
         see('Session Interrupted', 'Reconnect Session')
       )
     ]
@@ -138,7 +138,15 @@ export const TERMINAL: Surface[] = [
       step(
         'c-commands',
         // The frame is the check: xterm.js's WebGL renderer leaves no output text to read.
-        [type('echo one'), press('Enter'), wait(800), type('echo two'), press('Enter'), wait(1500)]
+        [
+          click(css('.xterm-screen')),
+          type('echo one'),
+          press('Enter'),
+          wait(800),
+          type('echo two'),
+          press('Enter'),
+          wait(1500)
+        ]
       )
     ]
   }

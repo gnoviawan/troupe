@@ -18,6 +18,8 @@ pub enum MenuEntry {
     Label(String),
     Item(Box<MenuItem>),
     Separator,
+    /// Content of the menu's own (a segmented control, a caption): drawn as given.
+    Custom(El),
 }
 
 /// One row. `checked` gives it the 32 px indicator lane (checkbox and radio rows).
@@ -238,6 +240,11 @@ impl Menu {
         self.entries.push(MenuEntry::Separator);
         self
     }
+    /// Content that is not a row, such as `OutlineDepthMenu`'s heading-level track.
+    pub fn custom(mut self, e: El) -> Self {
+        self.entries.push(MenuEntry::Custom(e));
+        self
+    }
     pub fn open(mut self, o: bool) -> Self {
         self.open = o;
         self
@@ -290,6 +297,7 @@ impl Menu {
                     .child(text(l).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground)),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => item.build(t, format!("{key}-item{i}"), layer),
+                MenuEntry::Custom(e) => e,
             });
         }
         let frame = popover_surface(t, frame, 12.0);

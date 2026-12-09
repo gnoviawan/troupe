@@ -1578,6 +1578,7 @@ export type WsRequestType =
   | 'recover_session_snapshot'
   | 'get_session_cursor'
   | 'get_session_payload_tail'
+  | 'get_session_payload_before'
   | 'list_acp_catalog'
   | 'set_catalog_opt_in'
   | 'fetch_acp_registry_snapshot'
@@ -1724,6 +1725,7 @@ export const WsRequestTypeValues = [
   'recover_session_snapshot',
   'get_session_cursor',
   'get_session_payload_tail',
+  'get_session_payload_before',
   'list_acp_catalog',
   'set_catalog_opt_in',
   'fetch_acp_registry_snapshot',

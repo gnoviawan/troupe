@@ -411,10 +411,9 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .item(MenuItem::new("Current branch").checked(scope == Scope::Head).on_select(move |s: &mut State| s.set_history_scope(&head_cwd, Scope::Head)))
         .build(t, layer, scope_trigger);
     let (edit_cwd, key_cwd, key_tab) = (cwd.to_owned(), cwd.to_owned(), tab_id.to_owned());
-    let filter = ui::base::panel_styles::panel_field(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false)
+    let filter = ui::base::panel_styles::panel_field_h(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false, 28.0)
         .key(FILTER)
         .w(260.0)
-        .h(28.0)
         .on_edit(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
         .on_input_key(move |s: &mut State, key, tx| s.history_filter_key(&key_cwd, &key_tab, key, tx));
     let mut authors: Vec<String> = match s.history.log.get(cwd) {

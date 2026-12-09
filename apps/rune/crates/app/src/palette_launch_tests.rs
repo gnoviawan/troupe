@@ -170,3 +170,50 @@ fn new_browser_tab_is_a_desktop_row_only() {
     s.shortcuts.platform.desktop = false;
     assert!(!has(&s), "the web client cannot open browser tabs");
 }
+
+/// Fails spawn `call` with `message`.
+fn spawn_fails(s: &mut State, call: u64, message: &str) {
+    s.terminal_output(TermOutput::Reply {
+        call,
+        result: Err(client::terminal::TermError { code: "SPAWN_FAILED".into(), message: message.into() }),
+    });
+}
+
+fn toast_descriptions(s: &State) -> Vec<Option<String>> {
+    s.toasts.visible().iter().map(|t| t.description.clone()).collect()
+}
+
+#[test]
+fn a_failed_launch_agent_toasts_the_error_as_react_does() {
+    let mut s = with_profiles();
+    s.run_command("launch-agent");
+    let call = spawns(&s)[0].0;
+    spawn_fails(&mut s, call, "claude: command not found");
+    assert_eq!(toast_titles(&s), ["claude: command not found"]);
+    assert_eq!(toast_descriptions(&s), [None]);
+
+    let mut s = with_profiles();
+    s.run_command("launch-agent");
+    let call = spawns(&s)[0].0;
+    spawn_fails(&mut s, call, "");
+    assert_eq!(toast_titles(&s), ["Failed to launch agent"], "an empty error falls back");
+}
+
+#[test]
+fn a_failed_profile_says_it_could_not_open_the_profile() {
+    let mut s = with_profiles();
+    s.run_command("terminal-profile-node");
+    let call = spawns(&s)[0].0;
+    spawn_fails(&mut s, call, "no such shell");
+    assert_eq!(toast_titles(&s), ["Could not open Node dev"]);
+    assert_eq!(toast_descriptions(&s), [Some("no such shell".to_owned())]);
+    assert!(s.terms.spawn_failures.is_empty(), "the failure is forgotten once shown");
+}
+
+#[test]
+fn a_plain_new_terminal_keeps_the_generic_failure_toast() {
+    let mut s = with_profiles();
+    let call = s.spawn_terminal_with(None, None, None).expect("a spawn");
+    spawn_fails(&mut s, call, "pty exhausted");
+    assert_eq!(toast_titles(&s), ["Couldn't open a terminal"]);
+}
