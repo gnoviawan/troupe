@@ -62,6 +62,27 @@ fn a_stray_apostrophe_does_not_hide_the_next_block() {
 }
 
 #[test]
+fn folding_the_inner_span_does_not_hide_the_longer_one() {
+    let text = "foo(function() {\n a\n}, function() {\n b\n})\n";
+    let found = spans(text);
+    assert!(lines(&found).contains(&(0, 3)));
+    assert!(lines(&found).contains(&(0, 5)));
+    assert_eq!(
+        fold::opening(&found, 0).map(|s| (s.start, s.end)),
+        Some((0, 3))
+    );
+    let mut closed = BTreeSet::new();
+    closed.insert(0);
+    assert!(fold::hidden(&found, &closed, 1));
+    assert!(fold::hidden(&found, &closed, 2));
+    assert!(
+        !fold::hidden(&found, &closed, 3),
+        "the second callback stays"
+    );
+    assert!(!fold::hidden(&found, &closed, 4));
+}
+
+#[test]
 fn a_closed_span_hides_the_lines_after_its_start() {
     let text = "fn main() {\n    let x = 1;\n}\n";
     let found = spans(text);

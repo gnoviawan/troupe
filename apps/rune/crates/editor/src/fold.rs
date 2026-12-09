@@ -64,12 +64,15 @@ pub fn opening(spans: &[Span], line: usize) -> Option<Span> {
         .copied()
 }
 
-/// Whether a closed span hides `line`.
+/// Whether a closed gutter marker hides `line`.
+///
+/// The marker closes only the span [`opening`] shows for that line. A longer span
+/// that starts on the same line stays open.
 #[must_use]
 pub fn hidden(spans: &[Span], closed: &std::collections::BTreeSet<usize>, line: usize) -> bool {
-    spans
-        .iter()
-        .any(|s| closed.contains(&s.start) && line > s.start && line < s.end)
+    closed.iter().any(|start| {
+        opening(spans, *start).is_some_and(|span| line > span.start && line < span.end)
+    })
 }
 
 fn brackets(lines: &[String]) -> Vec<Span> {
