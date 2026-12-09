@@ -109,6 +109,9 @@ describe('ThreadWindowView', () => {
     seed({ listed: false })
     const { rerender } = render(<ThreadWindowView sessionId="s1" historyIndex="pending" />)
     expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()
+    // Nothing knows the chat yet: a loading line, not the panel's "unavailable" fallback.
+    expect(screen.getByTestId('thread-window-pending')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
     act(() => useAcpStore.setState({ openingHistoryIds: { s1: true } as never }))
     rerender(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.queryByTestId('thread-window-missing')).not.toBeInTheDocument()

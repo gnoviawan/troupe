@@ -83,8 +83,12 @@ export function parseThreadWindowSessionId(hash: string): string | null {
     return null
   }
   if (!id.trim()) return null
+  // The id keys plain-object stores. A hash cannot name an object's own prototype keys.
+  if (UNSAFE_KEYS.has(id)) return null
   return id
 }
+
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** True when this page is a thread window. */
 export function isThreadWindow(): boolean {

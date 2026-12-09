@@ -432,3 +432,24 @@ fn the_agents_page_keeps_the_suggest_switch_in_the_chats_card() {
         "Available agents leads the page"
     );
 }
+
+/// #2484: the time limits are the server's, so the page shows them read-only, as React's web
+/// client does, and offers no select whose pick would go nowhere.
+#[test]
+fn the_time_limits_are_read_only_and_set_on_the_server() {
+    let mut rt = runtime_at((900.0, 800.0));
+    open(&mut rt);
+    tap(&mut rt, "page-ai-agents");
+    let shows = |rt: &Runtime<State>, words: &str| {
+        rt.elements().iter().any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words))
+    };
+    assert!(shows(&rt, "Set on the server."), "the closed disclosure says where the limits live");
+    tap(&mut rt, "agents-limits-head");
+    assert!(shows(&rt, "While an answer is running"));
+    assert!(shows(&rt, "Goes quiet: No limit · Still writing: No limit"));
+    assert!(shows(&rt, "Starting a chat"));
+    assert!(shows(&rt, "New chat: 1 minute · Saved chat: 1 minute"));
+    for gone in ["If an answer goes quiet", "Longest one answer", "Start a new chat", "Open a saved chat"] {
+        assert!(!shows(&rt, gone), "no editable row for {gone}");
+    }
+}

@@ -178,6 +178,29 @@ export const CHAT: Surface[] = [
     ]
   },
   {
+    // #2541: a running turn with two sub-agents, captured twice mid-run. The second frame is
+    // taken while both still run, so a canvas that stops painting mid-turn shows the first
+    // frame's elapsed times against the reference's later ones.
+    id: 'chat.subagents-running',
+    area: 'chat',
+    title: 'Running turn with two sub-agents',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step(
+        'b-running',
+        [
+          click(css('[contenteditable="true"], textarea')),
+          type('matrix subagent'),
+          press('Enter'),
+          wait(5000)
+        ],
+        see('Explore the router', 'Write the router tests')
+      ),
+      step('c-still-running', [wait(15000)], see('Explore the router', 'Write the router tests'))
+    ]
+  },
+  {
     id: 'chat.attachment-viewer',
     area: 'chat',
     title: 'Full-screen attachment image viewer',

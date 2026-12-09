@@ -57,6 +57,15 @@ fn terminal_scrollback(settings: &model::settings::State) -> usize {
     settings.get("terminalBufferSize").as_f64().unwrap_or(10_000.0).clamp(1_000.0, 50_000.0) as usize
 }
 
+/// Which failure toast a spawn shows (`use-tab-openers.ts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpawnFailure {
+    /// Launch Agent: the error, else "Failed to launch agent".
+    Agent,
+    /// A terminal profile, by its name: "Could not open <name>".
+    Profile(String),
+}
+
 #[derive(Default)]
 pub struct TerminalUi {
     pub host: Option<TermHost>,
@@ -94,8 +103,14 @@ pub struct TerminalUi {
     /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
     /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
+    /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
+    /// call: Launch Agent's and a terminal profile's, as `use-tab-openers.ts` words them.
+    pub spawn_failures: BTreeMap<CallId, SpawnFailure>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
+    /// A terminal that just opened in the active pane's active tab and takes keyboard focus at
+    /// the next poll, as React's `ConnectedTerminal` focuses on mount.
+    pub focus_new: Option<String>,
     /// Focus as the last close-free poll saw it: Rune's focus rescue runs in the close's own
     /// commit, so the next poll cannot tell its landing spot from a control the user chose.
     pub focus_before_close: Option<String>,
@@ -289,6 +304,7 @@ impl State {
                         self.terms.sessions.spawn_failed(call);
                         self.terms.restarts.remove(&call);
                         self.terms.restored_names.remove(&call);
+                        self.terms.spawn_failures.remove(&call);
                         log::error!("[term] unreadable spawn reply: {e}");
                     }
                 },
@@ -297,8 +313,15 @@ impl State {
                     self.terms.restarts.remove(&call);
                     self.terms.restored_names.remove(&call);
                     log::error!("[term] spawn failed: {} {}", e.code, e.message);
-                    if !self.github_sign_in_spawn_failed(call) {
-                        self.toast_error("Couldn't open a terminal", &e.message);
+                    match self.terms.spawn_failures.remove(&call) {
+                        _ if self.github_sign_in_spawn_failed(call) => {}
+                        // `toast.error(result.error || 'Failed to launch agent')`: the error is the title.
+                        Some(SpawnFailure::Agent) => {
+                            let title = if e.message.is_empty() { "Failed to launch agent" } else { e.message.as_str() };
+                            self.toast_error(title, "");
+                        }
+                        Some(SpawnFailure::Profile(name)) => self.toast_error(&format!("Could not open {name}"), &e.message),
+                        None => self.toast_error("Couldn't open a terminal", &e.message),
                     }
                 }
             },
@@ -329,6 +352,7 @@ impl State {
     fn terminal_spawned(&mut self, call: CallId, s: SpawnedTerminal) {
         let restarted = self.terms.restarts.remove(&call);
         let restored_name = self.terms.restored_names.remove(&call);
+        self.terms.spawn_failures.remove(&call);
         let spawned = Spawned { id: s.id.clone(), shell: s.shell, cwd: s.cwd, pid: s.pid, cols: s.cols, rows: s.rows, claim: s.claim.clone() };
         let Some((session, pane)) = self.terms.sessions.spawned(call, spawned) else { return };
         let (project, cols, rows) = (session.project_id.clone(), session.cols, session.rows);
@@ -359,9 +383,38 @@ impl State {
                 self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id.clone(), pane));
             }
         }
+        if self.shown_active_terminal().as_deref() == Some(s.id.as_str()) {
+            self.terms.focus_new = Some(s.id.clone());
+        }
         if let Some(name) = restored_name {
             self.terms.names.insert(s.id, name);
         }
+    }
+
+    /// The active pane's active tab, when it is a terminal this client shows.
+    fn shown_active_terminal(&self) -> Option<String> {
+        let active = &self.workspace.tree().active_pane_id;
+        model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .find(|leaf| &leaf.id == active)
+            .and_then(|leaf| leaf.tabs.iter().find(|tab| leaf.active_tab_id.as_deref() == Some(tab.id())))
+            .and_then(|tab| match tab {
+                Tab::Terminal { terminal_id, .. } if self.terms.views.contains_key(terminal_id) => Some(terminal_id.clone()),
+                _ => None,
+            })
+    }
+
+    /// A terminal that just opened takes the keys at once (`ConnectedTerminal`'s
+    /// `autoFocus && isActivePane && isVisible`), unless another tab took its place first.
+    pub(crate) fn focus_new_terminal(&mut self, tx: &mut Tx) {
+        let Some(id) = self.terms.focus_new.take() else { return };
+        if self.shown_active_terminal().as_deref() != Some(id.as_str()) {
+            log::info!("[term] {id} opened but is no longer the active tab; focus stays");
+            return;
+        }
+        log::info!("[term] {id} opened; it takes keyboard focus");
+        self.terms.focused = Some(id.clone());
+        tx.focus_when_shown(format!("terminal-surface-{id}"), false);
     }
 
     /// An SSH session's shell: its cells, attached with its claim from the start
@@ -487,16 +540,7 @@ impl State {
         if kept {
             return;
         }
-        let active = self.workspace.tree().active_pane_id.clone();
-        let target = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .find(|leaf| leaf.id == active)
-            .and_then(|leaf| leaf.tabs.iter().find(|tab| leaf.active_tab_id.as_deref() == Some(tab.id())))
-            .and_then(|tab| match tab {
-                Tab::Terminal { terminal_id, .. } if self.terms.views.contains_key(terminal_id) => Some(terminal_id.clone()),
-                _ => None,
-            });
-        if let Some(id) = target {
+        if let Some(id) = self.shown_active_terminal() {
             self.terms.focused = Some(id.clone());
             tx.focus_when_shown(format!("terminal-surface-{id}"), false);
         }

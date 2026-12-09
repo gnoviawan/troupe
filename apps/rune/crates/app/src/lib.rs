@@ -196,6 +196,8 @@ mod github_logic;
 mod github_tests;
 mod github_view;
 mod history_host;
+#[cfg(test)]
+mod history_host_tests;
 mod host;
 mod host_motion;
 mod html_preview_host;
@@ -380,7 +382,7 @@ pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
-pub use updater::{UpdaterHooks, set_updater};
+pub use updater::{UpdaterHooks, set_updater, updater_available};
 pub use view::view;
 
 /// What the window shows.
@@ -851,6 +853,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (qr_changed, next_qr) = state.strip_qr_tick();
     changed |= qr_changed;
     state.refocus_after_close(tx);
+    state.focus_new_terminal(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
