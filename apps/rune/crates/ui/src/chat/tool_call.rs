@@ -124,6 +124,12 @@ fn diff_stat(tool: &Object) -> Option<(usize, usize)> {
 }
 
 /// `describeToolCall`: the verb, what the call acted on, and its trailing meta.
+/// `text` on one line: a heredoc command's newlines would otherwise lay out as lines the
+/// collapsed row clips but still makes room for. Same byte length, so spans stay put.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
 pub fn describe(tool: &Object) -> Summary {
     let input = tool.get("rawInput");
     let title = tool.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
@@ -552,10 +558,10 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         let what = bg.command.as_deref().unwrap_or(&summary.primary);
         let shown = format!("Running in background {what}");
         let spans = vec![rune::Span::new(shown.len() - what.len(), shown.len()).color(c.foreground).weight(500.0)];
-        let words = text(shown.clone()).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0);
+        let words = text(one_line(&shown)).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0);
         (words, bg.command.clone().unwrap_or_else(|| label.clone()), shown)
     } else if running {
-        (crate::shimmer_text(t, format!("{label}\u{2026}"), font, false).min_w(0.0), label.clone(), label.clone())
+        (crate::shimmer_text(t, format!("{}\u{2026}", one_line(&label)), font, false).min_w(0.0), label.clone(), label.clone())
     } else {
         let mut spans = Vec::new();
         let mut shown = String::new();
@@ -566,7 +572,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         let start = shown.len();
         shown.push_str(&summary.primary);
         spans.push(rune::Span::new(start, shown.len()).color(if failed { c.destructive } else { c.foreground }).weight(500.0));
-        (text(shown).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0), label.clone(), label.clone())
+        (text(one_line(&shown)).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0), label.clone(), label.clone())
     };
     // `title={label}` on the truncating span: the whole label on hover.
     line = line.child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(hover).child(words));

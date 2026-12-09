@@ -168,6 +168,16 @@ mod drawn {
     }
 
     #[test]
+    fn a_multi_line_command_keeps_its_row_one_line_tall() {
+        let command = "cd /tmp/x && python3 - <<'EOF'\nprint(1)\nprint(2)\nprint(3)\nprint(4)\nprint(5)\nprint(6)\nprint(7)\nEOF";
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": command } }), Some(900.0), None, false);
+        let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-label")).expect("the row label").rect;
+        assert!(label[3] <= 28.0, "a heredoc command must not grow the collapsed row, got {label:?}");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Ran {command}")), "hover keeps the whole command: {help:?}");
+    }
+
+    #[test]
     fn a_call_loaded_settled_shows_no_duration() {
         let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "read", "status": "completed", "rawInput": { "path": "/a/b.rs" } }), None, None, false);
         assert!(!texts(&rt).iter().any(|t| t.ends_with('s') && t.chars().next().is_some_and(|c| c.is_ascii_digit())), "{:?}", texts(&rt));
