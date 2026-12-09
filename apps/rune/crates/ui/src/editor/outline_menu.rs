@@ -28,7 +28,6 @@ fn track<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8) -> El {
         .label("Show headings down to")
         .h(28.0)
         .mx(4.0)
-        .mb(4.0)
         .gap(2.0)
         .padding(2.0)
         .items_center()
