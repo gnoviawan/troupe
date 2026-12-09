@@ -461,7 +461,7 @@ pub struct State {
     /// The last chat-list read failed, and no list is loaded. A thread window offers Try again.
     pub(crate) chats_list_error: bool,
     /// Toast id and session after the browser blocked a pop-up. The action opens a tab.
-    pub(crate) popout_blocked: Option<(u64, String)>,
+    pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
@@ -614,7 +614,7 @@ impl Default for State {
             drag_width: None,
             chats: Chats::default(),
             chats_list_error: false,
-            popout_blocked: None,
+            popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
             now: 0.0,

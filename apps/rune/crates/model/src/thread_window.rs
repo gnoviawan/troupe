@@ -115,6 +115,24 @@ pub fn parse_bounds(raw: &str) -> Option<Bounds> {
     })
 }
 
+/// The record [`parse_bounds`] reads (`rememberThreadWindowBounds`). A size below
+/// the minimum is not saved.
+#[must_use]
+pub fn bounds_json(bounds: Bounds) -> Option<String> {
+    if bounds.width < MIN_WIDTH || bounds.height < MIN_HEIGHT {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "width": bounds.width,
+            "height": bounds.height,
+            "left": bounds.left,
+            "top": bounds.top,
+        })
+        .to_string(),
+    )
+}
+
 /// `encodeURIComponent`: unreserved characters stay, everything else is `%HH`.
 #[must_use]
 pub fn encode_uri_component(text: &str) -> String {

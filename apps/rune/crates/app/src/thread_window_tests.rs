@@ -100,7 +100,7 @@ fn the_row_button_opens_a_named_window_and_a_block_offers_a_tab() {
 
     fail_next_open();
     tap(&mut rt, "rail-chat-popout-chat-0");
-    assert!(rt.state.popout_blocked.is_some());
+    assert_eq!(rt.state.popout_blocked.len(), 1);
     assert!(
         rt.elements()
             .iter()
@@ -123,4 +123,23 @@ fn the_hash_is_a_thread_window_and_a_chat_route_is_not() {
         Route::from_hash("#/popout/c/"),
         Route::NotFound(_)
     ));
+}
+
+#[test]
+fn each_blocked_pop_out_keeps_its_own_tab_fallback() {
+    let mut s = booted();
+    force_supported(true);
+    let _ = take_opens();
+    fail_next_open();
+    s.pop_out_chat("chat-a");
+    fail_next_open();
+    s.pop_out_chat("chat-b");
+    let toasts: Vec<u64> = s.popout_blocked.keys().copied().collect();
+    assert_eq!(toasts.len(), 2, "two blocked chats keep two fallbacks");
+    s.popout_toast_action(toasts[0]);
+    let opened = take_opens();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].session_id, "chat-a");
+    assert!(opened[0].tab);
+    assert_eq!(s.popout_blocked.values().collect::<Vec<_>>(), ["chat-b"]);
 }

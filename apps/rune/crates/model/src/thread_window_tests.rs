@@ -82,3 +82,22 @@ fn a_small_or_broken_bounds_record_is_dropped() {
     assert_eq!(parse_bounds(r#"{"width":100,"height":100}"#), None);
     assert_eq!(parse_bounds("{nope"), None);
 }
+
+#[test]
+fn saved_bounds_round_trip_and_a_small_size_is_not_saved() {
+    let bounds = Bounds {
+        width: 1000,
+        height: 700,
+        left: 200,
+        top: 100,
+    };
+    let record = bounds_json(bounds).expect("a normal size is saved");
+    assert_eq!(parse_bounds(&record), Some(bounds));
+    assert_eq!(
+        bounds_json(Bounds {
+            width: 100,
+            ..bounds
+        }),
+        None
+    );
+}

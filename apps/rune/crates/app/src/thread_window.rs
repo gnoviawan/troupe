@@ -106,21 +106,18 @@ impl State {
                 );
                 self.toasts.action(id, "Open in new tab");
                 self.toasts.stick(id);
-                self.popout_blocked = Some((id, session_id.to_owned()));
+                // Each blocked chat keeps its own toast and fallback.
+                self.popout_blocked.insert(id, session_id.to_owned());
             }
         }
     }
 
     /// The blocked-pop-up toast's action: the same chat in a tab.
     pub(crate) fn popout_toast_action(&mut self, toast: u64) {
-        let Some((id, session)) = self.popout_blocked.clone() else {
+        let Some(session) = self.popout_blocked.remove(&toast) else {
             return;
         };
-        if id != toast {
-            return;
-        }
         self.toasts.dismiss(toast);
-        self.popout_blocked = None;
         match open_window(&session, true) {
             OpenKind::Blocked => {
                 log::warn!("[thread-window] could not open a new tab after a blocked window")
@@ -185,7 +182,13 @@ fn open_window(session_id: &str, tab: bool) -> OpenKind {
     }
 }
 
+/// The `window.open` features: the saved bounds and the real screen in a browser,
+/// else the default size.
 fn default_features() -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(features) = wasm::features() {
+        return features;
+    }
     thread_window::popup_features(
         None,
         0,
@@ -201,6 +204,9 @@ fn default_features() -> String {
 
 /// The thread window: a breadcrumb and the chat. No rail, tool strip or tabs.
 pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
+    // The next thread window opens where and as large as this one was.
+    #[cfg(target_arch = "wasm32")]
+    wasm::remember_bounds();
     let c = &t.colors;
     let (project, title) = labels(s, session_id);
     let body = if s.chats_list_error && !s.chats.is_loaded && s.in_history(session_id) != Some(true)
@@ -412,14 +418,87 @@ mod wasm {
         ))
     }
 
-    #[allow(dead_code)]
-    pub fn saved_features(opener_x: i32, opener_y: i32, screen: ScreenArea) -> String {
+    fn saved_features(opener_x: i32, opener_y: i32, screen: ScreenArea) -> String {
         let saved = web_sys::window()
             .and_then(|w| w.local_storage().ok().flatten())
             .and_then(|storage| storage.get_item(thread_window::BOUNDS_KEY).ok().flatten())
             .as_deref()
             .and_then(thread_window::parse_bounds);
         thread_window::popup_features(saved, opener_x, opener_y, screen)
+    }
+
+    fn px(value: Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>) -> Option<i32> {
+        value.ok()?.as_f64().map(|v| v.round() as i32)
+    }
+
+    /// Saved bounds placed against the opener's corner and the real screen area.
+    pub fn features() -> Option<String> {
+        let window = web_sys::window()?;
+        let screen = window.screen().ok()?;
+        let area = ScreenArea {
+            avail_width: screen.avail_width().ok()?,
+            avail_height: screen.avail_height().ok()?,
+            avail_left: js_sys::Reflect::get(&screen, &"availLeft".into())
+                .ok()
+                .and_then(|v| v.as_f64())
+                .map_or(0, |v| v.round() as i32),
+            avail_top: js_sys::Reflect::get(&screen, &"availTop".into())
+                .ok()
+                .and_then(|v| v.as_f64())
+                .map_or(0, |v| v.round() as i32),
+        };
+        let x = px(window.screen_x())?;
+        let y = px(window.screen_y())?;
+        Some(saved_features(x, y, area))
+    }
+
+    fn save_bounds() {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let (Some(width), Some(height)) = (px(window.inner_width()), px(window.inner_height()))
+        else {
+            return;
+        };
+        let bounds = thread_window::Bounds {
+            width,
+            height,
+            left: px(window.screen_x()).unwrap_or(0),
+            top: px(window.screen_y()).unwrap_or(0),
+        };
+        let Some(record) = thread_window::bounds_json(bounds) else {
+            return;
+        };
+        if let Some(storage) = window.local_storage().ok().flatten() {
+            // Storage can be off or full: the next window opens at the default size.
+            let _ = storage.set_item(thread_window::BOUNDS_KEY, &record);
+        }
+    }
+
+    thread_local! {
+        static WATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Save this window's content size and position on resize and when it closes.
+    pub fn remember_bounds() {
+        if WATCHING.with(|cell| cell.replace(true)) {
+            return;
+        }
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        use wasm_bindgen::JsCast;
+        let save = wasm_bindgen::closure::Closure::<dyn Fn()>::new(save_bounds);
+        for event in ["resize", "pagehide"] {
+            if window
+                .add_event_listener_with_callback(event, save.as_ref().unchecked_ref())
+                .is_err()
+            {
+                log::warn!("[thread-window] could not watch {event} to save the window bounds");
+            }
+        }
+        save.forget();
+        log::info!("[thread-window] saving the window bounds on resize and close");
     }
 }
 
