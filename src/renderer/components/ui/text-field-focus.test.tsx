@@ -40,13 +40,10 @@ describe('field focus constants', () => {
       expect(classes(value)).toContain('focus-visible:outline-hidden')
       expect(value).not.toMatch(/primary|outline-none|(?<![\w-])focus:/)
     }
-    expect(classes(FIELD_FOCUS_CLASS)).toEqual(
-      expect.arrayContaining([
-        'focus-visible:border-focus-ring',
-        'focus-visible:ring-1',
-        'focus-visible:ring-focus-ring'
-      ])
-    )
+    // A 1px edge: the hairline itself turns --focus-ring, with no ring around it (a 2px edge
+    // read too heavy beside the quiet field).
+    expect(classes(FIELD_FOCUS_CLASS)).toContain('focus-visible:border-focus-ring')
+    expect(classes(FIELD_FOCUS_CLASS)).not.toEqual(expect.arrayContaining(['focus-visible:ring-1']))
     expect(classes(FOCUS_RING_CLASS)).toEqual(
       expect.arrayContaining(['focus-visible:ring-2', 'focus-visible:ring-focus-ring'])
     )

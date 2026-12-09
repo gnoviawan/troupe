@@ -19,6 +19,8 @@ const ACTIVE_HOST_KEY: &str = "troupe.activeHostId";
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod store {
+    #[cfg(test)]
+    use std::cell::RefCell;
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::{Path, PathBuf};
@@ -27,9 +29,13 @@ pub(crate) mod store {
     use super::*;
 
     static DIR: OnceLock<PathBuf> = OnceLock::new();
+    // This thread only. A process-wide path sends every parallel `save` at this
+    // test's file. A save that already passed its symlink check can then replace
+    // the link during `sync_all`. That sync is slow on macOS, so the suite there
+    // often loses the link.
     #[cfg(test)]
     thread_local! {
-        static TEST_FILE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        static TEST_FILE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     }
 
     /// The desktop entry points the store at its config dir before the app state is built.
@@ -39,7 +45,7 @@ pub(crate) mod store {
 
     pub(crate) fn file() -> Option<PathBuf> {
         #[cfg(test)]
-        if let Some(file) = TEST_FILE.with(|cell| cell.borrow().clone()) {
+        if let Some(file) = TEST_FILE.with(|slot| slot.borrow().clone()) {
             return Some(file);
         }
         DIR.get().map(|dir| dir.join("remote").join("client.json"))
@@ -52,7 +58,7 @@ pub(crate) mod store {
 
     #[cfg(test)]
     pub fn override_file(file: Option<PathBuf>) {
-        TEST_FILE.with(|cell| *cell.borrow_mut() = file);
+        TEST_FILE.with(|slot| *slot.borrow_mut() = file);
     }
 
     pub fn load() -> SavedHosts {

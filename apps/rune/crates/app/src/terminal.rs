@@ -16,6 +16,10 @@ use serde_json::{Value, json};
 use troupe_protocol::terminal::{SpawnedTerminal, TerminalKind, TerminalSpawnOptions, WebTerminalEventPayload, WebTerminalRequestType};
 use ui::terminal::{Metrics, RowCache};
 
+/// File paths in output open on Cmd/Ctrl+click.
+#[path = "term_paths.rs"]
+pub(crate) mod paths;
+
 use crate::State;
 use crate::term_host::{Cells, TermEvent, TermHost};
 
@@ -31,12 +35,35 @@ pub struct TermView {
     pub find: Option<crate::term_select::Find>,
     /// The link under the pointer, underlined.
     pub hover: Option<troupe_term::links::Link>,
+    /// The pane's content size from the last layout, so a font change can refit.
+    pub content: Option<(f32, f32)>,
+    /// Screen reader mode when this view was created. A later change does not move it.
+    pub screen_reader: bool,
 }
 
 impl TermView {
     pub(crate) fn new(cells: Cells) -> TermView {
-        TermView { cells, cache: RefCell::default(), scrolled: 0, wheel: 0.0, selection: None, find: None, hover: None }
+        TermView { cells, cache: RefCell::default(), scrolled: 0, wheel: 0.0, selection: None, find: None, hover: None, content: None, screen_reader: false }
     }
+}
+
+/// `terminalFontSize`, clamped to the stepper's 10–24 px.
+fn terminal_font_size(settings: &model::settings::State) -> f32 {
+    settings.get("terminalFontSize").as_f64().unwrap_or(14.0).clamp(10.0, 24.0) as f32
+}
+
+/// `terminalBufferSize` for a new terminal, clamped to the menu's 1,000–50,000 lines.
+fn terminal_scrollback(settings: &model::settings::State) -> usize {
+    settings.get("terminalBufferSize").as_f64().unwrap_or(10_000.0).clamp(1_000.0, 50_000.0) as usize
+}
+
+/// Which failure toast a spawn shows (`use-tab-openers.ts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpawnFailure {
+    /// Launch Agent: the error, else "Failed to launch agent".
+    Agent,
+    /// A terminal profile, by its name: "Could not open <name>".
+    Profile(String),
 }
 
 #[derive(Default)]
@@ -73,13 +100,23 @@ pub struct TerminalUi {
     pub(crate) assist_seq: u64,
     /// Restarts waiting for their new PTY: the spawn call and the terminal it replaces.
     pub restarts: BTreeMap<CallId, String>,
-    /// The saved tab name a respawned restored tab takes, by the spawn call.
+    /// The tab name a spawn's terminal takes, by the spawn call: a respawned restored tab's
+    /// saved name, a profile's name or a launched agent's.
     pub restored_names: BTreeMap<CallId, String>,
+    /// The failure toast a spawn shows in place of "Couldn't open a terminal", by the spawn
+    /// call: Launch Agent's and a terminal profile's, as `use-tab-openers.ts` words them.
+    pub spawn_failures: BTreeMap<CallId, SpawnFailure>,
     /// Terminals whose tab closed here and whose focus the next poll hands on.
     pub closed_focus: Vec<String>,
+    /// A terminal that just opened in the active pane's active tab and takes keyboard focus at
+    /// the next poll, as React's `ConnectedTerminal` focuses on mount.
+    pub focus_new: Option<String>,
     /// Focus as the last close-free poll saw it: Rune's focus rescue runs in the close's own
     /// commit, so the next poll cannot tell its landing spot from a control the user chose.
     pub focus_before_close: Option<String>,
+    /// A terminal this client just opened in a tab: the next poll gives it the keyboard
+    /// (React `ConnectedTerminal` focuses on mount, `autoFocus`).
+    pub(crate) focus_new: Option<String>,
     pub history: crate::command_history::HistoryUi,
     /// The command editor's sessions, drafts and completions.
     pub editor: crate::command_editor::EditorUi,
@@ -131,11 +168,17 @@ impl State {
     /// (`handleCreateTerminalInPane`): a login shell in the active working copy (the active
     /// tab's worktree, else the switcher pick, else the project folder).
     pub(crate) fn new_terminal(&mut self, pane: Option<String>) {
+        self.open_terminal(pane, None);
+    }
+
+    /// A new terminal in the active working copy. `shell` is a detected shell
+    /// path; `None` lets the host resolve the saved default.
+    pub(crate) fn open_terminal(&mut self, pane: Option<String>, shell: Option<String>) {
         self.leave_ssh_workspace_if_open();
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");
-        self.spawn_terminal_in(pane, cwd);
+        self.spawn_terminal_with(pane, cwd, shell);
     }
 
     /// Asks the host for a shell in the visible project's folder; the spawn's call, when a
@@ -150,35 +193,60 @@ impl State {
         self.spawn_terminal_with(pane, cwd, None)
     }
 
-    /// [`Self::spawn_terminal_in`] with a shell (a snapshot's restore).
+    /// [`Self::spawn_terminal_in`] with a shell (a snapshot's restore). An empty shell follows
+    /// the project shell, then the app default (`shellName || project.defaultShell || settings.defaultShell`).
     pub(crate) fn spawn_terminal_with(&mut self, pane: Option<String>, cwd: Option<String>, shell: Option<String>) -> Option<CallId> {
+        let options = TerminalSpawnOptions { shell, cwd, kind: Some(TerminalKind::Shell), ..TerminalSpawnOptions::default() };
+        self.spawn_terminal_options(pane, options)
+    }
+
+    /// Spawns `options` (a profile's program, args and env, or an agent's) for the visible
+    /// project in its folder unless `options` names one, at the default size.
+    pub(crate) fn spawn_terminal_options(&mut self, pane: Option<String>, options: TerminalSpawnOptions) -> Option<CallId> {
         let Some(project) = self.active_project().cloned() else {
             log::warn!("[term] new terminal with no project shown");
             return None;
         };
+        let shell = self.terminal_shell(options.shell.clone());
+        let shell_name = shell.as_deref().unwrap_or("system default").to_owned();
         let (cols, rows) = DEFAULT_SIZE;
+        let env = options.env.clone().or_else(|| {
+            let env = crate::palette_launch::project_env(self, &project);
+            (!env.is_empty()).then_some(env)
+        });
         let options = TerminalSpawnOptions {
             shell,
-            cwd: cwd.or_else(|| project.path.clone()),
+            cwd: options.cwd.clone().or_else(|| project.path.clone()),
             cols: Some(cols),
             rows: Some(rows),
-            kind: Some(TerminalKind::Shell),
             project_id: Some(project.id.clone()),
-            ..TerminalSpawnOptions::default()
+            env,
+            ..options
         };
         let payload = serde_json::to_value(options).unwrap_or(Value::Null);
         let call = self.terms.request(WebTerminalRequestType::Spawn, payload, true);
         self.terms.sessions.spawn(call, &project.id, pane);
-        log::info!("[term] spawning a terminal for {} (call {call})", project.id);
+        log::info!("[term] spawning a terminal for {} (call {call}, shell {shell_name})", project.id);
         Some(call)
+    }
+
+    /// An explicit shell, else the project's shell, else the app default. Empty stores the host's
+    /// system shell.
+    fn terminal_shell(&self, explicit: Option<String>) -> Option<String> {
+        if let Some(shell) = explicit.filter(|shell| !shell.is_empty()) {
+            return Some(shell);
+        }
+        if let Some(shell) = self.active_project().and_then(|project| project.client.default_shell.clone()).filter(|shell| !shell.is_empty()) {
+            return Some(shell);
+        }
+        let app = self.settings.str("defaultShell");
+        if app.is_empty() { None } else { Some(app.to_owned()) }
     }
 
     /// Carries out what the terminal link said; true when the view must redraw.
     pub(crate) fn pump_terminals(&mut self, now: f64) -> bool {
-        if self.terms.metrics.is_none() && self.terms.host.is_some() {
-            self.terms.metrics = Some(Metrics::new(ui::terminal::FONT_SIZE, ui::terminal::LINE_HEIGHT));
-        }
-        let Some(host) = &mut self.terms.host else { return self.refresh_terminal_finds(&[], now) };
+        let font_changed = self.sync_terminal_font();
+        let Some(host) = &mut self.terms.host else { return font_changed | self.refresh_terminal_finds(&[], now) };
         let events = host.drain(now);
         let mut changed = false;
         let mut redrawn = Vec::new();
@@ -198,7 +266,26 @@ impl State {
                 TermEvent::Link(output) => self.terminal_output(output),
             }
         }
-        changed | self.reap_closed_tabs() | self.refresh_terminal_finds(&redrawn, now)
+        font_changed | changed | self.reap_closed_tabs() | self.refresh_terminal_finds(&redrawn, now)
+    }
+
+    /// Applies `terminalFontSize` to the live terminals and refits panes already measured.
+    fn sync_terminal_font(&mut self) -> bool {
+        let size = terminal_font_size(&self.settings);
+        if self.terms.metrics.is_some_and(|metrics| (metrics.style.size - size).abs() < 0.01) {
+            return false;
+        }
+        let had = self.terms.metrics.is_some();
+        self.terms.metrics = Some(Metrics::new(size, ui::terminal::LINE_HEIGHT));
+        self.terms.editor.metrics = Default::default();
+        if had {
+            log::info!("[term] font size is {size} px");
+        }
+        let measured: Vec<(String, f32, f32)> = self.terms.views.iter().filter_map(|(id, view)| view.content.map(|(w, h)| (id.clone(), w, h))).collect();
+        for (id, width, height) in measured {
+            self.terminal_fit(&id, width, height);
+        }
+        true
     }
 
     pub(crate) fn terminal_output(&mut self, output: Output) {
@@ -220,6 +307,7 @@ impl State {
                         self.terms.sessions.spawn_failed(call);
                         self.terms.restarts.remove(&call);
                         self.terms.restored_names.remove(&call);
+                        self.terms.spawn_failures.remove(&call);
                         log::error!("[term] unreadable spawn reply: {e}");
                     }
                 },
@@ -228,14 +316,22 @@ impl State {
                     self.terms.restarts.remove(&call);
                     self.terms.restored_names.remove(&call);
                     log::error!("[term] spawn failed: {} {}", e.code, e.message);
-                    if !self.github_sign_in_spawn_failed(call) {
-                        self.toast_error("Couldn't open a terminal", &e.message);
+                    match self.terms.spawn_failures.remove(&call) {
+                        _ if self.github_sign_in_spawn_failed(call) => {}
+                        // `toast.error(result.error || 'Failed to launch agent')`: the error is the title.
+                        Some(SpawnFailure::Agent) => {
+                            let title = if e.message.is_empty() { "Failed to launch agent" } else { e.message.as_str() };
+                            self.toast_error(title, "");
+                        }
+                        Some(SpawnFailure::Profile(name)) => self.toast_error(&format!("Could not open {name}"), &e.message),
+                        None => self.toast_error("Couldn't open a terminal", &e.message),
                     }
                 }
             },
             Output::Reply { call, result } if self.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
-            Output::Reply { .. } | Output::Status(_) | Output::Data { .. } | Output::Replay { .. } => {}
+            Output::Status(status) => self.connection.note_terminal(&status, self.now),
+            Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
             Output::Attached(attached) => log::info!("[term] attached {} (pid {})", attached.id, attached.pid),
             Output::Lost { terminal_id, error } => {
                 log::warn!("[term] lost {terminal_id}: {}", error.code);
@@ -259,6 +355,7 @@ impl State {
     fn terminal_spawned(&mut self, call: CallId, s: SpawnedTerminal) {
         let restarted = self.terms.restarts.remove(&call);
         let restored_name = self.terms.restored_names.remove(&call);
+        self.terms.spawn_failures.remove(&call);
         let spawned = Spawned { id: s.id.clone(), shell: s.shell, cwd: s.cwd, pid: s.pid, cols: s.cols, rows: s.rows, claim: s.claim.clone() };
         let Some((session, pane)) = self.terms.sessions.spawned(call, spawned) else { return };
         let (project, cols, rows) = (session.project_id.clone(), session.cols, session.rows);
@@ -283,17 +380,45 @@ impl State {
         self.terminal_attach(&s.id, &s.claim, cols, rows);
         self.snapshot_terminal_named(call, &s.id);
         match restarted {
-            Some(old) => {
-                self.terminal_restarted(&old, &s.id);
-                if let Some(name) = restored_name {
-                    self.terms.names.insert(s.id, name);
-                }
-            }
+            Some(old) => self.terminal_restarted(&old, &s.id),
             None => {
                 self.github_sign_in_spawned(call, &s.id);
-                self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id, pane));
+                self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id.clone(), pane));
+                self.terms.focus_new = Some(s.id.clone());
             }
         }
+        if self.shown_active_terminal().as_deref() == Some(s.id.as_str()) {
+            self.terms.focus_new = Some(s.id.clone());
+        }
+        if let Some(name) = restored_name {
+            self.terms.names.insert(s.id, name);
+        }
+    }
+
+    /// The active pane's active tab, when it is a terminal this client shows.
+    fn shown_active_terminal(&self) -> Option<String> {
+        let active = &self.workspace.tree().active_pane_id;
+        model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .find(|leaf| &leaf.id == active)
+            .and_then(|leaf| leaf.tabs.iter().find(|tab| leaf.active_tab_id.as_deref() == Some(tab.id())))
+            .and_then(|tab| match tab {
+                Tab::Terminal { terminal_id, .. } if self.terms.views.contains_key(terminal_id) => Some(terminal_id.clone()),
+                _ => None,
+            })
+    }
+
+    /// A terminal that just opened takes the keys at once (`ConnectedTerminal`'s
+    /// `autoFocus && isActivePane && isVisible`), unless another tab took its place first.
+    pub(crate) fn focus_new_terminal(&mut self, tx: &mut Tx) {
+        let Some(id) = self.terms.focus_new.take() else { return };
+        if self.shown_active_terminal().as_deref() != Some(id.as_str()) {
+            log::info!("[term] {id} opened but is no longer the active tab; focus stays");
+            return;
+        }
+        log::info!("[term] {id} opened; it takes keyboard focus");
+        self.terms.focused = Some(id.clone());
+        tx.focus_when_shown(format!("terminal-surface-{id}"), false);
     }
 
     /// An SSH session's shell: its cells, attached with its claim from the start
@@ -316,12 +441,24 @@ impl State {
     /// Opens the cells of a session this client now holds and attaches from the start, so the
     /// host replays what the PTY printed.
     fn terminal_attach(&mut self, id: &str, claim: &str, cols: u16, rows: u16) {
-        let Some(host) = &mut self.terms.host else { return };
-        let cells = host.open(id, cols, rows);
-        self.terms.views.insert(id.to_owned(), TermView::new(cells));
+        let scrollback = terminal_scrollback(&self.settings);
+        let screen_reader = self.settings.bool("terminalScreenReaderMode");
+        let cells = {
+            let Some(host) = &mut self.terms.host else { return };
+            host.open(id, cols, rows, scrollback)
+        };
+        self.terms.views.insert(id.to_owned(), self.terminal_view(cells));
+        log::info!("[term] {id} attached with {scrollback} lines of scrollback; screen reader {}", if screen_reader { "on" } else { "off" });
         self.terms.opened += 1;
         self.terms.names.insert(id.to_owned(), format!("Terminal {}", self.terms.opened));
         self.terms.send(Command::Attach { terminal_id: id.to_owned(), claim: claim.to_owned(), log_epoch: None, last_seq: 0 });
+    }
+
+    /// A view for cells this client just opened. Screen reader mode is the setting now.
+    fn terminal_view(&self, cells: Cells) -> TermView {
+        let mut view = TermView::new(cells);
+        view.screen_reader = self.settings.bool("terminalScreenReaderMode");
+        view
     }
 
     /// The `list_preserved` reply for a restored tab: re-attach its PTY when the host still
@@ -388,10 +525,23 @@ impl State {
         }
     }
 
+    /// A terminal just opened in a tab takes the keyboard, as React's does on mount; its
+    /// command editor takes it on from there once the shell reaches a trusted prompt.
+    fn focus_new_terminal(&mut self, tx: &mut Tx) {
+        let Some(id) = self.terms.focus_new.take() else { return };
+        if !self.terms.views.contains_key(&id) || !self.shows_terminal(&id) {
+            return;
+        }
+        log::info!("[term] a new terminal takes the keyboard");
+        self.terms.focused = Some(id.clone());
+        tx.focus_when_shown(format!("terminal-surface-{id}"), false);
+    }
+
     /// Keyboard focus after a terminal tab closed (`handleClosePane` in React, where the
     /// remaining pane's terminal takes focus): the active pane's active terminal, unless focus
     /// already sits somewhere the close did not remove.
     pub(crate) fn refocus_after_close(&mut self, tx: &mut Tx) {
+        self.focus_new_terminal(tx);
         if self.terms.closed_focus.is_empty() {
             self.terms.focus_before_close = tx.focused().map(str::to_owned);
             return;
@@ -407,16 +557,7 @@ impl State {
         if kept {
             return;
         }
-        let active = self.workspace.tree().active_pane_id.clone();
-        let target = model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .find(|leaf| leaf.id == active)
-            .and_then(|leaf| leaf.tabs.iter().find(|tab| leaf.active_tab_id.as_deref() == Some(tab.id())))
-            .and_then(|tab| match tab {
-                Tab::Terminal { terminal_id, .. } if self.terms.views.contains_key(terminal_id) => Some(terminal_id.clone()),
-                _ => None,
-            });
-        if let Some(id) = target {
+        if let Some(id) = self.shown_active_terminal() {
             self.terms.focused = Some(id.clone());
             tx.focus_when_shown(format!("terminal-surface-{id}"), false);
         }
@@ -574,6 +715,13 @@ impl State {
 
     /// The pane holding terminal `id` was laid out at `width` x `height` points of content.
     pub(crate) fn terminal_measured(&mut self, id: &str, width: f32, height: f32, _tx: &mut Tx) {
+        if let Some(view) = self.terms.views.get_mut(id) {
+            view.content = Some((width, height));
+        }
+        self.terminal_fit(id, width, height);
+    }
+
+    fn terminal_fit(&mut self, id: &str, width: f32, height: f32) {
         let (cols, rows) = self.terms.metrics().fit(width, height);
         if !self.terms.sessions.resize(id, cols, rows) {
             return;
@@ -607,3 +755,7 @@ fn preserved_entry(data: &Value, terminal_id: &str) -> Option<Spawned> {
 #[cfg(test)]
 #[path = "terminal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "terminal_focus_tests.rs"]
+mod focus_tests;

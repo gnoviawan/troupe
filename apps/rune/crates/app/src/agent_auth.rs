@@ -3,6 +3,7 @@
 //! pasted redirect addresses are credentials in transit: they cross only to the
 //! host route that needs them and are never logged.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
@@ -334,13 +335,13 @@ fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_succes
         .items_center()
         .child(text(url.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)));
     if open {
-        row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not open");
             }
         }));
     }
-    row.child(Button::new(copy_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    row.child(Button::new(copy_label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
         tx.copy(copy_url.clone());
         s.toasts.push(s.now, ui::overlay::ToastKind::Success, copy_success, None);
     }))
@@ -358,7 +359,7 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
         .disabled(browser.delivering)
         .build(t)
         .key("redirect")
-        .on_edit(move |s: &mut State| &mut s.agent_auth.browsers.entry(input_agent.clone()).or_default().redirect)
+        .on_edit_menu(move |s: &mut State| &mut s.agent_auth.browsers.entry(input_agent.clone()).or_default().redirect)
         .on_submit({
             let agent_id = agent_id.to_owned();
             move |s: &mut State, _tx: &mut Tx| {
@@ -408,7 +409,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
                     .gap(8.0)
                     .items_center()
                     .child(text(code).font(mono(18.0, 600.0, 24.0)).color(c.foreground).grow(1.0).center().px(12.0).py(8.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
-                    .child(Button::new("Copy code").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    .child(Button::new("Copy code").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press(move |s: &mut State, tx: &mut Tx| {
                         tx.copy(copy_code.clone());
                         s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Code copied", None);
                     })),
@@ -426,7 +427,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
         .width(480.0)
         .child(body)
         .footer(Button::new(if accepted { "Hide" } else { "Cancel sign-in" }).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("dismiss").on_press(move |s: &mut State| s.agent_auth_dismiss(id_dismiss.clone())))
-        .footer(Button::new("Open sign-in page").size(ButtonSize::Sm).build(t).key("open-sign-in").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .footer(Button::new("Open sign-in page").size(ButtonSize::Sm).build(t).key("open-sign-in").on_press(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
                 log::warn!("[agent-auth] the sign-in page did not open");
             }

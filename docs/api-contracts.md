@@ -522,6 +522,7 @@ These are the `acp_*`, `claude_accounts_*`, `ws_channel_*` and `codex_cli_auth_s
 | `acp_history_list` | Returns `{sessions, legacyImportComplete}`. The sessions come from the host's durable session index (`SessionPersistence`) and are empty when the host opened no persistence. |
 | `acp_history_get` | Returns one session's `{metadata, messages, toolCalls?}` payload from the host store, or `null` when absent. |
 | `acp_history_get_tail` | Same as `acp_history_get` for the last `limit` messages (default 50, clamped to 1-500) and their tool calls. |
+| `acp_history_get_before` | One older page: the newest message at or before `beforeSeq` plus at most `limit` messages before it (default 50, clamped to 1-500), their tool calls, and `exhausted` once the page reaches the first stored message. `null` when absent. |
 | `acp_history_delete` | Deletes a persisted session and notifies `chat_history` watchers. Returns `true` when it deleted and `false` when the session was already absent. |
 | `acp_history_save` | Legacy write path for the renderer's one-shot wipe migration. Writes the legacy store, then imports it into the host store. |
 | `acp_history_flush` | Flushes the legacy chat-history store. |
@@ -587,6 +588,7 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `open_persisted_session` | read | Subscribes to a persisted session like `subscribe`. `unsupported` when the host keeps no durable history. |
 | `get_session_payload` | read | Returns a session's full payload from the durable log. `not_found` for an unknown id. |
 | `get_session_payload_tail` | read | Returns the last `limit` messages of a session and their tool calls. |
+| `get_session_payload_before` | read | Returns one older page ending at `beforeSeq`: that message and at most `limit` messages before it, with `exhausted` once the page reaches the first stored message. Same reply as `acp_history_get_before`. |
 | `delete_session` | idempotent | Deletes a persisted session. Replies `true` when it deleted and `false` when it was already absent. A quick chat also deletes its folder. |
 | `rename_session` | idempotent | Sets a quick chat's local title (`LocalAlias`). Refuses a project chat. |
 | `record_agent_switch` | command | Appends a durable `agent_switch` record to a session and delivers it live under the same seq. |
@@ -1007,6 +1009,16 @@ OAuth requests still name the project they act for, resolved through `ProjectReg
 - The web redirect URI is always `http://127.0.0.1:{port}/oauth/callback`, because authorization servers accept plain http only on loopback. When the server listens on all interfaces or on loopback, a browser on the host reaches `GET /oauth/callback` directly. A browser on another device lands on a page that does not load, and the user pastes that address into `complete`. Both paths exchange the code with the session kept from `start` (same PKCE verifier and client id). Pending flows expire after 5 minutes.
 - OAuth tokens stay keyed by server URL and are host-global (`acp/mcp_oauth.rs`): a token is the host's credential for that URL, not a project's. `status` and `disconnect` validate the project but read and delete the one URL-keyed token.
 - Automation `mcp_tool` steps read the same host list on every host. The desktop OAuth/probe commands (`acp_mcp_oauth_*`, `acp_probe_mcp_server`) read no server list and write none: they take the server URL / config only (a successful OAuth start still stores the token and a disconnect deletes it, in the host token store). `POST /mcp-servers/probe` is unchanged.
+
+#### MCP server icons (gh-2533)
+
+`POST /mcp-servers/icons` and the desktop `mcp_server_icons_resolve` command take `{servers: [{id, type?, url?, catalogName?, serverInfo?}], theme?: 'light'|'dark'}` and reply `{icons: {<id>: {dataUri, source} | null}}`, one entry per id (at most 64 servers are resolved; the rest answer `null`). `null` means no icon was found and the client shows the letter tile. `source` is `declared`, `registry`, `website`, `origin` or `domain`.
+
+- Sources, best first: the server's `serverInfo.icons` (made for `theme` first), its MCP Registry icon (`catalogName`), the favicon of `serverInfo.websiteUrl`, of the URL's host, then of the host's registrable domain from the Public Suffix List (`mcp.example.com` → `example.com`).
+- A declared `https` icon or website counts only when it is on the server's own registrable domain; a stdio server has no URL, so its declared icons count as is. A server on `localhost`, a `.local`/`.internal` name or a private address causes no network request: only an inline `data:image/…;base64` icon counts.
+- The request carries no headers, env or OAuth token, and only the URL's host is used. Icon requests send no credentials or cookies. Bytes are sniffed (PNG, JPEG, WebP, GIF, SVG; ICO for favicons); the declared type is advisory. Icons are returned as `data:` URIs.
+- Answers are cached on the host (in memory and under `mcp-catalog/server-icons/`): a found icon for 7 days, a miss for 1 day.
+- `POST /mcp-servers/probe` replies carry an optional `serverInfo: {title?, websiteUrl?, icons?}` when the server sent one in `initialize`; the client passes it back here.
 - `--project-root` (and `$TERMUL_PROJECT_ROOT`) are removed options: still parsed for one minor release with a startup warning, they only seed one in-memory project while the registry has no usable project. No flag, no seed; the onboard wizard no longer asks for a root.
 
 ### Host offline

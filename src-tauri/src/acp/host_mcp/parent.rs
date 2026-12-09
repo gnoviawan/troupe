@@ -138,6 +138,14 @@ pub struct HostPlanServer {
     automation: std::sync::OnceLock<Arc<crate::automation::service::AutomationService>>,
     /// Answers `StartChat` and `SendToChat` frames.
     worker_chats: std::sync::OnceLock<Arc<crate::acp::worker_chats::WorkerChats>>,
+    /// Ends the accept-loop thread when the server is dropped.
+    shutdown: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for HostPlanServer {
+    fn drop(&mut self) {
+        self.shutdown.notify_one();
+    }
 }
 
 impl HostPlanServer {
@@ -176,8 +184,12 @@ impl HostPlanServer {
             exports: Arc::default(),
             automation: std::sync::OnceLock::new(),
             worker_chats: std::sync::OnceLock::new(),
+            shutdown: Arc::new(tokio::sync::Notify::new()),
         });
-        let server_for_thread = Arc::clone(&server);
+        // Weak, so dropping the last server handle stops the thread instead
+        // of leaking it (each AcpManager in the test suite starts one).
+        let server_for_thread = Arc::downgrade(&server);
+        let shutdown = Arc::clone(&server.shutdown);
         let (port_tx, port_rx) = std::sync::mpsc::channel::<u16>();
 
         // Detached dedicated thread: own current-thread tokio runtime so the
@@ -207,15 +219,26 @@ impl HostPlanServer {
                         }
                     };
                     let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(0);
-                    crate::host_perimeter::claim_for_process(port);
-                    let _ = server_for_thread.port.set(port);
+                    let _owned = crate::host_perimeter::OwnedPort::claim(port);
+                    let Some(server) = server_for_thread.upgrade() else {
+                        let _ = port_tx.send(0);
+                        return;
+                    };
+                    let _ = server.port.set(port);
+                    drop(server);
                     let _ = port_tx.send(port);
                     log::info!("[host-mcp] listening on 127.0.0.1:{port}");
 
                     loop {
-                        match listener.accept().await {
+                        let accepted = tokio::select! {
+                            () = shutdown.notified() => return,
+                            accepted = listener.accept() => accepted,
+                        };
+                        match accepted {
                             Ok((stream, peer)) => {
-                                let server = Arc::clone(&server_for_thread);
+                                let Some(server) = server_for_thread.upgrade() else {
+                                    return;
+                                };
                                 tokio::spawn(async move {
                                     if let Err(e) = server.handle_conn(stream).await {
                                         log::warn!(

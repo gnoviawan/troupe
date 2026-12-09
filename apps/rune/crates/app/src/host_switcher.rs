@@ -479,7 +479,7 @@ impl State {
         remote_hosts::persist_offline_host_delete(&target.id);
 
         if let Some(device_auth) = &self.host_switcher.device_auth {
-            device_auth.clear(&target.id);
+            device_auth.clear_host(&target.id);
         }
         remote_hosts::clear_host_credential_storage(&target.id);
 

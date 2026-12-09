@@ -1,5 +1,6 @@
 //! Trigger pill, `AgentTabStrip`, and search bar for `SelectorPanelV2`.
 
+use crate::overlay::FieldMenu as _;
 use model::selector::{PanelView, agent_tab_selected};
 use rune::{El, KeyEvent, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -71,7 +72,7 @@ pub fn selector_chip<S: 'static>(
             );
         }
         if !spec.disabled {
-            pill = pill.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::OpenSheet, tx);
             });
         }
@@ -116,19 +117,26 @@ pub fn selector_chip<S: 'static>(
             pill = pill.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).a11y_hidden());
         }
         if !spec.disabled {
-            pill = pill.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::Open(next_open), tx);
             });
         }
-        Popover::new(format!("{}-agent-menu", spec.key), pill)
+        // The option flyouts anchor to rows inside the panel, so they mount after it.
+        let mut flyouts = Vec::new();
+        let panel = selector_panel(t, spec, hooks, &mut flyouts);
+        let trigger = Popover::new(format!("{}-agent-menu", spec.key), pill)
             .label("Agent and model selector")
             .width(300.0)
             .padding(0.0)
             .placement(Placement::TopEnd)
             .open(spec.open)
-            .child(selector_panel(t, spec, hooks))
+            .child(panel)
             .on_close(on_close)
-            .build(t, layer)
+            .build(t, layer);
+        if spec.open {
+            layer.extend(flyouts);
+        }
+        trigger
     };
 
     if !spec.armed {
@@ -154,7 +162,7 @@ pub fn selector_chip<S: 'static>(
                 .hover(c.foreground.alpha(0.1))
                 .child(icon(&i::X, 10.0).color(c.muted_foreground).a11y_hidden()),
         )
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             on_cancel(s, SelectorAct::CancelSwitch, tx);
         });
     row()
@@ -183,7 +191,7 @@ pub(super) fn search_bar<S: 'static>(
     .placeholder("Search models…", c.muted_foreground)
     .color(c.foreground)
     .w_full()
-    .on_edit(rune::edit_access(move |s: &mut S| edit_access(s)))
+    .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)))
     .on_input_change(move |s: &mut S, tx: &mut Tx| {
         on_change(s, SelectorAct::SearchChanged, tx);
     })
@@ -281,7 +289,7 @@ pub(super) fn tab_strip<S: 'static>(
             );
         }
         if !spec.disabled {
-            btn = btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            btn = btn.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::SelectTab(cid.clone()), tx);
             });
         }
@@ -323,7 +331,7 @@ pub(super) fn tab_strip<S: 'static>(
             );
         }
         if !spec.disabled {
-            more_btn = more_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            more_btn = more_btn.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::ShowMore, tx);
             });
         }

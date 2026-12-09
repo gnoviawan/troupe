@@ -399,7 +399,7 @@ describe('MobileDrawerSectionList editors', () => {
     renderList({ section: 'editors', onCloseEditorTab })
 
     fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }))
-    expect(onCloseEditorTab).toHaveBeenCalledWith('/proj/a.ts')
+    expect(onCloseEditorTab).toHaveBeenCalledWith('/proj/a.ts', 'pane-1')
     expect(workspaceRef.current.removeTab).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Close Example Site' }))

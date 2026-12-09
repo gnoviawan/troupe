@@ -104,7 +104,7 @@ interface MobileChatShellProps {
    * discard unsaved changes. Returns `true` only when it opened the dirty-file
    * confirm.
    */
-  onCloseEditorTab?: (filePath: string) => boolean
+  onCloseEditorTab?: (filePath: string, paneId?: string) => boolean
 }
 
 /**
@@ -368,7 +368,10 @@ export function MobileChatShell({
   const closeActiveOtherTab =
     activeTab && activeTab.type !== 'agent-chat' && activeTab.type !== 'terminal'
       ? (): void => {
-          if (!closePaneTab(activeTab)) return
+          const state = useWorkspaceStore.getState()
+          const leaves = getAllLeafPanes(state.root)
+          const pane = leaves.find((p) => p.id === state.activePaneId) ?? leaves[0]
+          if (!closePaneTab(activeTab, pane?.id)) return
           const restoreFocus = holdSheetReturnTargets('header-more-sheet')
           skipMoreSheetFocusRef.current = true
           cancelHandoffFocusRef.current?.()

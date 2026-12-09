@@ -2,7 +2,7 @@
   "children": [
     {
       "actions": ["focus"],
-      "role": "group"
+      "role": "splitter"
     },
     {
       "role": "status",

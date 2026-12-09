@@ -23,7 +23,9 @@ impl Emu {
             [b"A", b"termul"] => {
                 let b = &self.normal;
                 let wrap = usize::from(b.x >= self.cols);
-                self.prompt_mark = Some(b.dropped + b.base(self.rows) + b.y + wrap);
+                let anchor = b.base(self.rows) + b.y + wrap;
+                self.prompt_mark = Some(b.dropped + anchor);
+                self.mark_separator(anchor);
             }
             [b"D", code, b"termul"] => {
                 let Some(exit_code) = exit_code(code) else { return };

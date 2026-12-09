@@ -13,6 +13,7 @@ mod cell;
 pub mod links;
 pub mod mouse;
 mod perform;
+mod separators;
 pub mod search;
 pub mod selection;
 mod status;
@@ -69,6 +70,11 @@ impl Term {
 
     pub fn rows(&self) -> usize {
         self.emu.rows
+    }
+
+    /// Lines kept above the screen. A replay reset keeps this limit.
+    pub fn scrollback(&self) -> usize {
+        self.emu.scrollback
     }
 
     /// The active buffer's lines: the scrollback first (none on the alternate screen), then the
@@ -135,3 +141,5 @@ fn clamp(cols: u16, rows: u16) -> (usize, usize) {
 mod term_tests;
 #[cfg(test)]
 mod status_tests;
+#[cfg(test)]
+mod separators_tests;

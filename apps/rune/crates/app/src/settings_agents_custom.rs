@@ -3,6 +3,7 @@
 //! `model::settings::custom_agents`; this module owns the in-dialog two-step arbitrary-command
 //! confirmation, icon selection and upload, and the optimistic save.
 
+use ui::overlay::FieldMenu as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -351,10 +352,8 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
         .disabled(ui.saving)
         .build(t)
         .key("json-input")
-        .on_edit(|s: &mut State| {
-            s.settings_ui.custom_agent.error = None;
-            &mut s.settings_ui.custom_agent.json
-        });
+        .on_edit_menu(|s: &mut State| &mut s.settings_ui.custom_agent.json)
+        .on_input_change(|s: &mut State, _| s.settings_ui.custom_agent.error = None);
     let paste = theme::icons::named("ClipboardPaste").expect("bundled icon");
     let footnote = row()
         .key("note")
@@ -478,7 +477,7 @@ fn icon_picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .icon(glyphs("Upload"))
         .build(t)
         .key("upload-svg")
-        .on_press_tx(|s: &mut State, tx| s.custom_agent_icon_upload(tx));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.custom_agent_icon_upload(tx));
     let mut upload_box = col().key("upload").w_full().pt(8.0).gap(6.0).items_stretch().child(upload);
     if let Some(error) = &ui.icon_error {
         upload_box = upload_box.child(text(error.clone()).key("upload-error").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());

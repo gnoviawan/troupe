@@ -53,6 +53,7 @@ impl State {
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
+        self.refresh_save_shortcut();
         let mut shown = BTreeSet::new();
         for leaf in model::workspace::leaves(self.workspace.root()) {
             for tab in &leaf.tabs {
@@ -94,7 +95,7 @@ impl State {
                     file_path: path.clone(),
                     cursor_position: Cursor { line: 1, col: 1 },
                     scroll_top: 0.0,
-                    view_mode: if ui::editor::is_markdown(path) { ViewMode::Preview } else { ViewMode::Code },
+                    view_mode: if ui::editor::is_markdown(path) || ui::editor::is_svg(path) { ViewMode::Preview } else { ViewMode::Code },
                     is_dirty: false,
                     draft_content: None,
                     last_modified: 0.0,
@@ -136,6 +137,7 @@ impl State {
                     }
                 }
                 Effect::Write { path, content, expected } => {
+                    self.note_self_save(&path);
                     let mut body = json!({ "path": path, "content": content });
                     if let Some(hash) = expected {
                         body["expected"] = json!({ "sha256": hash });
@@ -154,6 +156,7 @@ impl State {
                     }
                 }
                 Effect::Saved { path, clean } => {
+                    self.note_self_save(&path);
                     self.editor_images_forget(&path);
                     let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                     self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
@@ -219,18 +222,10 @@ impl State {
     pub(crate) fn editor_fetched(&mut self, tag: Fetch, result: Result<Value, HttpError>) {
         match tag {
             Fetch::FileRead(path) => {
-                let result = result.map_err(refusal).and_then(|v| {
-                    let content = v
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| ("UNREADABLE".to_owned(), "the read had no text content".to_owned()))?;
-                    Ok(Read {
-                        content: content.to_owned(),
-                        modified_at: v.get("modifiedAt").and_then(Value::as_f64).unwrap_or(0.0),
-                        content_hash: v.get("contentHash").and_then(Value::as_str).map(str::to_owned),
-                    })
-                });
-                self.editors.step(Event::Loaded { path, result });
+                self.editors.step(Event::Loaded { path, result: read_body(result) });
+            }
+            Fetch::FileRefresh(path) => {
+                self.editors.step(Event::Refreshed { path, result: read_body(result) });
             }
             Fetch::FileWrite { path, content } => {
                 let result = result.map(|_| ()).map_err(refusal);
@@ -327,7 +322,7 @@ impl State {
                 continue;
             };
             let preview = self.editors.previewing(path);
-            if ui::editor::is_markdown(path) && (file.view_mode != ViewMode::Code) != preview {
+            if (ui::editor::is_markdown(path) || ui::editor::is_svg(path)) && (file.view_mode != ViewMode::Code) != preview {
                 file.view_mode = if preview { ViewMode::Preview } else { ViewMode::Code };
                 changed = true;
             }
@@ -373,6 +368,20 @@ impl State {
 }
 
 /// An HTTP failure as the host's code and message.
+fn read_body(result: Result<Value, HttpError>) -> Result<Read, (String, String)> {
+    result.map_err(refusal).and_then(|v| {
+        let content = v
+            .get("content")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ("UNREADABLE".to_owned(), "the read had no text content".to_owned()))?;
+        Ok(Read {
+            content: content.to_owned(),
+            modified_at: v.get("modifiedAt").and_then(Value::as_f64).unwrap_or(0.0),
+            content_hash: v.get("contentHash").and_then(Value::as_str).map(str::to_owned),
+        })
+    })
+}
+
 fn refusal(e: HttpError) -> (String, String) {
     match e {
         HttpError::Refused { code, message, .. } => (code, message),

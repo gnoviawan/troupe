@@ -34,6 +34,7 @@ import {
   RailChatRow,
   RailChatRowFrame,
   RailChatRowMore,
+  RailChatRowPopout,
   RailChatStatusDot,
   RailChatTitle,
   RailChatTooltip,
@@ -224,6 +225,7 @@ function UnassignedChatRow({
             )}
           </RailChatRow>
         </RailChatTooltip>
+        <RailChatRowPopout sessionId={entry.id} title={entry.title} source="rail-quick-chat-row" />
         <RailChatRowMore
           aria-label={`More actions for ${entry.title}`}
           onClick={(event) => openContextMenuFrom(event.currentTarget)}

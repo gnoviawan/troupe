@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_arch = "wasm32"))]
 use rune::FileDialogOptions;
@@ -31,11 +32,47 @@ pub struct ReadFile {
     pub bytes: Vec<u8>,
 }
 
-/// Files the web's file input or a drop on the page read, for the next poll.
+/// `handlePaste`: a paste that carries files attaches them, and the text beside those files
+/// does not also type into the field.
+pub(crate) fn paste_swallows_text(file_count: usize) -> bool {
+    file_count > 0
+}
+
+/// A desktop drop whose bytes were read off the UI thread. `bytes` is `None` when the read failed.
+struct DroppedRead {
+    host: Host,
+    epoch: u64,
+    incoming: Incoming,
+    bytes: Option<Vec<u8>>,
+}
+
+/// One composer that can take a file drop on the web, in window points.
 #[derive(Clone, Debug)]
+pub(crate) struct DropZone {
+    pub host: Host,
+    pub epoch: u64,
+    pub rect: [f32; 4],
+}
+
+/// The topmost zone under `(x, y)`. Later zones are drawn above earlier ones.
+pub(crate) fn zone_at(zones: &[DropZone], x: f32, y: f32) -> Option<&DropZone> {
+    zones.iter().rev().find(|zone| {
+        let [left, top, w, h] = zone.rect;
+        x >= left && x < left + w && y >= top && y < top + h
+    })
+}
+
+/// A dropped file larger than this is read on a background thread. Smaller files stay on the
+/// drop callback so the chip appears in the same frame.
+const BACKGROUND_READ: usize = 256 * 1024;
+
+/// Files the web's file input or a drop on the page read, for the next poll.
+#[derive(Clone, Debug, Default)]
 pub struct Arrival {
     /// The composer that asked; a page drop names none and goes to the last one used.
     pub host: Option<Host>,
+    /// Mount epoch captured when the read started, invalidated if `host` unmounts meanwhile.
+    pub epoch: u64,
     pub files: Vec<ReadFile>,
     /// Files the browser could not read.
     pub failed: usize,
@@ -64,14 +101,26 @@ pub struct AttachUi {
     pub last_host: Option<Host>,
     /// The composer whose field has focus now: a paste of files on the web lands only here.
     pub focused: Option<Host>,
+    /// Shared mirror of `(focused, mount_epoch)` read synchronously at `paste` event time before async reads.
+    pub paste_target: Rc<RefCell<Option<(Host, u64)>>>,
+    /// Monotonic mount epoch per composer host, incremented when a chat panel unmounts so pending async reads drop.
+    pub mount_epochs: BTreeMap<Host, u64>,
     /// The composers the last frame drew, in drawing order: a page drop only lands in one.
     pub shown: RefCell<Vec<Host>>,
     /// The temp files each chat's sent prompts link (`registerSessionTempFiles`): the agent
     /// reads them during the turn, so they are deleted when the session closes.
     pub session_temps: BTreeMap<String, BTreeSet<String>>,
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
+    /// Desktop drops read off the UI thread land here. The next poll stages them.
+    reads: Arc<Mutex<Vec<DroppedRead>>>,
     /// Tests stage as the web does: no temp files.
     pub no_temp_files: bool,
+}
+
+/// Captures the composer and its mount epoch when a web `paste` event fires, before async file reads run.
+#[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+pub fn capture_paste_host(target: &Rc<RefCell<Option<(Host, u64)>>>) -> Option<(Host, u64)> {
+    target.borrow().clone()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,6 +140,16 @@ impl State {
     fn attachment_id(&mut self) -> String {
         self.composer.attach.seq += 1;
         format!("att-{}", self.composer.attach.seq)
+    }
+
+    /// `Some` when `bytes` became the chip's picture. The string is empty: the UI draws the
+    /// decoded thumb, not a `data:` URL.
+    fn thumb_mark(&mut self, id: &str, bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() || bytes.len() > attach::MAX_IMAGE_BYTES {
+            return None;
+        }
+        self.keep_thumb(id, bytes);
+        Some(String::new())
     }
 
     /// Decodes a staged picture for its chip and the viewer.
@@ -142,20 +201,15 @@ impl State {
             }
             Plan::Link { mime, path } => {
                 let id = self.attachment_id();
-                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().map(|bytes| {
-                    self.keep_thumb(&id, &bytes);
-                    format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
-                });
+                // The chip draws the decoded thumb. A second base64 `data:` URL of the same bytes is never shown.
+                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().and_then(|bytes| self.thumb_mark(&id, &bytes));
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: false })
             }
             Plan::TempLink { mime } => {
                 let bytes = read().ok_or(attach::READ_FAILED)?;
                 let path = write_temp(&bytes, &attach::safe_temp_name(&file.name)).ok_or(attach::READ_FAILED)?;
                 let id = self.attachment_id();
-                let preview_url = (bytes.len() <= attach::MAX_IMAGE_BYTES).then(|| {
-                    self.keep_thumb(&id, &bytes);
-                    format!("data:{mime};base64,{}", ui::composer::base64(&bytes))
-                });
+                let preview_url = self.thumb_mark(&id, &bytes);
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: true })
             }
             Plan::Embed { mime } => {
@@ -169,9 +223,37 @@ impl State {
         }
     }
 
+    /// A file read or pick that lands while its empty chat starts again elsewhere: the send it
+    /// would join already went, so say so rather than drop it unseen.
+    fn refused_while_restarting(&mut self, host: &Host) -> bool {
+        let Host::Chat(session) = host else { return false };
+        if !self.restart_pending(session) {
+            return false;
+        }
+        log::info!("[composer] a file arrived while its chat starts again; refused");
+        self.toasts.push(self.now, ui::overlay::ToastKind::Info, crate::launch::STILL_STARTING, Some("Add the file again once it opens."));
+        true
+    }
+
+    /// The composer a late file read or pick for `host` belongs in: an empty chat that started
+    /// again elsewhere hands its composer to its replacement.
+    fn live_host(&self, host: &Host) -> Host {
+        let mut host = host.clone();
+        while let Host::Chat(session) = &host
+            && let Some(next) = self.composer.replaced.get(session)
+        {
+            host = Host::Chat(next.clone());
+        }
+        host
+    }
+
     /// `handlePaste`'s clipboard image: inline when the agent takes images (10 MB at most),
     /// else a temp file linked by path on the desktop; the web refuses it.
     pub(crate) fn attach_pasted(&mut self, host: &Host, bytes: &[u8]) {
+        let host = &self.live_host(host);
+        if self.refused_while_restarting(host) {
+            return;
+        }
         if self.composer_locked(host) {
             return;
         }
@@ -192,6 +274,10 @@ impl State {
 
     /// `addFiles`: files read by bytes (the web's input and drops, pastes).
     pub(crate) fn attach_files(&mut self, host: &Host, files: Vec<ReadFile>) {
+        let host = &self.live_host(host);
+        if self.refused_while_restarting(host) {
+            return;
+        }
         if self.composer_locked(host) || files.is_empty() {
             return;
         }
@@ -217,40 +303,14 @@ impl State {
         }
     }
 
-    /// A desktop drop: files on this machine, by `addFiles`' rule, an image the agent can't
-    /// take linked where it lies.
-    pub(crate) fn attach_dropped(&mut self, host: &Host, paths: &[PathBuf]) {
-        if self.composer_locked(host) {
-            return;
-        }
-        let caps = self.attach_caps(host);
-        let (mut staged, mut refusals) = (Vec::new(), Vec::new());
-        for path in paths {
-            let Ok(meta) = std::fs::metadata(path) else {
-                refusals.push(attach::READ_FAILED);
-                continue;
-            };
-            if meta.is_dir() {
-                refusals.push(attach::UNSUPPORTED);
-                continue;
-            }
-            let shown = path.to_string_lossy().into_owned();
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let incoming = Incoming { name, mime: None, size: meta.len() as usize, path: Some(shown) };
-            match self.stage(caps, &incoming, &mut || read_bounded(path, attach::MAX_IMAGE_BYTES)) {
-                Ok(a) => staged.push(a),
-                Err(why) => refusals.push(why),
-            }
-        }
-        self.push_attachments(host, staged);
-        self.toast_read_failures(&refusals);
-        self.toast_refusals(&refusals);
-    }
-
     /// `pickFiles` on the desktop: picked paths link by path; an image is read inline when the
     /// agent takes images, else linked with a thumbnail.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn attach_paths(&mut self, host: &Host, paths: &[PathBuf]) {
+        let host = &self.live_host(host);
+        if self.refused_while_restarting(host) {
+            return;
+        }
         if self.composer_locked(host) {
             return;
         }
@@ -308,7 +368,8 @@ impl State {
         {
             let _ = tx;
             let Some(wake) = self.waker.clone() else { return };
-            let ok = crate::composer_attach_web::pick(host.clone(), kind, self.composer.attach.inbox.clone(), wake);
+            let target = (host.clone(), self.host_mount_epoch(host));
+            let ok = crate::composer_attach_web::pick(target, kind, self.composer.attach.inbox.clone(), wake);
             if !ok {
                 self.toast_error(attach::PICKER_FAILED, "");
             }
@@ -331,8 +392,27 @@ impl State {
         }
     }
 
+    pub(crate) fn host_mount_epoch(&self, host: &Host) -> u64 {
+        self.composer.attach.mount_epochs.get(host).copied().unwrap_or(0)
+    }
+
+    /// Invalidates any in-flight async file reads targeting `host` when its chat panel unmounts,
+    /// while leaving mounted background chats untouched.
+    pub(crate) fn invalidate_pending_attach_reads(&mut self, host: &Host) {
+        let next = self.host_mount_epoch(host) + 1;
+        self.composer.attach.mount_epochs.insert(host.clone(), next);
+        if self.composer.attach.focused.as_ref() == Some(host) {
+            self.set_focused_composer(None);
+        }
+    }
+
     /// Files the web's input or a page drop read since the last poll.
     pub(crate) fn drain_attachments(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        let hover = self.apply_web_hover();
+        #[cfg(not(target_arch = "wasm32"))]
+        let hover = false;
+        let deferred = self.drain_deferred_drops();
         #[allow(unused_mut)]
         let mut arrivals = std::mem::take(&mut *self.composer.attach.inbox.borrow_mut());
         #[cfg(target_arch = "wasm32")]
@@ -344,6 +424,15 @@ impl State {
         }
         let any = !arrivals.is_empty();
         for arrival in arrivals {
+            if let Some(target) = &arrival.host
+                && arrival.epoch != self.host_mount_epoch(target)
+            {
+                log::info!(
+                    "[composer] ignored late attachment read for unmounted {}",
+                    target.key()
+                );
+                continue;
+            }
             let Some(host) = arrival.host.or_else(|| self.drop_host()) else {
                 log::info!("[composer] a dropped file found no composer");
                 self.toast_error(attach::NO_COMPOSER, "");
@@ -355,21 +444,43 @@ impl State {
             }
             self.attach_files(&host, arrival.files);
         }
-        any
+        hover || deferred || any
     }
 
-    /// Files pasted on the web go to the composer whose field has focus (the paste's own
-    /// target); a paste into any other field attaches nothing.
+    /// Files pasted on the web go to the composer whose field had focus when the paste fired
+    /// (`arrival.host`, captured before async `File.array_buffer()` reads); a paste into any
+    /// other field attaches nothing, and a target that unmounted before the read settled is ignored.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn pasted_arrivals(&mut self, pasted: Vec<Arrival>) -> Vec<Arrival> {
         let mut out = Vec::new();
         for mut arrival in pasted {
-            match self.composer.attach.focused.clone() {
-                Some(host) => {
-                    log::info!("[composer] pasted {} file(s)", arrival.files.len());
+            let resolved = match arrival.host.take() {
+                Some(host) => Some((host, arrival.epoch)),
+                None => self
+                    .composer
+                    .attach
+                    .focused
+                    .clone()
+                    .map(|host| {
+                        let epoch = self.host_mount_epoch(&host);
+                        (host, epoch)
+                    }),
+            };
+            match resolved {
+                Some((host, epoch)) if epoch == self.host_mount_epoch(&host) => {
+                    log::info!(
+                        "[composer] pasted {} file(s) into {}",
+                        arrival.files.len(),
+                        host.key()
+                    );
                     arrival.host = Some(host);
+                    arrival.epoch = epoch;
                     out.push(arrival);
                 }
+                Some((host, _)) => log::info!(
+                    "[composer] ignored pasted files for unmounted {}",
+                    host.key()
+                ),
                 None => log::info!("[composer] pasted files outside a composer; ignored"),
             }
         }
@@ -394,13 +505,21 @@ impl State {
         shown.iter().find(|h| matches!(h, Host::Launcher(_))).or_else(|| shown.first()).cloned()
     }
 
-    /// The composer whose field has focus becomes the one last used (`tx.focused()`).
-    pub(crate) fn note_composer_focus(&mut self, focused: Option<&str>) {
-        let hit = focused.and_then(|focused| self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned());
+    pub(crate) fn set_focused_composer(&mut self, hit: Option<Host>) {
+        let stamped = hit.as_ref().map(|h| (h.clone(), self.host_mount_epoch(h)));
         self.composer.attach.focused = hit.clone();
+        *self.composer.attach.paste_target.borrow_mut() = stamped.clone();
+        #[cfg(target_arch = "wasm32")]
+        crate::composer_attach_web::set_focused(stamped);
         if let Some(host) = hit {
             self.composer.attach.last_host = Some(host);
         }
+    }
+
+    /// The composer whose field has focus becomes the one last used (`tx.focused()`).
+    pub(crate) fn note_composer_focus(&mut self, focused: Option<&str>) {
+        let hit = focused.and_then(|focused| self.composer.attach.shown.borrow().iter().find(|h| focused == format!("{}-field", h.key())).cloned());
+        self.set_focused_composer(hit);
     }
 
     /// A frame's bookkeeping: a locked composer shows no drop target, and the viewer closes
@@ -535,6 +654,22 @@ impl State {
         self.composer.attach.thumbs.remove(removed.id());
     }
 
+    /// Cleans up app-owned temp files and cached thumbnails for every attachment on `host`
+    /// before discarding the draft on seeded chat unmount.
+    pub(crate) fn cleanup_draft_attachments(&mut self, host: &Host) {
+        let Some(draft) = self.composer.drafts.get_mut(host) else {
+            return;
+        };
+        let removed: Vec<_> = draft.attachments.drain(..).collect();
+        draft.attachment_hover = None;
+        for attachment in removed {
+            if let Some(path) = attachment.owned_temp() {
+                delete_temp(path);
+            }
+            self.composer.attach.thumbs.remove(attachment.id());
+        }
+    }
+
     pub(crate) fn close_viewer(&mut self) {
         self.composer.attach.viewer = None;
         self.close(VIEWER);
@@ -643,3 +778,6 @@ pub(crate) fn first_of_each(keys: &[String]) -> Vec<usize> {
 #[cfg(test)]
 #[path = "composer_attach_tests.rs"]
 mod tests;
+
+#[path = "composer_attach_drop.rs"]
+mod drop_io;

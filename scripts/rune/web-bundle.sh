@@ -6,8 +6,10 @@
 set -euo pipefail
 
 out=$(mkdir -p "$1" && cd "$1" && pwd)
-cd "$(dirname "$0")/../../apps/rune"
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../../apps/rune"
 # Cargo checks the pinned rev out; `cargo metadata` reports where.
+# Troupe's patch series stays out of this build: it compiles the pinned rev as is.
 rune_root=$(node -e "
   const m = JSON.parse(require('node:child_process').execSync('cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown', { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
   const p = m.packages.find((p) => p.name === 'rune');

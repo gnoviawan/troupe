@@ -49,6 +49,10 @@ pub enum Row {
     Conversations,
     Notes,
     Explorer,
+    /// The Canvas category: the open canvas's selection and page layers.
+    Canvas,
+    /// A layer, or the selection, on the open canvas.
+    CanvasLayer(CanvasPick),
     Chat(ChatRef),
     Note(NoteRef),
     /// A folder to drill into.
@@ -72,6 +76,34 @@ impl Row {
         matches!(self, Row::Config { selected: true, .. } | Row::Mode { selected: true, .. })
     }
 }
+
+/// A canvas row's pill: its label and node ids; `selection` for the Selection row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasPick {
+    pub label: String,
+    pub ids: Vec<String>,
+    pub selection: bool,
+}
+
+/// What the Canvas panel lists (`CanvasListing`), read when the panel opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanvasListing {
+    Loading,
+    Ready(CanvasPage),
+    Error,
+}
+
+/// The current page: its name, the selection (with its detail line) and its top-level layers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CanvasPage {
+    pub page_name: Option<String>,
+    pub selection: Option<(CanvasPick, String)>,
+    pub layers: Vec<(CanvasPick, String)>,
+}
+
+pub const CANVAS_ERROR: &str = "Couldn't read the canvas";
+pub const CANVAS_EMPTY: &str = "Nothing on this canvas page yet.";
+pub const CANVAS_NO_MATCH: &str = "No layers match. Try another name.";
 
 /// A file or folder of the project (`MentionMatch`); a folder's `abs_path` ends in `/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,6 +324,8 @@ pub enum Panel {
     Notes,
     /// One folder of the project, by absolute path without a trailing `/`.
     Explorer(String),
+    /// The open canvas's selection and page layers.
+    Canvas,
 }
 
 fn matches(filter: &str, fields: &[&str]) -> bool {
@@ -477,7 +511,10 @@ fn search_sections(matches: &[Entry]) -> Vec<Section> {
 
 /// `buildMentionSections`. A query on the root or Explorer searches the whole project's file
 /// names; the Conversations and Notes panels keep filtering their own rows. `root` is the
-/// normalized project folder, `None` with no project; a project at `/` is `Some("")`.
+/// normalized project folder, `None` with no project; a project at `/` is `Some("")`. `canvas`
+/// is set while the project's canvas is open (the root lists a Canvas category), with the
+/// Canvas panel's listing once it was read.
+#[allow(clippy::too_many_arguments)]
 pub fn mention_sections(
     panel: &Panel,
     root: Option<&str>,
@@ -487,11 +524,15 @@ pub fn mention_sections(
     listing: Option<&Listing>,
     matches: &[Entry],
     recents: &[Entry],
+    canvas: Option<Option<&CanvasListing>>,
 ) -> Vec<Section> {
     let searching = !super::js_trim(filter).is_empty();
     let has_root = root.is_some();
     let root = root.unwrap_or_default();
     match panel {
+        // The canvas closed while its panel is open: no read can finish, so say it failed.
+        Panel::Canvas if canvas.is_none() => vec![Section { heading: None, notice: Some(CANVAS_ERROR.to_owned()), items: Vec::new() }],
+        Panel::Canvas => canvas_sections(canvas.flatten(), filter),
         Panel::Conversations => {
             let items: Vec<Item> = filter_chats(chats, filter).map(chat_item).collect();
             if items.is_empty() { vec![] } else { vec![Section::of(None, items)] }
@@ -558,9 +599,38 @@ pub fn mention_sections(
                     row: Row::Explorer,
                 });
             }
+            if canvas.is_some() {
+                items.push(Item {
+                    label: "Canvas".into(),
+                    description: Some("Selection and layers on the current page".into()),
+                    row: Row::Canvas,
+                });
+            }
             vec![Section::of(None, items)]
         }
     }
+}
+
+/// `canvasSections`: the Selection row, then the page's layers under the page's name.
+fn canvas_sections(listing: Option<&CanvasListing>, filter: &str) -> Vec<Section> {
+    let notice = |text: &str| vec![Section { heading: None, notice: Some(text.to_owned()), items: Vec::new() }];
+    let page = match listing {
+        None | Some(CanvasListing::Loading) => return notice(LISTING_LOADING),
+        Some(CanvasListing::Error) => return notice(CANVAS_ERROR),
+        Some(CanvasListing::Ready(page)) => page,
+    };
+    let q = super::js_trim(filter).to_lowercase();
+    let hit = |name: &str| q.is_empty() || name.to_lowercase().contains(&q);
+    let item = |(pick, detail): &(CanvasPick, String)| Item { label: pick.label.clone(), description: Some(detail.clone()), row: Row::CanvasLayer(pick.clone()) };
+    let mut sections = Vec::new();
+    if let Some(selection) = page.selection.as_ref().filter(|(pick, _)| hit(&pick.label) || hit("selection")) {
+        sections.push(Section::of(Some("Selection".into()), vec![item(selection)]));
+    }
+    let layers: Vec<Item> = page.layers.iter().filter(|(pick, _)| hit(&pick.label)).map(item).collect();
+    if !layers.is_empty() {
+        sections.push(Section::of(Some(page.page_name.clone().unwrap_or_else(|| "Page".into())), layers));
+    }
+    sections
 }
 
 fn entry_item(e: &Entry, description: Option<String>) -> Item {

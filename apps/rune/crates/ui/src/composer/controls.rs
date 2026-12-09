@@ -52,7 +52,7 @@ pub struct ModeView {
 }
 
 /// The context window the agent reports (`SessionUsage`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UsageView {
     pub used: f64,
     pub size: f64,
@@ -60,6 +60,8 @@ pub struct UsageView {
     pub open: bool,
     /// The card's Compact button, when the agent lists `/compact`.
     pub compact: Option<super::selector::sheet::CompactView>,
+    /// The agent's reported cost, formatted, when it is meaningful (`isMeaningfulReportedCost`).
+    pub cost: Option<String>,
 }
 
 /// A press on a control: open or close a surface, or pick a mode.
@@ -209,6 +211,16 @@ impl UsageView {
 
     /// `shouldShowSessionUsage` past the user-message check: a real report whose
     /// conversation part rounds to one percent or more.
+    /// `conversationUsageMetrics`: the conversation's share of the window past the first
+    /// (setup) snapshot, as `ContextSummary` shows it.
+    pub fn summary(&self) -> super::selector::ContextSummaryView {
+        let baseline = self.baseline.min(self.used).min(self.size);
+        let conversation_used = (self.used - baseline).max(0.0);
+        let conversation_size = (self.size - baseline).max(0.0);
+        let percent = if conversation_size > 0.0 { (conversation_used / conversation_size * 100.0).clamp(0.0, 100.0) } else { 0.0 };
+        super::selector::ContextSummaryView { conversation_used, conversation_size, percent, total_size: self.size, cost: self.cost.clone() }
+    }
+
     pub fn shown(&self) -> bool {
         if !(self.used.is_finite() && self.size.is_finite() && self.baseline.is_finite()) || self.size <= 0.0 || self.used <= 0.0 {
             return false;
@@ -315,6 +327,20 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             }
             card.child(b)
         }
+        None => card,
+    };
+    // "Reported cost", under the Compact button and above the foot.
+    let card = match &usage.cost {
+        Some(cost) => card.child(
+            col()
+                .key(format!("{key}-context-cost"))
+                .w_full()
+                .gap(2.0)
+                .pt(8.0)
+                .border_sides([0.5, 0.0, 0.0, 0.0], c.border.alpha(0.6))
+                .child(text("Reported cost").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(text(cost.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground)),
+        ),
         None => card,
     };
     let left = token_count(size - used);

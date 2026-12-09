@@ -11,7 +11,7 @@ import {
   loadDeviceCredential,
   saveDeviceCredential
 } from './device-credential-store'
-import { initialDevicePairing } from './device-pairing'
+import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pairing'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
@@ -52,7 +52,7 @@ function terminalApprovalRefusalCode(error: unknown): string | null {
 
 export class DeviceAuth {
   private pairing =
-    (typeof location === 'undefined' ? null : consumePairingFragment()) ?? initialDevicePairing
+    (typeof location === 'undefined' ? null : consumePairingFragment()) ?? getInitialDevicePairing()
   private record?: DeviceCredential
   private hostId?: string
 
@@ -109,11 +109,28 @@ export class DeviceAuth {
     return !!this.record?.credential
   }
 
+  get deviceId(): string | null {
+    return this.record?.deviceId ?? null
+  }
+
+  async forgetPending(): Promise<void> {
+    if (this.hostId) {
+      await clearDeviceCredential(this.hostId)
+    }
+    this.record = undefined
+    this.pairing = null
+    clearInitialDevicePairing()
+  }
+
   async refused(code: string): Promise<void> {
     const kind = deviceRefusalKind(code)
-    if ((kind === 'revoked' || kind === 'rejected' || kind === 're-pair') && this.hostId) {
-      await clearDeviceCredential(this.hostId)
-      this.record = undefined
+    if (kind === 'revoked' || kind === 'rejected' || kind === 're-pair') {
+      if (this.hostId) {
+        await clearDeviceCredential(this.hostId)
+        this.record = undefined
+      }
+      this.pairing = null
+      clearInitialDevicePairing()
     }
   }
 
@@ -127,6 +144,7 @@ export class DeviceAuth {
     if (reply.credential) {
       this.record.credential = reply.credential
       this.pairing = null
+      clearInitialDevicePairing()
       changed = true
     }
     if (changed) await saveDeviceCredential(this.hostId, this.record)
@@ -158,6 +176,7 @@ export async function pollDeviceApproval(
     try {
       reply = await status()
     } catch (error) {
+      if (!active()) return
       const refusal = terminalApprovalRefusalCode(error)
       if (refusal) throw new DeviceApprovalRefusal(refusal)
       // A dropped or half-open socket rejects the outstanding status request.
@@ -166,6 +185,7 @@ export async function pollDeviceApproval(
       // opened the replacement socket.
       continue
     }
+    if (!active()) return
     if (reply.approval === 'pending') continue
     if (reply.approval !== 'approved') throw new DeviceApprovalRefusal('DEVICE_REJECTED')
     return

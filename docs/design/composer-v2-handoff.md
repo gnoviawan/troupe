@@ -22,7 +22,7 @@ Scope: the chat composer (desktop and phone), its menus and sheets, the working 
 
 | Topic | Decision |
 |---|---|
-| Layout | Tray → raised card → foot row (desktop). The phone has no tray and no foot row. |
+| Layout | Tray → raised card → foot row (desktop). The raised card sits flush with the tray's top and sides (no inset, the tray's radius 20), so the two read as one rounded shape with the foot row under it. The phone has no tray and no foot row. |
 | Mode | The mode chip in the card. Default label "Ask first". Bypass = warning pill + shield. In the desktop composer at rest (opens on focus) the chip is icon only, square, with the same tint; the full name is its accessible name and tooltip. |
 | Worktree | Desktop: the foot row (`ChatStartContextRow`). Phone: the header subtitle; a strip under the composer only on a new chat. |
 | Connectors | MCP connectors. Desktop: the foot row. Phone: a row in the Add sheet that opens the Connectors sub-sheet. Not in the + menu on desktop. |

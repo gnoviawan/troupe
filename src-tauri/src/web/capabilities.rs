@@ -316,6 +316,19 @@ impl CapabilityPolicy {
         self.resolve_with_policy(host_credential, self.remote_policy)
     }
 
+    /// Whether `host_credential` proves the desktop channel on this socket:
+    /// a token-gated direct loopback peer, with no proxy header and no
+    /// shared-live write denial. A remote address never qualifies, even when
+    /// the credential matches.
+    #[must_use]
+    pub(crate) fn direct_desktop(&self, host_credential: bool) -> bool {
+        host_credential
+            && self.token_gated
+            && !self.proxied
+            && self.peer.ip().is_loopback()
+            && !self.flags.shared_live_writes_denied
+    }
+
     /// Resolve with an explicit administrator policy. The host-local credential
     /// is proof of the desktop channel for WRITE purposes on either socket
     /// carrier; the narrower `host_local` privilege still exists only on `/ws`.
@@ -325,11 +338,7 @@ impl CapabilityPolicy {
         host_credential: bool,
         remote_policy: RemotePolicy,
     ) -> Capabilities {
-        let host_proof = host_credential
-            && self.token_gated
-            && !self.proxied
-            && self.peer.ip().is_loopback()
-            && !self.flags.shared_live_writes_denied;
+        let host_proof = self.direct_desktop(host_credential);
         let mut capabilities = Capabilities::resolve_with_policy(
             self.carrier,
             self.peer,
@@ -428,6 +437,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "open_persisted_session"
         | "get_session_payload"
         | "get_session_payload_tail"
+        | "get_session_payload_before"
         | "recover_session_snapshot"
         | "get_session_cursor"
         | "list_sessions"

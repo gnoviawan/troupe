@@ -5,13 +5,15 @@
 //! `termul-plan` fences hidden.
 //!
 //! A reply renders as segments: runs of prose, runs of table lines and top-level code
-//! fences (which never fade in while the reply streams), each its own
-//! `Markdown` keyed by its index. A stream only grows the last segment or adds one after it,
-//! so earlier segments keep their keys, and a byte-at-a-time stream ends on the same element
-//! tree as the whole reply drawn at once (`stream_tests.rs`).
+//! fences, each its own `Markdown` keyed by its index. A stream only grows the last
+//! segment or adds one after it, so earlier segments keep their keys, and a byte-at-a-time
+//! stream ends on the same element tree as the whole reply drawn at once (`stream_tests.rs`).
+//! New words draw on the frame they arrive. A chained word fade held the tail at alpha 0
+//! (`pace_tests.rs`).
 
 mod chips;
 mod fences;
+mod gallery;
 mod highlight;
 mod links;
 mod rendered;
@@ -28,6 +30,8 @@ mod links_tests;
 #[cfg(test)]
 mod rendered_tests;
 #[cfg(test)]
+mod pace_tests;
+#[cfg(test)]
 mod reveal_tests;
 #[cfg(test)]
 mod stream_tests;
@@ -37,6 +41,8 @@ mod seam_tests;
 mod segments_tests;
 #[cfg(test)]
 mod table_tests;
+#[cfg(test)]
+mod links_utf8_tests;
 
 use std::rc::Rc;
 
@@ -60,6 +66,8 @@ use crate::base::icon_swap::icon_swap_hover;
 
 /// A press on a link: a file to open, a URL or a fragment.
 pub type OnLink<S> = Rc<dyn Fn(&mut S, LinkTarget, &mut rune::Tx)>;
+/// A right-click on a link: the destination and the press point.
+pub type OnLinkSecondary<S> = Rc<dyn Fn(&mut S, &str, rune::PointerPress, &mut rune::Tx)>;
 /// A request for a table's full-window view, with the table's own Markdown and what it draws.
 pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
 /// The app's picture for an image source, if it has one: in chat, an image source key (a
@@ -105,6 +113,8 @@ pub struct TableDownload {
 /// What a reply's Markdown hands back to the app.
 pub struct Hooks<S> {
     pub on_link: OnLink<S>,
+    /// Right-click (or the context-menu key) on a link. None leaves the press alone.
+    pub on_link_secondary: Option<OnLinkSecondary<S>>,
     pub on_table_zoom: OnTableZoom<S>,
     /// Starts a code or table download. Chat transcripts set it.
     pub on_download: Option<OnDownload<S>>,
@@ -125,6 +135,9 @@ pub struct Hooks<S> {
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// A configured MCP server's icon, by the name a tool call parsed.
+    /// None when that server has no resolved icon.
+    pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -133,11 +146,28 @@ pub struct ChatMedia<S> {
     pub open: crate::chat::attachments::OnImageOpen<S>,
     /// The chat's folder: a relative image path reads from it.
     pub cwd: Option<String>,
+    /// A subagent's own checkout, while its panel shows: its file links resolve there
+    /// (`useRecordFilePathContext`).
+    pub workspace: Option<String>,
+    /// Inline video and audio. Without it a clip shows its alt text.
+    pub clips: Option<crate::chat::playable::Clips<S>>,
+    /// A decoded 1×1 picture so a video or audio image can be replaced by its player.
+    /// None until that picture is ready. The image cache wakes the app when it is.
+    pub mark: Option<rune::Image>,
+    /// The message these images belong to. Two messages with the same video each get a player.
+    pub message_id: Option<String>,
 }
 
 impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
-        ChatMedia { open: self.open.clone(), cwd: self.cwd.clone() }
+        ChatMedia {
+            open: self.open.clone(),
+            cwd: self.cwd.clone(),
+            workspace: self.workspace.clone(),
+            clips: self.clips.clone(),
+            mark: self.mark.clone(),
+            message_id: self.message_id.clone(),
+        }
     }
 }
 
@@ -145,6 +175,7 @@ impl<S> Clone for Hooks<S> {
     fn clone(&self) -> Self {
         Hooks {
             on_link: self.on_link.clone(),
+            on_link_secondary: self.on_link_secondary.clone(),
             on_table_zoom: self.on_table_zoom.clone(),
             on_download: self.on_download.clone(),
             copied: self.copied.clone(),
@@ -155,6 +186,7 @@ impl<S> Clone for Hooks<S> {
             link_scan: self.link_scan.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
+            mcp_icon: self.mcp_icon.clone(),
         }
     }
 }
@@ -163,6 +195,7 @@ impl<S> Default for Hooks<S> {
     fn default() -> Self {
         Hooks {
             on_link: Rc::new(|_, _, _| {}),
+            on_link_secondary: None,
             on_table_zoom: Rc::new(|_, _| {}),
             on_download: None,
             copied: None,
@@ -173,6 +206,7 @@ impl<S> Default for Hooks<S> {
             link_scan: None,
             visible_rows: None,
             chat_media: None,
+            mcp_icon: Rc::new(|_| None),
         }
     }
 }
@@ -199,8 +233,8 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
     let defs = segments::shared_definitions(&src, &parts);
     let mut prev: Option<Segment> = None;
     let blocks = parts.into_iter().enumerate().map(|(n, part)| {
-        // Only the last segment is still being written, but every segment of a streaming reply
-        // keeps its reveal, so words still fading as a new segment opens finish their fade.
+        // Only the last segment is still being written. Every segment draws its words on this
+        // frame: a fade would hold the tail invisible (`stream_reveal`).
         let live = Live { parse: streaming && n == last, fade: streaming };
         let top = segments::seam_margin(prev.as_ref(), &part);
         // The other runs' definitions draw nothing; Copy and the full view keep the run's own text.
@@ -208,7 +242,7 @@ pub fn prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bo
         let block = match &part {
             Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
             Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
-            // `pre` text never fades (Streamdown's animate plugin skips it).
+            // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
             Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
         };
         prev = Some(part);
@@ -244,16 +278,23 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
 pub(crate) struct Live {
     /// The segment's source is still growing: parse its unfinished tail (`parseIncompleteMarkdown`).
     pub parse: bool,
-    /// The reply is streaming: its new words fade in (`isAnimating`).
+    /// The reply is streaming: table and code actions stay inert (`disabled={isAnimating}`).
     pub fade: bool,
 }
 
-/// Streamdown's `fadeIn` (`STREAMDOWN_ANIMATED` in `chat-agent-prose.tsx`): while a reply
-/// streams, each word that arrives fades in over `--stream-fade`, one word after another. A
-/// settled reply carries no reveal, so it never replays. Under reduced motion there is no
-/// reveal at all (`animated={reduced ? false : ...}`): the toolkit would only shorten the fade.
-pub(crate) fn stream_reveal(t: &Tokens, md: Markdown, live: Live) -> Markdown {
-    if live.fade && !crate::base::shimmer_text::reduced_motion() { md.reveal(t.numbers.stream_fade / 1000.0) } else { md }
+/// Leave `md` without a word fade.
+///
+/// `Markdown::reveal` spaces new words 5.5–20 ms apart and holds each at alpha 0 until its
+/// turn, then fades it for `--stream-fade` (350 ms). There is no cap. A stream faster than
+/// the 5.5 ms floor never catches up. Measured before this stopped calling `reveal`: an
+/// append of 300 words stayed fading for 120 frames (2.0 s), and 80 frames of 8 words were
+/// still fading 129 frames (2.15 s) after the last chunk (`pace_tests`). React starts each
+/// word within 320 ms (`MAX_WORD_DELAY_MS`) because its fade is a CSS opacity delay.
+/// Streamdown's `maxBacklogMs` is the cap. This `reveal` call has no such argument, so a
+/// streaming run keeps the toolkit default: words draw on the frame they arrive
+/// (`with_reveal` uses `reveal(0)` while `streaming`). Reduced motion is that same path.
+pub(crate) fn stream_reveal(_t: &Tokens, md: Markdown, _live: Live) -> Markdown {
+    md
 }
 
 /// The rune-kit `Markdown` for one prose run, with Troupe's hooks.
@@ -269,12 +310,34 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         })
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
+    if let Some(secondary) = hooks.on_link_secondary.clone() {
+        md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| {
+            secondary(s, url.strip_prefix(EXPLICIT_SCHEME).unwrap_or(url), at, tx)
+        });
+    }
     if let Some(media) = hooks.chat_media.clone() {
         let images = hooks.images.clone();
         let cwd = media.cwd.clone();
+        let clip_cwd = media.cwd.clone();
+        let mark = media.mark.clone();
         md = md
-            .images(move |src| model::chat_media::markdown_image(chips::image_source(src), cwd.as_deref()).and_then(|source| images(source.key())))
-            .image_frame(image_button(media.open, media.cwd));
+            .images(move |src| {
+                let raw = chips::image_source(src);
+                // A video or audio image has to resolve to a picture or rune-kit draws the broken
+                // glyph instead of letting `image_frame` swap in the player. On the web the
+                // picture is ready a frame later; `Image::wait` cannot run there.
+                if model::chat_media::markdown_clip(raw, "", clip_cwd.as_deref()).is_some() {
+                    return mark.clone().filter(|image| image.is_ready());
+                }
+                model::chat_media::markdown_image(raw, cwd.as_deref()).and_then(|source| images(source.key()))
+            })
+            .image_frame(image_button(
+                t,
+                media.open,
+                media.cwd,
+                media.clips,
+                media.message_id.clone().unwrap_or_default(),
+            ));
     }
     if let Some(chips) = &hooks.link_chips {
         let chips = chips.clone();
@@ -294,11 +357,41 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
 }
 
 /// `ImageLightbox`'s trigger around a shown reply image: a button named "Open image: alt"
-/// that opens the viewer on that one image (`ChatImage`).
-fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd: Option<String>) -> impl Fn(El, &rune_kit::markdown::ImageFrame<'_>) -> El + 'static {
+/// that opens the viewer on that one image (`ChatImage`). A video or audio image is the
+/// inline player instead.
+impl<S> Hooks<S> {
+    /// The same hooks, with `message_id` on the chat media, so that message's video is its own.
+    pub fn for_message(&self, message_id: &str) -> Self {
+        let mut hooks = self.clone();
+        if let Some(media) = hooks.chat_media.as_mut() {
+            media.message_id = Some(message_id.to_owned());
+        }
+        hooks
+    }
+}
+
+fn image_button<S: 'static>(
+    t: &'static Tokens,
+    open: crate::chat::attachments::OnImageOpen<S>,
+    cwd: Option<String>,
+    clips: Option<crate::chat::playable::Clips<S>>,
+    message_id: String,
+) -> impl Fn(El, &rune_kit::markdown::ImageFrame<'_>) -> El + 'static {
     move |shown: El, frame: &rune_kit::markdown::ImageFrame<'_>| {
+        let raw = chips::image_source(frame.src);
+        if let Some(clip) = model::chat_media::markdown_clip(raw, frame.alt, cwd.as_deref()) {
+            let Some(clips) = &clips else { return shown };
+            let element_key = match (&clip.kind, &clip.source) {
+                (model::chat_media::ClipKind::Video, model::chat_media::ClipSource::Web(_)) => {
+                    crate::chat::playable::page_key(&message_id, clip.source.key())
+                }
+                _ => clip.source.key().to_owned(),
+            };
+            let face = (clips.face)(&clip, &message_id);
+            return crate::chat::playable::view(t, &element_key, &clip, face, &clips.play, false).unwrap_or(shown);
+        }
         // Only an image showing its picture is framed, so its source resolved.
-        let Some(source) = model::chat_media::markdown_image(chips::image_source(frame.src), cwd.as_deref()) else { return shown };
+        let Some(source) = model::chat_media::markdown_image(raw, cwd.as_deref()) else { return shown };
         let image = model::chat_media::ChatImage { name: frame.alt.to_owned(), source };
         let open = open.clone();
         let alt = if frame.alt.is_empty() { "Image preview" } else { frame.alt };
@@ -307,6 +400,13 @@ fn image_button<S: 'static>(open: crate::chat::attachments::OnImageOpen<S>, cwd:
 }
 
 fn prose_run<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, streaming: bool, hooks: &Hooks<S>) -> El {
+    if hooks.chat_media.is_some() && gallery::has_strip(&src) {
+        return gallery::view(t, key, &src, live, streaming, hooks);
+    }
+    render_markdown(t, key, src, live, streaming, hooks)
+}
+
+pub(super) fn render_markdown<S: 'static>(t: &'static Tokens, key: &str, src: String, live: Live, streaming: bool, hooks: &Hooks<S>) -> El {
     let mut style = markdown_style(t);
     if hooks.link_chips.is_some() {
         style = style.link_icons(14.0, 4.0);
@@ -350,9 +450,9 @@ pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, 
         .key(format!("{key}-action"));
     if let Some(copy) = hooks.on_copy.clone() {
         let key = key.to_owned();
-        button.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| copy(s, &key, text.clone(), tx))
+        button.on_press(move |s: &mut S, tx: &mut rune::Tx| copy(s, &key, text.clone(), tx))
     } else {
-        button.on_press_tx(copies::<S>(text))
+        button.on_press(copies::<S>(text))
     }
 }
 
@@ -386,7 +486,7 @@ fn code_card<S: 'static>(
             title: "Save code".to_owned(),
             error: "Failed to download".to_owned(),
         };
-        download.key(format!("code-download-{parent_key}-{index}")).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+        download.key(format!("code-download-{parent_key}-{index}")).on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
     } else {
         download
     };

@@ -7,12 +7,46 @@ use serde_json::json;
 use crate::State;
 
 #[test]
+fn automatic_checks_default_on_and_the_switch_can_turn_them_off() {
+    let mut s = State::default();
+    assert!(s.automatic_checks_on(), "a missing value is on");
+    s.set_automatic_checks(false);
+    assert!(!s.automatic_checks_on());
+    assert_eq!(s.settings.get("autoUpdateEnabled"), &json!(false));
+    s.updater_auto_check();
+    assert_eq!(s.updater.phase, Phase::Idle, "an automatic check does not start while the switch is off");
+    s.set_automatic_checks(true);
+    assert!(s.automatic_checks_on());
+}
+
+#[test]
 fn checks_are_skipped_when_the_channel_is_off() {
     let mut s = State::default();
     s.settings_step(model::settings::Event::UpdateSetting(model::updater::CHANNEL_KEY.into(), json!("none")));
     assert_eq!(s.update_channel(), Channel::Off);
     s.updater_check(false);
     assert_eq!(s.updater.phase, Phase::Idle);
+}
+
+#[test]
+fn a_channel_change_forgets_a_downloaded_build() {
+    let mut s = State::default();
+    s.updater.phase = Phase::Ready { version: "9.9.9".into() };
+    s.updater.found = Some("9.9.9".into());
+    s.set_update_channel(Channel::Off);
+    assert_eq!(s.update_channel(), Channel::Off);
+    assert_eq!(s.updater.phase, Phase::Idle, "Install and restart is gone");
+    assert!(s.updater.found.is_none());
+}
+
+#[test]
+fn an_automatic_check_stays_off_when_the_switch_is_off_during_a_channel_change() {
+    let mut s = State::default();
+    s.set_automatic_checks(false);
+    s.updater.phase = Phase::Available { version: "9.9.9".into() };
+    s.set_update_channel(Channel::Off);
+    assert_eq!(s.updater.phase, Phase::Idle);
+    assert!(!s.automatic_checks_on());
 }
 
 #[test]

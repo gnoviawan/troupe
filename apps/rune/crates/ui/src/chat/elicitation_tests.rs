@@ -103,7 +103,7 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
             reader_mut: |s: &mut S| &mut s.reader,
             step: |_, _| {},
             stop_subagent: |_, _, _| {},
-            open_file: |_, _, _| {},
+            open_file: |_, _, _, _| {},
             agent_glyph: |_, t, agent_id, _, name, size| {
                 crate::agent_icon::fallback_view_or_bot(
                     t,

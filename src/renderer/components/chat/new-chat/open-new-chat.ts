@@ -13,6 +13,7 @@ import {
 } from '@/components/chat/agent-model-selector/use-agent-switch'
 import { newChatKind } from '@/components/shell/open-new-chat'
 import type { SessionId } from '@/lib/acp-api'
+import { deleteEmptySessionPayload } from '@/lib/acp-history-persistence'
 import { focusComposerWhenReady } from '@/lib/focus-composer'
 import { logFrontendError } from '@/lib/log-api'
 import {
@@ -100,7 +101,8 @@ function paneStillTargets(paneId: string, projectId: string, reason: NewChatReas
 
 /**
  * Forget an empty chat that will not be used: it has no messages, so nothing
- * is lost. A launch still in flight is called off (the deletion tombstone),
+ * is lost. The host checks that first, and keeps a chat another client sent
+ * to. A launch still in flight is called off (the deletion tombstone),
  * a live session is closed first.
  */
 export async function discardEmptyChat(sessionId: SessionId): Promise<void> {
@@ -108,6 +110,12 @@ export async function discardEmptyChat(sessionId: SessionId): Promise<void> {
   const store = useAcpStore.getState()
   try {
     if (!store.launchingSessionIds[sessionId]) await store.closeSession(sessionId)
+    // #2529: the host deletes the record only while it has no messages. Another
+    // client may have sent to this chat after it showed here; that chat stays.
+    if ((await deleteEmptySessionPayload(sessionId)) === 'kept') {
+      log('info', `Kept the chat ${sessionId}: it has messages from another client`)
+      return
+    }
     await useAcpStore.getState().deleteHistorySession(sessionId)
   } catch (err) {
     log(

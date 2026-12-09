@@ -26,6 +26,7 @@ pub mod editor;
 pub mod explorer;
 pub mod git;
 pub mod github;
+pub mod glow;
 pub mod mobile;
 pub mod overlay;
 pub mod markdown;
@@ -41,3 +42,6 @@ pub mod zoom;
 pub use base::*;
 pub use theme::Tokens;
 pub use zoom::Zoom;
+
+#[cfg(test)]
+mod flex_wrap_tests;

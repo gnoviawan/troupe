@@ -1,0 +1,128 @@
+use model::editor::{Event, Read, sha256_hex};
+use rune::{Key, KeyEvent, Mods, Tx};
+use serde_json::Value;
+
+use crate::State;
+use crate::tests::{loaded, read_reply, showing_alpha};
+
+const PATH: &str = "/w/alpha/src/main.rs";
+
+/// Ctrl (Cmd on macOS) with `key`, as the desktop build reports it.
+fn mod_key(key: Key, shift: bool, alt: bool) -> KeyEvent {
+    let mac = crate::keys::platform().mac;
+    KeyEvent { key, mods: Mods { ctrl: !mac, cmd: true, shift, alt, ..Mods::default() } }
+}
+
+fn press(s: &mut State, ev: &KeyEvent) -> bool {
+    let mut tx = Tx::default();
+    crate::keys::on_key(s, ev, &mut tx)
+}
+
+fn toast_titles(s: &State) -> Vec<String> {
+    s.toasts.visible().iter().map(|t| t.title.clone()).collect()
+}
+
+/// Alpha shown with its workspace record and terminals read.
+fn shown() -> State {
+    let mut s = showing_alpha();
+    s.apply(read_reply(7, Value::Null));
+    s.apply(read_reply(8, Value::Null));
+    s
+}
+
+/// Alpha shown with `main.rs` open in a tab, loaded as "a" and edited to "ab".
+fn editing() -> State {
+    let mut s = shown();
+    s.open_file(PATH);
+    let read = Read { content: "a".into(), modified_at: 1.0, content_hash: Some(sha256_hex("a")) };
+    s.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    s.editors.key(PATH, &KeyEvent { key: Key::End, mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
+    s.editors.key(PATH, &KeyEvent { key: Key::Text("b".into()), mods: Mods::default() });
+    s.editors.effects.clear();
+    s
+}
+
+#[test]
+fn mod_digit_switches_to_that_project() {
+    let mut s = loaded();
+    assert_eq!(s.active_project().map(|p| p.name.as_str()), Some("alpha"));
+    assert!(press(&mut s, &mod_key(Key::Text("2".into()), false, false)), "Mod+2 is the app's");
+    assert_eq!(s.active_project().map(|p| p.name.as_str()), Some("beta"));
+    assert!(press(&mut s, &mod_key(Key::Text("9".into()), false, false)), "claimed with no ninth project");
+    assert_eq!(s.active_project().map(|p| p.name.as_str()), Some("beta"), "nothing at 9");
+    press(&mut s, &mod_key(Key::Text("3".into()), true, false));
+    assert_eq!(s.active_project().map(|p| p.name.as_str()), Some("beta"), "Shift is not a project key");
+}
+
+#[test]
+fn save_file_saves_the_active_editor_with_focus_outside_its_buffer() {
+    let mut s = editing();
+    assert!(press(&mut s, &mod_key(Key::Command('s'), false, false)));
+    assert!(toast_titles(&s).iter().all(|t| t != "Save file"), "no placeholder toast: {:?}", toast_titles(&s));
+    assert_eq!(s.editors.docs.docs[PATH].saving.as_deref(), Some("ab"), "the buffer is being written");
+}
+
+#[test]
+fn a_custom_save_binding_saves_from_the_workspace_and_from_a_focused_buffer() {
+    let mut s = editing();
+    s.rebind("saveFile", "alt+shift+s".into());
+    s.sync_editors();
+    let custom = KeyEvent { key: Key::Text("S".into()), mods: Mods { shift: true, alt: true, ..Mods::default() } };
+    assert_eq!(s.editors.key(PATH, &custom), ui::editor::Outcome::Handled, "the buffer hands the binding to save");
+    assert_eq!(s.editors.docs.docs[PATH].saving.as_deref(), Some("ab"));
+    assert_eq!(s.editors.docs.docs[PATH].editor.rope().to_string(), "ab", "nothing typed");
+}
+
+#[test]
+fn zoom_keys_zoom_the_active_browser_tabs_page_not_the_ui() {
+    let mut s = showing_alpha();
+    s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    let tab = s.browser.focused.clone().expect("a browser tab");
+    let ui_zoom = s.zoom;
+    press(&mut s, &mod_key(Key::Text("=".into()), false, false));
+    assert!(s.browser.session.tabs[&tab].zoom_factor > 1.0, "the page zoomed in");
+    assert_eq!(s.zoom, ui_zoom, "the UI zoom stays");
+    press(&mut s, &mod_key(Key::Text("0".into()), false, false));
+    assert_eq!(s.browser.session.tabs[&tab].zoom_factor, 1.0, "reset to 100 %");
+}
+
+#[test]
+fn zoom_keys_zoom_the_ui_without_a_browser_tab() {
+    let mut s = showing_alpha();
+    let ui_zoom = s.zoom;
+    press(&mut s, &mod_key(Key::Text("=".into()), false, false));
+    assert!(s.zoom.factor() > ui_zoom.factor());
+}
+
+/// #2613 (2): React zooms the Browser tab's page only when focus is not in a text field
+/// (`isInInput`); with the address bar focused the zoom keys zoom the whole UI.
+#[test]
+fn zoom_keys_in_a_focused_text_field_zoom_the_ui_not_the_page() {
+    let mut s = shown();
+    s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    let tab = s.browser.focused.clone().expect("a browser tab");
+    let ui_zoom = s.zoom;
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        crate::keys::on_key(s, &mod_key(Key::Command('l'), false, false), tx);
+    });
+    rt.frame(0.05);
+    let mut focus = (None, false);
+    rt.update(|_, tx| focus = (tx.focused().map(str::to_owned), tx.text_focused()));
+    assert_eq!(focus.0.as_deref(), Some(format!("browser-url-input-{tab}").as_str()), "the address bar has focus");
+    assert!(focus.1, "the address bar takes typing");
+    rt.key(mod_key(Key::Command('='), false, false));
+    rt.frame(0.1);
+    assert_eq!(rt.state.browser.session.tabs[&tab].zoom_factor, 1.0, "the page keeps its zoom");
+    assert!(rt.state.zoom.factor() > ui_zoom.factor(), "the UI zoomed in");
+}
+
+#[test]
+fn terminal_search_with_no_terminal_focused_does_nothing() {
+    let mut s = showing_alpha();
+    assert!(press(&mut s, &mod_key(Key::Command('f'), false, false)));
+    assert!(toast_titles(&s).is_empty(), "no placeholder toast: {:?}", toast_titles(&s));
+}
