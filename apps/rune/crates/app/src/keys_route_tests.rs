@@ -94,6 +94,32 @@ fn zoom_keys_zoom_the_ui_without_a_browser_tab() {
     assert!(s.zoom.factor() > ui_zoom.factor());
 }
 
+/// #2613 (2): React zooms the Browser tab's page only when focus is not in a text field
+/// (`isInInput`); with the address bar focused the zoom keys zoom the whole UI.
+#[test]
+fn zoom_keys_in_a_focused_text_field_zoom_the_ui_not_the_page() {
+    let mut s = shown();
+    s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    let tab = s.browser.focused.clone().expect("a browser tab");
+    let ui_zoom = s.zoom;
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt.update(|s, tx| {
+        crate::keys::on_key(s, &mod_key(Key::Command('l'), false, false), tx);
+    });
+    rt.frame(0.05);
+    let mut focus = (None, false);
+    rt.update(|_, tx| focus = (tx.focused().map(str::to_owned), tx.text_focused()));
+    assert_eq!(focus.0.as_deref(), Some(format!("browser-url-input-{tab}").as_str()), "the address bar has focus");
+    assert!(focus.1, "the address bar takes typing");
+    rt.key(mod_key(Key::Command('='), false, false));
+    rt.frame(0.1);
+    assert_eq!(rt.state.browser.session.tabs[&tab].zoom_factor, 1.0, "the page keeps its zoom");
+    assert!(rt.state.zoom.factor() > ui_zoom.factor(), "the UI zoomed in");
+}
+
 #[test]
 fn terminal_search_with_no_terminal_focused_does_nothing() {
     let mut s = showing_alpha();
