@@ -427,7 +427,8 @@ impl State {
             empty_chat,
             turn_busy,
             current_agent_name: agent_name.unwrap_or_else(|| "The agent".to_owned()),
-            phone_sheet: place == Place::Phone && matches!(host, Host::Chat(_)),
+            // `AgentModelSelector` on a phone: the chat's and the launcher's pill open the sheet.
+            phone_sheet: place == Place::Phone,
             agent_icons: Some(&self.agent_icons),
             chip_icon: crate::agent_icons::shown_data(self, host),
             projection,

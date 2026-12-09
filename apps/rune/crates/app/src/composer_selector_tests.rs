@@ -910,3 +910,29 @@ fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
     assert_eq!(open_flyout(&rt, &host), None, "a press outside closes the flyout");
     assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and not the panel");
 }
+
+#[test]
+fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone() {
+    let (rt, host) = effort_panel();
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    let pill = format!("{}-agent", host.key());
+
+    // `MobileModelPill` opens `MobileModelSheet`, not the desktop panel.
+    crate::tests::tap(&mut rt, &pill);
+    assert_eq!(rt.state.composer.sheet_host.as_ref(), Some(&host), "the launcher's pill opens the model sheet");
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "not the desktop panel");
+    // The options card leads with Effort; its row pushes the choices, a pick goes back.
+    let effort = element(&rt, "model-sheet-option-thinking");
+    assert_eq!(effort.label.as_deref(), Some("Effort, High"));
+    crate::tests::tap(&mut rt, "model-sheet-option-thinking");
+    assert!(crate::tests::present(&rt, "model-sheet-choice-thinking-low"), "Effort's choices");
+    crate::tests::tap(&mut rt, "model-sheet-choice-thinking-low");
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["configValues"]["effort"], "low");
+    assert!(rt.state.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
+    assert!(!crate::tests::present(&rt, &format!("{}-model-sonnet-flyout-sheet", host.key())), "no touch flyout");
+}
