@@ -346,11 +346,16 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     let detail = project.and_then(|_| place(s, true).isolation.detail());
     // `onOpenAutoFocus`: the drawer lands on the row on screen. With none listed it lands on
     // Close (React: the title), so the chat search never takes focus and raises the keyboard
-    // (#2525). The drawer opens with an empty search, so every chat of the list is listed.
+    // (#2525). A search left from an earlier open can filter the row out: then it is not on
+    // screen either.
+    let shown = {
+        let query = s.phone.query.text.trim().to_lowercase();
+        move |chat: &Chat| query.is_empty() || chat.label().to_lowercase().contains(&query)
+    };
     let row_on_screen = match s.phone.section {
         Section::Chats => header_chat(s).is_some_and(|id| {
-            project.is_some_and(|p| s.chats.of_project(&p.id).any(|c| c.session_id == id))
-                || s.chats.quick().any(|c| c.session_id == id)
+            project.is_some_and(|p| s.chats.of_project(&p.id).any(|c| c.session_id == id && shown(c)))
+                || s.chats.quick().any(|c| c.session_id == id && shown(c))
         }),
         _ => true,
     };
