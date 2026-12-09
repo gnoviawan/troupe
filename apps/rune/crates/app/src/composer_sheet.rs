@@ -106,7 +106,7 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
         .child(well(t, glyph))
         .child(text(label).font(sans(15.0, 400.0, 20.0)).color(c.foreground))
         .focusable(enabled)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             // A disabled tile (`canPick` / `canPickImages` false) does nothing.
             if !enabled {
                 return;
@@ -128,7 +128,7 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
     let connectors = host.map_or_else(|| "None added".to_owned(), |h| crate::composer_connectors::summary(&s.connectors(h)));
     let trigger = |key: &str, c: &'static str, title: &str, subtitle: &str| {
         sheet_row(t, key, well_text(t, c), title, subtitle, false)
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(c, tx))
     };
     vec![
         row()
@@ -162,7 +162,7 @@ fn tools_view(t: &Tokens) -> Vec<El> {
         .map(|tool| {
             let id = tool.id;
             sheet_row(t, &format!("add-tool-{id}"), well(t, tool_icon(id)), tool.label, tool.description, false)
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.sheet_add(id, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.sheet_add(id, tx))
         })
         .collect();
     vec![group(t, rows)]

@@ -87,6 +87,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'rail.new-project-modal',
   'rail.new-group',
   'rail.chat-menu',
+  'rail.pop-out',
+  'chat.thread-window',
   'theme.picker',
   'shortcuts.menu',
   'phone.drawer',

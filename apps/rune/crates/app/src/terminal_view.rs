@@ -124,7 +124,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
             .center()
             .radius(4.0)
             .child(icon(theme::icons::named(glyph).unwrap_or(&theme::icons::X), 14.0).color(c.muted_foreground))
-            .on_press_tx(move |s: &mut State, tx| f(s, tx))
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| f(s, tx))
     };
     let (next, prev, close, submit, keyed) = (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
     let edited = id.to_owned();

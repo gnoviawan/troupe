@@ -205,6 +205,30 @@ fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open
     );
 }
 
+#[test]
+fn a_toast_over_the_open_drawer_can_be_read_and_dismissed() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    crate::tests::tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    rt.update_if(|s, _| {
+        s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Chat reference copied", None);
+        true
+    });
+    rt.frame(0.35);
+    rt.frame(0.6);
+    let toast = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Chat reference copied"))
+        .expect("the toast shows");
+    assert!(!toast.inert, "the drawer leaves the toast reachable");
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "the drawer stays open");
+}
+
 /// #2525 (6c, 6e): the drawer opens on its Close, not the chat search, so a phone keeps its
 /// keyboard down, and the search reads as React's ("Search chats…").
 #[test]

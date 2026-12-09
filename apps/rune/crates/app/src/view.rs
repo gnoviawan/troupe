@@ -133,6 +133,21 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         toaster(s, t, layer);
         return root.child(banded(screen, caption));
     }
+    if let Route::ThreadWindow(id) = &s.route {
+        let id = id.clone();
+        let screen = crate::thread_window::screen(s, t, &id, phone);
+        // The chat's own overlays, as in the workspace: phone sheets (model, Add,
+        // message actions), the selection's Add to context, and the staged-image viewer.
+        // No rail sheet can open here, so `sheets` draws only the chat's.
+        crate::phone::sheets(s, t, window, layer);
+        crate::chat_view::layer(s, t, phone, layer);
+        crate::chat_select::selection_layer(s, t, cx, phone, layer);
+        crate::composer_attach::layer(s, t, window, layer);
+        crate::agent_auth::dialog(s, t, layer);
+        crate::link_open::menu(s, t, layer);
+        toaster(s, t, layer);
+        return root.child(banded(screen, caption));
+    }
     if let Route::NotFound(path) = &s.route {
         crate::consent_host::corner(s, t, phone, window, true, layer);
         return root.child(banded(not_found(t, path), caption));
@@ -191,15 +206,23 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
     crate::consent_host::corner(s, t, phone, window, overlay, layer);
-    toaster(s, t, layer);
+    // The open phone drawer is a modal in the frame, and a modal leaves what is outside it
+    // inert: the toasts draw inside it while it is on top (`phone::drawer`).
+    if !(phone && crate::phone::toasts_in_drawer(s)) {
+        toaster(s, t, layer);
+    }
     root
 }
 
 /// The toasts, above every overlay. Like React's `<Toaster />`, which `App.tsx` mounts outside
 /// the setup gate and the router, they draw over the first-run screens too.
 fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    layer.push(
-        row()
+    layer.push(toaster_el(s, t));
+}
+
+/// The toasts' region, pinned to the bottom-right of what holds it.
+pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
+    row()
             .key("toaster-layer")
             .paint_order(1)
             .pin(None, None, Some(16.0), Some(16.0))
@@ -218,10 +241,10 @@ fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);
                         s.fs_watch_action(id);
+                        s.popout_toast_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
-            )),
-    );
+            ))
 }
 
 fn workspace(s: &mut State) -> &mut ui::workspace::Workspace {

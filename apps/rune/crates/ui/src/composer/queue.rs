@@ -87,7 +87,7 @@ fn queue_icon<S: 'static>(t: &Tokens, key: String, glyph: &'static rune::Icon, l
         .help(hint.to_owned())
         .hover(c.foreground.alpha(0.08))
         .child(icon(glyph, 14.0).color(c.muted_foreground))
-        .on_press_tx(move |s: &mut S, tx| on(s, act.clone(), tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| on(s, act.clone(), tx))
 }
 
 /// The row's drag handle (`GripVertical`), shown with two or more prompts.
@@ -145,7 +145,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
             .label(named("Steer"))
             .help("Stop the turn and send this now")
             .child(text("Steer").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-            .on_press_tx(move |s: &mut S, tx| steer(s, QueueAct::Steer(id.clone()), tx)),
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx)),
     );
     if item.editable {
         actions = actions.child(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on));
@@ -224,7 +224,7 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
                     ),
                 )
                 .child(text(format!("{count} queued")).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
-                .on_press_tx(move |s: &mut S, tx| toggle(s, QueueAct::Toggle, tx)),
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| toggle(s, QueueAct::Toggle, tx)),
         )
         .child(clear);
     // `PromptQueuePanel`'s polite live region: no paint, only the words a reorder says.

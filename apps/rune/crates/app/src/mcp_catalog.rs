@@ -386,7 +386,7 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) ->
     }
     let mut foot = row().key("foot").w_full().gap(8.0).items_end().child(facts);
     if let Some(url) = r.repository_url.clone() {
-        foot = foot.child(ui::quiet_icon_button(t, glyph("ExternalLink"), format!("Open the {name} repository"), 28.0, 13.0).key("repository").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        foot = foot.child(ui::quiet_icon_button(t, glyph("ExternalLink"), format!("Open the {name} repository"), 28.0, 13.0).key("repository").on_press(move |_: &mut State, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&url) {
                 log::warn!("[settings.McpCatalogBrowser] the repository link did not open: {e}");
             }
@@ -413,7 +413,7 @@ fn source_card(s: &State, t: &'static Tokens) -> El {
                 .items_center()
                 .child(text("official MCP Registry").font(sans(12.0, 500.0, 16.0)).color(c.primary))
                 .child(rune::icon(glyph("ExternalLink"), 12.0).color(c.primary).a11y_hidden())
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(registry) {
                         log::warn!("[settings.McpCatalogBrowser] the registry link did not open: {e}");
                     }

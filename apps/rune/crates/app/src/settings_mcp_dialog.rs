@@ -576,12 +576,12 @@ pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .gap(8.0)
         .items_center()
         .child(text(auth_url).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
-        .child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        .child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&open_url) {
                 log::warn!("[settings.McpOAuthPasteDialog] the sign-in page did not open: {e}");
             }
         }))
-        .child(Button::new("Copy").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .child(Button::new("Copy").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy").on_press(move |s: &mut State, tx: &mut Tx| {
             tx.copy(copy_url.clone());
             s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Sign-in link copied", None);
         }));

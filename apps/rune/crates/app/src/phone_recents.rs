@@ -120,13 +120,13 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
                 let current = chat.label().to_owned();
                 mobile::sheet_row(t, glyph("Edit"), "Rename chat", false)
                     .key("recents-rename")
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| s.recents_start_rename(&current, tx))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.recents_start_rename(&current, tx))
             }
         });
     }
     let reference = rail_menus::chat_reference(s, &id);
     let copied = id.clone();
-    rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press_tx(
+    rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press(
         move |s: &mut State, tx: &mut Tx| {
             tx.copy(reference.clone());
             s.close(RECENTS);

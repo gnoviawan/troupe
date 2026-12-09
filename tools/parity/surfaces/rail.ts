@@ -2,6 +2,7 @@ import type { Surface } from '../types'
 import { ensureProject } from '../world'
 import {
   AGENT_PICKED,
+  CHAT_TITLE,
   click,
   css,
   DASHBOARD,
@@ -25,7 +26,26 @@ const switchWorktree = [
 const NO_GROUP =
   'needs a project group, which the seeded world does not hold (seeding groups is a follow-up)'
 
+const POP_OUT = {
+  id: 'rail.pop-out',
+  area: 'rail',
+  title: 'Open a chat in its own window',
+  source: { journey: 'thread-window' },
+  steps: [
+    DASHBOARD,
+    step(
+      'b-menu',
+      [
+        hover(txt(CHAT_TITLE, false)),
+        click(label('More actions for How does the web client decide which routes rend…'))
+      ],
+      see('Open in new window', 'Copy chat ID')
+    )
+  ]
+} satisfies Surface
+
 export const RAIL: Surface[] = [
+  POP_OUT,
   {
     id: 'rail.project-list',
     area: 'rail',

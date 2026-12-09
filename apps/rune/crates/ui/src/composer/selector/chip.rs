@@ -72,7 +72,7 @@ pub fn selector_chip<S: 'static>(
             );
         }
         if !spec.disabled {
-            pill = pill.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::OpenSheet, tx);
             });
         }
@@ -117,7 +117,7 @@ pub fn selector_chip<S: 'static>(
             pill = pill.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).a11y_hidden());
         }
         if !spec.disabled {
-            pill = pill.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::Open(next_open), tx);
             });
         }
@@ -155,7 +155,7 @@ pub fn selector_chip<S: 'static>(
                 .hover(c.foreground.alpha(0.1))
                 .child(icon(&i::X, 10.0).color(c.muted_foreground).a11y_hidden()),
         )
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             on_cancel(s, SelectorAct::CancelSwitch, tx);
         });
     row()
@@ -282,7 +282,7 @@ pub(super) fn tab_strip<S: 'static>(
             );
         }
         if !spec.disabled {
-            btn = btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            btn = btn.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::SelectTab(cid.clone()), tx);
             });
         }
@@ -324,7 +324,7 @@ pub(super) fn tab_strip<S: 'static>(
             );
         }
         if !spec.disabled {
-            more_btn = more_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            more_btn = more_btn.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::ShowMore, tx);
             });
         }

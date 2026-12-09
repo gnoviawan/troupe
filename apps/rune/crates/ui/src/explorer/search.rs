@@ -61,7 +61,7 @@ pub fn field<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens) 
         let clear_button = crate::base::quiet_icon_button(t, glyph("X"), "Clear search", 20.0, 11.0)
             .key("explorer-search-clear")
             .pin(None, Some(6.0), Some(6.0), None)
-            .on_press_tx(move |s: &mut S, tx| clear(s, lens, tx));
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| clear(s, lens, tx));
         stack = stack.child(clear_button);
     }
     row().key("explorer-search-field").w_full().px(8.0).pb(8.0).child(stack)

@@ -209,7 +209,7 @@ impl Row {
         if let Some(press) = press {
             main = main.role("button").disabled(self.disabled);
             if !self.disabled {
-                main = main.hover(c.foreground.alpha(0.04)).on_press_tx(press);
+                main = main.hover(c.foreground.alpha(0.04)).on_press(press);
             }
         }
         if self.disabled {
@@ -554,7 +554,7 @@ fn list_failed<S: 'static>(
                 b = crate::paint::shadows(b.fill(c.popover), &t.shadows.shadow_control);
             }
             if !disabled {
-                b = b.on_press_tx(send(hooks, act));
+                b = b.on_press(send(hooks, act));
             }
             bar = bar.child(b);
         }
@@ -635,7 +635,7 @@ fn model_rows<S: 'static>(
                     .center()
                     .child(icon(&i::STAR, 16.0).color(if on { c.foreground } else { c.muted_foreground.alpha(0.6) }));
                 if !sel.disabled {
-                    star = star.on_press_tx(send(hooks, toggle));
+                    star = star.on_press(send(hooks, toggle));
                 }
                 star
             });
@@ -865,7 +865,7 @@ fn compact_button<S: 'static>(t: &'static Tokens, compact: CompactView, hooks: &
         .fill(c.foreground.alpha(0.08))
         .child(text(label).font(sans(14.0, 500.0, 20.0)).color(if off { c.disabled_foreground } else { c.foreground }).single_line());
     if !off {
-        b = b.hover(c.foreground.alpha(0.14)).on_press_tx(send(hooks, SheetAct::Compact));
+        b = b.hover(c.foreground.alpha(0.14)).on_press(send(hooks, SheetAct::Compact));
     }
     b
 }
@@ -894,7 +894,7 @@ fn setup_screen<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, setup: &Se
     let button = |label: String, key: &str, enabled: bool, act: Option<SelectorAct>| {
         let mut b = Button::new(label).variant(ButtonVariant::Default).size(ButtonSize::Touch).disabled(!enabled).build(t).key(format!("{KEY}-setup-{key}")).w_full();
         if let Some(act) = act.filter(|_| enabled) {
-            b = b.on_press_tx(send(hooks, SheetAct::Selector(act)));
+            b = b.on_press(send(hooks, SheetAct::Selector(act)));
         }
         b
     };

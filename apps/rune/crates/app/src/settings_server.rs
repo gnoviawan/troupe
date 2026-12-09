@@ -400,7 +400,7 @@ pub(crate) fn qr_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .label("Copy server link")
             .w_full()
             .h(if phone { 44.0 } else { 32.0 })
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            .on_press(move |s: &mut State, tx: &mut Tx| {
                 tx.copy(url.clone());
                 log::info!("[ServerQrPanel] copied server connect link (hasToken={has_token})");
                 s.toasts.push(s.now, ToastKind::Success, "Link copied", None);

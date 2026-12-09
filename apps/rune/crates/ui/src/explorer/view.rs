@@ -104,7 +104,7 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
                 .size(crate::ButtonSize::Sm)
                 .build(t)
                 .key("explorer-retry")
-                .on_press_tx(move |s: &mut S, tx| act(s, lens, Event::Refresh, tx));
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| act(s, lens, Event::Refresh, tx));
             return state(t, "AlertTriangle", c.destructive, "Couldn\u{2019}t read this folder", message, Some(retry));
         }
         _ => return loading(t),
@@ -349,7 +349,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
         .build(k, &state, &tree_style(t, k))
         .label(said)
         .key(row_key(&entry.path))
-        .on_press_tx(move |s: &mut S, tx| {
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
             // Ctrl/Cmd click toggles the row, Shift click selects a range (`handleNodeClick`).
             let m = tx.mods();
             let event = if m.cmd || m.ctrl {
@@ -480,9 +480,9 @@ pub fn header_actions<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     let create = |kind: Kind| move |s: &mut S, tx: &mut Tx| act(s, lens, Event::StartCreate { parent: None, kind }, tx);
     let mut out = vec![button("FilePlus", "New File"), button("FolderPlus", "New Folder"), button("ChevronsDownUp", "Collapse All")];
     if !disabled {
-        out[0] = std::mem::replace(&mut out[0], el()).on_press_tx(create(Kind::File));
-        out[1] = std::mem::replace(&mut out[1], el()).on_press_tx(create(Kind::Folder));
-        out[2] = std::mem::replace(&mut out[2], el()).on_press_tx(move |s: &mut S, tx| act(s, lens, Event::CollapseAll, tx));
+        out[0] = std::mem::replace(&mut out[0], el()).on_press(create(Kind::File));
+        out[1] = std::mem::replace(&mut out[1], el()).on_press(create(Kind::Folder));
+        out[2] = std::mem::replace(&mut out[2], el()).on_press(move |s: &mut S, tx: &mut rune::Tx| act(s, lens, Event::CollapseAll, tx));
     }
     let more = button("MoreHorizontal", "More explorer actions");
     let more = if disabled { more } else { more.on_press(move |s: &mut S| lens(s).more = !lens(s).more) };

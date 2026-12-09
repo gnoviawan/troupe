@@ -358,7 +358,7 @@ fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hook
             .key(key)
             .w(size)
             .h(size)
-            .on_press_tx(move |s: &mut S, tx| cancel(s, tx));
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| cancel(s, tx));
     }
     let send = hooks.send.clone();
     let label = if spec.busy { "Queue message" } else { "Send message" };
@@ -369,7 +369,7 @@ fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hook
         .key(key)
         .w(size)
         .h(size)
-        .on_press_tx(move |s: &mut S, tx| send(s, tx))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| send(s, tx))
 }
 
 fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
@@ -387,7 +387,7 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
             .label("Add to chat")
             .focusable(!spec.disabled)
             .child(icon(&i::PLUS, 20.0).color(c.muted_foreground))
-            .on_press_tx(move |s: &mut S, tx| sheet(s, tx));
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     let open = hooks.add_menu.clone();
     let trigger = row()
@@ -643,7 +643,7 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
         e = e.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground));
     }
     let (pick, hover, picked) = (hooks.pick.clone(), hooks.hover.clone(), item.clone());
-    e.on_press_tx(move |s: &mut S, tx| pick(s, &picked, tx))
+    e.on_press(move |s: &mut S, tx: &mut rune::Tx| pick(s, &picked, tx))
         .on_hover(move |s: &mut S| hover(s, n))
 }
 
@@ -706,7 +706,7 @@ fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &MenuView, hook
                         .truncate()
                         .shrink(),
                 )
-                .on_press_tx(move |s: &mut S, tx| back(s, tx)),
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| back(s, tx)),
         );
     }
     surface.child(list)
@@ -734,10 +734,10 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     let input_row = if rest { input_row.grow(1.0).min_w(0.0) } else { input_row.w_full() };
     let input_row = if spec.fold == Fold::Off {
         let field_key = format!("{}-field", spec.key);
-        input_row.on_press_tx(move |_: &mut S, tx| tx.focus(field_key.clone(), false))
+        input_row.on_press(move |_: &mut S, tx: &mut rune::Tx| tx.focus(field_key.clone(), false))
     } else {
         let open = hooks.open.clone();
-        input_row.on_press_tx(move |s: &mut S, tx| open(s, tx))
+        input_row.on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, tx))
     };
     let ring = spec.usage.as_ref().filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer));
     // The ring sits on the field's first line; opens on focus (and the phone) put it by Send.
@@ -802,7 +802,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     let (toolbar, input_row) = if rest {
         // The body's empty area (between and around the groups) opens it too.
         let open = hooks.open.clone();
-        let toolbar = toolbar.gap(6.0).child(input_row).on_press_tx(move |s: &mut S, tx| open(s, tx));
+        let toolbar = toolbar.gap(6.0).child(input_row).on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, tx));
         (toolbar, None)
     } else {
         (toolbar, Some(input_row))

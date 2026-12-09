@@ -356,7 +356,7 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
     let c = &t.colors;
     let mut body = text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap();
     if let Some(lang) = lang {
-        let highlights = crate::markdown::recut(words, rune_kit::syntax::builtin(Some(lang), words));
+        let highlights = crate::markdown::recut(words, rune_kit::syntax::Highlighter::builtin().highlight(Some(lang), words).to_vec());
         body = body.spans(crate::markdown::syntax_theme(t).spans(&highlights, 0));
     }
     col()
@@ -579,7 +579,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         }
     }
     if has_detail {
-        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press(move |s: &mut S, tx: &mut rune::Tx| {
             (actions.toggle)(s);
             // `CollapseExpandMotion motion="chat"`: the result opens and shuts on the 250 ms tween.
             super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());

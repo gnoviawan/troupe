@@ -776,7 +776,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
                 .icon(theme::icons::named("ExternalLink").expect("bundled icon"))
                 .build(t)
                 .key("open-link")
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(&open) {
                         log::warn!("[settings.Accounts] the sign-in page did not open: {e}");
                     }
@@ -789,7 +789,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
                 .icon(theme::icons::named("Copy").expect("bundled icon"))
                 .build(t)
                 .key("copy-link")
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
+                .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
         );
     out.push(actions);
     out.push(
@@ -1301,7 +1301,7 @@ fn risk_dialog(t: &'static Tokens, p: Provider, layer: &mut Vec<El>) {
                 .size(ButtonSize::Sm)
                 .build(t)
                 .key("read-more")
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(&docs) {
                         log::warn!(
                             "[account-provider-terms] [accounts] could not open {docs}: {e}"

@@ -499,7 +499,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
         .icon(glyph("Copy"))
         .build(t)
         .key("git-copy-hash")
-        .on_press_tx(move |s: &mut State, tx| s.history_copy_hash(&copy_hash, tx));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&copy_hash, tx));
     let open = Button::new("Open diff")
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Sm)
@@ -587,7 +587,7 @@ fn hash_row(t: &Tokens, commit: &Commit, hash: El) -> El {
     let copy = ui::base::panel_styles::quiet_icon_button(t, glyph("Copy"), "Copy full hash", 24.0, 12.0)
         .key("git-copy-full-hash")
         .help("Copy full hash")
-        .on_press_tx(move |s: &mut State, tx| s.history_copy_hash(&full, tx));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_copy_hash(&full, tx));
     row().w_full().gap(6.0).items_center().child(hash.min_w(0.0)).child(copy)
 }
 
@@ -614,7 +614,7 @@ fn parents_row(t: &Tokens, cwd: &str, commit: &Commit) -> El {
                 .focus_ring(2.0, 0.0, c.focus_ring)
                 .hover_group()
                 .child(text(parent[..parent.len().min(7)].to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground.alpha(0.8)).group_color(c.foreground))
-                .on_press_tx(move |s: &mut State, tx| s.history_pick_commit(&pick_cwd, &pick, tx)),
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_pick_commit(&pick_cwd, &pick, tx)),
         );
     }
     r

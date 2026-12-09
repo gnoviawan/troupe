@@ -49,7 +49,7 @@ pub fn hosts_view(s: &State, t: &'static Tokens) -> El {
                         .size(ButtonSize::Sm)
                         .build(t)
                         .key("ssh-show-all-hosts")
-                        .on_press_tx(|s: &mut State, tx| {
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| {
                             s.ssh.query = TextEdit::default();
                             tx.focus("ssh-host-search".to_owned(), false);
                         }),
@@ -157,7 +157,7 @@ fn search_bar(s: &State, t: &'static Tokens) -> El {
     } else {
         ui::quiet_icon_button(t, glyph("X"), "Clear search", 24.0, 12.0)
             .key("ssh-search-clear")
-            .on_press_tx(|s: &mut State, tx| {
+            .on_press(|s: &mut State, tx: &mut rune::Tx| {
                 s.ssh.query = TextEdit::default();
                 tx.focus("ssh-host-search".to_owned(), false);
             })

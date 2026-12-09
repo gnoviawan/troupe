@@ -351,7 +351,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .label("Copy server link")
             .w_full()
             .h(if phone { 44.0 } else { 32.0 })
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.copy_pairing_link(tx)),
+            .on_press(|s: &mut State, tx: &mut Tx| s.copy_pairing_link(tx)),
     )
 }
 

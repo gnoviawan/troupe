@@ -335,6 +335,12 @@ fn git_history_button(t: &'static Tokens, path: Option<&str>) -> El {
     }
 }
 
+/// Whether the toasts draw inside the drawer: it is open and on top. A sheet over it keeps
+/// them in the overlay layer, above the sheet.
+pub(crate) fn toasts_in_drawer(s: &State) -> bool {
+    s.overlays.top() == Some(DRAWER)
+}
+
 /// The full-screen drawer.
 fn drawer(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
@@ -695,6 +701,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 }),
         )
         .child(footer)
+        .children(toasts_in_drawer(s).then(|| crate::view::toaster_el(s, t)))
         .modal_surface(true, |s: &mut State| s.close(DRAWER))
 }
 

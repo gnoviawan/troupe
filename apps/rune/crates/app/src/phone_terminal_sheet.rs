@@ -70,7 +70,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             let (id, current) = (terminal.clone(), name.clone());
             mobile::sheet_row(t, glyph("Edit"), "Rename terminal", false)
                 .key("terminal-sheet-rename-row")
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_sheet_start_rename(&id, &current, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.terminal_sheet_start_rename(&id, &current, tx))
         }
     });
     let restart = terminal.clone();
