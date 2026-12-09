@@ -394,6 +394,13 @@ impl Editors {
                 continue;
             }
             if text != origin {
+                if self.docs.docs.get(&path).is_some_and(|doc| doc.read_only()) {
+                    // The file is locked. Put the field back. Do not report a change every poll.
+                    if let Some(draft) = self.fm.get_mut(&path).and_then(|file| file.drafts.get_mut(&key)) {
+                        draft.text = origin;
+                    }
+                    continue;
+                }
                 pending.push((path, key, text));
             }
         }

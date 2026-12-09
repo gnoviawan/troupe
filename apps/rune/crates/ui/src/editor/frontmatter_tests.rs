@@ -98,6 +98,22 @@ fn a_scalar_commits_when_the_field_loses_focus() {
 }
 
 #[test]
+fn a_locked_file_blur_does_not_keep_reporting_a_change() {
+    let path = "/p/docs/meta.md";
+    let mut rt = open(DOC);
+    let mut reported = [false; 2];
+    rt.update(|e, _| {
+        e.docs.docs.get_mut(path).unwrap().draft_conflict = Some(model::editor::Draft { content: DOC.into(), saved_at: 1.0 });
+        e.fm.get_mut(path).unwrap().drafts.get_mut("title").unwrap().text = "Readable Doc".into();
+        reported[0] = e.frontmatter_blur(None);
+        reported[1] = e.frontmatter_blur(None);
+    });
+    assert_eq!(reported, [false, false]);
+    assert!(rt.state.docs.docs[path].editor.text().contains("title: Doc"));
+    assert_eq!(rt.state.fm[path].drafts["title"].text, "Doc");
+}
+
+#[test]
 fn a_buffer_change_replaces_an_unfocused_draft() {
     let path = "/p/docs/meta.md";
     let mut rt = open(DOC);
