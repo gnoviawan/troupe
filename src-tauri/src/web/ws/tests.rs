@@ -4491,3 +4491,93 @@ fn a_ledgered_request_without_a_command_id_is_refused_and_the_rest_runs_as_befor
         Some("invalid_command_id".to_string())
     );
 }
+
+#[tokio::test]
+async fn get_session_payload_before_returns_the_older_page() {
+    let root = std::env::temp_dir().join(format!("termul-ws-before-{}", uuid::Uuid::new_v4()));
+    let cwd = root.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let persistence = crate::acp::SessionPersistence::open(root.join("sessions"))
+        .await
+        .unwrap();
+    persistence
+        .register_session(crate::acp::SessionRegistration {
+            session_id: "session-page".to_string(),
+            stable_agent_namespace: Some("config:claude".to_string()),
+            runtime_agent_id: Some("runtime-p".to_string()),
+            project_id: Some("p-1".to_string()),
+            cwd,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for turn in 0..4u64 {
+        let base = turn * 3;
+        for record in [
+            standalone_payload_record(
+                "session-page",
+                base + 1,
+                "user_prompt",
+                json!({
+                    "sessionId": "session-page",
+                    "turnId": format!("turn-{turn}"),
+                    "content": [{ "type": "text", "text": format!("prompt {turn}") }],
+                }),
+            ),
+            standalone_payload_record(
+                "session-page",
+                base + 2,
+                "message_chunk",
+                json!({
+                    "sessionId": "session-page",
+                    "role": "agent",
+                    "content": { "type": "text", "text": format!("reply {turn}") },
+                }),
+            ),
+            standalone_payload_record(
+                "session-page",
+                base + 3,
+                "prompt_complete",
+                json!({ "sessionId": "session-page", "turnId": format!("turn-{turn}"), "stopReason": "end_turn" }),
+            ),
+        ] {
+            persistence.enqueue_event(record).unwrap();
+        }
+    }
+    let relay = Arc::new(WsRelaySink::with_persistence(8, persistence.clone()));
+    let full = handle_get_session_payload(
+        "full".to_string(),
+        &json!({ "sessionId": "session-page" }),
+        &relay,
+        HistoryMode::Server,
+    )
+    .await;
+    assert!(full.ok, "full reply: {full:?}");
+    let full_value = serde_json::to_value(&full).unwrap();
+    let messages = full_value["payload"]["messages"].as_array().unwrap();
+    let anchor = messages[messages.len() - 2]["seq"].as_u64().unwrap();
+    let reply = handle_get_session_payload_before(
+        "page".to_string(),
+        &json!({ "sessionId": "session-page", "beforeSeq": anchor, "limit": 2 }),
+        &relay,
+        HistoryMode::Server,
+    )
+    .await;
+    assert!(reply.ok, "page reply: {reply:?}");
+    let page = serde_json::to_value(&reply).unwrap();
+    let page_messages = page["payload"]["messages"].as_array().unwrap();
+    // The anchor plus two older messages.
+    assert_eq!(page_messages.len(), 3);
+    assert_eq!(page_messages.last().unwrap()["seq"].as_u64(), Some(anchor));
+    let missing = handle_get_session_payload_before(
+        "missing".to_string(),
+        &json!({ "sessionId": "nope", "beforeSeq": 1, "limit": 2 }),
+        &relay,
+        HistoryMode::Server,
+    )
+    .await;
+    assert!(!missing.ok);
+    assert_eq!(missing.err.unwrap().code, "not_found");
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}

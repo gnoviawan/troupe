@@ -131,6 +131,204 @@ pub fn markdown_image(url: &str, cwd: Option<&str>) -> Option<ImageSource> {
     from_uri(trimmed, cwd)
 }
 
+/// `markdownMediaKind`. Anything that is not a video or an audio data URL is an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkdownKind {
+    Image,
+    Video,
+    Audio,
+}
+
+#[must_use]
+pub fn markdown_kind(url: &str) -> MarkdownKind {
+    let trimmed = url.trim();
+    match data_mime(trimmed) {
+        Some(mime) if mime.starts_with("video/") => MarkdownKind::Video,
+        Some(mime) if mime.starts_with("audio/") => MarkdownKind::Audio,
+        Some(_) => MarkdownKind::Image,
+        None if path_kind(url_path_part(trimmed)) == Some(MediaKind::Video) => MarkdownKind::Video,
+        None => MarkdownKind::Image,
+    }
+}
+
+/// A video or audio attachment React plays inline (`ChatVideo`, `ChatAudio`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipKind {
+    Video,
+    Audio,
+}
+
+/// Where a clip's bytes come from. The key is the cache and player id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClipSource {
+    /// A `data:` URL (`fromBase64` builds one for a raw payload).
+    Data(String),
+    /// An `https:` address. Video only: audio URLs stay file cards (`fromUri`).
+    Web(String),
+    /// An absolute path. Video only, and only after the reader presses play.
+    File(String),
+}
+
+impl ClipSource {
+    #[must_use]
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Data(s) | Self::Web(s) | Self::File(s) => s,
+        }
+    }
+
+    /// A local video stays a play button until the reader asks (`ChatVideo`'s `requested`).
+    #[must_use]
+    pub fn waits_for_play(&self) -> bool {
+        matches!(self, Self::File(_))
+    }
+}
+
+/// One inline video or audio, with the name its control shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatClip {
+    pub name: String,
+    pub kind: ClipKind,
+    pub source: ClipSource,
+}
+
+/// The largest inline video (`MEDIA_MAX_BYTES.video`) and audio (`INLINE_MAX_BYTES.audio`).
+const VIDEO_MAX_BYTES: usize = 100 * 1024 * 1024;
+const AUDIO_MAX_BYTES: usize = 20 * 1024 * 1024;
+
+fn clip_cap(kind: ClipKind) -> usize {
+    match kind {
+        ClipKind::Video => VIDEO_MAX_BYTES,
+        ClipKind::Audio => AUDIO_MAX_BYTES,
+    }
+}
+
+fn default_clip_mime(kind: ClipKind) -> &'static str {
+    match kind {
+        ClipKind::Video => "video/mp4",
+        ClipKind::Audio => "audio/mpeg",
+    }
+}
+
+/// `fromBase64` for a clip: None past the kind's cap.
+fn clip_base64(kind: ClipKind, base64: &str, mime: &str) -> Option<ClipSource> {
+    if decoded_len(base64) > clip_cap(kind) {
+        return None;
+    }
+    let mime = if mime.is_empty() { default_clip_mime(kind) } else { mime };
+    Some(ClipSource::Data(format!("data:{mime};base64,{base64}")))
+}
+
+/// `fromDataUrl` for video and audio: base64 only. An image data URL is not a clip.
+fn clip_data_url(url: &str, kind: ClipKind) -> Option<ClipSource> {
+    let rest = url.get(5..).filter(|_| starts_with_ci(url, "data:"))?;
+    let (meta, payload) = rest.split_once(',')?;
+    if !meta.split(';').any(|part| part == "base64") {
+        return None;
+    }
+    if decoded_len(payload) > clip_cap(kind) {
+        return None;
+    }
+    Some(ClipSource::Data(url.to_owned()))
+}
+
+/// `fromUri` for a video or audio. A `blob:` URL belongs to another page. Audio is inline
+/// bytes only: an address or a file stays a card.
+fn clip_uri(uri: &str, kind: ClipKind, cwd: Option<&str>) -> Option<ClipSource> {
+    let trimmed = uri.trim();
+    if starts_with_ci(trimmed, "blob:") {
+        return None;
+    }
+    if starts_with_ci(trimmed, "data:") {
+        return clip_data_url(trimmed, kind);
+    }
+    if kind == ClipKind::Audio {
+        return None;
+    }
+    if starts_with_ci(trimmed, "https:") {
+        return Some(ClipSource::Web(trimmed.to_owned()));
+    }
+    let path = local_path(trimmed, cwd.unwrap_or(""))?;
+    (path_kind(&path) == Some(MediaKind::Video)).then_some(ClipSource::File(path))
+}
+
+/// `fromInlineData`.
+fn clip_inline(data: &str, kind: ClipKind, mime: &str) -> Option<ClipSource> {
+    if starts_with_ci(data, "data:") || starts_with_ci(data, "blob:") {
+        return clip_uri(data, kind, None);
+    }
+    clip_base64(kind, data, mime)
+}
+
+fn clip_kind_of(mime: &str, uri: Option<&str>, name: &str) -> Option<ClipKind> {
+    if mime.starts_with("video/") {
+        return Some(ClipKind::Video);
+    }
+    if mime.starts_with("audio/") {
+        return Some(ClipKind::Audio);
+    }
+    let video = |path: &str| (path_kind(url_path_part(path)) == Some(MediaKind::Video)).then_some(ClipKind::Video);
+    uri.and_then(video).or_else(|| video(name))
+}
+
+/// The clip a Markdown image plays, or None when it is a still image or cannot play
+/// (`chatMediaFromMarkdown` for video and audio). The caller draws the alt text.
+#[must_use]
+pub fn markdown_clip(url: &str, alt: &str, cwd: Option<&str>) -> Option<ChatClip> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let kind = match markdown_kind(trimmed) {
+        MarkdownKind::Image => return None,
+        MarkdownKind::Video => ClipKind::Video,
+        MarkdownKind::Audio => ClipKind::Audio,
+    };
+    Some(ChatClip { name: alt.to_owned(), kind, source: clip_uri(trimmed, kind, cwd)? })
+}
+
+/// The clip an ACP block plays inline, or None when it is a picture, a file card or text
+/// (`chatMediaFromBlock` for video and audio).
+#[must_use]
+pub fn block_clip(block: &Value) -> Option<ChatClip> {
+    let name = block_raw_name(block);
+    let mime = block_mime(block).unwrap_or("");
+    let data = str_at(block, "data").map(str::trim).filter(|d| !d.is_empty());
+    let clip = |kind: ClipKind, source: ClipSource| ChatClip { name: name.clone(), kind, source };
+    match str_at(block, "type") {
+        Some("audio") => {
+            if !mime.starts_with("audio/") {
+                return None;
+            }
+            data.and_then(|d| clip_inline(d, ClipKind::Audio, mime)).map(|source| clip(ClipKind::Audio, source))
+        }
+        Some("resource" | "resource_link") => {
+            if resource(block).is_some_and(|r| r.get("text").is_some_and(Value::is_string)) {
+                return None;
+            }
+            let uri = block_uri(block);
+            let kind = clip_kind_of(mime, uri, str_at(block, "name").unwrap_or(""))?;
+            if let Some(blob) = resource(block).and_then(|r| str_at(r, "blob")).filter(|b| !b.is_empty()) {
+                let mime = if mime.starts_with("video/") || mime.starts_with("audio/") { mime } else { default_clip_mime(kind) };
+                return clip_base64(kind, blob, mime).map(|source| clip(kind, source));
+            }
+            uri.and_then(|uri| clip_uri(uri, kind, None)).map(|source| clip(kind, source))
+        }
+        _ => None,
+    }
+}
+
+/// `readFailureText` with the verb "play". The size note is omitted: the host's refusal
+/// reaches the client as a code, without the byte counts.
+#[must_use]
+pub fn play_failure(name: &str, code: &str) -> String {
+    match code {
+        "FILE_TOO_LARGE" => format!("{name} is too large to play inline"),
+        "NOT_FOUND" => format!("{name} was not found"),
+        _ => format!("{name} couldn't be read"),
+    }
+}
+
 /// The decoded size of a base64 payload (`decodedLength`).
 fn decoded_len(base64: &str) -> usize {
     let padding = if base64.ends_with("==") {
@@ -261,8 +459,11 @@ pub enum Attachment {
     /// A 96 point tile that opens the image viewer. `name` is the raw name; the tile and
     /// viewer humanize it.
     Image(ChatImage),
-    /// A file card: the file glyph and the name on hover, for a file, a non-image resource
-    /// link, audio or video.
+    /// An inline video (`ChatVideo`). A local file stays a play button until it is asked.
+    Video(ChatClip),
+    /// An inline audio control (`ChatAudio`). Bytes only; an address stays a file card.
+    Audio(ChatClip),
+    /// A file card: the file glyph and the name on hover, for a file that does not play.
     File { name: String, mime: Option<String> },
     /// An embedded text resource, cut at [`MAX_INLINE_RESOURCE_TEXT`].
     Text { name: String, text: String },
@@ -283,8 +484,12 @@ pub fn attachments(blocks: &[Value]) -> Vec<Attachment> {
                 };
                 return Attachment::Text { name, text };
             }
-            match block_image_source(block) {
-                Some(source) => Attachment::Image(ChatImage { name, source }),
+            if let Some(source) = block_image_source(block) {
+                return Attachment::Image(ChatImage { name, source });
+            }
+            match block_clip(block) {
+                Some(clip) if clip.kind == ClipKind::Audio => Attachment::Audio(clip),
+                Some(clip) => Attachment::Video(clip),
                 None => Attachment::File { name, mime: block_mime(block).map(str::to_owned) },
             }
         })

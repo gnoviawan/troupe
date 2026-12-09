@@ -820,6 +820,15 @@ export interface AcpTransport {
   /** Tail-first variant of `getSessionPayload`: fetches only the last `limit` messages. */
   getSessionPayloadTail?(sessionId: SessionId, limit: number): Promise<SessionPayload | null>
   /**
+   * The next older page of a transcript. Messages at or before `beforeSeq`,
+   * including that anchor and at most `limit` messages before it.
+   */
+  getSessionPayloadBefore?(
+    sessionId: SessionId,
+    beforeSeq: number,
+    limit: number
+  ): Promise<SessionPayload | null>
+  /**
    * `eventSeq` is the server envelope seq of a per-session event (web only —
    * absent on Tauri IPC and on agent-level/relay frames). It lets store
    * handlers drop events already covered by the authoritative fetched payload

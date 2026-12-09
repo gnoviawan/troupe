@@ -11,6 +11,9 @@
 
 pub mod approvals;
 pub mod attachments;
+pub mod audio;
+pub mod page;
+pub mod playable;
 pub mod background;
 pub mod changes;
 pub mod comu_consent;
@@ -24,6 +27,7 @@ pub mod lifecycle;
 pub mod lightbox;
 pub mod notice;
 pub mod plan;
+mod older_status;
 mod rows;
 pub mod selection;
 pub mod subagent_panel;
@@ -60,6 +64,8 @@ mod notice_tests;
 mod plan_motion_tests;
 #[cfg(test)]
 mod plan_tests;
+#[cfg(test)]
+mod older_status_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
@@ -140,6 +146,8 @@ pub struct Reader {
     /// The width the subagent panel's prompts last laid out in: a prompt is clamped when it
     /// wraps past three lines there (`PromptTurn` measures its rendered lines).
     subagent_prompt_width: Option<f32>,
+    /// Subagent rows that last laid out under 36rem, by session and row (`subagents.rs`).
+    subagent_narrow: BTreeSet<(String, String)>,
     /// Subagents a stop was sent for, until their record leaves running.
     stopping: BTreeSet<String>,
     /// Tool call cards whose result the reader opened, by card key.
@@ -723,6 +731,7 @@ pub fn transcript_on<S: 'static>(
     let count = rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
     let new = (lenses.reader)(state).new_rows(session_id, count);
+    let step = lenses.step;
     let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
@@ -824,7 +833,11 @@ pub fn transcript_on<S: 'static>(
         )
         .child(fade(true))
         .child(fade(false));
-    if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame }
+    let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
+    match older_status::older_banner_kind(acp_state, session_id, away) {
+        Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
+        None => frame,
+    }
 }
 
 /// `ChatEmptyState`, reduced: a chat with no messages yet.

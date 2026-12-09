@@ -7,9 +7,11 @@ import {
   id,
   label,
   openChat,
+  press,
   see,
   step,
   txt,
+  type,
   wait,
   wheel
 } from './dsl'
@@ -141,8 +143,42 @@ export const CHAT: Surface[] = [
     area: 'chat',
     title: 'Chat image gallery',
     source: { overlay: ['components/chat/ChatMedia.tsx'] },
-    blocked: NO_IMAGE,
-    steps: []
+    steps: [
+      DASHBOARD,
+      step(
+        'b-ask',
+        [
+          click(css('[contenteditable="true"], textarea')),
+          type('matrix media'),
+          press('Enter'),
+          wait(12000)
+        ],
+        see('Media samples', 'demo.mp4')
+      )
+    ]
+  },
+  {
+    // #2541: a running turn with two sub-agents, captured twice mid-run. The second frame is
+    // taken while both still run, so a canvas that stops painting mid-turn shows the first
+    // frame's elapsed times against the reference's later ones.
+    id: 'chat.subagents-running',
+    area: 'chat',
+    title: 'Running turn with two sub-agents',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step(
+        'b-running',
+        [
+          click(css('[contenteditable="true"], textarea')),
+          type('matrix subagent'),
+          press('Enter'),
+          wait(5000)
+        ],
+        see('Explore the router', 'Write the router tests')
+      ),
+      step('c-still-running', [wait(15000)], see('Explore the router', 'Write the router tests'))
+    ]
   },
   {
     id: 'chat.attachment-viewer',
