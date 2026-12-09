@@ -56,6 +56,10 @@ describe('thread window paths', () => {
     expect(parseThreadWindowSessionId(threadWindowHash('a/b'))).toBe('a/b')
     // A query after the id is ignored.
     expect(parseThreadWindowSessionId('#/popout/c/abc?x=1')).toBe('abc')
+    // A prototype key is not a session id.
+    expect(parseThreadWindowSessionId('#/popout/c/__proto__')).toBeNull()
+    expect(parseThreadWindowSessionId('#/popout/c/constructor')).toBeNull()
+    expect(parseThreadWindowSessionId('#/popout/c/prototype')).toBeNull()
   })
 
   it('builds the URL on the page origin and path', () => {
