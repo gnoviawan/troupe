@@ -233,15 +233,16 @@ async function scrollIntoView(
   const view = page.viewportSize()
   if (!view) return point
   let at = point
+  // Only the bottom edge keeps a margin: Rune's 44px top row sits at y≈22 and is in view.
+  const margin = 24
   for (let i = 0; i < 6; i++) {
-    const margin = 24
-    if (at.y >= margin && at.y <= view.height - margin) return at
+    if (at.y >= 0 && at.y <= view.height - margin) return at
     const x = Math.min(Math.max(at.x, 1), view.width - 1)
     await page.mouse.move(x, view.height / 2)
     await page.mouse.wheel(0, at.y - view.height / 2)
     await page.waitForTimeout(SETTLE_AFTER_ACTION_MS)
     const again = await find()
-    if (!again) return at
+    if (!again || (again.x === at.x && again.y === at.y)) return again ?? at
     at = again
   }
   return at
