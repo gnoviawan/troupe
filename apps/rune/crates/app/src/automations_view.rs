@@ -266,7 +266,8 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
     col()
         .key(format!("automation-row-{}", a.id))
         .role("button")
-        .label(a.name.clone())
+        // The name and the pill's state, as React's row button reads its text: "Nightly digest, Needs approval".
+        .label(format!("{}, {}", a.name, format::state(a).label()))
         .w_full()
         .min_h(44.0)
         .px(12.0)
