@@ -125,6 +125,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // A sign-in from the agents step can ask for a browser or device-code step; like
         // React's `BrowserAuthDialogHost`, it draws above the accounts dialogs.
         crate::agent_auth::dialog(s, t, layer);
+        // The setup fields (token, port, folders) have the text field menu too.
+        ui::overlay::text_menu::build::<State>(t, layer);
         // `ComuConsentCardHost` mounts outside the router, so a consent stays answerable here.
         // No chat draws on this screen: every pending card goes to the corner.
         crate::consent_host::corner(s, t, phone, window, true, layer);
