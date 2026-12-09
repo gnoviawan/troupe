@@ -1897,3 +1897,53 @@ fn the_countdown_expires_the_old_code_while_a_new_code_is_in_flight() {
     pairing_ready(&mut rt, "fresh-secret");
     assert!(present(&rt, "device-trust-pairing-qr"));
 }
+
+/// Remote access starting moves pairing from Paired devices to the Tunnel address card, a
+/// newly mounted panel in React (`RemoteAccessPopover` mounts its own `ServerQrPanel`): it
+/// starts at the default access (Full control while the host permits writes) and mints its
+/// own code, never inheriting Paired devices' View only choice or code.
+#[test]
+fn the_tunnel_card_starts_at_the_default_access_with_its_own_code() {
+    use crate::settings_server::AboutFetch;
+    let mut rt = desktop_full_control_code();
+    tap(&mut rt, "device-trust-access-view-only");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+    pairing_ready(&mut rt, "section-view-secret");
+    assert!(!rt.state.device_trust.pairing_from_card);
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+
+    tunnel_reply(
+        &mut rt,
+        AboutFetch::TunnelStatus,
+        Ok(json!({ "tunnelRunning": true, "tunnelMode": { "mode": "quick" }, "tunnel": "https://quick.example.com" })),
+    );
+    assert!(rt.state.device_trust.pairing_from_card, "the card owns pairing");
+    assert!(present(&rt, "tunnel-pairing"));
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "the card mints its own code");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }), "the card starts at Full control");
+    assert_eq!(rt.state.device_trust.pairing.requested_access, DeviceAccess::FullControl);
+    assert!(rt.state.device_trust.pairing.url.is_none(), "Paired devices' code does not carry over");
+    assert!(!present(&rt, "device-trust-pairing-qr"));
+}
+
+/// Picking the access option already in effect keeps the code and its expiry (React only
+/// re-runs `pairing.create` when `effectiveAccess` changes).
+#[test]
+fn picking_the_selected_access_again_keeps_the_code() {
+    let mut rt = desktop_full_control_code();
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    let url = rt.state.device_trust.pairing.url.clone();
+    let remaining = rt.state.device_trust.pairing.remaining_ms;
+    tap(&mut rt, "device-trust-access-full-control");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "no new code");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Ready);
+    assert_eq!(rt.state.device_trust.pairing.url, url);
+    assert_eq!(rt.state.device_trust.pairing.remaining_ms, remaining);
+    assert!(present(&rt, "device-trust-pairing-qr"), "the QR stays");
+
+    // Switching to View only still mints.
+    tap(&mut rt, "device-trust-access-view-only");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1);
+}

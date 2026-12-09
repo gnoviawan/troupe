@@ -187,15 +187,31 @@ fn unsafe_urls_send_no_request() {
 
 #[test]
 fn save_invalidates_older_share() {
+    let shares = |s: &State| s.about.sent.iter().filter(|(tag, _)| *tag == AboutFetch::TunnelShare).count();
     let mut s = host_admin();
-    s.request_tunnel_share();
+    // A poll's health and status replies send the share read.
+    s.load_tunnel();
+    s.tunnel_fetched(AboutFetch::TunnelHealth, Ok(json!({"status":"ok", "remotePolicy":"unrestricted"})));
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelRunning":false, "tunnelMode":{"mode":"quick"}})));
+    assert_eq!(shares(&s), 1, "the share read is in flight before the save");
+    assert!(s.about.tunnel.share_pending);
+
     s.about.tunnel.mode = 2;
     s.about.tunnel.url = TextEdit::new("https://saved.example.com");
     s.save_tunnel();
+    assert!(s.about.tunnel.busy, "the save is sent while the share read is in flight");
     s.tunnel_fetched(AboutFetch::TunnelSave, Ok(json!({"tunnelMode":{"mode":"external"}, "tunnel":"https://saved.example.com"})));
-    s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"remoteWrites":true, "tunnel":"https://old.example.com#token=old"})));
+
+    // The read sent before the save replies late: it is not applied, and a fresh read goes out.
+    s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"remoteWrites":true})));
     assert!(!s.about.host_allows_writes, "a share read from before the save is not applied");
     assert!(!s.about.tunnel.host_writes_read);
+    assert_eq!(shares(&s), 2, "the setting is read again for the saved address");
+
+    // The fresh read's reply applies.
+    s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"remoteWrites":true})));
+    assert!(s.about.host_allows_writes);
+    assert!(s.about.tunnel.host_writes_read);
 }
 
 #[test]

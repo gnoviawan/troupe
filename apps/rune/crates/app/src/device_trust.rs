@@ -267,8 +267,14 @@ impl State {
         if !about_open {
             return;
         }
-        if resolved.connect_card {
-            // The card owns pairing; a code Paired devices already holds carries over to it.
+        if resolved.connect_card && !self.device_trust.pairing_from_card {
+            // The card takes over pairing. In React it is a newly mounted `ServerQrPanel`, so a
+            // panel Paired devices held unmounts: the card starts at the default access (Full
+            // control when permitted, else View only) and mints its own code.
+            if self.device_trust.pairing_open {
+                log::info!("[device-trust] tunnel card takes over pairing; remounting the panel");
+                self.device_trust_unmount_pairing();
+            }
             self.device_trust.pairing_open = true;
             self.device_trust.pairing_from_card = true;
         }
@@ -387,14 +393,21 @@ impl State {
         }
     }
 
-    /// Switch the pairing panel between View only and Full control and mint a fresh code.
+    /// Switch the pairing panel between View only and Full control. A fresh code mints only
+    /// when the effective access changes: React re-runs `pairing.create` on an
+    /// `effectiveAccess` change, so picking the option already in effect keeps the code and
+    /// its expiry.
     pub(crate) fn set_device_pairing_access(&mut self, access: DeviceAccess) {
-        let changed = self.device_trust.pairing.requested_access != access;
+        let can_full = self.device_trust_can_full_control();
+        let policy = self.device_trust_policy();
+        let before = self.device_trust.pairing.resolve_access(can_full, policy);
         self.device_trust.pairing.requested_access = access;
-        if changed {
-            self.device_trust.qr = None;
-            self.device_trust.copied_until = None;
+        let changed = self.device_trust.pairing.resolve_access(can_full, policy) != before;
+        if !changed {
+            return;
         }
+        self.device_trust.qr = None;
+        self.device_trust.copied_until = None;
         if self.device_trust.pairing_open {
             self.start_device_pairing();
         }
