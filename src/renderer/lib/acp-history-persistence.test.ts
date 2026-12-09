@@ -12,6 +12,7 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     openPersistedSession: Mock
     getSessionPayload: Mock
     getSessionPayloadTail: Mock
+    getSessionPayloadBefore?: Mock
     deleteSession?: Mock
   } = {
     connect: vi.fn(),
@@ -20,12 +21,14 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     openPersistedSession: vi.fn(),
     getSessionPayload: vi.fn(),
     getSessionPayloadTail: vi.fn(),
+    getSessionPayloadBefore: vi.fn(),
     deleteSession: vi.fn()
   }
   const mockHistoryApi = {
     list: vi.fn(),
     get: vi.fn(),
     getTail: vi.fn(),
+    getBefore: vi.fn(),
     listLegacy: vi.fn(),
     getLegacy: vi.fn(),
     save: vi.fn(),
@@ -49,6 +52,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import type { ToolCall } from '@/lib/acp-api'
+import { AcpTransportError } from '@/lib/acp-transport/types'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { commandToken, skillToken } from '@/lib/skill-tokens'
@@ -68,6 +72,7 @@ import {
   INACTIVE_PAYLOAD_CACHE_BUDGET,
   loadSessionIndex,
   loadSessionPayload,
+  loadSessionPayloadBefore,
   loadSessionPayloadTail,
   MAX_PINNED_PAYLOADS,
   markSessionPayloadPinned,
@@ -1024,6 +1029,38 @@ describe('bounded full-payload cache', () => {
 
     expect(getCachedSessionPayload('s-same')).toBeUndefined()
     expect(logFrontendError).not.toHaveBeenCalled()
+  })
+
+  it('a failed older page rejects, and a missing page route does not', async () => {
+    mockTransport.historyMode.mockReturnValue('server')
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('unsupported', 'failed to read session payload page')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).rejects.toThrow(
+      'failed to read session payload page'
+    )
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('unsupported', 'persisted history is unavailable')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError(
+        'not_implemented',
+        '`get_session_payload_before` is not implemented by this server'
+      )
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError(
+        'forbidden',
+        '`get_session_payload_before` requires write capability; this connection is view-only'
+      )
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).resolves.toBeNull()
+    mockTransport.getSessionPayloadBefore = vi.fn(async () => {
+      throw new AcpTransportError('forbidden', 'not allowed')
+    })
+    await expect(loadSessionPayloadBefore('s-page', 40, 50)).rejects.toThrow('not allowed')
   })
 
   it('returns no tail in live-only mode and keeps the cached payload', async () => {

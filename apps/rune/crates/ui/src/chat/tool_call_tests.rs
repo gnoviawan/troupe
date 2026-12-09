@@ -139,6 +139,7 @@ mod drawn {
             images: Some(&images),
             mcp_server: None,
             mcp_image: None,
+            clips: None,
         };
         let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
@@ -213,5 +214,22 @@ mod drawn {
         assert!(!texts(&rt).iter().any(|t| t.starts_with("Answered") || t == "Dismissed"), "{:?}", texts(&rt));
         let (rt, _) = draw(ask("completed", json!("{\"answers\":[],\"free_text\":null,\"cancelled\":true}")), None, None, false);
         assert!(texts(&rt).contains(&"Dismissed".to_owned()), "{:?}", texts(&rt));
+    }
+
+    /// #2473: the drawn card, not just the helpers, prints an MCP tool's JSON result indented
+    /// once it opens, and a closed card draws no result at all, so nothing is formatted.
+    #[test]
+    fn an_open_mcp_card_draws_its_json_result_indented() {
+        let tool = |content: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "content": content });
+        let text = json!([{ "type": "content", "content": { "type": "text", "text": "{\"agents\":[{\"id\":\"codex\"}]}" } }]);
+        let pretty = "{\n  \"agents\": [\n    {\n      \"id\": \"codex\"\n    }\n  ]\n}";
+        let (rt, _) = draw(tool(text.clone()), None, None, true);
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t == pretty), "the open card draws the indented JSON: {shown:?}");
+        let (rt, _) = draw(tool(text), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.contains("codex")), "a closed card draws no result: {:?}", texts(&rt));
+        let raw = json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "rawOutput": "{\"ok\":true}" });
+        let (rt, _) = draw(raw, None, None, true);
+        assert!(texts(&rt).iter().any(|t| t == "{\n  \"ok\": true\n}"), "a raw output result too: {:?}", texts(&rt));
     }
 }
