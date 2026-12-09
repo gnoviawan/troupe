@@ -118,7 +118,9 @@ fn zone_under(x: f32, y: f32) -> Option<(Host, u64)> {
 fn carries_files(event: &DragEvent) -> bool {
     event.data_transfer().is_some_and(|data| {
         let types = data.types();
-        (0..types.length()).any(|n| types.get(n).as_string().as_deref() == Some("Files"))
+        let typed = (0..types.length()).any(|n| types.get(n).as_string().as_deref() == Some("Files"));
+        // A synthetic drag (Playwright) can carry file items before `types` lists `Files`.
+        typed || data.files().is_some_and(|files| files.length() > 0)
     })
 }
 
