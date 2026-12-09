@@ -63,7 +63,7 @@ fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
     let expanded = joined_words(&rt);
     assert!(expanded.contains("End-to-end encrypted relay only"));
     assert!(expanded.contains("Downloaded repositories folder"));
-    assert!(present(&rt, "troupe-connect-e2ee-only"));
+    assert!(present(&rt, "setting-troupe-connect-e2ee-only"));
 }
 
 #[test]

@@ -836,6 +836,10 @@ pub mod native_file {
             )?;
             out.sync_all()?;
             drop(out);
+            // The sync is the slow part. A symlink at the target stays in place.
+            if fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(std::io::Error::other("client target is a symlink"));
+            }
             fs::rename(&tmp, file)?;
             #[cfg(unix)]
             fs::File::open(dir)?.sync_all()?;

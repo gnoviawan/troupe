@@ -53,6 +53,7 @@ impl State {
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
+        self.refresh_save_shortcut();
         let mut shown = BTreeSet::new();
         for leaf in model::workspace::leaves(self.workspace.root()) {
             for tab in &leaf.tabs {
@@ -94,7 +95,7 @@ impl State {
                     file_path: path.clone(),
                     cursor_position: Cursor { line: 1, col: 1 },
                     scroll_top: 0.0,
-                    view_mode: if ui::editor::is_markdown(path) { ViewMode::Preview } else { ViewMode::Code },
+                    view_mode: if ui::editor::is_markdown(path) || ui::editor::is_svg(path) { ViewMode::Preview } else { ViewMode::Code },
                     is_dirty: false,
                     draft_content: None,
                     last_modified: 0.0,
@@ -321,7 +322,7 @@ impl State {
                 continue;
             };
             let preview = self.editors.previewing(path);
-            if ui::editor::is_markdown(path) && (file.view_mode != ViewMode::Code) != preview {
+            if (ui::editor::is_markdown(path) || ui::editor::is_svg(path)) && (file.view_mode != ViewMode::Code) != preview {
                 file.view_mode = if preview { ViewMode::Preview } else { ViewMode::Code };
                 changed = true;
             }

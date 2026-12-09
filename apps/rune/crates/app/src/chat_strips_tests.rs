@@ -239,6 +239,54 @@ fn a_launch_that_did_not_start_keeps_the_card_and_records_nothing() {
     tap(&mut rt, "automation-suggestion-create-chat-1");
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card stays to try again");
     assert_eq!(rt.state.strips.sent.len(), sent, "no accept for a chat that never started");
+    let host = Host::Launcher("p-a".into());
+    let left = rt.state.draft(&host).map(|d| d.edit.text.clone()).unwrap_or_default();
+    assert!(left.trim().is_empty(), "the failed launch takes its prompt back out of the launcher: {left}");
+    tap(&mut rt, "automation-suggestion-create-chat-1");
+    assert!(present(&rt, "automation-suggestion-card-chat-1"), "the next click retries the start");
+    assert_eq!(rt.state.strips.sent.len(), sent, "the next click does not accept the card");
+}
+
+#[test]
+fn a_leftover_build_prompt_retries_the_start_instead_of_accepting() {
+    let mut rt = chat();
+    offered(&mut rt);
+    let prompt = {
+        let (_, suggestion) = rt.state.strips.offers.card("chat-1").expect("the card");
+        model::automation_suggestion::prompt(suggestion)
+    };
+    let sent = rt.state.strips.sent.len();
+    let host = Host::Launcher("p-a".into());
+    set(&mut rt, |s| {
+        s.composer.picked_read = true;
+        s.composer.agents.clear();
+        s.draft_mut(&host).edit = ui::composer::field::edit_of(&ui::composer::parse_display(&prompt));
+    });
+    tap(&mut rt, "automation-suggestion-create-chat-1");
+    assert!(present(&rt, "automation-suggestion-card-chat-1"), "the prompt a failed launch left is not a user draft");
+    assert_eq!(rt.state.strips.sent.len(), sent, "the click retries the start and does not accept");
+}
+
+#[test]
+fn a_launch_that_ends_still_holding_the_build_prompt_takes_it_back() {
+    let mut rt = chat();
+    offered(&mut rt);
+    let prompt = {
+        let (_, suggestion) = rt.state.strips.offers.card("chat-1").expect("the card");
+        model::automation_suggestion::prompt(suggestion)
+    };
+    let sent = rt.state.strips.sent.len();
+    let host = Host::Launcher("p-a".into());
+    set(&mut rt, |s| {
+        s.strips.offers.set_busy("chat-1", true);
+        s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
+        s.draft_mut(&host).edit = ui::composer::field::edit_of(&ui::composer::parse_display(&prompt));
+        s.suggestions_tick(0.0);
+    });
+    assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card stays");
+    assert_eq!(rt.state.strips.sent.len(), sent, "a launch that did not start records no accept");
+    let left = rt.state.draft(&host).map(|d| d.edit.text.clone()).unwrap_or_default();
+    assert!(left.trim().is_empty(), "the ended launch takes the build prompt back: {left}");
 }
 
 #[test]
@@ -347,6 +395,7 @@ fn the_accept_waits_for_the_build_chat_to_start() {
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "a failed launch keeps the card");
     assert!(!rt.state.strips.offers.is_busy("chat-1"));
     assert_eq!(rt.state.strips.sent.len(), sent, "and records no accept");
+    assert_eq!(rt.state.draft(&host).map(|d| d.edit.text.as_str()), Some("Turn this"), "a draft that is not the build prompt stays");
     // A launch that started: the prompt left the launcher.
     set(&mut rt, |s| {
         s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));

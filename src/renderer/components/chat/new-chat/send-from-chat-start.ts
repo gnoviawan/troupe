@@ -11,6 +11,12 @@ import type { ContentBlock, SessionId } from '@/lib/acp-api'
 import { moveSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import { logFrontendError } from '@/lib/log-api'
 import { serverAdmitsRemoteWrites } from '@/lib/tauri-runtime'
+import {
+  handoffLaunchToComputer,
+  provisionSelectedComposerRepo,
+  resolveDifferentTargetHostId
+} from '@/lib/troupe-connect/launch-handoff'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { workingCopyOf } from '@/lib/working-copy'
 import { type AcpSession, type AcpState, configIdForAgentId, useAcpStore } from '@/stores/acp-store'
 import { type ChatStartPick, useChatStartPickStore } from '@/stores/chat-start-pick-store'
@@ -145,6 +151,66 @@ export function sendFromChatStart(args: {
   const { sessionId, blocks } = args
   const displayBlocks = args.displayBlocks ?? blocks
   const pick = useChatStartPickStore.getState().picks[sessionId]
+  const differentHostId = resolveDifferentTargetHostId()
+  const targetRepo = useTroupeConnectStore.getState().composerTargetRepo
+
+  if ((differentHostId || targetRepo) && isEmptyStartChat(sessionId)) {
+    const state = useAcpStore.getState()
+    const session = state.sessions[sessionId]
+    const configId = session ? chatConfigId(state, session) : null
+    if (differentHostId) {
+      const hasAttachments = displayBlocks.some((b) => b.type !== 'text')
+      const handedOff = handoffLaunchToComputer({
+        targetHostId: differentHostId,
+        baseBranch: pick?.baseBranch ?? targetRepo?.defaultBranch ?? null,
+        createWorktree: pick?.isolationMode === 'worktree',
+        promptText: textOf(displayBlocks),
+        configId,
+        hasAttachments
+      })
+      return handedOff ? 'restarted' : 'blocked'
+    }
+    if (targetRepo && session && configId) {
+      const paneId = findPaneContainingTab(
+        useWorkspaceStore.getState().root,
+        agentChatTabId(sessionId)
+      )?.id
+      const { shown, pending } = shownOptions(state, session, configId)
+      const makeWorktree = pick?.isolationMode === 'worktree' && serverAdmitsRemoteWrites()
+      const baseBranch = pick?.baseBranch ?? targetRepo.defaultBranch
+      void (async () => {
+        try {
+          const reply = await provisionSelectedComposerRepo({ baseBranch })
+          if (!reply) return
+          const { started } = launchChat({
+            configId,
+            projectId: reply.projectId,
+            surface: { kind: 'pane', paneId },
+            checkout: { launchCwd: reply.projectPath },
+            newWorktree: makeWorktree ? { projectRoot: reply.projectPath, baseBranch } : undefined,
+            placeholder: { ...shown, initialUserBlocks: displayBlocks },
+            onOpened: (id) =>
+              useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, paneId),
+            onRollback: (id) =>
+              useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, paneId),
+            beforeStart: async () => ({
+              blocks,
+              pending: hasPendingLauncherOptions(pending) ? pending : null
+            })
+          })
+          const realId = await started
+          moveSessionTempFiles(sessionId, realId)
+          void discardEmptyChat(sessionId)
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Failed to prepare GitHub repository')
+          const text = textOf(displayBlocks)
+          if (text) seedComposerDraft(session.projectId, sessionId, text)
+        }
+      })()
+      return 'restarted'
+    }
+  }
+
   if (!pick) return 'normal'
   if (!isEmptyStartChat(sessionId)) {
     // The chat already started: the pick no longer applies.

@@ -2,7 +2,7 @@
 //! (the chat window and time limits), Keyboard shortcuts and About. Every control writes
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
-use model::settings::{project, Event, Timeout};
+use model::settings::{Event, IdleNote, Timeout, project};
 use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -84,7 +84,14 @@ pub(crate) fn select_raw(
         .build(t, layer)
 }
 
-fn toggle(s: &State, t: &Tokens, key: &'static str, label: &str, description: &str, setting_key: &'static str) -> El {
+fn toggle(
+    s: &State,
+    t: &Tokens,
+    key: &'static str,
+    label: &str,
+    description: &str,
+    setting_key: &'static str,
+) -> El {
     let on = s.settings.get(setting_key) != &Value::Bool(false);
     switch_row(t, key, label, description, on, move |e| {
         e.on_press(move |s: &mut State| s.set_setting(setting_key, json!(!on)))
@@ -235,7 +242,13 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
                     t,
                     layer,
                     ("editor-auto-save", "Auto save"),
-                    &["Off", "After 0.5 seconds", "After 1 second", "After 2 seconds", "After 5 seconds"],
+                    &[
+                        "Off",
+                        "After 0.5 seconds",
+                        "After 1 second",
+                        "After 2 seconds",
+                        "After 5 seconds",
+                    ],
                     auto_save,
                     |s, i| {
                         if i == 0 {
@@ -252,7 +265,13 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
         )],
     );
     let links = links_group(s, t, layer);
-    let colours = swatches(t, "Default project color", s.settings.str("defaultProjectColor"), phone, |s, colour| s.set_setting("defaultProjectColor", json!(colour)));
+    let colours = swatches(
+        t,
+        "Default project color",
+        s.settings.str("defaultProjectColor"),
+        phone,
+        |s, colour| s.set_setting("defaultProjectColor", json!(colour)),
+    );
     let new_projects = described(
         t,
         "new-projects",
@@ -285,7 +304,11 @@ fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El>
     }
     let mode = s.settings.str("linkOpenMode");
     let picked = Some(usize::from(mode == "troupe"));
-    let click_key = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+    let click_key = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
     let control = select(
         s,
         t,
@@ -293,7 +316,12 @@ fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El>
         ("link-open-mode", "Open links in"),
         &["Default browser", "Troupe browser"],
         picked,
-        |s, i| s.set_setting("linkOpenMode", json!(if i == 1 { "troupe" } else { "system" })),
+        |s, i| {
+            s.set_setting(
+                "linkOpenMode",
+                json!(if i == 1 { "troupe" } else { "system" }),
+            )
+        },
     );
     Some(described(
         t,
@@ -308,18 +336,28 @@ fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El>
                 t,
                 "link-open-mode",
                 "Open links in",
-                &format!("For links in chats, terminals, Markdown and files. In a terminal, {click_key}\u{2011}click a link."),
+                &format!(
+                    "For links in chats, terminals, Markdown and files. In a terminal, {click_key}\u{2011}click a link."
+                ),
                 Some(control),
             )],
         )],
     ))
 }
 
-pub(crate) const COLOURS: [&str; 9] = ["blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan", "gray"];
+pub(crate) const COLOURS: [&str; 9] = [
+    "blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan", "gray",
+];
 
 /// `ColorSwatchGroup`: 24 px dots, the chosen one checked; `pick` stores a press. On touch each
 /// dot sits in a 44 px hit area (`TOUCH_HIT_AREA_CLASS`), so the dots stand 20 px apart.
-pub(crate) fn swatches(t: &Tokens, label: &str, chosen: &str, coarse: bool, pick: fn(&mut State, &'static str)) -> El {
+pub(crate) fn swatches(
+    t: &Tokens,
+    label: &str,
+    chosen: &str,
+    coarse: bool,
+    pick: fn(&mut State, &'static str),
+) -> El {
     let check = theme::icons::named("Check").expect("bundled icon");
     let mut group = row()
         .key("swatches")
@@ -331,7 +369,14 @@ pub(crate) fn swatches(t: &Tokens, label: &str, chosen: &str, coarse: bool, pick
         .items_center();
     for colour in COLOURS {
         let name = format!("{}{}", colour[..1].to_uppercase(), &colour[1..]);
-        let mut dot = row().key("dot").w(24.0).h(24.0).radius(12.0).items_center().justify_center().fill(ui::shell::project_color(t, colour));
+        let mut dot = row()
+            .key("dot")
+            .w(24.0)
+            .h(24.0)
+            .radius(12.0)
+            .items_center()
+            .justify_center()
+            .fill(ui::shell::project_color(t, colour));
         if colour == chosen {
             dot = dot.child(icon(check, 12.0).color(t.colors.background).a11y_hidden());
         }
@@ -358,14 +403,27 @@ pub(crate) fn swatches(t: &Tokens, label: &str, chosen: &str, coarse: bool, pick
 /// `SettingsDisclosure`: a card whose header row opens the rows under it. On a split page the
 /// title and help sit in the left column and the header reads the summary, "Show options" or
 /// "Hide options".
-pub(crate) fn disclosure(s: &State, t: &Tokens, id: &'static str, title: &str, description: &str, summary: &str, rows: Vec<El>) -> El {
+pub(crate) fn disclosure(
+    s: &State,
+    t: &Tokens,
+    id: &'static str,
+    title: &str,
+    description: &str,
+    summary: &str,
+    rows: Vec<El>,
+) -> El {
     let c = &t.colors;
     let open = s.settings_ui.open.contains(&id);
     let split = ui::settings::split();
-    let chevron = theme::icons::named(if open { "ChevronUp" } else { "ChevronDown" }).expect("bundled icon");
+    let chevron =
+        theme::icons::named(if open { "ChevronUp" } else { "ChevronDown" }).expect("bundled icon");
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0);
     if !split {
-        words = words.child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        words = words.child(
+            text(title)
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.foreground),
+        );
     }
     let line = match (open, split) {
         (false, _) if !summary.is_empty() => Some((summary, 400.0)),
@@ -374,7 +432,13 @@ pub(crate) fn disclosure(s: &State, t: &Tokens, id: &'static str, title: &str, d
         _ => None,
     };
     if let Some((words_line, weight)) = line {
-        words = words.child(text(words_line).font(sans(12.0, weight, 16.0)).color(c.muted_foreground).single_line().truncate());
+        words = words.child(
+            text(words_line)
+                .font(sans(12.0, weight, 16.0))
+                .color(c.muted_foreground)
+                .single_line()
+                .truncate(),
+        );
     }
     let head = row()
         .key(format!("{id}-head"))
@@ -399,8 +463,23 @@ pub(crate) fn disclosure(s: &State, t: &Tokens, id: &'static str, title: &str, d
     if !split {
         return body;
     }
-    let heading = ui::settings::split_heading(t, ui::settings::Heading { title, description, meta: "" }, vec![]).a11y_hidden();
-    ui::settings::split_row(t, &format!("{id}-section"), title, heading, body.grow(1.0).min_w(0.0))
+    let heading = ui::settings::split_heading(
+        t,
+        ui::settings::Heading {
+            title,
+            description,
+            meta: "",
+        },
+        vec![],
+    )
+    .a11y_hidden();
+    ui::settings::split_row(
+        t,
+        &format!("{id}-section"),
+        title,
+        heading,
+        body.grow(1.0).min_w(0.0),
+    )
 }
 
 fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
@@ -419,7 +498,12 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
             reset: None,
         },
         |key, e| {
-            let next = if key.ends_with("-dec") { size - 1.0 } else { size + 1.0 }.clamp(10.0, 24.0);
+            let next = if key.ends_with("-dec") {
+                size - 1.0
+            } else {
+                size + 1.0
+            }
+            .clamp(10.0, 24.0);
             e.on_press(move |s: &mut State| s.set_setting("terminalFontSize", json!(next)))
         },
     );
@@ -493,9 +577,13 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                         |s, i| {
                             let stored = s.settings.str("defaultShell");
                             let value = project::shell_value(stored, s.shells());
-                            let options = project::shell_options(&value, s.shells(), "System default");
+                            let options =
+                                project::shell_options(&value, s.shells(), "System default");
                             if let Some(picked) = options.get(i) {
-                                s.set_setting("defaultShell", json!(project::shell_from_value(&picked.value)));
+                                s.set_setting(
+                                    "defaultShell",
+                                    json!(project::shell_from_value(&picked.value)),
+                                );
                             }
                         },
                     )),
@@ -571,7 +659,11 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                 "Automatic completion refresh",
                 "Updates command suggestions while you type. When off, press Tab to ask for suggestions. Applies immediately.",
                 refresh,
-                move |e| e.on_press(move |s: &mut State| s.set_setting("automaticCompletionRefresh", json!(!refresh))),
+                move |e| {
+                    e.on_press(move |s: &mut State| {
+                        s.set_setting("automaticCompletionRefresh", json!(!refresh))
+                    })
+                },
             ),
         ],
     );
@@ -646,40 +738,49 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
     );
     // `AcpAgentsSettings` heads the page, as in React.
     let available = crate::settings_agents::available(s, t, phone, layer);
+    let mut chat_rows = vec![card(
+        t,
+        "chats-card",
+        vec![
+            setting(
+                t,
+                "agent-idle-window",
+                "Close idle chats after",
+                "A chat closes after you leave it this long. A running answer or a waiting question keeps it open.",
+                Some(idle_select),
+            ),
+            toggle(
+                s,
+                t,
+                "suggest-automations",
+                "Suggest automations from repeated chats",
+                "Offer to schedule something you ask on several days.",
+                "suggestAutomations",
+            ),
+        ],
+    )];
+    match s.settings.idle_note() {
+        IdleNote::Locked { secs } => {
+            let words = format!(
+                "Using {} from server setup. This menu applies after a restart without that setup.",
+                model::settings::format_idle_window(*secs)
+            );
+            chat_rows.push(notice(t, "idle-window-note", &words));
+        }
+        IdleNote::Failed => chat_rows.push(notice(
+            t,
+            "idle-window-note",
+            "Could not read the current time. Your choice is still saved.",
+        )),
+        IdleNote::Clear => {}
+    }
     let chats = described(
         t,
         "chats",
         "Chats",
         "Idle cleanup and automation suggestions.",
         vec![],
-        vec![
-            card(
-                t,
-                "chats-card",
-                vec![
-                    setting(
-                        t,
-                        "agent-idle-window",
-                        "Close idle chats after",
-                        "A chat with no turn running and no open view closes after this long. Reopen it from the rail.",
-                        Some(idle_select),
-                    ),
-                    toggle(
-                        s,
-                        t,
-                        "suggest-automations",
-                        "Suggest automations from repeated chats",
-                        "Offer to schedule something you ask on several days.",
-                        "suggestAutomations",
-                    ),
-                ],
-            ),
-            notice(
-                t,
-                "idle-window-note",
-                "The server applies this window to every device that uses it.",
-            ),
-        ],
+        chat_rows,
     );
     let limit = |key: &'static str,
                  label: &str,
@@ -690,17 +791,31 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
         let value = secs(s, key);
         let labels: Vec<&str> = options.iter().map(|(_, l)| *l).collect();
         let pick: Pick = match timeout {
-            Timeout::TurnIdleTimeout => |s, i| s.set_timeout(Timeout::TurnIdleTimeout, TURN_IDLE[i].0),
+            Timeout::TurnIdleTimeout => {
+                |s, i| s.set_timeout(Timeout::TurnIdleTimeout, TURN_IDLE[i].0)
+            }
             Timeout::TurnTimeout => |s, i| s.set_timeout(Timeout::TurnTimeout, TURN[i].0),
-            Timeout::SessionNewTimeout => |s, i| s.set_timeout(Timeout::SessionNewTimeout, SESSION[i].0),
-            Timeout::SessionReopenTimeout => |s, i| s.set_timeout(Timeout::SessionReopenTimeout, SESSION[i].0),
+            Timeout::SessionNewTimeout => {
+                |s, i| s.set_timeout(Timeout::SessionNewTimeout, SESSION[i].0)
+            }
+            Timeout::SessionReopenTimeout => {
+                |s, i| s.set_timeout(Timeout::SessionReopenTimeout, SESSION[i].0)
+            }
         };
         setting(
             t,
             key,
             label,
             help,
-            Some(select(s, t, layer, (key, label), &labels, position(options, value), pick)),
+            Some(select(
+                s,
+                t,
+                layer,
+                (key, label),
+                &labels,
+                position(options, value),
+                pick,
+            )),
         )
     };
     let rows = vec![
@@ -742,7 +857,15 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
         limit_label(&TURN_IDLE, secs(s, "acpTurnIdleTimeoutSecs"), "No limit"),
         limit_label(&TURN, secs(s, "acpTurnTimeoutSecs"), "No limit")
     );
-    let limits = disclosure(s, t, "agents-limits", "Advanced: time limits", "Response and startup timeouts for agent chats.", &summary, rows);
+    let limits = disclosure(
+        s,
+        t,
+        "agents-limits",
+        "Advanced: time limits",
+        "Response and startup timeouts for agent chats.",
+        &summary,
+        rows,
+    );
     vec![available, chats, limits]
 }
 

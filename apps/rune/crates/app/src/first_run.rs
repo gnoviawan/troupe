@@ -86,8 +86,8 @@ pub struct FirstRun {
     pub wizard: Wizard,
     pub writes: Writes,
     pub remote_policy: Option<String>,
-    /// `/health` says this is a standalone troupe-server, whose Connect another device
-    /// card already offers pairing on the web client.
+    /// `/health` says this is a standalone troupe-server. The About card and
+    /// the web tool strip both use it to offer pairing.
     pub standalone_server: bool,
     /// The onboarding decision once it stopped being pending (`useOnboardingGate`'s latch).
     pub latched: Option<Decision>,
@@ -97,6 +97,8 @@ pub struct FirstRun {
     pub agent: Option<String>,
     /// The project the project step picked: one created from its new project modal.
     pub project: Option<String>,
+    /// The agents step's catalog read, toggle and row runs.
+    pub agents_step: crate::first_run_agents::AgentsStep,
     /// The projects there were when the step opened the modal; a new one becomes the pick.
     known_projects: Option<Vec<String>>,
     probes: u32,
@@ -177,6 +179,11 @@ impl State {
         #[cfg(test)]
         self.first_run.sent.push((ask.clone(), request.clone()));
         page::send(self.first_run.inbox.clone(), self.first_run.waker.clone(), config, ask, request);
+    }
+
+    /// Ask `/health` again. The tool-strip QR uses this while remote policy is still unknown.
+    pub(crate) fn request_health(&mut self) {
+        self.first_run_send(Ask::Health, HttpRequest::get("/health"));
     }
 
     /// Runs the replies that came back and the timers that fell due; the next wake.
@@ -624,6 +631,9 @@ impl State {
     pub(crate) fn onboarding_step(&mut self, step: usize) {
         self.first_run.step = step.min(setup::STEPS.len() - 1);
         log::info!("[onboarding] Step {} ({})", self.first_run.step + 1, setup::STEPS[self.first_run.step]);
+        if self.first_run.step == 1 {
+            self.onboarding_agents_opened();
+        }
     }
 
     /// The project step's two choices open the new project modal over onboarding.
@@ -648,6 +658,16 @@ impl State {
             return;
         }
         self.first_run.landing = true;
+        if self.onboarding_land_agent() {
+            // `landOnboarding` awaits the pick's save before it leaves; Skip and Continue stay off.
+            self.first_run.agents_step.land_after_save = Some(project_id);
+            return;
+        }
+        self.complete_onboarding(project_id);
+    }
+
+    /// Records completion, leaves onboarding and opens the landing.
+    pub(crate) fn complete_onboarding(&mut self, project_id: Option<String>) {
         self.set_setting("onboardingCompletedAt", json!(model::snapshots::iso(crate::editor_host::epoch_ms())));
         self.first_run.latched = Some(Decision::Skip);
         let landing = setup::landing(self.first_run.agent.as_deref(), project_id.as_deref());

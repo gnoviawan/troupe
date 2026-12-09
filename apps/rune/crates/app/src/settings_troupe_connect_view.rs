@@ -61,7 +61,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .px(16.0)
                 .py(14.0)
                 .gap(12.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .child(
@@ -111,7 +111,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .px(16.0)
                 .py(12.0)
                 .gap(12.0)
-                .wrap()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .child(
@@ -236,7 +236,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                     .px(16.0)
                     .py(12.0)
                     .gap(12.0)
-                    .wrap()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .child(
@@ -448,7 +448,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                         .px(16.0)
                         .py(12.0)
                         .gap(12.0)
-                        .wrap()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .child(
@@ -529,7 +529,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             let e2ee_only = host_status.e2ee_only;
             adv_rows.push(switch_row(
                 t,
-                "troupe-connect-e2ee-only",
+                "setting-troupe-connect-e2ee-only",
                 "End-to-end encrypted relay only",
                 "Disable managed cloud hostnames and carry every remote frame through P-256 + AES-256-GCM encrypted relay sockets.",
                 e2ee_only,

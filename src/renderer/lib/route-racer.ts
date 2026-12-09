@@ -40,6 +40,8 @@ export interface RouteProbeResult<TConnection> {
   historyMode?: HistoryMode
   /** Runtime policy negotiated by the probe's authenticate reply. */
   runtimePolicy?: AcpRuntimePolicy
+  /** Raw authenticate reply payload so newly enrolled device credentials can be persisted. */
+  rawAuthReply?: unknown
 }
 
 export type RouteProbe<TConnection> = (
@@ -66,6 +68,12 @@ export class RouteRaceError extends Error {
 
 function isDirect(route: SavedHostRoute): boolean {
   return route.kind === 'lan' || route.kind === 'tailnet'
+}
+
+function fallbackPriority(route: SavedHostRoute): number {
+  if (route.kind === 'tunnel') return 0
+  if (route.kind === 'custom') return 1
+  return 2
 }
 
 function withNormalizedUrl(route: SavedHostRoute): SavedHostRoute | null {
@@ -101,7 +109,9 @@ export function planRouteRace(
     ? permitted.find((route) => route.url === lastSuccessfulUrl)
     : undefined
   const direct = permitted.filter((route) => route !== last && isDirect(route))
-  const fallback = permitted.filter((route) => route !== last && !isDirect(route))
+  const fallback = permitted
+    .filter((route) => route !== last && !isDirect(route))
+    .sort((a, b) => fallbackPriority(a) - fallbackPriority(b))
   const candidates = [
     ...(last ? [{ route: last, delayed: false }] : []),
     ...direct.map((route) => ({ route, delayed: false })),

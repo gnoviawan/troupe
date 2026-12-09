@@ -48,5 +48,5 @@ fn main() {
         hash,
         device_security: Default::default(),
     };
-    automation::install_with(troupe_app::app(launch), troupe_canvas::CanvasCompositor::new()).run();
+    automation::install_with(troupe_app::app(launch), troupe_app::shell_compositor()).run();
 }

@@ -163,5 +163,5 @@ pub fn start() {
     let launch = page::launch();
     #[cfg(not(target_arch = "wasm32"))]
     let launch = troupe_app::Launch::default();
-    troupe_app::app(launch).run();
+    troupe_app::app(launch).compositor(troupe_app::shell_compositor()).run();
 }

@@ -130,6 +130,12 @@ import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { logFrontendError } from '@/lib/log-api'
 import { platform as osPlatform } from '@/lib/tauri-os'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import {
+  handoffLaunchToComputer,
+  provisionSelectedComposerRepo,
+  resolveDifferentTargetHostId
+} from '@/lib/troupe-connect/launch-handoff'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import { READ_ONLY_SERVER_REASON } from '@/lib/write-gate'
 import {
@@ -1289,7 +1295,36 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
   }, [preparedSessionId, pendingOptions])
 
   const launch = useCallback(async () => {
-    if (!activeProjectId || place.launchCwd === null) {
+    const differentHostId = place.quick ? null : resolveDifferentTargetHostId()
+    const targetRepo = place.quick ? null : useTroupeConnectStore.getState().composerTargetRepo
+    if (differentHostId) {
+      if (!prompt.trim() && attachments.length === 0) return
+      handoffLaunchToComputer({
+        targetHostId: differentHostId,
+        baseBranch: baseBranch ?? targetRepo?.defaultBranch ?? null,
+        createWorktree: isolationMode === 'worktree',
+        promptText: prompt.trim(),
+        configId: selectedConfig?.id ?? null,
+        hasAttachments: attachments.length > 0
+      })
+      return
+    }
+    let resolvedProjectId = activeProjectId
+    let resolvedLaunchCwd = place.launchCwd
+    if (targetRepo) {
+      if (!selectedConfig || selectedEntry?.status !== 'ready' || launchInFlightRef.current) return
+      try {
+        const reply = await holdComposer(() => provisionSelectedComposerRepo({ baseBranch }))
+        if (reply) {
+          resolvedProjectId = reply.projectId
+          resolvedLaunchCwd = reply.projectPath
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Failed to prepare GitHub repository')
+        return
+      }
+    }
+    if (!resolvedProjectId || resolvedLaunchCwd === null) {
       toast.error('No active project')
       return
     }
@@ -1333,8 +1368,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     const paneSnapshot = paneId
     const surfaceSnapshot = place.surface
     const quickLauncherSnapshot = surfaceSnapshot.kind === 'quick' ? quickLauncherOnScreen() : null
-    const projectIdSnapshot = activeProjectId
-    const projectRootSnapshot = place.launchCwd
+    const projectIdSnapshot = resolvedProjectId
+    const projectRootSnapshot = resolvedLaunchCwd
     const needsSave = !acpConfigs.some((config) => config.id === selectedConfig.id)
 
     // Build the wire text (skills framed by path under `# Agent Skills`, then
@@ -1574,7 +1609,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     isolationMode,
     canUseWorktree,
     baseBranch,
-    existingWorktreeId
+    existingWorktreeId,
+    prompt
   ])
 
   const handleKeyDown = useCallback(

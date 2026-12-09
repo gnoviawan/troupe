@@ -12,7 +12,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::base::Switch;
 use ui::overlay::{Menu, MenuItem};
-use ui::settings::{Stepper, card, group, notice, segmented, setting, stepper, switch_row};
+use ui::settings::{Stepper, card, described, group, notice, segmented, setting, stepper, switch_row};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, Input, Textarea};
 
@@ -454,8 +454,15 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
     };
     let foot = text(rules::footnote(&profiles)).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().key("footnote");
     vec![
-        group(t, "general", "General", vec![], vec![general]),
-        group(t, "subagent-profiles", &format!("Profiles · {} · {on} on", profiles.len()), vec![add], vec![card(t, "profiles-card", rows), foot]),
+        described(t, "general", "General", "Concurrency and nesting limits for sub-agents.", vec![], vec![general]),
+        described(
+            t,
+            "subagent-profiles",
+            &format!("Profiles · {} · {on} on", profiles.len()),
+            "Agent presets available to calling chats.",
+            vec![add],
+            vec![card(t, "profiles-card", rows), foot],
+        ),
     ]
 }
 

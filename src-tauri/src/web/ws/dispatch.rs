@@ -72,6 +72,12 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "devices.revoke" => handle_devices_revoke(id, &req.payload, env).await,
         "devices.approve" => handle_devices_approve(id, &req.payload, env).await,
         "devices.reject" => handle_devices_reject(id, &req.payload, env).await,
+        "connect.status" => handle_connect_status(id, env).await,
+        "connect.link" => handle_connect_link(id, &req.payload, env).await,
+        "connect.unlink" => handle_connect_unlink(id, env).await,
+        "connect.settings" => handle_connect_settings(id, &req.payload, env).await,
+        "connect.github_repos" => handle_connect_github_repos(id, env).await,
+        "projects.ensure_repo" => handle_ensure_github_repo(id, &req.payload, env).await,
         "subscribe" => handle_subscribe(id, &req.payload, relay, out_tx, subscribed_clients).await,
         "list_persisted_sessions" => {
             handle_list_persisted_sessions(id, relay, history_mode).await

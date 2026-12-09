@@ -9,9 +9,12 @@ patch series on top of that rev.
 | `0001-web-a11y-menu-tooltip-combobox-roles.patch` | The web mirror gives menus and tooltips their ARIA role and container, and mirrors a combobox trigger as `role="combobox"` with its name | Drafted, not filed |
 | `0002-web-a11y-terminal-grid-rows.patch` | The web mirror reads a `grid` (a terminal screen) as one text line per non-blank row, as the native tree's text runs | Drafted below, not filed |
 | `0003-text-input-centres-a-single-line.patch` | A single-line text field taller than its line centres the line, as a web `<input>` does, instead of drawing it at the top of its box | Drafted below, not filed |
+| `0004-web-a11y-text-field-name.patch` | The web mirror keeps a text field's accessible name and its empty-field placeholder. A secret value stays out. `scripts/rune/web-bundle.sh` applies this patch on the pinned checkout before it compiles | Drafted below, not filed |
 
-Cargo still builds the pinned rev until a fork carries the series: CI checks that the
-series applies, and local runs use it through a `[patch]` of the scratch clone.
+CI checks that the series applies. `scripts/rune/web-bundle.sh` applies `0004` on the
+Cargo checkout of the pinned rev before it compiles the web bundle. The other patches
+stay out of that build. A fork can carry the whole series through a `[patch]` of the
+scratch clone.
 
 ## Rules
 
@@ -68,3 +71,14 @@ field (a textarea fills from the top) keep their insets. Tests:
 At the pinned rev, `cargo test -p rune --lib runtime::` (skipping the GPU-backed render, pixel-snap
 and paint-build tests, which crash without a GPU) passes 910 tests with the patch and 907 without
 it, and no test fails in either run.
+
+### 0004: the web mirror drops a text field
+
+At `9d4b463`, `web_a11y_items` skips every node with `input` (`if n.input.is_some() || n.is_secure()`).
+A field's label and its placeholder never reach the DOM. The native tree names the field from
+`El::label` and sets the placeholder apart (`a11y_input`); a placeholder is not the name. React
+paints the label as screen-reader text and the empty field's placeholder as its own string.
+Suggested fix, which Troupe carries as a patch: mirror the field as a `textbox` with that name
+(`aria-label`) and that hint (`aria-placeholder`, so the mirror does not paint a second hint),
+and leave `value` empty when the field is secret. Tests: `a11y_field_tests.rs`. The patch applies
+on the pinned rev by itself, and it still applies after `0001`–`0003`.

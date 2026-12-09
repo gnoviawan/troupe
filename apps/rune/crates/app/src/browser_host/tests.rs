@@ -12,6 +12,26 @@ use crate::State;
 const CHROMIUM_BANDS: &[u8] =
     include_bytes!("../../../ui/src/browser/testdata/frame-colors.jpg");
 
+/// Answers the newest `browser_check_local_port` so a loopback open can continue.
+pub(super) fn accept_local_probe(s: &mut State, listening: bool) {
+    let call = s
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::RawCall { call, kind, .. } if kind == "browser_check_local_port" => {
+                Some(*call)
+            }
+            _ => None,
+        })
+        .expect("local port probe");
+    s.apply(Output::Reply {
+        call,
+        result: Ok(Some(json!({ "listening": listening }))),
+    });
+}
+
 pub(super) fn state_with_project() -> State {
     let mut s = State::default();
     s.apply(Output::Status(Status::Live));
@@ -62,6 +82,7 @@ fn troupe_mode_opens_an_https_link_in_a_browser_tab_and_leaves_other_links() {
 fn opening_browser_tab_and_navigating_sends_open_watch_and_decodes_frame() {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    accept_local_probe(&mut s, true);
 
     let open_cmd = s.sync.sent.iter().find_map(|c| match c {
         Command::RawCall {
@@ -488,8 +509,10 @@ fn a_tab_opened_for_a_pane_that_closed_meanwhile_is_closed() {
 fn a_url_typed_while_the_tab_opens_is_not_dropped() {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("127.0.0.1:8199/a".into()));
+    accept_local_probe(&mut s, true);
     let tab = s.browser.focused.clone().expect("tab");
     s.browser_navigate(&tab, "127.0.0.1:8199/b");
+    accept_local_probe(&mut s, true);
     let opens = raw_calls(&s, "browser_tab_open");
     assert_eq!(opens.len(), 1);
     s.apply(Output::Reply { call: opens[0].0, result: Ok(Some(json!({ "tabId": "host-tab-2" }))) });

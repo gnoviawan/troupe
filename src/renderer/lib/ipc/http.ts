@@ -37,21 +37,137 @@ import {
 } from '@shared/types/ipc.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
+import {
+  clearActiveRemoteDeviceSession,
+  getActiveRemoteAuthHeaders,
+  getActiveRemoteHttpBase,
+  getActiveRemoteRoute,
+  setActiveRemoteDeviceSession
+} from '../active-remote-route'
 import { runCommand } from '../command-engine'
-
 import { isTauriContext } from '../tauri-runtime'
 import { authHeader } from '../web-auth-token'
 
 /**
- * Same-origin base for the embedded server. In web/remote mode the browser is
- * served by `termul-server` itself, so `window.location.origin` is the
- * server. Returns the empty string under Tauri (desktop build) so a
- * misconfigured call fails fast rather than hitting a phantom origin.
+ * Same-origin base for the embedded server, or the winning route endpoint base
+ * when connected to a saved remote machine from `app.usetroupe.dev`. Returns
+ * the empty string under Tauri (desktop build) so a misconfigured call fails
+ * fast rather than hitting a phantom origin.
  */
 export function serverBase(): string {
   if (isTauriContext()) return ''
+  const remoteBase = getActiveRemoteHttpBase()
+  if (remoteBase) return remoteBase
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
+}
+
+let inFlightDeviceSession: Promise<boolean> | null = null
+
+async function mintActiveRemoteDeviceSession(): Promise<boolean> {
+  if (inFlightDeviceSession) return inFlightDeviceSession
+  const remote = getActiveRemoteRoute()
+  if (!remote) return false
+
+  inFlightDeviceSession = (async () => {
+    try {
+      const [{ loadDeviceCredential }, { signDeviceChallenge }] = await Promise.all([
+        import('../device-credential-store'),
+        import('../device-credential')
+      ])
+      const record = await loadDeviceCredential(remote.hostId)
+      if (!record?.credential || !record.deviceId) return false
+      const relayHeaders = getActiveRemoteAuthHeaders()
+      const challengeRes = await fetch(`${remote.endpointBase}/api/auth/session/challenge`, {
+        method: 'POST',
+        headers: relayHeaders
+      })
+      if (!challengeRes.ok) return false
+      const challengeBody = (await challengeRes.json()) as {
+        hostId?: string
+        nonce?: string
+        expiresAt?: number
+      }
+      if (!challengeBody.nonce || typeof challengeBody.expiresAt !== 'number') return false
+      const signature = await signDeviceChallenge(
+        record,
+        {
+          version: 2,
+          hostId: challengeBody.hostId ?? remote.hostId,
+          publicSpki: remote.hostPublicSpki,
+          carrier: 'http',
+          nonce: challengeBody.nonce,
+          expiresAt: challengeBody.expiresAt
+        },
+        record.credential
+      )
+      const sessionRes = await fetch(`${remote.endpointBase}/api/auth/session`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...relayHeaders },
+        body: JSON.stringify({
+          deviceId: record.deviceId,
+          credential: record.credential,
+          publicSpki: record.publicSpki,
+          signature,
+          nonce: challengeBody.nonce
+        })
+      })
+      if (!sessionRes.ok) return false
+      const sessionBody = (await sessionRes.json()) as {
+        session?: string
+        expiresAt?: number
+      }
+      if (!sessionBody.session || typeof sessionBody.expiresAt !== 'number') return false
+      setActiveRemoteDeviceSession(remote.hostId, sessionBody.session, sessionBody.expiresAt)
+      return true
+    } catch {
+      return false
+    } finally {
+      inFlightDeviceSession = null
+    }
+  })()
+  return inFlightDeviceSession
+}
+
+/**
+ * Resolve HTTP auth headers for `serverBase()`. Never forwards the page
+ * origin's `termul.webAuthToken` to an alternate host.
+ */
+export function currentHttpAuthHeaders(): Record<string, string> | undefined {
+  if (getActiveRemoteHttpBase()) {
+    const headers = getActiveRemoteAuthHeaders()
+    return Object.keys(headers).length > 0 ? headers : undefined
+  }
+  return authHeader()
+}
+
+export async function resolveRemoteOrLocalAuthHeaders(
+  ensureDeviceSession = false
+): Promise<Record<string, string> | undefined> {
+  if (getActiveRemoteHttpBase()) {
+    let headers = getActiveRemoteAuthHeaders()
+    if (ensureDeviceSession && !headers.Authorization) {
+      await mintActiveRemoteDeviceSession()
+      headers = getActiveRemoteAuthHeaders()
+    }
+    return Object.keys(headers).length > 0 ? headers : undefined
+  }
+  return authHeader()
+}
+
+async function fetchServerWithAuth(
+  path: string,
+  buildInit: (headers: Record<string, string> | undefined) => RequestInit
+): Promise<Response> {
+  const base = serverBase()
+  let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
+  if (res.status === 401 && getActiveRemoteRoute()) {
+    clearActiveRemoteDeviceSession()
+    if (await mintActiveRemoteDeviceSession()) {
+      res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
+    }
+  }
+  return res
 }
 
 /** Shape of the HTTP response body mirroring `IpcResult<T>`. */
@@ -123,11 +239,11 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
 /** GET and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await fetchServerWithAuth(path, (headers) => ({
       method: 'GET',
-      headers: authHeader(),
+      headers,
       signal
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -142,16 +258,16 @@ export async function postJsonOnce<T>(
   commandId?: string
 ): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await fetchServerWithAuth(path, (headers) => ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...authHeader(),
+        ...headers,
         ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
       },
       body: JSON.stringify(body),
       signal
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -161,11 +277,11 @@ export async function postJsonOnce<T>(
 /** PUT JSON and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function putJson<T>(path: string, body: unknown): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await fetchServerWithAuth(path, (headers) => ({
       method: 'PUT',
-      headers: { 'content-type': 'application/json', ...authHeader() },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body)
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -175,7 +291,10 @@ export async function putJson<T>(path: string, body: unknown): Promise<IpcResult
 /** DELETE and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function deleteJson<T>(path: string): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, { method: 'DELETE', headers: authHeader() })
+    const res = await fetchServerWithAuth(path, (headers) => ({
+      method: 'DELETE',
+      headers
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))

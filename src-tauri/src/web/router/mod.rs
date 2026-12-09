@@ -57,76 +57,17 @@ use crate::web::ws::{ws_upgrade, AppState, HistoryMode};
 
 use super::assets;
 
+mod desktop_local;
 mod gate;
 pub(crate) mod host_routes;
 pub(crate) mod server_config;
 
+pub use desktop_local::DesktopLocalParts;
 use gate::maybe_gate_api;
 pub(crate) use gate::requires_token;
 use host_routes::{agent_idle_window, health_check, set_agent_idle_window};
 use crate::web::release_notes_api::release_notes;
 use server_config::{server_config_get, server_config_post, server_tunnel_share, server_tunnel_status, server_tunnel_post};
-
-/// The desktop host pieces a local (in-process) relay connection needs: what
-/// `lib.rs` already built for the Tauri app, shared with every carrier.
-pub struct DesktopLocalParts {
-    pub acp: Arc<AcpManager>,
-    pub pty: Arc<PtyManager>,
-    pub relay: Arc<WsRelaySink>,
-    pub registry: Arc<ProjectRegistry>,
-    pub acp_catalog: Option<Arc<AcpCatalogService>>,
-    pub acp_install: Option<Arc<AcpInstallService>>,
-    pub store: Arc<WebStore>,
-    /// Desktop application state dir holding the remote host identity/device registry.
-    pub remote_auth_dir: Option<std::path::PathBuf>,
-}
-
-impl AppState {
-    /// The state behind the desktop's own Tauri `ipc::Channel` carrier.
-    ///
-    /// Unlike the shared-live host (token gate, every write denied because a
-    /// tunnel forwards public traffic from loopback), the caller here is the
-    /// app's own webview across the process boundary: no token gate
-    /// (`web_auth: None`), writes allowed for the loopback peer
-    /// (`shared_live_writes_denied: false`, `allow_remote_writes: false`).
-    /// Never serve this state from a network listener. It owns a fresh
-    /// [`ConnectionRuntime`] so the exit path can drain its connections.
-    #[must_use]
-    pub fn desktop_local(parts: DesktopLocalParts) -> Self {
-        let history_mode = if parts.relay.persistence().is_some() {
-            HistoryMode::Server
-        } else {
-            HistoryMode::LiveOnly
-        };
-        Self {
-            terminal_events: parts.pty.terminal_events(),
-            cwd_tracker: parts.pty.cwd_tracker(),
-            git_tracker: parts.pty.git_tracker(),
-            exit_code_tracker: parts.pty.exit_code_tracker(),
-            acp: parts.acp,
-            pty: parts.pty,
-            relay: parts.relay,
-            registry: parts.registry,
-            history_mode,
-            acp_catalog: parts.acp_catalog,
-            acp_install: parts.acp_install,
-            store: Some(parts.store),
-            allow_remote_writes: false,
-            shared_live_writes_denied: false,
-            pending_oauth_flows: Arc::new(parking_lot::RwLock::new(
-                std::collections::HashMap::new(),
-            )),
-            oauth_base_url: "http://127.0.0.1".to_string(),
-            web_auth: None,
-            // The desktop's in-process channel state never carries the
-            // standalone server's reconfigure context (gh-1105).
-            server_admin: None,
-            connections: parts.remote_auth_dir.map_or_else(ConnectionRuntime::default, |dir| {
-                ConnectionRuntime::default().with_remote_auth_dir(dir)
-            }),
-        }
-    }
-}
 
 /// Build the ACP web-server Axum router (serves the web client + WS + health).
 ///
@@ -437,8 +378,19 @@ pub fn router(
                 },
             },
         ))
+        .merge(crate::web::project_secrets_api::router(
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            )
+            .with_auth(web_auth.clone()),
+        ))
         // HTML preview: open/update/close are bearer-gated ("/html-preview/");
         // /preview/<token>/* is authorized by the session token in the path.
+        .merge(crate::web::connect_api::connect_router())
         .merge(crate::web::html_preview_api::html_preview_router())
         // Troupe MCP (`/mcp`): its own gate always asks for the access token,
         // even where the API gate is off, and refuses while MCP is off.
@@ -558,9 +510,6 @@ pub fn router(
 }
 
 /// Same as [`router`], but with an injectable static-root for unit tests.
-/// `server_admin` mirrors [`router`]'s last parameter: `Some` registers the
-/// `/server/config` reconfigure routes (standalone), `None` keeps them absent
-/// (desktop-style state).
 #[allow(clippy::too_many_arguments)]
 pub fn router_with_static(
     acp: Arc<AcpManager>,
@@ -608,14 +557,8 @@ pub fn router_with_static(
         .route("/git/unstage-hunk", post(git_hunk_api::unstage_hunk))
         .route("/git/discard", post(git_api::discard))
         .route("/git/log", post(git_api::get_log))
-        .route(
-            "/git/commit-detail",
-            post(git_history_api::get_commit_detail),
-        )
-        .route(
-            "/git/commit-file-diff",
-            post(git_history_api::get_commit_file_diff),
-        )
+        .route("/git/commit-detail", post(git_history_api::get_commit_detail))
+        .route("/git/commit-file-diff", post(git_history_api::get_commit_file_diff))
         .route("/git/commit", post(git_api::commit))
         .route("/git/push", post(git_api::push))
         .route("/git/commit-context", post(git_api::get_commit_context))
@@ -629,8 +572,6 @@ pub fn router_with_static(
         .route("/git/branch-list", get(git_api::branch_list))
         .route("/git/branch-switch", post(git_api::branch_switch))
         .route("/git/diff-stat", post(git_diff_stat_api::get_diff_stat))
-        // GitHub issues & PRs (spec-github-integration); twins of the
-        // desktop `github_*` commands over the shared `GithubService`.
         .route("/github/context", post(github_api::context))
         .route("/github/items", post(github_api::list_items))
         .route("/github/item", post(github_api::get_item))
@@ -672,25 +613,12 @@ pub fn router_with_static(
         .route("/worktree/remove", post(worktree_api::remove))
         .route("/worktree/branches", get(worktree_api::branches))
         .route("/worktree/check-dirty", get(worktree_api::check_dirty))
-        .route(
-            "/worktree/resolve-base-branch",
-            post(worktree_api::resolve_base_branch),
-        )
-        .route(
-            "/worktree/copy-include-files",
-            post(worktree_api::copy_include_files),
-        )
-        .route(
-            "/worktree/rename-branch",
-            post(worktree_rename_api::rename_branch),
-        )
-        .route(
-            "/acp/factory-key",
-            get(acp_api::factory_key_status).post(acp_api::factory_key_save),
-        );
-    // Canvas routes parity (test/dev variant): the boundary is wired so
-    // open's doc-path validation behavior matches production.
+        .route("/worktree/resolve-base-branch", post(worktree_api::resolve_base_branch))
+        .route("/worktree/copy-include-files", post(worktree_api::copy_include_files))
+        .route("/worktree/rename-branch", post(worktree_rename_api::rename_branch))
+        .route("/acp/factory-key", get(acp_api::factory_key_status).post(acp_api::factory_key_save));
     let mut r = r
+        .merge(crate::web::connect_api::connect_router())
         .merge(crate::web::html_preview_api::html_preview_router())
         .merge(crate::web::troupe_mcp::router(
             web_auth.clone(),
@@ -739,6 +667,16 @@ pub fn router_with_static(
                 },
             },
         ))
+        .merge(crate::web::project_secrets_api::router(
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            )
+            .with_auth(web_auth.clone()),
+        ))
         .merge(crate::web::canvas_api::canvas_router(
             crate::web::canvas_api::CanvasState {
                 boundary: Some(crate::web::canvas_api::CanvasProjectBoundary {
@@ -750,8 +688,6 @@ pub fn router_with_static(
                 },
             },
         ));
-    // Parity with `router`: the standalone `/server/config` reconfigure routes
-    // register only when a `ServerAdminContext` is present (gh-1105).
     if server_admin.is_some() {
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
         r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
@@ -763,12 +699,8 @@ pub fn router_with_static(
         r = r.route("/server/tunnel/share", post(server_tunnel_share));
     }
     let r = r.fallback_service(assets::static_service_from(static_dir));
-    // PWA parity with `router`: mark the unversioned shell/PWA files no-cache
-    // so the disk-served bundle doesn't stall SW updates (same layer).
     let r = r.layer(middleware::from_fn(assets::shell_no_cache_headers));
     let r = r.layer(middleware::from_fn(route_deadline::bound));
-    // #857 parity with `router`: gzip + immutable hashed-asset caching on the
-    // disk-served static bundle.
     let r = r
         .layer(middleware::from_fn(assets::immutable_asset_cache_headers))
         .layer(assets::static_compression_layer());

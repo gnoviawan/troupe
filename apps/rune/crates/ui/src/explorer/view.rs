@@ -112,6 +112,9 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
     let mut viewport = col().key("explorer-viewport").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
     if search.shows_tree() {
         viewport = viewport.child(tree_list(x, get, lens, t, hooks));
+    } else if let Some(row) = detached_name(x, lens, t) {
+        // The tree is hidden (a search). Keep the open create or rename on screen.
+        viewport = viewport.child(row);
     }
     if search.is_active() {
         viewport = viewport.child(super::search::results(x, lens, t, hooks));
@@ -398,6 +401,16 @@ fn mark_color(t: &Tokens, mark: model::explorer::git::Mark) -> rune::Color {
         Mark::Added | Mark::Untracked => c.diff_added,
         Mark::Deleted => c.destructive,
     }
+}
+
+/// `DetachedInlineInputRow`: the name field above the results while the tree is hidden.
+fn detached_name<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens) -> Option<El> {
+    let (dir, key) = match &x.tree.inline {
+        Some(Inline::Rename { entry }) => (entry.dir, row_key(&entry.path)),
+        Some(Inline::Create { kind, .. }) => (*kind == Kind::Folder, "explorer-create".to_owned()),
+        None => return None,
+    };
+    Some(name_row(x, lens, t, 0, dir, &key))
 }
 
 /// The create or rename row (`InlineCreateRow`, `InlineNameInput`).

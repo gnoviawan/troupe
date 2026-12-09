@@ -6,7 +6,8 @@
  * headings, images and text placed over what Rune drew, at the rects Rune
  * laid out. The driver finds a target there by its text or name, acts at that
  * point through Playwright's mouse and keyboard, reads checks from the
- * mirror's text, and grabs frames with `page.screenshot`. A target the mirror
+ * mirror's text (leaf text, accessible names, and empty-field placeholders),
+ * and grabs frames with `page.screenshot`. A target the mirror
  * cannot name (a test id, a CSS selector) is acted on at the point the
  * reference recorded.
  *
@@ -38,6 +39,7 @@ import {
   poll,
   SETTLE_AFTER_ACTION_MS
 } from './driver'
+import { readMirrorText } from './mirror-text'
 import { BOOT_TEXT, PHONE_VIEWPORT, playwrightKeys, VIEWPORT } from './react'
 import {
   detectRenderer,
@@ -101,8 +103,14 @@ export function mirrorPoint(
   )
 }
 
-/** Every text the mirror holds, one line per element, in document order. */
-const mirrorText = (page: Page) =>
+/**
+ * Every string a check can see: leaf text, an accessible name the text does
+ * not already contain, and the placeholder of an empty field.
+ */
+const mirrorText = (page: Page) => page.evaluate(readMirrorText)
+
+/** The old leaf-only read. `PARITY_MIRROR_TRACE=1` compares a check against it. */
+const leafText = (page: Page) =>
   page.evaluate(() => {
     const root = document.querySelector('[data-rune-a11y]')
     if (!root) return ''
@@ -111,6 +119,8 @@ const mirrorText = (page: Page) =>
       .map((el) => el.textContent ?? '')
       .join('\n')
   })
+
+const traceMirror = process.env.PARITY_MIRROR_TRACE === '1'
 
 /**
  * Text and icon boxes from the mirror: its text items and its images. A
@@ -243,6 +253,16 @@ export function runeWebDriver(page: Page, points: Points, touch = false): Driver
       const pass = check.gone
         ? await poll(async () => !(await painted()), check.timeoutMs ?? GONE_TIMEOUT_MS)
         : await poll(painted, check.timeoutMs ?? PRESENT_TIMEOUT_MS)
+      if (traceMirror) {
+        const oldPass = check.gone
+          ? !normalize(await leafText(page)).includes(want)
+          : normalize(await leafText(page)).includes(want)
+        if (oldPass !== pass) {
+          console.error(
+            `[mirror-trace] ${step} ${check.gone ? 'gone' : 'present'} ${JSON.stringify(check.text)} old=${oldPass} new=${pass}`
+          )
+        }
+      }
       return { step, text: check.text, expect: check.gone ? 'gone' : 'present', pass }
     },
     async grab(file) {
@@ -347,6 +367,7 @@ export function runeWebClient(opts: { browser: Browser }): ClientLauncher {
     client: 'rune-web',
     resolvesTargets: true,
     async session({ world, surface, deviceId, points }, body) {
+      if (traceMirror) console.error(`[mirror-trace] surface ${surface.id}`)
       served ??= serveRuneClient(runeWebDist('troupe'), world.server.baseUrl)
       const phone = surface.profile === 'phone'
       const session = await openRuneWeb({

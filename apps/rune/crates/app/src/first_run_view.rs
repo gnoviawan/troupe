@@ -38,7 +38,12 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     if f.auth == AuthGate::Unauthorized {
         return Some(token_gate(s, t, phone));
     }
-    s.onboarding_shown().then(|| onboarding(s, t, phone))
+    let screen = s.onboarding_shown().then(|| onboarding(s, t, phone));
+    if screen.is_some() {
+        // The agents step's Sign in opens the accounts sign-in dialogs over onboarding.
+        crate::settings_accounts_dialogs::dialogs(s, t, layer);
+    }
+    screen
 }
 
 fn page(t: &Tokens, key: &str) -> El {
@@ -449,14 +454,14 @@ fn title(t: &Tokens, words: &str) -> El {
     text(words.to_owned()).font(sans(24.0, 400.0, 28.0)).color(t.colors.foreground).role("heading")
 }
 
-fn touch(button: El, phone: bool) -> El {
+pub(crate) fn touch(button: El, phone: bool) -> El {
     if phone { button.min_h(44.0) } else { button }
 }
 
 fn onboarding(s: &State, t: &'static Tokens, phone: bool) -> El {
     let body = match s.first_run.step {
         0 => welcome(s, t, phone),
-        1 => agents(s, t, phone),
+        1 => crate::first_run_agents::step(s, t, phone),
         _ => project(s, t, phone),
     };
     col()
@@ -558,7 +563,7 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         )
 }
 
-fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: bool, content: El, footer: El) -> El {
+pub(crate) fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: bool, content: El, footer: El) -> El {
     col()
         .key(format!("onboarding-{}", setup::STEPS[index]))
         .w_full()
@@ -576,107 +581,27 @@ fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: bool, conten
         .child(row().w_full().flex_wrap().gap(8.0).pt(8.0).items_center().justify_between().child(footer))
 }
 
-fn back(t: &Tokens, to: usize, phone: bool) -> El {
+pub(crate) fn back(t: &Tokens, to: usize, phone: bool) -> El {
+    back_unless(t, to, phone, false)
+}
+
+/// Back, off while `busy` (`ProjectStep`'s `disabled={busy}` while landing).
+fn back_unless(t: &Tokens, to: usize, phone: bool, busy: bool) -> El {
     touch(
         Button::new("Back")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
             .icon(glyph("ArrowLeft"))
+            .disabled(busy)
             .build(t)
             .key("onboarding-back")
-            .on_press(move |s: &mut State| s.onboarding_step(to)),
-        phone,
-    )
-}
-
-fn agents(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let c = &t.colors;
-    let ready = &s.composer.agents;
-    let chosen = s.first_run.agent.as_ref().and_then(|id| ready.iter().find(|a| &a.id == id)).or(ready.first());
-    let mut list = col().w_full().gap(8.0).role("listbox").label("Agents");
-    for agent in ready {
-        let on = chosen.is_some_and(|c| c.id == agent.id);
-        let id = agent.id.clone();
-        list = list.child(
-            row()
-                .key(format!("agent-{}", agent.id))
-                .role("option")
-                .label(agent.name.clone())
-                .w_full()
-                .min_h(56.0)
-                .px(12.0)
-                .gap(12.0)
-                .items_center()
-                .radius(8.0)
-                .fill(c.card)
-                .border(1.0, if on { c.foreground.alpha(0.4) } else { c.border })
-                .child(text(agent.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).grow(1.0))
-                .child(text("Ready").font(sans(12.0, 400.0, 16.0)).color(c.success))
-                .on_press(move |s: &mut State| s.first_run.agent = Some(id.clone())),
-        );
-    }
-    if ready.is_empty() {
-        list = list.child(
-            row()
-                .w_full()
-                .min_h(56.0)
-                .px(12.0)
-                .items_center()
-                .radius(8.0)
-                .fill(c.card)
-                .border(1.0, c.border)
-                .child(text("No agent is ready on this computer yet").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
-        );
-    }
-    let content = col()
-        .w_full()
-        .gap(8.0)
-        .child(text(format!("Found {} ready on this computer", ready.len())).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
-        .child(list);
-    let mut end = row().flex_wrap().gap(8.0).items_center().justify_end();
-    if chosen.is_none() {
-        end = end
-            .child(text("Install or sign in to one agent to continue").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
-            .child(touch(
-                Button::new("Set up later")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .build(t)
-                    .key("onboarding-later")
-                    .on_press(|s: &mut State| {
-                        s.first_run.agent = None;
-                        log::info!("[onboarding] Agent chosen: none");
-                        s.onboarding_step(2);
-                    }),
-                phone,
-            ));
-    }
-    let next = chosen.map_or("Continue".to_owned(), |a| format!("Continue with {}", a.name));
-    let chosen_id = chosen.map(|a| a.id.clone());
-    end = end.child(touch(
-        Button::new(next)
-            .size(ButtonSize::Sm)
-            .disabled(chosen.is_none())
-            .build(t)
-            .key("onboarding-continue")
             .on_press(move |s: &mut State| {
-                if let Some(id) = chosen_id.clone() {
-                    log::info!("[onboarding] Agent chosen: {id}");
-                    s.first_run.agent = Some(id);
-                    s.onboarding_step(2);
+                // A disabled button still takes the press: the landing guards it here.
+                if !s.first_run.landing {
+                    s.onboarding_step(to);
                 }
             }),
         phone,
-    ));
-    let footer = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);
-    frame(
-        t,
-        1,
-        "Check your agents",
-        "Troupe runs the coding agents you already use. Pick the one new chats start with. You can add more later.",
-        true,
-        content,
-        footer,
     )
 }
 
@@ -770,6 +695,6 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
                 }),
             phone,
         ));
-    let footer = row().w_full().justify_between().items_center().child(back(t, 1, phone)).child(end);
+    let footer = row().w_full().justify_between().items_center().child(back_unless(t, 1, phone, landing)).child(end);
     frame(t, 2, "Where should agents work?", "Pick a folder. Agents start in it, and every chat shows what changed.", false, choices, footer)
 }

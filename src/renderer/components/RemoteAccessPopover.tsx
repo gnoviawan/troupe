@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { AlertCircle, Monitor } from '@/components/icons'
 import { ServerQrPanel } from '@/components/ServerQrPanel'
 import { ToolStrip } from '@/components/shell/tool-strip/ToolStrip'
+import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
@@ -12,6 +13,7 @@ import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { TunnelAddressSettings } from '@/pages/app-preferences/server-section'
 import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-store'
+import { useSettingsModalStore } from '@/stores/settings-modal-store'
 
 /**
  * Tool strip popover for remote agent access (desktop shared-live host only).
@@ -183,6 +185,18 @@ export function RemoteAccessPopover(): React.JSX.Element {
               </p>
             </div>
           )}
+
+          <div className="border-t-[0.5px] border-border pt-2.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              className="w-full"
+              onClick={() => useSettingsModalStore.getState().openApp('troupe-connect')}
+            >
+              Open Troupe Connect
+            </Button>
+          </div>
         </div>
       </PopoverContent>
     </Popover>

@@ -140,13 +140,26 @@ impl Challenge {
         }) {
             return Err(Error::Unavailable);
         }
-        if ["credential", "pairingCode", "token"].iter().filter(|k| payload.get(**k).is_some()).count() != 1 {
+        if ["credential", "pairingCode", "token", "connectGrant"]
+            .iter()
+            .filter(|k| payload.get(**k).is_some())
+            .count()
+            != 1
+        {
             return Err(Error::InvalidSecret);
         }
         let (device, credential, approval_code) = if payload.get("pairingCode").is_some() {
             let (device, credential, approval_code, recovered) = self.verify_pairing(payload, now())?;
             if !recovered {
                 self.auth.emit_device_paired(&device, approval_code.clone(), false);
+            }
+            (device, Some(credential), approval_code)
+        } else if payload.get("connectGrant").is_some() {
+            let (device, credential, approval_code, created) =
+                self.verify_connect_grant(payload, now(), legacy_access)?;
+            if created {
+                self.auth
+                    .emit_device_paired(&device, approval_code.clone(), false);
             }
             (device, Some(credential), approval_code)
         } else if payload.get("token").is_some() {
@@ -262,9 +275,48 @@ impl Challenge {
         log::info!("Remote pairing redemption accepted");
         Ok((redemption.device, redemption.credential, redemption.approval_code, redemption.recovered))
     }
+
+    fn verify_connect_grant(
+        &mut self,
+        p: &Value,
+        time: u64,
+        access: Access,
+    ) -> Result<(Device, String, Option<String>, bool), Error> {
+        self.check_open(time)?;
+        let grant = p["connectGrant"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::InvalidSecret)?;
+        let key = p["publicSpki"].as_str().ok_or(Error::InvalidKey)?;
+        let public_key = valid_spki(key)?;
+        let sig = valid_signature(p)?;
+        let connect_cfg = super::connect_grant::ConnectConfigFile::load_or_default(&self.auth.storage_dir);
+        super::connect_grant::verify_connect_grant_claims(&connect_cfg, &self.host.id, key, grant, time)?;
+        self.consumed = true;
+        verify_signature(
+            &public_key,
+            &transcript(&self.host.id, &self.carrier, &self.nonce, grant, key),
+            &sig,
+        )?;
+        let enrolled = self.auth.enroll_connect_device(
+            key,
+            p["name"].as_str(),
+            p["platform"].as_str(),
+            access,
+            time,
+            self.policy,
+        )?;
+        log::info!("Remote Troupe Connect grant accepted");
+        Ok((
+            enrolled.device,
+            enrolled.credential,
+            enrolled.approval_code,
+            enrolled.created,
+        ))
+    }
 }
 
-fn valid_spki(key: &str) -> Result<Vec<u8>, Error> {
+pub(crate) fn valid_spki(key: &str) -> Result<Vec<u8>, Error> {
     let der = B64.decode(key).map_err(|_| Error::InvalidKey)?;
     if der.len() != 91 || !der.starts_with(SPKI_PREFIX) || der[26] != 4 { return Err(Error::InvalidKey); }
     Ok(der[26..].to_vec())
@@ -276,7 +328,7 @@ fn valid_signature(p: &Value) -> Result<Vec<u8>, Error> {
     Ok(sig)
 }
 
-fn verify_signature(public_key: &[u8], transcript: &str, signature: &[u8]) -> Result<(), Error> {
+pub(crate) fn verify_signature(public_key: &[u8], transcript: &str, signature: &[u8]) -> Result<(), Error> {
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, public_key)
         .verify(transcript.as_bytes(), signature)
         .map_err(|_| Error::InvalidSignature)

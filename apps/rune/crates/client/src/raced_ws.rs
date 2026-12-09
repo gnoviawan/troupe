@@ -238,6 +238,7 @@ impl RacingWsClient {
                         self.adopted_e2ee.insert(external, e2ee);
                     }
                     if race.standby {
+                        self.switch_policy.note_unhealthy(&route.url);
                         self.switch_policy.note_healthy(&route.url, millis(now));
                         self.standby_ready = Some((route, success, external));
                         fx.push(Effect::WakeAt(now + 10.0));
@@ -454,7 +455,10 @@ impl RacingWsClient {
                     if let Some(e2ee) = self.adopted_e2ee.get(&attempt) {
                         return match e2ee.open_text(&text) {
                             Ok(plain) => (Event::Socket(SocketEvent::Text(inner, plain)), Some(inner)),
-                            Err(_) => {
+                            Err(err) => {
+                                log::warn!(
+                                    "[client] relay E2EE frame decryption failed ({err:?}); closing socket"
+                                );
                                 self.adopted_e2ee.remove(&attempt);
                                 (
                                     Event::Socket(SocketEvent::Closed { socket: inner, code: Some(1008) }),
@@ -485,7 +489,10 @@ impl RacingWsClient {
             if let Some(race) = self.standby.take() {
                 for attempt in race.probes.keys() { fx.push(Effect::Close { socket: *attempt }); }
             }
-            if let Some((_, _, socket)) = self.standby_ready.take() { fx.push(Effect::Close { socket }); }
+            if let Some((_, _, socket)) = self.standby_ready.take() {
+                self.adopted_e2ee.remove(&socket);
+                fx.push(Effect::Close { socket });
+            }
             return;
         }
         if let Event::Socket(SocketEvent::Closed { socket, .. }) = event
@@ -518,7 +525,10 @@ impl RacingWsClient {
             if self.winner.as_ref().is_some_and(|winner| self.switch_policy.should_switch(&winner.route, route, failed, millis(now))) {
                 self.switch_policy.note_voluntary_switch(millis(now));
                 if let Some(socket) = self.inner.link().live() {
-                    fx.push(Effect::Close { socket: self.adopted.get(&socket).copied().unwrap_or(socket) });
+                    let external = self.adopted.remove(&socket).unwrap_or(socket);
+                    self.adopted_auth.remove(&socket);
+                    self.adopted_e2ee.remove(&external);
+                    fx.push(Effect::Close { socket: external });
                     self.inner_socket_closed(socket, now, fx);
                 }
             }
@@ -610,8 +620,10 @@ impl RacingWsClient {
                     }
                 }
                 Effect::Close { socket } => {
-                    let socket = self.adopted.get(&socket).copied().unwrap_or(socket);
-                    fx.push(Effect::Close { socket });
+                    let external = self.adopted.remove(&socket).unwrap_or(socket);
+                    self.adopted_auth.remove(&socket);
+                    self.adopted_e2ee.remove(&external);
+                    fx.push(Effect::Close { socket: external });
                 }
                 effect => fx.push(effect),
             }
