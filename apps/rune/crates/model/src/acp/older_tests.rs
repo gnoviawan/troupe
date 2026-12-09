@@ -200,5 +200,6 @@ fn a_head_the_payload_cannot_anchor_is_not_the_oldest() {
     let reload = fx.iter().find(|effect| matches!(effect, Effect::ReloadSessionPayload { .. })).cloned().expect("a re-read");
     apply(&mut state, Event::SessionPayloadRead(reload, Ok(None)));
     assert!(!state.book.at_oldest.contains_key("s1"), "an unanchored head is not the oldest");
+    assert!(state.older_failed("s1"), "a page that cannot be anchored offers Try again");
     assert!(read(&apply(&mut state, load())).is_some(), "the next scroll-up reads again");
 }

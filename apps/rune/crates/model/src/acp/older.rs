@@ -227,6 +227,9 @@ impl State {
         // A head the payload cannot anchor is not the oldest message: the reader can scroll
         // up again (as React's `loadOlderMessages`), so nothing marks the chat at its oldest.
         let Some(oldest) = anchor_index(&rows, &head.id, host_seq_of(&head)) else {
+            // React's `loadOlderMessages` returns `'failed'` for the same miss,
+            // so the transcript can offer Try again.
+            self.book.older_error.insert(session_id.to_owned());
             return fx.push(Effect::warn(
                 SOURCE,
                 format!(

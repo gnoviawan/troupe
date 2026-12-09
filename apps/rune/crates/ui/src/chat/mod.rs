@@ -829,7 +829,7 @@ pub fn transcript_on<S: 'static>(
         .child(fade(true))
         .child(fade(false));
     let frame = if away { frame.child(latest::scroll_to_latest::<S>(t, session_id, new)) } else { frame };
-    match older_status::older_banner_kind(acp_state, session_id) {
+    match older_status::older_banner_kind(acp_state, session_id, away) {
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }

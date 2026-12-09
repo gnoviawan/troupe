@@ -154,6 +154,7 @@ interface TimelineRenderProps {
   noteSources: ReadonlyMap<string, NoteSourceState>
   railBridge: MutableRefObject<NoteRailBridge | null>
   onOlderPhase: (phase: OlderHistoryPhase) => void
+  onLiveEdge: (atLiveEdge: boolean) => void
 }
 
 /**
@@ -175,7 +176,8 @@ function VirtualizedTimeline({
   notes,
   noteSources,
   railBridge,
-  onOlderPhase
+  onOlderPhase,
+  onLiveEdge
 }: TimelineRenderProps): React.JSX.Element {
   const { viewportEl, pinned, anchoring, setEndScroller, scrollToEnd, notifyContentResize } =
     useMessageScroller()
@@ -185,6 +187,9 @@ function VirtualizedTimeline({
   // which keeps a pinned viewport pinned while the last row grows and follows
   // appended rows. It stops the moment the reader lets go of the live edge.
   const virtualizerFollows = pinned && !anchoring
+  useEffect(() => {
+    onLiveEdge(pinned)
+  }, [pinned, onLiveEdge])
   const estimateItemsRef = useRef(groupedItems)
   estimateItemsRef.current = groupedItems
   const estimateSize = useCallback(
@@ -515,6 +520,7 @@ export function ChatMessageList({
   )
   const itemIds = useMemo(() => items.map(timelineItemId), [items])
   const enter = useEnterTracker(sessionId, itemIds)
+  const [atLiveEdge, setAtLiveEdge] = useState(true)
   const [older, setOlder] = useState<{ id: SessionId; phase: OlderHistoryPhase }>({
     id: sessionId,
     phase: 'idle'
@@ -549,7 +555,12 @@ export function ChatMessageList({
       {/* Edge fades: content dissolves into the header and the composer dock.
           Both use `terminal-bg`, the panel fill, so the bottom fade does not
           read as a shadow above the composer. */}
-      <OlderHistoryBanner phase={olderPhase} atHead={atHistoryHead} onRetry={retryOlder} />
+      <OlderHistoryBanner
+        phase={olderPhase}
+        atHead={atHistoryHead}
+        atLiveEdge={atLiveEdge}
+        onRetry={retryOlder}
+      />
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-terminal-bg to-transparent" />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-terminal-bg to-transparent" />
       <NoteSaveContext.Provider value={saveNote}>
@@ -574,6 +585,7 @@ export function ChatMessageList({
                 noteSources={noteSources}
                 railBridge={railBridge}
                 onOlderPhase={setOlderPhase}
+                onLiveEdge={setAtLiveEdge}
               />
             </MessageScrollerViewport>
             <MessageScrollerButton />

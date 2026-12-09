@@ -11,13 +11,17 @@ export type OlderHistoryPhase = 'idle' | 'loading' | 'error'
 export function OlderHistoryBanner({
   phase,
   atHead,
+  atLiveEdge,
   onRetry
 }: {
   phase: OlderHistoryPhase
   atHead: boolean
+  /** The reader is following the latest row. The start line stays off that view. */
+  atLiveEdge: boolean
   onRetry: () => void
 }): React.JSX.Element | null {
-  if (phase === 'idle' && !atHead) return null
+  const showStart = atHead && !atLiveEdge
+  if (phase === 'idle' && !showStart) return null
   return (
     <div className="pointer-events-none absolute inset-x-0 top-7 z-20 flex justify-center">
       <div
@@ -36,9 +40,9 @@ export function OlderHistoryBanner({
               Try again
             </Button>
           </>
-        ) : (
+        ) : showStart ? (
           <span>Start of this chat</span>
-        )}
+        ) : null}
       </div>
     </div>
   )

@@ -17,14 +17,15 @@ pub enum OlderBanner {
     Start,
 }
 
-pub fn older_banner_kind(acp: &acp::State, session_id: &str) -> Option<OlderBanner> {
+pub fn older_banner_kind(acp: &acp::State, session_id: &str, away: bool) -> Option<OlderBanner> {
     if acp.loading_older(session_id) {
         return Some(OlderBanner::Loading);
     }
     if acp.older_failed(session_id) {
         return Some(OlderBanner::Error);
     }
-    if acp.history_complete(session_id) {
+    // The start line belongs at the top of history, not over the live edge.
+    if away && acp.history_complete(session_id) {
         return Some(OlderBanner::Start);
     }
     None
