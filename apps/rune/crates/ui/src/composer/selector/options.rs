@@ -3,7 +3,7 @@
 //! overlay layer (a bottom sheet on touch), never inline in the panel.
 
 use model::selector::ChoiceSection;
-use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -27,6 +27,83 @@ pub fn edit_flyout_id(row_key: &str) -> String {
 #[must_use]
 pub fn is_edit_flyout(id: &str) -> bool {
     id.starts_with("edit:")
+}
+
+/// The key every element of the open flyout `id` is keyed under in the panel keyed
+/// `panel_key`, and the trigger whose own press toggles it. Focus anywhere else, once it has
+/// been inside, is a press or a Tab outside: the flyout closes and the press goes on
+/// (`onInteractOutside`; Radix ignores a press on the trigger, whose click toggles it).
+#[must_use]
+pub fn flyout_focus_keys(panel_key: &str, id: &str) -> (String, String) {
+    match id.strip_prefix("edit:") {
+        Some(row_key) => (format!("{row_key}-flyout"), format!("{row_key}-edit")),
+        None => (format!("{panel_key}-opt-flyout-{id}"), format!("{panel_key}-opt-{id}")),
+    }
+}
+
+/// `flyoutMotion` (`animated-menu-content.tsx`): it slides 4 points out of its row and fades
+/// in over `--duration-quick` (150 ms), and fades out in two thirds of that, both on
+/// `--ease-smooth-out`. Reduced motion: no animation at all.
+fn flyout_motion() -> Transition {
+    if crate::base::shimmer_text::reduced_motion() {
+        return Transition::none();
+    }
+    Transition::asymmetric(Transition::offset(-4.0, 0.0).combined(Transition::opacity()), Transition::opacity())
+        .springs(SpringPair::new(Spring::smooth(0.15, 0.0), Spring::smooth(0.1, 0.0)))
+}
+
+/// The item focus starts on when the list keyed `key` opens: the checked choice, else the
+/// first (`focusChoice`), with the key each choice is drawn under.
+fn choice_stops(key: &str, sections: &[ChoiceSection], disabled: bool) -> (Vec<String>, Option<String>) {
+    let mut stops: Vec<String> = Vec::new();
+    let mut checked: Option<String> = None;
+    if disabled {
+        return (stops, None);
+    }
+    for section in sections {
+        match section {
+            ChoiceSection::Radio { value, choices, .. } => {
+                for choice in choices.iter().filter(|ch| !ch.unavailable) {
+                    let k = choice_key(key, section, Some(&choice.value));
+                    if checked.is_none() && value.as_deref() == Some(choice.value.as_str()) {
+                        checked = Some(k.clone());
+                    }
+                    stops.push(k);
+                }
+            }
+            ChoiceSection::Toggle { .. } => stops.push(choice_key(key, section, None)),
+        }
+    }
+    let first = checked.or_else(|| stops.first().cloned());
+    (stops, first)
+}
+
+fn choice_key(key: &str, section: &ChoiceSection, value: Option<&str>) -> String {
+    match value {
+        Some(v) => format!("{key}-{}-{v}", section.id()),
+        None => format!("{key}-{}", section.id()),
+    }
+}
+
+/// Opens the flyout `id` whose list is keyed `list_key` and moves focus onto its checked
+/// choice (`useEffect(() => focusChoice(...), [open])`); `ring`: opened from the keyboard.
+pub(super) fn open_choices<S: 'static>(
+    act: &super::OnSelector<S>,
+    s: &mut S,
+    id: String,
+    first: Option<&str>,
+    ring: bool,
+    tx: &mut Tx,
+) {
+    act(s, SelectorAct::ToggleFlyout(Some(id)), tx);
+    if let Some(first) = first {
+        tx.focus(first.to_owned(), ring);
+    }
+}
+
+/// The key of the choice focus starts on in the list keyed `list_key`.
+pub(super) fn first_choice(list_key: &str, sections: &[ChoiceSection], disabled: bool) -> Option<String> {
+    choice_stops(list_key, sections, disabled).1
 }
 
 /// What one option flyout lists.
@@ -57,17 +134,17 @@ pub(super) fn option_flyout<S: 'static>(
     layer: &mut Vec<El>,
 ) {
     let c = &t.colors;
-    let close = hooks.act.clone();
-    // Escape and a press outside only clear the open flyout; `focus_return` puts focus back on
-    // the row, so the dismissal needs no transaction of its own.
-    let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
     let back = hooks.act.clone();
+    let back_to = list.back_to.clone();
+    // Left and Escape close it and focus goes back to the row (`onBack`, `onEscapeKeyDown`),
+    // before the panel hears Escape.
     let menu = choice_list(t, &list.key, &list.label, list.sections, disabled, touch, hooks).on_key(
         move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
-            if k.key != Key::Left {
+            if !matches!(k.key, Key::Left | Key::Escape) {
                 return false;
             }
             back(s, SelectorAct::ToggleFlyout(None), tx);
+            tx.focus(back_to.clone(), true);
             true
         },
     );
@@ -92,6 +169,9 @@ pub(super) fn option_flyout<S: 'static>(
                     .pb(8.0),
             )
             .child(menu);
+        let close = hooks.act.clone();
+        // The sheet is modal (`Sheet`): a press on its scrim only closes it.
+        let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
         let sheet = crate::overlay::modal(sheet, true, dismiss);
         layer.push(crate::overlay::scrim(format!("{}-scrim", list.key), c.overlay.alpha(0.8)));
         layer.push(
@@ -105,6 +185,10 @@ pub(super) fn option_flyout<S: 'static>(
         );
         return;
     }
+    // A non-modal popover (Radix `Popover`) hung from the row inside the panel's modal: a
+    // press outside it reaches what it lands on (the search field, another model) as it closes
+    // the flyout (`State::selector_flyout_focus_tick`). A press on its padding or a heading
+    // keeps focus on the choice.
     let surface = crate::paint::shadows(
         col()
             .key(format!("{}-surface", list.key))
@@ -114,10 +198,11 @@ pub(super) fn option_flyout<S: 'static>(
             .fill(c.popover)
             .border(0.5, c.popover_edge)
             .focus_return(&list.back_to)
+            .preserve_focus_on_press(true)
             .child(menu),
         &t.shadows.rail_hover_panel_shadow,
     );
-    let surface = crate::overlay::modal(surface, true, dismiss).offset(0.0, -4.0);
+    let surface = surface.offset(0.0, -4.0).transition(flyout_motion());
     crate::overlay::at_anchor(anchor_key, Placement::RightStart, 8.0, surface, layer);
 }
 
@@ -135,32 +220,9 @@ fn choice_list<S: 'static>(
 ) -> El {
     let c = &t.colors;
     let row_h = if touch { 44.0 } else { 28.0 };
-    let item_key = |section: &ChoiceSection, value: Option<&str>| match value {
-        Some(v) => format!("{key}-{}-{v}", section.id()),
-        None => format!("{key}-{}", section.id()),
-    };
-    // The items focus can reach, in order, and the one it starts on: the checked choice, else
-    // the first (`focusChoice`).
-    let mut stops: Vec<String> = Vec::new();
-    let mut checked: Option<String> = None;
-    for section in sections {
-        match section {
-            ChoiceSection::Radio { value, choices, .. } => {
-                for choice in choices.iter().filter(|ch| !ch.unavailable) {
-                    let k = item_key(section, Some(&choice.value));
-                    if checked.is_none() && value.as_deref() == Some(choice.value.as_str()) {
-                        checked = Some(k.clone());
-                    }
-                    stops.push(k);
-                }
-            }
-            ChoiceSection::Toggle { .. } => stops.push(item_key(section, None)),
-        }
-    }
-    if disabled {
-        stops.clear();
-    }
-    let first = checked.or_else(|| stops.first().cloned());
+    let item_key = |section: &ChoiceSection, value: Option<&str>| choice_key(key, section, value);
+    // The items focus can reach, in order, and the one it starts on.
+    let (stops, first) = choice_stops(key, sections, disabled);
     let stops = std::rc::Rc::new(stops);
     // `moveFocus`: Up and Down stop at the ends, Home and End jump there.
     let nav = |me: &str, e: El| -> El {
@@ -359,6 +421,14 @@ pub(super) fn session_options<S: 'static>(
     }
     let c = &t.colors;
     let row_h = if touch { 44.0 } else { 28.0 };
+    // `moveFocus(event, fieldset, '[data-option-row]')`: Up, Down, Home and End move among the
+    // enabled option rows and switches, stopping at the ends.
+    let stop_of = |section: &ChoiceSection| match section {
+        ChoiceSection::Toggle { id, .. } => format!("{key}-opt-{id}-switch"),
+        ChoiceSection::Radio { id, .. } => format!("{key}-opt-{id}"),
+    };
+    let stops: std::rc::Rc<Vec<String>> =
+        std::rc::Rc::new(if disabled { Vec::new() } else { sections.iter().map(stop_of).collect() });
     let mut out = col()
         .key(format!("{key}-options"))
         .w_full()
@@ -377,11 +447,29 @@ pub(super) fn session_options<S: 'static>(
                 let on = hooks.act.clone();
                 let opt_id = option_id.clone();
                 let next = !*checked;
-                let sw = Switch::new(*checked)
+                let mut sw = Switch::new(*checked)
                     .size(SwitchSize::Sm)
                     .disabled(disabled)
                     .label(label.clone())
-                    .build(t);
+                    .build(t)
+                    .key(stop_of(section));
+                if !disabled {
+                    let flip = hooks.act.clone();
+                    let flip_id = option_id.clone();
+                    let (me, stops) = (stop_of(section), stops.clone());
+                    sw = sw
+                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                            flip(
+                                s,
+                                SelectorAct::ToggleOption {
+                                    option_id: flip_id.clone(),
+                                    checked: next,
+                                },
+                                tx,
+                            );
+                        })
+                        .on_key(move |_: &mut S, k: &KeyEvent, tx: &mut Tx| footer_nav(&stops, &me, k, tx));
+                }
                 let mut r = row()
                     .key(format!("{key}-opt-{id}"))
                     .role("button")
@@ -469,26 +557,30 @@ pub(super) fn session_options<S: 'static>(
                 if is_open {
                     r = r.fill(c.foreground.alpha(0.06));
                 }
+                let list_key = format!("{key}-opt-flyout-{id}");
+                let first = first_choice(&list_key, std::slice::from_ref(section), disabled);
                 if !disabled {
                     let press = on.clone();
-                    let press_next = next.clone();
+                    let press_first = first.clone();
                     let opens = id.clone();
+                    let (me, stops) = (row_key.clone(), stops.clone());
                     r = r
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                            press(s, SelectorAct::ToggleFlyout(press_next.clone()), tx);
+                        .on_press_tx(move |s: &mut S, tx: &mut Tx| match &next {
+                            Some(id) => open_choices(&press, s, id.clone(), press_first.as_deref(), false, tx),
+                            None => press(s, SelectorAct::ToggleFlyout(None), tx),
                         })
                         .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
-                            if touch || k.key != Key::Right {
-                                return false;
+                            if !touch && k.key == Key::Right {
+                                open_choices(&on, s, opens.clone(), first.as_deref(), true, tx);
+                                return true;
                             }
-                            on(s, SelectorAct::ToggleFlyout(Some(opens.clone())), tx);
-                            true
+                            footer_nav(&stops, &me, k, tx)
                         });
                 }
                 out = out.child(r);
                 if is_open {
                     let list = FlyoutList {
-                        key: format!("{key}-opt-flyout-{id}"),
+                        key: list_key,
                         label: label.clone(),
                         title: label.clone(),
                         sections: std::slice::from_ref(section),
@@ -500,4 +592,19 @@ pub(super) fn session_options<S: 'static>(
         }
     }
     Some(out)
+}
+
+/// `moveFocus` over the footer's option rows and switches (`stops`, in order) from `me`.
+fn footer_nav(stops: &[String], me: &str, k: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(at) = stops.iter().position(|s| s == me) else { return false };
+    let last = stops.len() - 1;
+    let next = match k.key {
+        Key::Up => at.saturating_sub(1),
+        Key::Down => (at + 1).min(last),
+        Key::Home => 0,
+        Key::End => last,
+        _ => return false,
+    };
+    tx.focus(stops[next].clone(), true);
+    true
 }

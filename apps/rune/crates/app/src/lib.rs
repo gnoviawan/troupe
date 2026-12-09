@@ -867,6 +867,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.chat_rename_blur_tick(focused.as_deref());
     changed |= state.explorer_name_blur(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
+    changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
     state.new_project_flush();

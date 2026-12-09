@@ -130,10 +130,21 @@ impl State {
                     .filter(|p| p.is_object())
                     .cloned();
                 // A target not warmed yet: its last known list.
-                let (options, models) = match (target, &armed) {
+                let (mut options, models) = match (target, &armed) {
                     (None, Some(cfg)) => self.cached_options(cfg),
                     _ => (rest("configOptions").map(|v| text(&v)).unwrap_or_default(), rest("models")),
                 };
+                // A pick on its way to the agent shows at once (`useOptimisticSelect`).
+                if armed.is_none() {
+                    for option in &mut options {
+                        let shown = option.get("id").and_then(Value::as_str).and_then(|oid| {
+                            self.composer.selector.optimistic.get(&(id.clone(), oid.to_owned()))
+                        });
+                        if let Some(v) = shown {
+                            option["currentValue"] = v.clone();
+                        }
+                    }
+                }
                 SelectorCtx {
                     configs,
                     entries,
@@ -467,6 +478,22 @@ pub(crate) fn option_sections(
         has_toggle,
         &rejected,
     );
+    // The footer's choices show the picked value too (the launcher's own picks, a switch
+    // target's pending ones), as the Thinking level does.
+    let rest: Vec<Value> = rest
+        .into_iter()
+        .map(|mut option| {
+            let picked = option.get("id").and_then(Value::as_str).and_then(|id| live.get(id)).cloned();
+            if let Some(v) = picked {
+                option["currentValue"] = if option.get("type").and_then(Value::as_str) == Some("boolean") {
+                    Value::Bool(v == "true")
+                } else {
+                    Value::String(v)
+                };
+            }
+            option
+        })
+        .collect();
     (edit, sel::rest_sections(&rest, &rejected))
 }
 

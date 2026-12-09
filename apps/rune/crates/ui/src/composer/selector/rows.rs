@@ -12,7 +12,7 @@ use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::options::{FlyoutList, edit_flyout_id, option_flyout};
+use super::options::{FlyoutList, edit_flyout_id, first_choice, open_choices, option_flyout};
 use super::{ContextSummaryView, SelectorAct, SelectorHooks};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 use crate::composer::controls::token_count;
@@ -133,6 +133,8 @@ pub(super) fn dense_model_row<S: 'static>(
     let thinking = args.edit_sections.and_then(thinking_label);
     let fly_id = edit_flyout_id(&args.key);
     let flyout_open = editable && args.open_flyout == Some(fly_id.as_str());
+    let list_key = format!("{}-flyout", args.key);
+    let first = args.edit_sections.and_then(|s| first_choice(&list_key, s, args.disabled));
     let glyph = args
         .pick_config
         .as_deref()
@@ -185,11 +187,12 @@ pub(super) fn dense_model_row<S: 'static>(
         if editable && !args.touch {
             let on_open = hooks.act.clone();
             let open_id = fly_id.clone();
+            let open_first = first.clone();
             main_btn = main_btn.on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
                 if k.key != Key::Right {
                     return false;
                 }
-                on_open(s, SelectorAct::ToggleFlyout(Some(open_id.clone())), tx);
+                open_choices(&on_open, s, open_id.clone(), open_first.as_deref(), true, tx);
                 true
             });
         }
@@ -290,14 +293,15 @@ pub(super) fn dense_model_row<S: 'static>(
             edit_btn = crate::paint::shadows(edit_btn.fill(c.keycap_fill), &t.shadows.keycap_shadow);
         }
         if !args.disabled {
-            edit_btn = edit_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                on_fly(s, SelectorAct::ToggleFlyout(next_fly.clone()), tx);
+            edit_btn = edit_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| match &next_fly {
+                Some(id) => open_choices(&on_fly, s, id.clone(), first.as_deref(), false, tx),
+                None => on_fly(s, SelectorAct::ToggleFlyout(None), tx),
             });
         }
         box_row = box_row.child(edit_btn);
         if flyout_open {
             let list = FlyoutList {
-                key: format!("{}-flyout", args.key),
+                key: list_key,
                 label: sec_label,
                 title: args.name.trim().to_owned(),
                 sections,

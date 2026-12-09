@@ -22,7 +22,7 @@ use crate::agent_icon::{AgentIconData, AgentIcons};
 
 pub use chip::selector_chip;
 pub use panel::selector_panel;
-pub use options::{edit_flyout_id, is_edit_flyout};
+pub use options::{edit_flyout_id, flyout_focus_keys, is_edit_flyout};
 pub use rows::tab_icon_data;
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
