@@ -143,8 +143,9 @@ enum Accessory {
     Chevron,
 }
 
-/// `SheetRow`: an optional 18 px icon, a 15 px title over a 13 px subtitle, a muted value, a
-/// check or a chevron, and an optional trailing control beside the pressable part.
+/// `SheetRow`: an optional 18 px icon, a 15 px title over a 13 px subtitle, a muted value or a
+/// chevron, and an optional trailing control beside the pressable part. A picked choice takes
+/// the 10 % fill across the whole row, aside included, with no tick (Paper "2.6e"/"2.6k").
 struct Row {
     key: String,
     icon: Option<El>,
@@ -184,10 +185,10 @@ impl Row {
             .label(self.label)
             .grow(1.0)
             .min_w(0.0)
-            .min_h(if self.tall { 60.0 } else { 52.0 })
+            .min_h(if self.tall { 60.0 } else { 48.0 })
             .py(8.0)
             .pl(14.0)
-            .pr(if aside.is_some() { 4.0 } else { 12.0 })
+            .pr(if aside.is_some() { 4.0 } else { 10.0 })
             .gap(12.0)
             .items_center();
         if let Some(glyph) = self.icon {
@@ -197,12 +198,10 @@ impl Row {
         if let Some(value) = self.value {
             main = main.child(value);
         }
+        let picked = matches!(self.accessory, Accessory::Check(true));
         match self.accessory {
-            Accessory::Check(on) => {
-                let check = icon(&i::CHECK, 16.0).color(c.foreground).a11y_hidden();
-                main = main.child(if on { check } else { check.opacity(0.0) }).checked(on);
-            }
-            Accessory::Chevron => main = main.child(icon(&i::CHEVRON_RIGHT, 16.0).color(c.muted_foreground).a11y_hidden()),
+            Accessory::Check(on) => main = main.checked(on),
+            Accessory::Chevron => main = main.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden()),
             Accessory::None => {}
         }
         if let Some(press) = press {
@@ -214,10 +213,11 @@ impl Row {
         if self.disabled {
             main = main.opacity(0.6);
         }
-        match aside {
+        let out = match aside {
             Some(aside) => row().w_full().items_center().child(main).child(aside),
             None => main.w_full(),
-        }
+        };
+        if picked { out.fill(c.foreground.alpha(0.10)) } else { out }
     }
 }
 

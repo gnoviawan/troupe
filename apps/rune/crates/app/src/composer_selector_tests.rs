@@ -930,6 +930,11 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
     assert_eq!(effort.label.as_deref(), Some("Effort, High"));
     crate::tests::tap(&mut rt, "model-sheet-option-thinking");
     assert!(crate::tests::present(&rt, "model-sheet-choice-thinking-low"), "Effort's choices");
+    // `SheetRow`: the picked choice takes the row's 10 % fill, 48 points tall.
+    let high = element(&rt, "model-sheet-choice-thinking-high");
+    assert!(high.fill.a > 0.0, "the picked choice is filled");
+    assert_eq!(element(&rt, "model-sheet-choice-thinking-low").fill.a, 0.0);
+    assert_eq!(high.rect[3], 48.0, "a 48-point row");
     crate::tests::tap(&mut rt, "model-sheet-choice-thinking-low");
     let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["configValues"]["effort"], "low");
