@@ -290,6 +290,9 @@ jobs:
             const path = require('node:path');
             console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
           ")
+          log=$(node ../../scripts/rune/apply-patches.mjs --in-place "$rune_root" --only 0004-web-a11y-text-field-name.patch)
+          printf '%s\n' "$log"
+          if [[ $log == *'applied '* ]]; then cargo clean -p rune --target wasm32-unknown-unknown --profile release; fi
           bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
           cp crates/web/index.html target/web-troupe/
           test -s target/web-troupe/index.html && test -s target/web-troupe/app_bg.wasm
