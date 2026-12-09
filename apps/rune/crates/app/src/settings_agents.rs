@@ -631,7 +631,8 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
         .placeholder("Path to ACP binary")
         .disabled(saving)
         .build(t)
-        .key("path-input")
+        // Unique per agent, so the text field menu refocuses this agent's field.
+        .key(format!("path-input-{id}"))
         .h(if phone { 44.0 } else { 28.0 })
         .on_edit_menu(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
     let empty = edit.text.trim().is_empty();
