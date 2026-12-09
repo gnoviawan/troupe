@@ -220,7 +220,7 @@ export const SETTINGS: Surface[] = [
     'pages/app-preferences/terminal-profiles-section.tsx',
     'Profiles',
     'Add profile',
-    ['New terminal profile']
+    ['New profile']
   ),
   prefDialog(
     'custom-agent',
