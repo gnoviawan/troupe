@@ -23,9 +23,54 @@ const SPLICE: &str = "switch-splice:";
 /// twin may sit and still fold by prefix.
 const TWIN_SEAM_SLACK: usize = 4;
 
-/// `hostSeqOf`.
+/// `hostSeqOf`. A live `turn:` or `msg-` row stores a renderer counter in
+/// `seq` until the host stamps `host_seq`. That counter is not a host-log
+/// position. Restored `snapshot:` and `user:seq-` rows keep the host
+/// position on `seq`.
 fn host_seq_of(message: &ChatMessage) -> Option<f64> {
-    message.host_seq.or(message.seq)
+    let unstamped = message.host_seq.is_none()
+        && (message.id.starts_with("turn:") || message.id.starts_with("msg-"));
+    if unstamped {
+        return None;
+    }
+    message.host_seq.or(message.seq).filter(|seq| seq.is_finite())
+}
+
+/// Seq used when the head's id is missing. A renderer counter anchors only
+/// when it sits above every stored seq, which lands on the page tail.
+fn anchor_host_seq(message: &ChatMessage, rows: &[ChatMessage]) -> Option<f64> {
+    if let Some(seq) = message.host_seq.filter(|seq| seq.is_finite()) {
+        return Some(seq);
+    }
+    let seq = message.seq.filter(|seq| seq.is_finite())?;
+    let unstamped =
+        message.host_seq.is_none() && (message.id.starts_with("turn:") || message.id.starts_with("msg-"));
+    if !unstamped {
+        return Some(seq);
+    }
+    let max = rows
+        .iter()
+        .filter_map(|row| row.seq)
+        .filter(|seq| seq.is_finite())
+        .fold(f64::NEG_INFINITY, f64::max);
+    (seq > max).then_some(seq)
+}
+
+/// Visible rows of a page, with user bubbles normalized, then the last
+/// `count` of them. Hidden turns are dropped before the count, so a greeting
+/// that sits just outside the count window cannot leave its replies visible.
+fn shown_prefix(rows: Vec<ChatMessage>, count: usize) -> Vec<ChatMessage> {
+    let mut visible = shown_rows(rows);
+    let start = visible.len().saturating_sub(count);
+    visible.split_off(start)
+}
+
+fn shown_rows(rows: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    let mut visible = super::history_install::visible_only(rows);
+    for message in &mut visible {
+        super::turn::normalize_user_message(message);
+    }
+    visible
 }
 
 /// `payloadReachesHead`: the payload holds the window's oldest bubble. A
@@ -229,7 +274,7 @@ impl State {
         .unwrap_or_default();
         // A head the payload cannot anchor is not the oldest message: the reader can scroll
         // up again (as React's `loadOlderMessages`), so nothing marks the chat at its oldest.
-        let Some(oldest) = anchor_index(&rows, &head.id, host_seq_of(&head)) else {
+        let Some(oldest) = anchor_index(&rows, &head.id, anchor_host_seq(&head, &rows)) else {
             // A follow-up page ends before the window head. Its rows are older
             // history, not a failed anchor.
             let head_seq = host_seq_of(&head);
@@ -237,7 +282,7 @@ impl State {
                 rows.iter().filter_map(|message| host_seq_of(message)).all(|seq| seq < head_seq)
             });
             if ends_before {
-                let visible = super::history_install::visible_only(rows);
+                let visible = shown_rows(rows);
                 if !visible.is_empty() {
                     self.prepend_older(session_id, &head.id, visible, None);
                 } else if payload.get("exhausted").and_then(Value::as_bool) == Some(false) {
@@ -286,9 +331,7 @@ impl State {
                 seq_anchored = Some(rows.iter().map(|row| row.id.clone()).collect());
             }
         }
-        let page = super::history_install::visible_only(
-            rows[oldest.saturating_sub(count)..oldest].to_vec(),
-        );
+        let page = shown_prefix(rows[..oldest].to_vec(), count);
         // At the head of the chat's own band: a switched chat continues into
         // the band spliced before it. A page of only hidden rows is not that
         // head while the host says more stored messages exist.

@@ -776,6 +776,35 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     await useAcpStore.getState().loadOlderMessages(sid2, 50)
     expect(useAcpStore.getState().messages[sid2][0].id).toBe('msg-live-only')
     expect(useAcpStore.getState().messages[sid2].length).toBe(401)
+
+    // An unstamped live `turn:` row stores a renderer counter in `seq`.
+    // That counter must not select a host row with the same number.
+    const sid3 = 's-renderer-seq'
+    seedSession(sid3, 'agent-1', false)
+    const hostRows = [
+      { ...fullMessages[1], id: 'host-1', seq: 1 },
+      { ...fullMessages[2], id: 'host-2', seq: 2 },
+      { ...fullMessages[9], id: 'host-9', seq: 9 }
+    ]
+    setCachedSessionPayload(sid3, { metadata: fakeMetadata(sid3, 3), messages: hostRows })
+    useAcpStore.setState({
+      messages: {
+        [sid3]: [
+          {
+            id: 'turn:live',
+            role: 'user',
+            blocks: [{ type: 'text', text: 'hi' }],
+            streaming: false,
+            timestamp: 1,
+            seq: 2
+          }
+        ]
+      }
+    })
+    await expect(useAcpStore.getState().loadOlderMessages(sid3, 50)).resolves.toBe('failed')
+    expect(useAcpStore.getState().messages[sid3].map((message) => message.id)).toEqual([
+      'turn:live'
+    ])
     // The un-anchorable head logs a durable warn instead of silently stalling.
     expect(logFrontendError).toHaveBeenCalledWith(
       expect.objectContaining({ level: 'warn', source: 'acp.loadOlderMessages' })

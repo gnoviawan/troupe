@@ -176,8 +176,10 @@ export interface SessionPayload {
   /** Seq of the newest record that contributed to the controls above. */
   controlsSeq?: number
   /**
-   * True when this older page includes the first stored message. Absent on
-   * older hosts and on full payloads; a page that omits it is not the head.
+   * True when this older page includes the first stored message. A page that
+   * still has older stored messages serializes `false`. Absent on a full
+   * payload and on a tail. Only an explicit `false` keeps a hidden-only page
+   * scrolling.
    */
   exhausted?: boolean
 }

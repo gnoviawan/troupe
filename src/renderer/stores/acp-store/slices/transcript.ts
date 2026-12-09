@@ -684,11 +684,6 @@ export function trimLiveWindow(messages: ChatMessage[], sessionId: SessionId): C
   return messages.slice(messages.length - keepCount)
 }
 
-/** The seq a bubble's durable twin carries in the host log. */
-function hostSeqOf(message: ChatMessage): number | undefined {
-  return message.hostSeq ?? message.seq
-}
-
 /**
  * The host-log cursor for one older page. A live `turn:*` or `msg-*` row
  * stores a renderer counter in `seq` and has no `hostSeq`, so it is not a
@@ -696,14 +691,33 @@ function hostSeqOf(message: ChatMessage): number | undefined {
  * position on `seq`.
  */
 function pageCursor(message: ChatMessage): number | undefined {
-  // A live bubble this client just sent stores a renderer counter in `seq`
-  // until the host echo stamps `hostSeq`. Every other row's `seq` is the host log.
   const unstamped =
     message.hostSeq === undefined &&
     (message.id.startsWith('turn:') || message.id.startsWith('msg-'))
   if (unstamped) return undefined
   const seq = message.hostSeq ?? message.seq
   return typeof seq === 'number' && Number.isFinite(seq) ? seq : undefined
+}
+
+/**
+ * The seq used to place a head whose id is missing from the page. A renderer
+ * counter anchors only when it sits above every stored seq, which lands on
+ * the page tail. A counter inside the stored log would select another row.
+ */
+function anchorHostSeq(message: ChatMessage, rows: ChatMessage[]): number | undefined {
+  if (typeof message.hostSeq === 'number' && Number.isFinite(message.hostSeq))
+    return message.hostSeq
+  const seq = message.seq
+  if (typeof seq !== 'number' || !Number.isFinite(seq)) return undefined
+  const unstamped =
+    message.hostSeq === undefined &&
+    (message.id.startsWith('turn:') || message.id.startsWith('msg-'))
+  if (!unstamped) return seq
+  let max = Number.NEGATIVE_INFINITY
+  for (const row of rows) {
+    if (typeof row.seq === 'number' && Number.isFinite(row.seq) && row.seq > max) max = row.seq
+  }
+  return seq > max ? seq : undefined
 }
 
 /** Lowest host seq in a page, when it sits strictly before `cursor`. */
@@ -729,13 +743,18 @@ async function visiblePagePastHidden(
   first: SessionPayload
 ): Promise<ChatMessage[]> {
   let payload = first
-  let cursor = pageCursor(head) ?? hostSeqOf(head)
+  let cursor = pageCursor(head)
   for (let hop = 0; hop < 8; hop++) {
-    const anchored = olderVisibleRows(payload, head.id, hostSeqOf(head), count)
+    const anchored = olderVisibleRows(
+      payload,
+      head.id,
+      anchorHostSeq(head, payload.messages),
+      count
+    )
     if (anchored && anchored.length > 0) return anchored
     // The count window can be only the hidden turn. Visible rows further
     // before the head on this page are still this scroll-back.
-    const rawIndex = anchorIndex(payload.messages, head.id, hostSeqOf(head))
+    const rawIndex = anchorIndex(payload.messages, head.id, anchorHostSeq(head, payload.messages))
     const further =
       rawIndex > 0
         ? dropHiddenTranscriptTurns(payload.messages.slice(0, rawIndex)).slice(-count)
@@ -1179,7 +1198,12 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         } else {
           // Hidden turns never render — the backfill window must not resurrect the
           // greeting prefix when scrolling to the transcript head.
-          const visibleOlder = olderVisibleRows(payload, head.id, hostSeqOf(head), count)
+          const visibleOlder = olderVisibleRows(
+            payload,
+            head.id,
+            anchorHostSeq(head, payload.messages),
+            count
+          )
           if (visibleOlder === null) {
             void logFrontendError({
               level: 'warn',
@@ -1188,7 +1212,11 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
             })
             return 'failed'
           }
-          const rawIndex = anchorIndex(payload.messages, head.id, hostSeqOf(head))
+          const rawIndex = anchorIndex(
+            payload.messages,
+            head.id,
+            anchorHostSeq(head, payload.messages)
+          )
           if (rawIndex >= 0 && payload.messages[rawIndex].id !== head.id) {
             void logFrontendError({
               level: 'warn',

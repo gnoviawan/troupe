@@ -109,7 +109,18 @@ async fn before_page_matches_the_full_transcript_slice_and_stops_early() {
         assert_eq!(got.seq, want.seq);
         assert_eq!(got.blocks, want.blocks);
     }
-    assert!(!page.exhausted, "a page in the middle is not the start");
+    assert_eq!(page.exhausted, Some(false), "a page in the middle is not the start");
+    let wire = serde_json::to_value(&page).unwrap();
+    assert_eq!(
+        wire.get("exhausted"),
+        Some(&serde_json::json!(false)),
+        "a non-exhausted page keeps the flag on the wire"
+    );
+    let full_wire = serde_json::to_value(&full).unwrap();
+    assert!(
+        full_wire.get("exhausted").is_none(),
+        "a full payload omits the page flag"
+    );
     let parsed = FULL_PARSES.lock().get(&session_id).copied().unwrap_or(0);
     // 24 turns are 72 records. The page is one turn more than five older messages plus the anchor.
     assert!(
@@ -133,7 +144,9 @@ async fn before_page_at_the_first_message_is_exhausted() {
         .unwrap();
     assert_eq!(page.messages.len(), 1);
     assert_eq!(page.messages[0].id, full.messages[0].id);
-    assert!(page.exhausted);
+    assert_eq!(page.exhausted, Some(true));
+    let wire = serde_json::to_value(&page).unwrap();
+    assert_eq!(wire.get("exhausted"), Some(&serde_json::json!(true)));
     let _ = fs::remove_dir_all(root);
 }
 

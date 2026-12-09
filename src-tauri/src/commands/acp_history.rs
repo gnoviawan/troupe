@@ -202,7 +202,7 @@ pub async fn acp_history_get_before(
                 "[acp-history] get_before success session_id={} messages={} exhausted={}",
                 redacted,
                 payload.messages.len(),
-                payload.exhausted
+                payload.exhausted.unwrap_or(false)
             );
             let value = serde_json::to_value(&payload).map_err(|error| error.to_string())?;
             Ok(IpcResult::success(Some(value)))

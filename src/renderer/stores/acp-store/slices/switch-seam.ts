@@ -41,8 +41,9 @@ export function renderableRows(payload: SessionPayload): ChatMessage[] {
 
 /**
  * Visible rows older than the window head. The head is found on the raw page,
- * so a leading hidden turn cannot swallow it. Hidden rows in the slice are
- * then dropped. `null` when the head is not in the page.
+ * so a leading hidden turn cannot swallow it. Hidden rows in the whole prefix
+ * are dropped before the count, so a greeting just outside the count window
+ * cannot leave its replies visible. `null` when the head is not in the page.
  */
 export function olderVisibleRows(
   payload: SessionPayload,
@@ -53,7 +54,7 @@ export function olderVisibleRows(
   const raw = normalizeUserMessages(payload.messages)
   const index = anchorIndex(raw, headId, hostSeq)
   if (index < 0) return null
-  return dropHiddenTranscriptTurns(raw.slice(Math.max(0, index - count), index))
+  return dropHiddenTranscriptTurns(raw.slice(0, index)).slice(-count)
 }
 
 /**

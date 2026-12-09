@@ -373,7 +373,7 @@ pub(super) async fn handle_get_session_payload_before(
                         session_id = %parsed.session_id,
                         before_seq = parsed.before_seq,
                         messages = payload.messages.len(),
-                        exhausted = payload.exhausted,
+                        exhausted = payload.exhausted.unwrap_or(false),
                         "get_session_payload_before: materialized host page"
                     );
                     ok_with_payload(id, &payload)

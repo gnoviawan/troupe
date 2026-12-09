@@ -66,7 +66,7 @@ fn finish_page(
     // A page is not a session snapshot. Live controls stay with the open chat.
     payload.commands = None;
     payload.controls = None;
-    payload.exhausted = exhausted;
+    payload.exhausted = Some(exhausted);
     payload
 }
 
