@@ -510,13 +510,13 @@ impl Editors {
     /// anything changed.
     pub fn apply(&mut self, path: &str, command: Command) -> bool {
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
+        let text_edit = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
         let now = self.now / 1000.0;
         let (changed, fold_touch) = {
             let Some(doc) = self.docs.docs.get_mut(path) else {
                 return false;
             };
-            let edits = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
-            if edits && doc.read_only() {
+            if text_edit && doc.read_only() {
                 return false;
             }
             let lex = self.panes.get(path).map(|pane| pane.fold_lex()).unwrap_or_else(troupe_editor::fold::Lex::c_like);
@@ -542,7 +542,7 @@ impl Editors {
                 pane.retarget_closed(edit_line, delta, move_line, caret, &spans);
             }
         }
-        if changed && edits {
+        if changed && text_edit {
             self.sync_frontmatter_path(path);
         }
         changed
