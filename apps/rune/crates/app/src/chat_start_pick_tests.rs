@@ -146,7 +146,28 @@ fn an_existing_worktree_pick_starts_the_chat_there_and_takes_its_tab() {
     assert_eq!(prompts[0]["sessionId"], "chat-9", "the message goes to the new chat");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()).unwrap_or(""), "");
     assert_eq!(calls(&s, WsRequestType::CloseSession).iter().map(|c| c["sessionId"].clone()).collect::<Vec<_>>(), [json!("chat-1")], "the empty chat is closed");
-    assert_eq!(calls(&s, WsRequestType::DeleteSession).iter().map(|c| c["sessionId"].clone()).collect::<Vec<_>>(), [json!("chat-1")], "and forgotten");
+    let discard = calls_with_id(&s, WsRequestType::DeleteSession);
+    assert_eq!(discard.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(), [json!({ "sessionId": "chat-1", "onlyIfEmpty": true })], "and forgotten while still empty");
+    // The host deleted it: the rest of the delete runs (`deleteHistorySession`).
+    s.apply(client::ws::Output::Reply { call: discard[0].0, result: Ok(Some(json!({ "deleted": true }))) });
+    let forgets = calls(&s, WsRequestType::DeleteAgentSession).len() + calls(&s, WsRequestType::DeleteSession).len();
+    assert!(forgets > 1, "the agent session and the history go next");
+}
+
+/// #2529: another client sent to the empty chat before the restart discarded it. The host
+/// keeps the chat, and nothing more is deleted here.
+#[test]
+fn an_empty_chat_another_client_sent_to_is_kept() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    let discard = calls_with_id(&s, WsRequestType::DeleteSession);
+    assert_eq!(discard.len(), 1);
+    s.apply(client::ws::Output::Reply { call: discard[0].0, result: Ok(Some(json!({ "deleted": false, "kept": true }))) });
+    assert!(calls(&s, WsRequestType::DeleteAgentSession).is_empty(), "the agent keeps its session");
+    assert_eq!(calls(&s, WsRequestType::DeleteSession).len(), 1, "no second delete");
 }
 
 /// Cancel drops the picks the restart stored. The next restart, with nothing on the chips,

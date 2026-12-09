@@ -133,6 +133,10 @@ class FakeWebSocket {
   deletedSessions: string[] = []
   /** CAP-11: when true, the `delete_session` stub replies `not_found`. */
   deleteSessionNotFound = false
+  /** #2529: the reply to a `delete_session` with `onlyIfEmpty`. */
+  emptyDeleteReply: unknown = { deleted: true }
+  /** `onlyIfEmpty` flags the `delete_session` stub received, in order. */
+  deleteOnlyIfEmpty: boolean[] = []
   /** Project registry requests the fake host received, in order. */
   projectRequests: Array<{ type: string; payload: Record<string, unknown> }> = []
   /** When set, the project registry stubs reply with this instead of ok. */
@@ -496,7 +500,12 @@ class FakeWebSocket {
     // CAP-11: host-owned session delete — ok `{}` for known ids;
     // `deleteSessionNotFound` flips the stub to the unknown-id `not_found`.
     if (req.type === 'delete_session') {
-      const payload = req.payload as { sessionId?: string }
+      const payload = req.payload as { sessionId?: string; onlyIfEmpty?: boolean }
+      this.deleteOnlyIfEmpty.push(payload.onlyIfEmpty === true)
+      if (payload.sessionId && payload.onlyIfEmpty) {
+        this.emitReply({ id: req.id, ok: true, payload: this.emptyDeleteReply })
+        return
+      }
       if (!payload.sessionId) {
         this.emitReply({
           id: req.id,
@@ -857,6 +866,34 @@ describe('WsAcpTransport', () => {
       name: 'AcpTransportError',
       code: 'not_found'
     })
+
+    transport.dispose()
+  })
+
+  it('deleteEmptySession asks with onlyIfEmpty and reads the kept answer (#2529)', async () => {
+    let socket: FakeWebSocket | null = null
+    class CaptureSocket extends FakeWebSocket {
+      constructor(url: string) {
+        super(url)
+        socket = this
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: CaptureSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const host = socket as unknown as FakeWebSocket
+
+    expect(await transport.deleteEmptySession('sess-1')).toBe('deleted')
+    host.emptyDeleteReply = { deleted: false, kept: true }
+    expect(await transport.deleteEmptySession('sess-1')).toBe('kept')
+    host.emptyDeleteReply = { deleted: false }
+    expect(await transport.deleteEmptySession('sess-1')).toBe('absent')
+    // An older host ignores the flag and answers the plain boolean.
+    host.emptyDeleteReply = true
+    expect(await transport.deleteEmptySession('sess-1')).toBe('deleted')
+    expect(host.deleteOnlyIfEmpty).toEqual([true, true, true, true])
 
     transport.dispose()
   })

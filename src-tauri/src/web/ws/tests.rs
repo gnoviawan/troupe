@@ -2007,6 +2007,54 @@ async fn delete_session_removes_host_persisted_record() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// #2529: `delete_session` with `onlyIfEmpty` deletes an empty chat, keeps one that
+/// another client has sent to (`{ deleted: false, kept: true }`), and reports an absent one
+/// as `{ deleted: false }`.
+#[tokio::test]
+async fn delete_session_only_if_empty_keeps_a_chat_with_messages() {
+    let root = std::env::temp_dir().join(format!("termul-ws-delete-empty-{}", uuid::Uuid::new_v4()));
+    let cwd = root.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let persistence = crate::acp::SessionPersistence::open(root.join("sessions"))
+        .await
+        .unwrap();
+    for session_id in ["used", "empty"] {
+        persistence
+            .register_session(crate::acp::SessionRegistration {
+                session_id: session_id.to_string(),
+                stable_agent_namespace: Some("config:claude".to_string()),
+                runtime_agent_id: Some("agent-1".to_string()),
+                project_id: Some("p-1".to_string()),
+                cwd: cwd.clone(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    let relay = Arc::new(WsRelaySink::with_persistence(8, persistence.clone()));
+    // Another client's first prompt, accepted by the host.
+    relay.record_user_prompt(
+        "used",
+        json!({ "agentId": "agent-1", "sessionId": "used", "turnId": "t-1", "content": [{ "type": "text", "text": "hi" }] }),
+    );
+    let acp = Arc::new(crate::acp::AcpManager::new(vec![]));
+    let delete = |session: &str| json!({ "sessionId": session, "onlyIfEmpty": true });
+
+    let kept = handle_delete_session("r1".to_string(), &delete("used"), &relay, &acp, HistoryMode::Server).await;
+    assert!(kept.ok, "{:?}", kept.err);
+    assert_eq!(kept.payload, Some(json!({ "deleted": false, "kept": true })));
+    assert!(persistence.list_sessions().iter().any(|entry| entry.session_id == "used"), "the used chat stays");
+
+    let gone = handle_delete_session("r2".to_string(), &delete("empty"), &relay, &acp, HistoryMode::Server).await;
+    assert_eq!(gone.payload, Some(json!({ "deleted": true })));
+    assert!(persistence.list_sessions().iter().all(|entry| entry.session_id != "empty"));
+
+    let absent = handle_delete_session("r3".to_string(), &delete("empty"), &relay, &acp, HistoryMode::Server).await;
+    assert_eq!(absent.payload, Some(json!({ "deleted": false })));
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// CAP-11: `delete_session` in live-only mode is `unsupported` — mirrors
 /// the `list_persisted_sessions` gating.
 #[tokio::test]

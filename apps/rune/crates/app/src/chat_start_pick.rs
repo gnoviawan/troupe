@@ -419,7 +419,26 @@ impl State {
         }
         log::info!("[chat-start] the new chat took the empty chat's tab");
         self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
-        self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));
+        // #2529: the host deletes the record only while it has no messages, so a chat
+        // another client sent to in the meantime stays.
+        let payload = serde_json::json!({ "sessionId": old, "onlyIfEmpty": true });
+        self.call(
+            troupe_protocol::ws::WsRequestType::DeleteSession,
+            payload,
+            crate::sync::Pending::DiscardEmptyChat(old.to_owned()),
+        );
+    }
+
+    /// The host answered the empty-chat discard: a kept chat stays; otherwise the rest of the
+    /// delete runs (`deleteHistorySession`). A failure only logs, like `discardEmptyChat`.
+    pub(crate) fn empty_chat_discard_settled(&mut self, old: &str, result: Result<Option<serde_json::Value>, troupe_protocol::ws::WsError>) {
+        match result {
+            Ok(reply) if reply.as_ref().and_then(|r| r.get("kept")).and_then(serde_json::Value::as_bool) == Some(true) => {
+                log::info!("[chat-start] kept the old chat: it has messages from another client");
+            }
+            Ok(_) => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
+            Err(e) => log::warn!("[chat-start] could not discard the empty chat: {}: {}", e.code, e.message),
+        }
     }
 
     /// The agent the restart starts: an armed switch's target when that agent is listed,

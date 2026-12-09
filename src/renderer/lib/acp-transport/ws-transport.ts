@@ -155,6 +155,7 @@ import {
   type AgentIdleWindowStatus,
   COMMAND_IN_PROGRESS_CODE,
   type CommandCallOptions,
+  type EmptySessionDelete,
   parseVisibleAt,
   type ReopenCallOptions,
   type SessionCursor,
@@ -1662,6 +1663,18 @@ export class WsAcpTransport implements AcpTransport {
   async deleteSession(sessionId: SessionId): Promise<boolean> {
     const payload: DeleteSessionPayload = { sessionId }
     return this.request<boolean>('delete_session', payload)
+  }
+
+  async deleteEmptySession(sessionId: SessionId): Promise<EmptySessionDelete> {
+    const payload: DeleteSessionPayload = { sessionId, onlyIfEmpty: true }
+    const reply = await this.request<boolean | { deleted?: boolean; kept?: boolean }>(
+      'delete_session',
+      payload
+    )
+    // An older host ignores `onlyIfEmpty` and answers the plain boolean.
+    if (typeof reply === 'boolean') return reply ? 'deleted' : 'absent'
+    if (reply?.kept) return 'kept'
+    return reply?.deleted ? 'deleted' : 'absent'
   }
 
   // --- Host project registry commands --------------------------------------

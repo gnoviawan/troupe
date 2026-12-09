@@ -145,6 +145,8 @@ pub(crate) enum Pending {
     SavedPicks(String),
     /// A subagent's `stop_subagent`, by the record's id.
     StopSubagent(String),
+    /// The empty-chat discard's `delete_session { onlyIfEmpty }`, by the old chat's id.
+    DiscardEmptyChat(String),
     /// A `mark_chat_read` for a chat's turn end, on its `attempt`th resend.
     ChatRead {
         session_id: String,
@@ -969,6 +971,7 @@ impl State {
             } => self.prompt_settled(session_id, turn_id, result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
+            Pending::DiscardEmptyChat(id) => self.empty_chat_discard_settled(&id, result),
             Pending::ChatRead {
                 session_id,
                 point,

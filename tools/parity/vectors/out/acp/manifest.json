@@ -35,7 +35,7 @@
         "src/shared/types/web-protocol.types.ts": "c2af66a30124abfe4387f969656382af40918d16",
         "src/renderer/stores/acp-store/composer-options.ts": "a8e610b12c801232528614acbb7faf57d9766c08",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
-        "src/renderer/lib/acp-history-persistence.ts": "e921e0689ef6c567e6cf4e9be152b924c50551bc",
+        "src/renderer/lib/acp-history-persistence.ts": "9003900e9c5c6639b5537b5e01f25f63854820d9",
         "src/renderer/stores/acp-store/agent-roster-watch.ts": "5e03abacf09822c32bfcd055e661c2a63dfd3bef",
         "src/renderer/stores/acp-store/browser-agent-tabs.ts": "17e0cfcad6dc3306c3d6823cc293f1f9b9c11130",
         "src/renderer/stores/acp-store/session-agent-config.ts": "5d19019e0ef31394b751fa19ac5509a460d5f46d",
