@@ -1751,3 +1751,150 @@ fn closing_settings_by_escape_back_or_overlay_close_stops_the_pairing_expiry_rem
     );
     assert_closing_settings_stops_the_remint(|s| s.close(crate::settings_view::APP), "the generic overlay close");
 }
+
+/// #2562: the desktop Tunnel address card pairs through the shared device-trust panel
+/// (single-use `pairing.create`, access selector, host-writes gating), never the reusable
+/// `#token=` link, and is the only pairing panel while remote access runs.
+#[test]
+fn desktop_tunnel_card_pairs_through_pairing_create_not_the_token_link() {
+    use crate::settings_server::AboutFetch;
+    let clipboard = rune::clipboard::memory();
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.first_run.config = Some(client::Config { token: Some("stored-test-token".into()), ..host_config() });
+    let mut rt = open_about_runtime(s);
+    rt.use_clipboard(&clipboard);
+    let stable = json!({
+        "tunnelRunning": true,
+        "tunnelMode": { "mode": "external", "url": "https://stable.example.com" },
+        "tunnel": "https://stable.example.com",
+    });
+    tunnel_reply(&mut rt, AboutFetch::TunnelHealth, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" })));
+    tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(stable.clone()));
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty(), "waits for the host's remote-writes setting");
+    tunnel_reply(
+        &mut rt,
+        AboutFetch::TunnelShare,
+        Ok(json!({ "remoteWrites": true, "tunnelRunning": true, "tunnel": "https://stable.example.com#token=stored-test-token" })),
+    );
+    assert!(rt.state.about.share.is_none(), "no reusable #token= share link is built");
+    assert!(rt.state.about.qr.is_none());
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), 1, "one single-use code");
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "full-control" }), "the host permits Full control");
+    assert!(present(&rt, "tunnel-pairing"));
+    assert!(present(&rt, "device-trust-access-row"), "the card offers the access selector");
+    assert!(!present(&rt, "device-trust-pair-toggle"), "one pairing panel: Paired devices keeps no toggle");
+
+    pairing_ready(&mut rt, "tunnel-secret");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    assert!(!shows(&rt, "tunnel-secret"), "the pairing secret is never visible text");
+    assert!(!shows(&rt, "stored-test-token"), "the shared token is never visible text");
+    tap(&mut rt, "device-trust-pairing-copy");
+    let copied = clipboard.text().map(|t| t.to_string()).unwrap_or_default();
+    assert!(copied.contains("#pair=tunnel-secret"), "Copy link copies the pairing URL");
+    assert!(!copied.contains("#token="), "never the reusable token link");
+
+    // The same status on the next poll keeps the code.
+    tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(stable));
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), 1);
+
+    // The host turns remote writes off: the card re-mints View only, as the other surfaces do.
+    host_remote_writes(&mut rt, false);
+    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    assert_eq!(payload, json!({ "access": "view-only" }));
+
+    // Remote access stops: the panel unmounts and mints nothing more.
+    tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelRunning": false, "tunnelMode": { "mode": "quick" } })));
+    assert!(!rt.state.device_trust.pairing_open);
+    assert!(!present(&rt, "tunnel-pairing"));
+    assert!(present(&rt, "device-trust-pair-toggle"), "Paired devices offers pairing again");
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    device_tick(&mut rt, 500.0);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs);
+}
+
+/// #2614 (1): a policy downgrade that hides Paired devices' pairing panel unmounts it, so it
+/// stops minting (React unmounts `ServerQrPanel`).
+#[test]
+fn a_policy_downgrade_unmounts_the_hidden_paired_devices_panel_and_stops_minting() {
+    let mut rt = web_about(false, DeviceAccess::FullControl);
+    tap(&mut rt, "device-trust-pair-toggle");
+    pairing_ready(&mut rt, "shared-secret");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+
+    health(&mut rt, json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": true }));
+    assert!(!present(&rt, "device-trust-pair-toggle"), "view-only hides Pair a device");
+    assert!(!rt.state.device_trust.pairing_open, "the hidden panel unmounts");
+    assert!(rt.state.device_trust.pairing.url.is_none());
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "no replacement code while hidden");
+
+    // Past the old code's expiry: still nothing.
+    device_tick(&mut rt, 500.0);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "no expiry re-mint while hidden");
+}
+
+/// #2614 (2): selecting About in the Settings nav while About is shown keeps the mounted
+/// panel: no new `/server/config`, no re-mint, and the access choice stays.
+#[test]
+fn selecting_about_again_keeps_a_ready_code_and_its_access_choice() {
+    let mut rt = standalone_web_about(true);
+    pairing_ready(&mut rt, "full-secret");
+    tap(&mut rt, "device-trust-access-view-only");
+    pairing_ready(&mut rt, "view-secret");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    let configs = server_config_requests(&rt);
+
+    rt.update_if(|s, _| {
+        s.pick_page(crate::settings_view::Window::App, "about");
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "no re-mint");
+    assert_eq!(server_config_requests(&rt), configs, "the server config is not reloaded");
+    assert!(rt.state.about.config.is_some());
+    assert_eq!(rt.state.device_trust.pairing.requested_access, DeviceAccess::ViewOnly, "the access choice stays");
+    assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Ready);
+    assert!(present(&rt, "device-trust-pairing-qr"), "the ready QR stays");
+}
+
+/// #2614 (3): a New code request in flight does not pause the countdown. At the old code's
+/// expiry its QR and Copy link go and a fresh code is requested; the late reply is dropped.
+#[test]
+fn the_countdown_expires_the_old_code_while_a_new_code_is_in_flight() {
+    let mut rt = desktop_full_control_code();
+    tap(&mut rt, "device-trust-pairing-regenerate");
+    assert!(rt.state.device_trust.pairing.regenerating);
+    let (late_call, _) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
+    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
+    let pairing = &rt.state.device_trust.pairing;
+    let expiry = (pairing.received_mono_ms.unwrap() + pairing.lifetime_ms) as f64 / 1_000.0;
+
+    let (changed, _) = device_tick(&mut rt, expiry - 30.0);
+    assert!(changed, "the countdown keeps ticking while the request is in flight");
+    assert!(rt.state.device_trust.pairing.remaining_ms <= 30_000);
+
+    let (changed, _) = device_tick(&mut rt, expiry + 0.1);
+    settle(&mut rt);
+    assert!(changed);
+    assert!(rt.state.device_trust.pairing.url.is_none(), "the expired code is gone");
+    assert!(!present(&rt, "device-trust-pairing-qr"), "its QR is gone");
+    assert!(!present(&rt, "device-trust-pairing-copy"), "Copy link cannot hand it out");
+    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "a fresh code is requested");
+
+    // The reply to the earlier New code arrives late: it answers a superseded request.
+    reply_ok(
+        &mut rt,
+        late_call,
+        json!({
+            "url": "https://troupe.example/#pair=late-secret&host=host-1&key=fp-1",
+            "expiresAt": 1_700_000_000_000_u64 + 120_000,
+        }),
+    );
+    assert!(rt.state.device_trust.pairing.url.is_none(), "the superseded reply is dropped");
+    pairing_ready(&mut rt, "fresh-secret");
+    assert!(present(&rt, "device-trust-pairing-qr"));
+}
