@@ -100,6 +100,11 @@ impl State {
         log::info!("[settings] page {id}");
         match w {
             Window::App => {
+                // Selecting About again keeps the mounted page as it is (React re-renders the same
+                // `ServerSection`): a ready pairing code and its access choice stay.
+                if self.settings_ui.page == Some("about") && id == "about" {
+                    return;
+                }
                 if self.settings_ui.page == Some("about") && id != "about" {
                     self.device_trust_left_about();
                 }

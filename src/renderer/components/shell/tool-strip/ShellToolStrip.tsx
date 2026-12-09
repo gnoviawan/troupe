@@ -1,6 +1,7 @@
 import type { ShellInfo } from '@shared/types/ipc.types'
 import { useEffect } from 'react'
 import { ConnectionStatusIndicator } from '@/components/ConnectionStatusIndicator'
+import { HostSwitcher } from '@/components/HostSwitcher'
 import { Folder2, GitBranch, Github, Globe, Note, type TermulIcon } from '@/components/icons'
 import { useActiveNotesChat } from '@/components/notes/note-sources'
 import { RemoteAccessPopover } from '@/components/RemoteAccessPopover'
@@ -168,6 +169,9 @@ export function ShellToolStrip({
             icon={<Globe size={14} aria-hidden />}
           />
         )}
+        {/* Host switcher is available in both renderer roots; desktop keeps
+            "This computer" first above saved remote hosts. */}
+        <HostSwitcher />
         {/* The shared-live host is desktop only; a web client shows the
             standalone server QR popover (when applicable) and its connection
             health in that slot. */}
