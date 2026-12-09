@@ -189,11 +189,10 @@ impl State {
             log::warn!("[term] new terminal with no project shown");
             return None;
         };
-        let shell = self.terminal_shell(options.shell.clone());
+        let shell = self.terminal_shell(shell);
         let shell_name = shell.as_deref().unwrap_or("system default").to_owned();
         let (cols, rows) = DEFAULT_SIZE;
         let options = TerminalSpawnOptions {
-            shell,
             cwd: options.cwd.clone().or_else(|| project.path.clone()),
             cols: Some(cols),
             rows: Some(rows),
