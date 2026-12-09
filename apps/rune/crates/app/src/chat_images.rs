@@ -171,7 +171,9 @@ impl ChatImages {
             total -= cost;
             dropped += 1;
         }
-        log::info!("[chat] let {dropped} chat picture(s) go to stay within the image budget");
+        if dropped > 0 {
+            log::info!("[chat] let {dropped} chat picture(s) go to stay within the image budget");
+        }
     }
 
     /// Moves the keys asked for into reading and returns them by where they come from. Runs
