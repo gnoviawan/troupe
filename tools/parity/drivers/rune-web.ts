@@ -79,7 +79,9 @@ export const runeWebArgs = (args: string[]) => (runeWebGpu() ? [...args, ...WEBG
  * With `nth`, the Nth matching element in reading order (top to bottom, then
  * left to right) that holds no other match, instead of the smallest. With
  * `near`, the innermost match nearest that point.
- * `prefer` breaks a tie between kinds of element. `control`: a control (a
+ * `prefer` breaks a tie between kinds of element. `selector` (a name read
+ * from a CSS selector) takes only a control whose name is, or starts with,
+ * the words. `control`: a control (a
  * button, link, field or an element with a widget role) wins over plain text
  * of the same name, as a React `label` target finds only a control:
  * Settings' "Agents" is a nav button and the heading of its group. `text`:
@@ -93,7 +95,7 @@ export function mirrorPoint(
   exact: boolean,
   within?: Rect,
   nth?: number,
-  prefer?: 'control' | 'text',
+  prefer?: 'control' | 'text' | 'selector',
   part?: string,
   near?: Point
 ): Promise<Point | null> {
@@ -127,15 +129,21 @@ export function mirrorPoint(
         hits.push({ el, area: r.width * r.height, x: cx, y: cy })
       }
       const isText = (el: Element) => /^(P|SPAN|H[1-6]|LI|LABEL)$/.test(el.tagName)
-      const kind = prefer === 'control' ? isControl : prefer === 'text' ? isText : null
-      if (kind && hits.some((h) => kind(h.el))) hits = hits.filter((h) => kind(h.el))
       // A part of a text: one that starts with it wins over one that holds it later, as a
       // row's title does over its "More actions for <title>" button.
       const leads = (h: (typeof hits)[number]) =>
         [flat(h.el.textContent), flat(h.el.getAttribute('aria-label'))].some((n) =>
           n.startsWith(want)
         )
-      if (prefer === 'text' && !exact && hits.some(leads)) hits = hits.filter(leads)
+      if (prefer === 'selector') {
+        // A selector's name must name a control and lead its name: "main" in "Commit to main"
+        // is not the branch button Rune names "Switch branch".
+        hits = hits.filter((h) => isControl(h.el) && (exact || leads(h)))
+      } else {
+        const kind = prefer === 'control' ? isControl : prefer === 'text' ? isText : null
+        if (kind && hits.some((h) => kind(h.el))) hits = hits.filter((h) => kind(h.el))
+        if (prefer === 'text' && !exact && hits.some(leads)) hits = hits.filter(leads)
+      }
       const leaves = () => hits.filter((h) => !hits.some((o) => o !== h && h.el.contains(o.el)))
       if (nth !== undefined) {
         const hit = leaves().sort((a, b) => a.y - b.y || a.x - b.x)[nth]
@@ -266,7 +274,7 @@ export function runeWebDriver(page: Page, points: Points, touch = false): Driver
       'text' in target ? (target.exact ?? true) : spot ? false : (fromCss?.exact ?? true)
     // A label, like a React role lookup, and a CSS control name a control; a text names text.
     const control = !('text' in target) && !spot
-    const prefer = control ? 'control' : 'text'
+    const prefer = fromCss ? 'selector' : control ? 'control' : 'text'
     // A selector's name can repeat ("main" is the branch button and the composer's chip): the
     // match nearest the reference's point is the one the selector's scope meant.
     const near = 'css' in target ? points.get(key) : undefined
