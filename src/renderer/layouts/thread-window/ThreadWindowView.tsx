@@ -5,6 +5,7 @@ import { AgentChatPanel } from '@/components/chat/AgentChatPanel'
 import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { ProjectIcon } from '@/components/ProjectIcon'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { logFrontendError } from '@/lib/log-api'
 import { EASE_OUT } from '@/lib/motion'
@@ -25,7 +26,7 @@ const REVEAL_RISE_PX = 4
 const UNTITLED = 'Untitled chat'
 const NO_PROJECT = 'No project'
 
-type ThreadWindowPhase = 'loading' | 'ready' | 'missing' | 'error'
+type ThreadWindowPhase = 'pending' | 'loading' | 'ready' | 'missing' | 'error'
 
 /** The first history-index read: still running, succeeded, or failed. */
 export type ThreadWindowHistoryIndex = 'pending' | 'ok' | 'error'
@@ -51,6 +52,8 @@ export function useThreadWindowPhase(
   if (hasSession) return 'ready'
   if (historyIndex === 'error' && !listed && !opening) return 'error'
   if (historyIndex === 'ok' && !listed && !opening) return 'missing'
+  // Nothing knows the chat yet: the panel would say it is unavailable.
+  if (historyIndex === 'pending' && !listed && !opening) return 'pending'
   return 'loading'
 }
 
@@ -134,6 +137,21 @@ function ThreadWindowLoadError({ onRetry }: { onRetry?: () => void }): React.JSX
   )
 }
 
+/** The first chat-list read has not answered and nothing knows this chat yet. */
+function ThreadWindowPending(): React.JSX.Element {
+  return (
+    <div
+      data-testid="thread-window-pending"
+      role="status"
+      aria-live="polite"
+      className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <Spinner decorative />
+      <span>Loading chat…</span>
+    </div>
+  )
+}
+
 /** The chat is gone (deleted, or a stale link): say so and offer to close. */
 function ThreadWindowMissing(): React.JSX.Element {
   return (
@@ -208,7 +226,7 @@ export function ThreadWindowView({
   const gate = useWebAuthGate()
   const phase = useThreadWindowPhase(sessionId, historyIndex)
   const { title, projectId } = useThreadWindowLabels(sessionId)
-  const revealed = useReveal(phase !== 'loading', sessionId)
+  const revealed = useReveal(phase !== 'loading' && phase !== 'pending', sessionId)
   const reducedMotion = useReducedMotion() ?? false
 
   useEffect(() => {
@@ -248,6 +266,8 @@ export function ThreadWindowView({
             <ThreadWindowMissing />
           ) : phase === 'error' ? (
             <ThreadWindowLoadError onRetry={onRetryHistory} />
+          ) : phase === 'pending' ? (
+            <ThreadWindowPending />
           ) : (
             <AgentChatPanel sessionId={sessionId} />
           )}
