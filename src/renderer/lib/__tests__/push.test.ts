@@ -5,6 +5,7 @@ import {
   getPushStatus,
   INSECURE_PUSH_MESSAGE,
   IOS_INSTALL_PUSH_MESSAGE,
+  PUSH_SUBSCRIPTION_STORAGE_KEY,
   type PushClientTransport,
   type PushEnvironment,
   subscribeToPush,
@@ -89,17 +90,20 @@ function createFixture(overrides: Partial<PushEnvironment> = {}) {
     }
   }
 
+  let activeHostId: string | null = 'host-1'
   const transport: PushClientTransport & {
     pushConfig: ReturnType<typeof vi.fn>
     pushSubscribe: ReturnType<typeof vi.fn>
     pushUnsubscribe: ReturnType<typeof vi.fn>
+    getAuthenticatedHostId: ReturnType<typeof vi.fn>
   } = {
     pushConfig: vi.fn(async () => ({
       publicKey: TEST_VAPID_PUBLIC_KEY,
       supported: true as const
     })),
     pushSubscribe: vi.fn(async () => ({ id: 'sub-host-1' })),
-    pushUnsubscribe: vi.fn(async () => ({}))
+    pushUnsubscribe: vi.fn(async () => ({})),
+    getAuthenticatedHostId: vi.fn(() => activeHostId)
   }
 
   const env: PushEnvironment = {
@@ -130,7 +134,10 @@ function createFixture(overrides: Partial<PushEnvironment> = {}) {
     pushSubscribeBrowser,
     browserUnsubscribe,
     getSubscription,
-    transport
+    transport,
+    setActiveHostId: (next: string | null) => {
+      activeHostId = next
+    }
   }
 }
 
@@ -348,5 +355,124 @@ describe('renderer push module', () => {
       errorCode: 'DEVICE_PENDING',
       message: 'Approve this device on the host before turning on push notifications.'
     })
+  })
+
+  it('scopes subscription status, unsubscribe, and re-subscribe per authenticated host sharing one browser endpoint', async () => {
+    const fixture = createFixture()
+
+    // Subscribe on host-b with hideContent=false.
+    fixture.setActiveHostId('host-b')
+    fixture.transport.pushSubscribe.mockResolvedValueOnce({ id: 'sub-b' })
+    expect(await subscribeToPush({ hideContent: false, env: fixture.env })).toEqual({
+      state: 'on',
+      hideContent: false,
+      subscriptionId: 'sub-b'
+    })
+
+    // Origin now authenticates host-a: host-a must show OFF (default hideContent=true),
+    // and unsubscribing on host-a must NOT send host-b's id or revoke the browser endpoint.
+    fixture.setActiveHostId('host-a')
+    expect(await getPushStatus(fixture.env)).toEqual({
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null
+    })
+    expect(await unsubscribeFromPush({ env: fixture.env })).toEqual({
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null
+    })
+    expect(fixture.transport.pushUnsubscribe).not.toHaveBeenCalled()
+    expect(fixture.browserUnsubscribe).not.toHaveBeenCalled()
+
+    // Subscribe host-a on the same shared browser endpoint (same VAPID key).
+    fixture.transport.pushSubscribe.mockResolvedValueOnce({ id: 'sub-a' })
+    expect(await subscribeToPush({ hideContent: true, env: fixture.env })).toEqual({
+      state: 'on',
+      hideContent: true,
+      subscriptionId: 'sub-a'
+    })
+    expect(fixture.pushSubscribeBrowser).toHaveBeenCalledTimes(1)
+
+    // Both hosts report ON with their own subscription ids and hideContent settings.
+    expect(await getPushStatus(fixture.env)).toEqual({
+      state: 'on',
+      hideContent: true,
+      subscriptionId: 'sub-a'
+    })
+    fixture.setActiveHostId('host-b')
+    expect(await getPushStatus(fixture.env)).toEqual({
+      state: 'on',
+      hideContent: false,
+      subscriptionId: 'sub-b'
+    })
+
+    // Unsubscribe host-a only: removes sub-a on host-a, keeps shared browser endpoint alive for host-b.
+    fixture.setActiveHostId('host-a')
+    expect(await unsubscribeFromPush({ env: fixture.env })).toEqual({
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null
+    })
+    expect(fixture.transport.pushUnsubscribe).toHaveBeenCalledTimes(1)
+    expect(fixture.transport.pushUnsubscribe).toHaveBeenCalledWith({ id: 'sub-a' })
+    expect(fixture.browserUnsubscribe).not.toHaveBeenCalled()
+
+    // host-b is still ON; unsubscribing host-b now revokes the shared browser endpoint too.
+    fixture.setActiveHostId('host-b')
+    expect(await getPushStatus(fixture.env)).toEqual({
+      state: 'on',
+      hideContent: false,
+      subscriptionId: 'sub-b'
+    })
+    expect(await unsubscribeFromPush({ env: fixture.env })).toEqual({
+      state: 'off',
+      hideContent: false,
+      subscriptionId: null
+    })
+    expect(fixture.transport.pushUnsubscribe).toHaveBeenCalledTimes(2)
+    expect(fixture.transport.pushUnsubscribe).toHaveBeenLastCalledWith({ id: 'sub-b' })
+    expect(fixture.browserUnsubscribe).toHaveBeenCalledTimes(1)
+
+    // Re-subscribing on host-a creates a fresh browser subscription and returns ON.
+    fixture.setActiveHostId('host-a')
+    fixture.transport.pushSubscribe.mockResolvedValueOnce({ id: 'sub-a-2' })
+    expect(await subscribeToPush({ env: fixture.env })).toEqual({
+      state: 'on',
+      hideContent: true,
+      subscriptionId: 'sub-a-2'
+    })
+    expect(fixture.pushSubscribeBrowser).toHaveBeenCalledTimes(2)
+  })
+
+  it('treats legacy unattributed push records without a hostId as off and never sends their id on unsubscribe', async () => {
+    const fixture = createFixture()
+    // Seed an active browser subscription + a legacy storage record with no hostId.
+    await fixture.pushSubscribeBrowser({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(TEST_VAPID_PUBLIC_KEY)
+    })
+    fixture.storage.setItem(
+      PUSH_SUBSCRIPTION_STORAGE_KEY,
+      JSON.stringify({
+        id: 'legacy-sub-unknown-host',
+        endpoint: 'https://push.example/sub/123',
+        hideContent: false
+      })
+    )
+
+    fixture.setActiveHostId('host-a')
+    expect(await getPushStatus(fixture.env)).toEqual({
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null
+    })
+    expect(await unsubscribeFromPush({ env: fixture.env })).toEqual({
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null
+    })
+    expect(fixture.transport.pushUnsubscribe).not.toHaveBeenCalled()
+    expect(fixture.browserUnsubscribe).not.toHaveBeenCalled()
   })
 })

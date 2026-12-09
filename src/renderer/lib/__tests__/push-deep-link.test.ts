@@ -1,8 +1,11 @@
 import { renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useConnectionStatusStore } from '@/stores/connection-status-store'
+import type { AcpConnectionState } from '../acp-transport'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from '../host-context'
 import {
   buildSavedHostDeepLinkUrl,
+  handleOfflineCachedDeepLinkFallback,
   handlePushDeepLink,
   LAST_HOST_ID_STORAGE_KEY,
   type PushDeepLinkDeps,
@@ -14,6 +17,7 @@ import { __resetSavedHostsForTesting, type SavedHost, savedHostsStore } from '..
 
 const {
   hostIdRef,
+  connectionStateRef,
   hostListeners,
   openAgentChatMock,
   navigateToChatMock,
@@ -22,6 +26,7 @@ const {
   tauriRef
 } = vi.hoisted(() => ({
   hostIdRef: { current: null as string | null },
+  connectionStateRef: { current: 'connecting' as AcpConnectionState },
   hostListeners: new Set<(hostId: string | null) => void>(),
   openAgentChatMock: vi.fn(),
   navigateToChatMock: vi.fn(),
@@ -41,6 +46,7 @@ vi.mock('../tauri-runtime', () => ({
 vi.mock('../acp-transport', () => ({
   getAcpTransport: () => ({
     getAuthenticatedHostId: () => hostIdRef.current,
+    getConnectionState: () => connectionStateRef.current,
     onAuthenticatedHostChange: (listener: (hostId: string | null) => void) => {
       hostListeners.add(listener)
       return () => {
@@ -333,6 +339,41 @@ describe('push deep link helpers', () => {
       'https://host-b.ts.net/?host=host%2Fb&chat=chat%209'
     )
   })
+
+  it('handleOfflineCachedDeepLinkFallback opens a cached matching-host chat and never consumes cross-host targets', async () => {
+    const matchingDeps = makeDeps({
+      getAuthenticatedHostId: () => null,
+      getStoredHostId: () => 'host-1',
+      isOnline: () => true,
+      hasCachedSession: (id) => id === 'chat-cached'
+    })
+
+    expect(
+      await handleOfflineCachedDeepLinkFallback(
+        { hostId: 'host-1', chatId: 'chat-cached' },
+        matchingDeps
+      )
+    ).toBe('opened-cached')
+    expect(matchingDeps.openCachedChat).toHaveBeenCalledWith('chat-cached')
+    expect(matchingDeps.navigateToChat).toHaveBeenCalledWith('chat-cached')
+
+    const crossHostDeps = makeDeps({
+      getAuthenticatedHostId: () => null,
+      getStoredHostId: () => 'host-1',
+      isOnline: () => true,
+      hasCachedSession: (id) => id === 'chat-cached'
+    })
+
+    expect(
+      await handleOfflineCachedDeepLinkFallback(
+        { hostId: 'host-other', chatId: 'chat-cached' },
+        crossHostDeps
+      )
+    ).toBe('pending-host')
+    expect(crossHostDeps.openCachedChat).not.toHaveBeenCalled()
+    expect(crossHostDeps.navigateToChat).not.toHaveBeenCalled()
+    expect(crossHostDeps.navigateToSavedHost).not.toHaveBeenCalled()
+  })
 })
 
 describe('usePushDeepLink hook', () => {
@@ -391,6 +432,11 @@ describe('usePushDeepLink hook', () => {
     __resetHostAuthenticationForTesting()
     __resetSavedHostsForTesting()
     hostIdRef.current = null
+    connectionStateRef.current = 'connecting'
+    useConnectionStatusStore.setState({
+      controlChannel: 'connecting',
+      terminalChannel: 'connected'
+    })
     hostListeners.clear()
     sessionsRef.current = {}
     tauriRef.current = false
@@ -576,6 +622,129 @@ describe('usePushDeepLink hook', () => {
         configurable: true,
         value: originalSw
       })
+    }
+  })
+
+  it('falls back to a cached chat within bounded time when navigator.onLine is true but host never authenticates, and preserves reconnect', async () => {
+    window.localStorage.setItem(LAST_HOST_ID_STORAGE_KEY, 'host-1')
+    sessionsRef.current = { 'chat-cached': { id: 'chat-cached' } }
+    window.history.replaceState(null, '', '/?host=host-1&chat=chat-cached')
+
+    const { unmount } = renderHook(() => usePushDeepLink({ authFallbackTimeoutMs: 30 }))
+
+    // Before the bounded wait expires, we wait for live auth.
+    expect(openAgentChatMock).not.toHaveBeenCalled()
+    expect(navigateToChatMock).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('?host=host-1&chat=chat-cached')
+
+    await waitFor(() => {
+      expect(openAgentChatMock).toHaveBeenCalledTimes(1)
+      expect(openAgentChatMock).toHaveBeenCalledWith('chat-cached', 'push-deep-link')
+      expect(navigateToChatMock).toHaveBeenCalledTimes(1)
+      expect(navigateToChatMock).toHaveBeenCalledWith('chat-cached')
+    })
+    // URL params stay intact until live auth confirms host identity.
+    expect(window.location.search).toBe('?host=host-1&chat=chat-cached')
+
+    // When the host later comes back online and authenticates as host-1, params
+    // are cleaned up without opening the chat a second time.
+    hostIdRef.current = 'host-1'
+    for (const listener of hostListeners) listener('host-1')
+
+    await waitFor(() => {
+      expect(window.location.search).toBe('')
+    })
+    expect(openAgentChatMock).toHaveBeenCalledTimes(1)
+    expect(navigateToChatMock).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it('opens cached chat immediately when host enters host-offline while online, without consuming cross-host targets', async () => {
+    await savedHostsStore().upsertHost(
+      { id: 'host-b', displayName: 'Host B', publicSpki: 'spki-b', generation: 1 },
+      [{ url: 'https://host-b.ts.net', kind: 'tailnet' }]
+    )
+    window.localStorage.setItem(LAST_HOST_ID_STORAGE_KEY, 'host-a')
+    sessionsRef.current = { 'chat-cached': { id: 'chat-cached' } }
+
+    const loc = mockBrowserLocation('https://tunnel.example/?host=host-b&chat=chat-cached')
+    try {
+      const { unmount } = renderHook(() => usePushDeepLink({ authFallbackTimeoutMs: 5_000 }))
+      await waitFor(() => {
+        expect(hostListeners.size).toBe(1)
+      })
+
+      // Host connection fails while browser is online: cross-host target must NOT be consumed.
+      connectionStateRef.current = 'host-offline'
+      useConnectionStatusStore.setState({ controlChannel: 'host-offline' })
+
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(openAgentChatMock).not.toHaveBeenCalled()
+      expect(navigateToChatMock).not.toHaveBeenCalled()
+      expect(loc.assign).not.toHaveBeenCalled()
+      expect(window.location.search).toBe('?host=host-b&chat=chat-cached')
+
+      // Once host-a recovers and authenticates, cross-host navigation proceeds.
+      hostIdRef.current = 'host-a'
+      for (const listener of hostListeners) listener('host-a')
+
+      await waitFor(() => {
+        expect(loc.assign).toHaveBeenCalledWith(
+          'https://host-b.ts.net/?host=host-b&chat=chat-cached'
+        )
+      })
+      unmount()
+    } finally {
+      loc.restore()
+    }
+  })
+
+  it('persists last authenticated host outside push dispatch so a cold offline restart resolves cached chat', async () => {
+    // Phase 1: ordinary online session at / (no push deep link in URL).
+    window.history.replaceState(null, '', '/')
+    const online = renderHook(() => usePushDeepLink())
+
+    await waitFor(() => {
+      expect(hostListeners.size).toBe(1)
+    })
+    hostIdRef.current = 'host-1'
+    for (const listener of hostListeners) listener('host-1')
+
+    expect(window.localStorage.getItem(LAST_HOST_ID_STORAGE_KEY)).toBe('host-1')
+    online.unmount()
+
+    // Phase 2: cold browser/PWA restart while offline (sessionStorage cleared,
+    // no live host, ambiguous saved-host routes on this origin).
+    __resetHostAuthenticationForTesting()
+    window.sessionStorage.clear()
+    hostIdRef.current = null
+    hostListeners.clear()
+    sessionsRef.current = { 'chat-cold': { id: 'chat-cold' } }
+    await savedHostsStore().upsertHost(
+      { id: 'host-stale', displayName: 'Host Stale', publicSpki: 'spki-s', generation: 1 },
+      [{ url: window.location.origin, kind: 'tunnel' }]
+    )
+    await savedHostsStore().upsertHost(
+      { id: 'host-1', displayName: 'Host 1', publicSpki: 'spki-1', generation: 1 },
+      [{ url: window.location.origin, kind: 'tunnel' }]
+    )
+
+    const onLineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine')
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    window.history.replaceState(null, '', '/?host=host-1&chat=chat-cold')
+    try {
+      const offline = renderHook(() => usePushDeepLink())
+      await waitFor(() => {
+        expect(openAgentChatMock).toHaveBeenCalledWith('chat-cold', 'push-deep-link')
+        expect(navigateToChatMock).toHaveBeenCalledWith('chat-cold')
+      })
+      offline.unmount()
+    } finally {
+      if (onLineDescriptor) {
+        Object.defineProperty(navigator, 'onLine', onLineDescriptor)
+      } else {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+      }
     }
   })
 })

@@ -8,6 +8,23 @@ import type {
 } from '@shared/types/generated/protocol'
 import { AcpTransportError, getAcpTransport } from './acp-transport'
 import { logFrontendError } from './log-api'
+import {
+  clearStoredSubscriptionForHost,
+  hasOtherEndpointOwner,
+  hideContentStorageKey,
+  PUSH_HIDE_CONTENT_STORAGE_KEY,
+  PUSH_SUBSCRIPTION_STORAGE_KEY,
+  PUSH_SUBSCRIPTIONS_STORAGE_KEY,
+  type PushStorage,
+  readStoredSubscriptionForHost,
+  writeStoredSubscription
+} from './push-storage'
+
+export {
+  PUSH_HIDE_CONTENT_STORAGE_KEY,
+  PUSH_SUBSCRIPTION_STORAGE_KEY,
+  PUSH_SUBSCRIPTIONS_STORAGE_KEY
+}
 
 export type PushState =
   | 'unsupported-insecure'
@@ -33,9 +50,6 @@ export const DENIED_PUSH_MESSAGE =
 export const NOT_APPROVED_PUSH_MESSAGE =
   'Approve this device on the host before turning on push notifications.'
 
-export const PUSH_SUBSCRIPTION_STORAGE_KEY = 'troupe.push.subscription'
-export const PUSH_HIDE_CONTENT_STORAGE_KEY = 'troupe.push.hideContent'
-
 export interface PushStatus {
   state: PushState
   hideContent: boolean
@@ -48,6 +62,7 @@ export interface PushClientTransport {
   pushConfig(): Promise<PushConfigReply>
   pushSubscribe(payload: PushSubscribePayload): Promise<PushSubscribeReply>
   pushUnsubscribe(payload: PushUnsubscribePayload): Promise<PushUnsubscribeReply>
+  getAuthenticatedHostId?(): string | null
 }
 
 interface PushNotificationApi {
@@ -84,15 +99,10 @@ interface PushServiceWorkerContainer {
   register?: (scriptURL: string) => Promise<PushServiceWorkerRegistration>
 }
 
-interface PushStorage {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-  removeItem(key: string): void
-}
-
 export interface PushEnvironment {
   isSecureContext?: boolean
   origin?: string
+  hostId?: string | null
   userAgent?: string
   platform?: string
   maxTouchPoints?: number
@@ -103,12 +113,6 @@ export interface PushEnvironment {
   Notification?: PushNotificationApi | null
   storage?: PushStorage | null
   transport?: PushClientTransport | null
-}
-
-interface StoredPushSubscription {
-  id: string
-  endpoint: string
-  hideContent: boolean
 }
 
 function resolveEnv(overrides?: PushEnvironment) {
@@ -123,6 +127,11 @@ function resolveEnv(overrides?: PushEnvironment) {
       overrides?.isSecureContext ??
       (win && typeof win.isSecureContext === 'boolean' ? win.isSecureContext : false),
     origin: overrides?.origin ?? win?.location?.origin ?? '',
+    hasExplicitHostId: Boolean(overrides && 'hostId' in overrides),
+    hostId:
+      overrides && 'hostId' in overrides && typeof overrides.hostId === 'string' && overrides.hostId
+        ? overrides.hostId
+        : null,
     userAgent: overrides?.userAgent ?? nav?.userAgent ?? '',
     platform: overrides?.platform ?? nav?.platform ?? '',
     maxTouchPoints: overrides?.maxTouchPoints ?? nav?.maxTouchPoints ?? 0,
@@ -165,8 +174,24 @@ function defaultTransport(): PushClientTransport {
   return {
     pushConfig: () => transport.pushConfig!(),
     pushSubscribe: (payload) => transport.pushSubscribe!(payload),
-    pushUnsubscribe: (payload) => transport.pushUnsubscribe!(payload)
+    pushUnsubscribe: (payload) => transport.pushUnsubscribe!(payload),
+    getAuthenticatedHostId: () => transport.getAuthenticatedHostId?.() ?? null
   }
+}
+
+function resolveCurrentHostId(
+  resolved: ReturnType<typeof resolveEnv>,
+  transport?: PushClientTransport | null
+): string | null {
+  if (resolved.hasExplicitHostId) {
+    return resolved.hostId
+  }
+  const fromTransport = transport?.getAuthenticatedHostId?.() ?? null
+  if (fromTransport) return fromTransport
+  if (!resolved.transport) {
+    return getAcpTransport().getAuthenticatedHostId?.() ?? null
+  }
+  return null
 }
 
 export function isIosBrowser(env?: PushEnvironment): boolean {
@@ -321,66 +346,37 @@ export function serializePushSubscription(sub: PushBrowserSubscription): Protoco
   }
 }
 
-function readStoredSubscription(storage: PushStorage | null): StoredPushSubscription | null {
-  if (!storage) return null
-  try {
-    const raw = storage.getItem(PUSH_SUBSCRIPTION_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<StoredPushSubscription>
-    if (typeof parsed.id !== 'string' || !parsed.id || typeof parsed.endpoint !== 'string') {
-      return null
-    }
-    return {
-      id: parsed.id,
-      endpoint: parsed.endpoint,
-      hideContent: typeof parsed.hideContent === 'boolean' ? parsed.hideContent : true
-    }
-  } catch {
-    return null
-  }
-}
-
-function writeStoredSubscription(
-  storage: PushStorage | null,
-  record: StoredPushSubscription
-): void {
-  if (!storage) return
-  try {
-    storage.setItem(PUSH_SUBSCRIPTION_STORAGE_KEY, JSON.stringify(record))
-  } catch {
-    // Private mode / quota exceeded; live state still updates.
-  }
-}
-
-function clearStoredSubscription(storage: PushStorage | null): void {
-  if (!storage) return
-  try {
-    storage.removeItem(PUSH_SUBSCRIPTION_STORAGE_KEY)
-  } catch {
-    // Ignore storage removal errors.
-  }
-}
-
-/** Hide message content defaults to ON for privacy. */
+/** Hide message content defaults to ON for privacy, scoped per authenticated host. */
 export function readPushHideContent(env?: PushEnvironment): boolean {
-  const { storage } = resolveEnv(env)
+  const resolved = resolveEnv(env)
+  const { storage } = resolved
   if (!storage) return true
+  const hostId = resolveCurrentHostId(resolved, resolved.transport)
   try {
-    const raw = storage.getItem(PUSH_HIDE_CONTENT_STORAGE_KEY)
+    const raw = storage.getItem(hideContentStorageKey(hostId))
     if (raw === 'false') return false
     if (raw === 'true') return true
-    const stored = readStoredSubscription(storage)
+    const stored = readStoredSubscriptionForHost(storage, hostId)
     return stored ? stored.hideContent : true
   } catch {
     return true
   }
 }
 
-export function writePushHideContent(hideContent: boolean, env?: PushEnvironment): void {
-  const { storage } = resolveEnv(env)
+export function writePushHideContent(
+  hideContent: boolean,
+  env?: PushEnvironment,
+  hostIdOverride?: string | null
+): void {
+  const resolved = resolveEnv(env)
+  const { storage } = resolved
   if (!storage) return
+  const hostId =
+    hostIdOverride !== undefined
+      ? hostIdOverride
+      : resolveCurrentHostId(resolved, resolved.transport)
   try {
-    storage.setItem(PUSH_HIDE_CONTENT_STORAGE_KEY, hideContent ? 'true' : 'false')
+    storage.setItem(hideContentStorageKey(hostId), hideContent ? 'true' : 'false')
   } catch {
     // Ignore storage write errors.
   }
@@ -444,11 +440,24 @@ export async function getPushStatus(env?: PushEnvironment): Promise<PushStatus> 
       message: pushStateMessage(support)
     }
   }
-  const stored = readStoredSubscription(resolved.storage)
+  const hostId = resolveCurrentHostId(resolved, resolved.transport)
+  if (!hostId) {
+    return {
+      state: 'off',
+      hideContent,
+      subscriptionId: null
+    }
+  }
+  const stored = readStoredSubscriptionForHost(resolved.storage, hostId)
   try {
     const registration = await getExistingRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
-    if (browserSub && stored && browserSub.endpoint === stored.endpoint) {
+    if (
+      browserSub &&
+      stored &&
+      stored.hostId === hostId &&
+      browserSub.endpoint === stored.endpoint
+    ) {
       return {
         state: 'on',
         hideContent,
@@ -488,7 +497,6 @@ export async function subscribeToPush(options?: {
   const env = options?.env
   const resolved = resolveEnv(env)
   const hideContent = options?.hideContent ?? readPushHideContent(env)
-  writePushHideContent(hideContent, env)
 
   const support = detectPushSupport(env)
   if (support !== 'supported') {
@@ -557,7 +565,16 @@ export async function subscribeToPush(options?: {
       origin: resolved.origin,
       hideContent
     })
+    const hostId = resolveCurrentHostId(resolved, transport)
+    if (!hostId) {
+      throw new AcpTransportError(
+        'AUTH_HOST_UNKNOWN',
+        'Could not determine authenticated host for push subscription.'
+      )
+    }
+    writePushHideContent(hideContent, env, hostId)
     writeStoredSubscription(resolved.storage, {
+      hostId,
       id: reply.id,
       endpoint: subscription.endpoint,
       hideContent
@@ -565,7 +582,7 @@ export async function subscribeToPush(options?: {
     void logFrontendError({
       level: 'info',
       source: 'push',
-      message: `Web Push subscription enabled (hideContent=${hideContent})`
+      message: `Web Push subscription enabled for host ${hostId} (hideContent=${hideContent})`
     })
     return {
       state: 'on',
@@ -589,38 +606,49 @@ export async function subscribeToPush(options?: {
   }
 }
 
-/** Turn off Web Push notifications on this device and remove the host subscription. */
+/** Turn off Web Push notifications on this device for the current authenticated host. */
 export async function unsubscribeFromPush(options?: {
   env?: PushEnvironment
 }): Promise<PushStatus> {
   const env = options?.env
   const resolved = resolveEnv(env)
   const hideContent = readPushHideContent(env)
-  const stored = readStoredSubscription(resolved.storage)
+  const hostId = resolveCurrentHostId(resolved, resolved.transport)
+  const stored = readStoredSubscriptionForHost(resolved.storage, hostId)
+
+  if (!hostId || !stored) {
+    return {
+      state: 'off',
+      hideContent,
+      subscriptionId: null
+    }
+  }
 
   try {
-    if (stored?.id) {
-      const transport = resolved.transport ?? defaultTransport()
-      try {
-        await transport.pushUnsubscribe({ id: stored.id })
-      } catch (error: unknown) {
-        // Already removed on the host (e.g. 410 Gone or rotated) — finish local cleanup.
-        if (extractErrorCode(error) !== 'PUSH_NOT_FOUND') {
-          throw error
-        }
+    const transport = resolved.transport ?? defaultTransport()
+    try {
+      await transport.pushUnsubscribe({ id: stored.id })
+    } catch (error: unknown) {
+      // Already removed on the host (e.g. 410 Gone or rotated) — finish local cleanup.
+      if (extractErrorCode(error) !== 'PUSH_NOT_FOUND') {
+        throw error
       }
     }
 
+    clearStoredSubscriptionForHost(resolved.storage, hostId)
     const registration = await getExistingRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
-    if (browserSub) {
+    if (
+      browserSub &&
+      browserSub.endpoint === stored.endpoint &&
+      !hasOtherEndpointOwner(resolved.storage, hostId, browserSub.endpoint)
+    ) {
       await browserSub.unsubscribe()
     }
-    clearStoredSubscription(resolved.storage)
     void logFrontendError({
       level: 'info',
       source: 'push',
-      message: 'Web Push subscription disabled'
+      message: `Web Push subscription disabled for host ${hostId}`
     })
     return {
       state: 'off',
@@ -637,14 +665,14 @@ export async function unsubscribeFromPush(options?: {
     return {
       state: 'error',
       hideContent,
-      subscriptionId: stored?.id ?? null,
+      subscriptionId: stored.id,
       errorCode: code,
       message: pushErrorMessage(code, error instanceof Error ? error.message : undefined)
     }
   }
 }
 
-/** Persist the hideContent preference and sync it with the host if subscribed. */
+/** Persist the hideContent preference and sync it with the current host if subscribed. */
 export async function updatePushHideContent(
   hideContent: boolean,
   options?: { env?: PushEnvironment }
@@ -653,8 +681,9 @@ export async function updatePushHideContent(
   const resolved = resolveEnv(env)
 
   const current = await getPushStatus(env)
-  if (current.state !== 'on') {
-    writePushHideContent(hideContent, env)
+  const hostId = resolveCurrentHostId(resolved, resolved.transport)
+  if (current.state !== 'on' || !hostId) {
+    writePushHideContent(hideContent, env, hostId)
     return { ...current, hideContent }
   }
 
@@ -662,8 +691,8 @@ export async function updatePushHideContent(
     const registration = await getExistingRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
     if (!browserSub) {
-      clearStoredSubscription(resolved.storage)
-      writePushHideContent(hideContent, env)
+      clearStoredSubscriptionForHost(resolved.storage, hostId)
+      writePushHideContent(hideContent, env, hostId)
       return { state: 'off', hideContent, subscriptionId: null }
     }
     const transport = resolved.transport ?? defaultTransport()
@@ -673,8 +702,9 @@ export async function updatePushHideContent(
       origin: resolved.origin,
       hideContent
     })
-    writePushHideContent(hideContent, env)
+    writePushHideContent(hideContent, env, hostId)
     writeStoredSubscription(resolved.storage, {
+      hostId,
       id: reply.id,
       endpoint: subscription.endpoint,
       hideContent

@@ -5,6 +5,7 @@ import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { SettingsRow, settingsDescriptionId } from '@/components/settings/SettingsRow'
 import { SettingsSwitchRow } from '@/components/settings/SettingsSwitchRow'
 import { ADMIN_OFF_MESSAGE, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
+import { getAcpTransport } from '@/lib/acp-transport'
 import {
   detectPushSupport,
   getPushStatus,
@@ -56,12 +57,19 @@ function PushNotificationsCardInner(): React.JSX.Element {
 
   useEffect(() => {
     let cancelled = false
-    const startGen = interactionGenRef.current
-    void getPushStatus().then((next) => {
-      if (!cancelled && interactionGenRef.current === startGen) setStatus(next)
+    const refresh = (): void => {
+      const startGen = interactionGenRef.current
+      void getPushStatus().then((next) => {
+        if (!cancelled && interactionGenRef.current === startGen) setStatus(next)
+      })
+    }
+    refresh()
+    const unsubscribeHost = getAcpTransport().onAuthenticatedHostChange?.(() => {
+      refresh()
     })
     return () => {
       cancelled = true
+      unsubscribeHost?.()
     }
   }, [])
 

@@ -11,6 +11,12 @@ import {
 } from './saved-hosts'
 
 export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
+/**
+ * Maximum time to wait for live host authentication before falling back to an
+ * already-cached local chat when the browser reports online but the host is
+ * unreachable (powered off, tunnel 502, stalled handshake).
+ */
+export const HOST_AUTH_OFFLINE_FALLBACK_MS = 3_000
 
 /** Persist the last authenticated host id for this origin so offline deep links can match it. */
 export function rememberLastHostId(hostId: string): void {
@@ -182,6 +188,23 @@ export function buildSavedHostDeepLinkUrl(
   return url
 }
 
+export async function resolveStoredHostId(
+  deps: Pick<PushDeepLinkDeps, 'getStoredHostId' | 'findSavedHostIdForOrigin' | 'origin'>
+): Promise<string | null> {
+  const stored = deps.getStoredHostId()
+  if (stored) return stored
+
+  if (deps.origin) {
+    try {
+      const matched = await deps.findSavedHostIdForOrigin(deps.origin)
+      if (matched) return matched
+    } catch {
+      // Saved-hosts store unavailable; fall through to pending host state.
+    }
+  }
+  return null
+}
+
 export async function resolveCurrentHostId(
   deps: Pick<
     PushDeepLinkDeps,
@@ -200,18 +223,35 @@ export async function resolveCurrentHostId(
   // stale host or ping-pong when an origin was reassigned to a different host.
   if (deps.isOnline()) return null
 
-  const stored = deps.getStoredHostId()
-  if (stored) return stored
+  return resolveStoredHostId(deps)
+}
 
-  if (deps.origin) {
-    try {
-      const matched = await deps.findSavedHostIdForOrigin(deps.origin)
-      if (matched) return matched
-    } catch {
-      // Saved-hosts store unavailable; fall through to pending host state.
-    }
+/**
+ * Fallback for the host-down / unreachable-tunnel case while `navigator.onLine`
+ * is still true: uses stored/saved host identity ONLY to open an already-cached
+ * chat for the matching host, without consuming cross-host targets or stripping
+ * deep-link params before live authentication succeeds.
+ */
+export async function handleOfflineCachedDeepLinkFallback(
+  target: PushDeepLinkTarget,
+  deps: PushDeepLinkDeps
+): Promise<'opened-cached' | 'pending-host'> {
+  if (deps.getAuthenticatedHostId()) return 'pending-host'
+  if (!target.chatId || !deps.hasCachedSession(target.chatId)) return 'pending-host'
+
+  if (target.hostId) {
+    const storedHostId = await resolveStoredHostId(deps)
+    if (!storedHostId || storedHostId !== target.hostId) return 'pending-host'
   }
-  return null
+
+  void logFrontendError({
+    level: 'info',
+    source: 'push-deep-link',
+    message: `Host unreachable while online; opening cached chat ${target.chatId} from stored host state`
+  })
+  deps.openCachedChat(target.chatId)
+  deps.navigateToChat(target.chatId)
+  return 'opened-cached'
 }
 
 /**
