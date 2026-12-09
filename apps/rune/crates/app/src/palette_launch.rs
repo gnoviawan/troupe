@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use model::prefs::REDACTED;
 use model::settings::palette::{Category, Row};
 use model::settings::profiles::Profile;
 use troupe_protocol::terminal::{TerminalKind, TerminalSpawnOptions};
@@ -80,7 +81,7 @@ impl State {
             .into_iter()
             .flatten()
             .find(|s| !s.is_empty());
-        let mut env = project_env(&project);
+        let mut env = project_env(self, &project);
         env.extend(profile.env.iter().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned))));
         // `spawnTerminalInPane`: a program spawn skips the shell's login flag, so only args make one.
         let options = match shell {
@@ -100,7 +101,7 @@ impl State {
         let Some(project) = self.active_project().cloned() else { return };
         self.leave_ssh_workspace_if_open();
         self.leave_quick_view("launch-agent");
-        let env = project_env(&project);
+        let env = project_env(self, &project);
         let options = TerminalSpawnOptions {
             program: Some(AGENT_PROGRAM.to_owned()),
             args: Some(Vec::new()),
@@ -116,14 +117,23 @@ impl State {
 }
 
 /// `passThroughProjectEnv`: the project's variables, blank keys skipped.
-fn project_env(project: &model::projects::Project) -> BTreeMap<String, String> {
+/// A secret that is still `[REDACTED]` has not been read from the keychain,
+/// unless that text was the value the keychain returned. The placeholder is
+/// left out. A loaded secret is passed.
+fn project_env(s: &State, project: &model::projects::Project) -> BTreeMap<String, String> {
     project
         .client
         .env_vars
         .iter()
         .flatten()
-        .filter(|v| !v.key.trim().is_empty())
-        .map(|v| (v.key.clone(), v.value.clone()))
+        .filter(|var| !var.key.trim().is_empty())
+        .filter_map(|var| {
+            if var.is_secret == Some(true) && var.value == REDACTED {
+                let value = s.loaded_project_secret(&project.id, &var.key)?;
+                return Some((var.key.clone(), value.to_owned()));
+            }
+            Some((var.key.clone(), var.value.clone()))
+        })
         .collect()
 }
 

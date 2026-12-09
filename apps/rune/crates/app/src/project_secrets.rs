@@ -710,6 +710,16 @@ impl State {
         false
     }
 
+    /// The keychain value already read for this secret, when the project row
+    /// still shows the placeholder.
+    pub(crate) fn loaded_project_secret(&self, project_id: &str, key: &str) -> Option<&str> {
+        self.secrets
+            .held
+            .iter()
+            .find(|slot| slot.project_id == project_id && slot.key == key)
+            .map(|slot| slot.value.as_str())
+    }
+
     fn known_has_secret(&self, name: &SecretName) -> bool {
         self.projects
             .prefs
