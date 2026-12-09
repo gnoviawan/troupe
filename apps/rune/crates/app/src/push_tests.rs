@@ -54,7 +54,7 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     assert_eq!(s.push_status(), PushStatus::Native);
     assert_eq!(s.push_status().disabled_reason(s.push.approval), None);
 
-    let mut s = web_state();
+    s = web_state();
     assert_eq!(s.push_status(), PushStatus::Off);
     assert!(s.push.hide_content, "hideContent defaults to true");
 
@@ -68,7 +68,7 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     );
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_INSECURE));
 
-    let mut s = web_state();
+    s = web_state();
     s.push.env.is_ios = true;
     s.push.env.is_standalone = false;
     s.push.env.push_manager = false;
@@ -83,7 +83,7 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     s.push.env.push_manager = true;
     assert_eq!(s.push_status(), PushStatus::Off);
 
-    let mut s = web_state();
+    s = web_state();
     s.push.env.service_worker = false;
     assert_eq!(s.push_status(), PushStatus::Unsupported);
     assert_eq!(
@@ -92,11 +92,11 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     );
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_UNSUPPORTED));
 
-    let mut s = web_state();
+    s = web_state();
     s.push.env.push_manager = false;
     assert_eq!(s.push_status(), PushStatus::Unsupported);
 
-    let mut s = web_state();
+    s = web_state();
     s.push.env.permission = PermissionState::Denied;
     assert_eq!(s.push_status(), PushStatus::Denied);
     assert_eq!(
@@ -107,12 +107,12 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     );
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_DENIED));
 
-    let mut s = web_state();
+    s = web_state();
     s.first_run.remote_policy = Some("off".into());
     assert_eq!(s.push_status(), PushStatus::PolicyOff);
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_POLICY_OFF));
 
-    let mut s = web_state();
+    s = web_state();
     s.apply(Output::DeviceWaiting { approval_code: None });
     assert_eq!(s.push_status(), PushStatus::NotApproved);
     assert_eq!(
@@ -129,7 +129,7 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     assert_eq!(s.push_status(), PushStatus::NotApproved);
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_REVOKED));
 
-    let mut s = web_state();
+    s = web_state();
     s.push.subscription_id = Some("sub-1".into());
     assert_eq!(s.push_status(), PushStatus::On);
 }
@@ -218,7 +218,7 @@ fn toggle_in_disabled_state_does_nothing_and_pending_error_disables_push() {
     s.push_toggle();
     assert!(s.sync.sent.is_empty());
 
-    let mut s = web_state();
+    s = web_state();
     s.push_toggle();
     let config_call = match &s.sync.sent[0] {
         Command::Call { call, .. } => *call,
@@ -305,9 +305,9 @@ fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
     assert_eq!(s.chat_route.pending.as_deref(), Some("s1"));
 
     // A mismatched host does not open a colliding chat id on the wrong host.
-    let mut other = State::default();
-    other.push_deep_link_start("?host=host-2&chat=s1");
-    other.apply(Output::Authenticated(AuthenticatedReply {
+    s = State::default();
+    s.push_deep_link_start("?host=host-2&chat=s1");
+    s.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(AuthHost {
             id: "host-1".into(),
             public_spki: "spki-1".into(),
@@ -316,8 +316,8 @@ fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
         }),
         ..Default::default()
     }));
-    assert_eq!(other.chat_route.pending, None);
-    assert_eq!(other.push.pending_deep_link, None);
+    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.push.pending_deep_link, None);
 
     // Sanity check literal privacy constants exist for Step 2.
     assert_eq!(HIDDEN_TITLE, "Troupe");
@@ -435,8 +435,8 @@ fn native_notifications_show_details_when_hide_content_is_off() {
     );
 }
 
-fn open_preferences(s: State) -> Runtime<State> {
-    let mut rt = runtime_with(s, (1280.0, 2000.0));
+fn open_preferences(s: State) -> Box<Runtime<State>> {
+    let mut rt = Box::new(runtime_with(s, (1280.0, 2000.0)));
     rt.update_if(|s, _| {
         s.open_settings(Some("preferences"));
         true
@@ -461,8 +461,7 @@ fn element_by_key(rt: &Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
 }
 
 #[test]
-fn settings_notifications_renders_all_web_states_with_exact_wording() {
-    // 1. Ready (Off): toggle enabled, hide content checked by default.
+fn settings_notifications_ready_state_renders_and_handles_gestures() {
     let mut s = loaded();
     s.push.env = web_env();
     s.push.approval = DeviceApproval::Approved;
@@ -491,8 +490,10 @@ fn settings_notifications_renders_all_web_states_with_exact_wording() {
             .iter()
             .any(|c| matches!(c, Command::Call { kind: WsRequestType::PushConfig, .. }))
     );
+}
 
-    // 2. Insecure context: exact wording & disabled switch (tap sends nothing).
+#[test]
+fn settings_notifications_insecure_state_renders_exact_wording() {
     let mut s = loaded();
     s.push.env = web_env();
     s.push.env.secure_context = false;
@@ -507,8 +508,10 @@ fn settings_notifications_renders_all_web_states_with_exact_wording() {
     tap(&mut rt, "push-notifications-switch");
     assert_eq!(rt.state.sync.sent.len(), before);
     assert_eq!(rt.state.push_status(), PushStatus::Insecure);
+}
 
-    // 3. iOS not installed: exact wording & disabled switch.
+#[test]
+fn settings_notifications_ios_not_installed_renders_exact_wording() {
     let mut s = loaded();
     s.push.env = web_env();
     s.push.env.is_ios = true;
@@ -525,8 +528,10 @@ fn settings_notifications_renders_all_web_states_with_exact_wording() {
     tap(&mut rt, "push-notifications-switch");
     assert_eq!(rt.state.sync.sent.len(), before);
     assert_eq!(rt.state.push_status(), PushStatus::IosNotInstalled);
+}
 
-    // 4. Policy off: disabled with reason.
+#[test]
+fn settings_notifications_policy_off_disables_controls_with_reason() {
     let mut s = loaded();
     s.push.env = web_env();
     s.push.approval = DeviceApproval::Approved;
@@ -538,8 +543,10 @@ fn settings_notifications_renders_all_web_states_with_exact_wording() {
     assert_eq!(rt.state.sync.sent.len(), before);
     tap(&mut rt, "push-hide-content");
     assert!(rt.state.push.hide_content, "hideContent stays locked when policy is off");
+}
 
-    // 5. Device not approved: disabled with reason.
+#[test]
+fn settings_notifications_not_approved_disables_controls_with_reason() {
     let mut s = loaded();
     s.push.env = web_env();
     s.push.approval = DeviceApproval::Pending;
