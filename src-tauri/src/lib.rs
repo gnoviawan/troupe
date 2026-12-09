@@ -57,6 +57,7 @@ mod migrations;
 mod native_frame_rate;
 mod path_validation;
 // Console-window hiding + Windows kill-on-close Job Objects for spawned processes.
+mod chat_image;
 mod link_preview;
 mod process_util;
 mod project_icon;

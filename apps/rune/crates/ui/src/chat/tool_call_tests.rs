@@ -139,6 +139,7 @@ mod drawn {
             images: Some(&images),
             mcp_server: None,
             mcp_image: None,
+            clips: None,
         };
         let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)

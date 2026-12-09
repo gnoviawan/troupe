@@ -9,6 +9,7 @@ use theme::icons as i;
 
 use super::dnd::{DropTarget, Side};
 use super::view::{ChatTabStatus, Ctx, tab_key};
+use crate::editor::EditorSlot;
 use super::{Request, TabDrag};
 use crate::overlay::{Menu, MenuItem};
 use crate::paint::shadows;
@@ -196,7 +197,21 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
 
     let lens = ctx.lens;
     let tab_id = tab.id().to_owned();
-    let close_label = "Close tab";
+    let slot = match tab {
+        Tab::Editor { file_path, .. } => (ctx.editor_slot)(file_path),
+        _ => EditorSlot::Idle,
+    };
+    let file_name = match tab {
+        Tab::Editor { file_path, .. } => file_path.rsplit(['/', '\\']).next().unwrap_or(file_path),
+        _ => "",
+    };
+    // `EditorTab`: Saving / Reloading replace the mark, and saved is a check that still closes.
+    let close_label = match slot {
+        EditorSlot::Saving => "Saving file".to_owned(),
+        EditorSlot::Reloading => "Reloading file".to_owned(),
+        EditorSlot::Saved => format!("Close {file_name}"),
+        EditorSlot::Idle => "Close tab".to_owned(),
+    };
     let mut close_slot = row().w(24.0).h(32.0).center();
     if dirty {
         close_slot = close_slot.child(
@@ -209,23 +224,28 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .a11y_hidden(),
         );
     }
-    let close_ink = icon(&i::X, 11.0)
-        .color(c.muted_foreground)
-        .group_color(c.foreground)
-        .a11y_hidden();
+    let close_ink = match slot {
+        EditorSlot::Saving | EditorSlot::Reloading => crate::Spinner::new()
+            .size(12.0)
+            .decorative()
+            .build(c.muted_foreground, ctx.still)
+            .key(format!("tab-busy-{}", tab.id())),
+        EditorSlot::Saved => icon(&i::CHECK, 12.0).color(c.success).key(format!("tab-saved-{}", tab.id())),
+        EditorSlot::Idle => icon(&i::X, 11.0).color(c.muted_foreground).group_color(c.foreground).a11y_hidden(),
+    };
     let close_id = tab_id.clone();
     let close_pane = leaf.id.clone();
     let close = row()
         .key(format!("tab-close-{}", tab.id()))
         .role("button")
-        .label(close_label)
+        .label(close_label.clone())
         .help(close_label)
         .size(16.0, 16.0)
         .radius(6.0)
         .center()
         .focusable(active && !close_guarded)
         .disabled(close_guarded)
-        .group_opacity(if active && !dirty { 1.0 } else { 0.0 }, 1.0)
+        .group_opacity(if matches!(slot, EditorSlot::Saved) || (active && !dirty) { 1.0 } else { 0.0 }, 1.0)
         .child(close_ink)
         .on_press(move |s: &mut S| {
             if close_guarded {

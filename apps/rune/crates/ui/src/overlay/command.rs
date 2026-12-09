@@ -115,17 +115,8 @@ impl<'a> Command<'a> {
         if let Some(h) = self.edit_handler {
             field = h(field);
         }
-        let band = row()
-            .key("band")
-            .w_full()
-            .h(band + 1.0)
-            .px(12.0)
-            .pb(1.0)
-            .items_center()
-            .gap(8.0)
-            .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-            .child(icon(search, glyph).color(c.foreground).opacity(0.5).a11y_hidden())
-            .child(field);
+        // `CommandInput`'s `BAND_FOCUS_CLASS`: the hairline turns `focus-ring` while the field has focus.
+        let band = crate::base::panel_styles::focus_band(t, "band", band + 1.0, 12.0, vec![icon(search, glyph).color(c.foreground).opacity(0.5).a11y_hidden(), field]);
         let mut list = col().key("list").role("listbox").label("Suggestions").focus_group().w_full().items_stretch();
         let mut any = false;
         for (g, (heading, items)) in self.groups.into_iter().enumerate() {

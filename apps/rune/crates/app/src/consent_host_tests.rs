@@ -1,10 +1,11 @@
 //! The Computer Use consent corner host (`ComuConsentCardHost`) and the consent cards' arming
 //! (`useConsentArmed`).
 
+use client::ws::Output;
 use model::acp::Event;
 use rune::{Key, KeyEvent, Mods, Runtime};
-use serde_json::json;
-use troupe_protocol::ws::WsRequestType;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{SessionSnapshotEvent, SessionSubscribeReply, WsRequestType};
 
 use crate::State;
 use crate::consent_host::Surface;
@@ -384,4 +385,144 @@ fn every_modal_surface_is_noted_for_the_corner_host() {
     assert!(raw.is_empty(), "raw El::modal calls skip the corner host: {raw:?}");
     let helper = std::fs::read_to_string(crates.join("ui/src/overlay/mod.rs")).expect("the overlay module");
     assert_eq!(raw_modal_calls(&helper), [MODAL_HELPER], "the helper makes the one direct call");
+}
+
+fn comu_permission(session: &str, request: &str) -> Value {
+    json!({
+        "agentId": "agent-1", "sessionId": session, "requestId": request,
+        "options": [{ "optionId": "allow_session" }, { "optionId": "deny" }],
+        "_meta": { "termul": { "origin_kind": "comu", "comu": { "appName": "Notes", "appId": "com.apple.Notes", "toolName": "comu_click" } } },
+    })
+}
+
+fn browser_permission(session: &str, request: &str) -> Value {
+    json!({
+        "agentId": "agent-1", "sessionId": session, "requestId": request,
+        "options": [{ "optionId": "allow_session" }, { "optionId": "deny" }],
+        "_meta": { "termul": { "origin_kind": "browser", "browser": {
+            "origin": "https://example.com", "targetUrl": "https://example.com/login", "action": "password_submit",
+        } } },
+    })
+}
+
+fn approval(session: &str, request: &str) -> Value {
+    json!({
+        "agentId": "agent-1", "sessionId": session, "requestId": request,
+        "toolCall": { "toolCallId": "tc-1", "title": "Run tests" },
+        "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }],
+    })
+}
+
+fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscribeReply {
+    SessionSubscribeReply {
+        session_id: session.into(),
+        replayed: 0,
+        log_epoch: "e".into(),
+        head_seq: 0,
+        pending_permissions: permissions,
+        pending_questions: None,
+        pending_elicitations: None,
+        pending_mcp_installs: None,
+        comu_state: None,
+    }
+}
+
+fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEvent {
+    SessionSnapshotEvent {
+        session_id: session.into(),
+        watermark: 40,
+        head_seq: 40,
+        log_epoch: "e".into(),
+        events: Vec::new(),
+        pending_permissions: permissions,
+        pending_questions: None,
+        pending_elicitations: None,
+        pending_mcp_installs: None,
+        comu_state: None,
+    }
+}
+
+#[test]
+fn a_resubscribe_restores_a_computer_use_consent_the_history_watermark_hides() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.chat.acp.book.history_watermarks.insert("chat-1".into(), 40.0);
+        let event = json!({ "_onPermissionRequest": [comu_permission("chat-1", "host:comu-replay"), 12] });
+        s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
+    });
+    assert!(rt.state.chat.acp.pending_comu_consents.is_empty(), "seq 12 is history: the card is not installed");
+    set(&mut rt, |s| {
+        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-replay")]))));
+    });
+    assert!(present(&rt, "comu-consent-host:comu-replay"), "the list restores the card in the open chat");
+    assert!(!present(&rt, "comu-consent-card-host"), "the chat hosts it: no corner copy");
+}
+
+#[test]
+fn a_snapshot_restores_a_computer_use_consent_into_the_corner_when_its_chat_is_hidden() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+        s.apply(Output::Snapshot(snapshot("chat-2", Some(vec![comu_permission("chat-2", "host:comu-7")]))));
+    });
+    assert!(present(&rt, "comu-consent-card-host"), "chat-2 is not on screen: the corner hosts the restored card");
+    assert!(present(&rt, "comu-consent-corner-host:comu-7"));
+    assert!(!present(&rt, "comu-consent-host:comu-7"), "no in-chat copy");
+}
+
+#[test]
+fn a_resubscribe_drops_a_consent_the_host_no_longer_holds_and_keeps_another_chat() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
+        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-1")]))));
+        s.apply(Output::Subscribed(subscribed("chat-2", Some(vec![comu_permission("chat-2", "host:comu-2")]))));
+    });
+    assert!(present(&rt, "comu-consent-host:comu-1"));
+    assert!(present(&rt, "comu-consent-corner-host:comu-2"));
+    set(&mut rt, |s| {
+        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![]))));
+    });
+    assert!(!present(&rt, "comu-consent-host:comu-1"), "the host dropped chat-1's ticket");
+    assert!(present(&rt, "comu-consent-corner-host:comu-2"), "chat-2's ticket stays");
+}
+
+#[test]
+fn a_missing_permission_list_leaves_the_consent_card() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-1")]))));
+        s.apply(Output::Subscribed(subscribed("chat-1", None)));
+    });
+    assert!(present(&rt, "comu-consent-host:comu-1"), "no list: the card stays");
+}
+
+#[test]
+fn a_consent_whose_answer_is_in_flight_is_not_restored() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-9")]))));
+    });
+    arm_consents(&mut rt);
+    tap(&mut rt, "comu-consent-allow_session");
+    assert!(!present(&rt, "comu-consent-host:comu-9"), "the answer takes the card down");
+    set(&mut rt, |s| {
+        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-9")]))));
+    });
+    assert!(!present(&rt, "comu-consent-host:comu-9"), "the answer is still in flight: the list does not bring the card back");
+}
+
+#[test]
+fn a_resubscribe_restores_a_browser_consent_and_an_agent_approval() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        s.chat.acp.book.history_watermarks.insert("chat-1".into(), 40.0);
+        s.apply(Output::Subscribed(subscribed(
+            "chat-1",
+            Some(vec![browser_permission("chat-1", "host:ticket-1"), approval("chat-1", "perm-1")]),
+        )));
+    });
+    assert!(present(&rt, "browser-consent-host:ticket-1"), "the browser consent is back in the chat");
+    assert!(rt.state.chat.acp.pending_permissions.contains_key("perm-1"), "the approval is back");
+    assert!(!rt.state.chat.acp.pending_permissions.contains_key("host:ticket-1"), "the browser ticket is not an approval");
 }

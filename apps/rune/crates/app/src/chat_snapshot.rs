@@ -30,12 +30,14 @@ impl State {
     /// Install `snapshot` into the chat: transcript, turn, and watermark.
     pub(crate) fn install_snapshot(&mut self, snapshot: SessionSnapshotEvent) {
         let session_id = snapshot.session_id.clone();
+        let pending_permissions = snapshot.pending_permissions.clone();
         let pending_questions = snapshot.pending_questions.clone();
         let pending_elicitations = snapshot.pending_elicitations.clone();
         self.comu_recovered(&session_id, snapshot.comu_state.as_ref());
         self.replay_mcp_installs(&session_id, snapshot.pending_mcp_installs.clone());
         // Before the fold, so a snapshot with no chat still holds the prompts.
         // The fold puts the pre-snapshot prompts back, so the host lists are applied again after.
+        self.replay_pending_permissions(&session_id, pending_permissions.clone());
         self.replay_pending_questions(&session_id, pending_questions.clone());
         self.replay_pending_elicitations(&session_id, pending_elicitations.clone());
         if !self.chat.acp.sessions.contains_key(&session_id) {
@@ -57,6 +59,7 @@ impl State {
             self.install_snapshot_events(&session_id, snapshot.events);
         }
         // The fold puts this chat's old prompts back. The host lists are the authority.
+        self.replay_pending_permissions(&session_id, pending_permissions);
         self.replay_pending_questions(&session_id, pending_questions);
         self.replay_pending_elicitations(&session_id, pending_elicitations);
         self.note_snapshot_watermark(&session_id, snapshot.watermark);

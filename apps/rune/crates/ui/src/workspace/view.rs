@@ -76,6 +76,8 @@ pub struct Slots<'a> {
     /// An editor path is saving or reloading: its Close items are disabled and it is left
     /// out of bulk-close targets (`busyEditorPathSet`).
     pub editor_busy: &'a dyn Fn(&str) -> bool,
+    /// The editor tab's close slot: Saving, Reloading, the saved check, or the close mark.
+    pub editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     /// A terminal close is already in flight (`closingTerminalIds`).
     pub terminal_closing: &'a dyn Fn(&str) -> bool,
     /// Why a chat's Reload this chat is unavailable, or None when enabled.
@@ -101,6 +103,7 @@ pub(super) struct Ctx<'a, S> {
     pub(super) chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
     pub(super) still: bool,
     pub(super) editor_busy: &'a dyn Fn(&str) -> bool,
+    pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
     pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
     pub(super) launcher: &'a dyn Fn() -> El,
@@ -174,6 +177,7 @@ pub fn view<S: 'static>(
         chat_tab: slots.chat_tab,
         still: cx.is_reduced_motion(),
         editor_busy: slots.editor_busy,
+        editor_slot: slots.editor_slot,
         terminal_closing: slots.terminal_closing,
         reload_blocked: slots.reload_blocked,
         launcher: slots.launcher,

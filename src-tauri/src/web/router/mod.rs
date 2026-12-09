@@ -39,6 +39,7 @@ use crate::web::mcp_probe_api;
 use crate::web::openapi;
 use crate::web::host_allow::{self, HostAllowList};
 use crate::web::origin::{self, OriginPolicy};
+use crate::web::chat_image_api;
 use crate::web::link_preview_api;
 use crate::web::mcp_server_icon_api;
 use crate::web::project_icon_api;
@@ -324,6 +325,9 @@ pub fn router(
         // `link_preview_resolve` command; the resolver only reaches public
         // addresses.
         .route("/link/preview", post(link_preview_api::resolve_preview))
+        // Chat pictures for the web client. The server fetches a public https image so the
+        // page does not depend on the image host sending CORS headers.
+        .route("/chat/image", get(chat_image_api::get_image))
         // Search web routes (CAP-2: Web & Mobile 1:1 Parity). Each mirrors a
         // desktop `#[tauri::command] search_*` handler; see `web/search_api.rs`.
         .route("/search/rg-info", get(search_api::rg_info))
@@ -655,6 +659,7 @@ pub fn router_with_static(
         .route("/github/item-state", post(github_api::set_item_state))
         .route("/project/icon", post(project_icon_api::resolve_icon))
         .route("/link/preview", post(link_preview_api::resolve_preview))
+        .route("/chat/image", get(chat_image_api::get_image))
         .route("/search/rg-info", get(search_api::rg_info))
         .route("/search/content", post(search_api::content))
         .route("/search/file-names", get(search_api::file_names))

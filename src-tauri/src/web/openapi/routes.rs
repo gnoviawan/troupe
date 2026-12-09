@@ -115,6 +115,9 @@ enum ServerConfigApply {
 const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
 /// The distinct content types of [`crate::media_bytes::MEDIA_TYPES`], the only
 /// files `/fs/raw` serves.
+/// Pictures `GET /chat/image` returns.
+const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
+
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -231,6 +234,10 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<LinkPreviewRequest>()
         .ipc::<Option<LinkPreview>>()
         .describe("Fetches only public http(s) addresses. `null` means show the plain link."),
+    ApiRoute::get("/chat/image", Tag::Host, "Fetch a public https chat image")
+        .query::<crate::web::chat_image_api::ImageQuery>()
+        .reply(Reply::Bytes(CHAT_IMAGE))
+        .describe("The web client draws the bytes. Only public https addresses are fetched, so a picture shows when its host sends no CORS headers."),
     // Files
     ApiRoute::post("/fs/mkdir", Tag::Fs, "Create a directory").json::<MkdirRequest>(),
     ApiRoute::post("/fs/write", Tag::Fs, "Write a text file")
