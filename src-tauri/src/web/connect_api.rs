@@ -56,7 +56,7 @@ pub(crate) fn state_dir_from_app(state: &AppState) -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
 }
 
-pub(crate) fn is_within_linked_connect_workspace(state: &AppState, resolved: &Path) -> bool {
+pub fn is_within_linked_connect_workspace(state: &AppState, resolved: &Path) -> bool {
     let Some(dir) = state_dir_from_app(state) else {
         return false;
     };

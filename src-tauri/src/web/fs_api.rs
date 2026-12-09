@@ -390,9 +390,6 @@ pub(super) fn ensure_remote_within_project_root<T>(
     if peer.ip().is_loopback() {
         return None;
     }
-    if crate::web::connect_api::is_within_linked_connect_workspace(state, resolved) {
-        return None;
-    }
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
 }
 
