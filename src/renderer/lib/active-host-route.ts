@@ -66,13 +66,42 @@ export function wsUrlForBaseUrl(baseUrl: string, pathname: '/ws' | '/terminal/ws
   return url.toString()
 }
 
-/** Resolve the WebSocket URL for the active saved host, falling back to `fallbackUrl`. */
+/**
+ * True when `window.location.origin` is already a saved route of a different
+ * saved host than `activeHostId`, so falling back to the page-origin socket
+ * would mistakenly connect to that other host and reload away from the selection.
+ */
+export async function isPageOriginOwnedByAnotherHost(activeHostId: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !window.location?.origin) return false
+  const origin = normalizeRouteUrl(window.location.origin)
+  if (!origin) return false
+  const hosts = await savedHostsStore().listHosts()
+  return hosts.some(
+    (host) =>
+      host.id !== activeHostId &&
+      host.routes.some((route) => normalizeRouteUrl(route.url) === origin)
+  )
+}
+
+/**
+ * Resolve the WebSocket URL for the active saved host, falling back to
+ * `fallbackUrl` only when no remote saved host is selected or the selected
+ * host advertised no routes and no other saved host owns the page origin.
+ * Returns `null` when a selected remote host has no usable route from this page.
+ */
 export async function resolveActiveHostWsUrl(
   pathname: '/ws' | '/terminal/ws',
   fallbackUrl: string,
   epoch?: number
-): Promise<string> {
+): Promise<string | null> {
   const base = await resolveActiveHostBaseUrl(epoch)
-  if (!base) return fallbackUrl
-  return wsUrlForBaseUrl(base, pathname) ?? fallbackUrl
+  if (base) return wsUrlForBaseUrl(base, pathname) ?? fallbackUrl
+  if (isTauriContext()) return fallbackUrl
+  const activeId = getActiveHostId()
+  if (activeId === 'local') return fallbackUrl
+  const host = await savedHostsStore().getHost(activeId)
+  if (!host) return fallbackUrl
+  if (host.routes.length > 0) return null
+  if (await isPageOriginOwnedByAnotherHost(activeId)) return null
+  return fallbackUrl
 }

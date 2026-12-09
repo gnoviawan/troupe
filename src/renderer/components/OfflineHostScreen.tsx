@@ -38,6 +38,7 @@ export function OfflineHostScreen({
   const [host, setHost] = useState<SavedHost | null>(null)
   const [chats, setChats] = useState<OfflineCachedChatSummary[]>([])
   const [loading, setLoading] = useState(true)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -78,8 +79,21 @@ export function OfflineHostScreen({
 
   const handleToggleArchive = async (): Promise<void> => {
     if (!host) return
-    const updated = await store.setArchived(host.id, !host.archived)
-    if (updated) setHost(updated)
+    setActionError(null)
+    try {
+      const updated = await store.setArchived(host.id, !host.archived)
+      if (updated) setHost(updated)
+      else setActionError('Could not update archive state for this host.')
+    } catch (error) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'OfflineHostScreen',
+        message: `Failed to update host archive state: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      })
+      setActionError('Could not update archive state for this host.')
+    }
   }
 
   return (
@@ -108,6 +122,15 @@ export function OfflineHostScreen({
             />
           </div>
         </div>
+
+        {actionError && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            {actionError}
+          </p>
+        )}
 
         <OfflineHostChats
           hostName={hostName}

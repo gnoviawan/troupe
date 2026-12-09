@@ -113,4 +113,25 @@ describe('HostOfflineMonitor', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(fetchMock).not.toHaveBeenCalled()
   })
+
+  it('reschedules and recovers when an injected probeHealth rejects', async () => {
+    let calls = 0
+    const onOnline = vi.fn()
+    const monitor = new HostOfflineMonitor(onOnline, HOST_OFFLINE_PROBE_INTERVAL_MS, async () => {
+      calls += 1
+      if (calls === 1) throw new Error('IndexedDB unavailable')
+      return true
+    })
+    monitor.start()
+
+    await vi.advanceTimersByTimeAsync(HOST_OFFLINE_PROBE_INTERVAL_MS)
+    expect(calls).toBe(1)
+    expect(onOnline).not.toHaveBeenCalled()
+    expect(monitor.active).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(HOST_OFFLINE_PROBE_INTERVAL_MS)
+    expect(calls).toBe(2)
+    expect(onOnline).toHaveBeenCalledTimes(1)
+    expect(monitor.active).toBe(false)
+  })
 })

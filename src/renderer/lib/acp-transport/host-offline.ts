@@ -103,7 +103,12 @@ export class HostOfflineMonitor {
     if (!this.running || this.inFlight) return
     this.inFlight = true
     const generation = this.generation
-    const online = await this.probeHealth()
+    let online = false
+    try {
+      online = await this.probeHealth()
+    } catch {
+      online = false
+    }
     if (generation !== this.generation) return
     this.inFlight = false
     if (!this.running) return

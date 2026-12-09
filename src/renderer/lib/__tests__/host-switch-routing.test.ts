@@ -388,4 +388,117 @@ describe('saved-host transport routing after switchHost reload', () => {
     expect(transport.getConnectionState()).toBe('connected')
     transport.dispose()
   })
+
+  it('keeps host B selected and enters host-offline instead of connecting to page host A when B has no usable routes', async () => {
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-a', displayName: 'Host A', publicSpki: 'spki-a', generation: 1 },
+      [{ url: 'https://host-a.example.com', kind: 'tunnel', source: 'advertised' }]
+    )
+    // B has only an http:// route on an https:// page (unusable), and also test zero-route B.
+    await store.upsertHost(
+      { id: 'host-b', displayName: 'Host B', publicSpki: 'spki-b', generation: 1 },
+      [{ url: 'http://192.168.1.99:8080', kind: 'lan', source: 'advertised' }]
+    )
+    setActiveHostId('host-b')
+
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+    await expect(transport.connect()).rejects.toThrow()
+    expect(transport.getConnectionState()).toBe('host-offline')
+    expect(RecordingWebSocket.openedUrls).toEqual([])
+    expect(getActiveHostId()).toBe('host-b')
+    expect(window.location.reload).not.toHaveBeenCalled()
+    transport.dispose()
+
+    const storeSocket = new WebStoreSocket({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+    await expect(storeSocket.connect()).rejects.toMatchObject({ code: 'HOST_OFFLINE' })
+    expect(RecordingWebSocket.openedUrls).toEqual([])
+
+    const terminalClient = new WebTerminalClient(
+      undefined,
+      RecordingWebSocket as unknown as typeof WebSocket
+    )
+    await expect(terminalClient.connect()).rejects.toThrow(
+      'Selected host has no usable route from this page'
+    )
+    expect(RecordingWebSocket.openedUrls).toEqual([])
+    terminalClient.dispose()
+
+    // Route-less host B while page origin belongs to host A also stays offline instead of reloading to A.
+    await store.upsertHost(
+      { id: 'host-c', displayName: 'Host C', publicSpki: 'spki-c', generation: 1 },
+      []
+    )
+    setActiveHostId('host-c')
+    const transportC = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+    await expect(transportC.connect()).rejects.toThrow()
+    expect(transportC.getConnectionState()).toBe('host-offline')
+    expect(RecordingWebSocket.openedUrls).toEqual([])
+    expect(getActiveHostId()).toBe('host-c')
+    transportC.dispose()
+  })
+
+  it('transitions a direct (non-raced) unreachable selected host to host-offline and probes routes beyond the first 3', async () => {
+    vi.useFakeTimers()
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-a', displayName: 'Host A', publicSpki: 'spki-a', generation: 1 },
+      [{ url: 'https://host-a.example.com', kind: 'tunnel', source: 'advertised' }]
+    )
+    await store.upsertHost(
+      { id: 'host-b', displayName: 'Host B', publicSpki: 'spki-b', generation: 1 },
+      [
+        { url: 'https://r1.host-b.example.com', kind: 'tunnel', source: 'advertised' },
+        { url: 'https://r2.host-b.example.com', kind: 'tunnel', source: 'advertised' },
+        { url: 'https://r3.host-b.example.com', kind: 'tunnel', source: 'advertised' },
+        { url: 'https://r4.host-b.example.com', kind: 'tunnel', source: 'advertised' }
+      ]
+    )
+    setActiveHostId('host-b')
+
+    const probedHealthUrls: string[] = []
+    let fourthOnline = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        probedHealthUrls.push(url)
+        if (fourthOnline && url === 'https://r4.host-b.example.com/health') {
+          return { ok: true, status: 200 } as Response
+        }
+        throw new Error('ECONNREFUSED')
+      })
+    )
+
+    class ImmediateCloseWebSocket extends RecordingWebSocket {
+      constructor(url: string) {
+        super(url)
+        queueMicrotask(() => {
+          this.onclose?.({ code: 1006 })
+        })
+      }
+    }
+
+    const transport = new WsAcpTransport({
+      WebSocketImpl: ImmediateCloseWebSocket as unknown as typeof WebSocket
+    })
+    const initial = transport.connect().catch(() => {})
+    await vi.advanceTimersByTimeAsync(INITIAL_UNREACHABLE_BUDGET_MS + 5_000)
+    await initial
+
+    expect(transport.getConnectionState()).toBe('host-offline')
+
+    // Offline monitor probes in batches and reaches the 4th saved route too.
+    fourthOnline = true
+    await vi.advanceTimersByTimeAsync(HOST_OFFLINE_PROBE_INTERVAL_MS)
+    expect(probedHealthUrls).toContain('https://r4.host-b.example.com/health')
+
+    transport.dispose()
+  })
 })

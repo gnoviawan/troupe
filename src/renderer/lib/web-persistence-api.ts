@@ -136,7 +136,15 @@ export class WebStoreSocket {
     const connectPromise =
       this.explicitUrl || getActiveHostId() === 'local'
         ? this.open(this.wsUrl)
-        : resolveActiveHostWsUrl('/ws', this.wsUrl).then((targetUrl) => this.open(targetUrl))
+        : resolveActiveHostWsUrl('/ws', this.wsUrl).then((targetUrl) => {
+            if (!targetUrl) {
+              throw {
+                code: 'HOST_OFFLINE',
+                message: 'Selected host has no usable route from this page'
+              } satisfies StoreError
+            }
+            return this.open(targetUrl)
+          })
     this.connecting = connectPromise
     try {
       await connectPromise

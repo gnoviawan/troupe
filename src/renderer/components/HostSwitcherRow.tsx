@@ -139,9 +139,7 @@ export function HostSwitcherRow({
       <button
         type="button"
         aria-current={isActive ? 'true' : undefined}
-        disabled={
-          isOpening || (desktopRemoteBrowserAction && (savedRecord?.routes.length ?? 0) === 0)
-        }
+        disabled={isOpening}
         onClick={() => onSelect(host)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
@@ -158,7 +156,7 @@ export function HostSwitcherRow({
                 Active
               </span>
             )}
-            {desktopRemoteBrowserAction && (
+            {desktopRemoteBrowserAction && (savedRecord?.routes.length ?? 0) > 0 && (
               <ExternalLink size={10} aria-hidden className="shrink-0 text-muted-foreground" />
             )}
           </span>
@@ -168,7 +166,9 @@ export function HostSwitcherRow({
               {isOpening
                 ? 'Checking routes…'
                 : desktopRemoteBrowserAction
-                  ? `${meta.label} · Open in browser`
+                  ? (savedRecord?.routes.length ?? 0) > 0
+                    ? `${meta.label} · Open in browser`
+                    : `${meta.label} · Saved chats`
                   : meta.label}
             </span>
           </span>

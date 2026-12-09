@@ -314,7 +314,11 @@ export function HostSwitcher({
     }
     if (desktop && !host.isLocal) {
       const savedRecord = hosts.find((entry) => entry.id === host.id)
-      if (!savedRecord || savedRecord.routes.length === 0) return
+      if (!savedRecord) return
+      if (savedRecord.routes.length === 0) {
+        setInspectedOfflineHostId(host.id)
+        return
+      }
       if (openingDesktopHostId) return
       setOpeningDesktopHostId(host.id)
       try {

@@ -140,6 +140,7 @@ export class WebTerminalClient {
   private authed = false
   private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
+  private connectGeneration = 0
   /** Reject fn for the in-flight `connect()` promise (executor pattern), so
    * `forceReconnect` can settle it when tearing down a CONNECTING socket —
    * otherwise an awaiting `request()` hangs until its 15s timeout (which only
@@ -613,14 +614,35 @@ export class WebTerminalClient {
           else this.scheduleReconnect()
         }
       })
-    this.connecting =
-      this.explicitUrl || getActiveHostId() === 'local'
-        ? openSocketWithUrl(this.url)
-        : resolveActiveHostWsUrl('/terminal/ws', this.url).then((targetUrl) => {
-            if (this.disposed) throw new Error('Terminal client disposed')
-            return openSocketWithUrl(targetUrl)
-          })
-    return this.connecting
+    const attemptGen = ++this.connectGeneration
+    if (this.explicitUrl || getActiveHostId() === 'local') {
+      this.connecting = openSocketWithUrl(this.url)
+      return this.connecting
+    }
+    const attemptPromise = new Promise<void>((resolve, reject) => {
+      this.connectingReject = reject
+      void resolveActiveHostWsUrl('/terminal/ws', this.url)
+        .then((targetUrl) => {
+          if (this.disposed || this.connectGeneration !== attemptGen) {
+            throw new Error(
+              this.disposed ? 'Terminal client disposed' : 'Terminal connection superseded'
+            )
+          }
+          if (!targetUrl) {
+            throw new Error('Selected host has no usable route from this page')
+          }
+          return openSocketWithUrl(targetUrl)
+        })
+        .then(resolve, (error) => {
+          if (this.connecting === attemptPromise) {
+            this.connecting = null
+            this.connectingReject = null
+          }
+          reject(error instanceof Error ? error : new Error(String(error)))
+        })
+    })
+    this.connecting = attemptPromise
+    return attemptPromise
   }
   /**
    * Post-open completion (runs only after the web auth handshake succeeds on
@@ -1250,6 +1272,7 @@ export class WebTerminalClient {
 
   dispose(): void {
     this.disposed = true
+    this.connectGeneration += 1
     this.detachVisibilityListeners()
     this.clearConnectTimer()
     this.clearStableTimer()
@@ -1619,6 +1642,7 @@ export class WebTerminalClient {
    */
   private forceReconnect(reason: string, resetBackoff = true): void {
     if (this.disposed || this.hostOffline) return
+    this.connectGeneration += 1
     const old = this.socket
     // Capture the in-flight connect promise's reject BEFORE nulling so it can
     // be settled after the socket teardown. Without this, a `request()`

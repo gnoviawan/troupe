@@ -221,7 +221,7 @@ export function createOfflineChatCache(
     deleteHost(hostId: string): Promise<void> {
       return enqueue(async () => {
         const useDefaultWithoutIdb = backend === indexedBackend && typeof indexedDB === 'undefined'
-        if (!memoryOnly && !useDefaultWithoutIdb) {
+        if (!useDefaultWithoutIdb) {
           const db = await backend()
           const rows = (await db.all()).filter((row) => row.hostId === hostId)
           for (const row of rows) {

@@ -140,6 +140,7 @@ import {
 } from '@/lib/web-protocol-reload'
 import { webServerMcpProbe } from '@/lib/web-server-api'
 import {
+  isPageOriginOwnedByAnotherHost,
   isSamePageOrigin,
   resolveSelectedSavedHost,
   setActiveHostBaseUrl,
@@ -2596,6 +2597,14 @@ export class WsAcpTransport implements AcpTransport {
       savedHostResolution instanceof Promise
         ? await savedHostResolution.catch(logLookupFailure)
         : savedHostResolution
+    if (
+      !this.hasAuthenticatedOnce &&
+      savedHost &&
+      !this.explicitUrl &&
+      getActiveHostId() !== 'local'
+    ) {
+      this.firstUnreachableAt ??= Date.now()
+    }
     // Legacy bearer tokens must not be sent to alternate saved addresses: the
     // endpoint's self-asserted challenge cannot prove control of the pinned
     // host key. Until the credential unit injects signing, stay on the
@@ -2663,20 +2672,8 @@ export class WsAcpTransport implements AcpTransport {
           throw refusal
         }
         if (!this.disposed) {
-          this.offlineTargetHost = savedHost
-          this.firstUnreachableAt ??= Date.now()
           const zeroUsableRoutes = error instanceof RouteRaceError && error.failures.length === 0
-          const elapsed = Date.now() - this.firstUnreachableAt
-          const exhaustedBootBudget =
-            !this.hasAuthenticatedOnce &&
-            (zeroUsableRoutes ||
-              this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
-              elapsed >= INITIAL_UNREACHABLE_BUDGET_MS)
-          if (exhaustedBootBudget) {
-            this.enterHostOffline('selected saved host is unreachable; probing routes slowly')
-          } else {
-            this.scheduleReconnect()
-          }
+          this.handleUnreachableBootOrReconnect(savedHost, zeroUsableRoutes)
         }
         throw error
       }
@@ -2686,31 +2683,41 @@ export class WsAcpTransport implements AcpTransport {
     this.activeRoute = null
     this.clearStandbyMonitor()
     let directSocketUrl = this.wsUrl
-    if (
-      savedHost &&
-      savedHost.routes.length > 0 &&
-      !this.explicitUrl &&
-      getActiveHostId() !== 'local'
-    ) {
-      this.offlineTargetHost = savedHost
-      const origin =
-        typeof window === 'undefined' ? null : normalizeRouteUrl(window.location.origin)
-      const matchesOrigin =
-        origin !== null && savedHost.routes.some((route) => normalizeRouteUrl(route.url) === origin)
-      if (!matchesOrigin) {
-        const plan = planRouteRace(savedHost.routes, {
-          pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
-          lastSuccessfulUrl: lastSuccessfulRouteUrl(savedHost, this.connectivityEpoch.current)
-        })
-        const target = plan.candidates[0]?.route
-        const targetWsUrl = target ? wsUrlForBaseUrl(target.url, '/ws') : null
-        if (!targetWsUrl) {
-          this.offlineTargetHost = savedHost
+    const directTargetHost =
+      savedHost && !this.explicitUrl && getActiveHostId() !== 'local' ? savedHost : null
+    if (directTargetHost) {
+      this.offlineTargetHost = directTargetHost
+      if (directTargetHost.routes.length === 0) {
+        if (await isPageOriginOwnedByAnotherHost(directTargetHost.id)) {
           this.enterHostOffline('selected saved host has no usable route from this page')
           throw new AcpTransportError('closed', 'Selected host has no usable route from this page')
         }
-        directSocketUrl = targetWsUrl
-        setActiveHostBaseUrl(savedHost.id, target.url)
+      } else {
+        const origin =
+          typeof window === 'undefined' ? null : normalizeRouteUrl(window.location.origin)
+        const matchesOrigin =
+          origin !== null &&
+          directTargetHost.routes.some((route) => normalizeRouteUrl(route.url) === origin)
+        if (!matchesOrigin) {
+          const plan = planRouteRace(directTargetHost.routes, {
+            pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
+            lastSuccessfulUrl: lastSuccessfulRouteUrl(
+              directTargetHost,
+              this.connectivityEpoch.current
+            )
+          })
+          const target = plan.candidates[0]?.route
+          const targetWsUrl = target ? wsUrlForBaseUrl(target.url, '/ws') : null
+          if (!targetWsUrl) {
+            this.enterHostOffline('selected saved host has no usable route from this page')
+            throw new AcpTransportError(
+              'closed',
+              'Selected host has no usable route from this page'
+            )
+          }
+          directSocketUrl = targetWsUrl
+          setActiveHostBaseUrl(directTargetHost.id, target.url)
+        }
       }
     }
     this.currentDirectSocketUrl = directSocketUrl
@@ -2770,8 +2777,14 @@ export class WsAcpTransport implements AcpTransport {
         this.resync.clear()
         this.rejectAllPending('closed', 'WebSocket closed')
         if (!this.disposed) {
-          if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.enterHostOffline()
-          else this.scheduleReconnect()
+          if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) {
+            if (directTargetHost) this.offlineTargetHost = directTargetHost
+            this.enterHostOffline()
+          } else if (directTargetHost && !this.hasAuthenticatedOnce) {
+            this.handleUnreachableBootOrReconnect(directTargetHost, false)
+          } else {
+            this.scheduleReconnect()
+          }
         }
         settleErr(new AcpTransportError('closed', 'WebSocket closed before auth'))
       }
@@ -2789,7 +2802,13 @@ export class WsAcpTransport implements AcpTransport {
         })
         if (this.socket === ws) {
           this.discardSocket('WebSocket handshake timeout')
-          if (!this.disposed) this.scheduleReconnect()
+          if (!this.disposed) {
+            if (directTargetHost && !this.hasAuthenticatedOnce) {
+              this.handleUnreachableBootOrReconnect(directTargetHost, false)
+            } else {
+              this.scheduleReconnect()
+            }
+          }
         } else {
           try {
             ws.close()
@@ -3093,6 +3112,22 @@ export class WsAcpTransport implements AcpTransport {
     this.resumeValidation = validation
   }
 
+  private handleUnreachableBootOrReconnect(targetHost: SavedHost, zeroUsableRoutes: boolean): void {
+    this.offlineTargetHost = targetHost
+    this.firstUnreachableAt ??= Date.now()
+    const elapsed = Date.now() - this.firstUnreachableAt
+    const exhaustedBootBudget =
+      !this.hasAuthenticatedOnce &&
+      (zeroUsableRoutes ||
+        this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
+        elapsed >= INITIAL_UNREACHABLE_BUDGET_MS)
+    if (exhaustedBootBudget) {
+      this.enterHostOffline('selected saved host is unreachable; probing routes slowly')
+    } else {
+      this.scheduleReconnect()
+    }
+  }
+
   private async probeOfflineTargetHealth(): Promise<boolean> {
     const target = this.offlineTargetHost
     if (!target) return probeHostHealth()
@@ -3100,12 +3135,15 @@ export class WsAcpTransport implements AcpTransport {
       pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
       lastSuccessfulUrl: lastSuccessfulRouteUrl(target, this.connectivityEpoch.current)
     })
-    const candidates = plan.candidates.slice(0, ROUTE_MAX_CONCURRENT_PROBES)
-    if (candidates.length === 0) return false
-    const results = await Promise.all(
-      candidates.map((candidate) => probeHostHealth(candidate.route.url))
-    )
-    return results.some(Boolean)
+    if (plan.candidates.length === 0) return false
+    for (let i = 0; i < plan.candidates.length; i += ROUTE_MAX_CONCURRENT_PROBES) {
+      const batch = plan.candidates.slice(i, i + ROUTE_MAX_CONCURRENT_PROBES)
+      const results = await Promise.all(
+        batch.map((candidate) => probeHostHealth(candidate.route.url))
+      )
+      if (results.some(Boolean)) return true
+    }
+    return false
   }
 
   /**

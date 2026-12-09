@@ -285,4 +285,45 @@ describe('host-management', () => {
     expect(fallback.updatedAt).toBe(2_000)
     expect(fallback.messages).toEqual([])
   })
+
+  it('still attempts durable chat deletion after entering memory-only fallback', async () => {
+    const hostsStore = createSavedHostStore(memoryHosts())
+    await hostsStore.upsertHost(
+      { id: 'host-1', displayName: 'One', publicSpki: 'spki-1', generation: 1 },
+      [],
+      1_000
+    )
+
+    const underlying = memoryChats()
+    let failWrites = false
+    let failDeletes = false
+    const flakyCache = createOfflineChatCache(async () => ({
+      all: () => underlying.all(),
+      put: async (row) => {
+        if (failWrites) throw new Error('transient idb write failure')
+        return underlying.put(row)
+      },
+      delete: async (hostId, chatId) => {
+        if (failDeletes) throw new Error('idb locked during delete')
+        return underlying.delete(hostId, chatId)
+      }
+    }))
+
+    // First write lands durably; second write triggers memory-only fallback.
+    await flakyCache.put('host-1', 'c1', makeRealSessionPayload('c1', 'Durable chat', 1_000))
+    failWrites = true
+    await flakyCache.put('host-1', 'c2', makeRealSessionPayload('c2', 'Transient chat', 2_000))
+
+    // Removal must still attempt durable deletion and surface failure instead of skipping it.
+    failDeletes = true
+    await expect(
+      removeSavedHostData('host-1', {
+        hostsStore,
+        chatCache: flakyCache,
+        clearCredential: async () => {}
+      })
+    ).rejects.toMatchObject({ name: 'HostRemovalError', step: 'chats' })
+    expect((await hostsStore.getHost('host-1', 1_000))?.displayName).toBe('One')
+    expect((await underlying.all()).some((r) => r.hostId === 'host-1')).toBe(true)
+  })
 })

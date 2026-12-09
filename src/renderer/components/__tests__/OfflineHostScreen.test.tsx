@@ -186,4 +186,33 @@ describe('OfflineHostScreen', () => {
     const reconnectButton = screen.getByRole('button', { name: 'Reconnecting…' })
     expect(reconnectButton).toBeDisabled()
   })
+
+  it('surfaces an inline alert when archiving fails on the offline screen', async () => {
+    const hostsStore = createSavedHostStore(memoryHostsBackend())
+    await hostsStore.upsertHost(
+      { id: 'host-off', displayName: 'Office Mini', publicSpki: 'spki-off', generation: 1 },
+      [],
+      NOW
+    )
+    vi.spyOn(hostsStore, 'setArchived').mockRejectedValueOnce(new Error('idb locked'))
+    const chatCache = createOfflineChatCache(async () => memoryChatBackend())
+
+    render(
+      <TooltipProvider>
+        <OfflineHostScreen
+          hostId="host-off"
+          hostsStore={hostsStore}
+          chatCache={chatCache}
+          onReconnect={vi.fn()}
+          now={NOW}
+        />
+      </TooltipProvider>
+    )
+
+    const root = screen.getByTestId('offline-host-screen')
+    fireEvent.click(await within(root).findByRole('button', { name: 'Archive' }))
+    expect(await within(root).findByRole('alert')).toHaveTextContent(
+      'Could not update archive state for this host.'
+    )
+  })
 })

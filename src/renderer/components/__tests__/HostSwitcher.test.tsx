@@ -617,4 +617,37 @@ describe('HostSwitcher', () => {
       'Could not update archive state for this host.'
     )
   })
+
+  it('keeps cached chats accessible on desktop when all saved routes have expired', async () => {
+    const hostsStore = createSavedHostStore(createMemoryHostsBackend())
+    await hostsStore.upsertHost(
+      { id: 'host-expired', displayName: 'Old Mini', publicSpki: 'spki-exp', generation: 1 },
+      [],
+      NOW - 10_000
+    )
+    const chatCache = createOfflineChatCache(async () => createMemoryChatBackend().backend)
+    await chatCache.put('host-expired', 'chat-1', {
+      metadata: { id: 'chat-1', title: 'Saved before expiry', lastActivityAt: NOW - 5_000 },
+      messages: [
+        { id: 'm1', role: 'user', blocks: [{ type: 'text', text: 'Keep this log' }] },
+        { id: 'm2', role: 'agent', blocks: [{ type: 'text', text: 'Log preserved.' }] }
+      ]
+    })
+
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      activeHostId: 'local',
+      isDesktop: true
+    })
+
+    await openPopover()
+    const rowButton = screen.getByRole('button', { name: /^Old Mini/ })
+    expect(rowButton).not.toBeDisabled()
+    fireEvent.click(rowButton)
+
+    const offlineSection = await screen.findByTestId('offline-host-chats')
+    expect(within(offlineSection).getByText('Offline - showing saved chats')).toBeInTheDocument()
+    expect(await within(offlineSection).findByText('Saved before expiry')).toBeInTheDocument()
+  })
 })
