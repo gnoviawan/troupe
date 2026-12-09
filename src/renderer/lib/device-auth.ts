@@ -84,12 +84,18 @@ export function validDeviceChallenge(payload: unknown): DeviceChallenge | null {
 /**
  * Build a signed v2 `authenticate` payload using an already-enrolled device
  * credential for `challenge.hostId`, reusing the shared WebCrypto signer.
- * Returns `null` when this browser holds no enrolled credential for the host.
+ * Throws `HostKeyChanged` when `expectedHostId` does not match
+ * `challenge.hostId`, and returns `null` when this browser holds no enrolled
+ * credential for `challenge.hostId`.
  */
 export async function buildDeviceCredentialPayload(
-  challenge: DeviceChallenge
+  challenge: DeviceChallenge,
+  expectedHostId?: string | null
 ): Promise<Record<string, unknown> | null> {
   if (deviceSecurityState() !== 'ready' || typeof indexedDB === 'undefined') return null
+  if (expectedHostId && challenge.hostId !== expectedHostId) {
+    throw new Error('HostKeyChanged')
+  }
   const record = await loadDeviceCredential(challenge.hostId)
   if (!record?.credential || !record?.deviceId) return null
   return {
@@ -140,12 +146,14 @@ export class DeviceAuth {
     (typeof location === 'undefined' ? null : consumePairingFragment()) ?? getInitialDevicePairing()
   private record?: DeviceCredential
   private hostId?: string
+  private lastPayloadUsedCredential = false
 
   async payload(
     challenge: DeviceChallenge,
     token: string | null,
     alternate = false
   ): Promise<Record<string, unknown>> {
+    this.lastPayloadUsedCredential = false
     if (deviceSecurityState() === 'secureContextRequired') {
       if (alternate) throw new Error('secureContextRequired')
       return { ...buildAuthenticatePayload(token) }
@@ -167,6 +175,8 @@ export class DeviceAuth {
     }
     const secret = this.record.credential ?? this.pairing?.code ?? (alternate ? null : token)
     if (!secret) throw new Error('Device credential required')
+    const signature = await signDeviceChallenge(this.record, challenge, secret)
+    this.lastPayloadUsedCredential = Boolean(this.record.credential)
     return {
       ...buildAuthenticatePayload(
         undefined,
@@ -174,13 +184,17 @@ export class DeviceAuth {
       ),
       version: 2,
       publicSpki: this.record.publicSpki,
-      signature: await signDeviceChallenge(this.record, challenge, secret),
+      signature,
       ...(this.record.credential
         ? { credential: secret }
         : this.pairing
           ? { pairingCode: secret }
           : { token: secret })
     }
+  }
+
+  get lastHandshakeUsedCredential(): boolean {
+    return this.lastPayloadUsedCredential
   }
 
   async restore(hostId: string): Promise<boolean> {

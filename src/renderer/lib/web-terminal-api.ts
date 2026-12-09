@@ -636,15 +636,12 @@ export class WebTerminalClient {
                 return
               }
               const knownHostId = resolveKnownDeviceHostId()
-              if (knownHostId && challenge.hostId !== knownHostId) {
-                flagWebAuthUnauthorized('HostKeyChanged')
-                this.haltDeviceHandshake(socket, reject, 'HostKeyChanged', 'HostKeyChanged')
-                return
-              }
-              const hasForHost = await hasStoredDeviceCredential(challenge.hostId)
+              const hasForHost = knownHostId
+                ? true
+                : await hasStoredDeviceCredential(challenge.hostId)
               if (this.socket !== socket) return
               if (hasForHost) {
-                const signed = await buildDeviceCredentialPayload(challenge)
+                const signed = await buildDeviceCredentialPayload(challenge, knownHostId)
                 if (this.socket !== socket) return
                 if (!signed) {
                   this.failConnect(

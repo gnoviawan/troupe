@@ -784,7 +784,6 @@ describe('store and terminal socket device-credential authentication', () => {
     let releaseFirstLookup: ((val: unknown) => void) | null = null
     vi.mocked(loadDeviceCredential)
       .mockResolvedValueOnce(seeded) // hasStoredDeviceCredential() on socket 0
-      .mockResolvedValueOnce(seeded) // hasStoredDeviceCredential(challenge.hostId) on socket 0
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {

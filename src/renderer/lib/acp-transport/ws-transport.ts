@@ -3719,16 +3719,15 @@ export class WsAcpTransport implements AcpTransport {
       // we deadlock on the in-flight connect promise.
       try {
         const challenge = await this.waitForDeviceChallenge()
-        const authPayload = challenge
-          ? await this.deviceAuth.payload(challenge, this.authenticateToken())
-          : buildAuthenticatePayload(this.authenticateToken())
-        const credentialField = 'credential' in authPayload ? authPayload.credential : undefined
+        const auth = await this.sendWhenOpen<AcpAuthenticateReply>(
+          'authenticate',
+          challenge
+            ? await this.deviceAuth.payload(challenge, this.authenticateToken())
+            : buildAuthenticatePayload(this.authenticateToken())
+        )
         const authenticatedWithCredential =
-          typeof credentialField === 'string' && credentialField.length > 0
-        const auth = await this.sendWhenOpen<AcpAuthenticateReply>('authenticate', authPayload)
-        if (challenge) {
-          await this.deviceAuth.enrolled(auth)
-        }
+          Boolean(challenge) && this.deviceAuth.lastHandshakeUsedCredential
+        await this.deviceAuth.enrolled(auth)
         if (this.deviceAuth.hasCredential)
           this.authenticateRoutePayload = ({ challenge }) =>
             this.deviceAuth.payload(challenge as DeviceChallenge, null, true)

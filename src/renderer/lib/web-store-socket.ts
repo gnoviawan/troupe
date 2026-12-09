@@ -461,20 +461,15 @@ export class WebStoreSocket {
               return
             }
             const knownHostId = resolveKnownDeviceHostId()
-            if (knownHostId && challenge.hostId !== knownHostId) {
-              const refusal = { code: 'HostKeyChanged', message: 'HostKeyChanged' }
-              reject(refusal)
-              flagWebAuthUnauthorized('HostKeyChanged')
-              this.haltDeviceHandshake(refusal)
-              return
-            }
-            const hasForHost = await hasStoredDeviceCredential(challenge.hostId)
+            const hasForHost = knownHostId
+              ? true
+              : await hasStoredDeviceCredential(challenge.hostId)
             if (this.socket !== ws) {
               reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
               return
             }
             if (hasForHost) {
-              const signed = await buildDeviceCredentialPayload(challenge)
+              const signed = await buildDeviceCredentialPayload(challenge, knownHostId)
               if (this.socket !== ws) {
                 reject({ code: 'WS_ERROR', message: 'WebSocket closed' })
                 return
