@@ -1667,11 +1667,18 @@ export class WsAcpTransport implements AcpTransport {
 
   async deleteEmptySession(sessionId: SessionId): Promise<EmptySessionDelete> {
     const payload: DeleteSessionPayload = { sessionId, onlyIfEmpty: true }
-    const reply = await this.request<boolean | { deleted?: boolean; kept?: boolean }>(
-      'delete_session',
-      payload
-    )
-    // An older host ignores `onlyIfEmpty` and answers the plain boolean.
+    let reply: boolean | { deleted?: boolean; kept?: boolean }
+    try {
+      reply = await this.request<boolean | { deleted?: boolean; kept?: boolean }>(
+        'delete_session',
+        payload
+      )
+    } catch (error) {
+      // An older host refuses the unknown `onlyIfEmpty` field as `unsupported`.
+      // It cannot check, so it gets the plain delete it always had.
+      if (!(error instanceof AcpTransportError) || error.code !== 'unsupported') throw error
+      return (await this.deleteSession(sessionId)) ? 'deleted' : 'absent'
+    }
     if (typeof reply === 'boolean') return reply ? 'deleted' : 'absent'
     if (reply?.kept) return 'kept'
     return reply?.deleted ? 'deleted' : 'absent'

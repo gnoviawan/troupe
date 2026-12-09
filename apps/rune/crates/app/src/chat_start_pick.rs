@@ -437,6 +437,8 @@ impl State {
                 log::info!("[chat-start] kept the old chat: it has messages from another client");
             }
             Ok(_) => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
+            // An older host refuses the unknown `onlyIfEmpty` field; it gets the plain delete.
+            Err(e) if e.code == "unsupported" => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
             Err(e) => log::warn!("[chat-start] could not discard the empty chat: {}: {}", e.code, e.message),
         }
     }

@@ -135,6 +135,8 @@ class FakeWebSocket {
   deleteSessionNotFound = false
   /** #2529: the reply to a `delete_session` with `onlyIfEmpty`. */
   emptyDeleteReply: unknown = { deleted: true }
+  /** #2529: an older host, which refuses the unknown `onlyIfEmpty` field. */
+  emptyDeleteUnsupported = false
   /** `onlyIfEmpty` flags the `delete_session` stub received, in order. */
   deleteOnlyIfEmpty: boolean[] = []
   /** Project registry requests the fake host received, in order. */
@@ -502,6 +504,14 @@ class FakeWebSocket {
     if (req.type === 'delete_session') {
       const payload = req.payload as { sessionId?: string; onlyIfEmpty?: boolean }
       this.deleteOnlyIfEmpty.push(payload.onlyIfEmpty === true)
+      if (payload.sessionId && payload.onlyIfEmpty && this.emptyDeleteUnsupported) {
+        this.emitReply({
+          id: req.id,
+          ok: false,
+          err: { code: 'unsupported', message: 'malformed delete_session payload' }
+        })
+        return
+      }
       if (payload.sessionId && payload.onlyIfEmpty) {
         this.emitReply({ id: req.id, ok: true, payload: this.emptyDeleteReply })
         return
@@ -890,10 +900,15 @@ describe('WsAcpTransport', () => {
     expect(await transport.deleteEmptySession('sess-1')).toBe('kept')
     host.emptyDeleteReply = { deleted: false }
     expect(await transport.deleteEmptySession('sess-1')).toBe('absent')
-    // An older host ignores the flag and answers the plain boolean.
     host.emptyDeleteReply = true
     expect(await transport.deleteEmptySession('sess-1')).toBe('deleted')
     expect(host.deleteOnlyIfEmpty).toEqual([true, true, true, true])
+
+    // An older host refuses the unknown field: the plain delete follows.
+    host.emptyDeleteUnsupported = true
+    expect(await transport.deleteEmptySession('sess-old')).toBe('deleted')
+    expect(host.deleteOnlyIfEmpty.slice(4)).toEqual([true, false])
+    expect(host.deletedSessions).toEqual(['sess-old'])
 
     transport.dispose()
   })

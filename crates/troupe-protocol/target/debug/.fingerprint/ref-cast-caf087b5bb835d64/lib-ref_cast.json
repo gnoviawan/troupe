@@ -1,0 +1,23 @@
+{
+  "rustc": 18169182855791486453,
+  "features": "[]",
+  "declared_features": "[]",
+  "target": 18040841921585502147,
+  "profile": 15657897354478470176,
+  "path": 17237946947312218366,
+  "deps": [
+    [8113244197676767044, "build_script_build", false, 14823320058185560223],
+    [13476094456411542481, "ref_cast_impl", false, 17796797044383780124]
+  ],
+  "local": [
+    {
+      "CheckDepInfo": {
+        "dep_info": "debug/.fingerprint/ref-cast-caf087b5bb835d64/dep-lib-ref_cast",
+        "checksum": false
+      }
+    }
+  ],
+  "rustflags": ["--cfg", "async_process_force_signal_backend"],
+  "config": 9396254390672932401,
+  "compile_kind": 0
+}

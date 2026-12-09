@@ -1,0 +1,25 @@
+{
+  "rustc": 18169182855791486453,
+  "features": "",
+  "declared_features": "",
+  "target": 0,
+  "profile": 0,
+  "path": 0,
+  "deps": [[16346726298725429545, "build_script_build", false, 4692872810887622580]],
+  "local": [
+    {
+      "RerunIfChanged": {
+        "output": "debug/build/proc-macro2-2d0f351dc90d7225/output",
+        "paths": [
+          "src/probe/proc_macro_span.rs",
+          "src/probe/proc_macro_span_location.rs",
+          "src/probe/proc_macro_span_file.rs"
+        ]
+      }
+    },
+    { "RerunIfEnvChanged": { "var": "RUSTC_BOOTSTRAP", "val": null } }
+  ],
+  "rustflags": ["--cfg", "async_process_force_signal_backend"],
+  "config": 0,
+  "compile_kind": 0
+}

@@ -1,0 +1,23 @@
+{
+  "rustc": 18169182855791486453,
+  "features": "[\"default\", \"proc-macro\"]",
+  "declared_features": "[\"default\", \"nightly\", \"proc-macro\", \"span-locations\"]",
+  "target": 369203346396300798,
+  "profile": 2225463790103693989,
+  "path": 9341277498285328923,
+  "deps": [
+    [16346726298725429545, "build_script_build", false, 6658470652199931121],
+    [17795627090660149937, "unicode_ident", false, 6829875618237215642]
+  ],
+  "local": [
+    {
+      "CheckDepInfo": {
+        "dep_info": "debug/.fingerprint/proc-macro2-65f1b9b3a65399d4/dep-lib-proc_macro2",
+        "checksum": false
+      }
+    }
+  ],
+  "rustflags": ["--cfg", "async_process_force_signal_backend"],
+  "config": 9396254390672932401,
+  "compile_kind": 0
+}

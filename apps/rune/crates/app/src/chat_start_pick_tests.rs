@@ -526,3 +526,18 @@ fn a_restart_whose_agent_is_gone_is_kept_and_says_so() {
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert!(titles.contains(&"This chat's agent is no longer available".to_owned()), "{titles:?}");
 }
+
+/// An older host refuses the unknown `onlyIfEmpty` field; the plain delete it always had runs.
+#[test]
+fn an_older_host_gets_the_plain_delete() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    let discard = calls_with_id(&s, WsRequestType::DeleteSession);
+    let refused = troupe_protocol::ws::WsError { code: "unsupported".into(), message: "malformed delete_session payload".into(), details: None };
+    s.apply(client::ws::Output::Reply { call: discard[0].0, result: Err(refused) });
+    let forgets = calls(&s, WsRequestType::DeleteAgentSession).len() + calls(&s, WsRequestType::DeleteSession).len();
+    assert!(forgets > 1, "the rest of the delete runs");
+}
