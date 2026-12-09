@@ -3,7 +3,6 @@
 //! #1964, which the launcher's `AgentUpdateCta` starts too. The rules are
 //! `model::settings::agents`; this module sends what they ask for and draws the page.
 
-use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{SupportedEntry, resolve_catalog_entries};
@@ -473,7 +472,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         "Filter agents",
         "Filter agents",
         phone,
-        |e| e.on_edit_menu(|s: &mut State| &mut s.agents_ui.filter),
+        |e| e.on_edit(|s: &mut State| &mut s.agents_ui.filter),
         |e| e.on_press(|s: &mut State| s.agents_ui.filter = TextEdit::new("")),
     );
     let mut content = vec![field];
@@ -633,7 +632,7 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
         .build(t)
         .key("path-input")
         .h(if phone { 44.0 } else { 28.0 })
-        .on_edit_menu(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
+        .on_edit(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
     let empty = edit.text.trim().is_empty();
     let entry_id = entry.id.clone();
     let save = Button::new("Save path")
