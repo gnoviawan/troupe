@@ -127,7 +127,7 @@ fn the_poll_rereads_after_30_seconds_only() {
 fn staging_a_row_posts_the_stage_then_refreshes() {
     let mut s = on_alpha();
     answer_all(&mut s, host);
-    s.git_stage("/w/alpha".into(), vec!["src/a.rs".into()]);
+    s.git_index(true, "/w/alpha".into(), vec!["src/a.rs".into()], None);
     assert!(s.git.mutating);
     let paths = answer_all(&mut s, host);
     assert_eq!(paths[..2], ["/git/stage".to_owned(), "/git/status".to_owned()]);
@@ -384,11 +384,27 @@ fn a_partly_staged_file_lights_only_the_side_shown() {
         p => host(p),
     });
     s.git_open_diff("src/a.rs".into(), false);
-    use crate::git_view::row_state;
+    use crate::git_change_list::{PANEL, row_state};
     use ui::git::RowState;
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", false), RowState::Active);
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", true), RowState::Idle, "the staged row stays unlit");
-    assert_eq!(row_state(&s, "/w/other", "src/a.rs", false), RowState::Idle, "another working copy's row stays unlit");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", false), RowState::Active);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", true), RowState::Idle, "the staged row stays unlit");
+    assert_eq!(row_state(&s, PANEL, "/w/other", "src/a.rs", false), RowState::Idle, "another working copy's row stays unlit");
+}
+
+#[test]
+fn a_multi_selected_row_lights_as_selected_under_the_open_diffs_row() {
+    use crate::git_change_list::{PANEL, row_state};
+    use model::git::selection::ClickMods;
+    use ui::git::RowState;
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    let rows = vec!["src/a.rs".to_owned(), "b.md".to_owned()];
+    s.git_click_row(PANEL, "/w/alpha", "src/a.rs", false, &rows, ClickMods::default());
+    s.git_click_row(PANEL, "/w/alpha", "b.md", false, &rows, ClickMods { shift: true, toggle: false });
+    s.git_open_diff("b.md".into(), false);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", false), RowState::Selected);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "b.md", false), RowState::Active, "the open diff's row keeps the solid fill");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", true), RowState::Idle, "the other section is not selected");
 }
 
 #[test]
@@ -422,7 +438,7 @@ fn a_git_tab_on_a_worktree_reads_and_writes_its_own_working_copy() {
         p => host(p),
     });
     assert!(s.git.cache.statuses("/w/alpha-wt").iter().any(|f| f.path == "wt.rs"));
-    s.git_stage("/w/alpha-wt".into(), vec!["wt.rs".into()]);
+    s.git_index(true, "/w/alpha-wt".into(), vec!["wt.rs".into()], None);
     let stage = s.git.unsent.iter().find(|(_, r)| r.path == "/git/stage").map(|(_, r)| format!("{:?}", r.body)).expect("a stage call");
     assert!(stage.contains("/w/alpha-wt"), "the stage goes to the tab's working copy");
 }
@@ -547,4 +563,46 @@ fn a_commit_from_a_slash_spelled_panel_folder_is_not_taken_as_stale() {
     s.git_commit_in("/w/alpha/", false);
     assert!(s.git.unsent.iter().any(|(_, r)| r.path == "/git/commit"), "the panel's draft commits");
     assert_eq!(s.git.summary.text, "fix");
+}
+
+/// The Changes and Git tab filters key their input itself, so a right-click on it opens the
+/// text field menu (a wrapper's key would leave the picked input unkeyed and open none).
+#[test]
+fn a_right_click_on_the_changes_filters_opens_the_text_field_menu() {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, host);
+    rt.state.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
+    rt.invalidate();
+    rt.frame(0.05);
+    rt.frame(0.066);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    let tab = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|l| l.tabs.iter())
+        .find_map(|t| match t {
+            model::workspace::Tab::Git { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("a Git tab");
+    for (i, key) in ["git-filter".to_owned(), format!("git-tab-{tab}-filter")].iter().map(String::as_str).enumerate() {
+        ui::overlay::text_menu::close();
+        rt.invalidate();
+        rt.frame(0.1 + i as f64);
+        let (_, y) = rt.find(key).unwrap_or_else(|| panic!("{key} on screen"));
+        let left = rt.presented(key).expect("drawn").0[0];
+        // Over the search icon on the field's left inset: the press still lands on the field.
+        let x = left + 16.0;
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.2 + i as f64);
+        rt.frame(0.3 + i as f64);
+        assert!(crate::tests::present(&rt, &menu), "{key} opens the menu");
+    }
+    ui::overlay::text_menu::close();
 }

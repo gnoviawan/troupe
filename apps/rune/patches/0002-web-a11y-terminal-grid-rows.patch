@@ -1,32 +1,32 @@
-From 9ba0ffbb49a316cfc0958b69c5c06af82f680956 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Troupe <troupe@example.invalid>
 Date: Wed, 25 Nov 2026 08:36:33 +0100
-Subject: [PATCH] fix(web): mirror a terminal grid's rows as lines of text
+Subject: [PATCH 2/3] fix(web): mirror a terminal grid's rows as lines of text
 
 The web accessibility mirror skipped grid elements: a grid has no text of its
 own, so a terminal's screen never reached screen readers or Find in the
 browser, while the native tree reads each row as a text run. Mirror each
 non-blank row the grid shows as a text item at its row's place, in the row's
-font.
+font, scaled by UI zoom.
 
 Upstream issue: drafted in Troupe's apps/rune/patches/README.md, not filed.
 ---
- crates/rune/src/runtime/web/a11y.rs       | 27 +++++++++++++++++++++++
+ crates/rune/src/runtime/web/a11y/tree.rs  | 28 +++++++++++++++++++++++
  crates/rune/src/runtime/web/a11y_tests.rs | 12 ++++++++++
- 2 files changed, 39 insertions(+)
+ 2 files changed, 40 insertions(+)
 
-diff --git a/crates/rune/src/runtime/web/a11y.rs b/crates/rune/src/runtime/web/a11y.rs
-index 15274b0d..0e62e700 100644
---- a/crates/rune/src/runtime/web/a11y.rs
-+++ b/crates/rune/src/runtime/web/a11y.rs
-@@ -515,6 +515,33 @@ impl RuntimeCore {
+diff --git a/crates/rune/src/runtime/web/a11y/tree.rs b/crates/rune/src/runtime/web/a11y/tree.rs
+index 7dde11725..c4ac0dc07 100644
+--- a/crates/rune/src/runtime/web/a11y/tree.rs
++++ b/crates/rune/src/runtime/web/a11y/tree.rs
+@@ -501,6 +501,34 @@ impl RuntimeCore {
                      continue;
                  }
              }
 +            // A terminal grid has no text of its own: its rows are its lines, mirrored top to
 +            // bottom as the native tree's text runs are, so a reader and Find see the screen.
 +            if !in_control && let Some(g) = n.vis.grid.as_deref().filter(|_| rect[2] > 0.0 && rect[3] > 0.0) {
-+                let [cw, ch] = g.cell;
++                let [cw, ch] = g.cell.map(|v| v * zoom);
 +                let shown = g.rows.len().min((rect[3] / ch.max(1.0)).ceil() as usize);
 +                for (k, row) in g.rows.iter().take(shown).enumerate() {
 +                    let (text, _) = row.reading();
@@ -34,15 +34,16 @@ index 15274b0d..0e62e700 100644
 +                    let at = [rect[0], rect[1] + k as f32 * ch, f32::from(g.cols) * cw, ch];
 +                    let mut item = A11yItem::new("text", &format!("{}/row-{k}", n.path), at);
 +                    let style = row.line.style;
-+                    item.font_size = round1(style.size);
++                    item.font_size = round1(style.size * zoom);
 +                    item.text = text;
 +                    item.font = Some(A11yFont {
 +                        family: family_name(style.family),
 +                        weight: style.weight,
 +                        line_height: round1(ch),
-+                        tracking: style.tracking,
++                        tracking: style.tracking * zoom,
 +                        italic: style.italic,
-+                        align: "left",
++                        align: "start",
++                        text_transform: None,
 +                    });
 +                    push(&mut out, item);
 +                }
@@ -50,16 +51,16 @@ index 15274b0d..0e62e700 100644
 +                last_flow_parent = None;
 +                continue;
 +            }
-             if !in_control && let Some(spec) = n.text.as_deref().filter(|t| !t.redacted && rect[2] > 0.0 && rect[3] > 0.0) {
-                 let runs = text_runs(&n.path, spec);
-                 let selectable = spec.selectable || selects.get(i).copied().unwrap_or(false);
+             let is_live_text = live_role.is_some() || live.is_some();
+             if !in_control && let Some(spec) = n.text_spec().filter(|t| !t.redacted && (is_live_text || (rect[2] > 0.0 && rect[3] > 0.0))) {
+                 let positioned = spec.positioned();
 diff --git a/crates/rune/src/runtime/web/a11y_tests.rs b/crates/rune/src/runtime/web/a11y_tests.rs
-index 35690f30..892b0f27 100644
+index 853c8d39a..8bc67cca8 100644
 --- a/crates/rune/src/runtime/web/a11y_tests.rs
 +++ b/crates/rune/src/runtime/web/a11y_tests.rs
-@@ -641,3 +641,15 @@ fn web_a11y_mirror_omits_secure_fields_labels_and_containers() {
-         assert_eq!(btn.text, "Reveal", "button label must omit secure descendant text");
-     }
+@@ -603,3 +603,15 @@ fn web_mirror_focus_proxy_and_export_use_help_as_fallback_name() {
+     assert!(!exp("cut-btn").attrs.contains("aria-label"), "{}", exp("cut-btn").attrs);
+     assert!(!exp("text-btn").attrs.contains("aria-label"), "{}", exp("text-btn").attrs);
  }
 +
 +#[test]

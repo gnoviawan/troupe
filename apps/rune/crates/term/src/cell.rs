@@ -128,11 +128,13 @@ pub struct Line {
     pub rev: u64,
     /// The exit code of the command this row ran, from Troupe's shell marks (see `status.rs`).
     pub status: Option<i64>,
+    /// A line between commands runs along this row's top (see `separators.rs`).
+    pub separator: bool,
 }
 
 impl Line {
     pub fn new(cols: usize, fill: Style) -> Line {
-        Line { cells: vec![Cell::blank(fill); cols], wrapped: false, rev: next_rev(), status: None }
+        Line { cells: vec![Cell::blank(fill); cols], wrapped: false, rev: next_rev(), status: None, separator: false }
     }
 
     /// No cell shows anything but spaces (`translateToString(true).trim() === ''`).

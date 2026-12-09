@@ -111,12 +111,59 @@ pub fn pressed_toggle(t: &Tokens, label: impl Into<String>, pressed: bool) -> El
     e
 }
 
-/// The panel text field: the field surface at 12 px (16 px on a coarse pointer).
+/// `BAND_FOCUS_CLASS` (`focus-within:border-focus-ring`): a search band `h` px tall whose bottom
+/// hairline turns `focus-ring` while focus is anywhere inside it (the palette's field), and is
+/// `border` otherwise. `content` lays out in a row with `px` either side, items centred, 8 apart.
+///
+/// Rune can't recolour one border side on focus, so the band draws a 1 px `focus_within_ring`
+/// just inside its own box, over its hairline, and runs 1 px past the clip on its top, left and
+/// right: only the ring's bottom edge shows.
+pub fn focus_band(t: &Tokens, key: &str, h: f32, px: f32, content: Vec<El>) -> El {
+    let c = &t.colors;
+    let band = rune::row()
+        .key(key.to_owned())
+        .pin(Some(-1.0), Some(-1.0), Some(-1.0), Some(0.0))
+        .pl(px + 1.0)
+        .pr(px + 1.0)
+        .pt(1.0)
+        .pb(1.0)
+        .items_center()
+        .gap(8.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
+        .children(content);
+    rune::el().key(format!("{key}-clip")).w_full().h(h).clip_rounded(0.0).child(band)
+}
+
+/// Vertical padding that centres a [`panel_field`]'s line: 8 above and below the 16 px line
+/// makes a 32 px field (`h-8`), 10 around the 24 px coarse line a 44 px one (`h-11`).
+const PANEL_FIELD_PY: f32 = 8.0;
+const PANEL_FIELD_PY_COARSE: f32 = 10.0;
+
+/// The panel text field: the field surface at 12 px (16 px on a coarse pointer), 32 px tall
+/// (44 px on a coarse pointer) with its line centred.
+///
+/// A Rune text field draws its line at the top of its box; it does not centre it as a web
+/// `<input>` does. The padding centres it at the 32 and 44 px heights most callers use; a field
+/// of another height is [`panel_field_h`]. The engine fix is
+/// `apps/rune/patches/0003-text-input-centres-a-single-line.patch`.
 pub fn panel_field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool) -> El {
+    panel_field_padded(t, edit, placeholder, coarse, if coarse { PANEL_FIELD_PY_COARSE } else { PANEL_FIELD_PY })
+}
+
+/// [`panel_field`] `h` px tall, its line centred at that height: a 28 px filter pads 6 above
+/// and below its 16 px line, where `panel_field(..).h(28.0)` would sit it 2 px low.
+pub fn panel_field_h(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, h: f32) -> El {
+    let line = if coarse { 24.0 } else { 16.0 };
+    panel_field_padded(t, edit, placeholder, coarse, ((h - line) / 2.0).max(0.0)).h(h)
+}
+
+fn panel_field_padded(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, py: f32) -> El {
     let c = &t.colors;
     let font = if coarse { sans(16.0, 400.0, 24.0) } else { sans(12.0, 400.0, 16.0) };
     text_input(edit, font)
         .single_line()
+        .py(py)
         .label(placeholder.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -124,7 +171,7 @@ pub fn panel_field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool)
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.6))
-        .focus_ring(2.0, -1.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 /// A quiet icon button: a muted glyph and a faint foreground wash on hover. Size stays at the
@@ -166,3 +213,7 @@ pub fn panel_header(t: &Tokens, title: impl Into<String>, actions: Vec<El>) -> E
         )
         .child(row().children(actions))
 }
+
+#[cfg(test)]
+#[path = "panel_styles_tests.rs"]
+mod tests;

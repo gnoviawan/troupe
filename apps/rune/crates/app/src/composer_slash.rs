@@ -22,7 +22,7 @@ impl State {
             return Vec::new();
         }
         let ctx = self.selector_ctx(host);
-        menu::option_sections(&ctx.options, &ctx.live_values(), ctx.modes.as_ref(), query)
+        menu::option_sections(&ctx.options, &ctx.effective_values(), ctx.modes.as_ref(), query)
     }
 
     /// A config or mode row: drop the `/` token, then set the option or mode.

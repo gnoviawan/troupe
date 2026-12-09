@@ -490,8 +490,14 @@ pub const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 /// `<img>`: no Troupe credentials, redirects followed, the body capped at
 /// [`MAX_IMAGE_BYTES`]. The bytes on a 2xx, else a network error naming the status.
 pub fn http_get_image(url: &str) -> Result<Vec<u8>, HttpError> {
+    http_get_https(url, MAX_IMAGE_BYTES)
+}
+
+/// `GET url` for an `https:` body, no Troupe credentials, redirects kept on https, capped at
+/// `max_bytes`. A chat video uses the host's video limit.
+pub fn http_get_https(url: &str, max_bytes: u64) -> Result<Vec<u8>, HttpError> {
     if !url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
-        return Err(HttpError::Network("only https images load".into()));
+        return Err(HttpError::Network("only https resources load".into()));
     }
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
@@ -511,9 +517,9 @@ pub fn http_get_image(url: &str) -> Result<Vec<u8>, HttpError> {
     if !(200..300).contains(&status) {
         return Err(HttpError::Network(format!("HTTP {status}")));
     }
-    let bytes = response.body_mut().with_config().limit(MAX_IMAGE_BYTES + 1).read_to_vec().map_err(network)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(HttpError::Network("the image is too large".into()));
+    let bytes = response.body_mut().with_config().limit(max_bytes + 1).read_to_vec().map_err(network)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(HttpError::Network("the response is too large".into()));
     }
     Ok(bytes)
 }

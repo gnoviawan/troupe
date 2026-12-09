@@ -278,6 +278,9 @@ export interface SubagentSettingsInput {
   deleteProfiles?: string[]
 }
 
+/** How the empty-chat discard ended on the host. */
+export type EmptySessionDelete = 'deleted' | 'kept' | 'absent'
+
 export interface AcpTransport {
   installRegistryBinary(
     request: InstallAcpRegistryBinaryRequest
@@ -554,6 +557,13 @@ export interface AcpTransport {
    * the same idempotent success.
    */
   deleteSession?(sessionId: SessionId): Promise<boolean>
+  /**
+   * The empty-chat discard (#2529): `delete_session` with `onlyIfEmpty`. The
+   * host deletes the record only while it has no messages. `'kept'` means
+   * another client sent to it first, so it stays; `'deleted'` and `'absent'`
+   * both leave no record.
+   */
+  deleteEmptySession?(sessionId: SessionId): Promise<EmptySessionDelete>
   /** Quick-chat local rename. Sets the host `LocalAlias` title. */
   renameSession?(sessionId: SessionId, title: string): Promise<{ title?: string | null }>
   newSession(
@@ -819,6 +829,15 @@ export interface AcpTransport {
   getSessionPayload?(sessionId: SessionId): Promise<SessionPayload | null>
   /** Tail-first variant of `getSessionPayload`: fetches only the last `limit` messages. */
   getSessionPayloadTail?(sessionId: SessionId, limit: number): Promise<SessionPayload | null>
+  /**
+   * The next older page of a transcript. Messages at or before `beforeSeq`,
+   * including that anchor and at most `limit` messages before it.
+   */
+  getSessionPayloadBefore?(
+    sessionId: SessionId,
+    beforeSeq: number,
+    limit: number
+  ): Promise<SessionPayload | null>
   /**
    * `eventSeq` is the server envelope seq of a per-session event (web only —
    * absent on Tauri IPC and on agent-level/relay frames). It lets store

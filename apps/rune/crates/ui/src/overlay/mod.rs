@@ -27,6 +27,7 @@
 //! ```
 
 pub mod command;
+pub mod datetime;
 pub mod dialog;
 pub mod floating;
 pub mod history;
@@ -36,6 +37,7 @@ pub mod modal;
 pub mod select;
 pub mod sheet;
 pub mod stack;
+pub mod text_menu;
 pub mod toast;
 
 #[cfg(test)]
@@ -48,6 +50,7 @@ use rune::{Align, Color, El, Side, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
+pub use datetime::{DateTimeField, Minute};
 pub use dialog::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind};
 pub use floating::{HoverCard, Placement, Popover, Tooltip, at_anchor, at_point};
 pub use menu::{Menu, MenuEntry, MenuItem};
@@ -56,6 +59,7 @@ pub use modal::Modal;
 pub use select::Select;
 pub use sheet::{Sheet, SheetSide};
 pub use stack::{HistorySentinels, HistoryStep, Overlays};
+pub use text_menu::FieldMenu;
 pub use toast::{Toast, ToastKind, Toasts};
 
 use crate::paint::shadows;

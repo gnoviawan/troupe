@@ -41,6 +41,9 @@ pub enum PayloadRead {
     History(super::history::OpenId),
     /// `loadOlderMessages`, for a page of `count` messages.
     Older { count: usize },
+    /// The same page, ending at `before` instead of the window head. Used
+    /// when the head page held only hidden rows and the host is not exhausted.
+    OlderAt { before: u64, count: usize },
     /// A source session a switched chat's reopen walks, after the host's
     /// re-read missed (`loadFreshSourcePayload`).
     Walk(super::history::OpenId),
@@ -186,7 +189,9 @@ impl State {
         match read {
             PayloadRead::Probe => self.on_durability_probe(session_id, outcome, fx),
             PayloadRead::History(open) => self.on_history_payload(open, outcome, fx),
-            PayloadRead::Older { count } => self.on_older_payload(session_id, count, outcome, fx),
+            PayloadRead::Older { count } | PayloadRead::OlderAt { count, .. } => {
+                self.on_older_payload(session_id, count, outcome, fx)
+            }
             PayloadRead::Walk(open) => self.on_walk_payload(open, outcome.ok().flatten(), fx),
             PayloadRead::OlderBand(band) => self.on_band_payload(*band, outcome.ok().flatten(), fx),
         }

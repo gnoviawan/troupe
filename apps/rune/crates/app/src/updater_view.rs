@@ -5,7 +5,7 @@
 use model::updater::{self, Action, CHANNELS, Card, Dot, STABLE_HINT};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
-use ui::settings::{Tone, card, described, segmented, setting, toned_notice};
+use ui::settings::{Tone, card, described, segmented, setting, switch_row, toned_notice};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -36,7 +36,7 @@ fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
     if busy {
         return el;
     }
-    el.on_press_tx(move |s: &mut State, tx: &mut Tx| match action {
+    el.on_press(move |s: &mut State, tx: &mut Tx| match action {
         Action::Check => s.updater_check(false),
         Action::Download => s.updater_download(),
         Action::Install => s.updater_install(tx),
@@ -145,9 +145,34 @@ pub fn updates_group(s: &State, t: &'static Tokens) -> El {
     });
     let description = format!("{} {STABLE_HINT}.", current.row().description);
     let channel_row = setting(t, "release-channel-row", "Release channel", &description, Some(control));
-    let mut content = vec![card(t, "updates-card", vec![channel_row])];
+    let mut content = vec![card(t, "updates-card", vec![channel_row, automatic_switch(s, t)])];
     if current == updater::Channel::Nightly {
         content.push(toned_notice(t, "nightly-notice", Tone::Warning, updater::NIGHTLY_NOTICE));
     }
     described(t, "updates", "Updates", "Release channel and automatic update checks.", vec![], content)
+}
+
+/// The switch on its own, for a desktop build that has no updater yet. The same row sits in
+/// [`updates_group`] when the updater is installed.
+pub fn automatic_group(s: &State, t: &'static Tokens) -> El {
+    described(
+        t,
+        "updates",
+        "Updates",
+        "Release channel and automatic update checks.",
+        vec![],
+        vec![card(t, "updates-card", vec![automatic_switch(s, t)])],
+    )
+}
+
+fn automatic_switch(s: &State, t: &'static Tokens) -> El {
+    let on = s.automatic_checks_on();
+    switch_row(
+        t,
+        "auto-update",
+        "Check for updates automatically",
+        "Troupe checks for a new version from time to time.",
+        on,
+        move |e| e.on_press(move |s: &mut State| s.set_automatic_checks(!on)),
+    )
 }

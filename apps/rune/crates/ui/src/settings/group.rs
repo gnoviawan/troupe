@@ -6,7 +6,7 @@
 //! body measures it and builds the page inside [`page`], and the parts read it back: the
 //! groups sit many calls deep in the pages, and none of those calls has the width.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use rune::{El, col, el, row, text};
 use theme::Tokens;
@@ -25,6 +25,7 @@ pub const SPLIT_GAP: f32 = 32.0;
 thread_local! {
     static WIDTH: Cell<f32> = const { Cell::new(0.0) };
     static SECTIONS: Cell<usize> = const { Cell::new(0) };
+    static TARGET: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Build a page's groups for a settings column `width` wide.
@@ -34,6 +35,36 @@ pub fn page<R>(width: f32, build: impl FnOnce() -> R) -> R {
     WIDTH.set(was.0);
     SECTIONS.set(was.1);
     out
+}
+
+/// Build a page whose row keyed `target` is a search jump's target (`data-settings-target`).
+pub fn marking<R>(target: Option<&str>, build: impl FnOnce() -> R) -> R {
+    let was = TARGET.replace(target.map(str::to_owned));
+    let out = build();
+    TARGET.replace(was);
+    out
+}
+
+/// Whether the row keyed `key` is the search jump's target on the page being built.
+pub fn is_target(key: &str) -> bool {
+    TARGET.with_borrow(|t| t.as_deref() == Some(key))
+}
+
+/// A search jump's target row for two seconds: a 4% wash and a 2 px bar at its left edge
+/// (`data-[settings-target]:bg-foreground/[0.04]` and the inset shadow), over the row's own
+/// layout so nothing moves.
+pub fn mark(t: &Tokens, key: &str, r: El) -> El {
+    if !is_target(key) {
+        return r;
+    }
+    let c = &t.colors;
+    r.fill(c.foreground.alpha(0.04)).child(
+        el().key("settings-target")
+            .pin(Some(0.0), Some(0.0), None, Some(0.0))
+            .w(2.0)
+            .fill(c.foreground)
+            .a11y_hidden(),
+    )
 }
 
 /// The settings column's width while a page builds, 0 outside one.

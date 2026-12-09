@@ -4,7 +4,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::types::{Layout, Op};
+use super::types::{Layout, Op, Schedule};
 
 const AUTOMATIONS: &str = "/api/automations";
 const RUNS: &str = "/api/automation-runs";
@@ -81,6 +81,11 @@ pub enum Call {
     DeleteSecret {
         project_id: String,
         name: String,
+    },
+    /// `previewSchedule`: the next times a schedule would run. An invalid schedule is an
+    /// answer, not a failed call.
+    PreviewSchedule {
+        schedule: Schedule,
     },
 }
 
@@ -240,6 +245,10 @@ impl Call {
                 ),
                 body: None,
             },
+            Call::PreviewSchedule { schedule } => post(
+                format!("{AUTOMATIONS}/preview-schedule"),
+                json!({ "schedule": schedule }),
+            ),
         }
     }
 }

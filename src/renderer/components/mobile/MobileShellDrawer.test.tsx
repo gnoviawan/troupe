@@ -998,7 +998,7 @@ describe('MobileShellDrawer close confirm hand-off', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close a.ts' }))
 
-    expect(onCloseEditorTab).toHaveBeenCalledWith('/p/a.ts')
+    expect(onCloseEditorTab).toHaveBeenCalledWith('/p/a.ts', 'pane-1')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Troupe' })).toBeNull())
     openFakeConfirm().cancel()
     await waitFor(() => expect(menu).toHaveFocus())

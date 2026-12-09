@@ -78,7 +78,14 @@ fn at(s: &str, i: usize) -> Option<char> {
 
 /// `composerWireText`. `chats` is the resolved transcripts of mentioned chats; without it
 /// every mentioned chat is labelled unavailable.
-pub fn wire_text(value: &str, skills: &[(String, String)], chats: Option<&BTreeMap<String, Gap>>) -> String {
+/// `canvas` is the gaps of the mentioned canvas layers read for this send; without it every
+/// canvas pill reads as the canvas not being open.
+pub fn wire_text(
+    value: &str,
+    skills: &[(String, String)],
+    chats: Option<&BTreeMap<String, Gap>>,
+    canvas: Option<&BTreeMap<String, model::canvas_mention::Gap>>,
+) -> String {
     let with_commands = replace_commands(&serialize_contexts(value));
     let plain = replace_conversations(&replace_files(&with_commands), |title, id| {
         let gap = match chats {
@@ -90,7 +97,46 @@ pub fn wire_text(value: &str, skills: &[(String, String)], chats: Option<&BTreeM
             gap.map_or("", Gap::note)
         )
     });
-    format_with_skills(skills, &replace_notes(&replace_tools(&plain)))
+    let with_canvas = replace_canvas(&plain, |r| {
+        let gap = match canvas {
+            None => Some(model::canvas_mention::Gap::Closed),
+            Some(gaps) => gaps.get(&r.key()).copied(),
+        };
+        model::canvas_mention::wire_label(r, gap)
+    });
+    format_with_skills(skills, &replace_notes(&replace_tools(&with_canvas)))
+}
+
+/// `replaceCanvasTokensInline`: each well-formed canvas token as `label(ref)`.
+pub fn replace_canvas(value: &str, label: impl Fn(&model::canvas_mention::CanvasRef) -> String) -> String {
+    use model::canvas_mention::{TOKEN_END, TOKEN_START, decode};
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(start) = find(value, i, TOKEN_START) {
+        let Some(end) = find(value, start + TOKEN_START.len_utf8(), TOKEN_END) else { break };
+        let after = end + TOKEN_END.len_utf8();
+        out.push_str(&value[i..start]);
+        match decode(&value[start + TOKEN_START.len_utf8()..end]) {
+            Some(r) => out.push_str(&label(&r)),
+            None => out.push_str(&value[start..after]),
+        }
+        i = after;
+    }
+    out.push_str(&value[i..]);
+    out
+}
+
+/// `extractCanvasRefs`: the mentioned layer sets, once each, in pill order.
+pub fn canvas_refs(value: &str) -> Vec<model::canvas_mention::CanvasRef> {
+    let refs = std::cell::RefCell::new(Vec::<model::canvas_mention::CanvasRef>::new());
+    replace_canvas(value, |r| {
+        let mut refs = refs.borrow_mut();
+        if !refs.iter().any(|seen| seen.key() == r.key()) {
+            refs.push(r.clone());
+        }
+        String::new()
+    });
+    refs.into_inner()
 }
 
 pub enum SkillSeg {
@@ -164,6 +210,7 @@ fn replace_skills(value: &str) -> String {
 /// `sanitizeDisplayText`: every pill as plain text.
 fn sanitize(value: &str) -> String {
     let plain = replace_files(&replace_skills(&replace_commands(value)));
+    let plain = replace_canvas(&plain, |r| r.label.clone());
     replace_note_labels(&replace_tools(&replace_conversations(&plain, |title, _| format!("(conversation: {title})"))))
 }
 

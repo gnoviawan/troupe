@@ -263,7 +263,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
         .child(state)
         .child(text(elapsed(end - command.started_ms)).font(sans(font, 400.0, line)).color(c.muted_foreground).min_w(32.0))
         .child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground))
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| on_row(s, tx, id.clone()))
+        .on_press(move |s: &mut S, tx: &mut Tx| on_row(s, tx, id.clone()))
 }
 
 #[cfg(test)]

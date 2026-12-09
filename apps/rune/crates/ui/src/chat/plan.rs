@@ -22,10 +22,6 @@ use theme::icons as i;
 use super::{Lenses, Reader};
 use crate::type_::{MICRO, sans};
 
-/// Whether this build turns glyphs (chevrons, spinners). The web client paints on a CPU canvas
-/// until WebGPU takes over, and for good where it never does; that canvas stops at a turned layer.
-pub const TURNS: bool = cfg!(not(target_arch = "wasm32"));
-
 /// `CHAT_SPRING_SOFT`: stiffness 420, damping 38, mass 0.9.
 pub fn spring_soft() -> Spring {
     Spring::from_stiffness_damping(420.0, 38.0, 0.9)
@@ -86,20 +82,17 @@ fn glide(tx: &mut Tx, t: &Tokens, opening: bool, still: bool) {
     }
 }
 
-/// `ChevronDown` turned over when `open`, on the 250 ms `--acc-ease` tween; on the web an up
-/// or down glyph instead.
+/// `ChevronDown` turned over when `open`, over `--acc-chevron` without overshoot. Only the glyph
+/// turns (`icon_rotation`): an `El::rotate` opens a turned layer, which the web client's CPU
+/// canvas cannot draw, and it stops repainting.
 pub fn chevron(t: &Tokens, open: bool, size: f32, ink: rune::Color) -> El {
-    if !TURNS {
-        return icon(if open { &i::CHEVRON_UP } else { &i::CHEVRON_DOWN }, size).color(ink).a11y_hidden();
-    }
-    let [x1, y1, x2, y2] = t.easings.acc_ease;
-    let turn = Curve::tween((t.numbers.acc_chevron / 1000.0).max(0.0), Easing::cubic(x1, y1, x2, y2));
-    icon(&i::CHEVRON_DOWN, size).color(ink).rotate(if open { std::f32::consts::PI } else { 0.0 }).rotate_motion(Anim::new(turn)).a11y_hidden()
+    let turn = Spring::new((t.numbers.acc_chevron / 1000.0).max(0.001), 0.0);
+    icon(&i::CHEVRON_DOWN, size).color(ink).icon_rotation(if open { std::f32::consts::PI } else { 0.0 }).motion(turn).a11y_hidden()
 }
 
-/// `Spinner` where the build turns glyphs (held still under reduced motion), else the still loader.
+/// `Spinner`, held still under reduced motion. Its loop turns the glyph, so every canvas draws it.
 fn loader(size: f32, ink: rune::Color, still: bool) -> El {
-    if TURNS { crate::Spinner::new().size(size).decorative().build(ink, still) } else { icon(&i::LOADER_CIRCLE, size).color(ink).a11y_hidden() }
+    crate::Spinner::new().size(size).decorative().build(ink, still)
 }
 
 /// `planEntryIdentity`.
@@ -236,7 +229,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .child(text(total.to_string()).font(bold).color(ink)),
         )
         .child(chevron(t, !collapsed, 14.0, ink).key(format!("plan-chevron-{session}")))
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             glide(tx, t, collapsed, still);
             (lenses.reader_mut)(s).toggle_plan(&toggled, collapsed, finished);
         });
@@ -274,7 +267,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .expanded(open)
                 .focusable(true)
                 .child(chevron(t, open, 14.0, c.muted_foreground).key(format!("{key}-chevron")))
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     glide(tx, t, !open, still);
                     (lenses.reader_mut)(s).toggle_plan_entry(&session, n);
                 });
@@ -317,3 +310,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
     // which would otherwise play the toolkit's default fade as they mount.
     if still { dock.instant_changes() } else { dock }
 }
+
+#[cfg(test)]
+#[path = "plan_chevron_tests.rs"]
+mod chevron_tests;

@@ -157,6 +157,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
                         s.request_link_open(&url);
                     }
                 }),
+                on_link_secondary: Some(std::rc::Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
                 ..ui::markdown::Hooks::default()
             };
             ui::markdown::prose(t, &format!("terminal-assist-reply-{id}"), reply, false, &hooks)

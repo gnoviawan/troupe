@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{Attachment, ChatImage, ImageSource, Lightbox, attachments, block_image_source, block_raw_name, image_file_name, markdown_image, media_file_name};
+use super::{Attachment, ChatClip, ChatImage, ClipKind, ClipSource, ImageSource, Lightbox, MarkdownKind, attachments, block_clip, block_image_source, block_raw_name, image_file_name, markdown_clip, markdown_image, markdown_kind, media_file_name, play_failure};
 
 fn file(path: &str) -> Option<ImageSource> {
     Some(ImageSource::File(path.to_owned()))
@@ -142,6 +142,49 @@ fn an_extreme_step_stops_at_the_ends() {
     let mut lb = Lightbox::open(vec![image("a"), image("b"), image("c")], 2).expect("open");
     assert!(!lb.step(isize::MAX));
     assert!(lb.step(isize::MIN) && lb.index() == 0);
+}
+
+#[test]
+fn a_markdown_video_or_audio_is_a_clip_and_a_still_image_is_not() {
+    assert_eq!(markdown_kind("https://x.dev/clip.webm"), MarkdownKind::Video);
+    assert_eq!(markdown_kind("data:audio/mpeg;base64,QQ"), MarkdownKind::Audio);
+    assert_eq!(markdown_kind("https://x.dev/pic"), MarkdownKind::Image);
+    assert_eq!(markdown_kind("song.mp3"), MarkdownKind::Image, "an audio extension is not a media kind");
+    let video = markdown_clip("https://cdn.example/demo.mp4", "demo", None).expect("https video");
+    assert_eq!(video.kind, ClipKind::Video);
+    assert_eq!(video.source, ClipSource::Web("https://cdn.example/demo.mp4".into()));
+    assert!(!video.source.waits_for_play());
+    let local = markdown_clip("out/demo.mp4", "demo", Some("/proj")).expect("local video");
+    assert_eq!(local.source, ClipSource::File("/proj/out/demo.mp4".into()));
+    assert!(local.source.waits_for_play());
+    let audio = markdown_clip("data:audio/wav;base64,QQ", "tone", None).expect("audio data");
+    assert_eq!(audio.kind, ClipKind::Audio);
+    assert!(matches!(audio.source, ClipSource::Data(_)));
+    assert_eq!(markdown_clip("https://x.dev/song.mp3", "song", None), None, "https audio is a card");
+    assert_eq!(markdown_clip("data:video/mp4,AAAA", "raw", None), None, "a video data URL must be base64");
+    assert_eq!(markdown_clip("https://x.dev/a.png", "a", None), None);
+}
+
+#[test]
+fn video_and_audio_blocks_play_inline_and_the_rest_stay_cards() {
+    let video = json!({ "type": "resource_link", "uri": "https://cdn.example/demo.mp4", "name": "demo.mp4" });
+    let clip = block_clip(&video).expect("https video");
+    assert_eq!(clip, ChatClip { name: "demo.mp4".into(), kind: ClipKind::Video, source: ClipSource::Web("https://cdn.example/demo.mp4".into()) });
+    let local = json!({ "type": "resource_link", "uri": "file:///tmp/demo.mp4", "name": "demo.mp4" });
+    assert!(block_clip(&local).is_some_and(|c| c.source.waits_for_play()));
+    let audio = json!({ "type": "audio", "data": "QUJD", "mimeType": "audio/wav", "name": "tone.wav" });
+    assert!(block_clip(&audio).is_some_and(|c| c.kind == ClipKind::Audio && matches!(c.source, ClipSource::Data(_))));
+    assert_eq!(block_clip(&json!({ "type": "audio", "mimeType": "audio/wav" })), None, "audio without bytes");
+    assert_eq!(block_clip(&json!({ "type": "resource_link", "uri": "https://x.dev/song.mp3", "mimeType": "audio/mpeg" })), None);
+    assert_eq!(block_clip(&json!({ "type": "image", "data": "QUJD", "mimeType": "image/png" })), None);
+    let blocks = vec![video, audio, json!({ "type": "resource_link", "uri": "file:///w/src/main.rs", "mimeType": "text/x-rust" })];
+    let listed = attachments(&blocks);
+    assert!(matches!(listed[0], Attachment::Video(_)));
+    assert!(matches!(listed[1], Attachment::Audio(_)));
+    assert!(matches!(listed[2], Attachment::File { .. }));
+    assert_eq!(play_failure("demo.mp4", "NOT_FOUND"), "demo.mp4 was not found");
+    assert_eq!(play_failure("demo.mp4", "FILE_TOO_LARGE"), "demo.mp4 is too large to play inline");
+    assert_eq!(play_failure("demo.mp4", "READ_ERROR"), "demo.mp4 couldn't be read");
 }
 
 #[test]

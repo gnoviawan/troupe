@@ -84,6 +84,11 @@ pub struct AcpRuntimePolicy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteSessionPayload {
     pub session_id: String,
+    /// Delete only a chat with no messages yet (the empty-chat discard after a
+    /// first-send restart). A chat another client has sent to stays, and the
+    /// reply is `{ "deleted": false, "kept": true }`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_if_empty: bool,
 }
 
 /// `record_agent_switch` request payload: the host appends one durable

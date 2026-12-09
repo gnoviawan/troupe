@@ -85,7 +85,13 @@ export const CHROME: Surface[] = [
       ),
       step(
         'c-confirm',
-        [click(css('a[href^="https://reactrouter.com"]'))],
+        [
+          click({
+            css: 'a[href^="https://reactrouter.com"]',
+            // Rune mirrors the paragraph as one text run, and the diagram above holds the word too.
+            mirror: { text: 'The router docs cover the hash variant', part: 'createHashRouter' }
+          })
+        ],
         see('Open external link?')
       )
     ]

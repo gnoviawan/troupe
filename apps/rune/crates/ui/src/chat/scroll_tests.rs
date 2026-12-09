@@ -42,7 +42,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
             acp::step(&mut s.acp, e, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
         },
         stop_subagent: |_: &mut S, _, _| {},
-        open_file: |_: &mut S, _, _| {},
+        open_file: |_: &mut S, _, _, _| {},
         agent_glyph: |_, t, agent_id, _, name, size| {
             crate::agent_icon::fallback_view_or_bot(t, crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() }, size)
         },
@@ -179,6 +179,25 @@ fn opening_a_chat_at_its_end_loads_nothing_older() {
     assert_eq!(older_loads(&rt), 0, "the first paint is no reader intent");
     let short = chat(1);
     assert_eq!(older_loads(&short), 0, "nor is a chat that fits the viewport");
+}
+
+#[test]
+fn a_page_in_flight_shows_loading_earlier_messages() {
+    let mut rt = chat(4);
+    rt.update_if(|s, _| {
+        let mut ids = NoIds;
+        acp::step(
+            &mut s.acp,
+            acp::Event::LoadOlderMessages("c1".into(), 50),
+            &mut acp::Env { now: 0.0, ids: &mut ids, server_history: true },
+        );
+        true
+    });
+    settle(&mut rt);
+    let shown = rt.elements().into_iter().any(|element| {
+        !element.exiting && element.text.as_deref() == Some("Loading earlier messages")
+    });
+    assert!(shown, "the transcript shows the spinner line while the page loads");
 }
 
 #[test]

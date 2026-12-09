@@ -3,6 +3,7 @@
 //! connection, its tools and Remove. The registry and its probes are the acp model's; the
 //! host side is `mcp_host`, and the Add and Edit dialog is `settings_mcp_dialog`.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::VecDeque;
 
 use model::acp::Event;
@@ -609,7 +610,7 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
                 "Filter tools",
                 "Filter tools",
                 phone,
-                |e| e.on_edit(|s: &mut State| &mut s.mcp_ui.tools_filter),
+                |e| e.on_edit_menu(|s: &mut State| &mut s.mcp_ui.tools_filter),
                 |e| e.on_press(|s: &mut State| s.mcp_ui.tools_filter = TextEdit::new("")),
             )
             .w(208.0),

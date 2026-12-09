@@ -18,6 +18,9 @@ serde_json = { workspace = true }
 roxmltree = "0.20"
 log = "0.4"
 base64 = "0.22"
+# The ASCII glow's two WGSL passes. The version matches Rune's wgpu so `Frame` types are the same.
+wgpu = { version = "~30.0.1", default-features = false }
+fontdue = "0.9"
 # Decodes Chromium's 3-scan non-interleaved baseline JPEGs accurately (zune-jpeg 0.5 mis-decodes them green).
 jpeg-decoder = { version = "0.3", default-features = false }
 # PDF pages rasterised on the CPU, the same on native and wasm (`docs/rune/decisions.md`, "PDF engine").
@@ -33,4 +36,4 @@ sha1 = "0.10"
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 js-sys = "0.3"
-web-sys = { version = "0.3.106", features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "console", "Document", "Element", "EventTarget", "History", "HtmlCanvasElement", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "ImageData", "PopStateEvent", "Url", "Window"] }
+web-sys = { version = "0.3.106", features = ["Blob", "BlobPropertyBag", "CanvasRenderingContext2d", "console", "CssStyleDeclaration", "Document", "Element", "EventTarget", "History", "HtmlAudioElement", "HtmlCanvasElement", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "ImageData", "PopStateEvent", "Url", "Window"] }

@@ -97,7 +97,7 @@ impl State {
         self.new_chat.quick = Some(QuickView::Launcher);
         self.new_chat.when_shown = None;
         // A project launcher overlay stays hidden under the quick view; drop it.
-        self.workspace.hide_launcher();
+        self.hide_workspace_launcher();
         self.route = Route::Workspace;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
@@ -110,7 +110,7 @@ impl State {
     pub(crate) fn launcher_shortcut(&mut self) {
         let pane = self.workspace.tree().active_pane_id.clone();
         if self.workspace.tree().agent_launcher_pane_id.as_deref() == Some(pane.as_str()) && self.new_chat.quick.is_none() {
-            self.workspace.hide_launcher();
+            self.hide_workspace_launcher();
             log::info!("[new-chat] shortcut closed the launcher in pane {pane}");
             return;
         }
@@ -124,6 +124,11 @@ impl State {
         let Some(view) = self.new_chat.quick.take() else {
             return;
         };
+        if matches!(view, QuickView::Launcher | QuickView::Starting) {
+            // The quick launcher is dismissed: a read its Send left waiting never sends, even if
+            // it opens again before the reply (in the same frame, before any tick).
+            self.drop_send_reads(&crate::composer::Host::Launcher(QUICK.into()));
+        }
         if view == QuickView::Starting {
             log::info!("[new-chat] reason={reason} left a starting quick chat; its launch goes on");
         }
@@ -149,6 +154,15 @@ impl State {
         }
         if self.workspace.launcher_pane().is_none() {
             return false;
+        }
+        self.hide_workspace_launcher()
+    }
+
+    /// Hides the project's launcher overlay. The Sends it left waiting are dropped with it, so
+    /// a reply that lands after it opens again starts nothing.
+    pub(crate) fn hide_workspace_launcher(&mut self) -> bool {
+        if let Some(project) = self.workspace.project().map(str::to_owned) {
+            self.drop_send_reads(&crate::composer::Host::Launcher(project));
         }
         self.workspace.hide_launcher()
     }

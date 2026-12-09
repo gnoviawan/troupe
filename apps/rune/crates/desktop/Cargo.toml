@@ -28,7 +28,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 theme = { path = "../theme" }
 troupe-app = { path = "../app" }
-troupe-canvas = { path = "../canvas" }
 troupe-update = { path = "../../../../crates/troupe-update", features = ["fetch"] }
 ui = { path = "../ui" }
 
@@ -36,7 +35,7 @@ ui = { path = "../ui" }
 notify-rust = "4"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
+rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "067b9938cd79708def952dba9c4770d8958c9ada" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

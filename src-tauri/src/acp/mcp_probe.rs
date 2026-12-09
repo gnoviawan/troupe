@@ -172,15 +172,25 @@ pub struct ProbeResult {
     /// it's the challenge, not the credential).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub www_authenticate_header: Option<String>,
+    /// What the server said about itself in `initialize` (MCP 2025-11-25
+    /// `serverInfo`: title, website, declared icons), trimmed and capped.
+    /// Present only when `status == Connected` and the server sent any of it.
+    /// The client passes it back to `POST /mcp-servers/icons`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_info: Option<crate::mcp_server_icon::McpServerInfo>,
 }
 
 impl ProbeResult {
-    fn connected(tools: Vec<McpToolInfo>) -> Self {
+    fn connected(
+        tools: Vec<McpToolInfo>,
+        server_info: Option<crate::mcp_server_icon::McpServerInfo>,
+    ) -> Self {
         Self {
             status: ProbeStatus::Connected,
             tools,
             error: None,
             www_authenticate_header: None,
+            server_info,
         }
     }
 
@@ -190,6 +200,7 @@ impl ProbeResult {
             tools: Vec::new(),
             error: Some(error.into()),
             www_authenticate_header: None,
+            server_info: None,
         }
     }
 
@@ -199,6 +210,7 @@ impl ProbeResult {
             tools: Vec::new(),
             error: None,
             www_authenticate_header: Some(www_authenticate_header),
+            server_info: None,
         }
     }
 }
@@ -672,6 +684,15 @@ fn tool_info(tool: rmcp::model::Tool) -> McpToolInfo {
     }
 }
 
+/// The trimmed `serverInfo` (title, website, declared icons) the server sent
+/// in `initialize`, for MCP server icons (gh-2533).
+pub(crate) fn server_info_of(
+    running: &RunningService<rmcp::service::RoleClient, ClientConfig>,
+) -> Option<crate::mcp_server_icon::McpServerInfo> {
+    let peer = running.peer_info()?;
+    crate::mcp_server_icon::McpServerInfo::from_implementation(peer.server_info.as_ref()?)
+}
+
 /// Drive an initialized rmcp client service: list all tools (paginated), then
 /// cancel (tear down the connection — the probe is one-shot). Maps the rmcp
 /// `Tool` model to the trimmed `McpToolInfo` the UI surfaces.
@@ -685,9 +706,10 @@ async fn drive_running(connection: McpConnection) -> ProbeResult {
         }
     };
     let mapped = tools.into_iter().map(tool_info).collect();
+    let server_info = server_info_of(&running);
     // Tear down the connection (one-shot probe — no persistent hold).
     let _ = running.cancel().await;
-    ProbeResult::connected(mapped)
+    ProbeResult::connected(mapped, server_info)
 }
 
 #[cfg(test)]

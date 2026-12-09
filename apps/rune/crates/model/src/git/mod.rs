@@ -14,6 +14,7 @@
 //! commit context here).
 
 pub mod graph;
+pub mod selection;
 mod selectors;
 mod tasks;
 

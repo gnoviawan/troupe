@@ -238,10 +238,13 @@ pub enum Effect {
     /// No session drives this browser tab any more.
     UntrackAgentTab { tab_id: String },
     /// Open the agent's browser tab in the workspace (desktop only).
+    /// `project_id` is the event's project. `None` means the app uses the project on screen.
     OpenAgentBrowserTab {
         tab_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
     },
     /// Close the agent's browser tab and its browser session (desktop only).
     CloseAgentBrowserTab { tab_id: String },

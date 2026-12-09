@@ -69,6 +69,7 @@ mod model;
 mod normalize;
 mod session_cache;
 mod sweep;
+mod before_page;
 mod tail_scan;
 mod types;
 mod worktree_branch;
@@ -2828,5 +2829,7 @@ mod jsonl_tests;
 mod log_scan_tests;
 #[cfg(test)]
 mod store_hygiene_tests;
+#[cfg(test)]
+mod before_page_tests;
 #[cfg(test)]
 mod tail_scan_tests;
