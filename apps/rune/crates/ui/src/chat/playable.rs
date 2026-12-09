@@ -23,8 +23,9 @@ pub enum ClipFace {
     Failed(String),
     /// A video with a picture. `playing` chooses Play or Pause.
     Video { picture: El, playing: bool },
-    /// An audio control.
-    Audio { playing: bool },
+    /// Play or pause, the time, and a scrubber. `at` and `end` are seconds.
+    /// Desktop playback does not report a position, so both stay 0 there.
+    Audio { playing: bool, at: f64, end: f64 },
     /// Audio that is still loading: React draws nothing.
     Quiet,
 }
@@ -85,7 +86,9 @@ pub fn view<S: 'static>(
         ClipFace::Video { picture, playing } => {
             video_ready(t, key, &name, picture, playing, play, play_key)
         }
-        ClipFace::Audio { playing } => audio_ready(t, key, &name, playing, play, play_key),
+        ClipFace::Audio { playing, at, end } => {
+            audio_ready(t, key, &name, playing, at, end, play, play_key)
+        }
     })
 }
 
@@ -228,20 +231,48 @@ fn video_error(t: &Tokens, key: &str, reason: &str) -> El {
         )
 }
 
+/// The same box as Chrome's default `<audio controls>`: 300 by 54. React leaves the
+/// element at that user-agent size (`max-w-full` only caps the width).
+const AUDIO_W: f32 = 300.0;
+const AUDIO_H: f32 = 54.0;
+
+fn clock(secs: f64) -> String {
+    let secs = if secs.is_finite() && secs > 0.0 {
+        secs
+    } else {
+        0.0
+    };
+    let total = secs.round() as u64;
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
 fn audio_ready<S: 'static>(
     t: &'static Tokens,
     key: &str,
     name: &str,
     playing: bool,
+    at: f64,
+    end: f64,
     play: &OnPlay<S>,
     source: String,
 ) -> El {
     let play = play.clone();
     let action = if playing { "Pause" } else { "Play" };
+    let time = format!("{} / {}", clock(at), clock(end));
+    let fraction = if end > 0.0 {
+        (at / end).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
     row()
         .key(key.to_owned())
-        .gap(8.0)
+        .w(AUDIO_W)
+        .h(AUDIO_H)
+        .px(12.0)
+        .gap(10.0)
         .items_center()
+        .radius(8.0)
+        .fill(t.colors.muted)
         .label(format!("Play {name}"))
         .child(
             el().role("button")
@@ -250,15 +281,28 @@ fn audio_ready<S: 'static>(
                 .on_press(move |s: &mut S| play(s, &source))
                 .child(
                     text(action.to_owned())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(sans(12.0, 500.0, 16.0))
                         .color(t.colors.foreground),
                 ),
         )
         .child(
-            text(name.to_owned())
+            text(time)
                 .font(sans(12.0, 400.0, 16.0))
-                .color(t.colors.muted_foreground)
-                .truncate(),
+                .color(t.colors.foreground),
+        )
+        .child(
+            row()
+                .grow(1.0)
+                .h(4.0)
+                .radius(2.0)
+                .clip_rounded(2.0)
+                .fill(t.colors.border)
+                .child(
+                    el().grow(fraction)
+                        .h(4.0)
+                        .fill(t.colors.foreground),
+                )
+                .child(el().grow(1.0 - fraction).h(4.0)),
         )
 }
 

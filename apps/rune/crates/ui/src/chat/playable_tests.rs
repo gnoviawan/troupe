@@ -50,6 +50,47 @@ fn a_local_video_is_a_play_button_until_it_is_asked() {
     assert_eq!(seen.borrow().as_slice(), ["/tmp/demo.mp4"]);
 }
 
+fn draw_audio(_s: &S, _: &mut Cx<S>) -> El {
+    let t = theme::tokens("termul", true);
+    let play: OnPlay<S> = Rc::new(|_, _| {});
+    let item = ChatClip {
+        name: "tone.wav".into(),
+        kind: ClipKind::Audio,
+        source: ClipSource::Data("data:audio/wav;base64,QQ".into()),
+    };
+    col().child(
+        view(
+            t,
+            "tone",
+            &item,
+            ClipFace::Audio {
+                playing: false,
+                at: 0.0,
+                end: 0.0,
+            },
+            &play,
+            false,
+        )
+        .expect("draws"),
+    )
+}
+
+#[test]
+fn the_browser_audio_bar_is_a_300_by_54_slot() {
+    let played = Rc::new(RefCell::new(Vec::new()));
+    let mut rt = Runtime::new(S { played }, draw_audio, (760.0, 400.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let elements = rt.elements();
+    let bar = elements
+        .iter()
+        .find(|e| e.label.as_deref() == Some("Play tone.wav"))
+        .expect("the audio bar");
+    assert_eq!((bar.rect[2], bar.rect[3]), (300.0, 54.0));
+    let texts: Vec<String> = elements.into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Play"), "a play control");
+    assert!(texts.iter().any(|t| t == "0:00 / 0:00"), "the time");
+}
+
 #[test]
 fn audio_draws_nothing_while_it_loads() {
     let t = theme::tokens("termul", true);

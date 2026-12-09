@@ -35,9 +35,28 @@ mod imp {
                 .map_err(js)?
                 .dyn_into()
                 .map_err(|_| "not an audio element")?;
+            // The bar is drawn in the chat. This element only plays. It stays in the
+            // document, hidden, because a detached element does not play in every browser.
             audio.set_preload("metadata");
             audio.set_src(&url);
+            audio.style().set_property("display", "none").map_err(js)?;
+            document
+                .body()
+                .ok_or("no document body")?
+                .append_child(&audio)
+                .map_err(js)?;
             Ok(Self(Rc::new(Inner { audio, url })))
+        }
+
+        #[must_use]
+        pub fn current(&self) -> f64 {
+            self.0.audio.current_time()
+        }
+
+        #[must_use]
+        pub fn duration(&self) -> f64 {
+            let duration = self.0.audio.duration();
+            if duration.is_finite() { duration } else { 0.0 }
         }
 
         #[must_use]
@@ -58,6 +77,7 @@ mod imp {
         fn drop(&mut self) {
             let _ = self.audio.pause();
             self.audio.set_src("");
+            self.audio.remove();
             let _ = web_sys::Url::revoke_object_url(&self.url);
         }
     }
@@ -132,6 +152,17 @@ mod imp {
                 Some(proc) => is_running(proc),
                 None => false,
             }
+        }
+
+        /// `ffplay` and `afplay` do not report a position. The bar shows `0:00`.
+        #[must_use]
+        pub fn current(&self) -> f64 {
+            0.0
+        }
+
+        #[must_use]
+        pub fn duration(&self) -> f64 {
+            0.0
         }
 
         /// Pause stops a clip that is still playing. Play starts the bytes from the

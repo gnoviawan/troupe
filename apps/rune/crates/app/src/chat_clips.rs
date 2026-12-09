@@ -112,6 +112,8 @@ impl ChatClips {
             }
             Phase::Audio(player) => ClipFace::Audio {
                 playing: player.playing(),
+                at: player.current(),
+                end: player.duration(),
             },
             #[cfg(target_arch = "wasm32")]
             Phase::Page(page) => {
