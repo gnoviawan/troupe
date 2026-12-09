@@ -1873,13 +1873,12 @@ fn the_countdown_expires_the_old_code_while_a_new_code_is_in_flight() {
     let pairing = &rt.state.device_trust.pairing;
     let expiry = (pairing.received_mono_ms.unwrap() + pairing.lifetime_ms) as f64 / 1_000.0;
 
-    let (changed, _) = device_tick(&mut rt, expiry - 30.0);
-    assert!(changed, "the countdown keeps ticking while the request is in flight");
-    assert!(rt.state.device_trust.pairing.remaining_ms <= 30_000);
-
-    let (changed, _) = device_tick(&mut rt, expiry + 0.1);
+    assert!(poll(&mut rt, expiry - 30.0), "the countdown keeps ticking while the request is in flight");
     settle(&mut rt);
-    assert!(changed);
+    assert!(shows(&rt, "Expires in 0:30"));
+
+    assert!(poll(&mut rt, expiry + 0.1), "the expiry marks the frame changed");
+    settle(&mut rt);
     assert!(rt.state.device_trust.pairing.url.is_none(), "the expired code is gone");
     assert!(!present(&rt, "device-trust-pairing-qr"), "its QR is gone");
     assert!(!present(&rt, "device-trust-pairing-copy"), "Copy link cannot hand it out");
