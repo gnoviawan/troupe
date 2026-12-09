@@ -46,6 +46,19 @@ fn a_list_in_flight_does_not_wake_again_until_it_answers() {
 }
 
 #[test]
+fn a_new_link_asks_again_when_the_list_was_lost() {
+    let mut s = connected();
+    s.agents_loaded(Some(json!([
+        { "id": "acp-registry:codex-acp", "name": "Codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp"] }
+    ])));
+    s.codex_auth_tick(s.now);
+    let sent = lists(&s);
+    s.begin();
+    s.codex_auth_tick(s.now);
+    assert_eq!(lists(&s), sent + 1, "the lost list is asked again on the new link");
+}
+
+#[test]
 fn a_logout_marks_every_chat_on_the_agent() {
     let mut s = connected();
     let key = "acp-registry:codex-acp\u{0}/work\u{0}project\u{0}p-a";

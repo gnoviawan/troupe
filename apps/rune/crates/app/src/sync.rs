@@ -279,6 +279,7 @@ impl State {
         self.sync.auth_methods_reading = false;
         self.sync.auth_methods_gave_up = false;
         self.selector_reconnected();
+        self.codex_auth_reconnected();
         // Agent-level facts (spawn, disconnect, browser and sign-in prompts)
         // arrive on this watch rather than on a session log. Settings can start
         // an account sign-in before a workspace record exists, so it is part of
@@ -606,6 +607,7 @@ impl State {
                 self.note_link_status(&previous);
                 if became_live {
                     self.selector_reconnected();
+                    self.codex_auth_reconnected();
                     self.agents_link_live();
                     self.canvas_reconnected();
                     self.browser_reconnected();

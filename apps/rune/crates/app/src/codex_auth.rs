@@ -49,6 +49,12 @@ impl State {
         self.codex_auth.next
     }
 
+    /// A new link never answers a list that was already in flight, so the next tick asks again.
+    pub(crate) fn codex_auth_reconnected(&mut self) {
+        self.codex_auth.inflight = false;
+        self.codex_auth.next = None;
+    }
+
     pub(crate) fn codex_auth_listed(&mut self, result: Result<Option<Value>, WsError>) {
         self.codex_auth.inflight = false;
         self.codex_auth.next = Some(self.now + POLL_S);
