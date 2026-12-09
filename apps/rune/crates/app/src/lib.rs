@@ -99,6 +99,7 @@ mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
 mod chat_view;
+mod shell_frame;
 mod subagent_panel_view;
 #[cfg(test)]
 mod subagent_panel_tests;
@@ -960,6 +961,8 @@ fn on_key(state: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The app for `launch`. The entries call `run` on it, the desktop one after linking the live
 /// driver. Call it once per process.
+pub use shell_frame::shell_compositor;
+
 pub fn app(launch: Launch) -> rune::App<State> {
     app_with(spec(launch))
 }
