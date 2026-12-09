@@ -46,6 +46,36 @@ pub(super) async fn handle_delete_session(
             "persisted history is unavailable",
         );
     };
+    if parsed.only_if_empty {
+        // #2529: the empty-chat discard. A chat another client has sent to
+        // stays; the reply says so and nothing else changes.
+        match acp
+            .delete_persisted_session_if_empty(&persistence, &parsed.session_id)
+            .await
+        {
+            Ok(crate::acp::manager::EmptyChatDiscard::Kept) => {
+                info!("[ws] delete_session kept a chat that has messages");
+                return WsReply::ok(id, Some(json!({ "deleted": false, "kept": true })));
+            }
+            Ok(crate::acp::manager::EmptyChatDiscard::Deleted) => {
+                relay.forget_session(&parsed.session_id).await;
+                crate::web::watch::publish_chat_history(relay, &[parsed.session_id.as_str()]);
+                return WsReply::ok(id, Some(json!({ "deleted": true })));
+            }
+            Err(crate::acp::session_persistence::SessionPersistenceError::SessionNotFound) => {
+                relay.forget_session(&parsed.session_id).await;
+                return WsReply::ok(id, Some(json!({ "deleted": false })));
+            }
+            Err(error) => {
+                warn!("[ws] delete_session (only if empty) failed: {error}");
+                return WsReply::err_with_code(
+                    id,
+                    "SESSION_DELETE_FAILED",
+                    "failed to delete persisted session",
+                );
+            }
+        }
+    }
     match acp
         .delete_persisted_session(&persistence, &parsed.session_id)
         .await
@@ -323,6 +353,83 @@ pub(super) async fn handle_get_session_payload_tail(
     }
 }
 
+/// `get_session_payload_before` — the next older page of a transcript.
+/// `{ sessionId, beforeSeq, limit? }` returns messages at or before
+/// `beforeSeq`, including the anchor and at most `limit` messages before it
+/// (default 50, clamped to 1..=500). The client prepends that page on
+/// scroll-up. The read does not materialize the whole log.
+pub(super) async fn handle_get_session_payload_before(
+    id: String,
+    payload: &Value,
+    relay: &Arc<WsRelaySink>,
+    history_mode: HistoryMode,
+) -> WsReply {
+    if history_mode != HistoryMode::Server {
+        return WsReply::err(
+            id,
+            WsErrorCode::Unsupported,
+            "persisted history is unavailable",
+        );
+    }
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct GetSessionPayloadBeforeRequest {
+        session_id: String,
+        before_seq: u64,
+        limit: Option<u32>,
+    }
+    let parsed: GetSessionPayloadBeforeRequest = match serde_json::from_value(payload.clone()) {
+        Ok(p) => p,
+        Err(e) => {
+            return WsReply::err(
+                id,
+                WsErrorCode::Unsupported,
+                format!(
+                    "malformed get_session_payload_before payload (want sessionId, beforeSeq, limit?): {e}"
+                ),
+            )
+        }
+    };
+    let limit = parsed.limit.unwrap_or(50).clamp(1, 500) as usize;
+    match relay.persistence() {
+        Some(persistence) => {
+            match persistence
+                .session_payload_before_async(&parsed.session_id, parsed.before_seq, limit)
+                .await
+            {
+                Ok(payload) => {
+                    tracing::debug!(
+                        target: "termul::web::ws",
+                        session_id = %parsed.session_id,
+                        before_seq = parsed.before_seq,
+                        messages = payload.messages.len(),
+                        exhausted = payload.exhausted.unwrap_or(false),
+                        "get_session_payload_before: materialized host page"
+                    );
+                    ok_with_payload(id, &payload)
+                }
+                Err(crate::acp::SessionPersistenceError::SessionNotFound) => {
+                    WsReply::err(id, WsErrorCode::NotFound, "session payload not found")
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: "termul::web::ws",
+                        session_id = %parsed.session_id,
+                        error = %error,
+                        "get_session_payload_before: host page materialization failed"
+                    );
+                    WsReply::err(
+                        id,
+                        WsErrorCode::Unsupported,
+                        "failed to read session payload page",
+                    )
+                }
+            }
+        }
+        None => WsReply::err(id, WsErrorCode::NotFound, "session payload not found"),
+    }
+}
+
 /// `record_agent_switch` — durably record an agent-switch marker (CAP-2).
 /// Desktop parity with the `acp_record_agent_switch` Tauri command: the host
 /// is the sole author of the marker. The relay numbers ONE `agent_switch`
@@ -462,34 +569,33 @@ pub(super) async fn handle_recover_session_snapshot(
         return WsReply::err(id, WsErrorCode::Unsupported, "sessionId is required");
     }
     let prior_clients = subscribed_clients.clients_for(&parsed.session_id);
-    let (client_id, stream, events, head) =
-        match relay
-            .subscribe_snapshot(&parsed.session_id, out_tx.closing())
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                if relay.persistence().is_some_and(|persistence| {
-                    matches!(
-                        persistence.metadata(&parsed.session_id),
-                        Err(crate::acp::SessionPersistenceError::SessionNotFound)
-                    )
-                }) {
-                    return WsReply::err(id, WsErrorCode::NotFound, "session snapshot not found");
-                }
-                tracing::warn!(
-                    target: "termul::web::ws",
-                    session_id = %parsed.session_id,
-                    error = %error,
-                    "recover_session_snapshot: transient snapshot materialization failure"
-                );
-                return WsReply::err(
-                    id,
-                    WsErrorCode::AgentCrashed,
-                    "session snapshot is temporarily unavailable; retry after reconnect",
-                );
+    let (client_id, stream, events, head) = match relay
+        .subscribe_snapshot(&parsed.session_id, out_tx.closing())
+        .await
+    {
+        Ok(result) => result,
+        Err(error) => {
+            if relay.persistence().is_some_and(|persistence| {
+                matches!(
+                    persistence.metadata(&parsed.session_id),
+                    Err(crate::acp::SessionPersistenceError::SessionNotFound)
+                )
+            }) {
+                return WsReply::err(id, WsErrorCode::NotFound, "session snapshot not found");
             }
-        };
+            tracing::warn!(
+                target: "termul::web::ws",
+                session_id = %parsed.session_id,
+                error = %error,
+                "recover_session_snapshot: transient snapshot materialization failure"
+            );
+            return WsReply::err(
+                id,
+                WsErrorCode::AgentCrashed,
+                "session snapshot is temporarily unavailable; retry after reconnect",
+            );
+        }
+    };
     for prior in subscribed_clients.replace(&parsed.session_id, &prior_clients, client_id) {
         relay.unsubscribe(&parsed.session_id, prior);
     }

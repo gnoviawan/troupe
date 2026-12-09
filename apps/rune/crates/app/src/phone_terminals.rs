@@ -107,7 +107,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
         .child(text(shown.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_terminal(&pane, &tab));
     if active {
-        select = select.fill(c.secondary).focus_selected(true);
+        select = select.fill(c.secondary).focus_selected(true).autofocus();
     }
     let renaming = s.phone.rename.as_ref().filter(|(id, _)| *id == r.terminal);
     let rename = match renaming {

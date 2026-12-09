@@ -14,6 +14,7 @@ import type {
 } from '@/lib/acp-api'
 import { acpHistoryApi } from '@/lib/acp-history-api'
 import { getAcpTransport } from '@/lib/acp-transport'
+import { AcpTransportError } from '@/lib/acp-transport/types'
 import { persistenceApi } from '@/lib/api'
 import { replaceSelectionContextsWithMarkers } from '@/lib/composer/selection-context'
 import { replaceToolTokensWithLabels } from '@/lib/composer/tool-tokens'
@@ -174,6 +175,13 @@ export interface SessionPayload {
   models?: SessionModelState
   /** Seq of the newest record that contributed to the controls above. */
   controlsSeq?: number
+  /**
+   * True when this older page includes the first stored message. A page that
+   * still has older stored messages serializes `false`. Absent on a full
+   * payload and on a tail. Only an explicit `false` keeps a hidden-only page
+   * scrolling.
+   */
+  exhausted?: boolean
 }
 
 /**
@@ -1026,6 +1034,47 @@ export async function loadSessionPayloadTail(
 }
 
 /**
+ * The next older page of a transcript. Does not cache the page: a page is not
+ * the whole history. `null` when this host has no page route (the caller
+ * reads the full payload instead). A real read error rejects.
+ */
+export async function loadSessionPayloadBefore(
+  id: string,
+  beforeSeq: number,
+  limit: number
+): Promise<SessionPayload | null> {
+  const transport = getAcpTransport()
+  const mode = transport.historyMode?.()
+  if (mode === 'live_only' || mode === undefined) return null
+  try {
+    if (mode === 'server' && transport.getSessionPayloadBefore) {
+      return await transport.getSessionPayloadBefore(id, beforeSeq, limit)
+    }
+    if (mode === 'server') return null
+    if (mode === 'tauri_store') return await acpHistoryApi.getBefore(id, beforeSeq, limit)
+    return null
+  } catch (error) {
+    // A host with no page route has no handler (`not_implemented`), or it
+    // answers `unsupported`. An old host also classifies an unknown type as
+    // a write, so a view-only connection is refused (`forbidden`) before
+    // dispatch. Those answers read the full transcript. A page that failed
+    // to read stays an error the reader can try again.
+    if (pageRouteMissing(error)) return null
+    throw error
+  }
+}
+
+/** A page reply that means this host has no page route. */
+function pageRouteMissing(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes('failed to read session payload page')) return false
+  if (/unknown command|not implemented/i.test(message)) return true
+  if (!(error instanceof AcpTransportError)) return false
+  if (error.code === 'unsupported' || error.code === 'not_implemented') return true
+  return error.code === 'forbidden' && /view-only|write capability/i.test(message)
+}
+
+/**
  * Remove (and unpin) a session's cached full payload before a host re-read,
  * returning it. Whether it is stale is not knowable from the cache: a reply
  * still streaming when it was cached keeps its first chunk's seq. Without it,
@@ -1152,6 +1201,30 @@ export async function deleteSessionPayload(id: string): Promise<void> {
   // (`message.includes('persisted session not found')`), which coupled the
   // renderer to the host's error text.
   await acpHistoryApi.delete(id)
+}
+
+/**
+ * The empty-chat discard (#2529). Deletes the host record only while it has no
+ * messages, so a chat another client sent to in the meantime survives.
+ * Returns `'kept'` when the host kept it; the caller then leaves the chat
+ * alone. Live-only hosts keep no record, so there is nothing to check.
+ */
+export async function deleteEmptySessionPayload(
+  id: string
+): Promise<'deleted' | 'kept' | 'absent'> {
+  const mode = historyMode()
+  if (mode === 'live_only') return 'absent'
+  if (mode === 'server') {
+    const transport = getAcpTransport()
+    if (typeof transport.deleteEmptySession !== 'function') return 'absent'
+    try {
+      return await transport.deleteEmptySession(id)
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'not_found') return 'absent'
+      throw error
+    }
+  }
+  return acpHistoryApi.deleteIfEmpty(id)
 }
 
 export async function flushSessionHistory(): Promise<void> {

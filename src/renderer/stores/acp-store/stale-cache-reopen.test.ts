@@ -17,6 +17,8 @@ const { historyApi } = vi.hoisted(() => ({
     list: vi.fn(),
     get: vi.fn(),
     getTail: vi.fn(),
+    // No page route: scroll-up keeps the full-log path these tests cover.
+    getBefore: vi.fn(async () => null),
     flush: vi.fn()
   }
 }))

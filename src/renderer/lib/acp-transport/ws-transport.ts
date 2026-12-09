@@ -155,6 +155,7 @@ import {
   type AgentIdleWindowStatus,
   COMMAND_IN_PROGRESS_CODE,
   type CommandCallOptions,
+  type EmptySessionDelete,
   parseVisibleAt,
   type ReopenCallOptions,
   type SessionCursor,
@@ -1291,6 +1292,23 @@ export class WsAcpTransport implements AcpTransport {
     }
   }
 
+  async getSessionPayloadBefore(
+    sessionId: SessionId,
+    beforeSeq: number,
+    limit: number
+  ): Promise<SessionPayload | null> {
+    try {
+      return await this.request<SessionPayload>('get_session_payload_before', {
+        sessionId,
+        beforeSeq,
+        limit
+      })
+    } catch (err) {
+      if (err instanceof AcpTransportError && err.code === 'not_found') return null
+      throw err
+    }
+  }
+
   async listClaudeAccounts(): Promise<ClaudeAccountsSnapshot> {
     // A host older than per-chat Accounts sends no `chatAccounts`.
     const reply = await this.request<
@@ -1662,6 +1680,25 @@ export class WsAcpTransport implements AcpTransport {
   async deleteSession(sessionId: SessionId): Promise<boolean> {
     const payload: DeleteSessionPayload = { sessionId }
     return this.request<boolean>('delete_session', payload)
+  }
+
+  async deleteEmptySession(sessionId: SessionId): Promise<EmptySessionDelete> {
+    const payload: DeleteSessionPayload = { sessionId, onlyIfEmpty: true }
+    let reply: boolean | { deleted?: boolean; kept?: boolean }
+    try {
+      reply = await this.request<boolean | { deleted?: boolean; kept?: boolean }>(
+        'delete_session',
+        payload
+      )
+    } catch (error) {
+      // An older host refuses the unknown `onlyIfEmpty` field as `unsupported`.
+      // It cannot check, so it gets the plain delete it always had.
+      if (!(error instanceof AcpTransportError) || error.code !== 'unsupported') throw error
+      return (await this.deleteSession(sessionId)) ? 'deleted' : 'absent'
+    }
+    if (typeof reply === 'boolean') return reply ? 'deleted' : 'absent'
+    if (reply?.kept) return 'kept'
+    return reply?.deleted ? 'deleted' : 'absent'
   }
 
   // --- Host project registry commands --------------------------------------
