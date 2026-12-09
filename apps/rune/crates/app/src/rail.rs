@@ -191,6 +191,7 @@ impl State {
                 self.ssh.model.set_editing_file(None);
             }
             crate::ssh::HOST_MENU => self.ssh.host_menu = None,
+            crate::worktree_switcher::ROW_MENU => self.worktrees.switcher.menu = None,
             PROJECT_MENU | MOVE_MENU | SHELL_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
             COLOUR => r.paint = None,
             NEW_PROJECT => self.new_project_reset(),
