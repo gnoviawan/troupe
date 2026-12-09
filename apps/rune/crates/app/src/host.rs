@@ -73,6 +73,8 @@ pub enum Fetch {
         project: String,
         root: String,
     },
+    /// `/host/project-secrets`: store, delete, or load one project env secret.
+    ProjectSecret(crate::project_secrets::SecretCall),
     /// `/worktree/parse-gitignore` for a project's worktree symlinks.
     Gitignore {
         project: String,

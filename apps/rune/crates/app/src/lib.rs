@@ -54,6 +54,9 @@ mod canvas_web;
 mod cards_tests;
 mod chat;
 mod chat_changes;
+mod pending_prompts;
+#[cfg(test)]
+mod pending_prompts_tests;
 #[cfg(test)]
 mod chat_effects_tests;
 mod chat_images;
@@ -77,6 +80,7 @@ mod chat_start_pick;
 mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
+mod shell_frame;
 mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
@@ -241,6 +245,7 @@ mod phone_terminal_sheet;
 mod phone_terminals;
 #[cfg(test)]
 mod plan_motion_tests;
+mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
 mod project_accounts_tests;
@@ -485,6 +490,8 @@ pub struct State {
     pub settings_ui: settings_view::SettingsUi,
     /// The project settings window's draft and its own fields.
     pub project_ui: project_settings::ProjectSettingsUi,
+    /// Keychain calls for project environment secrets.
+    pub(crate) secrets: project_secrets::Gate,
     /// The MCP servers page, its dialogs and the host side of the registry.
     pub mcp_ui: settings_mcp::McpUi,
     /// Resolved MCP server icons (`POST /mcp-servers/icons`).
@@ -618,6 +625,7 @@ impl Default for State {
             settings: model::settings::State::default(),
             settings_ui: settings_view::SettingsUi::default(),
             project_ui: project_settings::ProjectSettingsUi::default(),
+            secrets: project_secrets::Gate::default(),
             mcp_ui: settings_mcp::McpUi::default(),
             mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
@@ -846,6 +854,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
     changed |= state.chat_rename_blur_tick(focused.as_deref());
+    changed |= state.explorer_name_blur(focused.as_deref());
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
@@ -992,6 +1001,8 @@ fn on_key(state: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The app for `launch`. The entries call `run` on it, the desktop one after linking the live
 /// driver. Call it once per process.
+pub use shell_frame::shell_compositor;
+
 pub fn app(launch: Launch) -> rune::App<State> {
     app_with(spec(launch))
 }

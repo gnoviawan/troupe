@@ -22,7 +22,7 @@ use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 use crate::{Host, State};
 
 const ACTIVE_PROJECT_KEY: &str = "active-project";
-const PREFS_KEY: &str = "project-prefs";
+pub(crate) const PREFS_KEY: &str = "project-prefs";
 /// The code the link fails an unledgered call with when its socket drops.
 pub(crate) const CLOSED: &str = "closed";
 
@@ -83,7 +83,12 @@ pub(crate) enum Pending {
     RefreshTerminalLayout(String),
     /// The terminal layout read again after the first read failed.
     RereadTerminalLayout(String),
-    WritePrefs(String),
+    /// `project-prefs` was written. `drops` are secrets to delete only after this write succeeds.
+    WritePrefs {
+        signature: String,
+        drops: Vec<model::prefs::SecretName>,
+        generation: u64,
+    },
     /// A host command; a refusal shows as a toast with this text.
     Host(&'static str),
     /// A quick chat's `rename_session`, by its request number, with the title it sent.
@@ -258,6 +263,36 @@ impl Sync {
 }
 
 impl State {
+    /// Question ids whose answer is still on its way (`noteAnswering`).
+    pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
+        self.sync
+            .pending
+            .values()
+            .filter_map(|pending| match pending {
+                Pending::Answer(answer) => match answer.as_ref() {
+                    model::acp::answer::Answer::Question { pending, .. } => Some(pending.question_id.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Elicitation request ids whose answer is still on its way (`noteAnswering`).
+    pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
+        self.sync
+            .pending
+            .values()
+            .filter_map(|pending| match pending {
+                Pending::Answer(answer) => match answer.as_ref() {
+                    model::acp::answer::Answer::Elicitation { pending, .. } => Some(pending.request_id.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Takes the link and asks for everything the shell shows.
     pub(crate) fn connect(&mut self, host: Host) {
         self.chat.previews.borrow_mut().requeue_inflight();
@@ -563,6 +598,7 @@ impl State {
                     project,
                     root,
                 } => self.env_read((request, project, root), result),
+                crate::host::Fetch::ProjectSecret(call) => self.project_secret_replied(call, result),
                 crate::host::Fetch::Gitignore { project, why } => {
                     self.gitignore_parsed(&project, why, result)
                 }
@@ -611,6 +647,7 @@ impl State {
                     self.agents_link_live();
                     self.canvas_reconnected();
                     self.browser_reconnected();
+                    self.explorer_retry_root();
                 }
             }
             Output::WatchState {
@@ -718,6 +755,8 @@ impl State {
             Output::Subscribed(reply) => {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
+                self.replay_pending_questions(&reply.session_id, reply.pending_questions);
+                self.replay_pending_elicitations(&reply.session_id, reply.pending_elicitations);
             }
             Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
             Output::Degraded { session_id } => self.session_degraded(&session_id),
@@ -780,6 +819,7 @@ impl State {
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
                 self.sync.prefs = Read::Read(());
                 self.release_held();
+                self.hydrate_project_secrets();
             }
             Pending::ReadRecentCommands => match result {
                 Ok(reply) => self.recent_commands_loaded(stored_value(reply)),
@@ -1010,8 +1050,8 @@ impl State {
                     log::warn!("[app] writing {key} failed: {}: {}", e.code, e.message);
                 }
             }
-            Pending::WritePrefs(signature) => {
-                if let Err(e) = result {
+            Pending::WritePrefs { signature, drops, generation } => {
+                if let Err(e) = &result {
                     log::warn!(
                         "[app] writing the project prefs failed: {}: {}",
                         e.code,
@@ -1019,6 +1059,7 @@ impl State {
                     );
                     self.projects_step(ProjectEvent::PrefsWriteFailed(signature));
                 }
+                self.prefs_write_settled(drops, result.is_ok(), generation);
             }
             Pending::ProjectCommand(command, resent) => {
                 self.project_command_replied(*command, resent, result)
@@ -1423,9 +1464,8 @@ impl State {
                         Pending::Write(key),
                     );
                 }
-                Effect::WritePrefs { record, signature } => {
-                    let value = serde_json::to_value(record).unwrap_or(Value::Null);
-                    self.write(PREFS_KEY, value, Pending::WritePrefs(signature));
+                Effect::WritePrefs { record, signature, drop_secrets } => {
+                    self.commit_project_prefs(record, signature, drop_secrets);
                 }
                 Effect::UpdateProjectOnHost { project_id, patch } => {
                     let moves = patch.path.is_some();
