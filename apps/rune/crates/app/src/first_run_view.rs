@@ -251,6 +251,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(label(t, "Folder for terminal data")),
                 Some(
                     field(t, &w.sessions_dir, "Folder for terminal data", true)
+                        .key("setup-sessions-dir")
                         .on_edit_menu(|s: &mut State| {
                             s.wizard_edited("sessionsDir");
                             &mut s.first_run.wizard.sessions_dir
@@ -263,6 +264,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(label(t, "Projects list file")),
                 Some(
                     field(t, &w.projects_file, "Projects list file", true)
+                        .key("setup-projects-file")
                         .on_edit_menu(|s: &mut State| {
                             s.wizard_edited("projectsFile");
                             &mut s.first_run.wizard.projects_file
@@ -276,6 +278,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(label(t, "How often to check for updates")),
                 Some(
                     field(t, &w.interval, "How often to check for updates", false)
+                        .key("setup-update-interval")
                         .on_edit_menu(|s: &mut State| {
                             s.wizard_edited("updateIntervalSecs");
                             &mut s.first_run.wizard.interval

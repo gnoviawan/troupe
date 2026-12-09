@@ -454,6 +454,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .min_w(0.0)
         .child(
             text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
+                .key("phone-chat-search")
                 .single_line()
                 .label("Search chats")
                 .placeholder("Search chats...".to_owned(), c.muted_foreground)

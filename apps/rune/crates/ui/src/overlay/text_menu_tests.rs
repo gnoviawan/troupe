@@ -143,3 +143,27 @@ fn a_password_field_copies_and_cuts_nothing() {
     assert!(!item(&rt, "Copy").focusable && !item(&rt, "Cut").focusable);
 }
 
+
+#[test]
+fn a_field_without_a_key_opens_no_menu() {
+    fn bare(s: &State, _: &mut rune::Cx<State>) -> El {
+        let t = theme::tokens("termul", true);
+        let page = col().padding(40.0).child(
+            text_input(&s.field, TextStyle::new(14.0, 400.0)).size(300.0, 30.0).on_edit_menu(|s: &mut State| &mut s.field),
+        );
+        let mut layer = Vec::new();
+        super::build::<State>(t, &mut layer);
+        crate::overlay::root(page, layer)
+    }
+    super::close();
+    let mut rt = Runtime::new(State { field: TextEdit::new("x"), secret: TextEdit::new("") }, bare, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt.secondary_down(100.0, 55.0);
+    rt.secondary_up(100.0, 55.0);
+    for i in 1..=3 {
+        rt.frame(0.016 * f64::from(i));
+    }
+    assert!(!menu_open(&rt), "a menu whose rows could not act stays closed");
+    assert!(!super::is_open());
+}

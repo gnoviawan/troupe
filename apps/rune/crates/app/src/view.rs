@@ -159,7 +159,6 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::keys::build(s, t, window.1, layer);
     crate::term_menu::build(s, t, layer);
     ui::editor::layer(s, editors, editors_mut, t, layer);
-    ui::overlay::text_menu::build::<State>(t, layer);
     crate::tool_strip::menu(s, t, layer);
     crate::strip_qr::overlay(s, t, layer);
     crate::term_close::build(s, t, phone, layer);
@@ -178,6 +177,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::whats_new::build(s, t, layer);
     // After the What's New scrim, so a right-click on a release-note link is selectable.
     crate::link_open::menu(s, t, layer);
+    // After every dialog, so a right-clicked field's menu draws above the dialog it sits in.
+    ui::overlay::text_menu::build::<State>(t, layer);
     s.browser_layer(t, layer);
     ui::canvas::view::unmount_confirms(s, |s: &State| &s.canvases, |s: &mut State| &mut s.canvases, t, layer);
     // An overlay on the layer covers the workspace (`useInterfaceOverlayOpen`), and so does a

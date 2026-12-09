@@ -70,9 +70,15 @@ impl FieldMenu for El {
             // hands focus back to it when it closes; a row focuses it again by its key.
             tx.element_at(at.x, at.y, |_: &mut S, picked, tx| {
                 let key = picked.and_then(|p| p.key().map(str::to_owned));
-                if let Some(k) = &key {
-                    tx.focus(k.clone(), false);
-                }
+                let Some(k) = key else {
+                    // A row acts through the field's key; without one it could not act, so no
+                    // menu is better than one whose rows do nothing.
+                    log::warn!("text field menu: the field has no key, so no menu opens");
+                    close();
+                    return;
+                };
+                tx.focus(k.clone(), false);
+                let key = Some(k);
                 OPEN.with(|o| {
                     if let Some(r) = o.borrow_mut().as_mut() {
                         r.field = key;
