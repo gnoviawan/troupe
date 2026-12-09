@@ -87,3 +87,9 @@ test("the focused field's draft in Rune's input bridge is read", () => {
     globalThis.document = previous
   }
 })
+
+test("a control's description (its tooltip) is not read", () => {
+  expect(
+    read('<button aria-label="Open automations" aria-description="Automations"></button>')
+  ).not.toContain('Automations')
+})

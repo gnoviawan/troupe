@@ -37,7 +37,10 @@ export function readMirrorText(): string {
       )
       if (named && named !== label && !own.includes(named)) lines.push(named)
     }
-    const described = flat(el.getAttribute('aria-description'))
+    // Only a dialog's: React's sr-only DialogDescription or SheetDescription. A control's
+    // description is its tooltip, which React does not paint until hovered.
+    const dialog = /^(dialog|alertdialog)$/.test(el.getAttribute('role') ?? '')
+    const described = dialog ? flat(el.getAttribute('aria-description')) : ''
     if (described && described !== label && !own.includes(described)) lines.push(described)
     const tag = el.tagName
     if (tag !== 'INPUT' && tag !== 'TEXTAREA') continue
