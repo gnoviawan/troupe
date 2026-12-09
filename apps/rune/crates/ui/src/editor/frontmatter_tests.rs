@@ -152,6 +152,15 @@ fn removing_one_map_item_keeps_the_other_map() {
 }
 
 #[test]
+fn a_value_that_yaml_would_misread_is_quoted() {
+    for sample in ["- draft", "*note", "&x", "!tag", "|", ">", "%x", "@x", "'abc", "yes", "no", "~"] {
+        let block = "---\ntitle: Doc\n---\n";
+        let next = frontmatter::apply_edit(block, frontmatter::Edit::Set { key: "title".into(), text: sample.into() });
+        assert!(next.contains(&format!("title: \"{sample}\"")), "{sample} -> {next}");
+    }
+}
+
+#[test]
 fn editing_one_key_keeps_the_other_lines() {
     let block = "---\npath: \"C:\\\\x\"\nitems:\n  - name: x\ntitle: Doc\n---\n";
     let entries = frontmatter::parse(block);

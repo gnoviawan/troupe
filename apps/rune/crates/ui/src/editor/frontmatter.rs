@@ -274,10 +274,24 @@ fn write_scalar(value: &str) -> String {
     if trimmed == "null" || trimmed == "true" || trimmed == "false" || is_number(trimmed) {
         return trimmed.to_owned();
     }
-    if value.is_empty() || value != trimmed || value.contains([':', '#', '\n', '"', '[', ']', '{', '}']) {
+    if must_quote(value) {
         return format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""));
     }
     value.to_owned()
+}
+
+/// Plain YAML would treat these as a list, a tag, a bool, or a comment.
+fn must_quote(value: &str) -> bool {
+    if value.is_empty() || value != value.trim() {
+        return true;
+    }
+    if value.contains([':', '#', '\n', '"', '\'', '[', ']', '{', '}', ',', '`']) {
+        return true;
+    }
+    if value.starts_with(['-', '?', '&', '*', '!', '|', '>', '%', '@']) {
+        return true;
+    }
+    matches!(value.to_ascii_lowercase().as_str(), "yes" | "no" | "on" | "off" | "~")
 }
 
 fn serialize(entries: &[Entry]) -> String {
