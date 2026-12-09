@@ -437,6 +437,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "open_persisted_session"
         | "get_session_payload"
         | "get_session_payload_tail"
+        | "get_session_payload_before"
         | "recover_session_snapshot"
         | "get_session_cursor"
         | "list_sessions"

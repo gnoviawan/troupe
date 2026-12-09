@@ -522,6 +522,7 @@ These are the `acp_*`, `claude_accounts_*`, `ws_channel_*` and `codex_cli_auth_s
 | `acp_history_list` | Returns `{sessions, legacyImportComplete}`. The sessions come from the host's durable session index (`SessionPersistence`) and are empty when the host opened no persistence. |
 | `acp_history_get` | Returns one session's `{metadata, messages, toolCalls?}` payload from the host store, or `null` when absent. |
 | `acp_history_get_tail` | Same as `acp_history_get` for the last `limit` messages (default 50, clamped to 1-500) and their tool calls. |
+| `acp_history_get_before` | One older page: the newest message at or before `beforeSeq` plus at most `limit` messages before it (default 50, clamped to 1-500), their tool calls, and `exhausted` once the page reaches the first stored message. `null` when absent. |
 | `acp_history_delete` | Deletes a persisted session and notifies `chat_history` watchers. Returns `true` when it deleted and `false` when the session was already absent. |
 | `acp_history_save` | Legacy write path for the renderer's one-shot wipe migration. Writes the legacy store, then imports it into the host store. |
 | `acp_history_flush` | Flushes the legacy chat-history store. |
@@ -587,6 +588,7 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `open_persisted_session` | read | Subscribes to a persisted session like `subscribe`. `unsupported` when the host keeps no durable history. |
 | `get_session_payload` | read | Returns a session's full payload from the durable log. `not_found` for an unknown id. |
 | `get_session_payload_tail` | read | Returns the last `limit` messages of a session and their tool calls. |
+| `get_session_payload_before` | read | Returns one older page ending at `beforeSeq`: that message and at most `limit` messages before it, with `exhausted` once the page reaches the first stored message. Same reply as `acp_history_get_before`. |
 | `delete_session` | idempotent | Deletes a persisted session. Replies `true` when it deleted and `false` when it was already absent. A quick chat also deletes its folder. |
 | `rename_session` | idempotent | Sets a quick chat's local title (`LocalAlias`). Refuses a project chat. |
 | `record_agent_switch` | command | Appends a durable `agent_switch` record to a session and delivers it live under the same seq. |

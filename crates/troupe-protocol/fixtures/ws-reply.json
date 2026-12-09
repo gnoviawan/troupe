@@ -547,6 +547,19 @@
       ]
     }
   },
+  "get_session_payload_before": {
+    "id": "req-41",
+    "ok": true,
+    "payload": {
+      "metadata": {
+        "id": "sess-b9ac9edb",
+        "messageCount": 1,
+        "lastSeq": 62
+      },
+      "messages": [],
+      "exhausted": false
+    }
+  },
   "import_agent_session": {
     "id": "req-58",
     "ok": false,

@@ -32,6 +32,18 @@ export const acpHistoryApi = {
     return invokeHistory<SessionPayload | null>('acp_history_get_tail', { sessionId, limit })
   },
 
+  /**
+   * The next older page: messages at or before `beforeSeq`, including the
+   * anchor and at most `limit` messages before it.
+   */
+  getBefore(sessionId: string, beforeSeq: number, limit: number): Promise<SessionPayload | null> {
+    return invokeHistory<SessionPayload | null>('acp_history_get_before', {
+      sessionId,
+      beforeSeq,
+      limit
+    })
+  },
+
   /** Legacy-store reads for the one-time KV wipe migration only. */
   listLegacy(): Promise<DesktopHistoryListResult> {
     return invokeHistory<DesktopHistoryListResult>('acp_history_list_legacy')
