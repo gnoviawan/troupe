@@ -3,6 +3,7 @@
 //! and the explorer's dialogs: the delete and replace confirms, the name dialog and the remote
 //! file editor (`SSHFileEditor`).
 
+use ui::overlay::FieldMenu as _;
 use model::ssh::HostKeyPrompt;
 use model::ssh::messages;
 use model::ssh::sftp::Entry;
@@ -337,7 +338,7 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.ssh.name)
+        .on_edit_menu(|s: &mut State| &mut s.ssh.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.sftp_submit_name());
     let footer = row()
         .w_full()
@@ -373,7 +374,7 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.ssh.file_text)
+        .on_edit_menu(|s: &mut State| &mut s.ssh.file_text)
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
             if is_save_chord(key) {
                 s.sftp_save_file();

@@ -4,6 +4,7 @@
 //! a new worktree named by the search. The `worktreeSwitchRoot`/`Next`/`Prev` keys move the
 //! same pick. The rows are `model::working_copies`.
 
+use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use client::http::{HttpError, HttpRequest, Method};
 use model::shell_layout::Event as LayoutEvent;
@@ -409,7 +410,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .color(c.foreground)
         .w_full()
         .autofocus()
-        .on_edit(rune::edit_access(|s: &mut State| &mut s.worktrees.switcher.query))
+        .on_edit_menu(rune::edit_access(|s: &mut State| &mut s.worktrees.switcher.query))
         .on_input_change(|s: &mut State, _tx: &mut Tx| s.switcher_query_changed())
         .on_input_key(|s: &mut State, k: &KeyEvent, _tx: &mut Tx| s.switcher_key(k.key.clone()));
     let band = row()

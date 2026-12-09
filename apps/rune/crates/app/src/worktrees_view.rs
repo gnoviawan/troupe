@@ -5,6 +5,7 @@
 //! Create & open. On a phone the fields and buttons are 44 points tall with 15-point text
 //! (`TOUCH_FIELD_CLASS`, `PHONE_MODAL_BUTTON_CLASS`).
 
+use ui::overlay::FieldMenu as _;
 use model::worktrees::{self as wt, BranchType};
 use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -151,11 +152,11 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
             let form = d.form();
             let branch = field(t, m, &d.new_branch, &form.branch_placeholder(), "Branch Name")
                 .key("new-branch")
-                .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
+                .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let start = field(t, m, &d.start_ref, "HEAD, main, or a commit hash", "Start Reference")
                 .key("start-ref")
-                .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
+                .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let optional = |label: &str| {
                 text(format!("{label} (optional)"))
@@ -201,7 +202,7 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         .fill(c.secondary)
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
-        .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
+        .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
     picker = picker
         .child(
             row()
@@ -310,7 +311,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let name = field(t, m, &d.name, "e.g. try-new-hero", "Name")
         .key("worktree-name")
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).name)
+        .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).name)
         .on_submit(|s: &mut State, _tx: &mut Tx| {
             if s.projects.store.is_worktree_operation_locked {
                 return;

@@ -3,6 +3,7 @@
 //! 50, the catalog's source card with its sync switch, polled while it syncs, and two or three
 //! cards per row by width (one on a phone). The rules and words are `model::settings::mcp_catalog`.
 
+use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use model::settings::mcp_catalog::{self as rules, Block, More, Page, Row, Search};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -479,7 +480,7 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
         "Search the MCP catalog",
         "Search the MCP catalog",
         phone,
-        |e| e.on_edit(|s: &mut State| &mut s.mcp_ui.catalog.query).on_input_change(|s: &mut State, _| s.catalog_query_changed()),
+        |e| e.on_edit_menu(|s: &mut State| &mut s.mcp_ui.catalog.query).on_input_change(|s: &mut State, _| s.catalog_query_changed()),
         |e| e.on_press(|s: &mut State| s.mcp_ui.catalog.query = TextEdit::new("")),
     )
     .w_full();

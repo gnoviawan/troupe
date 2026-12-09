@@ -3,6 +3,7 @@
 //! `PreapprovalEditor`, `AllowedAppsEditor`): entries with Remove, "None yet." when empty, an
 //! add form under them, and the editor's own failure sentence.
 
+use ui::overlay::FieldMenu as _;
 use rune::{El, TextEdit, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
@@ -164,5 +165,5 @@ pub fn draft(s: &State, t: &Tokens, key: &'static str, label: String, placeholde
     if disabled {
         return field;
     }
-    field.on_edit(move |s: &mut State| s.policies.draft_mut(key)).on_submit(move |s: &mut State, _tx: &mut rune::Tx| submit(s))
+    field.on_edit_menu(move |s: &mut State| s.policies.draft_mut(key)).on_submit(move |s: &mut State, _tx: &mut rune::Tx| submit(s))
 }

@@ -3,6 +3,7 @@
 //! and a Close. The workspace tab bar is hidden on a phone, so these rows are how a terminal is
 //! reached, renamed and closed. The footer's primary pill becomes New terminal.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::Tab;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -139,7 +140,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
         .radius(6.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .on_edit(|s: &mut State| if let Some((_, edit)) = &mut s.phone.rename { edit } else { &mut s.terms.spare_edit })
+        .on_edit_menu(|s: &mut State| if let Some((_, edit)) = &mut s.phone.rename { edit } else { &mut s.terms.spare_edit })
         .on_submit(|s: &mut State, _tx: &mut Tx| s.drawer_end_rename(true))
         .on_input_key(|s: &mut State, key: &KeyEvent, _tx: &mut Tx| {
             if matches!(key.key, Key::Escape) {

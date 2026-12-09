@@ -190,3 +190,28 @@ fn each_filed_report_toast_opens_its_own_issue() {
         Some("https://github.com/o/r/issues/2")
     );
 }
+
+/// A right-click on the title keeps its error and opens the text field menu; typing clears it.
+#[test]
+fn a_right_click_on_the_title_keeps_its_error_and_typing_clears_it() {
+    ui::overlay::text_menu::close();
+    let mut s = crate::tests::connected();
+    s.open_bug_report();
+    s.bug.field_error = Some("Give the report a short title.");
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.settle_all();
+    let (x, y) = rt.find("bug-title").expect("the title field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.1);
+    rt.frame(0.2);
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    assert!(crate::tests::present(&rt, &menu), "the menu opens on the title");
+    assert!(rt.state.bug.field_error.is_some(), "opening the menu keeps the error");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    rt.key(rune::KeyEvent { key: rune::Key::Text("x".into()), mods: rune::Mods::default() });
+    rt.frame(0.4);
+    assert!(rt.state.bug.field_error.is_none(), "a change clears it");
+    ui::overlay::text_menu::close();
+}

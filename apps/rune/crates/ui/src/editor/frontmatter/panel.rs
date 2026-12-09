@@ -1,5 +1,6 @@
 //! The properties panel for one front matter block.
 
+use crate::overlay::FieldMenu as _;
 use rune::{El, Key, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
@@ -115,7 +116,7 @@ fn scalar_field<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>
         .grow(1.0)
         .min_w(0.0)
         .h(32.0)
-        .on_edit(move |s: &mut S| {
+        .on_edit_menu(move |s: &mut S| {
             let editors = lens(s);
             if let Some(draft) = editors.fm.get_mut(&path_e).and_then(|f| f.drafts.get_mut(&key_e)) {
                 return draft;
@@ -193,7 +194,7 @@ fn add_form<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, file: Opt
                     .color(c.foreground)
                     .grow(1.0)
                     .h(32.0)
-                    .on_edit(move |s: &mut S| &mut lens(s).fm.entry(path_k.clone()).or_default().key)
+                    .on_edit_menu(move |s: &mut S| &mut lens(s).fm.entry(path_k.clone()).or_default().key)
                     .on_input_key(move |s: &mut S, ev: &rune::KeyEvent, _: &mut Tx| {
                         if matches!(ev.key, Key::Enter) {
                             lens(s).commit_add(&path_a);
