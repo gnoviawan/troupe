@@ -116,12 +116,27 @@ fn dot(t: &Tokens, head: bool, above: bool, below: bool, height: f32) -> El {
     g.child(el().w(1.5).grow(1.0).fill(if below { c.primary } else { rune::Color::TRANSPARENT })).a11y_hidden()
 }
 
-fn ref_chip(t: &Tokens, raw: &str) -> El {
+pub(crate) fn ref_chip(t: &Tokens, raw: &str) -> El {
     let c = &t.colors;
-    let (label, head) = describe_ref(raw);
-    let chip = row().h(16.0).max_w(96.0).px(5.0).items_center().radius(8.0);
-    let chip = if head { chip.fill(c.primary.alpha(0.16)) } else { chip.border(0.5, c.border) };
-    chip.child(text(label).font(sans(10.0, 500.0, 12.0)).color(if head { c.primary } else { c.muted_foreground }).single_line().truncate())
+    let (label, kind) = describe_ref(raw);
+    // `RefChip`: a 16 px chip, primary for HEAD, success for a branch, warning for a tag,
+    // muted for a remote, with the branch or tag icon.
+    let (ink, mark) = match kind {
+        RefKind::Head => (c.primary, "GitBranch"),
+        RefKind::Tag => (c.warning, "Tag"),
+        RefKind::Remote => (c.muted_foreground, "GitBranch"),
+        RefKind::Branch => (c.success, "GitBranch"),
+    };
+    row()
+        .h(16.0)
+        .max_w(160.0)
+        .px(6.0)
+        .gap(4.0)
+        .items_center()
+        .radius(4.0)
+        .fill(ink.alpha(0.15))
+        .child(icon(glyph(mark), 9.0).color(ink))
+        .child(text(label).font(sans(10.0, 500.0, 12.0)).color(ink).single_line().truncate())
 }
 
 fn recent_row(t: &Tokens, commit: &Commit, head: bool, above: bool, below: bool, now: f64) -> El {
@@ -174,7 +189,8 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
     let toolbar = toolbar(s, t, id, cwd, count, layer);
     let body = match s.history.log.get(cwd) {
         None | Some(Read::Loading) => center_note(t, "Loading history..."),
-        Some(Read::Failed(_)) | Some(Read::Ready(_)) if all == 0 => center_note(t, "No commit history"),
+        Some(Read::Failed(_)) => history_empty(t, true),
+        Some(Read::Ready(commits)) if commits.is_empty() => history_empty(t, false),
         _ => {
             // The layout is the full list's: a filter hides the graph, it never changes it.
             let layout = match s.history.log.get(cwd) {
@@ -251,6 +267,33 @@ fn center_note(t: &Tokens, line: &str) -> El {
     col().w_full().grow(1.0).center().child(text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
 }
 
+/// `HistoryEmptyState`: a failed read (not a Git folder) or a repository with no commits.
+fn history_empty(t: &Tokens, failed: bool) -> El {
+    let c = &t.colors;
+    let detail = if failed {
+        "This folder may not be a Git repository, or git is unavailable."
+    } else {
+        "There are no commits to show yet. Make your first commit to see it here."
+    };
+    col().key("git-history-empty").w_full().grow(1.0).center().px(32.0).child(
+        col()
+            .items_center()
+            .max_w(260.0)
+            .child(
+                row()
+                    .mb(16.0)
+                    .size(48.0, 48.0)
+                    .center()
+                    .radius(24.0)
+                    .fill(c.secondary)
+                    .a11y_hidden()
+                    .child(icon(glyph("History"), 24.0).color(c.muted_foreground.alpha(0.5))),
+            )
+            .child(text("No commit history").role("heading").font(sans(14.0, 500.0, 20.0)).color(c.foreground).mb(4.0))
+            .child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center).wrap().max_w(260.0)),
+    )
+}
+
 /// Inset of the rows while filtering, when the graph column is hidden (`FILTERED_INSET`).
 const FILTERED_INSET: f32 = 12.0;
 
@@ -272,7 +315,7 @@ fn disc(center: [f32; 2], radius: f32) -> Vec<[f32; 2]> {
 }
 
 /// `computeGraphLayout` over the loaded commits.
-fn layout_of(commits: &[Commit]) -> GraphLayout {
+pub(crate) fn layout_of(commits: &[Commit]) -> GraphLayout {
     let pairs: Vec<(&str, &[String])> = commits.iter().map(|c| (c.hash.as_str(), c.parents.as_slice())).collect();
     graph::compute_layout(&pairs)
 }
@@ -280,7 +323,7 @@ fn layout_of(commits: &[Commit]) -> GraphLayout {
 /// `LaneGraph`: the parent edges (straight in a lane, a bend between lanes), then each
 /// commit's node with a ring of the background around it. Drawn over the rows, taking no
 /// input.
-fn lane_graph(t: &Tokens, tab_id: &str, layout: &GraphLayout, geometry: &Geometry) -> El {
+pub(crate) fn lane_graph(t: &Tokens, tab_id: &str, layout: &GraphLayout, geometry: &Geometry) -> El {
     let mut shape = Shape::new();
     for segment in graph::segments(layout, geometry) {
         let path = if segment.straight() {

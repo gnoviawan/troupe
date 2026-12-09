@@ -156,3 +156,51 @@ fn every_section_pill_fills_with_primary_fill() {
         assert_eq!(fill(&rt, pill), want, "{pill} uses bg-primary-fill");
     }
 }
+
+#[test]
+fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open() {
+    use model::workspace::{Direction, Tab};
+    let mut rt = drawer(|s| {
+        s.workspace.step(Event::AddEditorTab("/w/alpha/a.ts".into(), None));
+        let pane1 = model::workspace::leaves(s.workspace.root())[0].id.clone();
+        s.workspace.step(Event::SplitPane(
+            pane1,
+            Direction::Horizontal,
+            Tab::Editor {
+                id: model::workspace::editor_tab_id("/w/alpha/a.ts"),
+                file_path: "/w/alpha/a.ts".into(),
+            },
+            None,
+            None,
+        ));
+        let pane2 = model::workspace::leaves(s.workspace.root())[1].id.clone();
+        s.workspace.step(Event::AddTabToPane(
+            pane2,
+            Tab::Editor {
+                id: model::workspace::editor_tab_id("/w/alpha/b.ts"),
+                file_path: "/w/alpha/b.ts".into(),
+            },
+            None,
+        ));
+        s.workspace.files.open.push(open_file("/w/alpha/a.ts", false));
+        s.workspace.files.open.push(open_file("/w/alpha/b.ts", false));
+    });
+    let initial = rows(&rt.state);
+    assert_eq!(initial.len(), 3);
+    let (pane1, pane2) = (initial[0].pane.clone(), initial[1].pane.clone());
+    assert_ne!(pane1, pane2);
+    let tab_id = model::workspace::editor_tab_id("/w/alpha/a.ts");
+
+    tap(&mut rt, &format!("drawer-editor-close-{pane2}-{tab_id}"));
+
+    let remaining = rows(&rt.state);
+    assert_eq!(
+        remaining.iter().map(|r| (r.pane.as_str(), r.tab.id())).collect::<Vec<_>>(),
+        [(pane1.as_str(), tab_id.as_str()), (pane2.as_str(), "edit-/w/alpha/b.ts")],
+        "closing pane 2's row leaves pane 1's duplicate tab open"
+    );
+    assert!(
+        rt.state.workspace.files.get("/w/alpha/a.ts").is_some(),
+        "shared open file record stays open while pane 1 still holds a.ts"
+    );
+}

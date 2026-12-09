@@ -3,7 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProjectStore } from '@/stores/project-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
 import { ComposerConnectorsButton, ComposerWorktreeLabel } from './ComposerFoot'
+import { ConnectorMark } from './connector-logos'
 import type { ConnectorsHost } from './connectors-menu-model'
+
+const icons = vi.hoisted(() => ({
+  byId: (_id: string): string | undefined => undefined,
+  byName: (_name: string): string | undefined => undefined
+}))
+
+vi.mock('@/hooks/use-mcp-server-icons', () => ({
+  useMcpServerIcons: () => icons
+}))
 
 const servers = [
   { id: 'gh', name: 'GitHub', enabled: true },
@@ -43,11 +53,41 @@ async function openConnectors(): Promise<void> {
   await screen.findByRole('menuitem', { name: 'Manage MCP servers' })
 }
 
+describe('ConnectorMark', () => {
+  it('falls back to the letter when the image cannot be decoded', () => {
+    const { container } = render(
+      <ConnectorMark name="Wonder" size={16} src="data:image/png;base64,iVBORw0KGgo=" />
+    )
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    fireEvent.error(img!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('W')
+  })
+})
+
 describe('ComposerConnectorsButton (Composer V2 foot row)', () => {
   beforeEach(() => {
     useSettingsModalStore.setState({ view: null, appPage: null })
+    icons.byId = () => undefined
+    icons.byName = () => undefined
   })
   afterEach(() => cleanup())
+
+  it('shows a resolved icon for a server with no brand logo', async () => {
+    icons.byId = (id) => (id === 'linear' ? 'data:image/png;base64,QQ' : undefined)
+    renderButton('chat-current')
+    const button = screen.getByRole('button', { name: 'Connectors, 2 on' })
+    expect(button.querySelector('[data-connector-logo="github"]')).not.toBeNull()
+    expect(button.querySelector('[data-connector-icon="Linear"]')).toHaveAttribute(
+      'src',
+      'data:image/png;base64,QQ'
+    )
+    await openConnectors()
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Linear' }).querySelector('img')
+    ).toHaveAttribute('src', 'data:image/png;base64,QQ')
+  })
 
   it('shows a logo for a known server and a letter tile for the rest', () => {
     renderButton('chat-current')

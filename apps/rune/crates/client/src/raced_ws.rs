@@ -591,6 +591,11 @@ fn authenticated_payload(success: &ProbeSuccess) -> serde_json::Value {
     if let Some(protocol_version) = success.protocol_version {
         payload.insert("protocolVersion".into(), protocol_version.into());
     }
+    if let Some(device) = &success.device
+        && let Ok(device) = serde_json::to_value(device)
+    {
+        payload.insert("device".into(), device);
+    }
     serde_json::Value::Object(payload)
 }
 

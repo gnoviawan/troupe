@@ -2,7 +2,6 @@
 //! `node-forms.tsx`, `AgentForm.tsx`, `McpToolForm.tsx`): a card's name and its kind's fields,
 //! the choices that change a spec at once, Apply, Delete step and Close.
 
-use model::automations::format;
 use model::automations::kinds;
 use model::automations::{
     ConditionOp, HttpMethod, MergeMode, NodeSpec, Schedule, TRIGGER, Trigger,
@@ -11,12 +10,16 @@ use rune::{El, Tx, col, row, text, text_input};
 use theme::Tokens;
 use troupe_flow::canvas::Selection;
 use ui::automations::glyph;
+use ui::overlay::Select;
 use ui::type_::{TEXT_SM, TEXT_XS, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
 use crate::automation_editor::EditorUi;
-use crate::automation_fields::{set_method, set_mode, set_op, trigger_of};
+use crate::automation_fields::{
+    add_pair, condition_op_label, name_errors, remove_pair, set_method, set_mode, set_op,
+    trigger_of,
+};
 
 fn field(
     t: &Tokens,
@@ -94,6 +97,47 @@ fn lens_c(s: &mut State) -> &mut rune::TextEdit {
     &mut fields(s).c
 }
 
+/// A labeled select (`ChoiceField`). `key` is also the open-menu id.
+fn kind_select(
+    t: &'static Tokens,
+    layer: &mut Vec<El>,
+    ed: &EditorUi,
+    phone: bool,
+    key: &'static str,
+    label: &str,
+    options: &[&str],
+    value: usize,
+    pick: impl Fn(&mut State, usize) + Clone + 'static,
+) -> El {
+    let c = &t.colors;
+    // The closed control's accessible name is the current option. The mirror
+    // folds a select's value into that name, and the parity step clicks it.
+    // The caption above the control stays the field name (`Runs`, `Schedule`).
+    let select = Select::new(key, options)
+        .value(Some(value))
+        .label(options[value])
+        .width(if phone { 280.0 } else { 296.0 })
+        .wrap_options(true)
+        .touch(phone)
+        .open(ed.menu == Some(key))
+        .on_open(move |s: &mut State| s.automation_toggle_menu(key))
+        .on_pick(move |s: &mut State, index| {
+            s.automation_close_menu();
+            pick(s, index);
+        })
+        .on_close(|s: &mut State| s.automation_close_menu())
+        .build(t, layer);
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            text(label.to_owned())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.muted_foreground),
+        )
+        .child(select)
+}
+
 /// A row of choices; the chosen one is the keycap.
 fn choices<T: Copy + PartialEq + 'static>(
     t: &Tokens,
@@ -106,7 +150,7 @@ fn choices<T: Copy + PartialEq + 'static>(
     row()
         .w_full()
         .gap(4.0)
-        .wrap()
+        .flex_wrap()
         .children(items.iter().map(|(value, label)| {
             let value = *value;
             row()
@@ -136,7 +180,98 @@ fn inspected_id(s: &State) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Option<El> {
+fn named_templates(
+    t: &'static Tokens,
+    prefix: &str,
+    label: &str,
+    noun: &str,
+    help: Option<&str>,
+    pairs: &[(rune::TextEdit, rune::TextEdit)],
+    saving: bool,
+) -> El {
+    let c = &t.colors;
+    let noun_lower = noun.to_ascii_lowercase();
+    let errors = name_errors(pairs);
+    let mut section = col()
+        .key(prefix.to_owned())
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(label.to_owned())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(c.muted_foreground),
+        );
+    for (index, (name_edit, value_edit)) in pairs.iter().enumerate() {
+        let name_label = format!("{noun} {} name", index + 1);
+        let value_label = format!("{noun} {} value", index + 1);
+        let remove_target = if name_edit.text.trim().is_empty() {
+            (index + 1).to_string()
+        } else {
+            name_edit.text.trim().to_owned()
+        };
+        let remove_label = format!("Remove {noun_lower} {remove_target}");
+        let name_input = Input::new(name_edit)
+            .label(name_label)
+            .placeholder("Name")
+            .build(t)
+            .key(format!("{prefix}-{index}-name"))
+            .grow(1.0)
+            .min_w(0.0)
+            .on_edit(move |s: &mut State| &mut fields(s).pairs[index].0)
+            .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
+        let remove_btn = Button::icon_only(glyph("X"), remove_label, ButtonSize::IconSm)
+            .variant(ButtonVariant::Ghost)
+            .disabled(saving)
+            .build(t)
+            .key(format!("{prefix}-{index}-remove"))
+            .on_press(move |s: &mut State| {
+                let id = inspected_id(s);
+                s.automation_set_spec(&id, |spec| remove_pair(spec, index));
+            });
+        let value_input = Input::new(value_edit)
+            .label(value_label)
+            .build(t)
+            .key(format!("{prefix}-{index}-value"))
+            .on_edit(move |s: &mut State| &mut fields(s).pairs[index].1)
+            .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
+        let mut card = col()
+            .key(format!("{prefix}-{index}"))
+            .w_full()
+            .gap(6.0)
+            .padding(8.0)
+            .radius(8.0)
+            .border(1.0, c.border)
+            .child(row().w_full().gap(6.0).items_center().child(name_input).child(remove_btn));
+        if let Some(err) = &errors[index] {
+            card = card.child(text(err.clone()).font(TEXT_XS).color(c.destructive));
+        }
+        card = card.child(value_input);
+        section = section.child(card);
+    }
+    if let Some(help) = help {
+        section = section.child(text(help.to_owned()).font(TEXT_XS).color(c.muted_foreground));
+    }
+    let add = Button::new(format!("Add {noun_lower}"))
+        .icon(glyph("Plus"))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .disabled(saving)
+        .build(t)
+        .key(format!("{prefix}-add"))
+        .on_press(|s: &mut State| {
+            let id = inspected_id(s);
+            s.automation_set_spec(&id, add_pair);
+        });
+    section.child(row().w_full().child(add))
+}
+
+pub(crate) fn inspector(
+    s: &State,
+    t: &'static Tokens,
+    ed: &EditorUi,
+    phone: bool,
+    layer: &mut Vec<El>,
+) -> Option<El> {
     let c = &t.colors;
     let id = ed.inspected.as_deref()?;
     let f = &ed.fields;
@@ -146,7 +281,7 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
         .iter()
         .filter(|i| i.node_id.as_deref() == if id == TRIGGER { None } else { Some(id) })
         .collect();
-    let (title, mut body) = if id == TRIGGER {
+    let (title, step_label, mut body) = if id == TRIGGER {
         let kind = match &ed.draft.doc.trigger {
             Trigger::Manual => "manual",
             Trigger::Schedule {
@@ -159,22 +294,76 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                 schedule: Schedule::At { .. },
             } => "at",
         };
-        let mut body = col().w_full().gap(12.0).child(choices(
+        let runs = if kind == "manual" {
+            "manual"
+        } else {
+            "schedule"
+        };
+        let mut body = col().w_full().gap(12.0).child(kind_select(
             t,
-            "automation-trigger",
-            &[("manual", "Manual"), ("every", "Every"), ("cron", "Cron")],
-            kind,
-            |s, k| s.automation_set_trigger(trigger_of(k)),
+            layer,
+            ed,
+            phone,
+            "automation-runs",
+            "Runs",
+            &["When you run it", "On a schedule"],
+            if runs == "manual" { 0 } else { 1 },
+            |s, index| {
+                let current = crate::automation_schedule::open_kind(s);
+                if index == 0 {
+                    if current != "manual" {
+                        s.automation_set_trigger(Trigger::Manual);
+                    }
+                } else if current == "manual" {
+                    s.automation_set_trigger(trigger_of("cron"));
+                }
+            },
         ));
+        if kind != "manual" {
+            let schedule_index = match kind {
+                "every" => 1,
+                "at" => 2,
+                _ => 0,
+            };
+            body = body.child(kind_select(
+                t,
+                layer,
+                ed,
+                phone,
+                "automation-schedule",
+                "Schedule",
+                &["Cron", "Every interval", "Once"],
+                schedule_index,
+                |s, index| {
+                    let picked = ["cron", "every", "at"][index];
+                    if crate::automation_schedule::open_kind(s) == picked {
+                        return;
+                    }
+                    let trigger = if picked == "at" {
+                        crate::automation_fields::trigger_at(crate::editor_host::epoch_ms())
+                    } else {
+                        trigger_of(picked)
+                    };
+                    s.automation_set_trigger(trigger);
+                },
+            ));
+        }
         match kind {
             "every" => {
-                body = body.child(field(
-                    t,
-                    "Every (minutes)",
-                    &f.a,
-                    "automation-field-a",
-                    lens_a,
-                ))
+                body = body
+                    .child(field(
+                        t,
+                        "Every (minutes)",
+                        &f.a,
+                        "automation-field-a",
+                        lens_a,
+                    ))
+                    .child(crate::automation_schedule::next_runs(
+                        t,
+                        &ed.draft.doc.trigger,
+                        f,
+                        &ed.runs_preview,
+                    ))
             }
             "cron" => {
                 body = body
@@ -186,17 +375,28 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                         lens_a,
                     ))
                     .child(field(t, "Time zone", &f.b, "automation-field-b", lens_b))
+                    .child(crate::automation_schedule::next_runs(
+                        t,
+                        &ed.draft.doc.trigger,
+                        f,
+                        &ed.runs_preview,
+                    ))
             }
             "at" => {
-                body = body.child(
-                    text(format::trigger_summary(
+                body = body
+                    .child(crate::automation_schedule::run_at(
+                        t,
                         &ed.draft.doc.trigger,
-                        crate::editor_host::epoch_ms(),
-                        crate::automations_view::offset_min(),
+                        ed.menu == Some("automation-run-at"),
+                        phone,
+                        layer,
                     ))
-                    .font(TEXT_SM)
-                    .color(c.foreground),
-                )
+                    .child(crate::automation_schedule::next_runs(
+                        t,
+                        &ed.draft.doc.trigger,
+                        f,
+                        &ed.runs_preview,
+                    ))
             }
             _ => {
                 body = body.child(
@@ -206,7 +406,7 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                 )
             }
         }
-        ("Trigger".to_owned(), body)
+        ("Trigger".to_owned(), None, body)
     } else {
         let node = ed.draft.doc.graph.node(id)?;
         let mut body = col().w_full().gap(12.0).child(field(
@@ -229,6 +429,12 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                     },
                 ))
                 .child(field(t, "URL", &f.a, "automation-field-a", lens_a))
+                .child(crate::automation_templates::url_suggestions(
+                    t,
+                    &ed.draft.doc.graph,
+                    id,
+                    &f.a,
+                ))
                 .child(field(
                     t,
                     "Allowed hosts",
@@ -236,24 +442,60 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
                     "automation-field-b",
                     lens_b,
                 ))
+                .child(named_templates(
+                    t,
+                    "automation-headers",
+                    "Headers",
+                    "Header",
+                    None,
+                    &f.pairs,
+                    ed.saving,
+                ))
                 .child(area(t, "Body", &f.c, "automation-field-c", lens_c)),
             NodeSpec::Agent { .. } => body
                 .child(field(t, "Agent", &f.a, "automation-field-a", lens_a))
                 .child(field(t, "Model", &f.c, "automation-field-c", lens_c))
-                .child(area(t, "Prompt", &f.b, "automation-field-b", lens_b)),
-            NodeSpec::Condition { op, .. } => body
-                .child(field(t, "Left", &f.a, "automation-field-a", lens_a))
-                .child(choices(
+                .child(area(t, "Prompt", &f.b, "automation-field-b", lens_b))
+                .child(crate::automation_templates::prompt_help(
                     t,
-                    "automation-op",
-                    &ConditionOp::ALL.map(|o| (o, o.as_str())),
-                    *op,
-                    |s, o| {
-                        let id = inspected_id(s);
-                        s.automation_set_spec(&id, |spec| set_op(spec, o));
-                    },
-                ))
-                .child(field(t, "Right", &f.b, "automation-field-b", lens_b)),
+                    &ed.draft.doc.graph,
+                    id,
+                    &f.b,
+                )),
+            NodeSpec::Condition { op, .. } => {
+                let mut cond = body
+                    .child(field(t, "Value", &f.a, "automation-field-a", lens_a))
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(4.0)
+                            .child(
+                                text("Check")
+                                    .font(sans(12.0, 500.0, 16.0))
+                                    .color(c.muted_foreground),
+                            )
+                            .child(choices(
+                                t,
+                                "automation-op",
+                                &ConditionOp::ALL.map(|o| (o, condition_op_label(o))),
+                                *op,
+                                |s, o| {
+                                    let id = inspected_id(s);
+                                    s.automation_set_spec(&id, |spec| set_op(spec, o));
+                                },
+                            )),
+                    );
+                if *op != ConditionOp::Exists {
+                    cond = cond.child(field(
+                        t,
+                        "Compared with",
+                        &f.b,
+                        "automation-field-b",
+                        lens_b,
+                    ));
+                }
+                cond
+            }
             NodeSpec::Fail { .. } => {
                 body.child(field(t, "Message", &f.a, "automation-field-a", lens_a))
             }
@@ -298,15 +540,36 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
             NodeSpec::McpTool { .. } => body
                 .child(field(t, "Server", &f.a, "automation-field-a", lens_a))
                 .child(field(t, "Tool", &f.b, "automation-field-b", lens_b)),
-            NodeSpec::Transform { fields } => body.child(
-                text(format!(
-                    "{} fields. Editing fields is not in the Rune client yet.",
-                    fields.len()
-                ))
-                .font(TEXT_XS)
-                .color(c.muted_foreground),
-            ),
+            NodeSpec::Transform { .. } => body.child(named_templates(
+                t,
+                "automation-transform",
+                "Fields",
+                "Field",
+                Some("Each field becomes a key of this step's output."),
+                &f.pairs,
+                ed.saving,
+            )),
         };
+        let schema = match &node.spec {
+            NodeSpec::McpTool {
+                server_id, tool, ..
+            } => crate::automation_step_fields::tool_input_schema(
+                &s.chat.acp.mcp_tools,
+                server_id,
+                tool,
+            ),
+            _ => None,
+        };
+        body = crate::automation_step_fields::after_kind(
+            t,
+            &ed.step,
+            ed.saving,
+            &node.spec,
+            schema.as_ref(),
+            layer,
+            ed,
+            body,
+        );
         body = body.child(
             Button::new("Apply")
                 .variant(ButtonVariant::Outline)
@@ -318,10 +581,44 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
         );
         (
             format!("{} · {}", node.label, kinds::label(node.spec.kind())),
+            Some(node.label.clone()),
             body,
         )
     };
-    if !issues.is_empty() {
+    if let Some(step_name) = step_label {
+        let mut issue_box = col()
+            .w_full()
+            .pt(8.0)
+            .gap(6.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .child(text("Issues on this step").font(TEXT_XS).color(c.muted_foreground))
+                    .child(text(issues.len().to_string()).font(TEXT_XS).color(c.muted_foreground)),
+            );
+        if issues.is_empty() {
+            issue_box = issue_box.child(
+                text(format!("No issues on {step_name}."))
+                    .font(TEXT_XS)
+                    .color(c.muted_foreground),
+            );
+        } else {
+            issue_box = issue_box.children(
+                issues
+                    .into_iter()
+                    .map(|i| text(i.message.clone()).font(TEXT_XS).color(c.destructive)),
+            );
+        }
+        body = body.child(issue_box);
+    } else if issues.is_empty() {
+        body = body.child(
+            text("No issues on Trigger.")
+                .font(TEXT_XS)
+                .color(c.muted_foreground),
+        );
+    } else {
         body = body.children(
             issues
                 .into_iter()
@@ -388,3 +685,7 @@ pub(crate) fn inspector(t: &'static Tokens, ed: &EditorUi, phone: bool) -> Optio
             ),
     )
 }
+
+#[cfg(test)]
+#[path = "automation_inspector_tests.rs"]
+mod tests;

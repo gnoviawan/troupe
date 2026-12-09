@@ -60,11 +60,15 @@ fn send(s: &mut State) {
 }
 
 fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
+    calls_with_id(s, kind).into_iter().map(|(_, payload)| payload).collect()
+}
+
+fn calls_with_id(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
     s.sync
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { kind: k, payload, .. } if *k == kind => Some(payload.clone()),
+            Command::Call { call, kind: k, payload, .. } if *k == kind => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
@@ -143,6 +147,121 @@ fn an_existing_worktree_pick_starts_the_chat_there_and_takes_its_tab() {
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()).unwrap_or(""), "");
     assert_eq!(calls(&s, WsRequestType::CloseSession).iter().map(|c| c["sessionId"].clone()).collect::<Vec<_>>(), [json!("chat-1")], "the empty chat is closed");
     assert_eq!(calls(&s, WsRequestType::DeleteSession).iter().map(|c| c["sessionId"].clone()).collect::<Vec<_>>(), [json!("chat-1")], "and forgotten");
+}
+
+/// Cancel drops the picks the restart stored. The next restart, with nothing on the chips,
+/// does not apply them.
+#[test]
+fn a_cancelled_restart_does_not_keep_the_on_screen_picks() {
+    let mut s = empty_chat("/w/alpha");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.insert(
+        "models".into(),
+        json!({
+            "currentModelId": "opus",
+            "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+        }),
+    );
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(s.composer.restart_shown.contains_key("chat-1"), "the restart stored the chip's model");
+    s.cancel_launch("test");
+    assert!(s.composer.restart_shown.is_empty(), "cancel drops those picks");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.remove("models");
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    s.launch_created(
+        "agent-2".into(),
+        Ok(Some(json!({
+            "sessionId": "chat-9",
+            "models": {
+                "currentModelId": "fast",
+                "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+            }
+        }))),
+    );
+    s.flush_chat();
+    assert!(calls(&s, WsRequestType::SetModel).is_empty(), "the saved default stays; the old chip pick does not return");
+    assert_eq!(calls(&s, WsRequestType::SendPrompt).len(), 1, "the message goes without waiting for picks");
+}
+
+/// The chips showed Opus, Plan and high effort. The new session advertises Fast, Default
+/// and low effort, which is what the saved agent would start on. The restart applies the chips first.
+#[test]
+fn a_restart_applies_the_options_the_empty_chat_shows() {
+    let mut s = empty_chat("/w/alpha");
+    let rest = &mut s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+    rest.insert(
+        "models".into(),
+        json!({
+            "currentModelId": "opus",
+            "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+        }),
+    );
+    rest.insert(
+        "modes".into(),
+        json!({
+            "currentModeId": "plan",
+            "availableModes": [{ "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }]
+        }),
+    );
+    rest.insert(
+        "configOptions".into(),
+        json!([{
+            "id": "effort",
+            "name": "Effort",
+            "type": "select",
+            "currentValue": "high",
+            "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }]
+        }]),
+    );
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
+    let advertised = json!({
+        "sessionId": "chat-9",
+        "models": {
+            "currentModelId": "fast",
+            "availableModels": [{ "modelId": "opus", "name": "Opus" }, { "modelId": "fast", "name": "Fast" }]
+        },
+        "modes": {
+            "currentModeId": "default",
+            "availableModes": [{ "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }]
+        },
+        "configOptions": [{
+            "id": "effort",
+            "name": "Effort",
+            "type": "select",
+            "currentValue": "low",
+            "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }]
+        }]
+    });
+    s.launch_created("agent-2".into(), Ok(Some(advertised)));
+    s.flush_chat();
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty(), "the prompt waits until the options are applied");
+    let mode = calls_with_id(&s, WsRequestType::SetMode);
+    assert_eq!(mode.last().map(|(_, p)| (p["sessionId"].clone(), p["modeId"].clone())), Some((json!("chat-9"), json!("plan"))));
+    let (call, _) = mode.last().cloned().expect("set_mode sent");
+    s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({}))) });
+    s.flush_chat();
+    let model = calls_with_id(&s, WsRequestType::SetModel);
+    assert_eq!(
+        model.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())),
+        Some((json!("chat-9"), json!("opus"))),
+        "the new chat takes the model on screen, not the saved default"
+    );
+    let (call, _) = model.last().cloned().expect("set_model sent");
+    s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({}))) });
+    s.flush_chat();
+    // A model change can wait for the agent to advertise options again before the other values go.
+    s.fire_readvertise_waits(1_000_000.0);
+    s.flush_chat();
+    let effort = calls_with_id(&s, WsRequestType::SetConfigOption);
+    assert_eq!(effort.last().map(|(_, p)| (p["configId"].clone(), p["valueId"].clone())), Some((json!("effort"), json!("high"))));
+    let (call, _) = effort.last().cloned().expect("set_config_option sent");
+    s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({}))) });
+    s.flush_chat();
+    assert_eq!(calls(&s, WsRequestType::SendPrompt).len(), 1, "then the message goes");
+    assert!(s.composer.restart_shown.is_empty(), "the on-screen picks are used once");
 }
 
 #[test]

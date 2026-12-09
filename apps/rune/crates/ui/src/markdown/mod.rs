@@ -62,6 +62,8 @@ use crate::base::icon_swap::icon_swap_hover;
 
 /// A press on a link: a file to open, a URL or a fragment.
 pub type OnLink<S> = Rc<dyn Fn(&mut S, LinkTarget, &mut rune::Tx)>;
+/// A right-click on a link: the destination and the press point.
+pub type OnLinkSecondary<S> = Rc<dyn Fn(&mut S, &str, rune::PointerPress, &mut rune::Tx)>;
 /// A request for a table's full-window view, with the table's own Markdown and what it draws.
 pub type OnTableZoom<S> = Rc<dyn Fn(&mut S, ZoomedTable)>;
 /// The app's picture for an image source, if it has one: in chat, an image source key (a
@@ -107,6 +109,8 @@ pub struct TableDownload {
 /// What a reply's Markdown hands back to the app.
 pub struct Hooks<S> {
     pub on_link: OnLink<S>,
+    /// Right-click (or the context-menu key) on a link. None leaves the press alone.
+    pub on_link_secondary: Option<OnLinkSecondary<S>>,
     pub on_table_zoom: OnTableZoom<S>,
     /// Starts a code or table download. Chat transcripts set it.
     pub on_download: Option<OnDownload<S>>,
@@ -127,6 +131,9 @@ pub struct Hooks<S> {
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// A configured MCP server's icon, by the name a tool call parsed.
+    /// None when that server has no resolved icon.
+    pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -150,6 +157,7 @@ impl<S> Clone for Hooks<S> {
     fn clone(&self) -> Self {
         Hooks {
             on_link: self.on_link.clone(),
+            on_link_secondary: self.on_link_secondary.clone(),
             on_table_zoom: self.on_table_zoom.clone(),
             on_download: self.on_download.clone(),
             copied: self.copied.clone(),
@@ -160,6 +168,7 @@ impl<S> Clone for Hooks<S> {
             link_scan: self.link_scan.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
+            mcp_icon: self.mcp_icon.clone(),
         }
     }
 }
@@ -168,6 +177,7 @@ impl<S> Default for Hooks<S> {
     fn default() -> Self {
         Hooks {
             on_link: Rc::new(|_, _, _| {}),
+            on_link_secondary: None,
             on_table_zoom: Rc::new(|_, _| {}),
             on_download: None,
             copied: None,
@@ -178,6 +188,7 @@ impl<S> Default for Hooks<S> {
             link_scan: None,
             visible_rows: None,
             chat_media: None,
+            mcp_icon: Rc::new(|_| None),
         }
     }
 }
@@ -274,6 +285,11 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         })
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
+    if let Some(secondary) = hooks.on_link_secondary.clone() {
+        md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| {
+            secondary(s, url.strip_prefix(EXPLICIT_SCHEME).unwrap_or(url), at, tx)
+        });
+    }
     if let Some(media) = hooks.chat_media.clone() {
         let images = hooks.images.clone();
         let cwd = media.cwd.clone();

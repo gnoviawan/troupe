@@ -65,16 +65,22 @@ pub const APP: [Entry; 58] = [
             "Translucent sidebar",
             "Show the desktop through the project sidebar (macOS).",
             &["translucent", "transparent", "vibrancy", "glass", "blur", "sidebar", "appearance"],
-            None,
+            Some("translucent-rail"),
         ),
-        Runtime::Unported,
+        Runtime::Macos,
     ),
     e("preferences", "Notify when a terminal agent finishes", "Notify when a long-running terminal tab goes quiet.", &["notification", "terminal", "idle", "agent"], Some("notify-terminal-idle")),
     e("preferences", "Notify when an agent chat turn finishes", "Notify when an agent chat turn ends and nothing is queued.", &["notification", "chat", "finished", "agent"], Some("notify-turn-finished")),
     e("preferences", "Notify when an agent chat needs you", "Notify when an agent waits for your approval or an answer.", &["notification", "approval", "permission", "question"], Some("notify-needs-you")),
     on(
-        e("preferences", "Open links in", "Where links in chats, terminals, Markdown and files open.", &["url", "links", "browser", "open", "default browser"], None),
-        Runtime::Unported,
+        e(
+            "preferences",
+            "Open links in",
+            "Where links in chats, terminals, Markdown and files open.",
+            &["url", "links", "browser", "open", "default browser"],
+            Some("link-open-mode"),
+        ),
+        Runtime::Desktop,
     ),
     e("preferences", "Auto save", "Save editor files after you stop typing, and how soon.", &["editor", "autosave", "auto save", "save", "delay", "timeout"], Some("editor-auto-save")),
     e("preferences", "Default project color", "New projects start with this color.", &["theme", "appearance", "color", "new project"], Some("default-project-color")),
@@ -82,7 +88,8 @@ pub const APP: [Entry; 58] = [
     e("terminal", "Font size", "Terminal text size.", &["text size", "zoom"], Some("terminal-font-size-row")),
     e("terminal", "Default shell", "Set the default shell for new terminals.", &["bash", "zsh", "powershell", "fish"], Some("default-shell")),
     e("terminal", "Screen reader mode", "Make terminal output readable by screen readers.", &["accessibility", "a11y", "talkback", "voiceover", "nvda"], Some("terminal-screen-reader-mode")),
-    inside(e("terminal", "Renderer", "GPU-accelerated rendering for terminal output.", &["webgl", "dom", "gpu"], Some("terminal-renderer")), "terminal-advanced"),
+    // Rune draws one grid. WebGL and DOM do not change it, so the row is not offered.
+    inside(on(e("terminal", "Renderer", "GPU-accelerated rendering for terminal output.", &["webgl", "dom", "gpu"], Some("terminal-renderer")), Runtime::Unported), "terminal-advanced"),
     inside(e("terminal", "Scrollback", "Number of lines to keep in terminal history.", &["history", "lines", "memory", "buffer"], Some("terminal-scrollback")), "terminal-advanced"),
     inside(
         e("terminal", "Automatic completion refresh", "Updates command suggestions while you type.", &["completion", "suggestions", "tab", "autocomplete"], Some("terminal-automatic-completion-refresh")),
@@ -217,8 +224,14 @@ pub const APP: [Entry; 58] = [
         Runtime::Desktop,
     ),
     on(
-        e("about", "Check for updates automatically", "Automatically check for updates.", &["automatic", "version", "auto-update"], None),
-        Runtime::Unported,
+        e(
+            "about",
+            "Check for updates automatically",
+            "Automatically check for updates.",
+            &["automatic", "version", "auto-update"],
+            Some("auto-update"),
+        ),
+        Runtime::Desktop,
     ),
     on(
         e(
@@ -314,14 +327,20 @@ pub const PROJECT: [Entry; 11] = [
 ];
 
 /// `appPrefSearchIndex()`: the entries whose rows this runtime draws. The web client has no
-/// updater; the desktop app has no server form; no client here draws the translucent sidebar,
-/// "Open links in", automatic update checks or paired devices yet.
+/// updater; the desktop app has no server form; the translucent sidebar is macOS only; paired
+/// devices and the terminal renderer row are not drawn yet.
 pub fn app(web: bool) -> Vec<&'static Entry> {
+    listed(web, cfg!(target_os = "macos"))
+}
+
+/// [`app`] with the macOS check supplied, so a test can cover both desktops.
+pub fn listed(web: bool, macos: bool) -> Vec<&'static Entry> {
     APP.iter()
         .filter(|entry| match entry.runtime {
             Runtime::Any => true,
             Runtime::Desktop => !web,
             Runtime::Web => web,
+            Runtime::Macos => !web && macos,
             Runtime::Unported => false,
         })
         .collect()

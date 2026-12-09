@@ -52,3 +52,46 @@ fn a_late_collect_of_an_earlier_open_is_dropped() {
     s.bug_report_fetched(Step::Collect(1), Ok(context()));
     assert_eq!(s.bug.collect, Collect::Collecting);
 }
+
+/// `ReportBugDialog.tsx:233-238`: the success toast carries "Open issue", which opens the
+/// filed issue in the browser.
+#[test]
+fn a_filed_report_toasts_with_an_open_issue_action() {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    s.bug.title = rune::TextEdit::new("Crash");
+    s.submit_bug_report();
+    let url = "https://github.com/gnoviawan/troupe/issues/1";
+    s.bug_report_fetched(Step::Submit, Ok(json!({ "kind": "submitted", "issueUrl": url })));
+    assert!(!s.overlays.is_open(KEY));
+    let toast = s.toasts.visible().last().cloned().expect("the success toast");
+    assert_eq!(toast.title, "Bug report filed");
+    assert_eq!(toast.description.as_deref(), Some("The GitHub issue was created."));
+    assert_eq!(toast.action.as_deref(), Some("Open issue"));
+    s.run_bug_issue_toast(toast.id + 1);
+    assert_eq!(s.bug.open_issue, None, "another toast's action is not this one's");
+    s.run_bug_issue_toast(toast.id);
+    assert_eq!(s.bug.open_issue.as_deref(), Some(url), "the next frame opens the issue");
+    assert!(s.toasts.visible().iter().all(|t| t.id != toast.id), "the action closes the toast");
+}
+
+/// Two filed reports leave two toasts; each one's "Open issue" opens its own issue.
+#[test]
+fn each_filed_report_toast_opens_its_own_issue() {
+    let mut s = State::default();
+    let mut ids = Vec::new();
+    for (n, url) in [(1, "https://github.com/o/r/issues/1"), (2, "https://github.com/o/r/issues/2")] {
+        s.open_bug_report();
+        s.bug_report_fetched(Step::Collect(n), Ok(context()));
+        s.bug.title = rune::TextEdit::new("Crash");
+        s.submit_bug_report();
+        s.bug_report_fetched(Step::Submit, Ok(json!({ "kind": "submitted", "issueUrl": url })));
+        ids.push(s.toasts.visible().last().expect("a toast").id);
+    }
+    s.run_bug_issue_toast(ids[0]);
+    assert_eq!(s.bug.open_issue.as_deref(), Some("https://github.com/o/r/issues/1"), "the first toast keeps its own URL");
+    s.bug.open_issue = None;
+    s.run_bug_issue_toast(ids[1]);
+    assert_eq!(s.bug.open_issue.as_deref(), Some("https://github.com/o/r/issues/2"));
+}

@@ -4,10 +4,10 @@
 //! with until it reloads.
 
 use model::acp::Event;
-use rune::{El, col, row, text};
+use rune::{El, col, text};
 use serde_json::Value;
 use theme::Tokens;
-use ui::composer::connectors::{ConnectorRow, Connectors, ConnectorsAct, Footnote};
+use ui::composer::connectors::{ConnectorRow, Connectors, ConnectorsAct, Footnote, server_mark};
 use ui::type_::sans;
 
 use crate::State;
@@ -27,6 +27,7 @@ impl State {
                 name: name_of(server).to_owned(),
                 on: enabled(server),
                 needs_sign_in: acp.mcp_probe_status.get(id_of(server)).and_then(Value::as_str) == Some("authRequired"),
+                icon: self.mcp_icon_image(id_of(server)),
             })
             .collect();
         let footnote = match host {
@@ -110,7 +111,7 @@ pub(crate) fn sheet_view(s: &State, t: &Tokens) -> Vec<El> {
                 let subtitle = if r.needs_sign_in { "Needs sign-in" } else { "" };
                 // `SheetSwitchRow`: the whole row is the switch; the mark only draws it.
                 let mark = ui::Switch::new(r.on).size(ui::SwitchSize::Ios).build(t).focusable(false).a11y_hidden();
-                sheet_row(t, &format!("connector-{}", r.id), dot(t, r.on), &r.name, subtitle, false)
+                sheet_row(t, &format!("connector-{}", r.id), server_mark(t, &r.name, r.icon.as_ref(), 18.0), &r.name, subtitle, false)
                     .role("switch")
                     .checked(r.on)
                     .focusable(true)
@@ -130,8 +131,3 @@ pub(crate) fn sheet_view(s: &State, t: &Tokens) -> Vec<El> {
     vec![col().w_full().gap(16.0).children(out)]
 }
 
-/// `StatusDot`: a 6-point dot in the 18-point icon slot, green when the server is on.
-fn dot(t: &Tokens, on: bool) -> El {
-    let c = &t.colors;
-    row().w(18.0).h(18.0).center().child(row().w(6.0).h(6.0).radius(3.0).fill(if on { c.success } else { c.muted_foreground }))
-}

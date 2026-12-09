@@ -117,27 +117,35 @@ pub fn list(s: &State, t: &'static Tokens) -> El {
                 .py(24.0),
         );
     }
+    let active_pane = &s.workspace.tree().active_pane_id;
     let active = active_tab(s);
+    let mut seen = std::collections::BTreeSet::new();
     let mut list = list.role("group").label("Editors");
     for r in rows {
-        let on = active.as_deref() == Some(r.tab.id());
-        list = list.child(editor_row(s, t, &r, on));
+        let on = r.pane == *active_pane && active.as_deref() == Some(r.tab.id());
+        let dup = !seen.insert(r.tab.id().to_owned());
+        list = list.child(editor_row(s, t, &r, on, dup));
     }
     list
 }
 
-fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool) -> El {
+fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool, dup: bool) -> El {
     let c = &t.colors;
     let name = label(s, &r.tab);
     let id = r.tab.id().to_owned();
+    let suffix = if dup {
+        format!("{}-{id}", r.pane)
+    } else {
+        id.clone()
+    };
     // An editor with unsaved work shows the dirty dot (`fileNeedsAttention`).
     let dirty = match &r.tab {
         Tab::Editor { file_path, .. } => s.workspace.files.get(file_path).is_some_and(|f| f.needs_attention()),
         _ => false,
     };
-    let (pane, tab) = (r.pane.clone(), id.clone());
+    let (pane, tab, close_pane) = (r.pane.clone(), id.clone(), r.pane.clone());
     let mut select = row()
-        .key(format!("drawer-editor-{id}"))
+        .key(format!("drawer-editor-{suffix}"))
         .role("button")
         .label(if dirty { format!("{name}, unsaved changes") } else { name.clone() })
         .grow(1.0)
@@ -152,14 +160,14 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool) -> El 
         .child(text(name.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_tab(&pane, &tab));
     if dirty {
-        select = select.child(el().key(format!("drawer-editor-dirty-{id}")).size(6.0, 6.0).radius(3.0).fill(c.primary_fill).a11y_hidden());
+        select = select.child(el().key(format!("drawer-editor-dirty-{suffix}")).size(6.0, 6.0).radius(3.0).fill(c.primary_fill).a11y_hidden());
     }
     if active {
         select = select.fill(c.secondary).focus_selected(true);
     }
     let close = mobile::icon_button(t, glyph("X"), &format!("Close {name}"))
-        .key(format!("drawer-editor-close-{id}"))
-        .on_press(move |s: &mut State| s.drawer_close_editor(&id));
+        .key(format!("drawer-editor-close-{suffix}"))
+        .on_press(move |s: &mut State| s.drawer_close_editor(&close_pane, &id));
     row().w_full().min_w(0.0).gap(4.0).items_center().child(select).child(close)
 }
 
@@ -171,12 +179,12 @@ impl State {
         self.drawer_select_terminal(pane, tab);
     }
 
-    /// The row's Close (`closePaneTab`): the tab goes as its tab bar ✕ would, through the
-    /// unsaved-changes confirm for a dirty file. A confirm makes the drawer get out of its way
-    /// (`onConfirmOpened`).
-    pub(crate) fn drawer_close_editor(&mut self, tab: &str) {
-        log::info!("[phone] closing an editor tab from the drawer");
-        self.workspace.close(tab);
+    /// The row's Close (`closePaneTab`): the tab goes from its own pane as its tab bar ✕ would,
+    /// through the unsaved-changes confirm for a dirty file. A confirm makes the drawer get out
+    /// of its way (`onConfirmOpened`).
+    pub(crate) fn drawer_close_editor(&mut self, pane: &str, tab: &str) {
+        log::info!("[phone] closing an editor tab in pane {pane} from the drawer");
+        self.workspace.close_in_pane(pane, tab);
         if self.workspace.confirm_close.is_some() {
             self.close(DRAWER);
         }

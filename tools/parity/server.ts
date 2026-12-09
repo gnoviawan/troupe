@@ -76,6 +76,8 @@ export async function startTestServer(opts: {
   token: string
   stateDir: string
   binary?: string
+  /** `troupe-server --desktop`: host-local SSH, with profiles in `stateDir/ssh-profiles.json`. */
+  desktop?: boolean
 }): Promise<TestServer> {
   const binary = opts.binary ?? defaultServerBinary()
   await rm(opts.stateDir, { recursive: true, force: true })
@@ -86,7 +88,10 @@ export async function startTestServer(opts: {
   const home = path.join(opts.stateDir, 'home')
   await mkdir(home, { recursive: true })
   const child = Bun.spawn(
-    [binary, ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir })],
+    [
+      binary,
+      ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir, desktop: opts.desktop })
+    ],
     {
       env: {
         ...withShell(process.env, hostShell()),

@@ -7,6 +7,9 @@ mod group;
 #[cfg(test)]
 #[path = "notice_tests.rs"]
 mod notice_tests;
+#[cfg(test)]
+#[path = "filter_tests.rs"]
+mod filter_tests;
 pub mod pages;
 
 pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_heading, split_row};
@@ -113,7 +116,9 @@ pub fn setting_stacked(t: &Tokens, key: &str, label: &str, description: &str, co
         .gap(10.0)
         .items_stretch()
         .child(words)
-        .child(row().key("control").w_full().gap(8.0).items_center().child(control));
+        // `min_w(0)` lets a wrapping control stay inside the card. The default minimum is
+        // the control's content width, which is wider than a narrow card.
+        .child(row().key("control").w_full().min_w(0.0).gap(8.0).items_center().child(control));
     mark(t, key, r)
 }
 
@@ -306,6 +311,8 @@ pub fn filter(
         .color(c.foreground)
         .w_full()
         .h(if coarse { 44.0 } else { 32.0 })
+        // A Rune field draws its line at the top of its box; this centres it as `<input>` does.
+        .py(if coarse { 10.0 } else { 8.0 })
         .pl(32.0)
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)

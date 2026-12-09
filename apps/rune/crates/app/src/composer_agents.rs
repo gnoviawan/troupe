@@ -105,6 +105,7 @@ impl State {
     /// desktop; the web refuses it. Copied files come first and attach as a drop does
     /// (`dataTransferFiles`, then `addFiles`). Text pastes as usual.
     pub(crate) fn composer_paste(&mut self, host: &Host, content: &ClipboardContent) -> bool {
+        self.set_focused_composer(Some(host.clone()));
         let files = content.files();
         if !files.is_empty() {
             if !self.composer_locked(host) {
