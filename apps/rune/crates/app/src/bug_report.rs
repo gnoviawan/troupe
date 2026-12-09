@@ -121,6 +121,23 @@ impl State {
         }
     }
 
+    /// A paste into the dialog. An image is staged. Text still goes into the field.
+    pub(crate) fn paste_bug_shot(&mut self, content: &rune::clipboard::ClipboardContent) -> bool {
+        if self.bug.submitting || self.bug.drafting {
+            return content.image().is_some();
+        }
+        let Some(image) = content.image() else { return false };
+        let n = self.bug.shots.len() + 1;
+        let name = if n == 1 {
+            "Pasted image.png".to_owned()
+        } else {
+            format!("Pasted image {n}.png")
+        };
+        self.bug.shots.push(Shot { name, png: image.png().to_vec() });
+        log::info!("[ReportBugDialog] staged a pasted screenshot");
+        content.text().trim().is_empty()
+    }
+
     /// Stages a screenshot from a file. A file that is not an image is ignored.
     pub(crate) fn stage_bug_shot(&mut self, path: &Path) -> bool {
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
@@ -579,6 +596,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .key("bug-title")
         .h(36.0)
         .autofocus()
+        .on_input_paste(|s: &mut State, content, _| s.paste_bug_shot(content))
         .on_edit(|s: &mut State| {
             s.bug.field_error = None;
             &mut s.bug.title
@@ -591,6 +609,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     .key("bug-description")
     .h(96.0)
     .py(8.0)
+    .on_input_paste(|s: &mut State, content, _| s.paste_bug_shot(content))
     .on_edit(|s: &mut State| &mut s.bug.description);
     let chevron = if b.preview_open {
         "ChevronUp"

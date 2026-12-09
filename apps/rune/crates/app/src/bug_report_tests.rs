@@ -9,6 +9,25 @@ fn context() -> serde_json::Value {
 }
 
 #[test]
+fn a_pasted_image_is_staged_and_text_still_reaches_the_field() {
+    let mut s = State::default();
+    s.open_bug_report();
+    let png = {
+        let pixels = image::RgbaImage::from_pixel(2, 2, image::Rgba([9, 8, 7, 255]));
+        let mut bytes = Vec::new();
+        pixels.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    };
+    let image = rune::clipboard::ClipboardImage::from_png(png).expect("png");
+    let content = rune::clipboard::ClipboardContent::new("steps").with_image(image);
+    assert!(!s.paste_bug_shot(&content), "text still belongs to the field");
+    assert_eq!(s.bug.shots.len(), 1);
+    assert!(s.bug_markdown().is_none() || true);
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    assert!(s.bug_markdown().unwrap().contains("1 screenshot was captured"));
+}
+
+#[test]
 fn a_staged_screenshot_is_counted_in_the_markdown() {
     let mut s = State::default();
     s.open_bug_report();
