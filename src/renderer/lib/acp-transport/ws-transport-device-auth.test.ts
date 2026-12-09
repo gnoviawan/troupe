@@ -10,7 +10,8 @@ vi.mock('../device-credential-store', () => ({
   }),
   clearDeviceCredential: vi.fn(async (hostId: string) => {
     credentialRecords.delete(hostId)
-  })
+  }),
+  listDeviceCredentialHostIds: vi.fn(async () => Array.from(credentialRecords.keys()))
 }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/web-auth-gate', () => ({
@@ -26,7 +27,13 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 }))
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
-import { __resetDeviceSessionsForTesting, recordDeviceChannelMigration } from '@/lib/device-session'
+import { DEVICE_CHALLENGE_WAIT_MS } from '@/lib/device-auth'
+import {
+  __resetDeviceSessionsForTesting,
+  markLegacyStoreMigrated,
+  recordDeviceChannelMigration
+} from '@/lib/device-session'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from '@/lib/host-context'
 import type { SavedHost } from '@/lib/saved-hosts'
 import {
   flagDeviceAuthenticated,
@@ -535,7 +542,8 @@ describe('WsAcpTransport device challenge wire order', () => {
       enrolling.dispose()
     }
 
-    // A subsequent /ws handshake presenting the enrolled credential completes 3/3 migration.
+    // A subsequent /ws handshake presenting the enrolled credential records 3/3 channels,
+    // but the shared token stays until the durable legacy-store migration marker is written.
     const verified = new WsAcpTransport({
       url: 'ws://test/ws',
       WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
@@ -545,11 +553,108 @@ describe('WsAcpTransport device challenge wire order', () => {
       await verified.connect()
       expect(socket(1).sent[0].payload.credential).toBe('server-credential')
       expect(socket(1).sent[0].payload.token).toBeUndefined()
+      await flushMicrotasks()
+      expect(isSharedTokenMigrated()).toBe(false)
+      expect(getWebAuthToken()).toBe('legacy-enroll-token')
+
+      // Once the durable legacy-store migration marker is persisted, the shared token clears.
+      expect(await markLegacyStoreMigrated('host-a')).toBe(true)
       await until(() => isSharedTokenMigrated())
       expect(getWebAuthToken()).toBeNull()
       expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
     } finally {
       verified.dispose()
+      __resetDeviceSessionsForTesting()
+      clearWebAuthToken()
+    }
+  })
+
+  it('fails closed with DEVICE_CHALLENGE_MISSING and never sends shared-token auth when enrolled (active host) and authChallenge is absent', async () => {
+    vi.useFakeTimers()
+    __resetDeviceSessionsForTesting()
+    __resetHostAuthenticationForTesting()
+    clearWebAuthToken()
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-secret-must-not-be-sent')
+    const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify'
+    ])
+    const publicSpki = Buffer.from(
+      new Uint8Array(await webcrypto.subtle.exportKey('spki', pair.publicKey))
+    ).toString('base64url')
+    credentialRecords.set('host-a', {
+      privateKey: pair.privateKey,
+      publicSpki,
+      hostPublicSpki: 'aG9zdA',
+      credential: 'enrolled-cred-1',
+      deviceId: 'server-device-1'
+    })
+    ScriptSocket.openScript = [authRequiredFrame] // server omits authChallenge
+
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    try {
+      const connecting = transport.connect().catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(DEVICE_CHALLENGE_WAIT_MS + 50)
+      const err = await connecting
+      expect(err).toMatchObject({
+        code: 'DEVICE_CHALLENGE_MISSING',
+        message: 'Device authentication challenge did not arrive'
+      })
+      expect(socket(0).sent).toEqual([])
+      expect(credentialRecords.has('host-a')).toBe(true)
+    } finally {
+      transport.dispose()
+      __resetDeviceSessionsForTesting()
+      __resetHostAuthenticationForTesting()
+      clearWebAuthToken()
+    }
+  })
+
+  it('fails closed with DEVICE_CHALLENGE_MISSING and never sends shared-token auth when enrolled via origin discovery and authChallenge arrives late', async () => {
+    vi.useFakeTimers()
+    __resetDeviceSessionsForTesting()
+    clearWebAuthToken()
+    setWebAuthToken('legacy-secret-must-not-be-sent')
+    const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify'
+    ])
+    const publicSpki = Buffer.from(
+      new Uint8Array(await webcrypto.subtle.exportKey('spki', pair.publicKey))
+    ).toString('base64url')
+    credentialRecords.set('host-a', {
+      privateKey: pair.privateKey,
+      publicSpki,
+      hostPublicSpki: 'aG9zdA',
+      credential: 'enrolled-cred-origin',
+      deviceId: 'server-device-1'
+    })
+    ScriptSocket.openScript = [authRequiredFrame] // authChallenge arrives too late
+
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    try {
+      const connecting = transport.connect().catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(DEVICE_CHALLENGE_WAIT_MS + 50)
+      const err = await connecting
+      expect(err).toMatchObject({
+        code: 'DEVICE_CHALLENGE_MISSING',
+        message: 'Device authentication challenge did not arrive'
+      })
+      // Even if a late authChallenge frame arrives afterwards, no authenticate frame was sent.
+      socket(0).emit(authChallengeFrame)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(socket(0).sent).toEqual([])
+    } finally {
+      transport.dispose()
       __resetDeviceSessionsForTesting()
       clearWebAuthToken()
     }

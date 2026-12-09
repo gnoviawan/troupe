@@ -29,7 +29,8 @@ import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { flagDeviceTrustRefusal, getWebAuthGateState } from './web-auth-gate'
-import { authHeader, setSharedTokenMigrated } from './web-auth-token'
+import { authHeader, hasLegacyWebAuthToken, setSharedTokenMigrated } from './web-auth-token'
+import { getDeviceId } from './web-client-identity'
 
 export type DeviceAuthChannel = 'ws' | 'http' | 'terminal'
 
@@ -407,11 +408,75 @@ async function exchangeChallenge(
   return reply.session
 }
 
+function isLegacyStoreMigrationDone(
+  record: DeviceCredential & { credential: string; deviceId: string }
+): boolean {
+  if (record.legacyStoreMigrated || record.migrated) return true
+  if (typeof hasLegacyWebAuthToken === 'function' && !hasLegacyWebAuthToken()) return true
+  const legacyId = getDeviceId()
+  return !legacyId || legacyId === record.deviceId
+}
+
+async function maybeFinalizeSharedTokenMigration(
+  hostId: string,
+  record: DeviceCredential & { credential: string; deviceId: string }
+): Promise<boolean> {
+  const channels = authenticatedChannels.get(hostId)
+  if (!channels || !ALL_DEVICE_CHANNELS.every((required) => channels.has(required))) {
+    return false
+  }
+  if (!isLegacyStoreMigrationDone(record)) {
+    return false
+  }
+  applySharedTokenMigrationFlag(true)
+  if (!record.migrated && typeof saveDeviceCredential === 'function') {
+    try {
+      await saveDeviceCredential(hostId, { ...record, migrated: true })
+    } catch {
+      // Non-fatal: shared token is already cleared for this session/storage.
+    }
+  }
+  void logFrontendError({
+    level: 'info',
+    source: 'device-session',
+    message: 'Cleared legacy shared web auth token after all device channels migrated'
+  })
+  return true
+}
+
+/** Whether one-shot legacy device-store migration is already durably recorded in IndexedDB. */
+export async function isHostLegacyStoreMigrated(hostId: string | null): Promise<boolean> {
+  if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
+  const record = await loadDeviceCredential(hostId).catch(() => undefined)
+  return Boolean(record && (record.legacyStoreMigrated || record.migrated))
+}
+
+/**
+ * Durably record that one-shot eager legacy device-store migration finished
+ * for `hostId`, and finalize shared-token clearing if all three web channels
+ * (`ws`, `http`, `terminal`) have already authenticated with the credential.
+ */
+export async function markLegacyStoreMigrated(hostId: string | null): Promise<boolean> {
+  if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
+  const record = await loadDeviceCredential(hostId).catch(() => undefined)
+  if (!isEnrolledRecord(record)) return false
+  const updated: DeviceCredential & { credential: string; deviceId: string } = {
+    ...record,
+    legacyStoreMigrated: true
+  }
+  if (!record.legacyStoreMigrated && typeof saveDeviceCredential === 'function') {
+    await saveDeviceCredential(hostId, updated)
+  }
+  await maybeFinalizeSharedTokenMigration(hostId, updated)
+  return true
+}
+
 /**
  * Record that `channel` completed v2 device-credential verification for
  * `hostId`. Once all three web channels (`ws`, `http`, `terminal`) have done
- * so with a real enrolled credential, clears the legacy shared token from
- * browser storage and stops persisting/sending it.
+ * so with a real enrolled credential AND any needed legacy device-store
+ * partition migration has persisted its durable completion marker, clears the
+ * legacy shared token from browser storage and stops persisting/sending it.
  *
  * Compatibility/legacy enrollments (no WebCrypto / no enrolled credential)
  * never satisfy this check and keep their shared token intact.
@@ -432,23 +497,7 @@ export async function recordDeviceChannelMigration(
     authenticatedChannels.set(hostId, channels)
   }
   channels.add(channel)
-  if (!ALL_DEVICE_CHANNELS.every((required) => channels.has(required))) {
-    return false
-  }
-  applySharedTokenMigrationFlag(true)
-  if (!record.migrated && typeof saveDeviceCredential === 'function') {
-    try {
-      await saveDeviceCredential(hostId, { ...record, migrated: true })
-    } catch {
-      // Non-fatal: shared token is already cleared for this session/storage.
-    }
-  }
-  void logFrontendError({
-    level: 'info',
-    source: 'device-session',
-    message: 'Cleared legacy shared web auth token after all device channels migrated'
-  })
-  return true
+  return await maybeFinalizeSharedTokenMigration(hostId, record)
 }
 
 /** Forget any cached memory-only session and migration tracking for `hostId` (or all hosts). */

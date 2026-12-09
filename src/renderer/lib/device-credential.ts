@@ -16,6 +16,8 @@ export interface DeviceCredential {
   deviceId?: string
   /** True once all channels migrated to this device credential and cleared the legacy shared token. */
   migrated?: boolean
+  /** True once one-shot eager legacy device-store migration completed durably for this host. */
+  legacyStoreMigrated?: boolean
 }
 
 export type DeviceSecurityState = 'ready' | 'secureContextRequired'

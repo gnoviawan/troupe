@@ -26,7 +26,7 @@ import { getAcpTransport } from './acp-transport'
 import { findUnresolvedCommand, openCommand, resolveCommand } from './command-journal'
 import { canUseDeviceSession } from './device-session'
 import { authenticatedHostReady } from './host-context'
-import { LegacyPartitionMigrator } from './legacy-device-store-migration'
+import { type DiscoveredProject, LegacyPartitionMigrator } from './legacy-device-store-migration'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
@@ -111,11 +111,14 @@ export function createWebPersistenceApi(opts?: {
   authToken?: () => string | null
   /** Send an app-level `ping` this often while connected (default: never). */
   keepAliveMs?: number
+  /** Test seam: override project discovery during one-shot legacy partition migration. */
+  discoverLegacyProjects?: () => Promise<DiscoveredProject[]>
 }): WebPersistenceApi {
   const socket = new WebStoreSocket(opts)
   const legacyMigrator = new LegacyPartitionMigrator({
     explicitDeviceId: opts?.deviceId,
     authToken: opts?.authToken,
+    discoverProjects: opts?.discoverLegacyProjects,
     createLegacySocket: (legacyDeviceId, token) =>
       new WebStoreSocket({
         url: opts?.url,
@@ -150,6 +153,11 @@ export function createWebPersistenceApi(opts?: {
       const connected = await toResult(() => socket.connect())
       if (!connected.success) return connected
     }
+    await legacyMigrator.ensureMigrated({
+      hostId: socket.authenticatedHostId,
+      authenticatedDeviceId: socket.authenticatedDeviceId,
+      v2Socket: socket
+    })
     return { success: true, data: scopedKey(logicalKey, deviceId()) }
   }
 
@@ -247,28 +255,8 @@ export function createWebPersistenceApi(opts?: {
         return result
       }
       const reply = result.data
-      let revision = typeof reply?.revision === 'number' ? reply.revision : 0
-      let raw: unknown = reply?.value ?? null
-      if (raw !== null) {
-        legacyMigrator.markSettled(logicalKey)
-      } else {
-        const migrated = await legacyMigrator.readAndMigrate(
-          logicalKey,
-          socket.authenticatedDeviceId,
-          async (envelope) => {
-            const copied = await toResult(() =>
-              socket.request<StoreWriteReply>('store_write', { key: hostKey, value: envelope })
-            )
-            return copied.success && typeof copied.data?.revision === 'number'
-              ? copied.data.revision
-              : null
-          }
-        )
-        if (migrated) {
-          raw = migrated.raw
-          revision = migrated.revision
-        }
-      }
+      const revision = typeof reply?.revision === 'number' ? reply.revision : 0
+      const raw = reply?.value ?? null
       unhydrated.delete(logicalKey)
       revisions.set(logicalKey, raw === null ? 0 : revision)
       if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
@@ -388,7 +376,6 @@ export function createWebPersistenceApi(opts?: {
         return result
       }
       const reply = result.data
-      legacyMigrator.markSettled(logicalKey)
       watchTracker.sendSettled(hostKey, {
         exists: true,
         data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
@@ -438,7 +425,6 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       watchTracker.sendSettled(hostKey, result.success ? { exists: false } : null)
       if (!result.success) return result
-      legacyMigrator.markSettled(logicalKey)
       if (scope !== 'device') revisions.set(logicalKey, 0)
       if (scope === 'sharedCas') casValues.set(logicalKey, null)
       return ok()

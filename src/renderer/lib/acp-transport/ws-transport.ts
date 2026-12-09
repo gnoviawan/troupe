@@ -7,7 +7,12 @@ import {
   validDeviceChallenge
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
-import { recordDeviceChannelMigration, resetDeviceMigrationState } from '../device-session'
+import {
+  hasStoredDeviceCredential,
+  recordDeviceChannelMigration,
+  resetDeviceMigrationState,
+  resolveKnownDeviceHostId
+} from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
 import { flagDeviceAuthenticated, flagDeviceRejected, flagDeviceWaiting } from '../web-auth-gate'
@@ -3345,10 +3350,24 @@ export class WsAcpTransport implements AcpTransport {
     for (const wake of this.deviceChallengeWaiters) wake()
   }
 
+  private async hasEnrolledCredentialForFallbackCheck(): Promise<boolean> {
+    if (this.deviceAuth.hasCredential) return true
+    const targetHostId =
+      this.deviceChallengePin?.hostId ?? this.activeSavedHost?.id ?? resolveKnownDeviceHostId()
+    if (targetHostId) {
+      return await this.deviceAuth.restore(targetHostId)
+    }
+    return await hasStoredDeviceCredential()
+  }
+
   private async waitForDeviceChallenge(): Promise<DeviceChallenge | null> {
     if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
     if (this.deviceChallenge) return this.deviceChallenge
-    if (!this.expectsDeviceChallenge() || this.deviceChallengeAbsent) return null
+    if (!this.expectsDeviceChallenge()) return null
+    const enrolledBeforeWait = await this.hasEnrolledCredentialForFallbackCheck()
+    if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
+    if (this.deviceChallenge) return this.deviceChallenge
+    if (this.deviceChallengeAbsent && !enrolledBeforeWait) return null
     await new Promise<void>((resolve) => {
       let finished = false
       const finish = () => {
@@ -3363,6 +3382,17 @@ export class WsAcpTransport implements AcpTransport {
     })
     if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
     if (this.deviceChallenge) return this.deviceChallenge
+    if (enrolledBeforeWait || (await this.hasEnrolledCredentialForFallbackCheck())) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'WsAcpTransport.handshake',
+        message: 'Enrolled device did not receive authChallenge in time; refusing legacy fallback'
+      })
+      throw new AcpTransportError(
+        'DEVICE_CHALLENGE_MISSING',
+        'Device authentication challenge did not arrive'
+      )
+    }
     this.deviceChallengeAbsent = true
     return null
   }

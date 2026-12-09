@@ -46,6 +46,7 @@ export class WebStoreSocket {
   private socket: WebSocket | null = null
   private authed = false
   private _authenticatedDeviceId: string | null = null
+  private _authenticatedHostId: string | null = null
   private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   private cancelOpen: ((err: StoreError) => void) | null = null
@@ -101,6 +102,10 @@ export class WebStoreSocket {
     return this._authenticatedDeviceId
   }
 
+  get authenticatedHostId(): string | null {
+    return this._authenticatedHostId
+  }
+
   close(): void {
     this.stopKeepAlive()
     const ws = this.socket
@@ -108,6 +113,7 @@ export class WebStoreSocket {
     this.socket = null
     this.authed = false
     this._authenticatedDeviceId = null
+    this._authenticatedHostId = null
     this.challengeHostId = null
     this.cancelOpen = null
     if (ws) {
@@ -204,6 +210,7 @@ export class WebStoreSocket {
       this.socket = ws
       this.authed = false
       this._authenticatedDeviceId = null
+      this._authenticatedHostId = null
       this.challengeHostId = null
       const challengeWaiter = new SocketChallengeWaiter()
       const acceptChallenge = (payload: unknown) => {
@@ -282,6 +289,7 @@ export class WebStoreSocket {
           this.socket = null
           this.authed = false
           this._authenticatedDeviceId = null
+          this._authenticatedHostId = null
           this.challengeHostId = null
           if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
           this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
@@ -363,11 +371,11 @@ export class WebStoreSocket {
               reject({ code: 'DEVICE_PENDING', message: 'device is waiting for approval' })
               return
             }
+            const host = (reply as { host?: { id?: string } } | undefined)?.host
+            const resolvedHostId =
+              (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
             if (!this.silentFailure) {
-              const host = (reply as { host?: { id?: string } } | undefined)?.host
-              const hostId =
-                (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
-              if (!isTauriContext() && !hostId && getActiveHostId() !== 'local') {
+              if (!isTauriContext() && !resolvedHostId && getActiveHostId() !== 'local') {
                 const err = {
                   code: 'HOST_ID_REQUIRED',
                   message: 'Authenticated server did not identify the selected remote host'
@@ -380,7 +388,7 @@ export class WebStoreSocket {
                 reject(err)
                 return
               }
-              if (!isTauriContext() && !activateAuthenticatedHost(hostId ?? 'local')) {
+              if (!isTauriContext() && !activateAuthenticatedHost(resolvedHostId ?? 'local')) {
                 const err = { code: 'closed', message: 'Host changed; reloading client' }
                 this.halted = err
                 void logFrontendError({
@@ -393,11 +401,12 @@ export class WebStoreSocket {
                 this.stopKeepAlive()
                 this.socket?.close()
                 this.rejectAll(err)
-                switchHost(hostId ?? 'local')
+                switchHost(resolvedHostId ?? 'local')
                 reject(err)
                 return
               }
             }
+            this._authenticatedHostId = resolvedHostId
             this._authenticatedDeviceId =
               typeof replyDevice?.id === 'string' && replyDevice.id.length > 0
                 ? replyDevice.id
