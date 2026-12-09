@@ -144,6 +144,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'automations.template-suggestions',
   'explorer.inline-name',
   'explorer.create-during-search',
+  'editor.fold',
   'editor.svg',
   'editor.outline-depth'
 ])
