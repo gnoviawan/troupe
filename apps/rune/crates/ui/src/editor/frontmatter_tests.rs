@@ -196,23 +196,21 @@ fn removing_one_map_item_keeps_the_other_map() {
 }
 
 #[test]
-fn a_quoted_flow_item_keeps_its_comma_when_another_item_is_removed() {
-    let block = "---\ntags: [\"a, b\", c]\n---\n";
-    let entries = frontmatter::parse(block);
-    match &entries[0].value {
-        Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned(), "c".to_owned()]),
-        other => panic!("{other:?}"),
-    }
+fn a_quoted_flow_item_stays_a_string_when_another_item_is_removed() {
+    let block = "---\ntags: [\"note: later\", b]\n---\n";
     let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
+    assert!(next.contains("  - \"note: later\""), "{next}");
+    assert!(!next.contains("\n  - note: later\n"), "{next}");
+    let commas = "---\ntags: [\"a, b\", c]\n---\n";
+    let next = frontmatter::apply_edit(commas, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
+    assert!(next.contains("\"a, b\""), "{next}");
     match &frontmatter::parse(&next)[0].value {
-        Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned()]),
+        Value::List { items, .. } => assert_eq!(items.len(), 1, "{next}"),
         other => panic!("{other:?} in {next}"),
     }
-    let single = frontmatter::parse("---\ntags: ['a, b', c]\n---\n");
-    match &single[0].value {
-        Value::List { items, .. } => assert_eq!(items, &["a, b".to_owned(), "c".to_owned()]),
-        other => panic!("{other:?}"),
-    }
+    let single = "---\ntags: ['note: later', b]\n---\n";
+    let next = frontmatter::apply_edit(single, frontmatter::Edit::RemoveItem { key: "tags".into(), index: 1 });
+    assert!(next.contains("  - 'note: later'"), "{next}");
 }
 
 #[test]

@@ -359,7 +359,9 @@ fn flow_list(rest: &str) -> Option<Vec<String>> {
             continue;
         }
         if ch == ',' {
-            items.push(unquote(buf.trim()));
+            // Keep the source text, including quotes. Unquoting `"note: later"`
+            // would make a later rewrite emit a map.
+            items.push(buf.trim().to_owned());
             buf.clear();
             continue;
         }
@@ -368,7 +370,7 @@ fn flow_list(rest: &str) -> Option<Vec<String>> {
     if quote.is_some() {
         return None;
     }
-    items.push(unquote(buf.trim()));
+    items.push(buf.trim().to_owned());
     Some(items)
 }
 
