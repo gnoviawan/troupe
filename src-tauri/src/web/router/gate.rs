@@ -96,6 +96,7 @@ const GATED_PREFIXES: &[&str] = &[
     // paths are exempt — see [`is_bundle_path`] (canvas-token authed
     // in the sub-router).
     "/canvas/",
+    "/connect/",
 ];
 
 /// Whether `path` is a gated API route. Pure decision fn (unit-testable).
@@ -276,7 +277,7 @@ fn is_write_request(method: &axum::http::Method, path: &str) -> bool {
         "/git/log" | "/git/commit-detail" | "/git/commit-file-diff" |
         "/git/commit-context" | "/git/diff-stat" | "/github/context" |
         "/github/items" | "/github/item" | "/github/checks" | "/github/check-log" |
-        "/github/repo-meta" | "/worktree/list" | "/worktree/resolve-base-branch" |
+        "/github/repo-meta" | "/github/repos" | "/worktree/list" | "/worktree/resolve-base-branch" |
         "/worktree/parse-gitignore" | "/search/content" |
         "/mcp-servers/oauth/status" |
         "/api/automations/preview-schedule" | "/api/automation-suggestions/match" |

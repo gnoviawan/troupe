@@ -217,9 +217,12 @@ pub(super) fn resolve_cwd<T>(
         }
     };
     // 3) Registry boundary (web-server security boundary): the path must be
-    //    inside ANY registered, non-archived project (cached canonical roots).
-    if let Some(err) = ensure_within_project_boundary::<T>(&resolved, &state.registry) {
-        return Err((StatusCode::OK, Json(err)));
+    //    inside ANY registered, non-archived project (cached canonical roots),
+    //    or inside the linked Troupe Connect workspace_root during scaffolding.
+    if !crate::web::connect_api::is_within_linked_connect_workspace(state, &resolved) {
+        if let Some(err) = ensure_within_project_boundary::<T>(&resolved, &state.registry) {
+            return Err((StatusCode::OK, Json(err)));
+        }
     }
     Ok(resolved)
 }

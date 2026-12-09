@@ -10,6 +10,7 @@ mod auth;
 mod cache;
 mod checkout;
 mod checks;
+pub(crate) mod clone;
 mod comment;
 mod detail;
 mod edit;
