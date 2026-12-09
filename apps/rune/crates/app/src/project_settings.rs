@@ -188,8 +188,9 @@ impl State {
         self.save_project_accounts(&id);
     }
 
-    /// A loaded secret replaced a placeholder. A clean form reloads. A dirty form
-    /// keeps other edits and fills only rows that are still the placeholder.
+    /// A loaded secret replaced a placeholder. A dirty form keeps other edits and
+    /// fills the row with this key. A renamed row is filled only when this key is
+    /// the one saved name missing from the form and that row is the one new name.
     pub(crate) fn merge_loaded_secret(&mut self, project_id: &str, key: &str, value: &str) {
         if self.project_ui.inited.as_deref() != Some(project_id) {
             return;
@@ -202,25 +203,53 @@ impl State {
             }
         }
         if !matched {
-            let placeholders = self
-                .project_ui
-                .env
-                .iter()
-                .filter(|row| row.is_secret == Some(true) && row.value.text == REDACTED)
-                .count();
-            if placeholders == 1 {
-                for row in &mut self.project_ui.env {
-                    if row.is_secret == Some(true) && row.value.text == REDACTED {
-                        row.value = TextEdit::new(value).secure();
-                    }
-                }
-            }
+            self.fill_renamed_secret(key, value);
         }
         for var in &mut self.project_ui.base.env_vars {
             if var.key == key && var.is_secret == Some(true) && var.value == REDACTED {
                 var.value = value.to_owned();
             }
         }
+    }
+
+    /// The saved secret `key` is gone and one new placeholder name remains, so that
+    /// row is the rename. Any other placeholder keeps its own key.
+    fn fill_renamed_secret(&mut self, key: &str, value: &str) {
+        let known: Vec<String> = self
+            .project_ui
+            .base
+            .env_vars
+            .iter()
+            .filter(|var| var.is_secret == Some(true))
+            .map(|var| var.key.clone())
+            .collect();
+        let missing = known
+            .iter()
+            .filter(|name| !self.project_ui.env.iter().any(|row| row.key.text == **name))
+            .count();
+        if missing != 1 || !known.iter().any(|name| name == key) {
+            return;
+        }
+        if self.project_ui.env.iter().any(|row| row.key.text == key) {
+            return;
+        }
+        let renamed: Vec<usize> = self
+            .project_ui
+            .env
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                !row.key.text.is_empty()
+                    && row.is_secret == Some(true)
+                    && row.value.text == REDACTED
+                    && !known.iter().any(|name| name == &row.key.text)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if renamed.len() != 1 {
+            return;
+        }
+        self.project_ui.env[renamed[0]].value = TextEdit::new(value).secure();
     }
 
     /// `handleDiscard`.

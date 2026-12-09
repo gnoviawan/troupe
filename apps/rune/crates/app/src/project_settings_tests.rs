@@ -1,5 +1,6 @@
 use client::http::HttpError;
 use client::ws::{Command, Output};
+use model::prefs::{EnvVar, REDACTED};
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
@@ -239,6 +240,59 @@ fn a_restart_fills_a_placeholder_from_the_keychain() {
     s.project_secret_replied(call, Ok(json!("raw-secret")));
     let vars = s.projects.store.projects.iter().find(|p| p.id == "p-b").unwrap().client.env_vars.clone().unwrap();
     assert_eq!(vars[1].value, "raw-secret");
+}
+
+fn secret(key: &str) -> EnvVar {
+    EnvVar { key: key.to_owned(), value: REDACTED.to_owned(), is_secret: Some(true) }
+}
+
+#[test]
+fn a_loaded_secret_does_not_fill_a_row_with_a_different_key() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        project.client.env_vars = Some(vec![secret("TOKEN"), secret("OTHER")]);
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    edit(&mut rt, |s| {
+        let at = s.project_ui.env.iter().position(|row| row.key.text == "TOKEN").unwrap();
+        s.remove_env_var(at);
+        s.merge_loaded_secret("p-b", "TOKEN", "secret-a");
+    });
+    let rows: Vec<(String, String)> = rt
+        .state
+        .project_ui
+        .env
+        .iter()
+        .map(|row| (row.key.text.clone(), row.value.text.clone()))
+        .collect();
+    assert_eq!(rows, vec![("OTHER".into(), REDACTED.into())]);
+}
+
+#[test]
+fn a_loaded_secret_fills_the_row_it_was_renamed_to() {
+    let mut rt = desktop();
+    edit(&mut rt, |s| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap();
+        project.client.env_vars = Some(vec![secret("TOKEN"), secret("OTHER")]);
+        s.open_project_settings(Some("p-b"), Some("env-vars"));
+    });
+    edit(&mut rt, |s| {
+        let row = s.project_ui.env.iter_mut().find(|row| row.key.text == "TOKEN").unwrap();
+        row.key = TextEdit::new("TOKEN2");
+        s.merge_loaded_secret("p-b", "TOKEN", "secret-a");
+    });
+    let rows: Vec<(String, String)> = rt
+        .state
+        .project_ui
+        .env
+        .iter()
+        .map(|row| (row.key.text.clone(), row.value.text.clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![("TOKEN2".into(), "secret-a".into()), ("OTHER".into(), REDACTED.into())]
+    );
 }
 
 #[test]
