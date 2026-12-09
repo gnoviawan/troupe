@@ -127,6 +127,15 @@ fn an_edit_keeps_a_comment_and_a_block_scalar() {
 }
 
 #[test]
+fn removing_one_map_item_keeps_the_other_map() {
+    let block = "---\nitems:\n  - name: x\n  - name: y\n---\n";
+    let next = frontmatter::apply_edit(block, frontmatter::Edit::RemoveItem { key: "items".into(), index: 0 });
+    assert!(next.contains("  - name: y"), "{next}");
+    assert!(!next.contains("\"name: y\""), "{next}");
+    assert!(!next.contains("name: x"), "{next}");
+}
+
+#[test]
 fn editing_one_key_keeps_the_other_lines() {
     let block = "---\npath: \"C:\\\\x\"\nitems:\n  - name: x\ntitle: Doc\n---\n";
     let entries = frontmatter::parse(block);

@@ -256,6 +256,19 @@ fn is_number(text: &str) -> bool {
     parts.next().is_none() && !whole.is_empty() && whole.chars().all(|c| c.is_ascii_digit()) && frac.is_none_or(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A list item that is itself a `key: value` stays a map. Quoting it would turn `- name: x` into a string.
+fn write_item(item: &str) -> String {
+    let trimmed = item.trim();
+    if let Some((key, _)) = trimmed.split_once(':')
+        && !key.is_empty()
+        && !key.contains(char::is_whitespace)
+        && !trimmed.contains(['\n', '"', '#', '[', ']', '{', '}'])
+    {
+        return trimmed.to_owned();
+    }
+    write_scalar(item)
+}
+
 fn write_scalar(value: &str) -> String {
     let trimmed = value.trim();
     if trimmed == "null" || trimmed == "true" || trimmed == "false" || is_number(trimmed) {
@@ -291,7 +304,7 @@ fn serialize(entries: &[Entry]) -> String {
                 }
                 for item in items {
                     body.push_str("  - ");
-                    body.push_str(&write_scalar(item));
+                    body.push_str(&write_item(item));
                     body.push('\n');
                 }
             }
