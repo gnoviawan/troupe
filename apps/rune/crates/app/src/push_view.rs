@@ -23,7 +23,7 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
             PushStatus::Subscribing => "Turning on push notifications…",
             PushStatus::On => "This device receives push notifications from the host.",
             PushStatus::Unsubscribing => "Turning off push notifications…",
-            _ => "Receive alerts when Troupe is closed or your screen is locked.",
+            _ => "Receive alerts when an agent finishes or needs you, even when Troupe is in the background or your phone is locked.",
         };
         rows.push(switch_row_with(
             t,
@@ -37,7 +37,7 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
 
         if let Some(reason) = status.disabled_reason(s.push.approval) {
             let tone = match status {
-                PushStatus::Insecure | PushStatus::IosNotInstalled | PushStatus::Denied => {
+                PushStatus::PolicyOff | PushStatus::NotApproved | PushStatus::Denied => {
                     Tone::Warning
                 }
                 _ => Tone::Info,
@@ -55,6 +55,9 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
         status,
         PushStatus::PolicyOff
             | PushStatus::NotApproved
+            | PushStatus::Insecure
+            | PushStatus::IosNotInstalled
+            | PushStatus::Unsupported
             | PushStatus::Subscribing
             | PushStatus::Unsubscribing
     );

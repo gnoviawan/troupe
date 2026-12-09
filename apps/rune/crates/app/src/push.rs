@@ -26,17 +26,18 @@ use crate::{Route, State};
 pub const LABEL_TOGGLE: &str = "Push notifications on this device";
 pub const LABEL_HIDE_CONTENT: &str = "Hide message content";
 pub const DESCRIPTION_HIDE_CONTENT: &str =
-    "Show generic alerts without chat titles or message text.";
+    "Show generic alerts such as \"An agent needs you\" without chat titles or prompt text.";
 
 pub const MSG_INSECURE: &str = "Notifications need a secure (HTTPS) address. Open Troupe through your tunnel address or HTTPS to turn them on.";
 pub const MSG_IOS_NOT_INSTALLED: &str = "On iPhone and iPad, add Troupe to your Home Screen first, then turn on notifications here.";
 pub const MSG_POLICY_OFF: &str = "Turned off by your administrator";
-pub const MSG_NOT_APPROVED: &str = "This device must be approved before turning on push notifications.";
+pub const MSG_NOT_APPROVED: &str =
+    "Approve this device on the host before turning on push notifications.";
 pub const MSG_REJECTED: &str = "This device was rejected by the host.";
 pub const MSG_REVOKED: &str = "This device was revoked by the host.";
-pub const MSG_UNSUPPORTED: &str = "Push notifications aren't supported in this browser.";
+pub const MSG_UNSUPPORTED: &str = "This browser does not support Web Push notifications.";
 pub const MSG_DENIED: &str =
-    "Notifications are blocked in your browser settings. Allow notifications for this site and reload.";
+    "Notifications are blocked in this browser. Allow them in your browser site settings, then try again.";
 
 pub const HIDDEN_TITLE: &str = "Troupe";
 pub const HIDDEN_BODY_NEEDS_YOU: &str = "An agent needs you";
@@ -598,13 +599,11 @@ impl State {
 
     fn fail_subscribe(&mut self, op: SubscribeOp, message: String) {
         if op.kind == SubscribeKind::PrivacyUpdate {
-            self.push.hide_content = self.push.confirmed_hide_content;
-            self.push.hide_content_sync_needed = false;
-            storage::save_hide_content(self.push.confirmed_hide_content);
+            self.revert_unapplied_hide_content(message);
         } else {
             self.push.busy = PushBusy::Idle;
+            self.push.error = Some(message);
         }
-        self.push.error = Some(message);
     }
 
     pub(crate) fn push_unsubscribe_replied(
@@ -670,6 +669,13 @@ impl State {
         }
     }
 
+    fn revert_unapplied_hide_content(&mut self, message: String) {
+        self.push.hide_content = self.push.confirmed_hide_content;
+        self.push.hide_content_sync_needed = false;
+        storage::save_hide_content(self.push.confirmed_hide_content);
+        self.push.error = Some(message);
+    }
+
     fn maybe_flush_hide_content_sync(&mut self) {
         if self.push_status() != PushStatus::On || self.push.subscribe_in_flight.is_some() {
             return;
@@ -687,9 +693,12 @@ impl State {
                 active.origin,
                 SubscribeKind::PrivacyUpdate,
             );
-        } else if self.push.existing_lookup_failed
-            && self.push.env.permission == PermissionState::Granted
-        {
+        } else if self.push.env.permission != PermissionState::Granted {
+            self.revert_unapplied_hide_content(
+                "Could not update notification privacy on the host because notification permission is not granted."
+                    .into(),
+            );
+        } else if self.push.existing_lookup_failed {
             self.push.existing_lookup_failed = false;
             self.push.existing_lookup_retries = 0;
             bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
@@ -730,6 +739,10 @@ impl State {
                 {
                     self.push.existing_lookup_retries += 1;
                     bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
+                } else if self.push.hide_content_sync_needed {
+                    self.revert_unapplied_hide_content(format!(
+                        "Could not update notification privacy on the host: {message}"
+                    ));
                 }
             }
         }

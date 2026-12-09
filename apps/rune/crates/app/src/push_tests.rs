@@ -86,6 +86,10 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     let mut s = web_state();
     s.push.env.service_worker = false;
     assert_eq!(s.push_status(), PushStatus::Unsupported);
+    assert_eq!(
+        s.push_status().disabled_reason(s.push.approval),
+        Some("This browser does not support Web Push notifications.")
+    );
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_UNSUPPORTED));
 
     let mut s = web_state();
@@ -95,6 +99,12 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     let mut s = web_state();
     s.push.env.permission = PermissionState::Denied;
     assert_eq!(s.push_status(), PushStatus::Denied);
+    assert_eq!(
+        s.push_status().disabled_reason(s.push.approval),
+        Some(
+            "Notifications are blocked in this browser. Allow them in your browser site settings, then try again."
+        )
+    );
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_DENIED));
 
     let mut s = web_state();
@@ -103,8 +113,12 @@ fn state_machine_covers_unsupported_insecure_ios_denied_policy_approval_off_and_
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_POLICY_OFF));
 
     let mut s = web_state();
-    s.apply(Output::DeviceWaiting);
+    s.apply(Output::DeviceWaiting { approval_code: None });
     assert_eq!(s.push_status(), PushStatus::NotApproved);
+    assert_eq!(
+        s.push_status().disabled_reason(s.push.approval),
+        Some("Approve this device on the host before turning on push notifications.")
+    );
     assert_eq!(s.push_status().disabled_reason(s.push.approval), Some(MSG_NOT_APPROVED));
 
     s.push.approval = DeviceApproval::Rejected;
@@ -822,4 +836,90 @@ fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
     assert!(s.push.confirmed_hide_content);
     assert!(s.push.subscribe_in_flight.is_none());
     assert_eq!(s.sync.sent.len(), 2);
+}
+
+#[test]
+fn privacy_change_reverts_and_reports_error_when_existing_discovery_exhausts_retries_and_allows_retry()
+{
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Granted;
+    s.push_set_hide_content(false);
+    s.push.subscription_id = Some("sub-42".into());
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert!(s.push.active_subscription.is_none());
+
+    // User turns hideContent on before discovery resolves.
+    s.push_set_hide_content(true);
+    assert!(s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert!(s.push.hide_content_sync_needed);
+
+    // First lookup failure schedules an automatic retry without reverting yet.
+    s.push_existing_discovered(Err("IndexedDB offline".into()));
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert_eq!(s.push.existing_lookup_retries, 1);
+    assert!(s.push.hide_content);
+    assert!(s.push.hide_content_sync_needed);
+    assert_eq!(s.push.error, None);
+
+    // Second lookup failure exhausts retries: revert checkbox, report error, keep subscription id.
+    s.push_existing_discovered(Err("IndexedDB still offline".into()));
+    assert_eq!(s.push_status(), PushStatus::On);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert!(!s.push.hide_content_sync_needed);
+    assert!(s.push.existing_lookup_failed);
+    assert_eq!(
+        s.push.error.as_deref(),
+        Some("Could not update notification privacy on the host: IndexedDB still offline")
+    );
+
+    // User retries by toggling the checkbox again; discovery recovers and syncs hideContent=true.
+    s.push_set_hide_content(true);
+    assert!(s.push.hide_content);
+    assert!(s.push.hide_content_sync_needed);
+    assert!(!s.push.existing_lookup_failed);
+    assert_eq!(s.push.existing_lookup_retries, 0);
+    assert_eq!(s.push.error, None);
+
+    s.push_existing_discovered(Ok(Some(ActiveSubscription {
+        subscription: sample_subscription(),
+        origin: "https://troupe.example".into(),
+    })));
+    assert_eq!(s.sync.sent.len(), 1);
+    let retry_call = match &s.sync.sent[0] {
+        Command::Call { call, kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(true));
+            *call
+        }
+        other => panic!("expected retried push.subscribe, got {other:?}"),
+    };
+    s.apply(Output::Reply { call: retry_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert!(s.push.hide_content);
+    assert!(s.push.confirmed_hide_content);
+    assert!(!s.push.hide_content_sync_needed);
+    assert_eq!(s.push.error, None);
+}
+
+#[test]
+fn privacy_change_reverts_when_permission_not_granted_and_no_active_subscription() {
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Default;
+    s.push_set_hide_content(false);
+    s.push.subscription_id = Some("sub-42".into());
+    assert_eq!(s.push_status(), PushStatus::On);
+
+    s.push_set_hide_content(true);
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert!(!s.push.hide_content_sync_needed);
+    assert_eq!(
+        s.push.error.as_deref(),
+        Some(
+            "Could not update notification privacy on the host because notification permission is not granted."
+        )
+    );
 }

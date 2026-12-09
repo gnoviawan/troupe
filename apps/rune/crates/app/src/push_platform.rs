@@ -347,6 +347,11 @@ pub(crate) mod bridge {
         let Some(promise) =
             call0("existingSubscriptionJson").and_then(|v| v.dyn_into::<js_sys::Promise>().ok())
         else {
+            push_event(
+                &inbox,
+                &wake,
+                BridgeEvent::Existing(Err("Browser push bridge is unavailable".into())),
+            );
             return;
         };
         wasm_bindgen_futures::spawn_local(async move {
