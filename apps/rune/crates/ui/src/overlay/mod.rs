@@ -98,14 +98,6 @@ pub fn modal<S: 'static>(e: El, click_outside: bool, dismiss: impl Fn(&mut S) + 
     e.child(point).modal(click_outside, dismiss)
 }
 
-/// [`modal`] whose dismissal gets the change's [`rune::Tx`], for a surface that closes through an
-/// action handler taking one (the selector's option flyout).
-pub fn modal_tx<S: 'static>(e: El, click_outside: bool, dismiss: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
-    MODAL_BUILT.with(|m| m.set(true));
-    let point = el().key(CORNER_POINT).absolute(0.0, 0.0).a11y_hidden();
-    e.child(point).modal_tx(click_outside, dismiss)
-}
-
 /// [`modal`] as a method, for a surface built in one chain.
 pub trait ModalSurface {
     fn modal_surface<S: 'static>(self, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El;

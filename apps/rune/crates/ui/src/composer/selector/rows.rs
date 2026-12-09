@@ -365,7 +365,9 @@ fn option_flyout<S: 'static>(
 ) {
     let c = &t.colors;
     let close = hooks.act.clone();
-    let dismiss = move |s: &mut S, tx: &mut Tx| close(s, SelectorAct::ToggleFlyout(None), tx);
+    // Escape and a press outside only clear the open flyout; `focus_return` puts focus back on
+    // the row, so the dismissal needs no transaction of its own.
+    let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
     let back = hooks.act.clone();
     let menu = choice_list(t, &list.key, &list.label, list.sections, disabled, touch, hooks).on_key(
         move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
@@ -397,7 +399,7 @@ fn option_flyout<S: 'static>(
                     .pb(8.0),
             )
             .child(menu);
-        let sheet = crate::overlay::modal_tx(sheet, true, dismiss);
+        let sheet = crate::overlay::modal(sheet, true, dismiss);
         layer.push(crate::overlay::scrim(format!("{}-scrim", list.key), c.overlay.alpha(0.8)));
         layer.push(
             col()
@@ -422,7 +424,7 @@ fn option_flyout<S: 'static>(
             .child(menu),
         &t.shadows.rail_hover_panel_shadow,
     );
-    let surface = crate::overlay::modal_tx(surface, true, dismiss).offset(0.0, -4.0);
+    let surface = crate::overlay::modal(surface, true, dismiss).offset(0.0, -4.0);
     crate::overlay::at_anchor(anchor_key, Placement::RightStart, 8.0, surface, layer);
 }
 

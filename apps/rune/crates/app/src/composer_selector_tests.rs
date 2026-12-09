@@ -796,7 +796,11 @@ fn the_effort_picker_opens_in_a_flyout_beside_the_model_row_not_inline() {
     assert_eq!(text_under(&rt, &format!("{row}-edit")), "High", "Edit shows the Thinking level");
 
     crate::tests::tap(&mut rt, &format!("{row}-edit"));
-    assert_eq!(open_flyout(&rt, &host), Some(ui::composer::selector::edit_flyout_id(&row)));
+    // No inline expand: the list and the panel keep their size and places.
+    assert!(!crate::tests::present(&rt, &format!("{row}-wrap")), "no inline drawer under the row");
+    assert_eq!(element(&rt, &format!("{key}-model-opus")).rect, below, "the next row stays put");
+    assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
     assert_eq!(element(&rt, &format!("{row}-edit")).expanded, Some(true));
 
     // `side="right" align="start" alignOffset={-4} sideOffset={8}`, 180 to 256 wide, out of the panel.
@@ -806,10 +810,6 @@ fn the_effort_picker_opens_in_a_flyout_beside_the_model_row_not_inline() {
     assert!((surface.rect[1] - (anchor[1] - 4.0)).abs() < 1.0, "the first choice lines up with the row: {surface:?}");
     assert!((180.0..=256.0).contains(&surface.rect[2]), "width {}", surface.rect[2]);
     assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
-    // No inline expand: the list and the panel keep their size and places.
-    assert!(!crate::tests::present(&rt, &format!("{row}-wrap")), "no inline drawer");
-    assert_eq!(element(&rt, &format!("{key}-model-opus")).rect, below, "the next row stays put");
-    assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
 
     // One section: the menu takes its name, the choices in the agent's order, the picked one filled.
     let menu = element(&rt, &format!("{row}-flyout"));
@@ -829,7 +829,7 @@ fn the_effort_picker_opens_in_a_flyout_beside_the_model_row_not_inline() {
     crate::tests::tap(&mut rt, &format!("{row}-flyout-thinking-low"));
     let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["configValues"]["effort"], "low");
-    assert_eq!(open_flyout(&rt, &host), Some(ui::composer::selector::edit_flyout_id(&row)), "the Edit flyout stays open");
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")), "the Edit flyout stays open");
     assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low");
 }
 
@@ -844,7 +844,7 @@ fn the_effort_flyout_keyboard_matches_the_classic_picker() {
     rt.update(|_, tx| tx.focus(format!("{key}-model-sonnet-btn"), true));
     rt.frame(0.016);
     press(&mut rt, rune::Key::Right);
-    assert_eq!(open_flyout(&rt, &host), Some(ui::composer::selector::edit_flyout_id(&row)));
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
     assert_eq!(focused(&rt), Some(choice("high")));
     // Up, Down, Home and End move among the choices and stop at the ends.
     press(&mut rt, rune::Key::Down);
