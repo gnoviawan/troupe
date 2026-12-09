@@ -160,10 +160,13 @@ pub fn section_header(t: &Tokens, label: &str, count: usize, selected: usize, ac
 }
 
 /// `ChangesFilter`: the search glyph over the panel field.
-pub fn filter_field(t: &Tokens, edit: &TextEdit, touch: bool) -> El {
-    let field = crate::base::panel_styles::panel_field_h(t, edit, "Filter changes", touch, if touch { 44.0 } else { 28.0 })
-        .w_full()
-        .pl(28.0);
+/// `field` keys the input itself and wires its edits, so a right-click lands on a keyed field.
+pub fn filter_field(t: &Tokens, edit: &TextEdit, touch: bool, field: impl FnOnce(El) -> El) -> El {
+    let field = field(
+        crate::base::panel_styles::panel_field_h(t, edit, "Filter changes", touch, if touch { 44.0 } else { 28.0 })
+            .w_full()
+            .pl(28.0),
+    );
     col().w_full().child(field).child(
         row()
             .pin(Some(10.0), Some(0.0), None, Some(0.0))

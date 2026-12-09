@@ -24,9 +24,9 @@ pub fn changes_panel(s: &State, t: &'static Tokens, touch: bool) -> El {
         .w_full()
         .child(commit_box(s, t, &cwd, touch, false))
         .child(col().w_full().px(8.0).pt(8.0).pb(2.0).child(
-            parts::filter_field(t, &s.git.filter, touch)
-                .key("git-filter")
-                .on_edit_menu(|s: &mut State| &mut s.git.filter),
+            parts::filter_field(t, &s.git.filter, touch, |f| {
+                f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)
+            }),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, touch, None));
     col()
@@ -664,7 +664,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     let body = col()
         .w_full()
         .child(col().w_full().px(8.0).pb(8.0).child(
-            parts::filter_field(t, &s.git.filter, true).key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter),
+            parts::filter_field(t, &s.git.filter, true, |f| f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, true, None));
     col()
@@ -703,7 +703,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
             if i == 1 { vec![row().grow(1.0), action] } else { vec![action] }
         }));
     let filter = col().w_full().px(8.0).pb(8.0).child(
-        parts::filter_field(t, &s.git.filter, false).key("git-tab-filter").on_edit_menu(|s: &mut State| &mut s.git.filter),
+        parts::filter_field(t, &s.git.filter, false, |f| {
+            f.key("git-tab-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)
+        }),
     );
     let list = ui::base::scroll_area::scroll_area(t, "git-tab-scroll", crate::git_change_list::change_list(s, t, cwd, false, Some(id))).grow(1.0).min_h(0.0);
     let side = col()

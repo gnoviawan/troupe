@@ -3,7 +3,6 @@
 //! knows which names are set, the field is masked, and a typed value is dropped as soon as it
 //! is sent. Nothing here logs a value or a name.
 
-use ui::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::automations::inspect::secret_names;
@@ -311,7 +310,7 @@ fn secret_row(s: &State, t: &'static Tokens, name: &str, referenced: bool, gated
                                 .build(t)
                                 .secure()
                                 .key("automation-secret-value")
-                                .on_edit_menu(|s: &mut State| &mut s.automations.secrets.draft)
+                                .on_edit(|s: &mut State| &mut s.automations.secrets.draft)
                                 .on_submit(|s: &mut State, _tx: &mut rune::Tx| {
                                     s.automation_save_secret()
                                 }),
