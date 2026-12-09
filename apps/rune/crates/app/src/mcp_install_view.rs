@@ -187,8 +187,12 @@ fn field(s: &State, t: &'static Tokens, form: &FormKey, f: &Field, value: &str, 
             let input = Input::new(&edit).placeholder(f.placeholder.clone().unwrap_or_default()).label(f.label.clone()).invalid(error.is_some()).disabled(disabled).build(t);
             let input = if kind == Control::Secret { input.secure() } else { input };
             input
-                // Unique, so the text field menu refocuses this field and not another `input`.
-                .key(format!("field-{id}-input"))
+                // Unique, so the text field menu refocuses this field and not another `input`,
+                // even with two install cards showing the same field.
+                .key(match form {
+                    FormKey::Catalog => format!("field-{id}-input"),
+                    FormKey::Card(request) => format!("field-{request}-{id}-input"),
+                })
                 .grow(1.0)
                 .min_w(0.0)
                 .on_edit_menu(move |s: &mut State| s.form_edit(&edit_key, &edit_id))

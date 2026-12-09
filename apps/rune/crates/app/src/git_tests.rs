@@ -582,7 +582,15 @@ fn a_right_click_on_the_changes_filters_opens_the_text_field_menu() {
     rt.frame(0.066);
     crate::tests::tap(&mut rt, "tool-strip-changes");
     let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
-    for (i, key) in ["git-filter", "git-tab-filter"].into_iter().enumerate() {
+    let tab = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|l| l.tabs.iter())
+        .find_map(|t| match t {
+            model::workspace::Tab::Git { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("a Git tab");
+    for (i, key) in ["git-filter".to_owned(), format!("git-tab-{tab}-filter")].iter().map(String::as_str).enumerate() {
         ui::overlay::text_menu::close();
         rt.invalidate();
         rt.frame(0.1 + i as f64);

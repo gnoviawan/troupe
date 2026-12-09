@@ -380,6 +380,9 @@ impl State {
         let ui = &mut self.project_ui;
         if let Some(vars) = done.vars {
             ui.env = vars.iter().map(EnvRow::of).collect();
+            // The rows are keyed by position: a text field menu open on one would act on
+            // whichever row now sits there.
+            ui::overlay::text_menu::close();
         }
         ui.import_error = done.error;
         ui.import_warning = done.warning;
@@ -441,6 +444,7 @@ impl State {
                 if !found.is_empty() {
                     ui.autofilled = Some(project.to_owned());
                     ui.dirs = found.iter().map(TextEdit::new).collect();
+                    ui::overlay::text_menu::close();
                 }
             }
             GitignoreRead::Sync => {
@@ -449,6 +453,8 @@ impl State {
                 if !new.is_empty() {
                     kept.extend(new);
                     ui.dirs = kept.iter().map(TextEdit::new).collect();
+                    // Positional keys, as with the environment rows above.
+                    ui::overlay::text_menu::close();
                 }
             }
         }
