@@ -239,7 +239,7 @@ pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State
     // A quick chat has no saver, so no Save to Notes chip (`onSaveNote` is undefined).
     let notes = s.keeps_notes(&held.session);
     let drag = (!phone && notes).then_some(|s: &mut State, d: &Drag, tx: &mut Tx| s.selection_note_drag(d, tx));
-    layer.push(ui::chat::selection::button(
+    crate::view::push_floating(layer, ui::chat::selection::button(
         t,
         at,
         phone,
