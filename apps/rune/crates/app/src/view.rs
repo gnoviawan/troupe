@@ -75,6 +75,9 @@ fn banded(screen: El, caption: Caption) -> El {
 /// The screen, keyed `ROOT`; its overlays go onto `layer`.
 fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, layer: &mut Vec<El>) -> El {
     // The composers this frame draws record themselves: a page drop lands only in one of them.
+    // The web hit-test uses the rects from the frame that just finished, before this clear.
+    #[cfg(target_arch = "wasm32")]
+    s.publish_composer_drop_zones(cx);
     s.composer.attach.shown.borrow_mut().clear();
     // The HTML preview panes this frame draws record themselves; one not drawn closes.
     s.html_previews.shown_now.borrow_mut().clear();
