@@ -40,7 +40,7 @@
         "src/renderer/stores/acp-store/browser-agent-tabs.ts": "17e0cfcad6dc3306c3d6823cc293f1f9b9c11130",
         "src/renderer/stores/acp-store/session-agent-config.ts": "5d19019e0ef31394b751fa19ac5509a460d5f46d",
         "src/shared/types/antigravity-accounts.types.ts": "b38e9c49f9719f93d1bbd47f7a345d4f38bd7a15",
-        "src/renderer/stores/acp-store/slices/mcp.ts": "a0c6e6daa0b96171edd28c548d539f808aee1626",
+        "src/renderer/stores/acp-store/slices/mcp.ts": "b07ec6bf36d3d6fdd9461eabed0f306ca5c86b06",
         "src/renderer/lib/acp-mcp-persistence.ts": "bed8fcce03497836ea8c5d4ad6bfcb815fe70ec0",
         "src/renderer/lib/mcp-install-request.ts": "39fbc1fb23e5bf1a8704eaa8450de163df2c9647",
         "src/renderer/stores/acp-store/slices/launch.ts": "4b111622c76d8fde1bf5297a1f24ea9426740ad2",

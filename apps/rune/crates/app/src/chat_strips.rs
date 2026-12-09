@@ -383,7 +383,7 @@ impl State {
 
     /// The saved snoozes, read once before the first match is asked.
     fn read_snoozes(&mut self) {
-        let down = matches!(self.status, client::link::Status::Reconnecting { .. } | client::link::Status::Halted { .. } | client::link::Status::Stopped);
+        let down = crate::connection::link_is_down(&self.status);
         if down || self.strips.snoozes_read != SnoozeRead::Unasked {
             return;
         }

@@ -325,3 +325,13 @@ fn an_agent_that_dies_before_its_session_starts_shows_an_error_not_a_respawn() {
     tap(&mut rt, "mode-retry");
     assert_eq!(calls(&rt, WsRequestType::SpawnAgent).len(), 2, "Try again starts the agent again");
 }
+
+/// `subagent-settings-group.tsx:123,167`: each group says what it holds.
+#[test]
+fn each_group_has_its_description() {
+    let rt = opened();
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    for words in ["Concurrency and nesting limits for sub-agents.", "Agent presets available to calling chats."] {
+        assert!(texts.iter().any(|t| t == words), "missing {words:?}");
+    }
+}

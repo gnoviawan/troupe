@@ -26,6 +26,8 @@ pub mod wire;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(test)]
+mod connectors_tests;
+#[cfg(test)]
 mod beam_tests;
 #[cfg(test)]
 mod field_tests;

@@ -567,7 +567,7 @@ export function MobileRecentsList({
       })
       return
     }
-    closePaneTab(open.tab)
+    closePaneTab(open.tab, open.paneId)
   }
 
   const requestDelete = (id: string, title: string): void => {

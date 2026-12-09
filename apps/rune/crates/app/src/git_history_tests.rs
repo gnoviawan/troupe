@@ -24,9 +24,12 @@ fn relative_times_match_the_web_client() {
 
 #[test]
 fn refs_read_like_describe_ref() {
-    assert_eq!(describe_ref("HEAD -> refs/heads/main"), ("main".to_owned(), true));
-    assert_eq!(describe_ref("tag: v1.0"), ("v1.0".to_owned(), false));
-    assert_eq!(describe_ref("refs/remotes/origin/main"), ("origin/main".to_owned(), false));
+    assert_eq!(describe_ref("HEAD -> refs/heads/main"), ("main".to_owned(), RefKind::Head));
+    assert_eq!(describe_ref("HEAD"), ("HEAD".to_owned(), RefKind::Head));
+    assert_eq!(describe_ref("refs/heads/feature/login"), ("feature/login".to_owned(), RefKind::Branch));
+    assert_eq!(describe_ref("refs/remotes/origin/main"), ("origin/main".to_owned(), RefKind::Remote));
+    assert_eq!(describe_ref("tag: refs/tags/v1.0"), ("v1.0".to_owned(), RefKind::Tag));
+    assert_eq!(describe_ref("tag: v1.0"), ("v1.0".to_owned(), RefKind::Tag));
 }
 
 fn commit(hash: &str, author: &str, subject: &str) -> Value {

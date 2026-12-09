@@ -85,6 +85,11 @@ pub trait DeviceCredentialStore: Send + Sync {
     fn external_signing(&self) -> bool {
         false
     }
+
+    /// True when at least one host has a persisted enrolled credential.
+    fn has_any_credential(&self) -> bool {
+        false
+    }
 }
 
 /// A memory store, used by tests and as the browser cache's write-through copy.
@@ -133,6 +138,14 @@ impl DeviceCredentialStore for MemoryDeviceStore {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(host_id);
+    }
+
+    fn has_any_credential(&self) -> bool {
+        self.records
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|record| record.credential.is_some())
     }
 }
 
@@ -227,6 +240,28 @@ impl DeviceAuth {
     #[must_use]
     pub fn has_credential(&self, host_id: &str) -> bool {
         self.record(host_id).is_some_and(|record| record.credential.is_some())
+    }
+
+    /// True while a one-time pairing secret from the landing URL has not been
+    /// redeemed or cleared yet.
+    #[must_use]
+    pub fn has_pairing(&self) -> bool {
+        self.inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
+    /// True when this client already holds a persisted enrolled credential for
+    /// at least one host (so reload can authenticate over WebSocket without a
+    /// shared bearer token).
+    #[must_use]
+    pub fn has_stored_credential(&self) -> bool {
+        self.records()
+            .values()
+            .any(|record| record.credential.is_some())
+            || self.inner.store.has_any_credential()
     }
 
     fn generate_key(&self) -> Result<DeviceKeyRecord, DeviceAuthError> {
@@ -365,9 +400,47 @@ impl DeviceAuth {
         if !matches!(device_refusal_kind(code), Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)) {
             return;
         }
+        self.clear_host(host_id);
+    }
+
+    /// True when the in-memory pairing secret was minted for another host or host key
+    /// than `challenge`: the pairing fragment, not this host's saved trust, is the mismatch.
+    #[must_use]
+    pub fn pairing_mismatches(&self, challenge: &AuthChallenge) -> bool {
+        let pairing = self
+            .inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        pairing.is_some_and(|pairing| {
+            pairing.host_id != challenge.host_id
+                || host_fingerprint(&challenge.public_spki).map_or(true, |fp| fp != pairing.fingerprint)
+        })
+    }
+
+    /// Forget the stored credential and any in-memory pairing secret for `host_id`.
+    pub fn clear_host(&self, host_id: &str) {
         self.inner.store.clear(host_id);
-        self.records()
-            .remove(host_id);
+        self.records().remove(host_id);
+        let mut pairing = self
+            .inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pairing.as_ref().is_some_and(|p| p.host_id == host_id) {
+            *pairing = None;
+        }
+    }
+
+    /// Forget any in-memory one-time pairing secret without touching stored
+    /// credentials for any host.
+    pub fn clear_pending_pairing(&self) {
+        *self
+            .inner
+            .pairing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 
     /// A route payload factory for this host. It never captures the shared token.
@@ -422,7 +495,11 @@ pub fn device_refusal_kind(code: &str) -> Option<RefusalKind> {
     match code {
         "DEVICE_REVOKED" | "AUTH_REVOKED" => Some(RefusalKind::Revoked),
         "DEVICE_REJECTED" | "AUTH_NOT_APPROVED" => Some(RefusalKind::Rejected),
-        "AUTH_WRONG_KEY" | "AUTH_UNKNOWN_CREDENTIAL" => Some(RefusalKind::RePair),
+        "AUTH_WRONG_KEY"
+        | "AUTH_UNKNOWN_CREDENTIAL"
+        | "PAIRING_EXPIRED"
+        | "PAIRING_INVALID"
+        | "PAIRING_CONSUMED" => Some(RefusalKind::RePair),
         "DEVICE_PENDING" => Some(RefusalKind::Pending),
         _ => None,
     }
@@ -624,6 +701,12 @@ pub mod native_file {
         fn clear(&self, host_id: &str) {
             clear_credential(&self.file, host_id);
         }
+
+        fn has_any_credential(&self) -> bool {
+            credential_map(&self.file)
+                .values()
+                .any(|record| record.credential.is_some())
+        }
     }
 
     fn read_root(file: &Path) -> Option<Map<String, Value>> {
@@ -687,6 +770,10 @@ pub mod native_file {
             )?;
             out.sync_all()?;
             drop(out);
+            // The sync is the slow part. A symlink at the target stays in place.
+            if fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(std::io::Error::other("client target is a symlink"));
+            }
             fs::rename(&tmp, file)?;
             #[cfg(unix)]
             fs::File::open(dir)?.sync_all()?;

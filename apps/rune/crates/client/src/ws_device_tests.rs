@@ -6,9 +6,12 @@ use std::sync::Arc;
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
 
-use crate::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, host_fingerprint, Pairing};
+use crate::device::{
+    DeviceAuth, DeviceCredentialStore, DeviceKeyRecord, MemoryDeviceStore, Pairing,
+    host_fingerprint,
+};
 use crate::link::Status;
-use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
+use crate::machine::{Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
 use crate::ws::{Command, Output, WsClient};
 
 const HOST_KEY: &str =
@@ -219,6 +222,50 @@ fn separate_challenge_frames_authenticate_with_a_signed_v2_payload() {
     assert_eq!(payload["clientInstanceId"], json!("tab"));
     assert!(payload["signature"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(payload["publicSpki"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(payload.get("hostLocalToken").is_none());
+}
+
+#[test]
+fn signed_and_legacy_authenticate_both_carry_the_host_local_credential() {
+    let secret = "host-local-secret";
+    let mut signed = host_with_credential(|| Some(secret.to_owned()));
+    signed_connect(&mut signed, false);
+    let payload = &signed.request("authenticate")["payload"];
+    assert_eq!(payload["version"], json!(2));
+    assert_eq!(payload["token"], json!("shared-token"));
+    assert_eq!(payload["hostLocalToken"], json!(secret));
+
+    let mut legacy = host_with_credential(|| Some(secret.to_owned()));
+    legacy.open();
+    legacy.frame(auth_required());
+    legacy.now = 2.0;
+    legacy.step(Event::Tick);
+    let payload = &legacy.request("authenticate")["payload"];
+    assert!(payload.get("version").is_none());
+    assert_eq!(payload["token"], json!("shared-token"));
+    assert_eq!(payload["hostLocalToken"], json!(secret));
+}
+
+fn host_with_credential(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Host {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    let config = Config {
+        base_url: "http://127.0.0.1:8080".into(),
+        token: Some("shared-token".into()),
+        device_id: "install-device".into(),
+        client_instance_id: "tab".into(),
+        seed: 7,
+        host_local: Some(HostLocalCredential::new(read)),
+        device: Some(auth),
+    };
+    Host {
+        client: WsClient::new(config),
+        store,
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        closed: Vec::new(),
+    }
 }
 
 #[test]
@@ -282,8 +329,12 @@ fn pairing_enrollment_sends_the_pairing_code_and_stores_the_reply() {
 fn pending_enrollment_polls_status_then_closes_for_a_fresh_credential_auth() {
     let mut host = paired_host();
     signed_connect(&mut host, false);
-    let out = host.reply("authenticate", success("pending"));
-    assert!(out.contains(&Output::DeviceWaiting));
+    let mut pending = success("pending");
+    pending["approvalCode"] = json!("482913");
+    let out = host.reply("authenticate", pending);
+    assert!(out.contains(&Output::DeviceWaiting {
+        approval_code: Some("482913".into()),
+    }));
     assert!(!out.contains(&Output::Status(Status::Live)));
 
     host.now = 1.0;
@@ -385,10 +436,201 @@ fn device_pending_refusal_keeps_the_credential_shows_waiting_and_reconnects() {
     host.step(Event::Socket(SocketEvent::Opened(socket)));
     host.frame(challenge());
     let out = host.refuse("authenticate", "DEVICE_PENDING");
-    assert!(out.contains(&Output::DeviceWaiting));
+    assert!(out.contains(&Output::DeviceWaiting { approval_code: None }));
     assert!(host.store.load("host").is_some());
     assert!(
         !out.iter().any(|output| matches!(output, Output::Status(Status::Halted { .. }))),
         "pending is not a terminal trust refusal"
+    );
+}
+
+fn other_host_record() -> DeviceKeyRecord {
+    DeviceKeyRecord {
+        private_pkcs8: "other-private-key".into(),
+        public_spki: "other-public-spki".into(),
+        host_public_spki: Some(HOST_KEY.into()),
+        credential: Some("other-host-credential".into()),
+        device_id: Some("other-device-id".into()),
+    }
+}
+
+#[test]
+fn cancel_pending_after_rejection_close_preserves_other_hosts_credentials() {
+    let mut host = paired_host();
+    host.store.save("other-host", &other_host_record());
+
+    signed_connect(&mut host, false);
+    host.reply("authenticate", success("pending"));
+    assert!(host.store.load("host").is_some());
+    assert!(host.store.load("other-host").is_some());
+
+    // Host rejects the pending device on status poll -> fatal halt closes the socket and resets auth to Idle.
+    host.now = 1.0;
+    host.step(Event::Tick);
+    let out = host.reply(
+        "get_auth_status",
+        json!({"deviceId":"registry-device","approval":"rejected","access":"full-control"}),
+    );
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "DEVICE_REJECTED"))
+    );
+    host.close();
+
+    // User clicks "Pair again" while auth is Idle -> must never wipe other hosts.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(host.store.load("host").is_none(), "rejected host cleared");
+    assert_eq!(
+        host.store.load("other-host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "unrelated host credentials must survive Pair again"
+    );
+}
+
+#[test]
+fn cancel_pending_during_disconnect_gap_clears_only_pending_host() {
+    let mut host = paired_host();
+    host.store.save("other-host", &other_host_record());
+
+    signed_connect(&mut host, false);
+    host.reply("authenticate", success("pending"));
+    assert!(host.store.load("host").is_some());
+    assert!(host.store.load("other-host").is_some());
+
+    // Socket drops while waiting for approval -> reset_auth transitions auth to Idle.
+    host.close();
+
+    // User clicks "Cancel" during the reconnect gap -> clears only the pending host.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(
+        host.store.load("host").is_none(),
+        "pending host credential cleared even after socket close"
+    );
+    assert_eq!(
+        host.store.load("other-host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "unrelated host credentials must survive Cancel"
+    );
+}
+
+#[test]
+fn pairing_expired_refusal_clears_secret_and_halts_and_stored_credential_check_works() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(Arc::clone(&store) as Arc<dyn DeviceCredentialStore>);
+    assert!(!auth.has_stored_credential());
+    store.save("other-host", &other_host_record());
+    assert!(auth.has_stored_credential());
+
+    let pairing_store = Arc::new(MemoryDeviceStore::new());
+    let pairing_auth = DeviceAuth::with_pairing(
+        pairing_store.clone(),
+        Pairing {
+            code: "expired-secret".into(),
+            host_id: "host".into(),
+            fingerprint: host_fingerprint(HOST_KEY).unwrap(),
+        },
+    );
+    assert!(pairing_auth.has_pairing());
+    let mut host = Host {
+        client: WsClient::new(Config {
+            base_url: "http://host.test:8080".into(),
+            token: None,
+            device_id: "install-device".into(),
+            client_instance_id: "tab".into(),
+            seed: 7,
+            host_local: None,
+            device: Some(pairing_auth.clone()),
+        }),
+        store: pairing_store,
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        closed: Vec::new(),
+    };
+    signed_connect(&mut host, false);
+    let out = host.refuse("authenticate", "PAIRING_EXPIRED");
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "PAIRING_EXPIRED")),
+        "expired pairing code must halt instead of looping forever"
+    );
+    assert!(!pairing_auth.has_pairing(), "expired pairing secret must be cleared");
+}
+
+#[test]
+fn host_key_changed_recovery_clears_only_mismatched_host_and_preserves_other_hosts() {
+    let mut host = paired_host();
+    host.store.save(
+        "host",
+        &DeviceKeyRecord {
+            host_public_spki: Some("stale-host-public-spki".into()),
+            credential: Some("stale-host-credential".into()),
+            ..other_host_record()
+        },
+    );
+    host.store.save("other-host", &other_host_record());
+
+    host.open();
+    let out = host.frame(json!({"type":"events","events":[auth_required(),challenge()]}));
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "HOST_KEY_CHANGED")),
+        "mismatched host key must halt with HOST_KEY_CHANGED"
+    );
+    assert!(host.sent.is_empty(), "must not send authenticate when host key changed");
+
+    // User clicks "Clear saved trust and enter token" -> clears ONLY the mismatched host.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(host.store.load("host").is_none(), "mismatched host trust cleared");
+    assert_eq!(
+        host.store.load("other-host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "unrelated host credentials must survive HOST_KEY_CHANGED recovery"
+    );
+}
+
+#[test]
+fn host_key_changed_from_a_pairing_fragment_discards_the_pairing_and_keeps_the_hosts_credential() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    // A valid credential for the host this origin now serves.
+    store.save("host", &other_host_record());
+    // A pairing fragment minted by a different host.
+    let auth = DeviceAuth::with_pairing(
+        Arc::clone(&store) as Arc<dyn DeviceCredentialStore>,
+        Pairing {
+            code: "host-a-pairing-secret".into(),
+            host_id: "host-a".into(),
+            fingerprint: "host-a-fingerprint".into(),
+        },
+    );
+    let mut host = Host {
+        client: WsClient::new(Config {
+            base_url: "http://host.test:8080".into(),
+            token: None,
+            device_id: "install-device".into(),
+            client_instance_id: "tab".into(),
+            seed: 7,
+            host_local: None,
+            device: Some(auth.clone()),
+        }),
+        store,
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        closed: Vec::new(),
+    };
+
+    host.open();
+    let out = host.frame(json!({"type":"events","events":[auth_required(),challenge()]}));
+    assert!(
+        out.iter().any(|o| matches!(o, Output::Status(Status::Halted { code, .. }) if code == "HOST_KEY_CHANGED")),
+        "a pairing fragment for another host halts with HOST_KEY_CHANGED"
+    );
+    assert!(host.sent.is_empty(), "nothing is signed for the mismatched pairing");
+
+    // "Clear saved trust and enter token" discards the mismatched pairing, not this host's trust.
+    host.step(Event::Command(Command::CancelPendingDevice));
+    assert!(!auth.has_pairing(), "the other host's pairing secret is discarded");
+    assert_eq!(
+        host.store.load("host").and_then(|r| r.credential),
+        Some("other-host-credential".into()),
+        "the served host's valid credential survives the recovery"
     );
 }

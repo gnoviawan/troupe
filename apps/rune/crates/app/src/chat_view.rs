@@ -144,6 +144,30 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
             }
             false
         })),
+        mcp_icon: Rc::new({
+            let images = s.chat.images.clone();
+            let servers = s.chat.acp.mcp_servers.clone();
+            let icons = s.mcp_icons.clone();
+            move |name: &str| {
+                let key = crate::mcp_icons::normalize(name);
+                let mut found: Option<String> = None;
+                for server in &servers {
+                    let Some(id) = server.get("id").and_then(|v| v.as_str()) else { continue };
+                    let Some(server_name) = server.get("name").and_then(|v| v.as_str()) else { continue };
+                    if crate::mcp_icons::normalize(server_name) != key {
+                        continue;
+                    }
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(id.to_owned());
+                }
+                let id = found?;
+                let uri = icons.uri(&id)?.to_owned();
+                let image = images.as_ref()?.get(&uri)?;
+                (image.is_ready() && image.error().is_none()).then_some(image)
+            }
+        }),
         link_chips: Some(Rc::new(move |url: &str, resolve: bool| {
             let (label, icon) = {
                 let cache = previews.borrow();
@@ -160,6 +184,7 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
             };
             Some(LinkChipView { label, icon })
         })),
+        on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
     }
 }
 
@@ -711,9 +736,7 @@ impl State {
             return;
         };
         log::info!("[chat] opening an external link the user confirmed");
-        if let Err(e) = tx.open_url(&url) {
-            log::warn!("[chat] could not open the confirmed link: {e}");
-        }
+        self.open_confirmed_link(&url, tx);
     }
 }
 

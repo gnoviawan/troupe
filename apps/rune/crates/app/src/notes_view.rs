@@ -309,7 +309,11 @@ fn note_markdown(t: &'static Tokens, chat: &str, id: &str, source: &str, phone: 
     let mut out = col().w_full().gap(4.0);
     for (n, segment) in model::note_markdown::note_segments(source).into_iter().enumerate() {
         out = out.child(match segment {
-            NoteSegment::Prose(md) => ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &Hooks::default()),
+            NoteSegment::Prose(md) => {
+                let mut hooks = Hooks::default();
+                crate::link_open::bind(&mut hooks);
+                ui::markdown::prose::<State>(t, &format!("note-md-{id}-{n}"), &md, false, &hooks)
+            },
             NoteSegment::Checklist(items) => col().w_full().children(items.into_iter().map(|item| check_row(t, chat, id, item, phone))),
         });
     }

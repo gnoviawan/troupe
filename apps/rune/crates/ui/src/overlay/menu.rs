@@ -26,6 +26,8 @@ pub struct MenuItem {
     icon: Option<&'static rune::Icon>,
     leading: Option<El>,
     shortcut: Option<String>,
+    /// A trailing word a reader hears. A keyboard chord stays in `shortcut` and out of the tree.
+    badge: Option<String>,
     checked: Option<bool>,
     switch: Option<bool>,
     destructive: bool,
@@ -42,6 +44,7 @@ impl MenuItem {
             icon: None,
             leading: None,
             shortcut: None,
+            badge: None,
             checked: None,
             switch: None,
             destructive: false,
@@ -68,6 +71,12 @@ impl MenuItem {
     }
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// A muted word at the row end that stays in the accessibility tree, such as "Default".
+    /// A keyboard chord uses [`shortcut`](Self::shortcut), which is hidden as a duplicate.
+    pub fn badge(mut self, s: impl Into<String>) -> Self {
+        self.badge = Some(s.into());
         self
     }
     /// A checkbox or radio row: the tick shows when `on`.
@@ -109,10 +118,16 @@ impl MenuItem {
         let ink = if self.destructive { c.destructive } else { c.foreground };
         let role = if self.checked.is_some() || self.switch.is_some() { "menuitemcheckbox" } else { "menuitem" };
         let lane = self.checked.is_some();
+        // The web mirror names a menu row from this label and drops the words inside it.
+        // A badge has to be part of the name, or a reader never hears it.
+        let name = match &self.badge {
+            Some(badge) => format!("{} {}", self.label, badge),
+            None => self.label.clone(),
+        };
         let mut e = row()
             .key(key.clone())
             .role(role)
-            .label(self.label.clone())
+            .label(name)
             .min_h(32.0)
             .pt(6.0)
             .pb(6.0)
@@ -148,6 +163,9 @@ impl MenuItem {
         }
         if let Some(s) = self.shortcut {
             e = e.child(text(s).key("shortcut").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0).a11y_hidden());
+        }
+        if let Some(s) = self.badge {
+            e = e.child(text(s).key("badge").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0));
         }
         if let Some(sub) = self.submenu {
             let chevron = theme::icons::named("ChevronRight").expect("bundled icon");

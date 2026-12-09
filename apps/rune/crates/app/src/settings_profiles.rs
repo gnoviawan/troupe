@@ -403,7 +403,7 @@ pub fn skills_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         true,
         |i, e| e.on_press(move |s: &mut State| s.settings_ui.skills.scope = i),
     );
-    let mut out = vec![row().key("skills-tools").w_full().gap(8.0).items_center().wrap().child(filter_well).child(switch)];
+    let mut out = vec![row().key("skills-tools").w_full().gap(8.0).items_center().flex_wrap().child(filter_well).child(switch)];
     if s.composer.skills_loading.contains(&root) {
         out.push(text("Loading skills…").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
         return out;

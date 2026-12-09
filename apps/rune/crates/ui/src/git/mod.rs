@@ -161,9 +161,8 @@ pub fn section_header(t: &Tokens, label: &str, count: usize, selected: usize, ac
 
 /// `ChangesFilter`: the search glyph over the panel field.
 pub fn filter_field(t: &Tokens, edit: &TextEdit, touch: bool) -> El {
-    let field = crate::base::panel_styles::panel_field(t, edit, "Filter changes", touch)
+    let field = crate::base::panel_styles::panel_field_h(t, edit, "Filter changes", touch, if touch { 44.0 } else { 28.0 })
         .w_full()
-        .h(if touch { 44.0 } else { 28.0 })
         .pl(28.0);
     col().w_full().child(field).child(
         row()

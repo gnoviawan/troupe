@@ -35,6 +35,17 @@ fn open(rt: &mut Runtime<State>) {
 }
 
 #[test]
+fn open_links_in_writes_link_open_mode() {
+    let mut rt = desktop();
+    open(&mut rt);
+    assert!(present(&rt, "link-open-mode"), "the desktop preferences page draws the row");
+    assert!(!present(&rt, "translucent-rail") || cfg!(target_os = "macos"));
+    tap(&mut rt, "select-link-open-mode-trigger");
+    tap(&mut rt, "option1");
+    assert_eq!(written(&rt).last().expect("a write")["linkOpenMode"], json!("troupe"));
+}
+
+#[test]
 fn the_zoom_stepper_writes_the_whole_record_and_zooms_the_window() {
     let mut rt = desktop();
     open(&mut rt);
@@ -75,6 +86,14 @@ fn reset_waits_for_the_confirm_and_keeps_the_profiles() {
     write_reply(&mut rt, json!({ "revision": 4, "merged": false }));
     open(&mut rt);
     tap(&mut rt, "page-about");
+    // About includes Paired devices, Logs and Updates above Reset: scroll to the button.
+    rt.update_if(|_, tx| {
+        tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, "reset-settings");
+        true
+    });
+    for _ in 0..8 {
+        rt.frame(0.05);
+    }
     let before = written(&rt).len();
     tap(&mut rt, "reset-settings");
     assert_eq!(rt.state.overlays.top(), Some(RESET_ALL));
@@ -208,6 +227,25 @@ fn a_narrow_window_keeps_groups_stacked() {
     let column = rect(&rt, "settings-page-preferences");
     assert_eq!(head[2], column[2], "the heading spans the 680 px column");
     assert!(!rt.find("notifications/rule").is_some());
+}
+
+#[test]
+fn the_terminal_page_lists_detected_shells_and_hides_the_renderer_row() {
+    let mut rt = desktop();
+    open(&mut rt);
+    rt.update_if(|s, _| {
+        s.settings_ui.shells = Some(vec![model::settings::project::Shell {
+            name: "zsh".into(),
+            path: "/bin/zsh".into(),
+            display_name: "Zsh".into(),
+        }]);
+        true
+    });
+    tap(&mut rt, "page-terminal");
+    assert!(!present(&rt, "terminal-renderer"), "Rune draws one grid, so the renderer row is absent");
+    tap(&mut rt, "select-default-shell-trigger");
+    tap(&mut rt, "option1");
+    assert_eq!(written(&rt).last().expect("a write")["defaultShell"], json!("/bin/zsh"));
 }
 
 #[test]

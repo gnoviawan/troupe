@@ -72,6 +72,11 @@ impl Term {
         self.emu.rows
     }
 
+    /// Lines kept above the screen. A replay reset keeps this limit.
+    pub fn scrollback(&self) -> usize {
+        self.emu.scrollback
+    }
+
     /// The active buffer's lines: the scrollback first (none on the alternate screen), then the
     /// screen's rows from [`Term::screen_start`].
     pub fn lines(&self) -> &VecDeque<Line> {

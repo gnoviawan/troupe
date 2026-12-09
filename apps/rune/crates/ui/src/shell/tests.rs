@@ -1,4 +1,5 @@
 use super::*;
+use rune::{Env, Runtime};
 
 #[test]
 fn project_colours_follow_their_names_and_fall_back_to_gray() {
@@ -6,6 +7,29 @@ fn project_colours_follow_their_names_and_fall_back_to_gray() {
     assert_eq!(project_color(t, "blue"), t.colors.project_blue);
     assert_eq!(project_color(t, "orange"), t.colors.project_orange);
     assert_eq!(project_color(t, "teal"), t.colors.project_gray);
+}
+
+#[test]
+fn an_offline_lamp_is_a_retry_button() {
+    fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        connection_lamp(
+            t,
+            LampTone::Offline,
+            "Host offline".into(),
+            "Host offline. Select to retry.".into(),
+            true,
+        )
+    }
+    let mut rt = Runtime::new((), view, (80.0, 80.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let lamp = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("connection-lamp"))
+        .expect("the connection lamp");
+    assert_eq!(lamp.role, "button");
+    assert_eq!(lamp.label.as_deref(), Some("Host offline. Select to retry."));
 }
 
 #[test]
