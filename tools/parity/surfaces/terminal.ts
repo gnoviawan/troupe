@@ -95,7 +95,7 @@ export const TERMINAL: Surface[] = [
       DASHBOARD,
       step(
         'b-modal',
-        [openPalette, click(txt('Command History'))],
+        [openPalette, type('Command History'), press('enter')],
         see('No command history yet', 'Clear History')
       )
     ]
@@ -108,7 +108,7 @@ export const TERMINAL: Surface[] = [
     prepare: seedCommandHistory,
     steps: [
       DASHBOARD,
-      step('b-modal', [openPalette, click(txt('Command History'))], see(HISTORY_COMMAND)),
+      step('b-modal', [openPalette, type('Command History'), press('enter')], see(HISTORY_COMMAND)),
       step('c-confirm', [click(txt('Clear History'))], see('Clear Command History'))
     ]
   },

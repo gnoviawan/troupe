@@ -69,10 +69,9 @@ export type RuneAppName = keyof typeof RUNE_APPS
  * the chat transcript (R6b), the git Changes panel, diff tab, history, commit diff and their overlays (R9a),
  * the snapshots page with its three dialogs and the Report a Bug dialog (R9f),
  * and the settings pages and dialogs, project settings, worktree rail overlays,
- * automations list and editor, terminal tab menus, the explorer tree and the
- * phone journeys that a Rune run drove with every action and check passing.
- * `chat.table-zoom` waits: its click is a CSS selector, which
- * the Rune drivers act on at React's recorded point, after React scrolled the table into view.
+ * automations list and editor, terminal tab menus, the explorer tree, the
+ * editor, command history, the phone files sheet, phone chat and the phone
+ * journeys that a Rune run drove with every action and check passing.
  * Every other surface waits on the unit that ports its content, named by its
  * area in `RUNE_UNIT_BY_AREA`.
  */
@@ -204,7 +203,34 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'phone.journey-overlay-back-stack',
   'phone.journey-shell-fixes',
   'phone.journey-shell-header',
-  'phone.journey-terminal-key-bar'
+  'phone.journey-terminal-key-bar',
+  'explorer.expand',
+  'explorer.context-menu',
+  'explorer.delete-confirm',
+  'editor.code',
+  'editor.go-to-line',
+  'editor.unsaved-close',
+  'settings.reset-all',
+  'settings.custom-agent',
+  'settings.icon-picker',
+  'settings.codex-account-menu',
+  'dialogs.external-link',
+  'automations.secrets',
+  'chat.table-zoom',
+  'terminal.command-history',
+  'chat.delete-confirm',
+  'automations.add-node-sheet',
+  'phone.message-actions',
+  'phone.journey-message-actions',
+  'phone.journey-native-text-selection',
+  'phone.journey-chat-dock-approvals',
+  'phone.files',
+  'phone.file-actions',
+  'phone.file-delete',
+  'phone.journey-mobile-drawer-and-files-gaps',
+  'phone.commit-more',
+  'phone.journey-mobile-text-field-zoom',
+  'phone.journey-mobile-terminal-screen-reader-mode'
 ])
 
 const RUNE_UNIT_BY_AREA: Record<AreaId, string> = {

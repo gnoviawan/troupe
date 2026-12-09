@@ -228,7 +228,8 @@ export const SETTINGS: Surface[] = [
     'components/agents/CustomAcpAgentDialog.tsx',
     'Agents',
     'Add custom agent',
-    ['Add custom agent']
+    // The dialog's title: the page's own "Add custom agent" button stays painted behind it.
+    ['Add Custom ACP Agent']
   ),
   {
     id: 'settings.icon-picker',
