@@ -981,7 +981,10 @@ function ConnectedTerminalComponent({
     cleanupExitListenerRef.current = terminalApi.onExit(
       (id: string, exitCode: number, signal?: number) => {
         if (id === ptyIdRef.current) {
-          if (targetId) sessionStore.processExited(targetId)
+          if (targetId) {
+            sessionStore.processExited(targetId)
+            useTerminalStore.getState().setTerminalHealthStatus(targetId, 'disconnected')
+          }
           if (onExitRef.current) onExitRef.current(exitCode, signal)
         }
       }
