@@ -51,7 +51,10 @@ function loadPushWorker(windowClients: FakeClient[] = []) {
     URL,
     Response,
     Promise,
-    AbortSignal
+    AbortSignal,
+    MessageChannel,
+    setTimeout,
+    clearTimeout
   })
 
   const firePush = async (rawPayload: unknown) => {
@@ -230,9 +233,18 @@ describe('public/sw.js Web Push handlers', () => {
     expect(foreignClient.postMessage).not.toHaveBeenCalled()
   })
 
-  it('notificationclick closes the notification and focuses an existing same-origin client instead of opening a new window', async () => {
+  it('notificationclick closes the notification and focuses an existing same-origin client that acknowledges postMessage instead of navigating or opening a new window', async () => {
     const foreignClient = makeClient('https://other.example/')
-    const existingClient = makeClient(`${ORIGIN}/#/`, { visibilityState: 'visible' })
+    const existingClient = makeClient(`${ORIGIN}/#/`, {
+      visibilityState: 'visible',
+      postMessage: vi.fn((_msg: unknown, transfer?: MessagePort[]) => {
+        const port = transfer?.[0]
+        if (port) {
+          port.postMessage({ type: 'troupe:push-navigate-ack' })
+          port.close()
+        }
+      })
+    })
     const worker = loadPushWorker([foreignClient, existingClient])
 
     const { close } = await worker.fireNotificationClick({
@@ -243,14 +255,65 @@ describe('public/sw.js Web Push handlers', () => {
 
     expect(close).toHaveBeenCalledTimes(1)
     expect(existingClient.focus).toHaveBeenCalledTimes(1)
-    expect(existingClient.postMessage).toHaveBeenCalledWith({
-      type: 'troupe:push-navigate',
-      hostId: 'host-1',
-      chatId: 'chat-9',
-      url: '/?host=host-1&chat=chat-9'
-    })
+    expect(existingClient.postMessage).toHaveBeenCalledWith(
+      {
+        type: 'troupe:push-navigate',
+        hostId: 'host-1',
+        chatId: 'chat-9',
+        url: '/?host=host-1&chat=chat-9'
+      },
+      [expect.anything()]
+    )
+    expect(existingClient.navigate).not.toHaveBeenCalled()
     expect(foreignClient.focus).not.toHaveBeenCalled()
     expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('notificationclick falls back to client.navigate when a booting existing client has no postMessage receiver', async () => {
+    const bootingClient = makeClient(`${ORIGIN}/`, {
+      visibilityState: 'visible',
+      postMessage: vi.fn((_msg: unknown, transfer?: MessagePort[]) => {
+        // Booting/older tab has no listener; close the unreceived port in the test harness.
+        transfer?.[0]?.close()
+      })
+    })
+    const worker = loadPushWorker([bootingClient])
+
+    const { close } = await worker.fireNotificationClick({
+      hostId: 'host-1',
+      chatId: 'chat-9',
+      url: 'https://evil.example/hijack'
+    })
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(bootingClient.focus).toHaveBeenCalledTimes(1)
+    expect(bootingClient.postMessage).toHaveBeenCalledTimes(1)
+    expect(bootingClient.navigate).toHaveBeenCalledTimes(1)
+    expect(bootingClient.navigate).toHaveBeenCalledWith('/?host=host-1&chat=chat-9')
+    expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('notificationclick falls back to openWindow when an unacknowledged client also fails to navigate', async () => {
+    const bootingClient = makeClient(`${ORIGIN}/`, {
+      visibilityState: 'visible',
+      postMessage: vi.fn((_msg: unknown, transfer?: MessagePort[]) => {
+        transfer?.[0]?.close()
+      }),
+      navigate: vi.fn(async () => {
+        throw new Error('navigate unsupported')
+      })
+    })
+    const worker = loadPushWorker([bootingClient])
+
+    const { close } = await worker.fireNotificationClick({
+      hostId: 'host-1',
+      chatId: 'chat-9'
+    })
+
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(bootingClient.navigate).toHaveBeenCalledWith('/?host=host-1&chat=chat-9')
+    expect(worker.openWindow).toHaveBeenCalledTimes(1)
+    expect(worker.openWindow).toHaveBeenCalledWith('/?host=host-1&chat=chat-9')
   })
 
   it('notificationclick opens a new window with the relative deep link when no same-origin client exists', async () => {

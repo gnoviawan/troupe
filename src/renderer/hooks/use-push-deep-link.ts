@@ -19,7 +19,9 @@ import { useAcpStore } from '@/stores/acp-store'
  * Web-only: Tauri desktop uses native local notifications.
  */
 export function usePushDeepLink(): void {
-  const pendingTargetRef = useRef<PushDeepLinkTarget | null>(null)
+  const pendingTargetRef = useRef<{ target: PushDeepLinkTarget; fromInitialUrl: boolean } | null>(
+    null
+  )
 
   useEffect(() => {
     if (isTauriContext()) return
@@ -38,34 +40,34 @@ export function usePushDeepLink(): void {
       }
     }
 
+    const flushPending = (hostId: string): void => {
+      rememberLastHostId(hostId)
+      const queued = pendingTargetRef.current
+      if (!queued) return
+      pendingTargetRef.current = null
+      clearHostListener()
+      void dispatch(queued.target, queued.fromInitialUrl)
+    }
+
     const dispatch = async (target: PushDeepLinkTarget, fromInitialUrl = false): Promise<void> => {
       const seq = ++dispatchSeq
       const outcome = await handlePushDeepLink(target, deps)
       if (cancelled || seq !== dispatchSeq) return
       if (outcome === 'pending-host') {
-        pendingTargetRef.current = target
+        pendingTargetRef.current = { target, fromInitialUrl }
         if (!unsubscribeHost) {
           const transport = getAcpTransport()
           if (transport.onAuthenticatedHostChange) {
             unsubscribeHost = transport.onAuthenticatedHostChange((hostId) => {
               if (!hostId) return
-              rememberLastHostId(hostId)
-              if (!pendingTargetRef.current) return
-              const queued = pendingTargetRef.current
-              pendingTargetRef.current = null
-              clearHostListener()
-              void dispatch(queued, fromInitialUrl)
+              flushPending(hostId)
             })
           }
         }
-        // Re-check in case authentication completed while checking saved hosts.
+        // Re-check in case authentication completed while awaiting saved hosts.
         const liveHostId = deps.getAuthenticatedHostId()
         if (liveHostId && pendingTargetRef.current) {
-          rememberLastHostId(liveHostId)
-          const queued = pendingTargetRef.current
-          pendingTargetRef.current = null
-          clearHostListener()
-          void dispatch(queued, fromInitialUrl)
+          flushPending(liveHostId)
         }
       } else {
         if (fromInitialUrl && outcome !== 'switched-host') stripPushDeepLinkParamsFromUrl()
@@ -90,6 +92,14 @@ export function usePushDeepLink(): void {
       }
       const target = parsePushDeepLinkMessage(event.data)
       if (target) {
+        const replyPort = event.ports?.[0]
+        if (replyPort && typeof replyPort.postMessage === 'function') {
+          try {
+            replyPort.postMessage({ type: 'troupe:push-navigate-ack' })
+          } catch {
+            // Port already closed; navigation still proceeds locally.
+          }
+        }
         void dispatch(target)
       }
     }

@@ -485,6 +485,57 @@ self.addEventListener('push', (event) => {
   )
 })
 
+const PUSH_NAVIGATE_ACK_TIMEOUT_MS = 300
+
+/**
+ * Ask an existing window client to handle a push deep link in-place and wait
+ * briefly for an acknowledgement over a MessageChannel. If the tab is still
+ * booting or runs an older bundle without the listener, resolves false so
+ * `notificationclick` falls back to `client.navigate(url)`.
+ */
+function sendPushNavigateWithAck(client, payload) {
+  if (
+    typeof client.postMessage !== 'function' ||
+    typeof MessageChannel !== 'function' ||
+    typeof setTimeout !== 'function'
+  ) {
+    return Promise.resolve(false)
+  }
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    let settled = false
+    const finish = (acked) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      channel.port1.onmessage = null
+      try {
+        channel.port1.close()
+      } catch {
+        // Ignore close errors.
+      }
+      resolve(acked)
+    }
+    const timer = setTimeout(() => finish(false), PUSH_NAVIGATE_ACK_TIMEOUT_MS)
+    channel.port1.onmessage = (msgEvent) => {
+      const data = msgEvent && msgEvent.data
+      if (data && data.type === 'troupe:push-navigate-ack') {
+        finish(true)
+      }
+    }
+    try {
+      client.postMessage(payload, [channel.port2])
+    } catch {
+      try {
+        channel.port2.close()
+      } catch {
+        // Ignore close errors.
+      }
+      finish(false)
+    }
+  })
+}
+
 self.addEventListener('notificationclick', (event) => {
   if (event.notification && typeof event.notification.close === 'function') {
     event.notification.close()
@@ -506,22 +557,29 @@ self.addEventListener('notificationclick', (event) => {
           sameOrigin[0]
         if (existing) {
           if (typeof existing.focus === 'function') {
-            await existing.focus()
+            try {
+              await existing.focus()
+            } catch {
+              // Ignore focus failures on detached/backgrounded clients.
+            }
           }
-          if (typeof existing.postMessage === 'function') {
-            existing.postMessage({
-              type: 'troupe:push-navigate',
-              hostId: target.hostId,
-              chatId: target.chatId,
-              url: target.url
-            })
+          const acked = await sendPushNavigateWithAck(existing, {
+            type: 'troupe:push-navigate',
+            hostId: target.hostId,
+            chatId: target.chatId,
+            url: target.url
+          })
+          if (acked) {
             return
           }
           if (typeof existing.navigate === 'function') {
-            await existing.navigate(target.url)
-            return
+            try {
+              await existing.navigate(target.url)
+              return
+            } catch {
+              // Fall through to openWindow if navigate is unsupported or fails.
+            }
           }
-          return
         }
       }
       if (self.clients && typeof self.clients.openWindow === 'function') {

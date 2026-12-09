@@ -1,9 +1,14 @@
 import { getAcpTransport } from './acp-transport'
-import { getActiveHostId, switchHost } from './host-context'
+import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { openAgentChatInOwnProject } from './open-agent-chat'
 import { navigateToChatSession, navigateToWorkspaceRoot } from './router-navigate'
-import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
+import {
+  normalizeRouteUrl,
+  type SavedHost,
+  type SavedHostRoute,
+  savedHostsStore
+} from './saved-hosts'
 
 export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
 
@@ -36,8 +41,8 @@ export interface PushDeepLinkDeps {
   getAuthenticatedHostId: () => string | null
   getStoredHostId: () => string | null
   findSavedHostIdForOrigin: (origin: string) => Promise<string | null>
-  hasSavedHost: (hostId: string) => Promise<boolean>
-  switchToSavedHost: (hostId: string, chatId: string | null) => void
+  findSavedHostRouteUrl: (hostId: string, excludeOrigin: string) => Promise<string | null>
+  navigateToSavedHost: (url: string) => void
   origin: string
   isOnline: () => boolean
   hasCachedSession: (chatId: string) => boolean
@@ -114,14 +119,86 @@ export function stripPushDeepLinkParamsFromUrl(): void {
   }
 }
 
+/**
+ * Pick the best navigable route origin for `host` that differs from `excludeOrigin`.
+ * Prefers HTTPS routes, then the most recent successful network hint, then direct
+ * (`tailnet`/`lan`) routes, then the most recently seen route.
+ */
+export function pickSavedHostRouteUrl(
+  host: SavedHost | null,
+  excludeOrigin: string
+): string | null {
+  if (!host || host.archived) return null
+  const excluded = normalizeRouteUrl(excludeOrigin)
+  const seen = new Set<string>()
+  const candidates: SavedHostRoute[] = []
+  for (const route of host.routes) {
+    const normalized = normalizeRouteUrl(route.url)
+    if (!normalized || normalized === excluded || seen.has(normalized)) continue
+    seen.add(normalized)
+    candidates.push({ ...route, url: normalized })
+  }
+  if (candidates.length === 0) return null
+
+  const hintRank = new Map<string, number>()
+  for (const hint of host.networkHints ?? []) {
+    const normalized = normalizeRouteUrl(hint.routeUrl)
+    if (normalized && !hintRank.has(normalized)) {
+      hintRank.set(normalized, hintRank.size)
+    }
+  }
+
+  candidates.sort((a, b) => {
+    const aHttps = a.url.startsWith('https:') ? 0 : 1
+    const bHttps = b.url.startsWith('https:') ? 0 : 1
+    if (aHttps !== bHttps) return aHttps - bHttps
+
+    const aHint = hintRank.get(a.url) ?? Number.POSITIVE_INFINITY
+    const bHint = hintRank.get(b.url) ?? Number.POSITIVE_INFINITY
+    if (aHint !== bHint) return aHint - bHint
+
+    const aDirect = a.kind === 'tailnet' || a.kind === 'lan' ? 0 : 1
+    const bDirect = b.kind === 'tailnet' || b.kind === 'lan' ? 0 : 1
+    if (aDirect !== bDirect) return aDirect - bDirect
+
+    return b.lastSeenAt - a.lastSeenAt
+  })
+
+  return candidates[0]?.url ?? null
+}
+
+/** Build a validated deep-link URL on a saved host's normalized route origin. */
+export function buildSavedHostDeepLinkUrl(
+  routeOrigin: string,
+  hostId: string,
+  chatId: string | null
+): string | null {
+  const normalized = normalizeRouteUrl(routeOrigin)
+  if (!normalized) return null
+  let url = `${normalized}/?host=${encodeURIComponent(hostId)}`
+  if (chatId) {
+    url += `&chat=${encodeURIComponent(chatId)}`
+  }
+  return url
+}
+
 export async function resolveCurrentHostId(
   deps: Pick<
     PushDeepLinkDeps,
-    'getAuthenticatedHostId' | 'getStoredHostId' | 'findSavedHostIdForOrigin' | 'origin'
+    | 'getAuthenticatedHostId'
+    | 'getStoredHostId'
+    | 'findSavedHostIdForOrigin'
+    | 'origin'
+    | 'isOnline'
   >
 ): Promise<string | null> {
   const live = deps.getAuthenticatedHostId()
   if (live) return live
+
+  // Online clients must wait for the socket handshake to confirm the real host
+  // identity; trusting pre-auth stored ids can consume/strip a deep link for a
+  // stale host or ping-pong when an origin was reassigned to a different host.
+  if (deps.isOnline()) return null
 
   const stored = deps.getStoredHostId()
   if (stored) return stored
@@ -138,7 +215,7 @@ export async function resolveCurrentHostId(
 }
 
 /**
- * Resolve the target host first — switching to a matching saved host when the
+ * Resolve the target host first — navigating to a distinct saved route when the
  * deep link names another saved host — then open the target chat, or open the
  * host home when the deep link is host-only (e.g. `device-paired`).
  * Offline: opens the cached session immediately if present in memory.
@@ -153,19 +230,32 @@ export async function handlePushDeepLink(
     const currentHostId = await resolveCurrentHostId(deps)
     if (!currentHostId) return 'pending-host'
     if (currentHostId !== target.hostId) {
-      if (await deps.hasSavedHost(target.hostId)) {
+      const currentOrigin = normalizeRouteUrl(deps.origin)
+      let routeOrigin: string | null = null
+      try {
+        routeOrigin = await deps.findSavedHostRouteUrl(target.hostId, deps.origin)
+      } catch {
+        routeOrigin = null
+      }
+      const normalizedTarget = routeOrigin ? normalizeRouteUrl(routeOrigin) : null
+      const destination =
+        normalizedTarget && normalizedTarget !== currentOrigin
+          ? buildSavedHostDeepLinkUrl(normalizedTarget, target.hostId, target.chatId)
+          : null
+      if (destination) {
         void logFrontendError({
           level: 'info',
           source: 'push-deep-link',
-          message: `Push deep link targets saved host ${target.hostId}; switching host`
+          message: `Push deep link targets saved host ${target.hostId}; navigating to saved route`
         })
-        deps.switchToSavedHost(target.hostId, target.chatId)
+        deps.navigateToSavedHost(destination)
         return 'switched-host'
       }
       void logFrontendError({
         level: 'info',
         source: 'push-deep-link',
-        message: 'Push deep link targets an unknown host; refusing to open target'
+        message:
+          'Push deep link targets another host without a distinct saved route; refusing to open target'
       })
       return 'host-mismatch'
     }
@@ -220,27 +310,18 @@ export function createBrowserPushDeepLinkDeps(
       )
       return matched?.id ?? null
     },
-    hasSavedHost: async (hostId: string) => {
+    findSavedHostRouteUrl: async (hostId: string, excludeOrigin: string) => {
       try {
         const host = await savedHostsStore().getHost(hostId)
-        return Boolean(host && !host.archived)
+        return pickSavedHostRouteUrl(host, excludeOrigin)
       } catch {
-        return false
+        return null
       }
     },
-    switchToSavedHost: (hostId: string, chatId: string | null) => {
+    navigateToSavedHost: (url: string) => {
       if (typeof window !== 'undefined') {
-        try {
-          const url = new URL(window.location.href)
-          url.searchParams.set('host', hostId)
-          if (chatId) url.searchParams.set('chat', chatId)
-          else url.searchParams.delete('chat')
-          window.history.replaceState(window.history.state, '', url.href)
-        } catch {
-          // Proceed with host switch even if history replacement is restricted.
-        }
+        window.location.assign(url)
       }
-      switchHost(hostId)
     },
     origin: typeof window !== 'undefined' ? window.location.origin : '',
     isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
