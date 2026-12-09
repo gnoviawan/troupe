@@ -137,6 +137,7 @@ impl State {
         if !self.book.loading_older.insert(session_id.clone()) {
             return;
         }
+        self.book.older_error.remove(&session_id);
         fx.push(Effect::ReadSessionPayload {
             session_id,
             read: PayloadRead::Older { count },
@@ -154,8 +155,10 @@ impl State {
     ) {
         let Ok(Some(payload)) = outcome else {
             self.book.loading_older.remove(&session_id);
+            self.book.older_error.insert(session_id);
             return;
         };
+        self.book.older_error.remove(&session_id);
         let head = self.messages.get(&session_id).and_then(|list| list.first());
         if head.is_some_and(|head| !payload_reaches_head(&payload, head)) {
             return fx.push(Effect::ReloadSessionPayload {
@@ -187,6 +190,7 @@ impl State {
             }
             Err(_) => {
                 self.book.loading_older.remove(&session_id);
+                self.book.older_error.insert(session_id.clone());
                 let short: String = session_id.chars().take(8).collect();
                 fx.push(Effect::warn(
                     SOURCE,
@@ -255,7 +259,9 @@ impl State {
 
     /// Paging found nothing older than the window head `head_id`.
     pub(super) fn mark_at_oldest(&mut self, session_id: &str, head_id: &str) {
-        self.book.at_oldest.insert(session_id.to_owned(), head_id.to_owned());
+        self.book
+            .at_oldest
+            .insert(session_id.to_owned(), head_id.to_owned());
     }
 
     /// Lands `page` in front of the window head `head_id`, without the

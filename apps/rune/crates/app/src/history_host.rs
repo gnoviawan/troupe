@@ -26,6 +26,23 @@ impl State {
     /// Runs a history-open effect; any other effect comes back.
     pub(crate) fn run_history_effect(&mut self, effect: Effect) -> Option<Effect> {
         match &effect {
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
+                let head = self.chat.acp.messages.get(session_id).and_then(|list| list.first());
+                let spliced = head.is_some_and(|head| head.id.starts_with("switch-splice:"));
+                let before = head.and_then(|head| head.host_seq.or(head.seq)).filter(|seq| seq.is_finite() && *seq >= 1.0);
+                if let (false, Some(before)) = (spliced, before) {
+                    let payload = json!({
+                        "sessionId": session_id,
+                        "beforeSeq": before.floor() as u64,
+                        "limit": count,
+                    });
+                    log::info!("[chat] older page {session_id} before seq {before}");
+                    self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::Payload(Box::new(effect)));
+                } else {
+                    let payload = json!({ "sessionId": session_id });
+                    self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));
+                }
+            }
             Effect::ReadSessionPayload { session_id, .. } => {
                 let payload = json!({ "sessionId": session_id });
                 self.call(WsRequestType::GetSessionPayload, payload, Pending::Payload(Box::new(effect)));

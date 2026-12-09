@@ -395,6 +395,9 @@ pub struct Book {
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
+    /// Sessions whose last older-page read failed. The chat offers Try again.
+    #[serde(skip)]
+    pub(crate) older_error: BTreeSet<String>,
     /// Per session, the window head that paging found no older history before. A load at
     /// the same head does nothing until the window trims, so each streamed row seen with the
     /// top on screen does not read the payload again.
@@ -469,6 +472,11 @@ impl State {
     /// Whether an older-history page is in flight for `session_id`.
     pub fn loading_older(&self, session_id: &str) -> bool {
         self.book.loading_older.contains(session_id)
+    }
+
+    /// Whether the last older-page read failed. Cleared when the next page starts.
+    pub fn older_failed(&self, session_id: &str) -> bool {
+        self.book.older_error.contains(session_id)
     }
 }
 

@@ -5,7 +5,8 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useRef
+  useRef,
+  useState
 } from 'react'
 import {
   BOTTOM_THRESHOLD_PX,
@@ -24,6 +25,7 @@ import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import type { NoteSourceState, ThreadNote } from '@/lib/thread-notes/note-model'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
+import { isHistoryHeadLoaded } from '@/stores/acp-store/history-head'
 import { useThreadNotes } from '@/stores/thread-notes-store'
 import { useToolCallRevealStore } from '@/stores/tool-call-reveal-store'
 import { useNoteSources } from '../notes/note-sources'
@@ -38,6 +40,7 @@ import {
   type TimelineItem,
   type TurnTimelineItem
 } from './chat-timeline'
+import { OlderHistoryBanner, type OlderHistoryPhase } from './OlderHistoryBanner'
 import { opencodeStatusLine } from './opencode-status'
 import { RowReveal } from './RowReveal'
 import { SelectionContextLayer } from './SelectionContextLayer'
@@ -150,6 +153,7 @@ interface TimelineRenderProps {
   notes: readonly ThreadNote[]
   noteSources: ReadonlyMap<string, NoteSourceState>
   railBridge: MutableRefObject<NoteRailBridge | null>
+  onOlderPhase: (phase: OlderHistoryPhase) => void
 }
 
 /**
@@ -170,7 +174,8 @@ function VirtualizedTimeline({
   live,
   notes,
   noteSources,
-  railBridge
+  railBridge,
+  onOlderPhase
 }: TimelineRenderProps): React.JSX.Element {
   const { viewportEl, pinned, anchoring, setEndScroller, scrollToEnd, notifyContentResize } =
     useMessageScroller()
@@ -301,14 +306,19 @@ function VirtualizedTimeline({
     if (groupedItems.length === 0 || loadingOlderRef.current) return
     if (viewportEl === null || pinned) return
     if (viewportEl.scrollHeight <= viewportEl.clientHeight) return
+    if (isHistoryHeadLoaded(sessionId, useAcpStore.getState().messages[sessionId])) return
     loadingOlderRef.current = true
+    onOlderPhase('loading')
     void useAcpStore
       .getState()
       .loadOlderMessages(sessionId, 50)
+      .then((result) => {
+        onOlderPhase(result === 'failed' ? 'error' : 'idle')
+      })
       .finally(() => {
         loadingOlderRef.current = false
       })
-  }, [startIndex, groupedItems.length, sessionId, viewportEl, pinned])
+  }, [startIndex, groupedItems.length, sessionId, viewportEl, pinned, onOlderPhase])
 
   // When the reader returns to the live edge, drop the per-session backfill
   // allowance so the next coalesced flush trims the window back to the live
@@ -505,6 +515,25 @@ export function ChatMessageList({
   )
   const itemIds = useMemo(() => items.map(timelineItemId), [items])
   const enter = useEnterTracker(sessionId, itemIds)
+  const [older, setOlder] = useState<{ id: SessionId; phase: OlderHistoryPhase }>({
+    id: sessionId,
+    phase: 'idle'
+  })
+  const olderPhase = older.id === sessionId ? older.phase : 'idle'
+  const setOlderPhase = useCallback(
+    (phase: OlderHistoryPhase) => setOlder({ id: sessionId, phase }),
+    [sessionId]
+  )
+  const atHistoryHead = useAcpStore((s) => isHistoryHeadLoaded(sessionId, s.messages[sessionId]))
+  const retryOlder = useCallback(() => {
+    setOlderPhase('loading')
+    void useAcpStore
+      .getState()
+      .loadOlderMessages(sessionId, 50)
+      .then((result) => {
+        setOlderPhase(result === 'failed' ? 'error' : 'idle')
+      })
+  }, [sessionId, setOlderPhase])
 
   if (items.length === 0 && !showRunningIndicator) {
     return <ChatEmptyState sessionId={sessionId} />
@@ -520,6 +549,7 @@ export function ChatMessageList({
       {/* Edge fades: content dissolves into the header and the composer dock.
           Both use `terminal-bg`, the panel fill, so the bottom fade does not
           read as a shadow above the composer. */}
+      <OlderHistoryBanner phase={olderPhase} atHead={atHistoryHead} onRetry={retryOlder} />
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-terminal-bg to-transparent" />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-terminal-bg to-transparent" />
       <NoteSaveContext.Provider value={saveNote}>
@@ -543,6 +573,7 @@ export function ChatMessageList({
                 notes={notes}
                 noteSources={noteSources}
                 railBridge={railBridge}
+                onOlderPhase={setOlderPhase}
               />
             </MessageScrollerViewport>
             <MessageScrollerButton />

@@ -21,6 +21,7 @@ import type {
 import {
   getCachedSessionPayload,
   loadSessionPayload,
+  loadSessionPayloadBefore,
   markSessionPayloadPinned,
   reloadSessionPayloadFromHost,
   type SessionPayload,
@@ -55,7 +56,7 @@ import {
   withCommands,
   writeOptionsCacheFromSession
 } from '../helpers'
-import { forgetHistoryHead, noteHistoryHead } from '../history-head'
+import { forgetHistoryHead, isHistoryHeadLoaded, noteHistoryHead } from '../history-head'
 import { useAcpStore } from '../index'
 import { withRateLimit } from '../rate-limit'
 import { forgetRegistryMcpServers } from '../registry-mcp-fingerprints'
@@ -1041,15 +1042,46 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
     // runs waits for that load and gets its result.
     const running = loadingOlderSessions.get(sessionId)
     if (running) return running
+    const headNow = get().messages[sessionId]?.[0]
+    if (headNow && isHistoryHeadLoaded(sessionId, [headNow])) return Promise.resolve('head')
     const run = (async (): Promise<LoadOlderResult> => {
       try {
         // Best-effort read: a disk/server failure must not surface as an
         // unhandled promise rejection in the UI — the reader keeps the current
         // view and can retry by scrolling up again.
-        let payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
-          console.warn('[acp] loadOlderMessages: payload read failed', e)
-          return null
-        })
+        const cursorHead = get().messages[sessionId]?.[0]
+        const cursor = cursorHead ? hostSeqOf(cursorHead) : undefined
+        const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
+        let payload: SessionPayload | null = null
+        // A stamped head that is not a switch splice asks for one older page.
+        // The page includes the anchor, so the slice below still finds it.
+        // A host with no page route returns null and the full read runs.
+        if (cursor !== undefined && !spliced) {
+          try {
+            payload = await loadSessionPayloadBefore(sessionId, cursor, count)
+            if (payload) {
+              void logFrontendError({
+                level: 'info',
+                source: 'acp.loadOlderMessages',
+                message: `Read ${payload.messages.length} transcript rows before seq ${cursor} for session ${sessionId.slice(0, 8)}…`
+              })
+            }
+          } catch (e: unknown) {
+            console.warn('[acp] loadOlderMessages: page read failed', e)
+            void logFrontendError({
+              level: 'warn',
+              source: 'acp.loadOlderMessages',
+              message: `Earlier page for session ${sessionId.slice(0, 8)}… failed; the reader can try again`
+            })
+            return 'failed'
+          }
+        }
+        if (!payload) {
+          payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
+            console.warn('[acp] loadOlderMessages: payload read failed', e)
+            return null
+          })
+        }
         if (!payload) return 'failed'
         const headAtRead = get().messages[sessionId]?.[0]
         if (headAtRead && !payloadReachesHead(payload, headAtRead)) {

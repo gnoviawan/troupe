@@ -645,7 +645,7 @@ fn tool_stub(seq: u64, tool_call: bool) -> PersistedEventRecord {
 /// Stubs for the tool-log records with seq `>= floor`: every `tool_call`,
 /// plus the newest record when it is not one (it may carry the payload's
 /// `lastSeq`).
-fn tool_stubs(tools: &ToolLogScan, floor: u64) -> Vec<PersistedEventRecord> {
+pub(super) fn tool_stubs(tools: &ToolLogScan, floor: u64) -> Vec<PersistedEventRecord> {
     let start = tools.entries.partition_point(|entry| entry.seq < floor);
     let mut stubs: Vec<_> = tools.entries[start..]
         .iter()

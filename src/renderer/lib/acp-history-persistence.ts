@@ -13,7 +13,7 @@ import type {
   ToolCall
 } from '@/lib/acp-api'
 import { acpHistoryApi } from '@/lib/acp-history-api'
-import { getAcpTransport } from '@/lib/acp-transport'
+import { AcpTransportError, getAcpTransport } from '@/lib/acp-transport'
 import { persistenceApi } from '@/lib/api'
 import { replaceSelectionContextsWithMarkers } from '@/lib/composer/selection-context'
 import { replaceToolTokensWithLabels } from '@/lib/composer/tool-tokens'
@@ -1023,6 +1023,34 @@ export async function loadSessionPayloadTail(
     })
   }
   return tail
+}
+
+/**
+ * The next older page of a transcript. Does not cache the page: a page is not
+ * the whole history. `null` when this host has no page route (the caller
+ * reads the full payload instead). A real read error rejects.
+ */
+export async function loadSessionPayloadBefore(
+  id: string,
+  beforeSeq: number,
+  limit: number
+): Promise<SessionPayload | null> {
+  const transport = getAcpTransport()
+  const mode = transport.historyMode?.()
+  if (mode === 'live_only' || mode === undefined) return null
+  try {
+    if (mode === 'server' && transport.getSessionPayloadBefore) {
+      return await transport.getSessionPayloadBefore(id, beforeSeq, limit)
+    }
+    if (mode === 'server') return null
+    if (mode === 'tauri_store') return await acpHistoryApi.getBefore(id, beforeSeq, limit)
+    return null
+  } catch (error) {
+    if (error instanceof AcpTransportError && error.code === 'unsupported') return null
+    const message = error instanceof Error ? error.message : String(error)
+    if (/unknown command|not implemented/i.test(message)) return null
+    throw error
+  }
 }
 
 /**

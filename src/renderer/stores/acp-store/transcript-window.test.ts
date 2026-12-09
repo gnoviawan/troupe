@@ -51,7 +51,9 @@ vi.mock('@/lib/acp-history-persistence', async (orig) => {
     // (the tail mock returns null when no cache is seeded → fallback runs).
     // The CAP-7 chain walk uses the (cache-backed) full loader for hop
     // resolution — the tail mock's null never blocks it.
-    loadSessionPayloadTail: vi.fn(async () => null)
+    loadSessionPayloadTail: vi.fn(async () => null),
+    // Scroll-up asks for one page first. Null keeps these tests on the cache.
+    loadSessionPayloadBefore: vi.fn(async () => null)
   }
 })
 vi.mock('@/lib/acp-mcp-persistence', async (orig) => {
@@ -584,6 +586,48 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     // Oldest finished calls dropped (p-0..p-99 gone, p-100 kept).
     expect(installed.some((c) => c.toolCallId === 'p-99')).toBe(false)
     expect(installed.some((c) => c.toolCallId === 'p-100')).toBe(true)
+  })
+
+  it('(c0) loadOlderMessages prepends a host page and does not read the full payload', async () => {
+    const sid = 's-page'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(5)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    const head = live[0]
+    const page = buildMessages(8).slice(3, 6)
+    vi.mocked(loadSessionPayloadBefore).mockResolvedValueOnce({
+      metadata: { ...fakeMetadata(sid, page.length), lastSeq: head.seq },
+      messages: page
+    })
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('loaded')
+    expect(loadSessionPayloadBefore).toHaveBeenCalledWith(sid, head.seq, 2)
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid].map((message) => message.id)).toEqual([
+      'm3',
+      'm4',
+      'm5',
+      'm6',
+      'm7'
+    ])
+  })
+
+  it('(c0b) a failed page read stays failed and does not read the full payload', async () => {
+    const sid = 's-page-fail'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(4).slice(2)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    vi.mocked(loadSessionPayloadBefore).mockRejectedValueOnce(new Error('disk'))
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('failed')
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid]).toHaveLength(2)
   })
 
   it('(c) loadOlderMessages prepends older messages and is idempotent at history head', async () => {

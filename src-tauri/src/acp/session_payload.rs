@@ -261,6 +261,10 @@ pub struct MaterializedSessionPayload {
     /// are absent when no record carried any.
     #[serde(flatten)]
     pub controls: Option<SessionControls>,
+    /// A cursor page reached the first stored message. Absent on a full
+    /// payload and on a tail. The chat shows the start of the history then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exhausted: bool,
 }
 
 /// The newest `commands_update` record's `availableCommands` and seq. The
@@ -348,6 +352,7 @@ pub fn materialize_session_payload(
         tool_calls,
         commands: last_command_list(records),
         controls: ControlsFold::of_records(records).controls(),
+        exhausted: false,
     }
 }
 

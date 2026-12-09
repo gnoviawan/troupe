@@ -1291,6 +1291,23 @@ export class WsAcpTransport implements AcpTransport {
     }
   }
 
+  async getSessionPayloadBefore(
+    sessionId: SessionId,
+    beforeSeq: number,
+    limit: number
+  ): Promise<SessionPayload | null> {
+    try {
+      return await this.request<SessionPayload>('get_session_payload_before', {
+        sessionId,
+        beforeSeq,
+        limit
+      })
+    } catch (err) {
+      if (err instanceof AcpTransportError && err.code === 'not_found') return null
+      throw err
+    }
+  }
+
   async listClaudeAccounts(): Promise<ClaudeAccountsSnapshot> {
     // A host older than per-chat Accounts sends no `chatAccounts`.
     const reply = await this.request<
