@@ -60,7 +60,7 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
             | PushStatus::Unsupported
             | PushStatus::Subscribing
             | PushStatus::Unsubscribing
-    );
+    ) || (status == PushStatus::Denied && s.push.subscription_id.is_some());
     rows.push(hide_content_row(t, s.push.hide_content, hide_disabled));
 
     (rows, notices)

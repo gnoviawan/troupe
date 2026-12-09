@@ -661,6 +661,12 @@ impl State {
             PushStatus::Subscribing if self.push.subscribe_in_flight.is_some() => {
                 self.push.hide_content_sync_needed = true;
             }
+            _ if self.push.env.is_web && self.push.subscription_id.is_some() => {
+                self.revert_unapplied_hide_content(
+                    "Could not update notification privacy on the host while push notifications are unavailable."
+                        .into(),
+                );
+            }
             _ => {
                 self.push.confirmed_hide_content = hide;
                 self.push.hide_content_sync_needed = false;

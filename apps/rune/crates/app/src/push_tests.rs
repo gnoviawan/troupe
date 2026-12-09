@@ -930,3 +930,33 @@ fn privacy_change_reverts_when_permission_not_granted_and_no_active_subscription
         )
     );
 }
+
+#[test]
+fn privacy_change_reverts_when_permission_denied_with_stored_subscription() {
+    let mut s = web_state();
+    s.push_set_hide_content(false);
+    s.push.subscription_id = Some("sub-42".into());
+    s.push.env.permission = PermissionState::Denied;
+    assert_eq!(s.push_status(), PushStatus::Denied);
+
+    // Must not confirm hideContent=true locally while a stored host subscription exists.
+    s.push_set_hide_content(true);
+    assert!(!s.push.hide_content);
+    assert!(!s.push.confirmed_hide_content);
+    assert!(!s.push.hide_content_sync_needed);
+    assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert_eq!(
+        s.push.error.as_deref(),
+        Some(
+            "Could not update notification privacy on the host while push notifications are unavailable."
+        )
+    );
+
+    // Without a stored subscription, Denied still allows updating the local default.
+    s.push.subscription_id = None;
+    s.push.error = None;
+    s.push_set_hide_content(true);
+    assert!(s.push.hide_content);
+    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.error, None);
+}
