@@ -56,6 +56,8 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
         "Use the incremental workspace-scoped migration pipeline with automatic rollback checkpoints";
     const LONG_DESC: &str =
         "Preserves live terminal sessions and validates every narrow viewport breakpoint before promoting changes";
+    const LONG_QUESTION: &str =
+        "For older posts, does a manual check mean pressing a button that fetches the history from the API, or typing the numbers from the platform dashboard?";
 
     #[derive(Default)]
     struct S {
@@ -88,7 +90,8 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
                     "options": [
                         { "value": "migrate", "label": LONG_LABEL, "description": LONG_DESC }
                     ]
-                }
+                },
+                { "name": "manual", "kind": "string", "required": false, "title": LONG_QUESTION }
             ]
         }))
         .unwrap()
@@ -160,6 +163,12 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
     let listbox = rect_of(&rt, "elicitation-field-strategy-listbox");
     let long_option = rect_of(&rt, "option2");
     let multi_row = rect_of(&rt, "elicitation-field-checks-0");
+    let question = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some(LONG_QUESTION))
+        .expect("the long field title")
+        .rect;
 
     assert!(
         listbox[2] <= trigger[2] + 2.0 && listbox[0] >= 8.0 && listbox[0] + listbox[2] <= 352.0,
@@ -172,5 +181,9 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
     assert!(
         multi_row[2] <= trigger[2] + 2.0 && multi_row[3] > 36.0,
         "long multi-enum option should wrap onto multiple lines inside card width, got {multi_row:?}"
+    );
+    assert!(
+        question[0] + question[2] <= 352.0 && question[3] > 20.0,
+        "a long field title should wrap inside the card instead of running past its edge, got {question:?}"
     );
 }

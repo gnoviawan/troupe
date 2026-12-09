@@ -347,7 +347,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
     if mode == "form" {
         for f in &fields {
             let caption = {
-                let mut cap = col().w_full().child(text(f.label().to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+                let mut cap = col().w_full().child(text(f.label().to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
                 if let Some(d) = &f.description {
                     cap = cap.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground.alpha(0.8)).wrap());
                 }
