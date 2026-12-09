@@ -166,3 +166,28 @@ fn a_snapshot_of_another_project_restores_nothing() {
     assert!(!s.snapshots.restoring);
     assert!(!s.overlays.is_open(RESTORE));
 }
+
+#[test]
+fn a_signed_socket_reads_device_keys_under_the_id_the_host_gave() {
+    use client::ws::AuthenticatedReply;
+    use troupe_protocol::ws::{AuthDevice, DeviceAccess, DeviceApproval};
+    let mut s = showing_alpha();
+    let claimed = s.device_id.clone();
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        device: Some(AuthDevice { id: "host-given".into(), approval: DeviceApproval::Approved, access: DeviceAccess::FullControl }),
+        ..Default::default()
+    }));
+    assert_ne!(claimed, "host-given");
+    s.route = Route::Snapshots;
+    s.load_snapshots();
+    let (_, payload) = last_store_call(&s, WsRequestType::StoreRead);
+    assert_eq!(payload["key"], "device/host-given/snapshots/p-a");
+}
+
+#[test]
+fn an_unsigned_socket_keeps_the_claimed_device_id() {
+    let mut s = showing_alpha();
+    let claimed = s.device_id.clone();
+    s.apply(Output::Authenticated(client::ws::AuthenticatedReply::default()));
+    assert_eq!(s.device_id, claimed);
+}

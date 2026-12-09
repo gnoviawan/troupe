@@ -483,6 +483,17 @@ impl State {
         }
     }
 
+    /// A signed socket is scoped to the id the host gave the device, not the one this client
+    /// claimed, and the host refuses a device key under any other id (`STORE_KEY_SCOPE`). An
+    /// unsigned socket keeps the claimed id, so this changes nothing there.
+    pub(crate) fn adopt_host_device_id(&mut self, reply: &client::ws::AuthenticatedReply) {
+        let Some(device) = reply.device.as_ref().filter(|d| !d.id.is_empty() && d.id != self.device_id) else {
+            return;
+        };
+        log::info!("[app] device keys use the id the host gave this device");
+        self.device_id = device.id.clone();
+    }
+
     pub(crate) fn device_key(&self, key: &str) -> String {
         format!("device/{}/{key}", self.device_id)
     }
@@ -766,6 +777,7 @@ impl State {
                 }
             }
             Output::Authenticated(reply) => {
+                self.adopt_host_device_id(&reply);
                 self.device_trust_authenticated(&reply);
                 self.remote_authenticated(&reply);
             }
