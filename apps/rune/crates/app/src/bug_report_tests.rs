@@ -28,6 +28,15 @@ fn a_pasted_image_is_staged_and_text_still_reaches_the_field() {
 }
 
 #[test]
+fn escape_stays_shut_while_a_draft_is_in_flight() {
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug.drafting = true;
+    assert!(s.close_top(), "Escape is taken while a draft runs");
+    assert!(s.overlays.is_open(KEY));
+}
+
+#[test]
 fn a_staged_screenshot_is_counted_in_the_markdown() {
     let mut s = State::default();
     s.open_bug_report();

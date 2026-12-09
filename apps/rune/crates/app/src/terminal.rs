@@ -193,6 +193,7 @@ impl State {
         let shell_name = shell.as_deref().unwrap_or("system default").to_owned();
         let (cols, rows) = DEFAULT_SIZE;
         let options = TerminalSpawnOptions {
+            shell,
             cwd: options.cwd.clone().or_else(|| project.path.clone()),
             cols: Some(cols),
             rows: Some(rows),

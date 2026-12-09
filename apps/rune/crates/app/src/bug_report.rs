@@ -263,7 +263,7 @@ impl State {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let options = rune::FileDialogOptions {
-                title: "Add screenshot".into(),
+                title: "Attach files".into(),
                 ..Default::default()
             }
             .filter("Images", &["png", "jpg", "jpeg", "gif"]);
@@ -504,12 +504,9 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
     let c = &t.colors;
-    let add = Button::new("Add screenshot")
-        .variant(ButtonVariant::Outline)
-        .size(ButtonSize::Sm)
-        .disabled(busy)
-        .build(t)
+    let add = ui::quiet_icon_button(t, glyph("Paperclip"), "Attach files", 32.0, 16.0)
         .key("bug-add-shot")
+        .disabled(busy)
         .on_press(|s: &mut State| s.bug.pick_shot = !s.bug.submitting && !s.bug.drafting);
     let mut block = col()
         .key("bug-shots")
@@ -724,11 +721,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Sm)
                 .disabled(
-                    busy || s
-                        .active_project()
-                        .and_then(|p| p.path.as_deref())
-                        .unwrap_or("")
-                        .is_empty(),
+                    busy
+                        || b.collect == Collect::Collecting
+                        || s.active_project()
+                            .and_then(|p| p.path.as_deref())
+                            .unwrap_or("")
+                            .is_empty(),
                 )
                 .build(t)
                 .key("bug-draft")

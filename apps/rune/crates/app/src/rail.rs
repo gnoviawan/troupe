@@ -139,7 +139,10 @@ impl State {
         if self.overlays.top() == Some(crate::mcp_install::INSTALL) && self.install_busy() {
             return true;
         }
-        if self.snapshot_confirm_busy() || (self.overlays.top() == Some(crate::bug_report::KEY) && self.bug.submitting) {
+        if self.snapshot_confirm_busy()
+            || (self.overlays.top() == Some(crate::bug_report::KEY)
+                && (self.bug.submitting || self.bug.drafting))
+        {
             return true;
         }
         if self.overlays.top() == Some(crate::project_settings::PROJECT) && self.project_dirty() {
