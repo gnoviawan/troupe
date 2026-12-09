@@ -219,6 +219,18 @@ impl Pane {
         }
     }
 
+    /// Move folds for one edit, then drop a fold the caret landed in or that no longer exists.
+    fn retarget_closed(&mut self, edit_line: usize, delta: isize, caret: usize, spans: &[troupe_editor::fold::Span]) {
+        self.shift_closed(edit_line, delta);
+        let before = self.closed.len();
+        self.closed.retain(|start| {
+            spans.iter().find(|s| s.start == *start).is_some_and(|s| caret <= s.start || caret >= s.end)
+        });
+        if self.closed.len() != before {
+            self.fold_gen = self.fold_gen.wrapping_add(1);
+        }
+    }
+
     /// `doc`'s Markdown blocks, split again only when the text changed.
     pub fn blocks(&self, doc: &store::Doc) -> Vec<model::editor::markdown::Block> {
         let revision = doc.version();
@@ -266,13 +278,31 @@ pub struct SaveShortcut {
     pub matches: std::rc::Rc<dyn Fn(&rune::KeyEvent) -> bool>,
 }
 
+/// A load, refresh, or kept draft replaces the buffer outside [`Editors::apply`].
+fn buffer_replaced(docs: &store::Docs, event: &Event) -> Option<String> {
+    match event {
+        Event::Loaded { path, result: Ok(_) } => Some(path.clone()),
+        Event::ResolveDraft { path, keep_draft: true } => Some(path.clone()),
+        Event::Refreshed { path, result: Ok(_) } => {
+            let doc = docs.docs.get(path)?;
+            let kept = doc.is_dirty() || doc.draft_conflict.is_some() || doc.saving.is_some() || doc.load == store::Load::Loading;
+            (!kept).then(|| path.clone())
+        }
+        _ => None,
+    }
+}
+
 /// The app's picture for an image `src` of the Markdown file `path`, if it has one yet.
 pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 
 impl Editors {
     pub fn step(&mut self, event: Event) {
+        let replaced = buffer_replaced(&self.docs, &event);
         let fx = store::step(&mut self.docs, event, self.now);
         self.effects.extend(fx);
+        if let Some(path) = replaced {
+            self.drop_folds(&path);
+        }
         let waiting: Vec<String> = self.lines.keys().cloned().collect();
         for path in waiting {
             self.settle_line(&path);
@@ -391,12 +421,7 @@ impl Editors {
         if changed && let Some(pane) = self.panes.get_mut(path) {
             pane.reveal = true;
             if let Some((edit_line, delta, caret, spans)) = fold_touch {
-                pane.shift_closed(edit_line, delta);
-                let before = pane.closed.len();
-                pane.closed.retain(|start| spans.iter().find(|s| s.start == *start).is_some_and(|s| caret <= s.start || caret >= s.end));
-                if pane.closed.len() != before {
-                    pane.fold_gen = pane.fold_gen.wrapping_add(1);
-                }
+                pane.retarget_closed(edit_line, delta, caret, &spans);
             }
         }
         changed
@@ -476,28 +501,63 @@ impl Editors {
 
     pub fn replace_next(&mut self, path: &str) {
         let now = self.now / 1000.0;
-        let (Some(doc), Some(pane)) = (self.docs.docs.get_mut(path), self.panes.get_mut(path)) else {
-            return;
+        let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
+        let fold_touch = {
+            let Some(doc) = self.docs.docs.get_mut(path) else { return };
+            let Some(pane) = self.panes.get(path) else { return };
+            let Some(bar) = &pane.find else { return };
+            if doc.read_only() {
+                return;
+            }
+            let edit_line = doc.editor.rope().char_to_line(doc.editor.selection().range().start);
+            let before_lines = doc.editor.len_lines();
+            if !find::replace_next(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now) {
+                return;
+            }
+            has_folds.then(|| {
+                let delta = doc.editor.len_lines() as isize - before_lines as isize;
+                let caret = doc.editor.rope().char_to_line(doc.editor.selection().head);
+                let spans = troupe_editor::fold::spans(doc.editor.rope());
+                (edit_line, delta, caret, spans)
+            })
         };
-        let Some(bar) = &pane.find else { return };
-        if doc.read_only() {
-            return;
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.reveal = true;
+            if let Some((edit_line, delta, caret, spans)) = fold_touch {
+                pane.retarget_closed(edit_line, delta, caret, &spans);
+            }
         }
-        find::replace_next(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now);
-        pane.reveal = true;
     }
 
     pub fn replace_all(&mut self, path: &str) {
         let now = self.now / 1000.0;
-        let (Some(doc), Some(pane)) = (self.docs.docs.get_mut(path), self.panes.get_mut(path)) else {
-            return;
+        let n = {
+            let Some(doc) = self.docs.docs.get_mut(path) else { return };
+            let Some(pane) = self.panes.get(path) else { return };
+            let Some(bar) = &pane.find else { return };
+            if doc.read_only() {
+                return;
+            }
+            find::replace_all(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now)
         };
-        let Some(bar) = &pane.find else { return };
-        if doc.read_only() {
+        if n > 0 {
+            // One delta cannot describe edits at several lines. Drop the folds.
+            self.drop_folds(path);
+        }
+        if let Some(pane) = self.panes.get_mut(path) {
+            pane.reveal = true;
+        }
+        self.effects.push(Effect::Log { level: Level::Info, message: format!("editor replace all: {n} matches") });
+    }
+
+    /// A reload or a draft restore replaced the buffer, so the old fold lines no longer apply.
+    fn drop_folds(&mut self, path: &str) {
+        let Some(pane) = self.panes.get_mut(path) else { return };
+        if pane.closed.is_empty() {
             return;
         }
-        let n = find::replace_all(&mut doc.editor, &bar.query(), &bar.replace.text.clone(), now);
-        self.effects.push(Effect::Log { level: Level::Info, message: format!("editor replace all: {n} matches") });
+        pane.closed.clear();
+        pane.fold_gen = pane.fold_gen.wrapping_add(1);
     }
 
     /// Find as you type (`FindPanel.commit`): when the query's pattern changed, the match under

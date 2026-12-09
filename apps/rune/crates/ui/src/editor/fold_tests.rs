@@ -79,10 +79,13 @@ fn moving_the_caret_into_a_fold_opens_it() {
     tap(&mut rt, &format!("editor-fold-{path}-0"));
     assert!(!shows(&rt, "Hello"));
     rt.update(|e, _| {
-        e.key(path, &KeyEvent {
-            key: Key::Down,
-            mods: Mods::default(),
-        });
+        e.key(
+            path,
+            &KeyEvent {
+                key: Key::Down,
+                mods: Mods::default(),
+            },
+        );
     });
     rt.frame(0.016);
     assert!(
@@ -90,4 +93,82 @@ fn moving_the_caret_into_a_fold_opens_it() {
         "the caret inside the fold opens it"
     );
     assert!(shows(&rt, "Hello"));
+}
+
+const TWO: &str = "fn a() {\n  x\n}\nfn b() {\n  y\n}\n";
+
+fn loaded(path: &str, text: &str) -> Editors {
+    let mut e = Editors::default();
+    e.open(path, None);
+    e.step(Event::Loaded {
+        path: path.to_owned(),
+        result: Ok(Read {
+            content: text.to_owned(),
+            modified_at: 1.0,
+            content_hash: Some(sha256_hex(text)),
+        }),
+    });
+    e.effects.clear();
+    e
+}
+
+#[test]
+fn replace_next_moves_a_fold_below_the_edit() {
+    let path = "/p/src/app.ts";
+    let mut e = loaded(path, TWO);
+    e.toggle_fold(path, 3);
+    assert!(e.panes[path].closed.contains(&3));
+    let at = e.docs.docs[path].editor.text().find('x').unwrap();
+    e.apply(
+        path,
+        troupe_editor::Command::Select(troupe_editor::Selection {
+            anchor: at,
+            head: at + 1,
+        }),
+    );
+    e.open_find(path, true);
+    e.panes
+        .get_mut(path)
+        .unwrap()
+        .find
+        .as_mut()
+        .unwrap()
+        .replace = rune::TextEdit::new("x\n");
+    e.replace_next(path);
+    assert_eq!(
+        e.panes[path].closed.iter().copied().collect::<Vec<_>>(),
+        vec![4]
+    );
+}
+
+#[test]
+fn replace_all_drops_folds_when_matches_sit_on_several_lines() {
+    let path = "/p/src/app.ts";
+    let mut e = loaded(path, TWO);
+    e.toggle_fold(path, 3);
+    e.open_find(path, true);
+    let bar = e.panes.get_mut(path).unwrap().find.as_mut().unwrap();
+    bar.query = rune::TextEdit::new("fn");
+    bar.replace = rune::TextEdit::new("fn\n");
+    e.replace_all(path);
+    assert!(e.panes[path].closed.is_empty());
+}
+
+#[test]
+fn a_reload_drops_folds() {
+    let path = "/p/src/app.ts";
+    let mut e = loaded(path, TWO);
+    e.toggle_fold(path, 3);
+    e.step(Event::Reload {
+        path: path.to_owned(),
+    });
+    e.step(Event::Loaded {
+        path: path.to_owned(),
+        result: Ok(Read {
+            content: TWO.to_owned(),
+            modified_at: 2.0,
+            content_hash: Some(sha256_hex(TWO)),
+        }),
+    });
+    assert!(e.panes[path].closed.is_empty());
 }
