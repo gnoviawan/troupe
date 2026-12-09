@@ -20,6 +20,8 @@ pub struct Lex {
     /// Rust: a `'` is a char literal (`'x'`, `'\n'`) or a lifetime, never a string
     /// that runs to a later `'`.
     char_quote: bool,
+    /// A line that ends with `:` folds the indented lines under it. Python and YAML only.
+    colon: bool,
 }
 
 impl Lex {
@@ -29,6 +31,7 @@ impl Lex {
         Self {
             hash_line: false,
             char_quote: false,
+            colon: false,
         }
     }
 
@@ -39,10 +42,12 @@ impl Lex {
             Some("python" | "yaml") => Self {
                 hash_line: true,
                 char_quote: false,
+                colon: true,
             },
             Some("rust") => Self {
                 hash_line: false,
                 char_quote: true,
+                colon: false,
             },
             _ => Self::c_like(),
         }
@@ -94,7 +99,9 @@ pub fn spans_with(text: &Rope, lex: Lex) -> Vec<Span> {
         lines.push(text.slice(start..start + line_len(text, i)).to_string());
     }
     let mut out = brackets(&lines, lex);
-    out.extend(indents(&lines, &out));
+    if lex.colon {
+        out.extend(indents(&lines, &out));
+    }
     out.sort_by_key(|s| (s.start, s.end));
     out.dedup();
     out

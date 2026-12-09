@@ -48,9 +48,24 @@ fn a_block_comment_and_a_colon_block_fold() {
     let comment = "/*\n  note\n*/\nlet x = 1\n";
     assert_eq!(lines(&spans(comment)), vec![(0, 3)]);
     let python = "def f():\n    return 1\n    return 2\n\nx = 1\n";
-    assert_eq!(lines(&spans(python)), vec![(0, 3)]);
+    let py = fold::spans_with(
+        &Rope::from_str(python),
+        fold::Lex::for_language(Some("python")),
+    );
+    assert_eq!(lines(&py), vec![(0, 3)]);
     let yaml = "title: Doc\nitems:\n  - one\n  - two\nstatus: draft\n";
-    assert_eq!(lines(&spans(yaml)), vec![(1, 4)]);
+    let yml = fold::spans_with(&Rope::from_str(yaml), fold::Lex::for_language(Some("yaml")));
+    assert_eq!(lines(&yml), vec![(1, 4)]);
+    let ts = "switch (x) {\n case 1:\n foo()\n break\n}\n";
+    let script = fold::spans_with(
+        &Rope::from_str(ts),
+        fold::Lex::for_language(Some("typescript")),
+    );
+    assert_eq!(
+        lines(&script),
+        vec![(0, 5)],
+        "a case label is not an indent fold"
+    );
 }
 
 #[test]
