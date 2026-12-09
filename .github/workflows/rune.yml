@@ -381,12 +381,15 @@ jobs:
 
       # Waits for the window, clicks the button, reads "Pressed 1" back from the
       # element tree and saves a frame through the driver's `snap`.
+      # RUNE_CPU_FIRST=off: on lavapipe Rune keeps a software-GPU window on its
+      # CPU renderer, and under Xvfb that path never presents a frame, so the
+      # driver times out on an empty tree. Forcing the GPU path draws it.
       - name: Drive hello (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
             bash ../../scripts/rune/drive-hello.sh ./target/release/hello hello-drive-Linux.png
 
       # `cargo test` built the example; renders Troupe dark's token swatches.
@@ -1044,13 +1047,14 @@ jobs:
           done
           grep -c 'source=Notarized Developer ID' spctl.txt | grep -qx 2
 
+      # RUNE_CPU_FIRST=off for the same reason as "Drive hello (Linux)".
       - name: Run the app (Linux)
         if: runner.os == 'Linux'
         env:
           TARGET: ${{ matrix.target }}
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
             bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
 
       - name: Run the app (macOS)
