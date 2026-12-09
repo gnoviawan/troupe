@@ -34,6 +34,11 @@ pub fn set_updater(hooks: UpdaterHooks) {
     let _ = HOOKS.set(hooks);
 }
 
+/// Whether this build updates itself: the desktop's Help menu offers Check for Updates only then.
+pub fn updater_available() -> bool {
+    hooks().is_some()
+}
+
 /// The hooks, when this build updates itself.
 pub fn hooks() -> Option<UpdaterHooks> {
     HOOKS.get().copied()

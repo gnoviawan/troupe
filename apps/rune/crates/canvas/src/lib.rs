@@ -17,6 +17,8 @@ mod slot;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
+mod paint_tests;
+#[cfg(test)]
 mod pin_tests;
 
 pub use egui;
