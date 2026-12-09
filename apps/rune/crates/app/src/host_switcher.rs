@@ -172,7 +172,9 @@ impl State {
             return match self.status {
                 Status::Live => HostReachability::Online,
                 Status::Connecting | Status::Reconnecting { .. } => HostReachability::Reconnecting,
-                Status::Halted { .. } | Status::Stopped => HostReachability::Offline,
+                Status::Halted { .. } | Status::Stopped | Status::HostOffline => {
+                    HostReachability::Offline
+                }
             };
         }
         HostReachability::Unknown
@@ -721,7 +723,10 @@ impl State {
     }
 
     pub(crate) fn host_switcher_status_changed(&mut self, status: &Status) {
-        if matches!(status, Status::Live | Status::Stopped | Status::Halted { .. }) {
+        if matches!(
+            status,
+            Status::Live | Status::Stopped | Status::Halted { .. } | Status::HostOffline
+        ) {
             self.host_switcher.offline_reconnecting = false;
             self.host_switcher
                 .host_statuses
