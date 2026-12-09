@@ -2,7 +2,7 @@
   "stores": {
     "acp": {
       "sources": {
-        "src/renderer/stores/acp-store/slices/transcript.ts": "2ed99d32c9c61289c50a36b026835c196ec11daf",
+        "src/renderer/stores/acp-store/slices/transcript.ts": "20b344ed2dd7c9cda3404b940223a17b6641ad36",
         "src/renderer/stores/acp-store/helpers.ts": "8d498e937eb09688d31f4e9211e34677ae2cb495",
         "src/renderer/stores/acp-store/shared-state.ts": "1d235b78a289e36dd62974f3ee69ecc8b1d1f471",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
@@ -35,7 +35,7 @@
         "src/shared/types/web-protocol.types.ts": "110f902ad2a8d3377d378a678495cd6cdcb0ec5c",
         "src/renderer/stores/acp-store/composer-options.ts": "a8e610b12c801232528614acbb7faf57d9766c08",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
-        "src/renderer/lib/acp-history-persistence.ts": "796157a69d2757ff9a02e6381fc3b02d39f8a89d",
+        "src/renderer/lib/acp-history-persistence.ts": "c977333c273073344a06851f23f6473f1ae3fad0",
         "src/renderer/stores/acp-store/agent-roster-watch.ts": "5e03abacf09822c32bfcd055e661c2a63dfd3bef",
         "src/renderer/stores/acp-store/browser-agent-tabs.ts": "17e0cfcad6dc3306c3d6823cc293f1f9b9c11130",
         "src/renderer/stores/acp-store/session-agent-config.ts": "5d19019e0ef31394b751fa19ac5509a460d5f46d",
