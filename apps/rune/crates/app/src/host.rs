@@ -17,6 +17,8 @@ pub enum Fetch {
     Skills(String),
     /// `/acp/catalog`: the agents the host can run or install (the selector's tabs).
     AcpCatalog,
+    /// `GET /acp/factory-key`: whether the host stores a Factory API key.
+    FactoryKey,
     /// `POST /link/preview` for one bare chat URL.
     LinkPreview(String),
     /// `/fs/ls` of a folder the mention menu's Explorer shows, under a project root.
@@ -27,6 +29,8 @@ pub enum Fetch {
     ReleaseNotes,
     /// `/fs/read` of a file an editor tab opened.
     FileRead(String),
+    /// `/fs/read` of a clean editor file the filesystem watch saw change.
+    FileRefresh(String),
     /// `/fs/info` or `/fs/read` of a chat file link's candidate, by request.
     FileLink(u64),
     /// `/fs/write` of an editor's buffer.
@@ -71,6 +75,8 @@ pub enum Fetch {
     BugReport(crate::bug_report::Step),
     /// A Settings → About read or save (`/server/config`, the log row's `/log/diagnostics`).
     About(crate::settings_server::AboutFetch),
+    /// About's `GET /server/config`, by request generation so a superseded reply is ignored.
+    AboutServerConfig(u64),
     /// A catalog read on the MCP servers page.
     Catalog(crate::mcp_catalog::CatalogFetch),
     /// An `/api/automations` route.
@@ -89,6 +95,23 @@ pub enum Fetch {
     HtmlPreview(crate::html_preview_host::HtmlFetch),
     /// `POST /project/icon` for a project's logo, with the path it was asked for.
     ProjectIcon { project: String, path: String },
+    /// `GET /health` while a socket is host-offline.
+    HostHealth,
+    /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
+    McpIcons(String),
+}
+
+/// `/health` is bare JSON. [`client::http::parse_body`] rejects it as "not a Troupe body".
+pub(crate) fn bare_health(tag: &Fetch) -> bool {
+    matches!(
+        tag,
+        Fetch::HostHealth | Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
+    )
+}
+
+/// Read a `/health` body. The route has no `{success, data}` envelope.
+pub(crate) fn decode_bare_health(bytes: &[u8]) -> Result<Value, HttpError> {
+    serde_json::from_slice(bytes).map_err(|error| HttpError::Network(error.to_string()))
 }
 
 pub type Fetched = (Fetch, Result<Value, HttpError>);
@@ -165,6 +188,9 @@ mod imp {
         media: (Sender<MediaFetched>, Receiver<MediaFetched>),
         streamed: (Sender<Streamed>, Receiver<Streamed>),
         previews: PreviewShared,
+        /// A live link starts the socket thread. Tests that only need the composer enabled
+        /// hold a quiet host and start no thread.
+        live: bool,
     }
 
     impl Host {
@@ -235,7 +261,34 @@ mod imp {
                 lock(&(previews.0)).closed = true;
             }
             log::info!("[app] connecting to {url}");
-            Host { commands, outputs, config, wake, fetched, media: mpsc::channel(), streamed: mpsc::channel(), previews }
+            Host { commands, outputs, config, wake, fetched, media: mpsc::channel(), streamed: mpsc::channel(), previews, live: true }
+        }
+
+        /// A host object that starts no socket thread and sends no HTTP. Tests use it so the
+        /// composer field is enabled (`host` is set) without opening a connection.
+        #[cfg(test)]
+        pub fn quiet() -> Host {
+            let previews = PreviewShared::default();
+            lock(&previews.0).closed = true;
+            Host {
+                commands: mpsc::channel().0,
+                outputs: mpsc::channel().1,
+                config: Config {
+                    base_url: "http://127.0.0.1:9".into(),
+                    token: None,
+                    device_id: "test".into(),
+                    client_instance_id: "test".into(),
+                    seed: 1,
+                    host_local: None,
+                    device: None,
+                },
+                wake: std::sync::Arc::new(|| {}),
+                fetched: mpsc::channel(),
+                media: mpsc::channel(),
+                streamed: mpsc::channel(),
+                previews,
+                live: false,
+            }
         }
 
         /// GETs `path` off the window's thread; the answer comes back through [`Host::fetched`].
@@ -246,6 +299,9 @@ mod imp {
         /// Sends `request` off the window's thread; the answer comes back through
         /// [`Host::fetched`].
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
+            if !self.live {
+                return;
+            }
             if matches!(&tag, Fetch::LinkPreview(_)) {
                 let (jobs, notify) = &*self.previews;
                 let mut queue = lock(jobs);
@@ -261,10 +317,12 @@ mod imp {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.0.clone());
             let failed = tag.clone();
             let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
-                let result = if matches!(tag, Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)) {
+                let result = if bare_health(&tag) {
                     client::native::http_get_bytes(&config, "/health")
-                        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| HttpError::Network(error.to_string())))
-                } else { client::native::http_send(&config, &request) };
+                        .and_then(|bytes| decode_bare_health(&bytes))
+                } else {
+                    client::native::http_send(&config, &request)
+                };
                 if done.send((tag, result)).is_ok() {
                     wake();
                 }
@@ -283,6 +341,9 @@ mod imp {
         /// POSTs `request` to a streaming route off the window's thread: each frame comes back
         /// through [`Host::streamed`] as it arrives, the outcome through [`Host::fetched`].
         pub fn stream(&mut self, request: HttpRequest, tag: Fetch) {
+            if !self.live {
+                return;
+            }
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.0.clone());
             let frames = self.streamed.0.clone();
             let failed = tag.clone();
@@ -313,6 +374,9 @@ mod imp {
         /// Reads `path`'s raw bytes off the window's thread; they come back through
         /// [`Host::media_fetched`].
         pub fn fetch_bytes(&mut self, path: String) {
+            if !self.live {
+                return;
+            }
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.0.clone());
             let asked = path.clone();
             let spawned = thread::Builder::new().name("troupe-media".into()).spawn(move || {
@@ -331,6 +395,9 @@ mod imp {
         /// Fetches a chat image's `https:` address; the bytes come back through
         /// [`Host::media_fetched`] under the address.
         pub fn fetch_web_image(&mut self, url: String) {
+            if !self.live {
+                return;
+            }
             let (wake, done) = (self.wake.clone(), self.media.0.clone());
             let asked = url.clone();
             let spawned = thread::Builder::new().name("troupe-web-image".into()).spawn(move || {
@@ -355,6 +422,9 @@ mod imp {
         }
 
         pub fn send(&mut self, command: ws::Command) {
+            if !self.live {
+                return;
+            }
             if self.commands.send(command).is_err() {
                 log::warn!("[app] the /ws thread is gone; command dropped");
             }
@@ -441,10 +511,13 @@ mod imp {
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.fetched.clone());
             wasm_bindgen_futures::spawn_local(async move {
-                let result = if matches!(tag, Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)) {
-                    client::web::http_get_bytes(&config, "/health").await
-                        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| HttpError::Network(error.to_string())))
-                } else { client::web::http_send(&config, &request).await };
+                let result = if bare_health(&tag) {
+                    client::web::http_get_bytes(&config, "/health")
+                        .await
+                        .and_then(|bytes| decode_bare_health(&bytes))
+                } else {
+                    client::web::http_send(&config, &request).await
+                };
                 done.borrow_mut().push((tag, result));
                 wake();
             });

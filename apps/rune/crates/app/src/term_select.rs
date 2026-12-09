@@ -89,9 +89,9 @@ fn top(term: &Term, view: &TermView) -> usize {
 
 impl State {
     /// A drag on terminal `id`'s screen: a press starts a selection by the unit its click count
-    /// names, a move extends it, and a click that selected nothing clears it and opens the link
-    /// under it, if any.
-    pub(crate) fn terminal_drag(&mut self, id: &str, d: &Drag) -> bool {
+    /// names, a move extends it, and a click that selected nothing clears it. Ctrl or Cmd on
+    /// that click opens the link under it, as React's terminal link provider does.
+    pub(crate) fn terminal_drag(&mut self, id: &str, d: &Drag, tx: &mut rune::Tx) -> bool {
         let m = self.terms.metrics();
         self.terms.focused = Some(id.to_owned());
         if self.terminal_wants_mouse(id) {
@@ -118,9 +118,13 @@ impl State {
                     if d.clicks <= 1 && !d.cancelled() {
                         let under = point_at(&term, top, &m, d.x, d.y, false);
                         if let Some(link) = link_at(term.lines(), under) {
+                            let mods = tx.mods();
                             drop(term);
-                            log::info!("[term] link clicked in {id}");
-                            self.request_link_open(&link.url);
+                            // React opens a terminal URL on Ctrl or Cmd click only.
+                            if mods.ctrl || mods.cmd || mods.logo {
+                                log::info!("[term] link clicked in {id}");
+                                self.open_terminal_url(&link.url, tx);
+                            }
                         }
                     }
                 }
@@ -135,7 +139,7 @@ impl State {
         let m = self.terms.metrics();
         let Some(view) = self.terms.views.get_mut(id) else { return false };
         let link = match view.cells.lock() {
-            Ok(term) => link_at(term.lines(), point_at(&term, top(&term, view), &m, x, y, false)),
+            Ok(term) => crate::terminal::paths::hover_at(term.lines(), point_at(&term, top(&term, view), &m, x, y, false)),
             Err(_) => None,
         };
         if link == view.hover {

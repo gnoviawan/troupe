@@ -9,6 +9,7 @@ use model::selector::{
     PanelProjection, StoredConfig, SupportedEntry,
 };
 use serde_json::{Value, json};
+use ui::composer::controls::UsageView;
 use ui::composer::selector::SelectorSpec;
 use ui::composer::view::Place;
 
@@ -411,7 +412,8 @@ impl State {
             pending: false,
             edit_sections,
             rest_sections,
-            context_summary: None,
+            // `shouldShowSessionUsage`: the ring's own rule.
+            context_summary: self.usage_view(host).filter(UsageView::shown).map(|u| u.summary()),
             capabilities,
             pinned_name: model_name.unwrap_or_default(),
             starred_ids,

@@ -35,7 +35,7 @@ pub fn classify(url: &str) -> LinkTarget {
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
         return LinkTarget::File(percent_decode(rest));
     }
-    let drive = url.len() > 2 && url.as_bytes()[0].is_ascii_alphabetic() && &url[1..2] == ":";
+    let drive = url.len() > 2 && url.as_bytes()[0].is_ascii_alphabetic() && url.as_bytes()[1] == b':';
     if !drive && has_scheme(url) {
         return LinkTarget::Url(url.to_owned());
     }
@@ -110,7 +110,7 @@ fn has_path_evidence(text: &str) -> bool {
         || n.starts_with("../")
         || n.starts_with("~/")
         || n.starts_with('/')
-        || (n.len() > 2 && n.as_bytes()[0].is_ascii_alphabetic() && &n[1..3] == ":/");
+        || (n.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && n.as_bytes().get(1..3) == Some(b":/"));
     if prefixed {
         return true;
     }
@@ -163,21 +163,40 @@ pub fn find_paths(text: &str) -> Vec<std::ops::Range<usize>> {
         if run.contains("://") {
             continue;
         }
-        let (mut from, mut cand) = (start, cut_at_colon(run));
-        while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {
-            let (open, close) = WRAPPERS.into_iter().find(|w| w.0 == c).unwrap_or((c, c));
-            if cand[open.len_utf8()..].contains(close) && !cand.ends_with(close) {
+        // A colon that ends a candidate (not a drive's, not a line suffix) does not end the
+        // run: `error:src/main.rs:12:4` goes on after it, as React's pattern never spans a
+        // `:`. The run's end and its URL check above are found once; its parts are walked by
+        // offset, so a long `a:b:c:…` run is scanned once.
+        let mut at = 0;
+        while at < run.len() {
+            let part = &run[at..];
+            let cut = cut_at_colon(part);
+            push_candidate(&mut out, start + at, cut);
+            if cut.len() == part.len() {
                 break;
             }
-            from += c.len_utf8();
-            cand = &cand[c.len_utf8()..];
-        }
-        let cand = trim_trailing(cand);
-        if cand.contains(['/', '\\']) && has_path_evidence(cand) {
-            out.push(from..from + cand.len());
+            // The cut ends on ASCII, so it is a char boundary; only a colon there is skipped.
+            at += cut.len() + usize::from(part.as_bytes()[cut.len()] == b':');
         }
     }
     out
+}
+
+/// `cand`, starting at byte `from` of the text, as a path when it is one: its opening
+/// wrappers and trailing punctuation dropped.
+fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, mut cand: &str) {
+    while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {
+        let (open, close) = WRAPPERS.into_iter().find(|w| w.0 == c).unwrap_or((c, c));
+        if cand[open.len_utf8()..].contains(close) && !cand.ends_with(close) {
+            break;
+        }
+        from += c.len_utf8();
+        cand = &cand[c.len_utf8()..];
+    }
+    let cand = trim_trailing(cand);
+    if cand.contains(['/', '\\']) && has_path_evidence(cand) {
+        out.push(from..from + cand.len());
+    }
 }
 
 /// A run cut at its first `:` unless that colon is a drive letter's or starts a line suffix.
@@ -265,7 +284,8 @@ fn link_line(line: &str, out: &mut String) {
     let mut i = 0;
     while i < bytes.len() {
         let skip = match bytes[i] {
-            b'\\' => Some((i + 2).min(bytes.len())),
+            // The escape covers the whole next character, which may be wider than a byte.
+            b'\\' => Some(line[i + 1..].chars().next().map_or(bytes.len(), |c| i + 1 + c.len_utf8())),
             b'`' => {
                 let n = bytes[i..].iter().take_while(|&&b| b == b'`').count();
                 let ticks = &line[i..i + n];

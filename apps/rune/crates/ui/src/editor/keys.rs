@@ -24,6 +24,10 @@ pub enum Outcome {
 impl Editors {
     /// One key in `path`'s editor.
     pub fn key(&mut self, path: &str, key: &KeyEvent) -> Outcome {
+        if self.is_save_shortcut(key) {
+            self.save(path);
+            return Outcome::Handled;
+        }
         let m = key.mods;
         let word = m.cmd || m.ctrl || m.alt;
         let page = self.panes.get(path).map_or(20, |p| p.page.max(1));
@@ -70,10 +74,18 @@ impl Editors {
     /// A key in `path`'s find, replace or go-to-line field: the find and save chords still reach
     /// the editor (`editorFindKeymap` binds them on the panel too); other keys are the field's.
     pub fn field_chord(&mut self, path: &str, key: &KeyEvent) -> Outcome {
+        if self.is_save_shortcut(key) {
+            self.save(path);
+            return Outcome::Handled;
+        }
         match command_char(key) {
             Some(c @ ('f' | 'h' | 'g' | 's')) => self.chord(path, c, key.mods),
             _ => Outcome::Ignored,
         }
+    }
+
+    fn is_save_shortcut(&self, key: &KeyEvent) -> bool {
+        self.save_shortcut.as_ref().is_some_and(|s| (s.matches)(key))
     }
 
     fn chord(&mut self, path: &str, c: char, m: rune::Mods) -> Outcome {

@@ -50,6 +50,38 @@ export const AUTOMATIONS: Surface[] = [
     INSPECTOR
   ]),
   automation(
+    'inspector-fields',
+    'Trigger Once, next runs, agent limits and MCP arguments',
+    { journey: 'starter' },
+    [
+      DETAIL,
+      EDITOR,
+      step(
+        'e-trigger',
+        [click(css('[data-testid="rf__node-trigger"]'))],
+        see('Trigger', 'Runs', 'When you run it')
+      ),
+      // Both clients keep the other run mode inside the Runs select. Clicking
+      // the current value opens it.
+      step(
+        'f-schedule',
+        [click(txt('When you run it')), click(txt('On a schedule'))],
+        see('Cron', 'Next runs')
+      ),
+      step('g-once', [click(txt('Cron')), click(txt('Once'))], see('Run at')),
+      step(
+        'h-agent',
+        [click(label('Add a step')), click(txt('Agent'))],
+        see('Timeout', 'Max attempts')
+      ),
+      step(
+        'i-mcp',
+        [click(label('Add a step')), click(txt('MCP tool'))],
+        see('Arguments', 'Add argument')
+      )
+    ]
+  ),
+  automation(
     'discard',
     'Discard unsaved automation changes confirm',
     { overlay: ['components/automations/canvas/AutomationEditor.tsx'] },
@@ -93,7 +125,12 @@ export const AUTOMATIONS: Surface[] = [
     'add-node',
     'Add a step menu',
     { overlay: ['components/automations/canvas/palette/AddNodeMenu.tsx'] },
-    [DETAIL, EDITOR, step('e-menu', [click(label('Add a step'))], see('Actions', 'Logic', 'Data'))]
+    [
+      DETAIL,
+      EDITOR,
+      step('e-menu', [click(label('Add a step'))], see('Actions', 'Logic', 'Data')),
+      step('f-search', [type('zzz')], see('No step matches.'))
+    ]
   ),
   {
     id: 'automations.add-node-sheet',

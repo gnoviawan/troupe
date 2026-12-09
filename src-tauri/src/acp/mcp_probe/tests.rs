@@ -388,3 +388,58 @@ fn a_listed_tool_keeps_its_input_schema_on_the_wire() {
         })
     );
 }
+
+/// A server whose `initialize` declares a title, website and icons
+/// (MCP 2025-11-25 `serverInfo`), one of them with a forbidden scheme.
+#[derive(Clone)]
+struct DeclaringServer;
+
+impl rmcp::ServerHandler for DeclaringServer {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        use rmcp::model::{Icon, IconTheme, Implementation, ServerCapabilities, ServerConfig};
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("wonder", "1.0.0")
+                .with_title("  Wonder\n Design  ")
+                .with_website_url("https://wonder.example.com/docs")
+                .with_icons(vec![
+                    Icon::new("https://cdn.example.com/wonder.png")
+                        .with_mime_type("image/png")
+                        .with_sizes(vec!["48x48".to_string()])
+                        .with_theme(IconTheme::Dark),
+                    Icon::new("javascript:alert(1)"),
+                    Icon::new("file:///etc/passwd"),
+                ]),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_connected_probe_reports_the_servers_trimmed_server_info() {
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        if let Ok(running) = rmcp::service::serve_server(DeclaringServer, tokio::io::split(server_io)).await {
+            let _ = running.waiting().await;
+        }
+    });
+    let running = serve_client(client_config(), tokio::io::split(client_io))
+        .await
+        .expect("initialize");
+    let info = server_info_of(&running).expect("server info");
+    let _ = running.cancel().await;
+    assert_eq!(info.title.as_deref(), Some("Wonder Design"));
+    assert_eq!(info.website_url.as_deref(), Some("https://wonder.example.com/docs"));
+    assert_eq!(info.icons.len(), 1, "only the https icon survives: {:?}", info.icons);
+    assert_eq!(info.icons[0].src, "https://cdn.example.com/wonder.png");
+    assert_eq!(info.icons[0].theme.as_deref(), Some("dark"));
+    assert_eq!(info.icons[0].sizes, vec!["48x48".to_string()]);
+
+    let wire = serde_json::to_value(ProbeResult::connected(Vec::new(), Some(info))).unwrap();
+    assert_eq!(wire["serverInfo"]["websiteUrl"], "https://wonder.example.com/docs");
+    assert_eq!(wire["serverInfo"]["icons"][0]["mimeType"], "image/png");
+}
+
+#[test]
+fn a_disconnected_probe_has_no_server_info_on_the_wire() {
+    let wire = serde_json::to_value(ProbeResult::disconnected("down")).unwrap();
+    assert!(wire.get("serverInfo").is_none(), "{wire}");
+}

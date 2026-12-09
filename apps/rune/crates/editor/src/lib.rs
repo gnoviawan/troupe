@@ -15,6 +15,7 @@
 
 pub mod find;
 pub mod highlight;
+pub mod matching;
 mod history;
 mod motion;
 mod recut;
@@ -26,6 +27,8 @@ mod buffer_tests;
 mod find_tests;
 #[cfg(test)]
 mod highlight_tests;
+#[cfg(test)]
+mod matching_tests;
 #[cfg(test)]
 mod wrap_tests;
 

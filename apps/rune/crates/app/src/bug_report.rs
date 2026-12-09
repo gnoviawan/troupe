@@ -45,6 +45,11 @@ pub struct BugReportUi {
     opened: u64,
     /// A fallback waiting for the next frame's clipboard and browser: the markdown and the URL.
     fallback: Option<(String, String, Cause, Option<String>)>,
+    /// Each success toast's id with the issue its "Open issue" opens: one entry per filed
+    /// report, so a toast still up keeps its own issue when another report is filed.
+    issue_toasts: std::collections::BTreeMap<u64, String>,
+    /// The filed issue "Open issue" asked for, opened on the next frame.
+    pub(crate) open_issue: Option<String>,
     /// Every request sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(Step, HttpRequest)>,
@@ -148,8 +153,10 @@ impl State {
         };
         let (cause, reason) = match outcome {
             Some(Outcome::Submitted { issue_url }) => {
-                log::info!("[bug-report-api.submitBugReport] submit_bug_report filed issue {issue_url}");
-                self.toasts.push(self.now, ToastKind::Success, "Bug report filed", Some("The GitHub issue was created."));
+                log::info!("[bug-report-api.submitBugReport] submit_bug_report filed an issue");
+                let id = self.toasts.push(self.now, ToastKind::Success, "Bug report filed", Some("The GitHub issue was created."));
+                self.toasts.action(id, "Open issue");
+                self.bug.issue_toasts.insert(id, issue_url);
                 self.close(KEY);
                 return;
             }
@@ -165,6 +172,11 @@ impl State {
     /// Runs a waiting fallback: the report onto the clipboard, the prefilled issue in the
     /// browser, and the toast that says so. The dialog stays open.
     pub(crate) fn bug_report_tick(&mut self, tx: &mut Tx) {
+        if let Some(url) = self.bug.open_issue.take()
+            && let Err(e) = tx.open_url(&url)
+        {
+            log_boundary(&format!("opening the filed issue failed ({e})"));
+        }
         let Some((body, url, cause, reason)) = self.bug.fallback.take() else { return };
         tx.copy(body);
         let opened = match tx.open_url(&url) {
@@ -181,6 +193,15 @@ impl State {
             ("Report copied to clipboard", format!("{why} The browser could not be opened — paste the report into a new GitHub issue."))
         };
         self.toasts.push(self.now, ToastKind::Info, title, Some(&detail));
+    }
+}
+
+impl State {
+    /// The success toast's "Open issue" (`openerApi.openUrlWithSystemBrowser(issueUrl)`).
+    pub(crate) fn run_bug_issue_toast(&mut self, toast: u64) {
+        let Some(url) = self.bug.issue_toasts.remove(&toast) else { return };
+        self.toasts.dismiss(toast);
+        self.bug.open_issue = Some(url);
     }
 }
 

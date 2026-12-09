@@ -309,3 +309,39 @@ fn picker_fields_survive_a_picker_closed_under_them() {
     crate::github_view::create_name(&mut s);
     crate::github_view::create_description(&mut s);
 }
+
+#[test]
+fn a_branch_copy_tick_expires_after_one_and_a_half_seconds() {
+    let mut s = on_alpha();
+    s.now = 10.0;
+    s.github_item_ui(&pr()).branch_copied_until = Some(11.5);
+    assert!(!s.github_branch_copy_tick(), "the Check stays until 1.5 s");
+    s.now = 11.5;
+    assert!(s.github_branch_copy_tick());
+    assert!(s.github_item_ui(&pr()).branch_copied_until.is_none());
+}
+
+#[test]
+fn the_pr_header_copies_the_head_branch_name() {
+    let mut s = on_alpha();
+    s.github_tick();
+    answer_all(&mut s);
+    s.github_tick();
+    answer_all(&mut s);
+    let row = s.github.cache.list("/w/alpha").data.unwrap().items[0].clone();
+    s.github_open_item("/w/alpha", &row);
+    s.github_tick();
+    answer_all(&mut s);
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let button = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("github-copy-branch")).expect("Copy branch name");
+    assert_eq!(button.label.as_deref(), Some("Copy branch name feature/x"));
+    assert_eq!(button.help.as_deref(), Some("Copy branch name"));
+    assert!((button.rect[2] - 24.0).abs() < 1.0, "desktop copy control is 24 px, width {}", button.rect[2]);
+    crate::tests::tap(&mut rt, "github-copy-branch");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("feature/x"));
+    let copied = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("github-copy-branch")).expect("copied");
+    assert_eq!(copied.label.as_deref(), Some("Branch name copied"));
+    assert_eq!(copied.help.as_deref(), Some("Copied"));
+}

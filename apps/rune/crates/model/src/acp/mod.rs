@@ -100,6 +100,8 @@ mod setup_error_tests;
 mod spawn_env;
 mod splice;
 pub mod subagent;
+#[cfg(test)]
+mod subagent_tests;
 pub mod subagent_update;
 #[cfg(test)]
 mod subagent_update_tests;
@@ -251,6 +253,10 @@ pub struct State {
     /// Per server id, the redacted reason a probe could not connect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_probe_error: BTreeMap<String, Value>,
+    /// Per server id, the trimmed `serverInfo` from a connected probe.
+    /// The icon route wants it back. Empty until a probe reports one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_server_info: BTreeMap<String, Value>,
     #[serde(
         default,
         rename = "mcpOAuthConnecting",

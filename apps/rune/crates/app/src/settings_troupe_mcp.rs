@@ -343,7 +343,7 @@ fn client_row(s: &State, t: &'static Tokens, client: &Client, activity: &[Activi
             }
             details = details.child(list);
         }
-        let mut foot = row().key("client-foot").w_full().gap(8.0).wrap().items_center().justify_between().child(quiet(t, words::NAME_NOTE));
+        let mut foot = row().key("client-foot").w_full().gap(8.0).flex_wrap().items_center().justify_between().child(quiet(t, words::NAME_NOTE));
         if can_change {
             let id = client.id.clone();
             foot = foot.child(small(t, "Remove from list", "client-forget").on_press(move |s: &mut State| s.troupe_mcp_forget(&id)));
@@ -372,7 +372,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
         (None, Some(url)) => Some(words::connect_prompt(&Target::Remote(url))),
         (None, None) => None,
     };
-    let mut works = row().key("works-with").gap(6.0).wrap().items_center().child(quiet(t, "Works with"));
+    let mut works = row().key("works-with").gap(6.0).flex_wrap().items_center().child(quiet(t, "Works with"));
     for app in words::WORKS_WITH {
         works = works.child(
             row()
@@ -411,7 +411,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
                         .border(0.5, c.border)
                         .child(text(prompt).font(mono(12.0, 400.0, 19.5)).color(c.foreground).wrap()),
                 )
-                .child(row().key("prompt-actions").gap(12.0).wrap().items_center().child(copy).child(quiet(t, note)));
+                .child(row().key("prompt-actions").gap(12.0).flex_wrap().items_center().child(copy).child(quiet(t, note)));
         }
         None => top = top.child(quiet(t, words::PROMPT_OFF)),
     }

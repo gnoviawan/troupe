@@ -34,6 +34,8 @@ pub(crate) struct Saved {
     pub(crate) key: Option<String>,
     /// The read is out: nothing is written until it lands.
     pub(crate) reading: bool,
+    /// Monotonic sequence number of the active `StoreRead`, so stale replies from an earlier mount are ignored.
+    pub(crate) read_seq: u64,
     /// A message Edit seeded this chat's composer: its draft is not saved.
     pub(crate) seeded: bool,
     /// The read failed: it is asked again at `retry_at` (keeping `seeded` and `touched`).
@@ -49,12 +51,17 @@ pub(crate) struct Saved {
     pub(crate) in_flight: bool,
     /// The text waiting for its write, and when the write is due (`State::now` seconds).
     pub(crate) waiting: Option<(String, f64)>,
+    /// Text the read brought back while the chat was starting again elsewhere: it goes to the
+    /// replacement's composer, or back here once the restart ends without one.
+    pub(crate) held: Option<String>,
 }
 
 /// Every composer's saved draft, by composer.
 #[derive(Debug, Default)]
 pub(crate) struct SavedDrafts {
     pub(crate) by_host: BTreeMap<Host, Saved>,
+    pub(crate) mounted: std::collections::BTreeSet<Host>,
+    pub(crate) next_read_seq: u64,
 }
 
 /// `PersistenceKeys.chatDraft`.
@@ -155,6 +162,25 @@ impl State {
     /// Returns when the next write is due.
     pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
         let shown: Vec<Host> = self.composer.attach.shown.borrow().clone();
+        let mut mounted_now: std::collections::BTreeSet<Host> = self
+            .chats_open_anywhere()
+            .into_iter()
+            .map(Host::Chat)
+            .collect();
+        for host in &shown {
+            if matches!(host, Host::Chat(_)) {
+                mounted_now.insert(host.clone());
+            }
+        }
+        let prev_mounted = std::mem::replace(&mut self.composer.saved.mounted, mounted_now);
+        let unmounted: Vec<Host> = prev_mounted
+            .difference(&self.composer.saved.mounted)
+            .cloned()
+            .collect();
+        for host in &unmounted {
+            self.invalidate_pending_attach_reads(host);
+            self.composer_unmount_seeded(host);
+        }
         let now = self.now;
         let mut next: Option<f64> = None;
         for host in shown {
@@ -171,6 +197,15 @@ impl State {
         }
         let hosts: Vec<Host> = self.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
+            if self.composer.saved.by_host.get(&host).is_some_and(|s| s.held.is_some()) {
+                // Held text waits for the restart; a restart that ended here gives it back.
+                if !self.restart_locked(&host)
+                    && let Some(text) = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take())
+                {
+                    self.restore_saved_text(&host, &text);
+                }
+                continue;
+            }
             // A composer with no draft in memory has nothing to save; never delete for it.
             let Some(text) = self.draft_text(&host) else { continue };
             let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
@@ -212,15 +247,19 @@ impl State {
 
     fn read_saved_draft(&mut self, host: Host, key: Option<String>) {
         let reading = key.is_some();
+        let mut seq = 0;
         if let Some(key) = &key {
+            self.composer.saved.next_read_seq += 1;
+            seq = self.composer.saved.next_read_seq;
             let device_key = self.device_key(key);
-            self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone()));
+            self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone(), seq));
         }
         // A retried read keeps what the first one learnt: a message Edit's `seeded`, and an
         // edit made before it, so a clear or send in between still counts.
         let saved = self.composer.saved.by_host.entry(host).or_default();
         saved.key = key;
         saved.reading = reading;
+        saved.read_seq = seq;
         saved.unread = false;
     }
 
@@ -235,11 +274,25 @@ impl State {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
+        self.saved_draft_read_seq(host, None, result);
+    }
+
     /// The saved draft came back: it fills a composer that is still empty and untouched. Text
     /// typed while the read was out stays and is written over the stored copy; a draft
     /// cleared or sent meanwhile is not brought back, and the stored copy is deleted.
-    pub(crate) fn saved_draft_read(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
-        let Some(saved) = self.composer.saved.by_host.get_mut(&host).filter(|s| s.reading) else { return };
+    pub(crate) fn saved_draft_read_seq(&mut self, host: Host, seq: Option<u64>, result: Result<Option<Value>, WsError>) {
+        let locked = self.restart_locked(&host);
+        let Some(saved) = self
+            .composer
+            .saved
+            .by_host
+            .get_mut(&host)
+            .filter(|s| s.reading && seq.is_none_or(|seq| s.read_seq == seq))
+        else {
+            return;
+        };
         let value = match result {
             Ok(reply) => crate::sync::stored_value(reply).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
             Err(e) => {
@@ -264,16 +317,39 @@ impl State {
             log::info!("[composer] kept the composer changed while the saved draft was read");
             return;
         }
+        if locked {
+            // The chat's Send already went to its restart: the text is not part of it, and the
+            // old chat's draft is cleared once the replacement opens. Hold it for that one.
+            log::info!("[composer] held a saved draft read while the chat starts again");
+            if let Some(saved) = self.composer.saved.by_host.get_mut(&host) {
+                saved.held = Some(value);
+            }
+            return;
+        }
+        self.restore_saved_text(&host, &value);
+    }
+
+    /// Whether `host` is a chat starting again elsewhere, so its composer is locked.
+    fn restart_locked(&self, host: &Host) -> bool {
+        matches!(host, Host::Chat(session) if self.restart_pending(session))
+    }
+
+    /// Fills `host`'s composer with saved text, if it is still empty.
+    pub(crate) fn restore_saved_text(&mut self, host: &Host, value: &str) {
+        if self.draft(host).is_some_and(|d| !field::doc_of(&d.edit).is_blank() || !d.edit.text.is_empty()) {
+            log::info!("[composer] kept a composer that has text over a saved draft");
+            return;
+        }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
-        let draft = self.draft_mut(&host);
-        draft.edit = field::edit_of(&ui::composer::parse_display(&value));
+        let draft = self.draft_mut(host);
+        draft.edit = field::edit_of(&ui::composer::parse_display(value));
         let end = draft.edit.text.len();
         draft.edit.set_caret(end);
-        self.composer_changed(&host);
+        self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only
         // listed when `/` is typed: list it now so the restored draft can be sent.
         if value.contains(ui::composer::doc::SKILL_START) {
-            self.fetch_skills_for(self.root_of(&host).unwrap_or_default());
+            self.fetch_skills_for(self.root_of(host).unwrap_or_default());
         }
     }
 
@@ -285,11 +361,37 @@ impl State {
         }
     }
 
-    /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set).
+    /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set) for the
+    /// lifetime of this chat mount.
     pub(crate) fn composer_draft_seeded(&mut self, host: &Host) {
         let saved = self.composer.saved.by_host.entry(host.clone()).or_default();
         saved.seeded = true;
         saved.waiting = None;
+        if matches!(host, Host::Chat(_)) {
+            self.composer.saved.mounted.insert(host.clone());
+        }
+    }
+
+    /// Unmounting a chat panel (`AgentChatPanel` in React) drops its per-mount `seedNonce`
+    /// suppression and any unsent edit seed in memory so reopening the chat saves new drafts
+    /// again without leaking the edited message into storage.
+    pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
+        if self
+            .composer
+            .saved
+            .by_host
+            .get(host)
+            .is_some_and(|s| s.seeded)
+        {
+            log::debug!(
+                "[composer] seeded chat unmounted; resetting draft suppression for {}",
+                host.key()
+            );
+            self.invalidate_pending_attach_reads(host);
+            self.cleanup_draft_attachments(host);
+            self.composer.saved.by_host.remove(host);
+            self.composer.drafts.remove(host);
+        }
     }
 
     /// A send with a skill pill whose path is unknown (a restored draft keeps only the name)

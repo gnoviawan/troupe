@@ -191,6 +191,42 @@ fn a_signed_device_session_is_ready_immediately_on_the_adopted_route() {
 }
 
 #[test]
+fn raced_adoption_keeps_the_authenticated_device_id() {
+    let lan = route("http://192.168.1.20:8080", RouteKind::Lan);
+    let tunnel = route("https://tunnel.example.com", RouteKind::Tunnel);
+    let mut host = Harness::with_config(vec![lan, tunnel], device_config());
+    host.step(Event::Start);
+    host.now = 0.250;
+    host.step(Event::Tick);
+    assert_eq!(host.opens.len(), 2, "both routes race");
+
+    host.probe_text(challenge());
+    let reply = json!({
+        "id":"route-probe-authenticate",
+        "ok":true,
+        "payload":{
+            "version":2,
+            "host":{"id":"host-1","displayName":"Host","publicSpki":"spki-1","generation":1},
+            "device":{"id":"registry-device","approval":"approved","access":"full-control"},
+            "capabilities":{"write":true,"hostLocal":false},
+            "historyMode":"server"
+        }
+    })
+    .to_string();
+    let outputs = host.probe_text(reply);
+    let authenticated = outputs
+        .iter()
+        .find_map(|output| match output {
+            Output::Authenticated(reply) => Some(reply),
+            _ => None,
+        })
+        .expect("the adopted winner reports authentication to the app");
+    let device = authenticated.device.as_ref().expect("route adoption keeps the current device");
+    assert_eq!(device.id, "registry-device");
+    assert_eq!(device.access, troupe_protocol::ws::DeviceAccess::FullControl);
+}
+
+#[test]
 fn no_race_configuration_is_the_unchanged_ws_machine() {
     let inner = WsClient::new(config());
     let mut client = RacingWsClient::new(inner, None);
