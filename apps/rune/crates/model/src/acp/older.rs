@@ -223,10 +223,45 @@ impl State {
         if let Some(origin) = super::older_band::splice_origin(&head.id) {
             return self.older_in_source_band(session_id, count, &head, origin, fx);
         }
-        let rows = super::history_install::renderable_rows(payload);
+        let rows: Vec<ChatMessage> = serde_json::from_value(
+            payload.get("messages").cloned().unwrap_or(Value::Array(Vec::new())),
+        )
+        .unwrap_or_default();
         // A head the payload cannot anchor is not the oldest message: the reader can scroll
         // up again (as React's `loadOlderMessages`), so nothing marks the chat at its oldest.
         let Some(oldest) = anchor_index(&rows, &head.id, host_seq_of(&head)) else {
+            // A follow-up page ends before the window head. Its rows are older
+            // history, not a failed anchor.
+            let head_seq = host_seq_of(&head);
+            let ends_before = head_seq.is_some_and(|head_seq| {
+                rows.iter().filter_map(|message| host_seq_of(message)).all(|seq| seq < head_seq)
+            });
+            if ends_before {
+                let visible = super::history_install::visible_only(rows);
+                if !visible.is_empty() {
+                    self.prepend_older(session_id, &head.id, visible, None);
+                } else if payload.get("exhausted").and_then(Value::as_bool) == Some(false) {
+                    if let Some(before) = head_seq.and_then(|head_seq| {
+                        payload
+                            .get("messages")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|message| message.get("seq").and_then(Value::as_f64))
+                            .filter(|seq| seq.is_finite() && *seq < head_seq)
+                            .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+                    }) {
+                        self.book.loading_older.insert(session_id.to_owned());
+                        fx.push(Effect::ReadSessionPayload {
+                            session_id: session_id.to_owned(),
+                            read: PayloadRead::OlderAt { before: before.floor() as u64, count },
+                        });
+                    }
+                } else if payload.get("exhausted").and_then(Value::as_bool) == Some(true) {
+                    self.mark_at_oldest(session_id, &head.id);
+                }
+                return;
+            }
             // React's `loadOlderMessages` returns `'failed'` for the same miss,
             // so the transcript can offer Try again.
             self.book.older_error.insert(session_id.to_owned());
@@ -251,10 +286,32 @@ impl State {
                 seq_anchored = Some(rows.iter().map(|row| row.id.clone()).collect());
             }
         }
-        let page = &rows[oldest.saturating_sub(count)..oldest];
+        let page = super::history_install::visible_only(
+            rows[oldest.saturating_sub(count)..oldest].to_vec(),
+        );
         // At the head of the chat's own band: a switched chat continues into
-        // the band spliced before it.
+        // the band spliced before it. A page of only hidden rows is not that
+        // head while the host says more stored messages exist.
         if page.is_empty() {
+            if payload.get("exhausted").and_then(Value::as_bool) == Some(false) {
+                let head_seq = host_seq_of(&head);
+                let floor = payload
+                    .get("messages")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|message| message.get("seq").and_then(Value::as_f64))
+                    .filter(|seq| seq.is_finite() && head_seq.is_none_or(|head| *seq < head))
+                    .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some(before) = floor {
+                    self.book.loading_older.insert(session_id.to_owned());
+                    fx.push(Effect::ReadSessionPayload {
+                        session_id: session_id.to_owned(),
+                        read: PayloadRead::OlderAt { before: before.floor() as u64, count },
+                    });
+                }
+                return;
+            }
             return self.newest_of_previous_band(session_id, count, &head.id, session_id, fx);
         }
         self.prepend_older(session_id, &head.id, page.to_vec(), seq_anchored);

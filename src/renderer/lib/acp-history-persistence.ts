@@ -175,6 +175,11 @@ export interface SessionPayload {
   models?: SessionModelState
   /** Seq of the newest record that contributed to the controls above. */
   controlsSeq?: number
+  /**
+   * True when this older page includes the first stored message. Absent on
+   * older hosts and on full payloads; a page that omits it is not the head.
+   */
+  exhausted?: boolean
 }
 
 /**

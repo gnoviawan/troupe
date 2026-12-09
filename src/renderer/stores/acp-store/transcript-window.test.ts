@@ -615,6 +615,60 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     ])
   })
 
+  it('(c0c) a hidden-only page does not end scroll-back while the host is not exhausted', async () => {
+    const sid = 's-hidden-page'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(5)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    const head = live[0]
+    const hiddenUser = {
+      id: 'h-user',
+      role: 'user' as const,
+      blocks: [],
+      streaming: false,
+      timestamp: 0,
+      seq: 1
+    }
+    const hiddenAgent = {
+      id: 'h-agent',
+      role: 'agent' as const,
+      blocks: [{ type: 'text' as const, text: 'greeting' }],
+      streaming: false,
+      timestamp: 1,
+      seq: 2
+    }
+    const earlier = {
+      id: 'm-early',
+      role: 'user' as const,
+      blocks: [{ type: 'text' as const, text: 'earlier' }],
+      streaming: false,
+      timestamp: 0,
+      seq: 0
+    }
+    vi.mocked(loadSessionPayloadBefore)
+      .mockResolvedValueOnce({
+        metadata: fakeMetadata(sid, 3),
+        messages: [hiddenUser, hiddenAgent, head],
+        exhausted: false
+      })
+      .mockResolvedValueOnce({
+        metadata: fakeMetadata(sid, 4),
+        messages: [earlier, hiddenUser, hiddenAgent, head],
+        exhausted: true
+      })
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('loaded')
+    expect(loadSessionPayloadBefore).toHaveBeenNthCalledWith(2, sid, 1, 2)
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid].map((message) => message.id)).toContain('m-early')
+    expect(useAcpStore.getState().messages[sid].some((message) => message.id === 'h-agent')).toBe(
+      false
+    )
+  })
+
   it('(c0b) a failed page read stays failed and does not read the full payload', async () => {
     const sid = 's-page-fail'
     seedSession(sid, 'agent-1', false)

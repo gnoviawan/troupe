@@ -26,17 +26,25 @@ impl State {
     /// Runs a history-open effect; any other effect comes back.
     pub(crate) fn run_history_effect(&mut self, effect: Effect) -> Option<Effect> {
         match &effect {
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::OlderAt { before, count } } => {
+                let payload = json!({
+                    "sessionId": session_id,
+                    "beforeSeq": before,
+                    "limit": count,
+                });
+                log::info!("[chat] older page before seq {before}");
+                self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::Payload(Box::new(effect)));
+            }
             Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
                 let head = self.chat.acp.messages.get(session_id).and_then(|list| list.first());
                 let spliced = head.is_some_and(|head| head.id.starts_with("switch-splice:"));
-                let stamped = head.is_some_and(|head| {
-                    head.host_seq.is_some()
-                        || head.id.starts_with("snapshot:")
-                        || head.id.starts_with("user:seq-")
+                // A live `turn:` or `msg-` row has no host seq yet. Its `seq` is a renderer counter.
+                let unstamped = head.is_some_and(|head| {
+                    head.host_seq.is_none() && (head.id.starts_with("turn:") || head.id.starts_with("msg-"))
                 });
                 let before = head
-                    .filter(|_| stamped)
-                    .and_then(|head| if head.host_seq.is_some() { head.host_seq } else { head.seq })
+                    .filter(|_| !unstamped)
+                    .and_then(|head| head.host_seq.or(head.seq))
                     .filter(|seq| seq.is_finite() && *seq >= 1.0);
                 if let (false, Some(before)) = (spliced, before) {
                     let payload = json!({
@@ -85,7 +93,11 @@ impl State {
         // A host built before the page route answers `unsupported`. Read the
         // full transcript and page from that, as React does. A failed page
         // read uses the same code with a different message and stays an error.
-        if let Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { .. } } = &effect {
+        if let Effect::ReadSessionPayload {
+            session_id,
+            read: PayloadRead::Older { .. } | PayloadRead::OlderAt { .. },
+        } = &effect
+        {
             if let Err(error) = &result {
                 if error.code == "unsupported" && !error.message.contains("failed to read session payload page") {
                     let payload = json!({ "sessionId": session_id });

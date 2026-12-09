@@ -39,6 +39,7 @@ import { forgetComposerSession, persistComposerOptions } from '../composer-optio
 import {
   acceptsSessionTranscriptEvents,
   cacheOptionsFromSession,
+  dropHiddenTranscriptTurns,
   dropPlanForSession,
   dropRecordKey,
   hasActiveAssistantTail,
@@ -95,7 +96,7 @@ import {
   anchorIndex,
   newestOfPreviousBand,
   olderInSourceBand,
-  renderableRows,
+  olderVisibleRows,
   spliceOrigin
 } from './switch-seam'
 import { createFlushClock, type FlushTier } from './transcript-flush-clock'
@@ -695,13 +696,60 @@ function hostSeqOf(message: ChatMessage): number | undefined {
  * position on `seq`.
  */
 function pageCursor(message: ChatMessage): number | undefined {
-  if (typeof message.hostSeq === 'number' && Number.isFinite(message.hostSeq)) {
-    return message.hostSeq
+  // A live bubble this client just sent stores a renderer counter in `seq`
+  // until the host echo stamps `hostSeq`. Every other row's `seq` is the host log.
+  const unstamped =
+    message.hostSeq === undefined &&
+    (message.id.startsWith('turn:') || message.id.startsWith('msg-'))
+  if (unstamped) return undefined
+  const seq = message.hostSeq ?? message.seq
+  return typeof seq === 'number' && Number.isFinite(seq) ? seq : undefined
+}
+
+/** Lowest host seq in a page, when it sits strictly before `cursor`. */
+function oldestSeqBelow(payload: SessionPayload, cursor: number | undefined): number | undefined {
+  let oldest: number | undefined
+  for (const message of payload.messages) {
+    if (typeof message.seq !== 'number' || !Number.isFinite(message.seq)) continue
+    if (cursor !== undefined && message.seq >= cursor) continue
+    if (oldest === undefined || message.seq < oldest) oldest = message.seq
   }
-  if (message.id.startsWith('snapshot:') || message.id.startsWith('user:seq-')) {
-    return typeof message.seq === 'number' && Number.isFinite(message.seq) ? message.seq : undefined
+  return oldest
+}
+
+/**
+ * A page of only hidden rows is not the start of the chat while the host
+ * says `exhausted` is false. Walk at most a few pages, ending each one at
+ * the oldest raw seq, until a visible row appears or the host reaches the head.
+ */
+async function visiblePagePastHidden(
+  sessionId: string,
+  head: ChatMessage,
+  count: number,
+  first: SessionPayload
+): Promise<ChatMessage[]> {
+  let payload = first
+  let cursor = pageCursor(head) ?? hostSeqOf(head)
+  for (let hop = 0; hop < 8; hop++) {
+    const anchored = olderVisibleRows(payload, head.id, hostSeqOf(head), count)
+    if (anchored && anchored.length > 0) return anchored
+    // The count window can be only the hidden turn. Visible rows further
+    // before the head on this page are still this scroll-back.
+    const rawIndex = anchorIndex(payload.messages, head.id, hostSeqOf(head))
+    const further =
+      rawIndex > 0
+        ? dropHiddenTranscriptTurns(payload.messages.slice(0, rawIndex)).slice(-count)
+        : dropHiddenTranscriptTurns(payload.messages).slice(-count)
+    if (further.length > 0) return further
+    if (payload.exhausted !== false) return []
+    const floor = oldestSeqBelow(payload, cursor)
+    if (floor === undefined || cursor === undefined || floor >= cursor) return []
+    const next = await loadSessionPayloadBefore(sessionId, floor, count)
+    if (!next) return []
+    cursor = floor
+    payload = next
   }
-  return undefined
+  return []
 }
 
 /**
@@ -1126,14 +1174,8 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         } else {
           // Hidden turns never render — the backfill window must not resurrect the
           // greeting prefix when scrolling to the transcript head.
-          const fullMessages = renderableRows(payload)
-          // An id miss means the live head is a locally-created bubble (`msg-*`
-          // streams, whose twins carry `snapshot:*`/`user:seq-*` ids), or a
-          // persisted install whose tail fold minted a window-local `snapshot:` id
-          // before the backend deepened tail windows to a fold boundary. The seq
-          // anchor finds the persisted bubble that contains the head's host seq.
-          const oldestIdx = anchorIndex(fullMessages, head.id, hostSeqOf(head))
-          if (oldestIdx === -1) {
+          const visibleOlder = olderVisibleRows(payload, head.id, hostSeqOf(head), count)
+          if (visibleOlder === null) {
             void logFrontendError({
               level: 'warn',
               source: 'acp.loadOlderMessages',
@@ -1141,22 +1183,24 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
             })
             return 'failed'
           }
-          if (fullMessages[oldestIdx].id !== head.id) {
+          const rawIndex = anchorIndex(payload.messages, head.id, hostSeqOf(head))
+          if (rawIndex >= 0 && payload.messages[rawIndex].id !== head.id) {
             void logFrontendError({
               level: 'warn',
               source: 'acp.loadOlderMessages',
-              message: `Oldest live message id for session ${sessionId} missing from persisted payload; anchored scroll-back by seq at index ${oldestIdx}`
+              message: `Oldest live message id for session ${sessionId} missing from persisted payload; anchored scroll-back by seq at index ${rawIndex}`
             })
-            if (head.hostSeq === undefined) persistedIds = new Set(fullMessages.map((m) => m.id))
+            if (head.hostSeq === undefined)
+              persistedIds = new Set(payload.messages.map((m) => m.id))
           }
-          older = fullMessages.slice(Math.max(0, oldestIdx - count), oldestIdx)
+          older = visibleOlder
         }
         if (older === null) return 'failed'
         // At the head of a band: a switched chat continues into the band spliced
         // before it.
         const crossedSeam = older.length === 0
         const seqAnchoredIds = crossedSeam ? null : persistedIds
-        const page = crossedSeam
+        let page = crossedSeam
           ? await newestOfPreviousBand(
               get().agentSwitches[sessionId] ?? [],
               sessionId,
@@ -1164,7 +1208,13 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
               count
             )
           : older
+        // Hidden-only rows are not the chat head while the host still has
+        // older stored messages (`exhausted: false`).
+        if (page.length === 0 && payload?.exhausted === false && !origin) {
+          page = await visiblePagePastHidden(sessionId, head, count, payload)
+        }
         if (page.length === 0) {
+          if (payload?.exhausted === false && !origin) return 'ok'
           // Nothing older anywhere: this head is the start of the chat.
           noteHistoryHead(sessionId, head.id)
           return 'head'

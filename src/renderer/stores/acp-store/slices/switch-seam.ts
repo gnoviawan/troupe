@@ -40,6 +40,23 @@ export function renderableRows(payload: SessionPayload): ChatMessage[] {
 }
 
 /**
+ * Visible rows older than the window head. The head is found on the raw page,
+ * so a leading hidden turn cannot swallow it. Hidden rows in the slice are
+ * then dropped. `null` when the head is not in the page.
+ */
+export function olderVisibleRows(
+  payload: SessionPayload,
+  headId: string,
+  hostSeq: number | undefined,
+  count: number
+): ChatMessage[] | null {
+  const raw = normalizeUserMessages(payload.messages)
+  const index = anchorIndex(raw, headId, hostSeq)
+  if (index < 0) return null
+  return dropHiddenTranscriptTurns(raw.slice(Math.max(0, index - count), index))
+}
+
+/**
  * Index of the payload row that holds a window head: by id, else the last row
  * at or below the head's host seq (a live bubble whose persisted twin carries
  * another id). -1 when neither anchors.
