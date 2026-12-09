@@ -13,7 +13,8 @@ import type {
   ToolCall
 } from '@/lib/acp-api'
 import { acpHistoryApi } from '@/lib/acp-history-api'
-import { AcpTransportError, getAcpTransport } from '@/lib/acp-transport'
+import { getAcpTransport } from '@/lib/acp-transport'
+import { AcpTransportError } from '@/lib/acp-transport/types'
 import { persistenceApi } from '@/lib/api'
 import { replaceSelectionContextsWithMarkers } from '@/lib/composer/selection-context'
 import { replaceToolTokensWithLabels } from '@/lib/composer/tool-tokens'
@@ -1046,8 +1047,17 @@ export async function loadSessionPayloadBefore(
     if (mode === 'tauri_store') return await acpHistoryApi.getBefore(id, beforeSeq, limit)
     return null
   } catch (error) {
-    if (error instanceof AcpTransportError && error.code === 'unsupported') return null
     const message = error instanceof Error ? error.message : String(error)
+    // A host with no page route answers `unsupported` for the request type.
+    // A page that failed to read uses the same code with this message, and
+    // the chat shows Try again instead of loading the whole transcript.
+    if (
+      error instanceof AcpTransportError &&
+      error.code === 'unsupported' &&
+      !message.includes('failed to read session payload page')
+    ) {
+      return null
+    }
     if (/unknown command|not implemented/i.test(message)) return null
     throw error
   }
