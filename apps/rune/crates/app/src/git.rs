@@ -530,6 +530,10 @@ impl State {
         if self.status != client::link::Status::Live {
             return None;
         }
+        // A worktree picked during a write resets its commit box now, not over what is typed next.
+        if let Some(cwd) = self.git_cwd() {
+            self.git_reset_drafts(&cwd);
+        }
         // `unstageFiles` awaits each path's write before the next: a read sent between them
         // holds `.git/index.lock` and fails the next write, so reads wait for the batch.
         if self.git.mutating {
@@ -552,15 +556,14 @@ impl State {
             let first = self.git.read.as_ref().is_none_or(|(read, _)| *read != cwd);
             self.git.read = Some((cwd.clone(), self.now));
             if first {
-                self.git_reset_drafts(&cwd);
                 self.git_step(Event::WatchDiffStat(cwd.clone()));
                 self.git_step(Event::FetchStashes(cwd.clone()));
                 self.git_step(Event::FetchBranches(cwd.clone()));
-                if let Some(folder) = folder.as_ref().filter(|f| normalize_path(f) != normalize_path(&cwd)) {
-                    self.git_step(Event::FetchCommitContext(folder.clone()));
-                }
             }
             self.git_step(Event::RefreshWorkingCopy(cwd.clone()));
+            if let Some(folder) = folder.as_ref().filter(|f| normalize_path(f) != normalize_path(&cwd)) {
+                self.git_step(Event::FetchCommitContext(folder.clone()));
+            }
         }
         let tab_next = self.refresh_tab_cwds(&cwd);
         self.read_open_diffs();

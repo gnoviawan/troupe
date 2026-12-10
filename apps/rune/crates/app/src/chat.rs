@@ -285,7 +285,7 @@ impl State {
             last_error_code: None,
             last_error_data: None,
             background_commands: None,
-            rest: ["cwd", "projectId", "kind"]
+            rest: ["cwd", "projectId", "kind", "worktreePath", "worktreeBranch"]
                 .into_iter()
                 .filter_map(|k| Some((k.to_owned(), meta.get(k).filter(|v| !v.is_null())?.clone())))
                 .collect(),
@@ -369,6 +369,8 @@ impl State {
                 "cwd": launch.cwd,
                 "projectId": launch.project_id,
                 "agentConfigId": launch.config_id,
+                "worktreePath": launch.worktree.as_ref().map(|w| &w.path),
+                "worktreeBranch": launch.worktree.as_ref().map(|w| &w.branch),
             })
         };
         self.install_chat(session_id, meta);
