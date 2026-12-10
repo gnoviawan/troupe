@@ -21,6 +21,7 @@ impl State {
         let submit_id = tab_id.to_owned();
         let input = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 20.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(format!("browser-start-input-{tab_id}"))
             .role("textbox")
             .label("Open URL or localhost port")

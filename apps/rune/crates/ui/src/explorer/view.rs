@@ -425,6 +425,7 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
     let field = text_input(&x.name, sans(12.0, 400.0, 16.0))
         .key(NAME_KEY)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground.alpha(0.7))
         .color(c.foreground)

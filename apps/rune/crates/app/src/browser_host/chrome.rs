@@ -359,6 +359,7 @@ impl State {
         let (prev_id, next_id, close_id) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
         let input = text_input(&find.edit, sans(12.0, 400.0, 18.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(format!("browser-find-input-{tab_id}"))
             .role("searchbox")
             .label("Find in page")
@@ -616,6 +617,7 @@ impl State {
                 card = card.child(
                     text_input(&rt.prompt_edit, sans(13.0, 400.0, 20.0))
                         .single_line()
+                        .align_y(rune::Align::Center)
                         .key(format!("browser-dialog-input-{tab_id}"))
                         .role("textbox")
                         .label("Answer")
@@ -691,6 +693,7 @@ impl State {
             (tab_id.clone(), tab_id.clone(), tab_id.clone(), tab_id.clone(), tab_id.clone());
         let input = text_input(&pick.edit, sans(13.0, 400.0, 20.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key("browser-file-pick-input")
             .role("textbox")
             .label("Files")

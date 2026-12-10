@@ -40,6 +40,7 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, label: String, placeholder: &st
     };
     text_input(edit, font)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label)
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
