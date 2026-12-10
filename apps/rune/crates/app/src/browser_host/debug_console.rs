@@ -27,6 +27,7 @@ impl State {
         let close_id = tab_id.to_owned();
         let input = text_input(&rt.debug_edit, mono(12.0, 400.0, 17.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(format!("browser-debug-input-{tab_id}"))
             .role("textbox")
             .label("Debug console expression")

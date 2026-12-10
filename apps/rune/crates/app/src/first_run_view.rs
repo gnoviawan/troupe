@@ -78,6 +78,7 @@ fn field(t: &Tokens, edit: &rune::TextEdit, name: &str, mono_font: bool) -> El {
     let font = if mono_font { mono(14.0, 400.0, 20.0) } else { sans(14.0, 400.0, 20.0) };
     text_input(edit, font)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(name.to_owned())
         .color(c.foreground)
         .w_full()
@@ -342,6 +343,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
     let f = &s.first_run;
     let input = text_input(&f.token, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .secure()
         .key("access-token")
         .label("Access token")

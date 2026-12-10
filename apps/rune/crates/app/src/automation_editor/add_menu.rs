@@ -98,6 +98,7 @@ fn search(t: &Tokens, ed: &EditorUi) -> El {
     let c = &t.colors;
     let field = text_input(&ed.add_query, TEXT_SM)
         .single_line()
+        .align_y(rune::Align::Center)
         .key("automation-add-search")
         .label("Search steps")
         .placeholder("Search steps".to_owned(), c.muted_foreground)

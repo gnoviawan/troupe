@@ -248,6 +248,7 @@ fn name_field<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, label
     text_input(&x.name, sans(14.0, 400.0, 20.0))
         .key(PHONE_NAME_KEY)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)

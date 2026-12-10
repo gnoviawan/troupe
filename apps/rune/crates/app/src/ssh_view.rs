@@ -236,6 +236,7 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
         let (submit, cancel) = (tab.clone(), tab.clone());
         let field = text_input(&s.ssh.secret, sans(14.0, 400.0, 20.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .secure()
             .key("ssh-secret")
             .label(kind)
@@ -327,6 +328,7 @@ fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(
     let c = &t.colors;
     let mut input = text_input(edit, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key(key.to_owned())
         .label(label.to_owned())
         .color(c.foreground)

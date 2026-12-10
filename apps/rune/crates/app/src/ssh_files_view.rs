@@ -327,6 +327,7 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     };
     let input = text_input(&s.ssh.name, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("sftp-name")
         .label("Name")
         .color(c.foreground)

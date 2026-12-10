@@ -172,6 +172,9 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
         for item in menu::native_items() {
             app = app.menu_item(item);
         }
+        // A titlebar only so the view can hide the traffic lights while the rail is collapsed
+        // (`Cx::set_titlebar`); the window keeps its full-size content and drag regions.
+        app = app.titlebar(ui::shell::mac_titlebar());
         if switch_back::offered() {
             // The app menu (no `.menu(..)`), where macOS apps put a mode switch.
             app = app.menu_item(rune::MenuItem::new(switch_back::LABEL, switch_back::switch_back).id("switch-back-to-classic"));

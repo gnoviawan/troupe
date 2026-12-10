@@ -567,6 +567,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
             .color(c.foreground)
             .single_line()
+            .align_y(rune::Align::Center)
             .grow(1.0)
             .min_w(0.0)
             .on_edit_menu(move |s: &mut S| (lenses.reader_mut)(s).picks.other(&qid))

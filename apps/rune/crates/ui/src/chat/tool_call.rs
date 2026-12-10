@@ -633,9 +633,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
             vec![result_block(t, &words, lang)]
         };
         body = body.child(
+            // No `w_full`: a full width plus the 16 pt inset ran every open result 16 pt past
+            // the column. A column child stretches to what the margin leaves.
             col()
                 .key(format!("{key}-detail"))
-                .w_full()
+                .min_w(0.0)
                 .ml(16.0)
                 .gap(6.0)
                 .px(8.0)
@@ -664,7 +666,7 @@ fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
         let spans = vec![rune::Span::new(shown.len() - words.len(), shown.len()).color(c.foreground).weight(500.0)];
         text(shown).font(font).color(c.muted_foreground).spans(spans).wrap()
     };
-    col().key(format!("{key}-answer")).w_full().ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
+    col().key(format!("{key}-answer")).min_w(0.0).ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
 }
 
 /// `ACTIVITY_PHRASES`: the one and many forms of each category, in `ACTIVITY_CATEGORY_RULES`
