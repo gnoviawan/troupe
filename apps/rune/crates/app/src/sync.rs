@@ -1355,7 +1355,7 @@ impl State {
                 }
                 ui::workspace::Request::NewTerminalWith { pane, shell } => {
                     log::info!("[term] new tab menu opens a terminal with a detected shell");
-                    self.spawn_terminal_with(Some(pane), None, Some(shell));
+                    self.open_terminal(Some(pane), Some(shell));
                 }
                 ui::workspace::Request::DetectShells => self.detect_shells(),
                 ui::workspace::Request::SaveAndClose { path, .. } => self.save_and_close(path),

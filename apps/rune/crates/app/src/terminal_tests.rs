@@ -719,3 +719,36 @@ fn a_refused_new_terminal_titles_its_toast_with_the_error_or_the_fallback() {
         assert_eq!(toasts, [(title.to_owned(), None)], "{message:?}");
     }
 }
+
+/// The `+` menu's detected-shell pick goes through New terminal too (`handleAddTerminal(pane,
+/// shell)` -> `handleCreateTerminalInPane`), so the cap shows the host's limit message (#2700).
+#[test]
+fn a_detected_shell_from_the_new_tab_menu_refused_at_the_cap_toasts_the_limit_message() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(7, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    assert!(s.workspace_settled());
+    s.terms.sent.clear();
+    let pane = s.workspace.tree().active_pane_id.clone();
+    s.workspace.new_tab(ui::workspace::Request::NewTerminalWith { pane, shell: "/bin/zsh".into() });
+    s.run_workspace_requests();
+    let (call, payload) = s
+        .terms
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            client::terminal::Command::Call { call, kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, payload, .. } => {
+                Some((*call, payload.clone()))
+            }
+            _ => None,
+        })
+        .expect("a spawn");
+    assert_eq!(payload["shell"], "/bin/zsh", "the picked shell");
+    let limit = "Terminal limit reached (10 per project, 30 total): this project is at its limit";
+    s.terminal_output(client::terminal::Output::Reply {
+        call,
+        result: Err(client::terminal::TermError { code: "TERMINAL_LIMIT".into(), message: limit.into() }),
+    });
+    let toasts: Vec<(String, Option<String>)> = s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect();
+    assert_eq!(toasts, [(limit.to_owned(), None)]);
+}
