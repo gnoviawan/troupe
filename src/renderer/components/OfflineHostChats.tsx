@@ -52,9 +52,12 @@ export function OfflineHostChats({
 
   useEffect(() => {
     if (!matchingRequestedChatId) return
-    setSelectedChatId(matchingRequestedChatId)
+    if (selectedChatId !== matchingRequestedChatId) {
+      setSelectedChatId(matchingRequestedChatId)
+      return
+    }
     onRequestedChatConsumed?.()
-  }, [matchingRequestedChatId, onRequestedChatConsumed])
+  }, [matchingRequestedChatId, selectedChatId, onRequestedChatConsumed])
 
   return (
     <section
