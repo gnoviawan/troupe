@@ -697,7 +697,14 @@ for (const restored of ['allow', 'view-only'] as const) {
       ).toBeVisible()
 
       await server.restart(restored)
-      await page.getByRole('button', { name: 'Try again' }).click()
+      // The explicit retry races the transport's own host-offline probe: if a
+      // `/health` probe lands first, the socket authenticates, the page
+      // reloads onto the restored host, and the button is already gone. Either
+      // path must land on the workspace.
+      const tryAgain = page.getByRole('button', { name: 'Try again' })
+      if (await tryAgain.isVisible().catch(() => false)) {
+        await tryAgain.click().catch(() => {})
+      }
       await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible()
       await expect(page.locator('[aria-label^="Project: proj-remote"]').first()).toBeVisible()
     } finally {

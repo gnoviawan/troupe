@@ -140,5 +140,6 @@ enabled mode (`allow` and `view-only`):
   refused 403 `REMOTE_POLICY_OFF`, the `/ws` authenticate is refused
   `REMOTE_POLICY_OFF`, and the web client shows the "Turned off by your
   administrator" screen; `Try again` keeps it up while the policy is off, and
-  after the server restarts with remote access restored the same retry opens
-  the app with its projects.
+  after the server restarts with remote access restored the app opens with
+  its projects — via the explicit retry, or the transport's own host-offline
+  `/health` probe reconnecting first, whichever wins the race.
