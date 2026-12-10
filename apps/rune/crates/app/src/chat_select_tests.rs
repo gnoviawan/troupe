@@ -1,5 +1,5 @@
-//! The phone's message actions sheet and select-text mode, and dragging Save to Notes onto
-//! the Notes panel.
+//! The phone's message actions sheet and select-text mode, the desktop selection bar's
+//! Add to context and Save to Notes, and dragging Save to Notes onto the Notes panel.
 
 use rune::Runtime;
 use serde_json::json;
@@ -235,4 +235,173 @@ fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
     assert!(!present(&rt, "chat-selection-save-note"), "no Save to Notes chip");
     assert!(!rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut path saves nothing either");
     assert_eq!(excerpts(&rt.state), ["newer", "older"]);
+}
+
+/// A mouse click on a floating bar chip, as a reader makes it: the pointer moves there, a
+/// frame passes, then it presses and lets go with frames between.
+fn click_chip(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn clicking_save_to_notes_on_the_floating_bar_saves_the_selection() {
+    let mut rt = noted_chat();
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["Dragged", "newer", "older"]);
+    assert!(rt.state.chat.selection.held.is_none());
+}
+
+#[test]
+fn clicking_add_to_context_on_the_floating_bar_adds_a_context_pill() {
+    let mut rt = noted_chat();
+    click_chip(&mut rt, "chat-selection-add");
+    assert!(draft_text(&mut rt).starts_with("Dragged"), "the composer holds the selection as a context");
+    assert!(rt.state.chat.selection.held.is_none());
+}
+
+/// The chat with a multi-paragraph reply, a drag selecting across it as a reader does.
+fn drag_selected_chat() -> Runtime<State> {
+    drag_selected_chat_with(|_| {})
+}
+
+fn drag_selected_chat_with(before: impl Fn(&mut Runtime<State>)) -> Runtime<State> {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.layout.status = model::shell_layout::Status::Ready;
+        let session = s.chat.acp.sessions.get_mut(CHAT).expect("the chat");
+        session.rest.insert("projectId".into(), json!("p-a"));
+        let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0, "seq": 1.0,
+            "blocks": [{ "type": "text", "text": "First paragraph of the reply.\n\nSecond paragraph with **bold** text.\n\n- a list item\n- another item" }] });
+        s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
+        s.chat.loaded.insert(CHAT.into());
+        true
+    });
+    settle(&mut rt);
+    before(&mut rt);
+    let find = |rt: &Runtime<State>, p: &str| rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(p))).map(|e| e.rect).unwrap_or_else(|| panic!("{p} shows"));
+    let a = find(&rt, "First");
+    let b = find(&rt, "Second");
+    let (x0, y0) = (a[0] + 2.0, a[1] + a[3] / 2.0);
+    let (x1, y1) = (b[0] + 60.0, b[1] + b[3] / 2.0);
+    rt.pointer_move(x0, y0);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x0, y0);
+    rt.frame(1.0 / 60.0);
+    for n in 1..=8 {
+        let f = n as f32 / 8.0;
+        rt.pointer_move(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x1, y1);
+    settle(&mut rt);
+    rt
+}
+
+/// The chat in the left pane with another pane, the active one, beside it.
+fn split_beside(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        let first = s.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
+        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        true
+    });
+    settle(rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some("other"), "the other pane is the active one");
+}
+
+fn draft_text(rt: &mut Runtime<State>) -> String {
+    rt.state.draft_mut(&crate::composer::Host::Chat(CHAT.into())).edit.text.clone()
+}
+
+#[test]
+fn a_drag_selection_saves_to_notes_and_adds_to_context_from_the_bar() {
+    let mut rt = drag_selected_chat();
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"]);
+    let mut rt = drag_selected_chat();
+    click_chip(&mut rt, "chat-selection-add");
+    assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "the context pill is in the composer");
+}
+
+#[test]
+fn the_bar_acts_on_a_chat_in_a_pane_that_is_not_the_active_one() {
+    let mut rt = drag_selected_chat_with(split_beside);
+    assert!(present(&rt, "chat-selection-save-note"), "the bar shows over the selection");
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "Save to Notes saved it");
+    assert!(rt.state.chat.selection.held.is_none());
+
+    let mut rt = drag_selected_chat_with(split_beside);
+    click_chip(&mut rt, "chat-selection-add");
+    assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "Add to context put the pill in this chat's composer");
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane becomes the active one, the composer having the keyboard");
+}
+
+#[test]
+fn add_to_context_works_in_a_quick_chat() {
+    // A quick chat shows outside the pane workspace, so no pane's tab is it.
+    let mut rt = drag_selected_chat_with(|rt| {
+        rt.update_if(|s, _| {
+            s.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
+            s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(CHAT.into()));
+            s.workspace.close(&format!("chat-{CHAT}"));
+            true
+        });
+        settle(rt);
+        assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "no pane holds the quick chat");
+    });
+    assert!(!present(&rt, "chat-selection-save-note"), "a quick chat keeps no notes");
+    click_chip(&mut rt, "chat-selection-add");
+    assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "Add to context put the pill in the composer");
+}
+
+/// Cmd+L (Ctrl+L elsewhere), with Shift for Save to Notes, through the app's key handler.
+fn selection_key(rt: &mut Runtime<State>, shift: bool) -> bool {
+    let mac = rt.state.shortcuts.platform.mac;
+    let mods = rune::Mods { cmd: true, ctrl: !mac, shift, ..rune::Mods::default() };
+    let mut handled = false;
+    rt.update_if(|s, tx| {
+        handled = crate::keys::on_key(s, &rune::KeyEvent { key: rune::Key::Command('l'), mods }, tx);
+        handled
+    });
+    settle(rt);
+    handled
+}
+
+#[test]
+fn the_shortcuts_act_on_a_chat_in_a_pane_that_is_not_the_active_one() {
+    let mut rt = drag_selected_chat_with(split_beside);
+    assert!(selection_key(&mut rt, true), "Cmd/Ctrl+Shift+L is taken");
+    assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "and saved the selection");
+    let mut rt = drag_selected_chat_with(split_beside);
+    assert!(selection_key(&mut rt, false), "Cmd/Ctrl+L is taken");
+    assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "and added the selection");
+}
+
+#[test]
+fn cmd_c_copies_a_drag_selection_even_with_the_composer_focused() {
+    for focus_composer in [false, true] {
+        let clipboard = rune::clipboard::memory();
+        let mut rt = drag_selected_chat_with(|rt| {
+            rt.use_clipboard(&clipboard);
+            if focus_composer {
+                let key = format!("{}-field", crate::composer::Host::Chat(CHAT.into()).key());
+                rt.update_if(|_, tx| {
+                    tx.focus(key.clone(), true);
+                    true
+                });
+                settle(rt);
+            }
+        });
+        let mods = rune::Mods { cmd: true, ctrl: !rt.state.shortcuts.platform.mac, ..rune::Mods::default() };
+        rt.key(rune::KeyEvent { key: rune::Key::Command('c'), mods });
+        settle(&mut rt);
+        assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("First paragraph of the reply.\n\nSecond p"), "composer focused: {focus_composer}");
+    }
 }
