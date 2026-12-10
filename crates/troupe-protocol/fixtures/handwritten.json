@@ -1662,7 +1662,6 @@
       "id": "store-migrate-fixture",
       "type": "store_migrate_legacy_device",
       "payload": {
-        "legacyDeviceId": "legacy-device-fixture",
         "legacyToken": "legacy-token-fixture"
       }
     }

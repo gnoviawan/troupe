@@ -17,7 +17,7 @@ fn fixture() -> (Challenge, DeviceRegistry, Value) {
         consumed: false,
         policy: RemotePolicy::Unrestricted,
     };
-    let registry = DeviceRegistry { devices: vec![Device { id: "device".into(), name: "Device".into(), platform: "test".into(), first_seen: 0, last_seen: 0, access: Access::FullControl, approval: Approval::Approved, public_spki: key.clone(), credential_hash: B64.encode(Sha256::digest(b"credential")), revoked: false, approval_code_hash: None, origin: crate::web::auth::registry::DeviceOrigin::Paired }], ..Default::default() };
+    let registry = DeviceRegistry { devices: vec![Device { id: "device".into(), name: "Device".into(), platform: "test".into(), first_seen: 0, last_seen: 0, access: Access::FullControl, approval: Approval::Approved, public_spki: key.clone(), credential_hash: B64.encode(Sha256::digest(b"credential")), revoked: false, approval_code_hash: None, origin: crate::web::auth::registry::DeviceOrigin::Paired, legacy_device_id: None }], ..Default::default() };
     (challenge, registry, json!({"version":2,"credential":"credential","publicSpki":key,"signature":SIGNATURE,"clientInstanceId":"tab"}))
 }
 const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";

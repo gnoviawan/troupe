@@ -773,7 +773,6 @@ export type StoreDeviceWriteReply = {
 
 /** `store_migrate_legacy_device` request payload. */
 export type StoreMigrateLegacyDevicePayload = {
-  legacyDeviceId: string
   legacyToken: string
 }
 

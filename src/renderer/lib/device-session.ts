@@ -490,6 +490,29 @@ export async function isHostLegacyStoreMigrated(hostId: string | null): Promise<
   return Boolean(record && (record.legacyStoreMigrated || record.migrated))
 }
 
+/** Whether the host permanently refused legacy device-store migration (e.g. no recorded legacy id). */
+export async function isHostLegacyStoreMigrationRefused(hostId: string | null): Promise<boolean> {
+  if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
+  const record = await loadDeviceCredential(hostId).catch(() => undefined)
+  return Boolean(record?.legacyStoreMigrationRefused)
+}
+
+/**
+ * Durably stop retrying legacy device-store migration after a permanent host
+ * refusal (`STORE_NO_LEGACY_DEVICE`, `STORE_LEGACY_ALREADY_CLAIMED`,
+ * `forbidden`) without marking migration complete and without clearing any
+ * stored tokens or credentials.
+ */
+export async function markLegacyStoreMigrationRefused(hostId: string | null): Promise<boolean> {
+  if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
+  const record = await loadDeviceCredential(hostId).catch(() => undefined)
+  if (!isEnrolledRecord(record)) return false
+  if (!record.legacyStoreMigrationRefused && typeof saveDeviceCredential === 'function') {
+    await saveDeviceCredential(hostId, { ...record, legacyStoreMigrationRefused: true })
+  }
+  return true
+}
+
 /**
  * Durably record that one-shot eager legacy device-store migration finished
  * for `hostId`, and finalize shared-token clearing if all three web channels

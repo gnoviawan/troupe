@@ -457,11 +457,11 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "list_antigravity_usage"
         | "subagent_settings_get"
         | "store_read"
-        // Writes only to the caller's own `device/<v2DeviceId>/` partition;
-        // the handler enforces an approved signed v2 socket + valid legacy token.
-        | "store_migrate_legacy_device"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
+        // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
+        // host migration metadata; it requires write / full-control access.
+        "store_migrate_legacy_device" => Requirement::Write,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
             || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
         {

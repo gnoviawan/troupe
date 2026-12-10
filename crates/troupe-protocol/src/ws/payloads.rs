@@ -348,14 +348,12 @@ pub struct StoreDeleteReply {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StoreMigrateLegacyDevicePayload {
-    pub legacy_device_id: String,
     pub legacy_token: String,
 }
 
 impl std::fmt::Debug for StoreMigrateLegacyDevicePayload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StoreMigrateLegacyDevicePayload")
-            .field("legacy_device_id", &self.legacy_device_id)
             .field("legacy_token", &"[REDACTED]")
             .finish()
     }

@@ -43,6 +43,14 @@ pub struct Adopted {
     pub at_ms: u64,
 }
 
+/// Durable single-claim record for a migrated legacy device partition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MigratedDevicePartition {
+    pub to_device_id: String,
+    pub at_ms: u64,
+}
+
 /// The host-internal `host` envelope object (never reachable through a key).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,10 +73,10 @@ pub struct HostMeta {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deleted_revs: BTreeMap<String, u64>,
     /// Completed legacy-device to v2-device partition migrations, keyed by
-    /// `"<legacyDeviceId>/<v2DeviceId>"` (neither id can contain `'/'`) with
-    /// the completion timestamp in unix milliseconds.
+    /// `legacyDeviceId` so each legacy partition can be claimed by at most one
+    /// v2 device.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub migrated_device_partitions: BTreeMap<String, u64>,
+    pub migrated_device_partitions: BTreeMap<String, MigratedDevicePartition>,
 }
 
 /// Borrowed envelope for serialization (no clone of the map per write).

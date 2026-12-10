@@ -4,7 +4,7 @@ use crate::web::auth::{principal::{DevicePrincipal, RemoteAuth}, registry::{Acce
 
 fn approved_phone(dir: &tempfile::TempDir) -> Arc<RemoteAuth> {
     let auth = RemoteAuth::shared(dir.path().into()).unwrap();
-    auth.registry.write().upsert(dir.path(), Device { id: "phone".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired }).unwrap();
+    auth.registry.write().upsert(dir.path(), Device { id: "phone".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired, legacy_device_id: None }).unwrap();
     auth
 }
 
@@ -28,7 +28,7 @@ fn subscribe_payload() -> Value {
 async fn p1b_config_persisted_key_and_pending_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let auth = RemoteAuth::shared(dir.path().into()).unwrap();
-    auth.registry.write().upsert(dir.path(), Device { id: "phone".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired }).unwrap();
+    auth.registry.write().upsert(dir.path(), Device { id: "phone".into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired, legacy_device_id: None }).unwrap();
     let key = crate::web::push::vapid::VapidKey::load_or_create(dir.path(), "mailto:operator@example.com").unwrap().public_key();
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![]));

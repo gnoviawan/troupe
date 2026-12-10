@@ -681,7 +681,6 @@ describe('store and terminal socket device-credential authentication', () => {
         migrateCalls += 1
         tokenDuringHostMigration = window.localStorage.getItem('termul.webAuthToken')
         expect(req.payload).toEqual({
-          legacyDeviceId: 'legacy-local-device',
           legacyToken: 'legacy-shared-token'
         })
         const prefix = 'device/legacy-local-device/'
@@ -790,7 +789,8 @@ describe('store and terminal socket device-credential authentication', () => {
       }
       if (req.type === 'store_migrate_legacy_device') {
         migrateCalls += 1
-        const marker = `${String(req.payload.legacyDeviceId)}/server-dev-uuid`
+        expect(req.payload).toEqual({ legacyToken: 'legacy-shared-token' })
+        const marker = 'legacy-local-device'
         if (hostMarkers.has(marker)) {
           return {
             id: req.id,
@@ -799,7 +799,7 @@ describe('store and terminal socket device-credential authentication', () => {
           }
         }
         hostMarkers.add(marker)
-        const prefix = `device/${String(req.payload.legacyDeviceId)}/`
+        const prefix = 'device/legacy-local-device/'
         let copied = 0
         for (const [k, v] of Array.from(hostStore.entries())) {
           if (!k.startsWith(prefix)) continue
@@ -964,6 +964,106 @@ describe('store and terminal socket device-credential authentication', () => {
     ).toBe(true)
     expect(isSharedTokenMigrated()).toBe(true)
     expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
+  })
+
+  it('clears nothing and stops retrying across reloads when host replies STORE_NO_LEGACY_DEVICE', async () => {
+    await seedCredential('host-a', 'server-dev-uuid', 'mig-no-legacy-cred')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-kept-token')
+    window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
+
+    expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
+
+    let migrateCalls = 0
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'mig-no-legacy-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => {
+      if (req.type === 'authenticate') {
+        return {
+          id: req.id,
+          ok: true,
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
+        }
+      }
+      if (req.type === 'store_migrate_legacy_device') {
+        migrateCalls += 1
+        expect(req.payload).toEqual({ legacyToken: 'legacy-kept-token' })
+        return {
+          id: req.id,
+          ok: false,
+          err: {
+            code: 'STORE_NO_LEGACY_DEVICE',
+            message: 'this device has no recorded legacy store partition'
+          }
+        }
+      }
+      if (req.type === 'store_read') {
+        return { id: req.id, ok: true, payload: { value: null, revision: 0 } }
+      }
+      return { id: req.id, ok: true, payload: {} }
+    }
+
+    // Boot 1: host refuses with STORE_NO_LEGACY_DEVICE -> client clears nothing and stops retrying.
+    const boot1 = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    expect(await boot1.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(await boot1.read<string>('shell-layout')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: shell-layout'
+    })
+    expect(migrateCalls).toBe(1)
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-kept-token')
+    expect(getWebAuthToken()).toBe('legacy-kept-token')
+    expect(credentialRecords.get('host-a')).toMatchObject({
+      legacyStoreMigrationRefused: true
+    })
+    expect(
+      (credentialRecords.get('host-a') as DeviceCredential | undefined)?.legacyStoreMigrated
+    ).toBeUndefined()
+
+    // Boot 2 (simulated full reload): still does NOT retry and still clears nothing.
+    const boot2 = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    expect(await boot2.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(migrateCalls).toBe(1)
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-kept-token')
   })
 
   it('rejects WebTerminalClient.connect when the socket closes during async credential lookup before authenticate is sent', async () => {

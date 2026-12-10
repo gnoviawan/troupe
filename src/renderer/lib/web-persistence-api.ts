@@ -30,7 +30,9 @@ import { findUnresolvedCommand, openCommand, resolveCommand } from './command-jo
 import {
   canUseDeviceSession,
   isHostLegacyStoreMigrated,
-  markLegacyStoreMigrated
+  isHostLegacyStoreMigrationRefused,
+  markLegacyStoreMigrated,
+  markLegacyStoreMigrationRefused
 } from './device-session'
 import { authenticatedHostReady } from './host-context'
 import { logFrontendError } from './log-api'
@@ -165,7 +167,10 @@ export function createWebPersistenceApi(opts?: {
       legacyMigrationDone = true
       return
     }
-    if (await isHostLegacyStoreMigrated(hostId)) {
+    if (
+      (await isHostLegacyStoreMigrated(hostId)) ||
+      (await isHostLegacyStoreMigrationRefused(hostId))
+    ) {
       legacyMigrationDone = true
       return
     }
@@ -180,7 +185,7 @@ export function createWebPersistenceApi(opts?: {
     try {
       const reply = await socket.request<StoreMigrateLegacyDeviceReply>(
         'store_migrate_legacy_device',
-        { legacyDeviceId, legacyToken }
+        { legacyToken }
       )
       if (reply?.done !== true) {
         throw new Error('host did not confirm legacy device store migration')
@@ -191,6 +196,21 @@ export function createWebPersistenceApi(opts?: {
       }
       legacyMigrationDone = true
     } catch (err) {
+      const code = isRecord(err) && typeof err.code === 'string' ? err.code : null
+      if (
+        code === 'STORE_NO_LEGACY_DEVICE' ||
+        code === 'STORE_LEGACY_ALREADY_CLAIMED' ||
+        code === 'forbidden'
+      ) {
+        legacyMigrationDone = true
+        await markLegacyStoreMigrationRefused(hostId).catch(() => undefined)
+        void logFrontendError({
+          level: 'warn',
+          source: 'WebPersistenceApi.legacyMigration',
+          message: `legacy device store migration permanently refused (${code}); stopping retries without clearing tokens`
+        })
+        return
+      }
       legacyMigrationFailedThisBoot = true
       void logFrontendError({
         level: 'warn',

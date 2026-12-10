@@ -18,6 +18,8 @@ export interface DeviceCredential {
   migrated?: boolean
   /** True once one-shot eager legacy device-store migration completed durably for this host. */
   legacyStoreMigrated?: boolean
+  /** True once the host permanently refused legacy device-store migration (e.g. no recorded legacy id); stops retrying without clearing tokens. */
+  legacyStoreMigrationRefused?: boolean
 }
 
 export type DeviceSecurityState = 'ready' | 'secureContextRequired'

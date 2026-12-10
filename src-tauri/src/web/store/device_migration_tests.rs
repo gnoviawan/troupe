@@ -88,15 +88,15 @@ fn migrates_every_legacy_key_including_acp_history_without_overwriting_v2_and_is
         Some(json!("proj-other"))
     );
 
-    // Durable completion marker is persisted under host metadata (not data).
+    // Durable single-claim completion marker is persisted under host metadata (keyed by legacy id).
     let disk = on_disk(&file);
     assert_eq!(
-        disk["host"]["migratedDevicePartitions"]["legacy-browser-id/v2-registry-id"],
-        json!(1000)
+        disk["host"]["migratedDevicePartitions"]["legacy-browser-id"],
+        json!({ "toDeviceId": "v2-registry-id", "atMs": 1000 })
     );
 
     // Delete a migrated v2 key, reopen store from disk, and re-run migration:
-    // second call must be a no-op and must NEVER resurrect the deleted key.
+    // second call by the same claiming v2 device must be a no-op and must NEVER resurrect the deleted key.
     assert!(store
         .delete("device/v2-registry-id/active-project", Precondition::default(), &v2, 1002)
         .unwrap());
@@ -118,15 +118,25 @@ fn migrates_every_legacy_key_including_acp_history_without_overwriting_v2_and_is
         None
     );
 
-    // A different v2 device can still migrate from the same legacy partition
-    // (markers are per-(legacy, v2) pair).
+    // A second v2 device trying to claim the same legacy partition MUST be refused,
+    // leaving its partition empty and the original claim intact.
     let v2_other = who("v2-second-id", "tab-2");
     let third = reloaded
         .migrate_legacy_device("legacy-browser-id", &v2_other, 3000)
-        .unwrap();
-    assert!(!third.already_done);
-    assert_eq!(third.copied, 6);
-    assert_eq!(third.skipped, 0);
+        .expect_err("second v2 device claiming same legacy id must be refused");
+    assert!(
+        matches!(third, StoreError::AlreadyClaimed(_)),
+        "expected AlreadyClaimed, got {third:?}"
+    );
+    assert_eq!(
+        reloaded.read("device/v2-second-id/active-project", &v2_other, 3001).unwrap().value,
+        None
+    );
+    let disk_after = on_disk(&file);
+    assert_eq!(
+        disk_after["host"]["migratedDevicePartitions"]["legacy-browser-id"],
+        json!({ "toDeviceId": "v2-registry-id", "atMs": 1000 })
+    );
 
     cleanup(&dir);
 }

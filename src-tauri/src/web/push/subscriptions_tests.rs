@@ -4,7 +4,7 @@ fn fixture() -> (tempfile::TempDir, std::sync::Arc<RemoteAuth>, DevicePrincipal)
     let dir = tempfile::tempdir().unwrap();
     let auth = RemoteAuth::shared(dir.path().into()).unwrap();
     for id in ["phone", "other"] {
-        auth.registry.write().upsert(dir.path(), Device { id: id.into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired }).unwrap();
+        auth.registry.write().upsert(dir.path(), Device { id: id.into(), name: "Phone".into(), platform: "web".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Paired, legacy_device_id: None }).unwrap();
     }
     let principal = DevicePrincipal::Device { device_id: "phone".into(), access: Access::ViewOnly, approval: Approval::Approved };
     (dir, auth, principal)
