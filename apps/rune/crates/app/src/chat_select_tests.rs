@@ -339,6 +339,8 @@ fn the_bar_acts_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     click_chip(&mut rt, "chat-selection-save-note");
     assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"], "Save to Notes saved it");
     assert!(rt.state.chat.selection.held.is_none());
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane becomes the active one, so the Notes panel shows the new note");
+    assert!(present(&rt, &format!("notes-list-{CHAT}")), "the Notes panel lists this chat's notes");
 
     let mut rt = drag_selected_chat_with(split_beside);
     click_chip(&mut rt, "chat-selection-add");
@@ -408,4 +410,31 @@ fn cmd_c_copies_a_drag_selection_even_with_the_composer_focused() {
         settle(&mut rt);
         assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("First paragraph of the reply.\n\nSecond p"), "composer focused: {focus_composer}");
     }
+}
+
+#[test]
+fn dragging_save_to_notes_from_an_inactive_pane_drops_into_that_chats_notes() {
+    let mut rt = drag_selected_chat_with(|rt| {
+        split_beside(rt);
+        rt.update_if(|s, _| {
+            s.save_message_note(CHAT, "older", false, None);
+            true
+        });
+        settle(rt);
+    });
+    let (cx, cy) = rt.find("chat-selection-save-note").expect("Save to Notes");
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.frame(1.0 / 60.0);
+    settle(&mut rt);
+    let list = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("notes-list-{CHAT}"))).expect("the press shows this chat's Notes").rect;
+    let (tx, ty) = (list[0] + list[2] / 2.0, list[1] + list[3] - 20.0);
+    for n in 1..=10 {
+        let f = n as f32 / 10.0;
+        rt.pointer_move(cx + (tx - cx) * f, cy + (ty - cy) * f);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(tx, ty);
+    settle(&mut rt);
+    assert_eq!(excerpts(&rt.state), ["older", "First paragraph of the reply.\n\nSecond p"], "the excerpt lands under the existing card");
 }

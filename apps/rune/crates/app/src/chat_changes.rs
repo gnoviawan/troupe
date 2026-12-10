@@ -429,7 +429,7 @@ impl State {
 
     /// Makes the pane holding `session`'s chat the active one, as a press inside it does: the
     /// selection bar floats above the panes, so a press on it reaches no pane.
-    fn focus_chat_pane(&mut self, session: &str) {
+    pub(crate) fn focus_chat_pane(&mut self, session: &str) {
         // The pane showing it: the one whose active tab is the chat.
         let pane = model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| {
             leaf.tabs.iter().any(|tab| {
