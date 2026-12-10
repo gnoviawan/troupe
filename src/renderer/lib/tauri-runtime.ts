@@ -67,6 +67,7 @@ let serverCapability: ServerCapabilityState = {
   retryCount: 0
 }
 const serverCapabilitySubscribers = new Set<() => void>()
+let capabilityProbeGeneration = 0
 
 function notifyServerCapabilitySubscribers(): void {
   for (const sub of serverCapabilitySubscribers) sub()
@@ -132,6 +133,7 @@ export function retryServerRemotePolicy(): void {
 
 export function refreshServerCapability(): void {
   if (isTauriContext()) return
+  ++capabilityProbeGeneration
   clearRetryTimer()
   serverCapability = {
     ...serverCapability,
@@ -158,6 +160,7 @@ export function primeServerCapability(): void {
   // arrives asynchronously from `remote_server_status` — keep it `'unresolved'`
   // here so desktop remote controls fail closed until that reply arrives.
   if (isTauriContext()) {
+    ++capabilityProbeGeneration
     clearRetryTimer()
     serverCapability = {
       admitted: true,
@@ -174,6 +177,7 @@ export function primeServerCapability(): void {
   }
   const remoteBase = getActiveRemoteHttpBase()
   if (!remoteBase && isHostedWebClient()) {
+    ++capabilityProbeGeneration
     clearRetryTimer()
     serverCapability = {
       ...serverCapability,
@@ -199,9 +203,11 @@ export function primeServerCapability(): void {
     resolved: false
   }
   notifyServerCapabilitySubscribers()
+  const generation = ++capabilityProbeGeneration
   const baseUrl = remoteBase ?? window.location.origin
   void fetch(`${baseUrl}/health`, { method: 'GET' })
     .then((res): Promise<HealthBody | null> => {
+      if (generation !== capabilityProbeGeneration) return Promise.resolve(null)
       // Trust only a 2xx JSON body with status === "ok" — a misconfigured
       // gateway returning 200 with a JSON-shaped error body must not be
       // treated as admitting writes. Return null on rejection paths; the
@@ -217,6 +223,7 @@ export function primeServerCapability(): void {
       return res.json() as Promise<HealthBody>
     })
     .then((body) => {
+      if (generation !== capabilityProbeGeneration) return
       const statusOk = body?.status === 'ok'
       const admitted = statusOk && body?.allowRemoteWrites === true
       const caseInsensitivePaths = body?.caseInsensitivePaths !== false
@@ -264,6 +271,7 @@ export function primeServerCapability(): void {
       notifyServerCapabilitySubscribers()
     })
     .catch((err) => {
+      if (generation !== capabilityProbeGeneration) return
       // Network/parse failure: stay fail-closed and schedule the next retry
       // so a transient boot failure (network blip, tunnel not yet up) recovers
       // without a page reload.
@@ -318,6 +326,7 @@ function scheduleRetry(count: number): number {
 }
 
 export function __resetServerCapabilityCache(): void {
+  ++capabilityProbeGeneration
   clearRetryTimer()
   serverCapability = {
     admitted: false,

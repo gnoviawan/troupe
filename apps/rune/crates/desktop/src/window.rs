@@ -86,16 +86,16 @@ pub fn load(path: &Path) -> Option<Frame> {
 
 /// The options the window opens with: hidden, at its minimum, and where `saved` was.
 pub fn options(saved: Option<&Frame>) -> WindowOptions {
-    WindowOptions {
-        visible: false,
-        min_size: Some(MIN_SIZE),
-        position: saved.map(|f| f.position),
-        physical_size: saved.map(|f| f.size),
+    let mut options = WindowOptions::default()
+        .visible(false)
+        .min_size(MIN_SIZE)
         // The macOS window is transparent, as `tauri.macos.conf.json` is, so the sidebar
         // material can show the desktop. The shell paints an opaque fill everywhere else.
-        transparent: cfg!(target_os = "macos"),
-        ..WindowOptions::default()
+        .transparent(cfg!(target_os = "macos"));
+    if let Some(f) = saved {
+        options = options.position(f.position).physical_size(f.size);
     }
+    options
 }
 
 pub fn chrome() -> Chrome {

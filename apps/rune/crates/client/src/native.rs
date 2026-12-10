@@ -138,6 +138,11 @@ impl<M: Machine> Driver<M> {
                         let _ = tx.send(Outgoing::Text(text));
                     }
                 }
+                Effect::Sign { socket, .. } => {
+                    let _ = self
+                        .events_tx
+                        .send(SocketEvent::Signed { socket, signature: None });
+                }
                 Effect::Close { socket } => {
                     if let Some(tx) = self.sockets.remove(&socket) {
                         let _ = tx.send(Outgoing::Close);
@@ -289,6 +294,58 @@ fn pump(
             }
         }
     }
+}
+
+/// Send one HTTP request to an absolute `url` with custom headers and return `(status, body)`.
+pub fn http_send_raw(
+    url: &str,
+    method: Method,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let network = |e: ureq::Error| e.to_string();
+    let mut response = match method {
+        Method::Get | Method::Delete => {
+            let mut builder = if method == Method::Get {
+                agent.get(url)
+            } else {
+                agent.delete(url)
+            };
+            builder = builder.header("Accept", "application/json");
+            for (name, value) in headers {
+                builder = builder.header(name, value);
+            }
+            builder.call().map_err(network)?
+        }
+        Method::Post | Method::Put => {
+            let mut builder = if method == Method::Post {
+                agent.post(url)
+            } else {
+                agent.put(url)
+            };
+            builder = builder.header("Accept", "application/json");
+            for (name, value) in headers {
+                builder = builder.header(name, value);
+            }
+            builder
+                .content_type("application/json")
+                .send(body.unwrap_or("").as_bytes())
+                .map_err(network)?
+        }
+    };
+    let status = response.status().as_u16();
+    let bytes = response.body_mut().read_to_vec().map_err(network)?;
+    Ok((status, bytes))
 }
 
 /// Send one HTTP request and read the Troupe body.

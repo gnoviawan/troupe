@@ -219,6 +219,12 @@ impl SavedHosts {
 
     #[must_use]
     pub fn find_by_url(&self, raw_url: &str, now: u64) -> Option<SavedHost> {
+        if let Ok(parsed) = Url::parse(raw_url)
+            && let Some(rest) = parsed.path().strip_prefix("/v1/relay/")
+            && let Some(host_id) = rest.split('/').next().filter(|id| !id.is_empty())
+        {
+            return self.get(host_id, now).filter(|h| !h.archived);
+        }
         let url = normalize_route_url(raw_url)?;
         self.hosts
             .values()
@@ -227,7 +233,18 @@ impl SavedHosts {
                     && host
                         .routes
                         .iter()
-                        .any(|route| normalize_route_url(&route.url).as_deref() == Some(url.as_str()))
+                        .any(|route| {
+                            route.kind != RouteKind::Relay
+                                && normalize_route_url(&route.url).as_deref() == Some(url.as_str())
+                        })
+            })
+            .or_else(|| {
+                self.hosts.values().find(|host| {
+                    !host.archived
+                        && host.routes.iter().any(|route| {
+                            normalize_route_url(&route.url).as_deref() == Some(url.as_str())
+                        })
+                })
             })
             .map(|host| self.pruned(&host.clone(), now))
     }

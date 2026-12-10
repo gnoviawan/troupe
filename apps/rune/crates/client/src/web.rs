@@ -159,6 +159,22 @@ impl<M: Machine> WebDriver<M> {
         }
     }
 
+    fn close_socket(&mut self, socket: Attempt) {
+        self.sockets.remove(&socket);
+        self.challenges.remove(&socket);
+        self.queue
+            .borrow_mut()
+            .retain(|ev| ev_socket(ev) != Some(socket));
+    }
+
+    fn abort_socket(&mut self, socket: Attempt) {
+        self.close_socket(socket);
+        self.queue
+            .borrow_mut()
+            .push_back(SocketEvent::Closed { socket, code: None });
+        (self.notify)();
+    }
+
     /// Send an authenticate signed by the page's non-extractable WebCrypto key.
     /// The machine's placeholder proves nothing and must never reach the network;
     /// if asynchronous signing cannot finish the socket closes instead.
@@ -177,21 +193,21 @@ impl<M: Machine> WebDriver<M> {
         }
         let Some(challenge) = self.challenges.get(&socket).cloned() else {
             log::warn!("[client] dropping a device authenticate with no pinned challenge");
-            let _ = websocket.close();
+            self.abort_socket(socket);
             return;
         };
-        let secret = ["credential", "pairingCode", "token"]
+        let secret = ["credential", "pairingCode", "connectGrant", "token"]
             .iter()
             .find_map(|key| payload.get(*key).and_then(Value::as_str).map(str::to_owned));
         let public_spki = payload.get("publicSpki").and_then(Value::as_str).map(str::to_owned);
         let Some((secret, public_spki)) = secret.zip(public_spki) else {
-            let _ = websocket.close();
+            self.abort_socket(socket);
             return;
         };
         let text = transcript(&challenge, &secret, &public_spki);
         let Some(promise) = browser_device::sign(&public_spki, &text) else {
             log::warn!("[client] browser device key is unavailable; closing the socket");
-            let _ = websocket.close();
+            self.abort_socket(socket);
             return;
         };
         wasm_bindgen_futures::spawn_local(async move {
@@ -240,14 +256,84 @@ impl<M: Machine> WebDriver<M> {
                     }
                 }
                 Effect::Send { socket, text } => self.send_text(socket, text),
-                Effect::Close { socket } => {
-                    self.sockets.remove(&socket);
+                Effect::Sign {
+                    socket,
+                    public_spki,
+                    transcript,
+                } => {
+                    let Some(promise) = browser_device::sign(&public_spki, &transcript) else {
+                        self.queue
+                            .borrow_mut()
+                            .push_back(SocketEvent::Signed { socket, signature: None });
+                        (self.notify)();
+                        continue;
+                    };
+                    let queue = self.queue.clone();
+                    let notify = self.notify.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let signed = JsFuture::from(promise)
+                            .await
+                            .ok()
+                            .and_then(|value| value.as_string());
+                        let signature = signed.filter(|sig| {
+                            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                .decode(sig)
+                                .is_ok_and(|bytes| bytes.len() == 64)
+                        });
+                        queue
+                            .borrow_mut()
+                            .push_back(SocketEvent::Signed { socket, signature });
+                        notify();
+                    });
                 }
+                Effect::Close { socket } => self.close_socket(socket),
                 Effect::WakeAt(due) => self.wakes.push(due),
                 Effect::Output(output) => outputs.push(output),
             }
         }
     }
+}
+
+fn ev_socket(event: &SocketEvent) -> Option<Attempt> {
+    Some(match event {
+        SocketEvent::Opened(socket) | SocketEvent::Text(socket, _) => *socket,
+        SocketEvent::Signed { socket, .. } | SocketEvent::Closed { socket, .. } => *socket,
+    })
+}
+
+/// Send one HTTP request to an absolute `url` with custom headers and return `(status, body)`.
+pub async fn http_send_raw(
+    url: &str,
+    method: Method,
+    extra_headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
+    let js = |e: JsValue| format!("{e:?}");
+    let headers = Headers::new().map_err(js)?;
+    headers.set("Accept", "application/json").map_err(js)?;
+    for (name, value) in extra_headers {
+        headers.set(name, value).map_err(js)?;
+    }
+    let init = RequestInit::new();
+    init.set_method(method.as_str());
+    if let (Some(body), Method::Post | Method::Put) = (body, method) {
+        headers.set("Content-Type", "application/json").map_err(js)?;
+        init.set_body(&JsValue::from_str(body));
+    }
+    init.set_headers(&headers);
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(HTTP_BUDGET_MS)));
+    let req = Request::new_with_str_and_init(url, &init).map_err(js)?;
+    let window = web_sys::window().ok_or_else(|| "no window".to_owned())?;
+    let response: Response = JsFuture::from(window.fetch_with_request(&req))
+        .await
+        .map_err(js)?
+        .dyn_into()
+        .map_err(js)?;
+    let status = response.status();
+    let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
+        .await
+        .map_err(js)?;
+    Ok((status, js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
 /// One request, body included, may take this long, as on native.

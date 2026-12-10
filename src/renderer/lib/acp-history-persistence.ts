@@ -1203,6 +1203,30 @@ export async function deleteSessionPayload(id: string): Promise<void> {
   await acpHistoryApi.delete(id)
 }
 
+/**
+ * The empty-chat discard (#2529). Deletes the host record only while it has no
+ * messages, so a chat another client sent to in the meantime survives.
+ * Returns `'kept'` when the host kept it; the caller then leaves the chat
+ * alone. Live-only hosts keep no record, so there is nothing to check.
+ */
+export async function deleteEmptySessionPayload(
+  id: string
+): Promise<'deleted' | 'kept' | 'absent'> {
+  const mode = historyMode()
+  if (mode === 'live_only') return 'absent'
+  if (mode === 'server') {
+    const transport = getAcpTransport()
+    if (typeof transport.deleteEmptySession !== 'function') return 'absent'
+    try {
+      return await transport.deleteEmptySession(id)
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === 'not_found') return 'absent'
+      throw error
+    }
+  }
+  return acpHistoryApi.deleteIfEmpty(id)
+}
+
 export async function flushSessionHistory(): Promise<void> {
   const mode = historyMode()
   if (mode === 'server' || mode === 'live_only') return

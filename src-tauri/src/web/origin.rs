@@ -8,8 +8,10 @@
 //! public origin does not match that `Host`. Clients that omit `Origin`
 //! (scripts, other non-browser callers) are unchanged.
 //!
-//! The server does not emit `Access-Control-Allow-Origin`. Read-only methods
-//! other than the WebSocket upgrade routes are not checked here.
+//! Cross-origin `Access-Control-Allow-Origin` headers are emitted only for
+//! origins explicitly permitted by [`OriginPolicy`] or an active Troupe Connect
+//! host link. Read-only methods other than the WebSocket upgrade routes are not
+//! rejected here.
 
 use std::collections::BTreeSet;
 
@@ -134,7 +136,11 @@ async fn enforce_origin(
     let allowlisted_origin = origin
         .as_deref()
         .map(str::trim)
-        .filter(|val| !val.is_empty() && policy.contains(val))
+        .filter(|val| {
+            !val.is_empty()
+                && (policy.contains(val)
+                    || crate::remote::connect_service::is_linked_connect_app_origin(val))
+        })
         .map(str::to_owned);
 
     if method == axum::http::Method::OPTIONS {
@@ -179,7 +185,9 @@ fn attach_cors_headers(headers: &mut HeaderMap, origin: &str, preflight: bool) {
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            axum::http::HeaderValue::from_static("Content-Type, Authorization, X-Command-Id"),
+            axum::http::HeaderValue::from_static(
+                "Content-Type, Authorization, X-Command-Id, Idempotency-Key",
+            ),
         );
     }
 }
@@ -253,7 +261,10 @@ pub(crate) fn origin_allowed(
     let Some(parsed) = parse_origin(origin) else {
         return false;
     };
-    if policy.extra.contains(&canonical(&parsed)) {
+    let canon = canonical(&parsed);
+    if policy.extra.contains(&canon)
+        || crate::remote::connect_service::is_linked_connect_app_origin(&canon)
+    {
         return true;
     }
     host.is_some_and(|host| matches_request_host(&parsed, host))

@@ -15,6 +15,7 @@ pub enum TunnelMode {
         hostname: String,
     },
     Managed {
+        #[serde(skip_serializing)]
         tunnel_token: String,
         hostname: String,
     },
@@ -153,11 +154,11 @@ impl TunnelMode {
                 found: saved.version,
             });
         }
-        saved
-            .tunnel
+        let tunnel = Self::from(saved.tunnel);
+        tunnel
             .public_url()
             .map_err(|reason| TunnelConfigError::Invalid { reason })?;
-        Ok(saved.tunnel)
+        Ok(tunnel)
     }
 
     pub fn save(&self, state: &Path) -> ConfigResult<()> {
@@ -166,7 +167,7 @@ impl TunnelMode {
         let path = routes_path(state);
         let bytes = serde_json::to_vec(&Routes {
             version: ROUTES_VERSION,
-            tunnel: self.clone(),
+            tunnel: PersistedTunnelMode::from(self),
         })
         .map_err(|error| TunnelConfigError::Corrupt {
             path: path.clone(),
@@ -506,10 +507,78 @@ fn validate_open_routes_file(path: &Path, file: &std::fs::File) -> ConfigResult<
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+enum PersistedTunnelMode {
+    Quick,
+    Named {
+        tunnel_id: String,
+        credentials_file: String,
+        hostname: String,
+    },
+    Managed {
+        tunnel_token: String,
+        hostname: String,
+    },
+    External {
+        url: String,
+    },
+}
+
+impl From<&TunnelMode> for PersistedTunnelMode {
+    fn from(mode: &TunnelMode) -> Self {
+        match mode {
+            TunnelMode::Quick => Self::Quick,
+            TunnelMode::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            } => Self::Named {
+                tunnel_id: tunnel_id.clone(),
+                credentials_file: credentials_file.clone(),
+                hostname: hostname.clone(),
+            },
+            TunnelMode::Managed {
+                tunnel_token,
+                hostname,
+            } => Self::Managed {
+                tunnel_token: tunnel_token.clone(),
+                hostname: hostname.clone(),
+            },
+            TunnelMode::External { url } => Self::External { url: url.clone() },
+        }
+    }
+}
+
+impl From<PersistedTunnelMode> for TunnelMode {
+    fn from(mode: PersistedTunnelMode) -> Self {
+        match mode {
+            PersistedTunnelMode::Quick => Self::Quick,
+            PersistedTunnelMode::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            } => Self::Named {
+                tunnel_id,
+                credentials_file,
+                hostname,
+            },
+            PersistedTunnelMode::Managed {
+                tunnel_token,
+                hostname,
+            } => Self::Managed {
+                tunnel_token,
+                hostname,
+            },
+            PersistedTunnelMode::External { url } => Self::External { url },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Routes {
     version: u32,
-    tunnel: TunnelMode,
+    tunnel: PersistedTunnelMode,
 }
 
 #[cfg(test)]

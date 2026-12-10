@@ -53,6 +53,23 @@ export const EDITOR: Surface[] = [
     steps: OPEN_GUIDE
   },
   {
+    id: 'editor.frontmatter',
+    area: 'editor',
+    title: 'Markdown front matter properties',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer, click(txt('docs'))], see('meta.md')),
+      step('c-open', [click(txt('meta.md'))], see('Properties', 'title', 'status', 'Add property')),
+      step(
+        'd-empty',
+        [click(label('Add property')), click(label('Add'))],
+        see('Key cannot be empty')
+      ),
+      step('e-remove', [click(label('Remove status'))], [gone('status')])
+    ]
+  },
+  {
     id: 'editor.go-to-line',
     area: 'editor',
     title: 'Go to line',

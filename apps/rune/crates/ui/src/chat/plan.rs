@@ -229,7 +229,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .child(text(total.to_string()).font(bold).color(ink)),
         )
         .child(chevron(t, !collapsed, 14.0, ink).key(format!("plan-chevron-{session}")))
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             glide(tx, t, collapsed, still);
             (lenses.reader_mut)(s).toggle_plan(&toggled, collapsed, finished);
         });
@@ -267,7 +267,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .expanded(open)
                 .focusable(true)
                 .child(chevron(t, open, 14.0, c.muted_foreground).key(format!("{key}-chevron")))
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     glide(tx, t, !open, still);
                     (lenses.reader_mut)(s).toggle_plan_entry(&session, n);
                 });

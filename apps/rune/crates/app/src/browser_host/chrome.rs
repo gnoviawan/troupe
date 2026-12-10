@@ -3,6 +3,7 @@
 //! in-pane consent strip (`BrowserConsentStrip`), the page's script dialog
 //! drawn over the viewport, and the file chooser.
 
+use ui::overlay::FieldMenu as _;
 use model::browser::{
     BrowserDialogKind, MAX_BROWSER_ZOOM, MIN_BROWSER_ZOOM, ViewportOrientation, ViewportPreset,
     dialog_title, display_host, find_status, resolve_viewport_dimensions,
@@ -374,7 +375,7 @@ impl State {
                 let backward = tx.mods().shift;
                 s.browser_find(&submit_id, backward);
             })
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.find.get_or_insert_with(Default::default).edit
             });
@@ -626,7 +627,7 @@ impl State {
                         .border(1.0, c.border)
                         .autofocus()
                         .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_answer_dialog(&submit_id, true))
-                        .on_edit(move |s: &mut State| {
+                        .on_edit_menu(move |s: &mut State| {
                             &mut s.browser.panes.get_mut(&edit_id).expect("browser pane").prompt_edit
                         }),
                 );
@@ -702,7 +703,7 @@ impl State {
             .border(1.0, c.border)
             .autofocus()
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_submit_file_pick(&submit_id))
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.file_pick.as_mut().expect("file chooser open").edit
             });

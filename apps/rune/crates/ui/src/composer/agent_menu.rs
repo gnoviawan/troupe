@@ -82,7 +82,7 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
             .radius(10.0)
             .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 14.0))
             .child(text(label.to_owned()).font(sans(14.0, 400.0, 20.0)).color(ink).single_line().truncate().min_w(0.0))
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
+            .on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
     }
     chip = chip
         .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 12.0))
@@ -130,7 +130,7 @@ pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &st
                 .hover(t.colors.foreground.alpha(0.1))
                 .child(icon(&i::X, 10.0).color(t.colors.muted_foreground).a11y_hidden()),
         )
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::Cancel, tx));
+        .on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::Cancel, tx));
     row().gap(2.0).items_center().min_w(0.0).child(menu).child(cancel)
 }
 

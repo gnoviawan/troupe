@@ -13,6 +13,7 @@ import { humanFleetStatus, planSummaryLabel } from './troupe-connect-copy'
 
 export function HostedFleetLobby(): React.JSX.Element {
   const {
+    initialized,
     loading,
     connectUrl,
     meta,
@@ -31,14 +32,19 @@ export function HostedFleetLobby(): React.JSX.Element {
   } = useTroupeConnectStore()
 
   const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({})
+  const hasSession = Boolean(session)
 
   useEffect(() => {
     void initialize()
+  }, [initialize])
+
+  useEffect(() => {
+    if (!hasSession) return
     const timer = window.setInterval(() => {
       void useTroupeConnectStore.getState().refresh()
     }, 5000)
     return () => window.clearInterval(timer)
-  }, [initialize])
+  }, [hasSession])
 
   const maxHosts = entitlement?.maxHosts ?? meta?.defaultMaxHosts ?? 3
   const activeCount = entitlement?.activeHosts ?? fleetHosts.length
@@ -47,7 +53,18 @@ export function HostedFleetLobby(): React.JSX.Element {
   const firstOnlineId = fleetHosts.find((h) => h.online)?.hostId ?? null
   const isDefaultConnectUrl = connectUrl === 'https://connect.usetroupe.dev'
 
-  if (!session && !loading) {
+  if (!initialized && !session) {
+    return (
+      <div
+        className="fixed inset-0 flex items-center justify-center bg-background"
+        data-testid="hosted-fleet-lobby-loading"
+      >
+        <Spinner size={18} />
+      </div>
+    )
+  }
+
+  if (!session) {
     return <WebTokenGateScreen />
   }
 

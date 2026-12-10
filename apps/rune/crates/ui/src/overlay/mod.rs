@@ -37,6 +37,7 @@ pub mod modal;
 pub mod select;
 pub mod sheet;
 pub mod stack;
+pub mod text_menu;
 pub mod toast;
 
 #[cfg(test)]
@@ -58,6 +59,7 @@ pub use modal::Modal;
 pub use select::Select;
 pub use sheet::{Sheet, SheetSide};
 pub use stack::{HistorySentinels, HistoryStep, Overlays};
+pub use text_menu::FieldMenu;
 pub use toast::{Toast, ToastKind, Toasts};
 
 use crate::paint::shadows;

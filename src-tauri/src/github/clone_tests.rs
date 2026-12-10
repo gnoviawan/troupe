@@ -52,30 +52,85 @@ fn init_bare_repo_with_commit(dir: &Path) {
 }
 
 #[test]
-fn slug_validation_rejects_traversal_and_accepts_owner_repo() {
+fn slug_validation_preserves_dot_git_repo_names_and_rejects_traversal() {
     assert_eq!(
-        validate_repo_slug("gnoviawan/troupe.git").unwrap(),
+        validate_repo_slug("gnoviawan/troupe").unwrap(),
         ("gnoviawan".to_string(), "troupe".to_string())
     );
-    for bad in ["", "onlyowner", "../etc", "owner/..", "a/b/c", "owner/re po"] {
+    assert_eq!(
+        validate_repo_slug("acme/widget.git").unwrap(),
+        ("acme".to_string(), "widget.git".to_string())
+    );
+    for bad in [
+        "",
+        "onlyowner",
+        "../etc",
+        "owner/..",
+        "owner/.git",
+        "a/b/c",
+        "owner/re po",
+    ] {
         assert!(validate_repo_slug(bad).is_err(), "should reject {bad:?}");
     }
 }
 
 #[test]
-fn remote_url_slug_extraction_handles_https_ssh_and_local_git() {
+fn validate_clone_base_url_enforces_exact_loopback_hosts_and_https() {
+    assert!(validate_clone_base_url("https://github.com/").is_ok());
+    assert!(validate_clone_base_url("http://127.0.0.1:8787/git").is_ok());
+    assert!(validate_clone_base_url("http://localhost:8787").is_ok());
+    assert!(validate_clone_base_url("http://[::1]:8787").is_ok());
+    for bad in [
+        "http://localhost.evil.com",
+        "http://127.0.0.1.evil.com",
+        "http://evil.example.com",
+        "https://user:pass@github.com",
+        "https://github.com?foo=bar",
+        "https://github.com#frag",
+    ] {
+        assert!(
+            validate_clone_base_url(bad).is_err(),
+            "should reject non-HTTPS/non-loopback URL {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn remote_url_identity_extraction_strips_single_git_suffix_and_normalizes_host() {
     assert_eq!(
-        extract_slug_from_remote_url("https://github.com/gnoviawan/troupe.git").as_deref(),
-        Some("gnoviawan/troupe")
+        extract_repo_identity_from_remote_url("https://GitHub.com/gnoviawan/troupe.git"),
+        Some(RepoIdentity {
+            host: "github.com".into(),
+            slug: "gnoviawan/troupe".into(),
+        })
     );
     assert_eq!(
-        extract_slug_from_remote_url("git@github.com:pingdotgg/t3code.git").as_deref(),
-        Some("pingdotgg/t3code")
+        extract_repo_identity_from_remote_url("https://github.com/acme/widget.git.git"),
+        Some(RepoIdentity {
+            host: "github.com".into(),
+            slug: "acme/widget.git".into(),
+        })
     );
     assert_eq!(
-        extract_slug_from_remote_url("http://127.0.0.1:8787/git/octocat/hello-world.git")
-            .as_deref(),
-        Some("octocat/hello-world")
+        extract_repo_identity_from_remote_url("git@github.com:acme/widget.git.git"),
+        Some(RepoIdentity {
+            host: "github.com".into(),
+            slug: "acme/widget.git".into(),
+        })
+    );
+    assert_eq!(
+        extract_repo_identity_from_remote_url("git@ghe.corp.example:pingdotgg/t3code.git"),
+        Some(RepoIdentity {
+            host: "ghe.corp.example".into(),
+            slug: "pingdotgg/t3code".into(),
+        })
+    );
+    assert_eq!(
+        extract_repo_identity_from_remote_url("http://127.0.0.1:8787/git/octocat/hello-world.git"),
+        Some(RepoIdentity {
+            host: "127.0.0.1:8787".into(),
+            slug: "octocat/hello-world".into(),
+        })
     );
 }
 
@@ -160,5 +215,150 @@ async fn ensure_repo_clones_registers_creates_worktree_and_never_persists_token(
     assert_eq!(
         registered_repo_slugs(&registry),
         vec!["octocat/hello-world".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn ensure_repo_isolates_distinct_git_hosts_and_rejects_corrupt_target_dirs() {
+    let tmp = TempDir::new().unwrap();
+    let remotes_a = tmp.path().join("remotes-a");
+    let remotes_b = tmp.path().join("remotes-b");
+    let workspace_a = tmp.path().join("workspace-a");
+    let workspace_b = tmp.path().join("workspace-b");
+    init_bare_repo_with_commit(&remotes_a);
+    init_bare_repo_with_commit(&remotes_b);
+
+    let registry = Arc::new(ProjectRegistry::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+
+    let base_a = format!("file://{}", remotes_a.display());
+    let base_b = format!("file://{}", remotes_b.display());
+
+    // Clone from host A into workspace_a
+    let first = ensure_github_repo(
+        EnsureGithubRepoRequest {
+            repo_full_name: "octocat/hello-world".into(),
+            base_branch: Some("main".into()),
+            create_worktree: false,
+            ephemeral_clone_token: None,
+            clone_base_url: None,
+        },
+        &workspace_a,
+        &base_a,
+        ProjectHost {
+            registry: &registry,
+            acp: &acp,
+            pty: &pty,
+            relay: &relay,
+        },
+    )
+    .await
+    .expect("clone from host A");
+    assert!(first.cloned);
+
+    // Ensuring the same owner/repo from host B must NOT adopt host A's checkout
+    let second = ensure_github_repo(
+        EnsureGithubRepoRequest {
+            repo_full_name: "octocat/hello-world".into(),
+            base_branch: Some("main".into()),
+            create_worktree: false,
+            ephemeral_clone_token: None,
+            clone_base_url: None,
+        },
+        &workspace_b,
+        &base_b,
+        ProjectHost {
+            registry: &registry,
+            acp: &acp,
+            pty: &pty,
+            relay: &relay,
+        },
+    )
+    .await
+    .expect("clone from host B");
+    assert!(second.cloned);
+    assert_ne!(second.project_id, first.project_id);
+
+    // A non-empty corrupt/conflicting target directory must fail with CLONE_TARGET_CONFLICT
+    let workspace_corrupt = tmp.path().join("workspace-corrupt");
+    let conflict_dir = workspace_corrupt.join("octocat").join("hello-world");
+    std::fs::create_dir_all(conflict_dir.join(".git")).unwrap();
+    std::fs::write(conflict_dir.join("unrelated.txt"), "not a valid repo").unwrap();
+    let registry_fresh = Arc::new(ProjectRegistry::new());
+    let (code, _) = ensure_github_repo(
+        EnsureGithubRepoRequest {
+            repo_full_name: "octocat/hello-world".into(),
+            base_branch: Some("main".into()),
+            create_worktree: false,
+            ephemeral_clone_token: None,
+            clone_base_url: None,
+        },
+        &workspace_corrupt,
+        &base_a,
+        ProjectHost {
+            registry: &registry_fresh,
+            acp: &acp,
+            pty: &pty,
+            relay: &relay,
+        },
+    )
+    .await
+    .expect_err("corrupt target dir must not be adopted");
+    assert_eq!(code, "CLONE_TARGET_CONFLICT");
+}
+
+#[tokio::test]
+async fn ensure_repo_timeout_kills_clone_and_cleans_staging_dir() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let _hang_server = tokio::spawn(async move {
+        if let Ok((_socket, _)) = listener.accept().await {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path().join("workspace");
+    let registry = Arc::new(ProjectRegistry::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+
+    let (code, _) = ensure_github_repo_with_timeout(
+        EnsureGithubRepoRequest {
+            repo_full_name: "octocat/slow-repo".into(),
+            base_branch: None,
+            create_worktree: false,
+            ephemeral_clone_token: Some(EphemeralGithubCloneToken {
+                token: "ghs_timeout_test_secret".into(),
+                expires_at_ms: 9_999_999_999_999,
+            }),
+            clone_base_url: Some(format!("http://127.0.0.1:{}", addr.port())),
+        },
+        &workspace,
+        "https://github.com",
+        ProjectHost {
+            registry: &registry,
+            acp: &acp,
+            pty: &pty,
+            relay: &relay,
+        },
+        Duration::from_millis(120),
+    )
+    .await
+    .expect_err("stalled git server should time out");
+    assert_eq!(code, "CLONE_TIMEOUT");
+
+    let owner_dir = workspace.join("octocat");
+    assert!(!owner_dir.join("slow-repo").exists());
+    let leftovers: Vec<_> = std::fs::read_dir(&owner_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "staging directories must be cleaned on timeout, found {leftovers:?}"
     );
 }

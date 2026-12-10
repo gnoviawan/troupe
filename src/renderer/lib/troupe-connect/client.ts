@@ -17,11 +17,13 @@ import { getJson, postJsonOnce } from '@/lib/ipc/http'
 import { randomUUID } from '@/lib/uuid'
 import { toBase64Url } from './e2ee-ws'
 
+const FALLBACK_CONNECT_URL = 'https://connect.usetroupe.dev'
+
 export const DEFAULT_CONNECT_URL =
-  (import.meta.env?.VITE_TROUPE_CONNECT_URL as string | undefined)?.trim() ||
-  'https://connect.usetroupe.dev'
+  (import.meta.env?.VITE_TROUPE_CONNECT_URL as string | undefined)?.trim() || FALLBACK_CONNECT_URL
 
 const SESSION_STORAGE_KEY = 'troupe.connect.session.v1'
+const OAUTH_ORIGIN_STORAGE_KEY = 'troupe.connect.oauthOrigin.v1'
 
 export interface ConnectUserSummary {
   githubUserId: number
@@ -90,15 +92,40 @@ export interface ConnectMetaReply {
   devAuthEnabled: boolean
 }
 
-export function normalizeConnectServerUrl(raw?: string | null): string {
+function parseSafeConnectOrigin(raw?: string | null): string | null {
   const candidate = (raw ?? '').trim().replace(/\/+$/, '')
-  if (!candidate) return DEFAULT_CONNECT_URL.replace(/\/+$/, '')
+  if (!candidate) return null
   try {
     const parsed = new URL(candidate)
+    if (parsed.username || parsed.password) return null
+    const isHttps = parsed.protocol === 'https:'
+    const isLoopbackHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '[::1]')
+    if (!isHttps && !isLoopbackHttp) return null
     return parsed.origin
   } catch {
-    return DEFAULT_CONNECT_URL.replace(/\/+$/, '')
+    return null
   }
+}
+
+export function normalizeConnectServerUrl(raw?: string | null): string {
+  return (
+    parseSafeConnectOrigin(raw) ??
+    parseSafeConnectOrigin(DEFAULT_CONNECT_URL) ??
+    FALLBACK_CONNECT_URL
+  )
+}
+
+export function buildConnectApiUrl(connectUrl: string, apiPath: `/v1/${string}`): string {
+  const base = new URL(normalizeConnectServerUrl(connectUrl))
+  const target = new URL(apiPath, base)
+  if (target.origin !== base.origin || !target.pathname.startsWith('/v1/')) {
+    throw new Error('Invalid Troupe Connect API path')
+  }
+  return target.href
 }
 
 export function loadPersistedConnectSession(): ConnectPersistedSession | null {
@@ -143,11 +170,22 @@ export function consumeConnectSessionFragment(
   params.delete('connect_url')
   const rest = params.toString()
   history.replaceState(null, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`)
+  let pendingOrigin: string | null = null
+  try {
+    pendingOrigin = globalThis.sessionStorage?.getItem(OAUTH_ORIGIN_STORAGE_KEY) ?? null
+    globalThis.sessionStorage?.removeItem(OAUTH_ORIGIN_STORAGE_KEY)
+  } catch {
+    // Ignore sessionStorage errors
+  }
   const existing = loadPersistedConnectSession()
+  const trustedOrigin = normalizeConnectServerUrl(
+    connectUrlOverride ?? pendingOrigin ?? existing?.connectUrl ?? DEFAULT_CONNECT_URL
+  )
+  if (fragmentUrl && normalizeConnectServerUrl(fragmentUrl) !== trustedOrigin) {
+    return null
+  }
   const next: ConnectPersistedSession = {
-    connectUrl: normalizeConnectServerUrl(
-      connectUrlOverride ?? fragmentUrl ?? existing?.connectUrl
-    ),
+    connectUrl: trustedOrigin,
     sessionToken: token,
     issuerPublicSpki: existing?.issuerPublicSpki ?? '',
     user: existing?.user ?? null
@@ -198,7 +236,7 @@ export async function requestConnectEnrollmentGrant(
   const session = loadPersistedConnectSession()
   if (!session) return null
   const dpop = await signConnectDpopHeader(record, 'POST', '/v1/grants')
-  const res = await fetch(`${session.connectUrl}/v1/grants`, {
+  const res = await fetch(buildConnectApiUrl(session.connectUrl, '/v1/grants'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -216,7 +254,8 @@ export class ConnectApiError extends Error {
   constructor(
     message: string,
     readonly code: string,
-    readonly details?: Record<string, unknown>
+    readonly details?: Record<string, unknown>,
+    readonly status?: number
   ) {
     super(message)
     this.name = 'ConnectApiError'
@@ -225,11 +264,11 @@ export class ConnectApiError extends Error {
 
 async function connectFetchJson<T>(
   connectUrl: string,
-  path: string,
+  path: `/v1/${string}`,
   init: RequestInit = {},
   sessionToken?: string | null
 ): Promise<T> {
-  const res = await fetch(`${normalizeConnectServerUrl(connectUrl)}${path}`, {
+  const res = await fetch(buildConnectApiUrl(connectUrl, path), {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -244,7 +283,8 @@ async function connectFetchJson<T>(
       typeof body.code === 'string' ? body.code : 'CONNECT_ERROR',
       typeof body.details === 'object' && body.details !== null
         ? (body.details as Record<string, unknown>)
-        : undefined
+        : undefined,
+      res.status
     )
   }
   return body as T
@@ -257,20 +297,52 @@ export async function fetchConnectMeta(connectUrl: string): Promise<ConnectMetaR
 export function buildGithubOAuthStartUrl(
   connectUrl: string,
   redirectUri?: string,
-  browserPollId?: string
+  pollTicket?: string
 ): string {
   const base = normalizeConnectServerUrl(connectUrl)
+  try {
+    globalThis.sessionStorage?.setItem(OAUTH_ORIGIN_STORAGE_KEY, base)
+  } catch {
+    // Ignore sessionStorage errors
+  }
   const back = redirectUri ?? (typeof location !== 'undefined' ? location.href : '')
-  const url = new URL(`${base}/v1/auth/github/start`)
+  const url = new URL('/v1/auth/github/start', base)
   if (back) url.searchParams.set('redirect_uri', back)
-  if (browserPollId) url.searchParams.set('browser_poll', browserPollId)
+  if (pollTicket) url.searchParams.set('poll_ticket', pollTicket)
   return url.toString()
+}
+
+export async function startDesktopGithubSignInPoll(connectUrl: string): Promise<{
+  pollId: string
+  pollSecret: string
+  startUrl: string
+  expiresAtMs: number
+}> {
+  const normalizedUrl = normalizeConnectServerUrl(connectUrl)
+  const created = await connectFetchJson<{
+    pollId: string
+    pollSecret: string
+    startTicket: string
+    expiresAtMs: number
+  }>(normalizedUrl, '/v1/auth/poll', {
+    method: 'POST',
+    body: '{}'
+  })
+  const startUrl = buildGithubOAuthStartUrl(normalizedUrl, undefined, created.startTicket)
+  return {
+    pollId: created.pollId,
+    pollSecret: created.pollSecret,
+    startUrl,
+    expiresAtMs: created.expiresAtMs
+  }
 }
 
 export async function pollDesktopGithubSignIn(
   connectUrl: string,
   pollId: string,
-  timeoutMs = 240_000
+  pollSecret: string,
+  timeoutMs = 240_000,
+  intervalMs = 1500
 ): Promise<{
   session: ConnectPersistedSession
   entitlement: ConnectEntitlement
@@ -278,9 +350,10 @@ export async function pollDesktopGithubSignIn(
   const normalizedUrl = normalizeConnectServerUrl(connectUrl)
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
     const data = await connectFetchJson<
       | { status: 'pending' }
+      | { status: 'failed'; error?: string; code?: string }
       | {
           status: 'authenticated'
           sessionToken: string
@@ -288,7 +361,18 @@ export async function pollDesktopGithubSignIn(
           user: ConnectUserSummary
           entitlement: ConnectEntitlement
         }
-    >(normalizedUrl, `/v1/auth/poll/${encodeURIComponent(pollId)}`, { method: 'GET' })
+    >(normalizedUrl, `/v1/auth/poll/${encodeURIComponent(pollId)}`, {
+      method: 'GET',
+      headers: {
+        'X-Troupe-Poll-Secret': pollSecret
+      }
+    })
+    if (data.status === 'failed') {
+      throw new ConnectApiError(
+        data.error || 'GitHub sign-in failed in browser.',
+        data.code || 'OAUTH_FAILED'
+      )
+    }
     if (data.status === 'authenticated') {
       const session: ConnectPersistedSession = {
         connectUrl: normalizedUrl,

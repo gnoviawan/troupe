@@ -1,11 +1,21 @@
+use client::http::Method;
+use client::ws::Output;
 use model::connect::{
-    ConnectEntitlement, ConnectSession, ConnectUserSummary, FleetHostRecord,
+    ConnectEntitlement, ConnectRemoteRepo, ConnectSession, ConnectUserSummary, FleetHostRecord,
     PendingHeadlessHostRequest, QuotaExceededState,
 };
-use troupe_protocol::ws::{ConnectLinkStatus, Route, RouteKind, RouteSource};
+use rune::TextEdit;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{
+    ConnectLinkStatus, Route, RouteKind, RouteSource, WsRequestType, WsWatchName,
+};
 
+use crate::chat_start::Morph;
+use crate::composer::Host;
+use crate::launch_claim_tests::{calls, ready, reply};
 use crate::settings_troupe_connect::ConnectFetch;
-use crate::tests::{loaded, present, runtime_with, tap};
+use crate::settings_troupe_connect_api::{ConnectApiError, ConnectControlAsk};
+use crate::tests::{loaded, present, read_reply, runtime_with, tap};
 
 fn redraw(rt: &mut rune::Runtime<crate::State>) {
     rt.update_if(|_, _| true);
@@ -21,22 +31,10 @@ fn joined_words(rt: &rune::Runtime<crate::State>) -> String {
         .join("\n")
 }
 
-#[test]
-fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
-    let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
-    tap(&mut rt, "rail-settings");
-    tap(&mut rt, "page-troupe-connect");
-
-    assert_eq!(rt.state.troupe_connect.sent.len(), 2);
-    assert_eq!(rt.state.troupe_connect.sent[0].0, ConnectFetch::HostStatus);
-    assert_eq!(
-        rt.state.troupe_connect.sent[1].0,
-        ConnectFetch::HostGithubRepos
-    );
-
-    rt.state.troupe_connect.model.host_status = Some(ConnectLinkStatus {
+fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
+    ConnectLinkStatus {
         linked: false,
-        connect_url: "https://connect.usetroupe.dev".into(),
+        connect_url: connect_url.into(),
         host_id: "host-local".into(),
         display_name: "Studio Mac".into(),
         github_user_id: None,
@@ -49,7 +47,57 @@ fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
         max_hosts: None,
         active_hosts: None,
         last_error: None,
-    });
+    }
+}
+
+fn sample_session() -> ConnectSession {
+    ConnectSession {
+        connect_url: "https://connect.usetroupe.dev".into(),
+        session_token: "tok_1".into(),
+        issuer_public_spki: "spki".into(),
+        user: Some(ConnectUserSummary {
+            github_user_id: 1,
+            github_login: "gnoviawan".into(),
+            avatar_url: None,
+        }),
+    }
+}
+
+fn sample_repo(full_name: &str) -> ConnectRemoteRepo {
+    let (owner, name) = full_name.split_once('/').unwrap_or(("acme", full_name));
+    ConnectRemoteRepo {
+        full_name: full_name.into(),
+        owner: owner.into(),
+        name: name.into(),
+        default_branch: "main".into(),
+        is_private: true,
+        description: None,
+    }
+}
+
+#[test]
+fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
+    let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
+    tap(&mut rt, "rail-settings");
+    tap(&mut rt, "page-troupe-connect");
+
+    assert_eq!(rt.state.troupe_connect.sent.len(), 2);
+    assert_eq!(rt.state.troupe_connect.sent[0].0, ConnectFetch::HostStatus);
+    assert_eq!(
+        rt.state.troupe_connect.sent[1].0,
+        ConnectFetch::HostGithubRepos
+    );
+    assert!(
+        rt.state
+            .troupe_connect
+            .sent_control
+            .iter()
+            .any(|c| matches!(c.ask, ConnectControlAsk::Meta { .. })),
+        "opening Troupe Connect also queries control-plane /v1/meta directly"
+    );
+
+    rt.state.troupe_connect.model.host_status =
+        Some(sample_host_status("https://connect.usetroupe.dev"));
     redraw(&mut rt);
 
     let initial = joined_words(&rt);
@@ -72,16 +120,7 @@ fn rune_troupe_connect_settings_renders_fleet_pending_code_and_quota_notice() {
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "page-troupe-connect");
 
-    rt.state.troupe_connect.model.session = Some(ConnectSession {
-        connect_url: "https://connect.usetroupe.dev".into(),
-        session_token: "tok_1".into(),
-        issuer_public_spki: "spki".into(),
-        user: Some(ConnectUserSummary {
-            github_user_id: 1,
-            github_login: "gnoviawan".into(),
-            avatar_url: None,
-        }),
-    });
+    rt.state.troupe_connect.model.session = Some(sample_session());
     rt.state.troupe_connect.model.entitlement = Some(ConnectEntitlement {
         plan: "free".into(),
         max_hosts: 3,
@@ -125,4 +164,661 @@ fn rune_troupe_connect_settings_renders_fleet_pending_code_and_quota_notice() {
     assert!(rendered.contains("Online · Encrypted relay"));
     assert!(rendered.contains("Office Mac Mini"));
     assert!(rendered.contains("Computer limit reached (3 of 3)"));
+}
+
+#[test]
+fn dirty_url_edit_is_not_overwritten_by_arriving_host_status() {
+    let mut s = loaded();
+    s.troupe_connect.url_edit = TextEdit::new("https://connect.selfhosted.internal/");
+    s.troupe_connect.url_dirty = true;
+
+    let status_val =
+        serde_json::to_value(sample_host_status("https://connect.usetroupe.dev")).unwrap();
+    s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val));
+
+    assert_eq!(
+        s.troupe_connect.url_edit.text,
+        "https://connect.selfhosted.internal/",
+        "dirty URL draft must not be clobbered by late HostStatus reply"
+    );
+
+    s.troupe_connect.sent.clear();
+    s.troupe_connect.sent_control.clear();
+    s.troupe_connect_save_url();
+
+    assert!(!s.troupe_connect.url_dirty);
+    assert_eq!(
+        s.troupe_connect.model.connect_url,
+        "https://connect.selfhosted.internal"
+    );
+    assert_eq!(
+        s.troupe_connect.url_edit.text,
+        "https://connect.selfhosted.internal"
+    );
+    assert!(s.troupe_connect.sent.iter().any(|(tag, req)| {
+        *tag == ConnectFetch::SaveHostSettings
+            && req.body == Some(json!({ "connectUrl": "https://connect.selfhosted.internal" }))
+    }));
+    assert!(s.troupe_connect.sent_control.iter().any(|c| {
+        c.ask
+            == ConnectControlAsk::Meta {
+                connect_url: "https://connect.selfhosted.internal".into(),
+            }
+            && c.url == "https://connect.selfhosted.internal/v1/meta"
+    }));
+}
+
+#[test]
+fn approve_and_disconnect_dispatch_real_control_plane_calls_and_only_mutate_on_ok() {
+    let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
+    rt.state.troupe_connect.model.session = Some(sample_session());
+    rt.state.troupe_connect.model.fleet_hosts = vec![FleetHostRecord {
+        host_id: "host-vps".into(),
+        display_name: "Cloud Ubuntu VPS".into(),
+        public_spki: "spki-2".into(),
+        e2ee_only: true,
+        online: true,
+        relay_connected: true,
+        last_seen_at_ms: 100,
+        managed_hostname: None,
+        routes: vec![],
+        repos: vec![],
+    }];
+    rt.state.troupe_connect.model.composer_target_host_id = Some("host-vps".into());
+    rt.state.troupe_connect.model.pending_requests = vec![PendingHeadlessHostRequest {
+        request_id: "req_1".into(),
+        code: String::new(),
+        host_id: "host-mini".into(),
+        display_name: "Office Mac Mini".into(),
+        created_at_ms: 10,
+        expires_at_ms: 99_999,
+    }];
+    rt.state
+        .troupe_connect
+        .approval_codes
+        .insert("req_1".into(), TextEdit::new("482910"));
+
+    tap(&mut rt, "rail-settings");
+    tap(&mut rt, "page-troupe-connect");
+    rt.state.troupe_connect.sent_control.clear();
+    redraw(&mut rt);
+
+    // 1. Approve dispatches POST /v1/host-requests/req_1/approve and keeps row until Ok.
+    tap(&mut rt, "approve-btn-req_1");
+    assert_eq!(rt.state.troupe_connect.model.pending_requests.len(), 1);
+    let approve_req = rt
+        .state
+        .troupe_connect
+        .sent_control
+        .last()
+        .expect("approve HTTP call sent");
+    assert_eq!(approve_req.method, Method::Post);
+    assert_eq!(
+        approve_req.url,
+        "https://connect.usetroupe.dev/v1/host-requests/req_1/approve"
+    );
+    assert_eq!(approve_req.body, Some(json!({ "code": "482910" })));
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::ApproveHostRequest {
+            request_id: "req_1".into(),
+        },
+        Err(ConnectApiError {
+            status: 403,
+            code: Some("HOST_LIMIT_EXCEEDED".into()),
+            message: "Free plan allows up to 3 computers".into(),
+            details: Some(json!({"plan": "free", "maxHosts": 3, "activeHosts": 3})),
+        }),
+    );
+    assert_eq!(
+        rt.state.troupe_connect.model.pending_requests.len(),
+        1,
+        "failed approval keeps pending request visible"
+    );
+    assert!(rt.state.troupe_connect.model.quota_exceeded.is_some());
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::ApproveHostRequest {
+            request_id: "req_1".into(),
+        },
+        Ok(json!({ "approved": true })),
+    );
+    assert!(rt.state.troupe_connect.model.pending_requests.is_empty());
+
+    // 2. Disconnect dispatches DELETE /v1/hosts/host-vps and clears composer_target_host_id on Ok.
+    rt.state.troupe_connect.sent_control.clear();
+    redraw(&mut rt);
+    tap(&mut rt, "fleet-disconnect-host-vps");
+    assert_eq!(rt.state.troupe_connect.model.fleet_hosts.len(), 1);
+    let del_req = rt
+        .state
+        .troupe_connect
+        .sent_control
+        .last()
+        .expect("delete host HTTP call sent");
+    assert_eq!(del_req.method, Method::Delete);
+    assert_eq!(
+        del_req.url,
+        "https://connect.usetroupe.dev/v1/hosts/host-vps"
+    );
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::RemoveFleetHost {
+            host_id: "host-vps".into(),
+        },
+        Err(ConnectApiError {
+            status: 500,
+            code: None,
+            message: "upstream error".into(),
+            details: None,
+        }),
+    );
+    assert_eq!(rt.state.troupe_connect.model.fleet_hosts.len(), 1);
+    assert_eq!(
+        rt.state.troupe_connect.model.error.as_deref(),
+        Some("upstream error")
+    );
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::RemoveFleetHost {
+            host_id: "host-vps".into(),
+        },
+        Ok(json!({ "deleted": true })),
+    );
+    assert!(rt.state.troupe_connect.model.fleet_hosts.is_empty());
+    assert!(
+        rt.state
+            .troupe_connect
+            .model
+            .composer_target_host_id
+            .is_none(),
+        "removing selected target computer clears composer_target_host_id"
+    );
+}
+
+#[test]
+fn native_oauth_poll_uses_poll_ticket_and_poll_secret_header_and_persists_session() {
+    let tmp = std::env::temp_dir().join(format!(
+        "troupe-connect-test-{}-{}",
+        std::process::id(),
+        crate::ids::uuid()
+    ));
+    let client_file = tmp.join("remote").join("client.json");
+    crate::remote_hosts::override_test_file(Some(client_file));
+
+    let mut s = loaded();
+    s.now = 10.0;
+    s.troupe_connect_sign_in_oauth();
+    let start_call = s
+        .troupe_connect
+        .sent_control
+        .last()
+        .expect("POST /v1/auth/poll");
+    assert_eq!(start_call.method, Method::Post);
+    assert_eq!(start_call.url, "https://connect.usetroupe.dev/v1/auth/poll");
+
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::StartOAuthPoll {
+            connect_url: "https://connect.usetroupe.dev".into(),
+        },
+        Ok(json!({
+            "pollId": "poll_abc",
+            "pollSecret": "secret_xyz",
+            "startTicket": "ticket_123",
+            "expiresAtMs": (crate::ids::now_ms() as u64) + 120_000,
+        })),
+    );
+    assert_eq!(
+        s.troupe_connect.pending_open_url.as_deref(),
+        Some("https://connect.usetroupe.dev/v1/auth/github/start?poll_ticket=ticket_123")
+    );
+
+    s.troupe_connect.sent_control.clear();
+    s.now = 11.6;
+    s.troupe_connect_poll_oauth_tick(11.6);
+    let check_call = s
+        .troupe_connect
+        .sent_control
+        .last()
+        .expect("GET /v1/auth/poll/poll_abc");
+    assert_eq!(check_call.method, Method::Get);
+    assert_eq!(
+        check_call.url,
+        "https://connect.usetroupe.dev/v1/auth/poll/poll_abc"
+    );
+    assert!(
+        check_call
+            .headers
+            .contains(&("X-Troupe-Poll-Secret".into(), "secret_xyz".into())),
+        "poll check must authenticate with X-Troupe-Poll-Secret header"
+    );
+
+    // HTTP 410 immediately halts polling and surfaces the error.
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::CheckOAuthPoll {
+            poll_id: "poll_abc".into(),
+        },
+        Err(ConnectApiError {
+            status: 410,
+            code: Some("POLL_EXPIRED".into()),
+            message: "Sign-in request expired.".into(),
+            details: None,
+        }),
+    );
+    assert!(s.troupe_connect.oauth_poll.is_none());
+    assert_eq!(
+        s.troupe_connect.model.error.as_deref(),
+        Some("Sign-in request expired.")
+    );
+
+    // Second sign-in succeeds and persists connect-session.json with 0600 permissions.
+    s.troupe_connect_sign_in_oauth();
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::StartOAuthPoll {
+            connect_url: "https://connect.usetroupe.dev".into(),
+        },
+        Ok(json!({
+            "pollId": "poll_ok",
+            "pollSecret": "secret_ok",
+            "startTicket": "ticket_ok",
+        })),
+    );
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::CheckOAuthPoll {
+            poll_id: "poll_ok".into(),
+        },
+        Ok(json!({
+            "status": "authenticated",
+            "sessionToken": "sess_tok_live",
+            "issuerPublicSpki": "issuer_spki_1",
+            "user": { "githubUserId": 7, "githubLogin": "gnoviawan" },
+            "entitlement": { "plan": "pro", "maxHosts": 15, "activeHosts": 2 },
+        })),
+    );
+    assert!(s.troupe_connect.oauth_poll.is_none());
+    assert_eq!(
+        s.troupe_connect
+            .model
+            .session
+            .as_ref()
+            .map(|sess| sess.session_token.as_str()),
+        Some("sess_tok_live")
+    );
+    let session_file = tmp.join("remote").join("connect-session.json");
+    assert!(session_file.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&session_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Fresh State restores persisted session on boot.
+    let mut booted = crate::State::default();
+    let cleaned = booted.troupe_connect_boot("#/c/chat-42");
+    assert_eq!(cleaned, "#/c/chat-42");
+    assert_eq!(
+        booted
+            .troupe_connect
+            .model
+            .session
+            .as_ref()
+            .map(|sess| sess.session_token.as_str()),
+        Some("sess_tok_live")
+    );
+
+    crate::remote_hosts::override_test_file(None);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicates_and_waits_for_workspace() {
+    let mut s = ready();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/new-service"));
+
+    let host_a = Host::Launcher("p-a".into());
+    s.draft_mut(&host_a).edit.insert("scaffold the API endpoint");
+    s.composer_send(&host_a);
+
+    assert!(
+        s.composer.launching.is_some(),
+        "launching locks immediately while repo prep runs"
+    );
+    assert!(s.composer_locked(&host_a));
+    let seq = s.composer.launch_seq;
+
+    // Duplicate Send while repo prep is pending is blocked and emits no duplicate token request.
+    let control_count = s.troupe_connect.sent_control.len();
+    s.composer_send(&host_a);
+    assert_eq!(s.troupe_connect.sent_control.len(), control_count);
+
+    // 1. Control plane mints ephemeral clone token -> forwards to /projects/ensure-repo.
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::MintRepoToken {
+            seq,
+            repo_full_name: "acme/new-service".into(),
+            base_branch: Some("main".into()),
+        },
+        Ok(json!({ "token": "ghs_ephemeral_clone_1" })),
+    );
+    let (tag, ensure_req) = s.troupe_connect.sent.last().expect("ensure-repo request");
+    assert_eq!(*tag, ConnectFetch::EnsureRepoLaunch { seq });
+    assert_eq!(
+        ensure_req.body,
+        Some(json!({
+            "repoFullName": "acme/new-service",
+            "baseBranch": "main",
+            "createWorktree": false,
+            "ephemeralCloneToken": "ghs_ephemeral_clone_1",
+        }))
+    );
+
+    // 2. Stale EnsureRepoLaunch reply from an older seq is ignored.
+    s.troupe_connect_fetched(
+        ConnectFetch::EnsureRepoLaunch {
+            seq: seq.wrapping_sub(1),
+        },
+        Ok(json!({
+            "projectId": "p-stale",
+            "projectName": "stale",
+            "projectPath": "/w/stale",
+            "cloned": false,
+            "defaultBranch": "main",
+        })),
+    );
+    assert_eq!(
+        s.composer.launching.as_ref().map(|l| l.project_id.as_str()),
+        Some("p-a")
+    );
+
+    // 3. Real EnsureRepoLaunch succeeds for unlisted project "p-new": waits for Projects watch + workspace activation!
+    s.troupe_connect_fetched(
+        ConnectFetch::EnsureRepoLaunch { seq },
+        Ok(json!({
+            "projectId": "p-new",
+            "projectName": "new-service",
+            "projectPath": "/w/new-service",
+            "cloned": true,
+            "defaultBranch": "main",
+        })),
+    );
+    assert!(
+        calls(&s, WsRequestType::SpawnAgent).is_empty(),
+        "must not spawn before p-new is listed and its workspace activates"
+    );
+    assert_eq!(s.sync.select_when_listed.as_deref(), Some("p-new"));
+
+    // 4. Projects watch delivers p-new -> triggers ReadWorkspace("p-new") + ReadTerminals("p-new").
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Projects,
+        scope: String::new(),
+        state: json!({
+            "projects": [
+                { "id": "p-a", "name": "Alpha", "color": "#5b8def", "path": "/w/alpha" },
+                { "id": "p-new", "name": "new-service", "color": "#5b8def", "path": "/w/new-service" },
+            ],
+            "defaultProjectId": "p-a",
+        }),
+    });
+    assert!(
+        calls(&s, WsRequestType::SpawnAgent).is_empty(),
+        "workspace record read is still in flight"
+    );
+    let ws_read_call = calls(&s, WsRequestType::StoreRead)
+        .last()
+        .expect("ReadWorkspace StoreRead")
+        .0;
+    s.apply(read_reply(ws_read_call, Value::Null));
+    let term_read_call = calls(&s, WsRequestType::StoreRead)
+        .last()
+        .expect("ReadTerminals StoreRead")
+        .0;
+    s.apply(read_reply(term_read_call, Value::Null));
+
+    // 5. Workspace for p-new is now active -> SpawnAgent fires automatically for p-new!
+    assert_eq!(s.workspace.project(), Some("p-new"));
+    let spawns = calls(&s, WsRequestType::SpawnAgent);
+    assert_eq!(spawns.len(), 1);
+    assert_eq!(spawns[0].1["projectId"], json!("p-new"));
+
+    reply(
+        &mut s,
+        WsRequestType::SpawnAgent,
+        json!({ "agentId": "agent-new" }),
+    );
+    reply(
+        &mut s,
+        WsRequestType::CreateSession,
+        json!({ "sessionId": "sess-new" }),
+    );
+
+    assert!(
+        s.draft(&host_a).unwrap().edit.text.is_empty(),
+        "originating Project A's draft is cleared when the chat opens in Project B"
+    );
+    let prompts = calls(&s, WsRequestType::SendPrompt);
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0].1["sessionId"], json!("sess-new"));
+    assert_eq!(
+        prompts[0].1["content"][0]["text"],
+        json!("scaffold the API endpoint")
+    );
+    let tabs_in_new: Vec<String> = model::workspace::leaves(s.workspace.root())
+        .iter()
+        .flat_map(|l| l.tabs.iter())
+        .filter_map(|t| match t {
+            model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs_in_new, vec!["sess-new".to_owned()]);
+}
+
+#[test]
+fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpop_grant() {
+    // Part A: Empty chat in Project A targeting a repo in Project B replaces cleanly across projects.
+    let mut s = ready();
+    s.install_chat(
+        "chat-old",
+        json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }),
+    );
+    s.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
+    s.composer.launched.insert(
+        "chat-old".into(),
+        crate::composer::Launched {
+            project_id: "p-a".into(),
+            cwd: "/w/alpha".into(),
+        },
+    );
+    s.workspace
+        .step(model::workspace::Event::AddAgentChatTab("chat-old".into(), None));
+    s.chat
+        .start_morph
+        .borrow_mut()
+        .insert("chat-old".into(), Morph::Start);
+
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/beta"));
+    let chat_host = Host::Chat("chat-old".into());
+    s.draft_mut(&chat_host).edit = TextEdit::new("hello beta");
+    s.composer_send(&chat_host);
+
+    let seq = s.composer.launch_seq;
+    assert!(s.restart_pending("chat-old"));
+    // p-b is already listed in showing_alpha!
+    s.troupe_connect_fetched(
+        ConnectFetch::EnsureRepoLaunch { seq },
+        Ok(json!({
+            "projectId": "p-b",
+            "projectName": "Beta",
+            "projectPath": "/w/beta",
+            "cloned": false,
+            "defaultBranch": "main",
+        })),
+    );
+    // Finish ReadWorkspace + ReadTerminals for p-b.
+    let ws_call = calls(&s, WsRequestType::StoreRead)
+        .last()
+        .expect("ReadWorkspace StoreRead")
+        .0;
+    s.apply(read_reply(ws_call, Value::Null));
+    let term_call = calls(&s, WsRequestType::StoreRead)
+        .last()
+        .expect("ReadTerminals StoreRead")
+        .0;
+    s.apply(read_reply(term_call, Value::Null));
+
+    reply(
+        &mut s,
+        WsRequestType::SpawnAgent,
+        json!({ "agentId": "agent-b" }),
+    );
+    reply(
+        &mut s,
+        WsRequestType::CreateSession,
+        json!({ "sessionId": "chat-beta" }),
+    );
+
+    assert_eq!(s.workspace.project(), Some("p-b"));
+    let active_tabs: Vec<String> = model::workspace::leaves(s.workspace.root())
+        .iter()
+        .flat_map(|l| l.tabs.iter())
+        .filter_map(|t| match t {
+            model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(active_tabs, vec!["chat-beta".to_owned()]);
+    assert!(!calls(&s, WsRequestType::CloseSession).is_empty());
+
+    // Switch back to p-a and verify chat-old was removed from p-a's parked tree too!
+    s.select_project("p-a");
+    let parked_a_tabs: Vec<String> = model::workspace::leaves(s.workspace.root())
+        .iter()
+        .flat_map(|l| l.tabs.iter())
+        .filter_map(|t| match t {
+            model::workspace::Tab::AgentChat { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(!parked_a_tabs.contains(&"chat-old".to_owned()));
+
+    // Part B: Cross-computer launch blocks local FileRef attachments, then mints DPoP grant when removed.
+    let dev_key = client::device::generate_device_key().unwrap();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.troupe_connect.model.host_status = Some(sample_host_status("https://connect.usetroupe.dev"));
+    s.troupe_connect.model.fleet_hosts = vec![FleetHostRecord {
+        host_id: "host-remote-2".into(),
+        display_name: "Remote Box".into(),
+        public_spki: dev_key.public_spki,
+        e2ee_only: true,
+        online: true,
+        relay_connected: true,
+        last_seen_at_ms: 100,
+        managed_hostname: None,
+        routes: vec![Route {
+            kind: RouteKind::Relay,
+            url: "https://connect.usetroupe.dev".into(),
+            source: RouteSource::Advertised,
+        }],
+        repos: vec![],
+    }];
+    s.troupe_connect.model.composer_target_host_id = Some("host-remote-2".into());
+
+    let host_a = Host::Launcher("p-a".into());
+    {
+        let draft = s.draft_mut(&host_a);
+        draft.edit = TextEdit::new("deploy on remote");
+        draft.attachments.push(ui::composer::Attachment::FileRef {
+            id: "f1".into(),
+            name: "local.txt".into(),
+            mime_type: "text/plain".into(),
+            path: "/tmp/local.txt".into(),
+            preview_url: None,
+            app_owned_temp: false,
+        });
+    }
+    s.troupe_connect.sent_control.clear();
+    s.composer_send(&host_a);
+    assert!(
+        s.troupe_connect.cross_host_intent.is_none(),
+        "local file attachment must block cross-computer switch and preserve draft"
+    );
+    assert_eq!(s.draft(&host_a).unwrap().edit.text, "deploy on remote");
+
+    // Remove local file attachment and send again -> mints DPoP grant and switches host!
+    s.draft_mut(&host_a).attachments.clear();
+    s.composer_send(&host_a);
+    assert!(s.troupe_connect.cross_host_intent.is_some());
+    let grant_call = s
+        .troupe_connect
+        .sent_control
+        .last()
+        .expect("POST /v1/grants sent");
+    assert_eq!(grant_call.method, Method::Post);
+    assert_eq!(grant_call.url, "https://connect.usetroupe.dev/v1/grants");
+    assert!(
+        grant_call
+            .headers
+            .iter()
+            .any(|(k, v)| k == "X-Troupe-Dpop" && v.contains('.')),
+        "grant request carries compact signed X-Troupe-Dpop header"
+    );
+
+    let switch_seq = s.troupe_connect.switch_seq;
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::MintHostGrant {
+            seq: switch_seq,
+            host_id: "host-remote-2".into(),
+        },
+        Ok(json!({ "grant": "connect_grant_jwt_1" })),
+    );
+    assert_eq!(
+        s.remote_host.as_ref().map(|h| h.id.as_str()),
+        Some("host-remote-2")
+    );
+    assert_eq!(
+        s.server,
+        "https://connect.usetroupe.dev/v1/relay/host-remote-2"
+    );
+    let cfg = s.first_run.config.clone().expect("remote config built");
+    assert!(
+        s.route_race_config_for(Some("host-remote-2"), &cfg)
+            .is_some(),
+        "1-route E2EE relay host with connectGrant enables RacingWsClient"
+    );
+}
+
+#[test]
+fn connect_http_response_parser_and_async_inbox_round_trip() {
+    use crate::settings_troupe_connect_api::{
+        ConnectInbox, drain_inbox, parse_connect_response, push_inbox,
+    };
+
+    let ok = parse_connect_response(200, br#"{"success":true,"data":{"ok":1}}"#).unwrap();
+    assert_eq!(ok, json!({ "ok": 1 }));
+
+    let quota_err = parse_connect_response(
+        403,
+        br#"{"error":{"code":"quota_exceeded","message":"Fleet full","details":{"plan":"free","maxHosts":2,"activeHosts":2}}}"#,
+    )
+    .unwrap_err();
+    assert_eq!(quota_err.status, 403);
+    assert_eq!(quota_err.code.as_deref(), Some("quota_exceeded"));
+    assert_eq!(quota_err.message, "Fleet full");
+    assert_eq!(quota_err.details.unwrap()["maxHosts"], json!(2));
+
+    let inbox = ConnectInbox::default();
+    let ask = ConnectControlAsk::Meta {
+        connect_url: "https://connect.usetroupe.dev".into(),
+    };
+    push_inbox(
+        &inbox,
+        None,
+        (ask.clone(), Ok(json!({ "devAuthEnabled": false }))),
+    );
+    let drained = drain_inbox(&inbox);
+    assert_eq!(drained.len(), 1);
+    assert_eq!(drained[0].0, ask);
+    assert!(drain_inbox(&inbox).is_empty());
 }

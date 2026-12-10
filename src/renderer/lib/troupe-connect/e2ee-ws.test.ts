@@ -1,4 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  ROUTE_STANDBY_HEALTH_MS,
+  ROUTE_VOLUNTARY_SWITCH_DWELL_MS,
+  RouteSwitchPolicy
+} from '@/lib/route-racer'
+import {
+  buildConnectApiUrl,
+  buildGithubOAuthStartUrl,
+  consumeConnectSessionFragment,
+  DEFAULT_CONNECT_URL,
+  normalizeConnectServerUrl,
+  pollDesktopGithubSignIn,
+  savePersistedConnectSession,
+  startDesktopGithubSignInPoll
+} from './client'
 import {
   acceptE2eeHello,
   createE2eeRelayWebSocket,
@@ -9,6 +24,7 @@ import {
   fromBase64Url,
   toBase64Url
 } from './e2ee-ws'
+import { saveCrossHostLaunchIntent, useTroupeConnectStore } from './store'
 
 async function makeMockHostHello(hostId = 'host-alpha', channelId = 'chan-1') {
   const identityPair = await crypto.subtle.generateKey(
@@ -99,6 +115,16 @@ function makeTestNonce(direction: number, seq: number): Uint8Array<ArrayBuffer> 
 }
 
 describe('Troupe Connect WebCrypto E2EE WebSocket', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    savePersistedConnectSession(null)
+    try {
+      globalThis.sessionStorage?.clear()
+    } catch {
+      // ignore
+    }
+  })
+
   it('verifies pinned host ECDSA signature and seals/opens frames with zero plaintext on wire', async () => {
     const { hello, hostPublicSpki, deriveHostKeys } = await makeMockHostHello()
     const { session, reply } = await acceptE2eeHello(hello, hostPublicSpki)
@@ -213,5 +239,297 @@ describe('Troupe Connect WebCrypto E2EE WebSocket', () => {
       )
     )
     expect(pt).toBe('{"type":"ping","secret":"alpha"}')
+  })
+
+  it('stays CLOSED and never emits open when raw socket closes while acceptE2eeHello is in flight', async () => {
+    const { hello, hostPublicSpki } = await makeMockHostHello('host-race', 'chan-race')
+    const sentOnWire: string[] = []
+    let rawInstance: FakeRawSocket | null = null
+
+    class FakeRawSocket {
+      static CONNECTING = 0
+      static OPEN = 1
+      static CLOSING = 2
+      static CLOSED = 3
+      readyState = WebSocket.OPEN
+      onopen: ((ev: Event) => void) | null = null
+      onmessage: ((ev: MessageEvent) => void) | null = null
+      onerror: ((ev: Event) => void) | null = null
+      onclose: ((ev: CloseEvent) => void) | null = null
+      constructor(public url: string) {
+        rawInstance = this
+      }
+      send(data: string) {
+        sentOnWire.push(data)
+      }
+      close() {
+        this.readyState = WebSocket.CLOSED
+      }
+    }
+
+    const wrapped = createE2eeRelayWebSocket(
+      'wss://connect.usetroupe.dev/v1/relay/host-race/ws',
+      hostPublicSpki,
+      FakeRawSocket as unknown as typeof WebSocket
+    )
+
+    let opened = false
+    wrapped.onopen = () => {
+      opened = true
+    }
+    wrapped.addEventListener('open', () => {
+      opened = true
+    })
+
+    // Start async hello verification, then immediately close raw socket while WebCrypto is in flight.
+    rawInstance!.onmessage?.(new MessageEvent('message', { data: JSON.stringify(hello) }))
+    rawInstance!.readyState = WebSocket.CLOSED
+    rawInstance!.onclose?.({ code: 1000 } as CloseEvent)
+
+    await new Promise((r) => setTimeout(r, 50))
+
+    expect(opened).toBe(false)
+    expect(wrapped.readyState).toBe(WebSocket.CLOSED)
+    expect(sentOnWire).toHaveLength(0)
+  })
+})
+
+describe('RouteSwitchPolicy relay upgrade & Troupe Connect client/store contracts', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    savePersistedConnectSession(null)
+    try {
+      globalThis.sessionStorage?.clear()
+    } catch {
+      // ignore
+    }
+  })
+
+  it('voluntarily switches from relay to lan after health and dwell windows', () => {
+    const policy = new RouteSwitchPolicy()
+    const relayRoute = { kind: 'relay' as const, url: 'https://connect.usetroupe.dev' }
+    const lanRoute = { kind: 'lan' as const, url: 'http://192.168.1.42:7777' }
+
+    const t0 = 100_000
+    policy.noteVoluntarySwitch(t0)
+    policy.noteHealthy(lanRoute.url, t0 + 5_000)
+
+    // Before standby health window elapses -> false
+    expect(
+      policy.shouldSwitch({
+        current: relayRoute,
+        candidate: lanRoute,
+        currentFailed: false,
+        now: t0 + 5_000 + ROUTE_STANDBY_HEALTH_MS - 1
+      })
+    ).toBe(false)
+
+    // Health window met, but voluntary switch dwell window not yet elapsed -> false
+    expect(
+      policy.shouldSwitch({
+        current: relayRoute,
+        candidate: lanRoute,
+        currentFailed: false,
+        now: t0 + ROUTE_VOLUNTARY_SWITCH_DWELL_MS - 1
+      })
+    ).toBe(false)
+
+    // Both standby health and voluntary switch dwell windows satisfied -> true
+    expect(
+      policy.shouldSwitch({
+        current: relayRoute,
+        candidate: lanRoute,
+        currentFailed: false,
+        now: t0 + ROUTE_VOLUNTARY_SWITCH_DWELL_MS + ROUTE_STANDBY_HEALTH_MS
+      })
+    ).toBe(true)
+  })
+
+  it('normalizeConnectServerUrl rejects private plaintext HTTP and userinfo, allowing only HTTPS and loopback HTTP', () => {
+    const fallback = normalizeConnectServerUrl(DEFAULT_CONNECT_URL)
+    expect(normalizeConnectServerUrl('http://192.168.1.1:8787')).toBe(fallback)
+    expect(normalizeConnectServerUrl('http://10.0.0.5:8787/v1')).toBe(fallback)
+    expect(normalizeConnectServerUrl('https://user:secret@connect.example.com')).toBe(fallback)
+    expect(normalizeConnectServerUrl('ftp://connect.example.com')).toBe(fallback)
+
+    expect(normalizeConnectServerUrl('http://127.0.0.1:8787/path?x=1')).toBe(
+      'http://127.0.0.1:8787'
+    )
+    expect(normalizeConnectServerUrl('http://localhost:8787/')).toBe('http://localhost:8787')
+    expect(normalizeConnectServerUrl('http://[::1]:8787/')).toBe('http://[::1]:8787')
+    expect(normalizeConnectServerUrl('https://connect.example.com/custom')).toBe(
+      'https://connect.example.com'
+    )
+    expect(buildConnectApiUrl('https://connect.example.com', '/v1/meta')).toBe(
+      'https://connect.example.com/v1/meta'
+    )
+  })
+
+  it('consumeConnectSessionFragment rejects mismatched connect_url in location.hash and severs hash taint', () => {
+    buildGithubOAuthStartUrl('https://connect.usetroupe.dev', 'http://localhost:5173/')
+    window.history.replaceState(
+      null,
+      '',
+      '/#connect_session=tcs_test_123&connect_url=https%3A%2F%2Fevil.example.com'
+    )
+    expect(consumeConnectSessionFragment()).toBeNull()
+
+    buildGithubOAuthStartUrl('https://connect.example.com', 'http://localhost:5173/')
+    window.history.replaceState(
+      null,
+      '',
+      '/#connect_session=tcs_valid_456&connect_url=https%3A%2F%2Fconnect.example.com'
+    )
+    const accepted = consumeConnectSessionFragment()
+    expect(accepted).not.toBeNull()
+    expect(accepted?.connectUrl).toBe('https://connect.example.com')
+    expect(accepted?.sessionToken).toBe('tcs_valid_456')
+  })
+
+  it('startDesktopGithubSignInPoll + pollDesktopGithubSignIn sends poll_ticket and X-Troupe-Poll-Secret and aborts immediately on failed status', async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers }> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const method = init?.method ?? 'GET'
+      const headers = new Headers(init?.headers)
+      calls.push({ url, method, headers })
+
+      if (url === 'https://connect.usetroupe.dev/v1/auth/poll' && method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            pollId: 'poll_abc',
+            pollSecret: 'sec_xyz',
+            startTicket: 'ticket_123',
+            expiresAtMs: Date.now() + 60_000
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url === 'https://connect.usetroupe.dev/v1/auth/poll/poll_abc' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            status: 'failed',
+            code: 'POLL_EXPIRED',
+            error: 'Sign-in session expired or was cancelled.'
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response('{}', { status: 404 })
+    })
+
+    const started = await startDesktopGithubSignInPoll('https://connect.usetroupe.dev')
+    expect(started.pollId).toBe('poll_abc')
+    expect(started.pollSecret).toBe('sec_xyz')
+    const parsedStart = new URL(started.startUrl)
+    expect(parsedStart.searchParams.get('poll_ticket')).toBe('ticket_123')
+    expect(parsedStart.searchParams.get('browser_poll')).toBeNull()
+
+    await expect(
+      pollDesktopGithubSignIn(
+        'https://connect.usetroupe.dev',
+        started.pollId,
+        started.pollSecret,
+        5_000,
+        5
+      )
+    ).rejects.toThrow(/expired or was cancelled/i)
+
+    const pollCall = calls.find((c) => c.url.endsWith('/v1/auth/poll/poll_abc'))
+    expect(pollCall?.headers.get('X-Troupe-Poll-Secret')).toBe('sec_xyz')
+    expect(calls.filter((c) => c.url.endsWith('/v1/auth/poll/poll_abc'))).toHaveLength(1)
+  })
+
+  it('signOut() invalidates an in-flight refresh() via authGeneration and clears composerTargetHostId', async () => {
+    let resolveFleet: ((res: Response) => void) | null = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/v1/fleet')) {
+        return new Promise<Response>((resolve) => {
+          resolveFleet = resolve
+        })
+      }
+      if (url.endsWith('/v1/github/repos')) {
+        return Promise.resolve(new Response(JSON.stringify({ repos: [] }), { status: 200 }))
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }))
+    })
+
+    const initialSession = {
+      connectUrl: 'https://connect.usetroupe.dev',
+      sessionToken: 'tcs_live',
+      issuerPublicSpki: 'spki_1',
+      user: { githubUserId: 1, githubLogin: 'alice', avatarUrl: null }
+    }
+    savePersistedConnectSession(initialSession)
+    useTroupeConnectStore.setState({
+      initialized: true,
+      session: initialSession,
+      composerTargetHostId: 'host-remote-1',
+      composerTargetRepo: {
+        fullName: 'alice/repo',
+        owner: 'alice',
+        name: 'repo',
+        defaultBranch: 'main',
+        private: true
+      }
+    })
+
+    const refreshPromise = useTroupeConnectStore.getState().refresh()
+    await vi.waitFor(() => expect(resolveFleet).not.toBeNull())
+
+    await useTroupeConnectStore.getState().signOut()
+    expect(useTroupeConnectStore.getState().session).toBeNull()
+    expect(useTroupeConnectStore.getState().composerTargetHostId).toBeNull()
+    expect(useTroupeConnectStore.getState().composerTargetRepo).toBeNull()
+
+    // Now resolve the stale in-flight /v1/fleet response; it must be discarded.
+    resolveFleet!(
+      new Response(
+        JSON.stringify({
+          user: initialSession.user,
+          entitlement: { plan: 'free', maxHosts: 3, activeHosts: 1 },
+          issuerPublicSpki: 'spki_1',
+          hosts: [
+            {
+              hostId: 'host-remote-1',
+              displayName: 'Remote Box',
+              publicSpki: 'spki_h',
+              e2eeOnly: false,
+              online: true,
+              relayConnected: true,
+              lastSeenAtMs: Date.now(),
+              managedHostname: null,
+              routes: [],
+              repos: []
+            }
+          ],
+          pendingRequests: []
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    )
+    await refreshPromise
+
+    expect(useTroupeConnectStore.getState().session).toBeNull()
+    expect(useTroupeConnectStore.getState().fleetHosts).toEqual([])
+    expect(useTroupeConnectStore.getState().composerTargetHostId).toBeNull()
+  })
+
+  it('saveCrossHostLaunchIntent returns false when sessionStorage throws', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+
+    const ok = saveCrossHostLaunchIntent({
+      targetHostId: 'host-2',
+      repoFullName: null,
+      baseBranch: null,
+      createWorktree: false,
+      promptText: 'hello world',
+      configId: null,
+      createdAtMs: Date.now()
+    })
+    expect(ok).toBe(false)
   })
 })

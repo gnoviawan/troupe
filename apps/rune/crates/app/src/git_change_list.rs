@@ -145,7 +145,7 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
             section = section.child(
                 parts::file_row(t, &file.path, &file.status, state, touch, vec![unstage])
                     .key(format!("{kp}staged-{path}"))
-                    .on_press_tx(press_row(tab, cwd, path, true, all.clone())),
+                    .on_press(press_row(tab, cwd, path, true, all.clone())),
             );
         }
         list = list.child(section);
@@ -198,7 +198,7 @@ pub(crate) fn change_list(s: &State, t: &'static Tokens, cwd: &str, touch: bool,
         section = section.child(
             parts::file_row(t, &file.path, &file.status, state, touch, vec![discard, stage])
                 .key(format!("{kp}unstaged-{path}"))
-                .on_press_tx(press_row(tab, cwd, path, false, all.clone())),
+                .on_press(press_row(tab, cwd, path, false, all.clone())),
         );
     }
     list.child(section)

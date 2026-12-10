@@ -48,6 +48,16 @@ mod store {
         TEST_FILE.with(|slot| *slot.borrow_mut() = file);
     }
 
+    pub fn config_dir() -> Option<PathBuf> {
+        #[cfg(test)]
+        if let Some(file) = TEST_FILE.with(|slot| slot.borrow().clone()) {
+            return file
+                .parent()
+                .and_then(|p| p.parent().map(Path::to_path_buf).or_else(|| Some(p.to_path_buf())));
+        }
+        DIR.get().cloned()
+    }
+
     pub fn load() -> SavedHosts {
         let Some(file) = file() else { return SavedHosts::default() };
         client::device::native_file::load_hosts(&file)
@@ -91,6 +101,14 @@ mod store {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::install_dir;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use store::override_file as override_test_file;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn config_dir() -> Option<std::path::PathBuf> {
+    store::config_dir()
+}
 
 pub fn load() -> SavedHosts {
     store::load()
@@ -153,13 +171,32 @@ impl State {
         }
     }
 
-    /// Route racing turns on only for a saved host this device has already enrolled with.
-    /// The probe factory captures the device-credential layer, never the shared bearer token.
+    /// Route racing turns on for a saved host this device can authenticate with (an enrolled
+    /// device credential or an in-memory Troupe Connect grant) whenever multiple routes exist or
+    /// any route uses an E2EE relay (`RouteKind::Relay`).
     pub(crate) fn route_race_config(&self, config: &client::Config) -> Option<client::raced_ws::RouteRaceConfig> {
+        self.route_race_config_for(None, config)
+    }
+
+    pub(crate) fn route_race_config_for(
+        &self,
+        explicit_host_id: Option<&str>,
+        config: &client::Config,
+    ) -> Option<client::raced_ws::RouteRaceConfig> {
         let device = config.device.as_ref()?;
         let now = crate::ids::now_ms() as u64;
-        let host = self.remote_hosts.find_by_url(&config.base_url, now)?;
-        if host.archived || host.routes.len() < 2 || !device.restore(&host.id) {
+        let host = match explicit_host_id {
+            Some(id) => self.remote_hosts.get(id, now)?,
+            None => self.remote_hosts.find_by_url(&config.base_url, now)?,
+        };
+        let has_relay = host
+            .routes
+            .iter()
+            .any(|r| r.kind == troupe_protocol::ws::RouteKind::Relay);
+        if host.archived
+            || !device.can_authenticate_route(&host.id)
+            || (host.routes.len() < 2 && !has_relay)
+        {
             return None;
         }
         Some(client::raced_ws::RouteRaceConfig {

@@ -401,6 +401,143 @@ impl State {
             self.worktrees.start_picks.remove(session);
             return StartSend::Normal(send);
         }
+        let chat_host = crate::composer::Host::Chat(session.to_owned());
+        if let Some(dest_host_id) = self.resolve_different_target_host_id() {
+            let has_local_file = self.draft(&chat_host).is_some_and(|d| {
+                d.attachments
+                    .iter()
+                    .any(|a| matches!(a, ui::composer::Attachment::FileRef { .. }))
+            }) || crate::launch::sends_block(&send, "resource_link");
+            if has_local_file {
+                self.toast_error(
+                    "Remove local file attachments before switching computers",
+                    "Inline images and pasted text snippets transfer across computers, but local file paths only exist on this computer.",
+                );
+                return StartSend::Blocked;
+            }
+            let target_repo = self.troupe_connect.model.composer_target_repo.clone();
+            let (preferred_agent_id, preferred_agent_name) = match self.shown_agent(&chat_host) {
+                Some(agent) => (Some(agent.id.clone()), Some(agent.name.clone())),
+                None => (None, None),
+            };
+            let (make_worktree, base_branch) = match self.project_of(&chat_host) {
+                Some(project) => {
+                    let (pick, _) = self.start_pick(session, &project);
+                    if pick.mode == Mode::New {
+                        (true, pick.base)
+                    } else {
+                        (false, None)
+                    }
+                }
+                None => (false, None),
+            };
+            let draft = self.draft_mut(&chat_host);
+            draft.edit.clear();
+            draft.attachments.clear();
+            self.worktrees.start_picks.remove(session);
+            self.troupe_connect.model.composer_target_host_id = None;
+            self.troupe_connect.model.composer_target_repo = None;
+            self.troupe_connect.cross_host_intent =
+                Some(crate::settings_troupe_connect::CrossHostLaunchIntent {
+                    target_host_id: dest_host_id.clone(),
+                    send,
+                    repo: target_repo,
+                    preferred_agent_id,
+                    preferred_agent_name,
+                    make_worktree,
+                    base_branch,
+                    expires_at: self.now + crate::settings_troupe_connect::CROSS_HOST_INTENT_TTL_S,
+                });
+            self.troupe_connect_switch_to_host(&dest_host_id);
+            return StartSend::Restarted;
+        }
+        if let Some(target_repo) = self.troupe_connect.model.composer_target_repo.clone() {
+            let Some(project) = self.project_of(&chat_host) else {
+                return StartSend::Normal(send);
+            };
+            let config = self.restart_config_id(session);
+            let found = config.as_ref().and_then(|id| {
+                self.composer
+                    .agents
+                    .iter()
+                    .find(|a| &a.id == id)
+                    .map(|a| (a.id.clone(), a.raw.clone()))
+            });
+            let Some((config_id, stored)) = found else {
+                if config.is_some() && !self.composer.agents_read {
+                    self.toasts.push(
+                        self.now,
+                        ui::overlay::ToastKind::Info,
+                        "The agent is still loading",
+                        Some("Send again once it's ready."),
+                    );
+                    return StartSend::Blocked;
+                }
+                if config.is_some() {
+                    self.toast_error(
+                        "This chat's agent is no longer available",
+                        "Pick another agent, then send again.",
+                    );
+                    return StartSend::Blocked;
+                }
+                return StartSend::Normal(send);
+            };
+            if self.composer.launching.is_some() {
+                self.toasts.push(
+                    self.now,
+                    ui::overlay::ToastKind::Info,
+                    crate::launch::STILL_STARTING,
+                    Some("Send again once it opens."),
+                );
+                return StartSend::Blocked;
+            }
+            let (pick, _) = self.start_pick(session, &project);
+            let (make_worktree, worktree_base) = if pick.mode == Mode::New {
+                (true, pick.base)
+            } else {
+                (false, None)
+            };
+            match self.shown_restart_picks(session, &config_id) {
+                Some(picks) => {
+                    self.composer.restart_shown.insert(session.to_owned(), picks);
+                }
+                None => {
+                    self.composer.restart_shown.remove(session);
+                }
+            }
+            let spawn = json!({
+                "config": crate::launch::spawn_config(&stored),
+                "projectId": project,
+            });
+            self.troupe_connect.model.composer_target_repo = None;
+            self.composer.launch_seq += 1;
+            let seq = self.composer.launch_seq;
+            self.troupe_connect.launch_source_project_id = Some(project.clone());
+            self.composer.launching = Some(Launch {
+                project_id: project,
+                config_id,
+                cwd: String::new(),
+                send,
+                pane: None,
+                spawn,
+                worktree_progress: None,
+                worktree: None,
+                handoff: None,
+                replaces: Some(session.to_owned()),
+            });
+            log::info!(
+                "[chat-start] preparing GitHub repository {} for empty chat (seq={seq})",
+                target_repo.full_name
+            );
+            self.troupe_connect_begin_repo_prep(
+                seq,
+                &target_repo.full_name,
+                Some(target_repo.default_branch.as_str()),
+                make_worktree,
+                worktree_base,
+            );
+            return StartSend::Restarted;
+        }
         let (cwd, worktree, new_base) = match self.start_target(session) {
             Target::Stay => {
                 self.worktrees.start_picks.remove(session);
@@ -463,6 +600,7 @@ impl State {
                 self.composer.restart_shown.remove(session);
             }
         }
+        self.troupe_connect.launch_source_project_id = Some(project.clone());
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
@@ -477,16 +615,38 @@ impl State {
         StartSend::Restarted
     }
 
-    /// The new chat opened: it takes the old empty chat's tab, its draft goes, and the old chat
-    /// is closed and forgotten (`discardEmptyChat`).
-    pub(crate) fn chat_start_replaced(&mut self, old: &str, new: &str) {
+    /// The new chat opened: it takes the old empty chat's tab (or removes the old tab from the
+    /// originating project's parked tree and opens the new tab in the target project), its draft
+    /// goes, and the old chat is closed and forgotten (`discardEmptyChat`).
+    pub(crate) fn chat_start_replaced(
+        &mut self,
+        old: &str,
+        new: &str,
+        source_project: &str,
+        target_project: &str,
+    ) {
         let host = crate::composer::Host::Chat(old.to_owned());
         let held = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take());
         let draft = self.draft_mut(&host);
         draft.edit.clear();
         let sent = std::mem::take(&mut draft.attachments);
         self.register_sent_temps(new, &sent);
-        self.workspace.step(model::workspace::Event::RemapAgentChatSession(old.to_owned(), new.to_owned(), None));
+        if source_project == target_project {
+            self.workspace
+                .step(model::workspace::Event::RemapAgentChatSession(
+                    old.to_owned(),
+                    new.to_owned(),
+                    None,
+                ));
+        } else {
+            self.workspace.step(model::workspace::Event::RemoveTab(
+                model::workspace::agent_chat_tab_id(old),
+            ));
+            if self.workspace.project() == Some(target_project) {
+                self.workspace
+                    .step(model::workspace::Event::AddAgentChatTab(new.to_owned(), None));
+            }
+        }
         self.worktrees.start_picks.remove(old);
         self.composer.replaced.insert(old.to_owned(), new.to_owned());
         if let Some(text) = held {
@@ -495,7 +655,28 @@ impl State {
         }
         log::info!("[chat-start] the new chat took the empty chat's tab");
         self.acp_step(model::acp::Event::CloseSession(old.to_owned()));
-        self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned()));
+        // #2529: the host deletes the record only while it has no messages, so a chat
+        // another client sent to in the meantime stays.
+        let payload = serde_json::json!({ "sessionId": old, "onlyIfEmpty": true });
+        self.call(
+            troupe_protocol::ws::WsRequestType::DeleteSession,
+            payload,
+            crate::sync::Pending::DiscardEmptyChat(old.to_owned()),
+        );
+    }
+
+    /// The host answered the empty-chat discard: a kept chat stays; otherwise the rest of the
+    /// delete runs (`deleteHistorySession`). A failure only logs, like `discardEmptyChat`.
+    pub(crate) fn empty_chat_discard_settled(&mut self, old: &str, result: Result<Option<serde_json::Value>, troupe_protocol::ws::WsError>) {
+        match result {
+            Ok(reply) if reply.as_ref().and_then(|r| r.get("kept")).and_then(serde_json::Value::as_bool) == Some(true) => {
+                log::info!("[chat-start] kept the old chat: it has messages from another client");
+            }
+            Ok(_) => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
+            // An older host refuses the unknown `onlyIfEmpty` field; it gets the plain delete.
+            Err(e) if e.code == "unsupported" => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
+            Err(e) => log::warn!("[chat-start] could not discard the empty chat: {}: {}", e.code, e.message),
+        }
     }
 
     /// The agent the restart starts: an armed switch's target when that agent is listed,

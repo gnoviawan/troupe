@@ -45,10 +45,38 @@ fn copy_labels_and_quota_error_match_react_1_to_1() {
         human_fleet_status(&lan_host, true),
         "Online · Same Wi-Fi"
     );
+    assert_eq!(human_fleet_status(&lan_host, false), "Online · Cloud");
+
+    let mut tailnet_http = cloud_host.clone();
+    tailnet_http.routes.push(Route {
+        kind: RouteKind::Tailnet,
+        url: "http://100.64.0.9:4123".into(),
+        source: RouteSource::Advertised,
+    });
+    assert_eq!(human_fleet_status(&tailnet_http, true), "Online · Tailnet");
+    assert_eq!(human_fleet_status(&tailnet_http, false), "Online · Cloud");
+
+    let mut tailnet_https = cloud_host.clone();
+    tailnet_https.routes.push(Route {
+        kind: RouteKind::Tailnet,
+        url: "https://studio.tailnet.ts.net".into(),
+        source: RouteSource::Advertised,
+    });
+    assert_eq!(human_fleet_status(&tailnet_https, false), "Online · Tailnet");
 
     let mut offline = cloud_host;
     offline.online = false;
     assert_eq!(human_fleet_status(&offline, true), "Offline");
+
+    let (parsed, cleaned) = take_connect_session_fragment(
+        "#/c/chat-1&connect_session=tok%20123&connect_url=https%3A%2F%2Fself.example.com%2F",
+        DEFAULT_CONNECT_URL,
+    );
+    assert_eq!(
+        parsed,
+        Some(("tok 123".into(), "https://self.example.com".into()))
+    );
+    assert_eq!(cleaned, "#/c/chat-1");
 
     let details = json!({ "plan": "free", "maxHosts": 3, "activeHosts": 3 });
     let (_, quota) = extract_error_state(

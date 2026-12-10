@@ -11,6 +11,9 @@
 //! and `rail_forms`, the theme picker in `theme_picker`, the shortcut menu and the key dispatch
 //! in `keys`, and the phone shell in `phone`. Tabs, panes and the side panel's views are
 //! placeholders here.
+// At Rune 067b993 proving the clip thread's closure `Send` walks wgpu-core's shader
+// validation types past the default depth of 128 (E0275 in `chat_clips.rs`).
+#![recursion_limit = "256"]
 
 #![forbid(unsafe_code)]
 
@@ -272,6 +275,7 @@ mod rail_peek_view;
 mod rail_project_drag;
 mod rail_read;
 mod rail_view;
+mod thread_window;
 mod remote_hosts;
 mod remote_policy;
 mod session_effects;
@@ -292,6 +296,8 @@ mod settings_comu;
 #[cfg(test)]
 mod settings_comu_tests;
 mod settings_troupe_connect;
+mod settings_troupe_connect_api;
+mod settings_troupe_connect_launch;
 #[cfg(test)]
 mod settings_troupe_connect_tests;
 mod settings_troupe_connect_view;
@@ -397,18 +403,28 @@ pub enum Route {
     Snapshots,
     /// The URL named no screen (`*` in the web client's router); holds the path it named.
     NotFound(String),
+    /// One chat in its own window (`#/popout/c/<sessionId>`). No rail, tool strip or tabs.
+    ThreadWindow(String),
 }
 
 impl Route {
     /// The screen a URL hash names, as the web client's hash router reads it.
     pub fn from_hash(hash: &str) -> Route {
-        match hash.trim_start_matches('#') {
+        let (_, cleaned) = model::connect::take_connect_session_fragment(
+            hash,
+            model::connect::DEFAULT_CONNECT_URL,
+        );
+        if let Some(id) = model::thread_window::session_of(&cleaned) {
+            return Route::ThreadWindow(id);
+        }
+        match cleaned.trim_start_matches('#') {
             "" | "/" => Route::Workspace,
             "/snapshots" => Route::Snapshots,
             // A chat route shows the workspace; `chat_route` opens its chat.
-            path if path.starts_with("/c/") && model::chat_route::session_of(hash).is_some() => {
+            path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
+            path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
     }
@@ -458,6 +474,10 @@ pub struct State {
     /// The rail or side panel width while its edge is dragged; committed on release.
     pub drag_width: Option<(Edge, f64)>,
     pub chats: Chats,
+    /// The last chat-list read failed, and no list is loaded. A thread window offers Try again.
+    pub(crate) chats_list_error: bool,
+    /// Toast id and session after the browser blocked a pop-up. The action opens a tab.
+    pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
     pub toasts: Toasts,
     /// The frame clock (seconds) `poll` last saw: toasts expire on it.
@@ -611,6 +631,8 @@ impl Default for State {
             preview: None,
             drag_width: None,
             chats: Chats::default(),
+            chats_list_error: false,
+            popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
             now: 0.0,
@@ -772,7 +794,7 @@ impl State {
 
 /// A different seed each run, so pane ids minted now never repeat ids a saved tree holds.
 #[cfg(not(target_arch = "wasm32"))]
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as u64);
@@ -780,7 +802,7 @@ fn seed() -> u64 {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64 ^ js_sys::Date::now() as u64
 }
 
@@ -797,8 +819,10 @@ pub fn reload(state: &mut State) {
 
 fn setup(state: &mut State, wake: Waker) {
     state.waker = Some(wake.clone());
-    if let Some(launch) = LAUNCH.get() {
-        state.chat_route_start(&launch.hash);
+    let launch_hash = LAUNCH.get().map_or("", |l| l.hash.as_str());
+    let cleaned_hash = state.troupe_connect_boot(launch_hash);
+    if LAUNCH.get().is_some() {
+        state.chat_route_start(&cleaned_hash);
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
@@ -874,9 +898,15 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
     let focused = tx.focused().map(str::to_owned);
-    changed |= state.chat_rename_blur_tick(focused.as_deref());
-    changed |= state.explorer_name_blur(focused.as_deref());
+    // The text field menu holds the keyboard while it is open: an inline rename or create
+    // or a frontmatter draft it opened over is not blurred, as with the workspace rename below.
+    if !ui::overlay::text_menu::is_open() {
+        changed |= state.chat_rename_blur_tick(focused.as_deref());
+        changed |= state.explorer_name_blur(focused.as_deref());
+        changed |= state.editors.frontmatter_blur(focused.as_deref());
+    }
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
+    changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.drain_attachments();
     changed |= state.new_project_tick();
     state.new_project_flush();
@@ -913,6 +943,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
+    let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
+    changed |= troupe_connect_changed;
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
@@ -987,6 +1019,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_device_trust,
         next_catalog,
         next_troupe_mcp,
+        next_troupe_connect,
         next_accounts,
         next_codex_auth,
         next_chips,
@@ -1014,7 +1047,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     for due in waits.into_iter().flatten() {
         tx.wake_at(due);
     }
-    changed |= state.workspace.sync_rename_focus(focused.as_deref());
+    // The text field menu holds the keyboard while it is open; the rename it opened over stays.
+    if !ui::overlay::text_menu::is_open() {
+        changed |= state.workspace.sync_rename_focus(focused.as_deref());
+    }
     state.workspace.reveal_active_tabs(tx);
     state.persist_workspace();
     // Last: the route the app moved to this poll, after the store effects wrote theirs.

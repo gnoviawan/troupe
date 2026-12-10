@@ -54,7 +54,7 @@ pub fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str, new: u
         .hover(c.muted)
         .focusable(true)
         .child(icon(&i::ARROW_DOWN, 16.0).color(c.foreground))
-        .on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
+        .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
     let mut holder = el().key(format!("chat-latest-holder-{session_id}")).size(40.0, 40.0);
     if has_new {
         // `animate-ping`: a `foreground/30` disc behind the arrow, beating once a second.

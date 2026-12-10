@@ -43,7 +43,7 @@ impl std::fmt::Debug for ProbeConfig {
 }
 
 /// The authenticated winner data a route racer needs before handing the socket on.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ProbeSuccess {
     pub socket: Attempt,
     pub host: AuthHost,
@@ -56,6 +56,26 @@ pub struct ProbeSuccess {
     /// The registry device this route authenticated as, so route adoption can
     /// still tell the app which paired-device row is "This device".
     pub device: Option<AuthDevice>,
+    /// Newly enrolled device credential returned when authenticating with a
+    /// one-time pairing code or Troupe Connect grant. Redacted in `Debug`.
+    pub credential: Option<String>,
+}
+
+impl std::fmt::Debug for ProbeSuccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProbeSuccess")
+            .field("socket", &self.socket)
+            .field("host", &self.host)
+            .field("host_id", &self.host_id)
+            .field("public_spki", &self.public_spki)
+            .field("protocol_version", &self.protocol_version)
+            .field("advertised_routes", &self.advertised_routes)
+            .field("history_mode", &self.history_mode)
+            .field("runtime_policy", &self.runtime_policy)
+            .field("device", &self.device)
+            .field("credential", &self.credential.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +110,7 @@ enum State {
     Idle,
     WaitingE2eeHello { socket: Attempt },
     WaitingChallenge { socket: Attempt },
+    WaitingSignature { socket: Attempt, payload: Value },
     WaitingReply { socket: Attempt, request: String },
     Done,
 }
@@ -160,17 +181,7 @@ impl RouteProbe {
                 || challenge.public_spki == self.config.expected_public_spki)
     }
 
-    fn challenge(&mut self, socket: Attempt, challenge: AuthChallenge) -> Effects<Effect<Output>> {
-        if !self.pinned_challenge(&challenge) {
-            return self.fail(
-                socket,
-                ProbeFailure::new("route auth challenge did not match the pinned host identity"),
-            );
-        }
-        let payload = match (self.config.authenticate_payload)(&challenge) {
-            Ok(payload) => payload,
-            Err(message) => return self.fail(socket, ProbeFailure::new(message)),
-        };
+    fn send_authenticate(&mut self, socket: Attempt, payload: Value) -> Effects<Effect<Output>> {
         let request = WsRequest {
             id: "route-probe-authenticate".to_owned(),
             kind: WsRequestType::Authenticate,
@@ -192,6 +203,58 @@ impl RouteProbe {
         Effects::one(Effect::Send { socket, text })
     }
 
+    fn challenge(&mut self, socket: Attempt, challenge: AuthChallenge) -> Effects<Effect<Output>> {
+        if !self.pinned_challenge(&challenge) {
+            return self.fail(
+                socket,
+                ProbeFailure::new("route auth challenge did not match the pinned host identity"),
+            );
+        }
+        let payload = match (self.config.authenticate_payload)(&challenge) {
+            Ok(payload) => payload,
+            Err(message) => return self.fail(socket, ProbeFailure::new(message)),
+        };
+        if payload.get("signature").and_then(Value::as_str)
+            == Some(crate::device::WEBCRYPTO_SIGNATURE_PENDING)
+        {
+            let secret = ["credential", "pairingCode", "connectGrant", "token"]
+                .iter()
+                .find_map(|key| payload.get(*key).and_then(Value::as_str));
+            let public_spki = payload.get("publicSpki").and_then(Value::as_str);
+            let Some((secret, public_spki)) = secret.zip(public_spki) else {
+                return self.fail(
+                    socket,
+                    ProbeFailure::new("route authenticate payload is missing signing material"),
+                );
+            };
+            let transcript = crate::device::transcript(&challenge, secret, public_spki);
+            let public_spki = public_spki.to_owned();
+            self.state = State::WaitingSignature { socket, payload };
+            return Effects::one(Effect::Sign {
+                socket,
+                public_spki,
+                transcript,
+            });
+        }
+        self.send_authenticate(socket, payload)
+    }
+
+    fn signed(&mut self, socket: Attempt, signature: Option<String>) -> Effects<Effect<Output>> {
+        let State::WaitingSignature { socket: current, mut payload } = self.state.clone() else {
+            return Effects::none();
+        };
+        if current != socket {
+            return Effects::none();
+        }
+        let Some(sig) = signature
+            .filter(|sig| !sig.is_empty() && sig != crate::device::WEBCRYPTO_SIGNATURE_PENDING)
+        else {
+            return self.fail(socket, ProbeFailure::new("browser device signing failed"));
+        };
+        payload["signature"] = Value::String(sig);
+        self.send_authenticate(socket, payload)
+    }
+
     fn authenticated(&mut self, socket: Attempt, payload: Option<Value>) -> Effects<Effect<Output>> {
         let Some(payload) = payload else {
             return self.fail(socket, ProbeFailure::new("authenticated route did not report a host id"));
@@ -205,7 +268,7 @@ impl RouteProbe {
         };
         if host.id != self.config.expected_host_id {
             return self.fail(socket, ProbeFailure::new("authenticated route reported a different host id"));
-        }
+        };
         if !self.config.expected_public_spki.is_empty()
             && host.public_spki != self.config.expected_public_spki
         {
@@ -228,6 +291,11 @@ impl RouteProbe {
             .get("device")
             .cloned()
             .and_then(|device| serde_json::from_value::<AuthDevice>(device).ok());
+        let credential = payload
+            .get("credential")
+            .and_then(Value::as_str)
+            .filter(|cred| !cred.is_empty())
+            .map(str::to_owned);
         self.state = State::Done;
         Effects::one(Effect::Output(Output::Authenticated(ProbeSuccess {
             socket,
@@ -239,6 +307,7 @@ impl RouteProbe {
             history_mode,
             runtime_policy,
             device,
+            credential,
         })))
     }
 
@@ -360,6 +429,7 @@ impl Machine for RouteProbe {
                 let socket = match &self.state {
                     State::WaitingE2eeHello { socket }
                     | State::WaitingChallenge { socket }
+                    | State::WaitingSignature { socket, .. }
                     | State::WaitingReply { socket, .. } => Some(*socket),
                     _ => None,
                 };
@@ -371,9 +441,13 @@ impl Machine for RouteProbe {
             }
             Event::Socket(SocketEvent::Opened(_)) => Effects::none(),
             Event::Socket(SocketEvent::Text(socket, text)) => self.text(socket, &text),
+            Event::Socket(SocketEvent::Signed { socket, signature }) => {
+                self.signed(socket, signature)
+            }
             Event::Socket(SocketEvent::Closed { socket, .. }) => match self.state {
                 State::WaitingE2eeHello { socket: current }
                 | State::WaitingChallenge { socket: current }
+                | State::WaitingSignature { socket: current, .. }
                 | State::WaitingReply { socket: current, .. }
                     if current == socket =>
                 {

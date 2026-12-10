@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use crate::device::{DeviceAuthError, DeviceKeyRecord};
 
 pub const E2EE_VERSION: u32 = 1;
-const DIR_CLIENT_TO_HOST: u8 = 1;
-const DIR_HOST_TO_CLIENT: u8 = 2;
+pub(crate) const DIR_CLIENT_TO_HOST: u8 = 1;
+pub(crate) const DIR_HOST_TO_CLIENT: u8 = 2;
 
 /// DER SubjectPublicKeyInfo prefix for an uncompressed P-256 public key (26 + 65 = 91 bytes).
 const P256_SPKI_PREFIX: [u8; 26] = [
@@ -62,7 +62,7 @@ pub struct E2eeEncryptedFrame {
     pub ct: String,
 }
 
-struct Aes256KeyLen;
+pub(crate) struct Aes256KeyLen;
 impl KeyType for Aes256KeyLen {
     fn len(&self) -> usize {
         32
@@ -74,14 +74,14 @@ pub fn e2ee_hello_transcript(host_id: &str, channel_id: &str, ephemeral_spki: &s
     format!("troupe-e2ee-v1\n{host_id}\n{channel_id}\n{ephemeral_spki}")
 }
 
-fn encode_p256_spki(raw_point: &[u8]) -> String {
+pub(crate) fn encode_p256_spki(raw_point: &[u8]) -> String {
     let mut der = Vec::with_capacity(P256_SPKI_PREFIX.len() + raw_point.len());
     der.extend_from_slice(&P256_SPKI_PREFIX);
     der.extend_from_slice(raw_point);
     B64.encode(der)
 }
 
-fn decode_p256_spki_raw(spki_b64: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_p256_spki_raw(spki_b64: &str) -> Result<Vec<u8>, String> {
     let der = B64
         .decode(spki_b64)
         .map_err(|_| "invalid base64url SPKI".to_owned())?;
@@ -91,7 +91,7 @@ fn decode_p256_spki_raw(spki_b64: &str) -> Result<Vec<u8>, String> {
     Ok(der[26..].to_vec())
 }
 
-fn make_nonce(direction: u8, seq: u64) -> Nonce {
+pub(crate) fn make_nonce(direction: u8, seq: u64) -> Nonce {
     let mut nonce = [0u8; 12];
     nonce[0] = direction;
     nonce[4..12].copy_from_slice(&seq.to_be_bytes());
@@ -257,33 +257,117 @@ pub fn accept_e2ee_hello(
     ))
 }
 
-/// Signs the `X-Troupe-Dpop` header JSON value for `POST /v1/grants` using the
-/// device's P-256 keypair (`troupe-dpop-v1\n{METHOD}\n{url}\n{ts}\n{nonce}`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectDpopClaims<'a> {
+    jti: &'a str,
+    htm: String,
+    htu: &'a str,
+    iat: u64,
+    public_spki: &'a str,
+}
+
+fn normalize_dpop_htu(url_or_path: &str) -> &str {
+    let after_scheme = url_or_path
+        .strip_prefix("https://")
+        .or_else(|| url_or_path.strip_prefix("http://"));
+    if let Some(rest) = after_scheme {
+        let path_start = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let tail = &rest[path_start..];
+        if tail.starts_with('/') {
+            let end = tail.find(['?', '#']).unwrap_or(tail.len());
+            return if end == 0 { "/" } else { &tail[..end] };
+        }
+        return "/";
+    }
+    if let Some(end) = url_or_path.find(['?', '#']) {
+        let path = &url_or_path[..end];
+        if !path.is_empty() {
+            return path;
+        }
+    }
+    url_or_path
+}
+
+fn encode_dpop_claims_and_transcript(
+    record: &DeviceKeyRecord,
+    method: &str,
+    url_or_path: &str,
+    timestamp_ms: u64,
+    nonce: &str,
+) -> Result<(String, String), DeviceAuthError> {
+    let htu = normalize_dpop_htu(url_or_path);
+    let claims = ConnectDpopClaims {
+        jti: nonce,
+        htm: method.to_ascii_uppercase(),
+        htu,
+        iat: timestamp_ms,
+        public_spki: &record.public_spki,
+    };
+    let claims_bytes =
+        serde_json::to_vec(&claims).map_err(|_| DeviceAuthError::CryptoUnavailable)?;
+    let encoded_claims = B64.encode(claims_bytes);
+    let transcript = format!("troupe-connect-dpop-v1\n{encoded_claims}");
+    Ok((encoded_claims, transcript))
+}
+
+/// Signs the `X-Troupe-Dpop` proof (`{encoded_claims}.{sig}`) for `POST /v1/grants`
+/// using the device's P-256 keypair (`troupe-connect-dpop-v1\n{encoded_claims}`).
 pub fn sign_connect_dpop_header(
     record: &DeviceKeyRecord,
     method: &str,
-    url: &str,
+    url_or_path: &str,
     timestamp_ms: u64,
     nonce: &str,
 ) -> Result<String, DeviceAuthError> {
+    if record.private_pkcs8 == crate::device::WEBCRYPTO_PRIVATE_KEY {
+        return Err(DeviceAuthError::CryptoUnavailable);
+    }
     let pkcs8 = B64
         .decode(&record.private_pkcs8)
         .map_err(|_| DeviceAuthError::CryptoUnavailable)?;
     let rng = SystemRandom::new();
     let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8, &rng)
         .map_err(|_| DeviceAuthError::CryptoUnavailable)?;
-    let upper = method.to_ascii_uppercase();
-    let transcript = format!("troupe-dpop-v1\n{upper}\n{url}\n{timestamp_ms}\n{nonce}");
+    let (encoded_claims, transcript) =
+        encode_dpop_claims_and_transcript(record, method, url_or_path, timestamp_ms, nonce)?;
     let sig = pair
         .sign(&rng, transcript.as_bytes())
         .map_err(|_| DeviceAuthError::CryptoUnavailable)?;
-    let proof = serde_json::json!({
-        "publicSpki": record.public_spki,
-        "timestampMs": timestamp_ms,
-        "nonce": nonce,
-        "signature": B64.encode(sig.as_ref()),
-    });
-    Ok(B64.encode(proof.to_string().as_bytes()))
+    if sig.as_ref().len() != 64 {
+        return Err(DeviceAuthError::CryptoUnavailable);
+    }
+    Ok(format!("{encoded_claims}.{}", B64.encode(sig.as_ref())))
+}
+
+/// Browser-aware DPoP proof signer supporting non-extractable WebCrypto keys.
+#[cfg(target_arch = "wasm32")]
+pub async fn sign_connect_dpop_header_browser(
+    record: &DeviceKeyRecord,
+    method: &str,
+    url_or_path: &str,
+    timestamp_ms: u64,
+    nonce: &str,
+) -> Result<String, DeviceAuthError> {
+    if record.private_pkcs8 != crate::device::WEBCRYPTO_PRIVATE_KEY {
+        return sign_connect_dpop_header(record, method, url_or_path, timestamp_ms, nonce);
+    }
+    let (encoded_claims, transcript) =
+        encode_dpop_claims_and_transcript(record, method, url_or_path, timestamp_ms, nonce)?;
+    let promise = crate::browser_device::sign(&record.public_spki, &transcript)
+        .ok_or(DeviceAuthError::CryptoUnavailable)?;
+    let sig = wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .ok()
+        .and_then(|value| value.as_string())
+        .ok_or(DeviceAuthError::CryptoUnavailable)?;
+    let raw = B64
+        .decode(&sig)
+        .map_err(|_| DeviceAuthError::CryptoUnavailable)?;
+    if raw.len() != 64 {
+        return Err(DeviceAuthError::CryptoUnavailable);
+    }
+    Ok(format!("{encoded_claims}.{sig}"))
 }
 
 #[cfg(test)]

@@ -218,17 +218,15 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                             .or_insert_with(|| TextEdit::new(""))
                     }
                 });
+                let approving = s.troupe_connect.approving_requests.contains(&req_id);
                 let approve_btn = Button::new("Approve")
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Xs)
-                    .disabled(!code_ok)
+                    .disabled(!code_ok || approving)
                     .build(t)
                     .key(format!("approve-btn-{}", req.request_id))
                     .on_press(move |s: &mut State| {
-                        s.troupe_connect
-                            .model
-                            .pending_requests
-                            .retain(|r| r.request_id != req_id);
+                        s.troupe_connect_approve_pending(&req_id);
                     });
                 row()
                     .key(format!("pending-{}", req.request_id))
@@ -423,23 +421,21 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                                 .build(t)
                                 .key(format!("fleet-open-{host_id}"))
                                 .on_press(move |s: &mut State| {
-                                    s.troupe_connect.model.composer_target_host_id =
-                                        Some(open_id.clone());
+                                    s.troupe_connect_switch_to_host(&open_id);
                                 }),
                         );
                     }
+                    let removing = s.troupe_connect.removing_hosts.contains(&host_id);
                     let remove_id = host_id.clone();
                     actions = actions.child(
                         Button::new("Disconnect")
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
+                            .disabled(removing)
                             .build(t)
                             .key(format!("fleet-disconnect-{host_id}"))
                             .on_press(move |s: &mut State| {
-                                s.troupe_connect
-                                    .model
-                                    .fleet_hosts
-                                    .retain(|h| h.host_id != remove_id);
+                                s.troupe_connect_remove_fleet_host(&remove_id);
                             }),
                     );
                     row()
@@ -629,19 +625,16 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             None,
         )
         .key("troupe-connect-url-input")
-        .on_edit(|s: &mut State| &mut s.troupe_connect.url_edit);
+        .on_edit(|s: &mut State| {
+            s.troupe_connect.url_dirty = true;
+            &mut s.troupe_connect.url_edit
+        });
         let save_url = Button::new("Save")
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
             .build(t)
             .key("troupe-connect-save-url")
-            .on_press(|s: &mut State| {
-                let url = s.troupe_connect.url_edit.text.trim().to_owned();
-                s.troupe_connect.model.set_connect_url(&url);
-                if s.troupe_connect.model.host_status.is_some() {
-                    s.troupe_connect_update_settings(json!({ "connectUrl": url }));
-                }
-            });
+            .on_press(|s: &mut State| s.troupe_connect_save_url());
         adv_rows.push(
             col()
                 .key("troupe-connect-url-row")

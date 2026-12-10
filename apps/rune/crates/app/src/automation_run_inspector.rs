@@ -301,7 +301,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                         .icon(glyph("Copy"))
                         .build(t)
                         .key("automation-output-copy")
-                        .on_press_tx(|s: &mut State, tx: &mut Tx| s.automation_copy_output(tx)),
+                        .on_press(|s: &mut State, tx: &mut Tx| s.automation_copy_output(tx)),
                 ),
         );
     if open && let Some((preview, cut)) = output_preview(&step.output, OUTPUT_PREVIEW_BYTES) {

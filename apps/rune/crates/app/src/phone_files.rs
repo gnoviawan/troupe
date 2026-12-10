@@ -49,7 +49,7 @@ pub fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
     let Some(entry) = s.explorer.tree.entry(&path).cloned() else { return };
     let (renamed, duplicated, deleted) = (path.clone(), path.clone(), path);
     let rows = vec![
-        mobile::sheet_row(t, glyph("Edit"), "Rename", false).key("phone-file-rename").on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+        mobile::sheet_row(t, glyph("Edit"), "Rename", false).key("phone-file-rename").on_press(move |s: &mut State, tx: &mut rune::Tx| {
             s.close(FILE_ACTIONS);
             s.explorer.step(model::explorer::Event::StartRename(renamed.clone()));
             tx.focus(PHONE_NAME_KEY, false);

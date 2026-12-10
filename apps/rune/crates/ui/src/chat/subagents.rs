@@ -639,7 +639,7 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
     // The chevron turns a quarter on the accordion tween (`CHEVRON_TRANSITION`).
     header = header.child(super::turn::chevron(open, 14.0, c.muted_foreground).key(format!("{key}-chevron")));
     let toggled = key.clone();
-    let header = header.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+    let header = header.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         (lenses.reader_mut)(s).toggle_subagent_group(&toggled, live);
         super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });

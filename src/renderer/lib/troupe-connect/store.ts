@@ -14,10 +14,8 @@ import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
 import { create } from 'zustand'
 import { savedHostsStore } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
-import { randomUUID } from '@/lib/uuid'
 import {
   approveHeadlessHostRequest,
-  buildGithubOAuthStartUrl,
   type ConnectApiError,
   type ConnectEntitlement,
   type ConnectMetaReply,
@@ -40,11 +38,14 @@ import {
   savePersistedConnectSession,
   signInWithTokenOrDev,
   signOutFromConnect,
+  startDesktopGithubSignInPoll,
   unlinkThisHostFromConnect,
   updateThisHostConnectSettings
 } from './client'
 
 const CROSS_HOST_LAUNCH_KEY = 'troupe.connect.pendingLaunch.v1'
+
+let authGeneration = 0
 
 export interface CrossHostLaunchIntent {
   targetHostId: string
@@ -52,15 +53,18 @@ export interface CrossHostLaunchIntent {
   baseBranch: string | null
   createWorktree: boolean
   promptText: string
+  displayPromptText?: string
   configId: string | null
   createdAtMs: number
 }
 
-export function saveCrossHostLaunchIntent(intent: CrossHostLaunchIntent): void {
+export function saveCrossHostLaunchIntent(intent: CrossHostLaunchIntent): boolean {
   try {
-    globalThis.sessionStorage?.setItem(CROSS_HOST_LAUNCH_KEY, JSON.stringify(intent))
+    if (!globalThis.sessionStorage) return false
+    globalThis.sessionStorage.setItem(CROSS_HOST_LAUNCH_KEY, JSON.stringify(intent))
+    return true
   } catch {
-    // ignore
+    return false
   }
 }
 
@@ -186,8 +190,10 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     const prevUrl = get().connectUrl
     const session = get().session
     if ((session && session.connectUrl !== normalized) || prevUrl !== normalized) {
+      ++authGeneration
       savePersistedConnectSession(null)
       set({
+        loading: false,
         connectUrl: normalized,
         session: null,
         entitlement: null,
@@ -195,7 +201,9 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         pendingRequests: [],
         githubRepos: [],
         error: null,
-        quotaExceeded: null
+        quotaExceeded: null,
+        composerTargetHostId: null,
+        composerTargetRepo: null
       })
       return
     }
@@ -222,9 +230,22 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   },
 
   refresh: async () => {
+    const gen = authGeneration
+    const storeSessionAtStart = get().session
+    const session = storeSessionAtStart ?? loadPersistedConnectSession()
+    const tokenAtStart = storeSessionAtStart
+      ? storeSessionAtStart.sessionToken
+      : (session?.sessionToken ?? null)
+    const hadStoreSessionAtStart = storeSessionAtStart !== null
+    const isStale = (): boolean => {
+      if (gen !== authGeneration) return true
+      const currentToken = get().session?.sessionToken ?? null
+      if (hadStoreSessionAtStart) return currentToken !== tokenAtStart
+      return currentToken !== null && currentToken !== tokenAtStart
+    }
+
     set({ loading: true })
     const currentUrl = get().connectUrl
-    const session = get().session ?? loadPersistedConnectSession()
 
     const [meta, hostStatus, hostRepos] = await Promise.all([
       fetchConnectMeta(session?.connectUrl ?? currentUrl).catch(() => null),
@@ -232,11 +253,14 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       fetchActiveHostGithubRepos().catch(() => null)
     ])
 
+    if (isStale()) return
+
     let fleetHosts: FleetHostRecord[] = get().fleetHosts
     let pendingRequests: PendingHeadlessHostRequest[] = []
     let entitlement: ConnectEntitlement | null = get().entitlement
     let updatedSession = session
     let remoteRepos: ConnectRemoteRepo[] = []
+    let unauthorized = false
 
     if (session) {
       try {
@@ -244,6 +268,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
           fetchConnectFleet(session),
           fetchConnectGithubRepos(session).catch(() => [])
         ])
+        if (isStale()) return
         fleetHosts = fleet.hosts
         pendingRequests = fleet.pendingRequests
         entitlement = fleet.entitlement
@@ -255,15 +280,23 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         }
         savePersistedConnectSession(updatedSession)
         await syncFleetIntoSavedHosts(fleet.hosts)
+        if (isStale()) return
       } catch (err) {
+        if (isStale()) return
         if ((err as { code?: string } | null)?.code === 'UNAUTHORIZED') {
+          unauthorized = true
           savePersistedConnectSession(null)
           updatedSession = null
           fleetHosts = []
           entitlement = null
         }
       }
+    } else {
+      fleetHosts = []
+      entitlement = null
     }
+
+    if (isStale()) return
 
     // Merge Connect GitHub repos with any local host repos so the picker works
     // both signed-in and local-only.
@@ -287,6 +320,14 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       }
     }
 
+    const currentTargetHostId = get().composerTargetHostId
+    const nextComposerTargetHostId =
+      unauthorized ||
+      (currentTargetHostId !== null && !fleetHosts.some((h) => h.hostId === currentTargetHostId))
+        ? null
+        : currentTargetHostId
+    const nextComposerTargetRepo = unauthorized ? null : get().composerTargetRepo
+
     set({
       loading: false,
       meta,
@@ -295,53 +336,76 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       entitlement,
       fleetHosts,
       pendingRequests,
-      githubRepos: [...mergedMap.values()]
+      githubRepos: [...mergedMap.values()],
+      composerTargetHostId: nextComposerTargetHostId,
+      composerTargetRepo: nextComposerTargetRepo
     })
   },
 
   signInDevOrToken: async (input) => {
+    const gen = ++authGeneration
     set({ loading: true, error: null, quotaExceeded: null })
     try {
       const { session, entitlement } = await signInWithTokenOrDev(get().connectUrl, input)
+      if (gen !== authGeneration) {
+        savePersistedConnectSession(get().session)
+        return false
+      }
       set({ session, entitlement, loading: false })
       await get().refresh()
       return true
     } catch (err) {
-      set({ loading: false, ...extractErrorState(err) })
+      if (gen === authGeneration) {
+        set({ loading: false, ...extractErrorState(err) })
+      }
       return false
     }
   },
 
   signInViaSystemBrowser: async () => {
+    const gen = ++authGeneration
+    const connectUrl = get().connectUrl
     set({ loading: true, error: null, quotaExceeded: null })
     try {
-      const pollId = `${randomUUID()}-${randomUUID()}`
-      const startUrl = buildGithubOAuthStartUrl(get().connectUrl, undefined, pollId)
+      const { pollId, pollSecret, startUrl } = await startDesktopGithubSignInPoll(connectUrl)
+      if (gen !== authGeneration) return false
       const opened = await openerApi.openUrlWithSystemBrowser(startUrl)
       if (!opened.success) {
-        set({ loading: false, error: opened.error })
+        if (gen === authGeneration) {
+          set({ loading: false, error: opened.error })
+        }
         return false
       }
-      const { session, entitlement } = await pollDesktopGithubSignIn(get().connectUrl, pollId)
+      const { session, entitlement } = await pollDesktopGithubSignIn(connectUrl, pollId, pollSecret)
+      if (gen !== authGeneration) {
+        savePersistedConnectSession(get().session)
+        return false
+      }
       set({ session, entitlement, loading: false })
       await get().refresh()
       return true
     } catch (err) {
-      set({ loading: false, ...extractErrorState(err) })
+      if (gen === authGeneration) {
+        set({ loading: false, ...extractErrorState(err) })
+      }
       return false
     }
   },
 
   signOut: async () => {
-    await signOutFromConnect()
+    ++authGeneration
     set({
+      loading: false,
       session: null,
       entitlement: null,
       fleetHosts: [],
       pendingRequests: [],
       quotaExceeded: null,
-      error: null
+      error: null,
+      composerTargetHostId: null,
+      composerTargetRepo: null
     })
+    await signOutFromConnect()
   },
 
   linkCurrentHost: async (options) => {
@@ -409,6 +473,15 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     if (!session) return
     try {
       await deleteConnectFleetHost(session, hostId)
+      const nextHosts = get().fleetHosts.filter((h) => h.hostId !== hostId)
+      const currentTarget = get().composerTargetHostId
+      set({
+        fleetHosts: nextHosts,
+        composerTargetHostId:
+          currentTarget !== null && !nextHosts.some((h) => h.hostId === currentTarget)
+            ? null
+            : currentTarget
+      })
       await get().refresh()
     } catch (err) {
       set(extractErrorState(err))

@@ -144,6 +144,7 @@ export function handoffLaunchToComputer(input: {
   baseBranch: string | null
   createWorktree: boolean
   promptText: string
+  displayPromptText?: string
   configId: string | null
   hasAttachments?: boolean
 }): boolean {
@@ -167,10 +168,22 @@ export function handoffLaunchToComputer(input: {
     baseBranch: input.baseBranch ?? composerTargetRepo?.defaultBranch ?? null,
     createWorktree: input.createWorktree,
     promptText: input.promptText,
+    ...(input.displayPromptText !== undefined
+      ? { displayPromptText: input.displayPromptText }
+      : {}),
     configId: input.configId,
     createdAtMs: Date.now()
   }
-  saveCrossHostLaunchIntent(intent)
+  if (!saveCrossHostLaunchIntent(intent)) {
+    log(
+      'warn',
+      `Could not persist cross-host launch intent in sessionStorage for target ${input.targetHostId}`
+    )
+    toast.error(
+      'Could not hand off your prompt to the selected computer because browser session storage is unavailable.'
+    )
+    return false
+  }
   setComposerTargetHostId(null)
   setComposerTargetRepo(null)
   log(

@@ -2,7 +2,7 @@
 //! (the chat window and time limits), Keyboard shortcuts and About. Every control writes
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
-use model::settings::{Event, IdleNote, Timeout, project};
+use model::settings::{Event, IdleNote, project};
 use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
@@ -782,97 +782,42 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
         vec![],
         chat_rows,
     );
-    let limit = |key: &'static str,
-                 label: &str,
-                 help: &str,
-                 options: &'static [(Option<u64>, &'static str)],
-                 timeout: Timeout,
-                 layer: &mut Vec<El>| {
-        let value = secs(s, key);
-        let labels: Vec<&str> = options.iter().map(|(_, l)| *l).collect();
-        let pick: Pick = match timeout {
-            Timeout::TurnIdleTimeout => {
-                |s, i| s.set_timeout(Timeout::TurnIdleTimeout, TURN_IDLE[i].0)
-            }
-            Timeout::TurnTimeout => |s, i| s.set_timeout(Timeout::TurnTimeout, TURN[i].0),
-            Timeout::SessionNewTimeout => {
-                |s, i| s.set_timeout(Timeout::SessionNewTimeout, SESSION[i].0)
-            }
-            Timeout::SessionReopenTimeout => {
-                |s, i| s.set_timeout(Timeout::SessionReopenTimeout, SESSION[i].0)
-            }
-        };
+    // Troupe's own clients always run on a server, where these limits are the server's: React's
+    // web client shows them read-only under "Set on the server." (#2484). Rune has no desktop
+    // host to push them to (`PushTimeout` is a no-op), so its selects did nothing.
+    let rows = vec![
         setting(
             t,
-            key,
-            label,
-            help,
-            Some(select(
-                s,
-                t,
-                layer,
-                (key, label),
-                &labels,
-                position(options, value),
-                pick,
-            )),
-        )
-    };
-    let rows = vec![
-        limit(
-            "acpTurnIdleTimeoutSecs",
-            "If an answer goes quiet",
-            "Stop a turn when the agent sends nothing for this long.",
-            &TURN_IDLE,
-            Timeout::TurnIdleTimeout,
-            layer,
+            "acpTurnLimits",
+            "While an answer is running",
+            &format!(
+                "Goes quiet: {} · Still writing: {}",
+                limit_label(&TURN_IDLE, secs(s, "acpTurnIdleTimeoutSecs"), "No limit"),
+                limit_label(&TURN, secs(s, "acpTurnTimeoutSecs"), "No limit")
+            ),
+            None,
         ),
-        limit(
-            "acpTurnTimeoutSecs",
-            "Longest one answer",
-            "Stop a turn that is still writing after this long.",
-            &TURN,
-            Timeout::TurnTimeout,
-            layer,
-        ),
-        limit(
-            "acpSessionNewTimeoutSecs",
-            "Start a new chat",
-            "How long a new chat may take to start.",
-            &SESSION,
-            Timeout::SessionNewTimeout,
-            layer,
-        ),
-        limit(
-            "acpSessionReopenTimeoutSecs",
-            "Open a saved chat",
-            "How long a saved chat may take to open.",
-            &SESSION,
-            Timeout::SessionReopenTimeout,
-            layer,
+        setting(
+            t,
+            "acpSessionLimits",
+            "Starting a chat",
+            &format!(
+                "New chat: {} · Saved chat: {}",
+                limit_label(&SESSION, secs(s, "acpSessionNewTimeoutSecs"), "1 minute"),
+                limit_label(&SESSION, secs(s, "acpSessionReopenTimeoutSecs"), "1 minute")
+            ),
+            None,
         ),
     ];
-    let summary = format!(
-        "Goes quiet: {} · Still writing: {}",
-        limit_label(&TURN_IDLE, secs(s, "acpTurnIdleTimeoutSecs"), "No limit"),
-        limit_label(&TURN, secs(s, "acpTurnTimeoutSecs"), "No limit")
-    );
+    let summary = "Set on the server.";
     let limits = disclosure(
         s,
         t,
         "agents-limits",
         "Advanced: time limits",
         "Response and startup timeouts for agent chats.",
-        &summary,
+        summary,
         rows,
     );
     vec![available, chats, limits]
-}
-
-impl State {
-    fn set_timeout(&mut self, timeout: Timeout, secs: Option<u64>) {
-        let secs = secs.map_or(Value::Null, |v| json!(v));
-        log::info!("[settings] {} = {secs}", timeout.key());
-        self.settings_step(Event::SetTimeout(timeout, secs));
-    }
 }

@@ -525,6 +525,7 @@ impl State {
     /// remaining pane's terminal takes focus): the active pane's active terminal, unless focus
     /// already sits somewhere the close did not remove.
     pub(crate) fn refocus_after_close(&mut self, tx: &mut Tx) {
+        self.focus_new_terminal(tx);
         if self.terms.closed_focus.is_empty() {
             self.terms.focus_before_close = tx.focused().map(str::to_owned);
             return;
@@ -738,3 +739,7 @@ fn preserved_entry(data: &Value, terminal_id: &str) -> Option<Spawned> {
 #[cfg(test)]
 #[path = "terminal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "terminal_focus_tests.rs"]
+mod focus_tests;

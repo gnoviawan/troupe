@@ -70,6 +70,8 @@ pub struct Draft {
     pub switch_confirm: Option<String>,
     /// The agent and model selector's panel (`useSelectorPanelState`) and its search field.
     pub selector: model::selector::PanelUiState,
+    /// The open selector flyout focus has been inside (`selector_flyout_focus_tick`).
+    pub(crate) flyout_focused: Option<String>,
     pub selector_search: TextEdit,
     /// The in-picker sign-in's API key, gateway URL and gateway key fields.
     pub selector_api_key: TextEdit,
@@ -127,6 +129,7 @@ impl Default for Draft {
             queue_toggled: false,
             switch_confirm: None,
             selector: model::selector::PanelUiState::default(),
+            flyout_focused: None,
             selector_search: crate::composer_selector::fresh_search(),
             selector_api_key: crate::composer_selector::fresh_search(),
             selector_gateway_url: crate::composer_selector::fresh_search(),

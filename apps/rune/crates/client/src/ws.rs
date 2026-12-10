@@ -302,6 +302,7 @@ impl Machine for WsClient {
                     self.frame(&text, now, &mut fx);
                 }
             }
+            Event::Socket(SocketEvent::Signed { .. }) => {}
             Event::Command(command) => self.command(command, now, &mut fx),
         }
         fx

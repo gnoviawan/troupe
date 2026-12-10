@@ -3,6 +3,7 @@
 //! the credential prompt, a failure or an end), and the host editor and confirm dialogs. The
 //! SFTP explorer, the transfer tray and the remote file editor are in `ssh_files_view`.
 
+use ui::overlay::FieldMenu as _;
 use model::ssh::messages::{self, address_label};
 use model::ssh::prompt::SecretKind;
 use model::ssh::{HOSTS_TAB, Profile, Session, Status};
@@ -247,7 +248,7 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
             .border(1.0, c.border)
             .focus_ring(1.0, 0.0, c.focus_ring)
             .autofocus()
-            .on_edit(|s: &mut State| &mut s.ssh.secret)
+            .on_edit_menu(|s: &mut State| &mut s.ssh.secret)
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.ssh_submit_secret(&submit));
         let error = session.error.as_ref().map(|e| messages::describe_error(&e.code, profile));
         let save = Button::new(if s.ssh.save_secret { "Save in keychain: on" } else { "Save in keychain: off" })
@@ -336,7 +337,7 @@ fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(
         .fill(c.secondary)
         .border(1.0, c.border)
         .focus_ring(1.0, 0.0, c.focus_ring)
-        .on_edit(on_edit);
+        .on_edit_menu(on_edit);
     if !placeholder.is_empty() {
         input = input.placeholder(placeholder.to_owned(), c.muted_foreground);
     }

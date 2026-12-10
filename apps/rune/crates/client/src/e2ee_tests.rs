@@ -98,17 +98,36 @@ fn rune_e2ee_round_trips_ciphertext_rejects_mitm_and_signs_dpop() {
     let (_, other_spki, _) = build_mock_host_hello("host-other", "chan-99");
     assert!(accept_e2ee_hello(&hello, &other_spki).is_err());
 
-    // DPoP header signs and verifies with DeviceKeyRecord
+    // DPoP header signs and cryptographically verifies for both relative path and full URL
     let dev = generate_device_key().expect("device key");
-    let header = sign_connect_dpop_header(
-        &dev,
-        "POST",
-        "https://connect.usetroupe.dev/v1/grants",
-        1_700_000_000_000,
-        "nonce-1",
-    )
-    .expect("dpop");
-    let decoded = B64.decode(header).unwrap();
-    let json_val: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
-    assert_eq!(json_val["publicSpki"].as_str(), Some(dev.public_spki.as_str()));
+    let pub_raw = decode_p256_spki_raw(&dev.public_spki).expect("device spki");
+    let verifier = VerifyPublicKey::new(&ECDSA_P256_SHA256_FIXED, &pub_raw);
+
+    for target in ["/v1/grants", "https://connect.usetroupe.dev/v1/grants"] {
+        let header = sign_connect_dpop_header(
+            &dev,
+            "post",
+            target,
+            1_700_000_000_000,
+            "nonce-1234",
+        )
+        .expect("dpop");
+        let (encoded_claims, sig_b64) = header.split_once('.').expect("compact claims.sig");
+        let decoded = B64.decode(encoded_claims).unwrap();
+        let json_val: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
+        assert_eq!(json_val["publicSpki"].as_str(), Some(dev.public_spki.as_str()));
+        assert_eq!(json_val["htm"].as_str(), Some("POST"));
+        assert_eq!(json_val["htu"].as_str(), Some("/v1/grants"));
+        assert_eq!(json_val["iat"].as_u64(), Some(1_700_000_000_000));
+        assert_eq!(json_val["jti"].as_str(), Some("nonce-1234"));
+
+        let sig_bytes = B64.decode(sig_b64).unwrap();
+        assert_eq!(sig_bytes.len(), 64);
+        let transcript = format!("troupe-connect-dpop-v1\n{encoded_claims}");
+        verifier
+            .verify(transcript.as_bytes(), &sig_bytes)
+            .expect("dpop signature verifies");
+        let tampered = format!("troupe-connect-dpop-v1\n{encoded_claims}-tampered");
+        assert!(verifier.verify(tampered.as_bytes(), &sig_bytes).is_err());
+    }
 }

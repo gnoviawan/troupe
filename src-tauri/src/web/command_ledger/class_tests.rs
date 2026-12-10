@@ -172,6 +172,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "sftp_rename",
             "sftp_create_file",
             "listeners_rotate_token",
+            "projects.ensure_repo",
         ])
     );
     assert!(
@@ -358,5 +359,40 @@ fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
             class.stores_payload()
         ),
         (ClassKind::Command, Some(Replay::Never), false, false)
+    );
+}
+
+#[test]
+fn projects_ensure_repo_fingerprint_excludes_ephemeral_clone_token_and_clone_base_url() {
+    let fp_with_token = |tok: &str, url: &str| {
+        Fingerprint::of(
+            "projects.ensure_repo",
+            &json!({
+                "repoFullName": "gnoviawan/troupe",
+                "baseBranch": "dev",
+                "createWorktree": true,
+                "ephemeralCloneToken": { "token": tok, "expiresAtMs": 123456 },
+                "cloneBaseUrl": url
+            }),
+        )
+    };
+    assert_eq!(
+        fp_with_token("ghs_secret_1", "https://github.com"),
+        fp_with_token("ghs_refreshed_secret_2", "https://ghe.example.com"),
+        "ephemeralCloneToken and cloneBaseUrl must never affect command fingerprint"
+    );
+
+    let fp_no_wt = Fingerprint::of(
+        "projects.ensure_repo",
+        &json!({
+            "repoFullName": "gnoviawan/troupe",
+            "baseBranch": "dev",
+            "createWorktree": false
+        }),
+    );
+    assert_ne!(
+        fp_with_token("ghs_secret_1", "https://github.com"),
+        fp_no_wt,
+        "createWorktree is an identifying field"
     );
 }

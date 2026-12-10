@@ -278,6 +278,20 @@ impl RacingWsClient {
         self.inner_effects(inner, now, fx);
     }
 
+    fn retire_adopted(&mut self, inner_socket: Attempt, fx: &mut Effects<Effect<Output>>) {
+        self.adopted_auth.remove(&inner_socket);
+        if let Some(external) = self.adopted.remove(&inner_socket) {
+            self.adopted_e2ee.remove(&external);
+            if let Some(winner) = &self.winner {
+                self.switch_policy.note_unhealthy(&winner.route.url);
+            }
+            fx.push(Effect::Close { socket: external });
+        } else if self.race.is_none() {
+            self.adopted_e2ee.remove(&inner_socket);
+            fx.push(Effect::Close { socket: inner_socket });
+        }
+    }
+
     fn probe_effects(
         &mut self,
         race: &mut Race,
@@ -291,6 +305,9 @@ impl RacingWsClient {
             match effect {
                 Effect::Open { url, .. } => fx.push(Effect::Open { socket: external, url }),
                 Effect::Send { text, .. } => fx.push(Effect::Send { socket: external, text }),
+                Effect::Sign { public_spki, transcript, .. } => {
+                    fx.push(Effect::Sign { socket: external, public_spki, transcript })
+                }
                 Effect::Close { .. } => fx.push(Effect::Close { socket: external }),
                 Effect::WakeAt(due) => fx.push(Effect::WakeAt(due)),
                 Effect::Output(output) => outputs.push(output),
@@ -371,6 +388,9 @@ impl RacingWsClient {
         let internal = match event {
             SocketEvent::Opened(_) => SocketEvent::Opened(Attempt(1)),
             SocketEvent::Text(_, text) => SocketEvent::Text(Attempt(1), text),
+            SocketEvent::Signed { signature, .. } => {
+                SocketEvent::Signed { socket: Attempt(1), signature }
+            }
             SocketEvent::Closed { code, .. } => SocketEvent::Closed { socket: Attempt(1), code },
         };
         let Some(probe) = race.probes.get_mut(&external) else {
@@ -396,7 +416,8 @@ impl RacingWsClient {
                 match e2ee.seal_text(&text) {
                     Ok(sealed) => sealed,
                     Err(_) => {
-                        fx.push(Effect::Close { socket: external });
+                        self.retire_adopted(inner_socket, fx);
+                        self.inner_socket_closed(inner_socket, now, fx);
                         return;
                     }
                 }
@@ -407,15 +428,18 @@ impl RacingWsClient {
             return;
         }
         let Some(success) = self.adopted_auth.remove(&inner_socket) else {
-            fx.push(Effect::Close { socket: external });
+            self.retire_adopted(inner_socket, fx);
+            self.inner_socket_closed(inner_socket, now, fx);
             return;
         };
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(&text) else {
-            fx.push(Effect::Close { socket: external });
+            self.retire_adopted(inner_socket, fx);
+            self.inner_socket_closed(inner_socket, now, fx);
             return;
         };
         let Some(id) = frame.get("id").and_then(serde_json::Value::as_str) else {
-            fx.push(Effect::Close { socket: external });
+            self.retire_adopted(inner_socket, fx);
+            self.inner_socket_closed(inner_socket, now, fx);
             return;
         };
         // The probe already authenticated this exact socket as the pinned host.
@@ -435,7 +459,11 @@ impl RacingWsClient {
 
     /// The backend reports an adopted socket by its probe attempt; the inner
     /// machine knows it by the attempt its intercepted open carried.
-    fn adopted_input(&mut self, event: Event<Command>) -> (Event<Command>, Option<Attempt>) {
+    fn adopted_input(
+        &mut self,
+        event: Event<Command>,
+        fx: &mut Effects<Effect<Output>>,
+    ) -> (Event<Command>, Option<Attempt>) {
         let inverse = |adopted: &BTreeMap<Attempt, Attempt>, attempt: Attempt| {
             adopted
                 .iter()
@@ -459,7 +487,7 @@ impl RacingWsClient {
                                 log::warn!(
                                     "[client] relay E2EE frame decryption failed ({err:?}); closing socket"
                                 );
-                                self.adopted_e2ee.remove(&attempt);
+                                self.retire_adopted(inner, fx);
                                 (
                                     Event::Socket(SocketEvent::Closed { socket: inner, code: Some(1008) }),
                                     Some(inner),
@@ -472,9 +500,19 @@ impl RacingWsClient {
                     (Event::Socket(SocketEvent::Text(attempt, text)), None)
                 }
             }
+            Event::Socket(SocketEvent::Signed { socket, signature }) => {
+                if let Some(inner) = inverse(&self.adopted, socket) {
+                    (Event::Socket(SocketEvent::Signed { socket: inner, signature }), Some(inner))
+                } else {
+                    (Event::Socket(SocketEvent::Signed { socket, signature }), None)
+                }
+            }
             Event::Socket(SocketEvent::Closed { socket, code }) => {
                 self.adopted_e2ee.remove(&socket);
                 if let Some(inner) = inverse(&self.adopted, socket) {
+                    if let Some(winner) = &self.winner {
+                        self.switch_policy.note_unhealthy(&winner.route.url);
+                    }
                     (Event::Socket(SocketEvent::Closed { socket: inner, code }), Some(inner))
                 } else {
                     (Event::Socket(SocketEvent::Closed { socket, code }), None)
@@ -505,7 +543,7 @@ impl RacingWsClient {
         if let Some(mut race) = self.standby.take() {
             match event {
                 Event::Socket(e) => {
-                    let attempt = match e { SocketEvent::Opened(a) | SocketEvent::Text(a, _) => *a, SocketEvent::Closed { socket, .. } => *socket };
+                    let attempt = socket_event_attempt(e);
                     self.probe_event(&mut race, attempt, e.clone(), now, fx);
                 }
                 Event::Tick => {
@@ -525,10 +563,7 @@ impl RacingWsClient {
             if self.winner.as_ref().is_some_and(|winner| self.switch_policy.should_switch(&winner.route, route, failed, millis(now))) {
                 self.switch_policy.note_voluntary_switch(millis(now));
                 if let Some(socket) = self.inner.link().live() {
-                    let external = self.adopted.remove(&socket).unwrap_or(socket);
-                    self.adopted_auth.remove(&socket);
-                    self.adopted_e2ee.remove(&external);
-                    fx.push(Effect::Close { socket: external });
+                    self.retire_adopted(socket, fx);
                     self.inner_socket_closed(socket, now, fx);
                 }
             }
@@ -619,15 +654,17 @@ impl RacingWsClient {
                         fx.push(Effect::Send { socket, text });
                     }
                 }
-                Effect::Close { socket } => {
-                    let external = self.adopted.remove(&socket).unwrap_or(socket);
-                    self.adopted_auth.remove(&socket);
-                    self.adopted_e2ee.remove(&external);
-                    fx.push(Effect::Close { socket: external });
-                }
+                Effect::Close { socket } => self.retire_adopted(socket, fx),
                 effect => fx.push(effect),
             }
         }
+    }
+}
+
+fn socket_event_attempt(event: &SocketEvent) -> Attempt {
+    match event {
+        SocketEvent::Opened(attempt) | SocketEvent::Text(attempt, _) => *attempt,
+        SocketEvent::Signed { socket, .. } | SocketEvent::Closed { socket, .. } => *socket,
     }
 }
 
@@ -659,6 +696,9 @@ fn authenticated_payload(success: &ProbeSuccess) -> serde_json::Value {
     {
         payload.insert("device".into(), device);
     }
+    if let Some(credential) = &success.credential {
+        payload.insert("credential".into(), credential.clone().into());
+    }
     serde_json::Value::Object(payload)
 }
 
@@ -676,15 +716,13 @@ impl Machine for RacingWsClient {
             };
             match event.clone() {
                 Event::Socket(socket_event) => {
-                    let attempt = match socket_event {
-                        SocketEvent::Opened(attempt) => Some(attempt),
-                        SocketEvent::Text(attempt, _) => Some(attempt),
-                        SocketEvent::Closed { socket, .. } => Some(socket),
-                    };
-                    if let Some(attempt) = attempt
-                        && race.probes.contains_key(&attempt)
-                    {
+                    let attempt = socket_event_attempt(&socket_event);
+                    if race.probes.contains_key(&attempt) {
                         self.probe_event(&mut race, attempt, socket_event, now, &mut fx);
+                    } else if self.standby.is_some() {
+                        self.standby_step(&Event::Socket(socket_event), now, &mut fx);
+                    } else if attempt >= Attempt(PROBE_ATTEMPT_BASE) {
+                        self.adopted_e2ee.remove(&attempt);
                     }
                     if !race.done {
                         self.mode = Mode::Racing(race);
@@ -720,8 +758,17 @@ impl Machine for RacingWsClient {
             }
         }
         self.standby_step(&event, now, &mut fx);
+        if let Event::Socket(ref se) = event {
+            let attempt = socket_event_attempt(se);
+            if attempt >= Attempt(PROBE_ATTEMPT_BASE)
+                && !self.adopted.values().any(|ext| *ext == attempt)
+            {
+                self.adopted_e2ee.remove(&attempt);
+                return fx;
+            }
+        }
         let closed = matches!(event, Event::Socket(SocketEvent::Closed { .. }));
-        let (event, adopted) = self.adopted_input(event);
+        let (event, adopted) = self.adopted_input(event, &mut fx);
         let inner = self.inner.step(event, now);
         self.inner_effects(inner, now, &mut fx);
         if closed && let Some(inner) = adopted {

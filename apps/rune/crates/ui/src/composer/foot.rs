@@ -185,21 +185,16 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
     let placement = if phone { Placement::TopStart } else { Placement::BottomStart };
     let mut out = Vec::new();
 
-    if !w.computers.is_empty() {
-        let selected_label = w
-            .computer
-            .as_ref()
-            .and_then(|id| w.computers.iter().find(|c| &c.id == id))
-            .map_or_else(
-                || {
-                    if w.current_computer_label.is_empty() {
-                        "This computer".to_owned()
-                    } else {
-                        w.current_computer_label.clone()
-                    }
-                },
-                |c| c.label.clone(),
-            );
+    if !w.computers.is_empty() || w.computer.is_some() {
+        let selected_label = match &w.computer {
+            Some(id) => w
+                .computers
+                .iter()
+                .find(|c| &c.id == id)
+                .map_or_else(|| id.clone(), |c| c.label.clone()),
+            None if w.current_computer_label.is_empty() => "This computer".to_owned(),
+            None => w.current_computer_label.clone(),
+        };
         let comp_trigger = trigger(
             t,
             format!("{key}-computer"),

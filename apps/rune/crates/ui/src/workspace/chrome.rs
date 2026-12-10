@@ -1,6 +1,7 @@
 //! `TabChrome` and its context menu: the tab's raised-keycap chrome, inline terminal
 //! rename, and the shared menu every kind opens on a secondary press.
 
+use crate::overlay::FieldMenu as _;
 use std::rc::Rc;
 
 use model::workspace::{Leaf, Tab};
@@ -272,7 +273,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
             .grow(1.0)
             .h(16.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-            .on_edit(move |s: &mut S| {
+            .on_edit_menu(move |s: &mut S| {
                 let ws = lens(s);
                 if let Some(rename) = &mut ws.rename { &mut rename.edit } else { &mut ws.spare_rename }
             })

@@ -5,6 +5,10 @@ use std::fmt;
 use std::path::Path;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use ring::{
+    rand::SystemRandom,
+    signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
+};
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::AccountEnrollmentGrantClaims;
 
@@ -12,6 +16,7 @@ use crate::web::host_policy::RemotePolicy;
 
 use super::challenge::{valid_spki, verify_signature, Error as ChallengeError};
 use super::devices::approval_code_hash;
+use super::identity::HostIdentity;
 use super::pairing::{validate_device_field, Error as PairingError};
 use super::persistence;
 use super::principal::RemoteAuth;
@@ -20,12 +25,98 @@ use super::registry::{Access, Approval, Credential, Device, DeviceOrigin};
 pub const DEFAULT_CONNECT_URL: &str = "https://connect.usetroupe.dev";
 const GRANT_CLOCK_SKEW_MS: u64 = 60_000;
 
+pub fn validate_connect_url(raw: &str) -> Result<String, (String, String)> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| {
+        (
+            "INVALID_CONNECT_URL".to_string(),
+            "Invalid Troupe Connect server URL.".to_string(),
+        )
+    })?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err((
+            "INVALID_CONNECT_URL".to_string(),
+            "Troupe Connect server URL cannot include credentials or query parameters.".to_string(),
+        ));
+    }
+    let host = parsed.host_str().unwrap_or_default();
+    let is_loopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]";
+    match parsed.scheme() {
+        "https" => Ok(parsed.origin().ascii_serialization()),
+        "http" if is_loopback => Ok(parsed.origin().ascii_serialization()),
+        _ => Err((
+            "INVALID_CONNECT_URL".to_string(),
+            "Troupe Connect requires an HTTPS URL (or localhost for local development)."
+                .to_string(),
+        )),
+    }
+}
+
+pub(crate) fn allowed_app_origins_for_config(cfg: &ConnectConfigFile) -> Vec<String> {
+    if !cfg.linked {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Some(app_url) = cfg.app_public_url.as_deref() {
+        if let Ok(canon) = validate_connect_url(app_url) {
+            out.push(canon);
+        }
+    }
+    if let Ok(connect_origin) = validate_connect_url(&cfg.connect_url) {
+        let default_app = match connect_origin.as_str() {
+            "https://connect.usetroupe.dev" => Some("https://app.usetroupe.dev"),
+            "https://connect-dev.usetroupe.dev" => Some("https://app-dev.usetroupe.dev"),
+            _ => None,
+        };
+        if let Some(app) = default_app {
+            if !out.iter().any(|o| o == app) {
+                out.push(app.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub fn sign_host_transcript(host: &HostIdentity, transcript: &str) -> Result<String, String> {
+    let pkcs8 = B64
+        .decode(host.private_pkcs8.as_bytes())
+        .map_err(|_| "corrupt host private key".to_string())?;
+    let rng = SystemRandom::new();
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8, &rng)
+        .map_err(|_| "cannot load host P-256 key".to_string())?;
+    let sig = pair
+        .sign(&rng, transcript.as_bytes())
+        .map_err(|_| "host P-256 signature failed".to_string())?;
+    Ok(B64.encode(sig.as_ref()))
+}
+
+pub fn sign_host_link_attestation(
+    host: &HostIdentity,
+    github_user_id: u64,
+    timestamp_ms: u64,
+) -> Result<String, String> {
+    let transcript =
+        format!("troupe-connect-host-v1\n{}\n{github_user_id}\n{timestamp_ms}", host.id);
+    sign_host_transcript(host, &transcript)
+}
+
+pub fn sign_relay_host_auth(host: &HostIdentity, timestamp_ms: u64) -> Result<String, String> {
+    let transcript = format!("troupe-connect-relay-host-v1\n{}\n{timestamp_ms}", host.id);
+    sign_host_transcript(host, &transcript)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectConfigFile {
     pub version: u32,
     pub linked: bool,
     pub connect_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_public_url: Option<String>,
     #[serde(default)]
     pub issuer_public_spki: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,6 +148,7 @@ impl fmt::Debug for ConnectConfigFile {
         f.debug_struct("ConnectConfigFile")
             .field("linked", &self.linked)
             .field("connect_url", &self.connect_url)
+            .field("app_public_url", &self.app_public_url)
             .field("display_name", &self.display_name)
             .field("github_user_id", &self.github_user_id)
             .field("github_login", &self.github_login)
@@ -73,13 +165,205 @@ impl fmt::Debug for ConnectConfigFile {
 }
 
 pub fn default_workspace_root() -> String {
-    let home = std::env::var("HOME")
+    let base = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-    std::path::PathBuf::from(home)
-        .join("Troupe")
-        .to_string_lossy()
-        .into_owned()
+        .ok()
+        .map(|s| std::path::PathBuf::from(s.trim()))
+        .filter(|p| {
+            p.is_absolute()
+                && p.components()
+                    .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                    .count()
+                    >= 1
+                && p != Path::new("/root")
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("troupe-user"));
+    base.join("TroupeProjects").to_string_lossy().into_owned()
+}
+
+fn canonicalize_allowing_missing_tail(path: &Path) -> Result<std::path::PathBuf, (String, String)> {
+    use std::path::Component;
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err((
+            "INVALID_WORKSPACE_ROOT".to_string(),
+            "Workspace root must be an absolute path without '..' segments.".to_string(),
+        ));
+    }
+    let clean: std::path::PathBuf = path
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect();
+    if clean.exists() {
+        return clean.canonicalize().map_err(|e| {
+            (
+                "INVALID_WORKSPACE_ROOT".to_string(),
+                format!("Cannot resolve workspace root '{}': {e}", clean.display()),
+            )
+        });
+    }
+    let mut ancestor = clean.clone();
+    let mut tail_parts = Vec::new();
+    loop {
+        if ancestor.exists() {
+            let mut base = ancestor.canonicalize().map_err(|e| {
+                (
+                    "INVALID_WORKSPACE_ROOT".to_string(),
+                    format!("Cannot resolve workspace parent '{}': {e}", ancestor.display()),
+                )
+            })?;
+            for part in tail_parts.into_iter().rev() {
+                base.push(part);
+            }
+            return Ok(base);
+        }
+        let Some(name) = ancestor.file_name().map(|n| n.to_os_string()) else {
+            return Err((
+                "INVALID_WORKSPACE_ROOT".to_string(),
+                "Workspace root has no existing parent directory.".to_string(),
+            ));
+        };
+        tail_parts.push(name);
+        let Some(parent) = ancestor.parent() else {
+            return Err((
+                "INVALID_WORKSPACE_ROOT".to_string(),
+                "Workspace root has no existing parent directory.".to_string(),
+            ));
+        };
+        ancestor = parent.to_path_buf();
+    }
+}
+
+pub fn resolve_workspace_root_canonical(
+    raw: &str,
+    state_dir: &Path,
+) -> Result<std::path::PathBuf, (String, String)> {
+    use std::path::Component;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err((
+            "INVALID_WORKSPACE_ROOT".to_string(),
+            "Workspace root cannot be empty.".to_string(),
+        ));
+    }
+    let resolved = canonicalize_allowing_missing_tail(Path::new(trimmed))?;
+    let normal_parts: Vec<String> = resolved
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if normal_parts.len() < 2 {
+        return Err((
+            "INVALID_WORKSPACE_ROOT".to_string(),
+            "Workspace root must be a dedicated subdirectory, not a filesystem or top-level OS root."
+                .to_string(),
+        ));
+    }
+    let first = normal_parts[0].to_ascii_lowercase();
+    let second = normal_parts.get(1).map(|s| s.to_ascii_lowercase());
+    let is_forbidden_system = matches!(
+        first.as_str(),
+        "etc"
+            | "usr"
+            | "bin"
+            | "sbin"
+            | "lib"
+            | "lib64"
+            | "opt"
+            | "proc"
+            | "sys"
+            | "dev"
+            | "boot"
+            | "root"
+            | "system"
+            | "library"
+            | "windows"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+    ) || (first == "var"
+        && !(second.as_deref() == Some("folders") && normal_parts.len() >= 4))
+        || (first == "private"
+            && match second.as_deref() {
+                Some("etc") => true,
+                Some("var") => {
+                    !(normal_parts.get(2).map(|s| s.as_str()) == Some("folders")
+                        && normal_parts.len() >= 5)
+                }
+                Some("tmp") => normal_parts.len() < 3,
+                _ => false,
+            })
+        || (matches!(first.as_str(), "home" | "users") && normal_parts.len() < 3);
+    if is_forbidden_system {
+        return Err((
+            "INVALID_WORKSPACE_ROOT".to_string(),
+            "Workspace root cannot point to an operating system or top-level user directory."
+                .to_string(),
+        ));
+    }
+
+    for var in ["HOME", "USERPROFILE"] {
+        if let Ok(home_raw) = std::env::var(var) {
+            let home_trimmed = home_raw.trim();
+            if !home_trimmed.is_empty() {
+                if let Ok(home_canon) = canonicalize_allowing_missing_tail(Path::new(home_trimmed))
+                {
+                    if resolved == home_canon {
+                        return Err((
+                            "INVALID_WORKSPACE_ROOT".to_string(),
+                            "Workspace root must be a dedicated subfolder, not your entire home directory."
+                                .to_string(),
+                        ));
+                    }
+                    if let Ok(rel) = resolved.strip_prefix(&home_canon) {
+                        if rel
+                            .components()
+                            .next()
+                            .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+                        {
+                            return Err((
+                                "INVALID_WORKSPACE_ROOT".to_string(),
+                                "Workspace root cannot be inside a hidden dot-directory under your home folder."
+                                    .to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !state_dir.as_os_str().is_empty() {
+        let state_canon = canonicalize_allowing_missing_tail(state_dir)
+            .unwrap_or_else(|_| state_dir.to_path_buf());
+        if resolved.starts_with(&state_canon) || state_canon.starts_with(&resolved) {
+            return Err((
+                "INVALID_WORKSPACE_ROOT".to_string(),
+                "Workspace root cannot overlap the Troupe state directory.".to_string(),
+            ));
+        }
+    }
+
+    if crate::web::host_secrets::snapshot().exposes(&resolved) {
+        return Err((
+            "INVALID_WORKSPACE_ROOT".to_string(),
+            "Workspace root cannot overlap protected host credentials.".to_string(),
+        ));
+    }
+
+    Ok(resolved)
+}
+
+pub fn validate_workspace_root(raw: &str, state_dir: &Path) -> Result<String, (String, String)> {
+    let resolved = resolve_workspace_root_canonical(raw, state_dir)?;
+    Ok(crate::web::fs_api::without_verbatim_prefix(
+        &resolved.to_string_lossy(),
+    ))
 }
 
 impl Default for ConnectConfigFile {
@@ -89,6 +373,7 @@ impl Default for ConnectConfigFile {
             linked: false,
             connect_url: std::env::var("TROUPE_CONNECT_URL")
                 .unwrap_or_else(|_| DEFAULT_CONNECT_URL.to_string()),
+            app_public_url: None,
             issuer_public_spki: String::new(),
             display_name: None,
             github_user_id: None,
@@ -106,24 +391,68 @@ impl Default for ConnectConfigFile {
 }
 
 impl ConnectConfigFile {
-    pub fn load_or_default(dir: &Path) -> Self {
-        let Ok(remote_dir) = persistence::remote_existing(dir) else {
-            return Self::default();
+    pub fn load(dir: &Path) -> persistence::Result<Option<Self>> {
+        let remote_dir = match persistence::remote_existing(dir) {
+            Ok(d) => d,
+            Err(persistence::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
         };
         let path = remote_dir.join("connect.json");
-        let mut cfg = persistence::read::<Self>(&path).unwrap_or_default();
-        if cfg.workspace_root.trim().is_empty() {
-            cfg.workspace_root = default_workspace_root();
+        match persistence::read::<Self>(&path) {
+            Ok(mut cfg) => {
+                if cfg.workspace_root.trim().is_empty() {
+                    cfg.workspace_root = default_workspace_root();
+                }
+                if cfg.connect_url.trim().is_empty() {
+                    cfg.connect_url = DEFAULT_CONNECT_URL.to_string();
+                }
+                Ok(Some(cfg))
+            }
+            Err(persistence::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
         }
-        if cfg.connect_url.trim().is_empty() {
-            cfg.connect_url = DEFAULT_CONNECT_URL.to_string();
-        }
-        cfg
+    }
+
+    pub fn load_or_default(dir: &Path) -> Self {
+        Self::load(dir).ok().flatten().unwrap_or_default()
     }
 
     pub fn save(&self, dir: &Path) -> persistence::Result<()> {
         let path = persistence::remote(dir)?.join("connect.json");
         persistence::write(&path, self, false)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingHeadlessRequest {
+    pub version: u32,
+    pub connect_url: String,
+    pub request_id: String,
+    pub code: String,
+    pub target_github_login: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    pub expires_at_ms: u64,
+}
+
+impl PendingHeadlessRequest {
+    pub fn load(dir: &Path) -> Option<Self> {
+        let remote_dir = persistence::remote_existing(dir).ok()?;
+        persistence::read::<Self>(&remote_dir.join("connect_pending_request.json")).ok()
+    }
+
+    pub fn save(&self, dir: &Path) -> persistence::Result<()> {
+        let path = persistence::remote(dir)?.join("connect_pending_request.json");
+        persistence::write(&path, self, false)
+    }
+
+    pub fn clear(dir: &Path) {
+        if let Ok(remote_dir) = persistence::remote_existing(dir) {
+            let _ = std::fs::remove_file(remote_dir.join("connect_pending_request.json"));
+        }
     }
 }
 
@@ -235,9 +564,6 @@ impl RemoteAuth {
             let existing = &mut next.devices[index];
             existing.last_seen = now;
             existing.credential_hash = credential.hash();
-            if access == Access::ViewOnly {
-                existing.access = Access::ViewOnly;
-            }
             let approval_code = if matches!(existing.approval, Approval::Pending) {
                 let code = random_approval_code()?;
                 existing.approval_code_hash = Some(approval_code_hash(&code));
@@ -246,8 +572,12 @@ impl RemoteAuth {
                 None
             };
             let updated = existing.clone();
-            next.save(&self.storage_dir)
-                .map_err(|_| PairingError::Unavailable)?;
+            if next.save(&self.storage_dir).is_err() {
+                if let Ok(disk) = super::registry::DeviceRegistry::load(&self.storage_dir) {
+                    *registry = disk;
+                }
+                return Err(PairingError::Unavailable);
+            }
             *registry = next;
             return Ok(ConnectEnrollment {
                 device: updated,
@@ -281,8 +611,12 @@ impl RemoteAuth {
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
-        next.save(&self.storage_dir)
-            .map_err(|_| PairingError::Unavailable)?;
+        if next.save(&self.storage_dir).is_err() {
+            if let Ok(disk) = super::registry::DeviceRegistry::load(&self.storage_dir) {
+                *registry = disk;
+            }
+            return Err(PairingError::Unavailable);
+        }
         *registry = next;
         log::info!("Troupe Connect account device enrolled");
         Ok(ConnectEnrollment {

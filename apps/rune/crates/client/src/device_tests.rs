@@ -244,6 +244,64 @@ fn secrets_are_redacted_from_debug_output() {
     assert!(debug.contains("<redacted>"));
 }
 
+struct FailingDeviceStore;
+
+impl DeviceCredentialStore for FailingDeviceStore {
+    fn load(&self, _host_id: &str) -> Option<DeviceKeyRecord> {
+        None
+    }
+
+    fn save(&self, _host_id: &str, _record: &DeviceKeyRecord) {}
+
+    fn try_save(&self, _host_id: &str, _record: &DeviceKeyRecord) -> Result<(), String> {
+        Err("disk full".into())
+    }
+
+    fn clear(&self, _host_id: &str) {}
+}
+
+#[test]
+fn ensure_key_record_propagates_store_failure_and_does_not_cache_unpersisted_key() {
+    let auth = DeviceAuth::new(Arc::new(FailingDeviceStore));
+    let err = auth
+        .ensure_key_record("host", Some(PUBLIC_SPKI))
+        .expect_err("write failure must surface");
+    assert_eq!(err, DeviceAuthError::StorageFailed("disk full".into()));
+    assert!(!auth.restore("host"));
+    assert!(!auth.has_credential("host"));
+    assert!(auth.records().is_empty(), "unpersisted key must not be cached");
+}
+
+#[test]
+fn connect_grant_enables_alternate_route_authentication_until_enrolled() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    assert!(!auth.can_authenticate_route("host"));
+
+    let record = auth.ensure_key_record("host", Some(PUBLIC_SPKI)).unwrap();
+    assert!(!record.public_spki.is_empty());
+    assert!(!auth.can_authenticate_route("host"));
+
+    auth.set_connect_grant("host", Some("grant-jwt".into()));
+    assert!(auth.has_connect_grant("host"));
+    assert!(auth.can_authenticate_route("host"));
+
+    let payload = auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(payload["connectGrant"], json!("grant-jwt"));
+    assert_eq!(payload["publicSpki"], json!(record.public_spki));
+
+    auth.enrolled(
+        "host",
+        &json!({"credential":"enrolled-cred","device":{"id":"dev-connect"}}),
+    );
+    assert!(!auth.has_connect_grant("host"));
+    assert!(auth.can_authenticate_route("host"));
+    assert_eq!(
+        store.load("host").and_then(|r| r.credential),
+        Some("enrolled-cred".into())
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::super::native_file::{self, FileDeviceStore};

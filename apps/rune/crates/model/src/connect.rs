@@ -192,18 +192,94 @@ pub fn human_fleet_status(host: &FleetHostRecord, is_http_origin: bool) -> &'sta
     if !host.online {
         return "Offline";
     }
-    let has_direct = host
-        .routes
-        .iter()
-        .any(|r| matches!(r.kind, RouteKind::Lan | RouteKind::Tailnet));
-    if has_direct && is_http_origin {
+    if is_http_origin && host.routes.iter().any(|r| r.kind == RouteKind::Lan) {
         return "Online · Same Wi-Fi";
+    }
+    let has_usable_tailnet = host.routes.iter().any(|r| {
+        r.kind == RouteKind::Tailnet
+            && (is_http_origin || r.url.starts_with("https:") || r.url.starts_with("wss:"))
+    });
+    if has_usable_tailnet {
+        return "Online · Tailnet";
     }
     if host.e2ee_only {
         "Online · Encrypted relay"
     } else {
         "Online · Cloud"
     }
+}
+
+/// Consume `connect_session` (and optional `connect_url`) from a URL fragment,
+/// returning `((session_token, normalized_connect_url), cleaned_hash)`.
+#[must_use]
+pub fn take_connect_session_fragment(
+    hash: &str,
+    fallback_connect_url: &str,
+) -> (Option<(String, String)>, String) {
+    let prefixed = hash.starts_with('#');
+    let body = hash.strip_prefix('#').unwrap_or(hash);
+    if !body.contains("connect_session=") {
+        return (None, hash.to_owned());
+    }
+    let mut token = None;
+    let mut connect_url = None;
+    let mut kept = Vec::new();
+    for part in body.split('&') {
+        if let Some(val) = part.strip_prefix("connect_session=") {
+            if token.is_none() {
+                let decoded = percent_decode_lossy(val);
+                if !decoded.trim().is_empty() {
+                    token = Some(decoded.trim().to_owned());
+                }
+            }
+            continue;
+        }
+        if let Some(val) = part.strip_prefix("connect_url=") {
+            if connect_url.is_none() {
+                let decoded = percent_decode_lossy(val);
+                if !decoded.trim().is_empty() {
+                    connect_url = Some(normalize_connect_url(decoded.trim()));
+                }
+            }
+            continue;
+        }
+        if !part.is_empty() {
+            kept.push(part);
+        }
+    }
+    let Some(token) = token else {
+        return (None, hash.to_owned());
+    };
+    let resolved_url = connect_url.unwrap_or_else(|| normalize_connect_url(fallback_connect_url));
+    let mut cleaned = kept.join("&");
+    if prefixed && !cleaned.is_empty() {
+        cleaned.insert(0, '#');
+    }
+    (Some((token, resolved_url)), cleaned)
+}
+
+fn percent_decode_lossy(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(b) = u8::from_str_radix(hex, 16)
+            {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
 }
 
 /// Plan summary header (`troupe-connect-copy.ts` `planSummaryLabel`).
@@ -267,7 +343,22 @@ pub fn extract_error_state(
 impl TroupeConnectModel {
     pub fn set_connect_url(&mut self, raw: &str) {
         let normalized = normalize_connect_url(raw);
+        let changed = normalized != self.connect_url;
         self.connect_url = normalized.clone();
+        if changed {
+            self.composer_target_host_id = None;
+            self.composer_target_repo = None;
+            if self
+                .session
+                .as_ref()
+                .is_some_and(|s| normalize_connect_url(&s.connect_url) != normalized)
+            {
+                self.session = None;
+                self.entitlement = None;
+                self.fleet_hosts.clear();
+                self.pending_requests.clear();
+            }
+        }
         if let Some(session) = &mut self.session {
             session.connect_url = normalized;
         }
@@ -282,6 +373,13 @@ impl TroupeConnectModel {
         self.entitlement = Some(fleet.entitlement);
         self.fleet_hosts = fleet.hosts;
         self.pending_requests = fleet.pending_requests;
+        if self
+            .composer_target_host_id
+            .as_deref()
+            .is_some_and(|id| !self.fleet_hosts.iter().any(|h| h.host_id == id))
+        {
+            self.composer_target_host_id = None;
+        }
         if let Some(session) = &mut self.session {
             session.issuer_public_spki = fleet.issuer_public_spki;
             session.user = Some(fleet.user);
