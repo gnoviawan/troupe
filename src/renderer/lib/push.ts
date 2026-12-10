@@ -8,34 +8,49 @@ import type {
 import { AcpTransportError, getAcpTransport } from './acp-transport'
 import { logFrontendError } from './log-api'
 import {
+  type PushMoveRecoveryResult,
+  recoverPushMove,
+  runDeduplicatedMoveRecovery
+} from './push-move'
+import {
+  clearPushBothOffNotice,
+  clearPushMoveInProgress,
   clearStoredSubscriptionForHost,
   findOtherActiveEndpointOwners,
   hasOtherEndpointOwner,
+  hasPushBothOffNotice,
   hideContentStorageKey,
   markEndpointOwnersSuperseded,
+  PUSH_BOTH_OFF_STORAGE_KEY,
   PUSH_HIDE_CONTENT_STORAGE_KEY,
+  PUSH_MOVE_STORAGE_KEY,
   PUSH_SUBSCRIPTION_STORAGE_KEY,
   PUSH_SUBSCRIPTIONS_STORAGE_KEY,
+  type PushMoveInProgress,
+  readPushMoveInProgress,
   readStoredSubscriptionForHost,
-  type StoredPushSubscription,
+  writePushMoveInProgress,
   writeStoredSubscription
 } from './push-storage'
 import {
+  browserSubMatchesKey,
   bufferToBytes,
+  bytesToBase64UrlNoPad,
   DENIED_PUSH_MESSAGE,
   detectPushSupport,
-  equalBytes,
+  ensurePushRegistration,
+  getExistingPushRegistration,
   INSECURE_PUSH_MESSAGE,
   IOS_INSTALL_PUSH_MESSAGE,
   isDeviceApprovalPushError,
   isIosBrowser,
   isStandaloneDisplay,
+  moveFailedRestoredMessage,
   movePushConfirmMessage,
   NOT_APPROVED_PUSH_MESSAGE,
   normalizeBase64UrlNoPad,
   otherHostPushMessage,
-  type PushBrowserSubscription,
-  type PushServiceWorkerContainer,
+  PUSH_BOTH_OFF_MESSAGE,
   type PushServiceWorkerRegistration,
   type PushState,
   type PushSupportEnv,
@@ -58,10 +73,14 @@ export {
   isDeviceApprovalPushError,
   isIosBrowser,
   isStandaloneDisplay,
+  moveFailedRestoredMessage,
   movePushConfirmMessage,
   NOT_APPROVED_PUSH_MESSAGE,
   otherHostPushMessage,
+  PUSH_BOTH_OFF_MESSAGE,
+  PUSH_BOTH_OFF_STORAGE_KEY,
   PUSH_HIDE_CONTENT_STORAGE_KEY,
+  PUSH_MOVE_STORAGE_KEY,
   PUSH_SUBSCRIPTION_STORAGE_KEY,
   PUSH_SUBSCRIPTIONS_STORAGE_KEY,
   type PushState,
@@ -91,6 +110,10 @@ export interface PushStatus {
   supersededBy?: PushHostRef
   /** Subscribing would revoke another host's different-VAPID subscription; confirm first. */
   needsMoveConfirmation?: boolean
+  /** A confirmed move failed and the previous host was restored; show a Retry action. */
+  retryMove?: boolean
+  /** Move and rollback both failed; both hosts are off until the user turns push on again. */
+  bothOff?: boolean
 }
 
 export interface PushClientTransport {
@@ -178,28 +201,6 @@ async function resolveOtherActiveHostRef(
   return null
 }
 
-function browserSubMatchesKey(
-  browserSub: PushBrowserSubscription,
-  applicationServerKey: Uint8Array,
-  newPublicKey: string,
-  endpointOwners: StoredPushSubscription[],
-  hasUnattributedLegacy: boolean
-): boolean {
-  if (browserSub.options?.applicationServerKey) {
-    return equalBytes(bufferToBytes(browserSub.options.applicationServerKey), applicationServerKey)
-  }
-  // When a browser hides `options.applicationServerKey`, only treat the
-  // existing subscription as same-key when every active local owner explicitly
-  // recorded the matching VAPID public key.
-  if (hasUnattributedLegacy || endpointOwners.length === 0) return false
-  return endpointOwners.every(
-    (owner) =>
-      typeof owner.publicKey === 'string' &&
-      owner.publicKey.length > 0 &&
-      normalizeBase64UrlNoPad(owner.publicKey) === newPublicKey
-  )
-}
-
 /** Hide message content defaults to ON for privacy, scoped per authenticated host. */
 export function readPushHideContent(env?: PushEnvironment): boolean {
   const resolved = resolveEnv(env)
@@ -236,49 +237,49 @@ export function writePushHideContent(
   }
 }
 
-async function getExistingRegistration(
-  sw: PushServiceWorkerContainer | null
-): Promise<PushServiceWorkerRegistration | null> {
-  if (!sw) return null
-  if (typeof sw.getRegistration === 'function') {
-    const existing = await sw.getRegistration('/')
-    if (existing) return existing
-  }
-  if (sw.ready) {
-    return sw.ready
-  }
-  return null
-}
-
-async function ensureRegistration(
-  sw: PushServiceWorkerContainer | null
-): Promise<PushServiceWorkerRegistration> {
-  if (!sw) throw new Error('Service worker unavailable')
-  if (typeof sw.getRegistration === 'function') {
-    const existing = await sw.getRegistration('/')
-    if (existing?.pushManager) return existing
-  }
-  if (typeof sw.register === 'function') {
-    const registered = await sw.register('/sw.js')
-    if (sw.ready) {
-      const ready = await sw.ready
-      if (ready?.pushManager) return ready
-    }
-    if (registered?.pushManager) return registered
-  }
-  if (sw.ready) {
-    const ready = await sw.ready
-    if (ready?.pushManager) return ready
-  }
-  throw new Error('Service worker PushManager unavailable')
-}
-
 function extractErrorCode(error: unknown): string | undefined {
   if (error instanceof AcpTransportError) return error.code
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
     return error.code
   }
   return undefined
+}
+
+function tryDefaultTransport(): PushClientTransport | null {
+  try {
+    return defaultTransport()
+  } catch {
+    return null
+  }
+}
+
+function runInterruptedMoveRecovery(
+  resolved: ReturnType<typeof resolveEnv>,
+  transport: PushClientTransport | null
+): Promise<{ move: PushMoveInProgress; result: PushMoveRecoveryResult } | null> {
+  return runDeduplicatedMoveRecovery({
+    storage: resolved.storage,
+    serviceWorker: resolved.serviceWorker,
+    origin: resolved.origin,
+    getCurrentHostAndTransport: () => {
+      const activeTransport = transport ?? tryDefaultTransport()
+      return {
+        currentHostId: resolveCurrentHostId(resolved, activeTransport),
+        currentTransport: activeTransport
+      }
+    },
+    registerSubscriptionForHost: resolved.registerSubscriptionForHost
+  })
+}
+
+/** Resume recovery if a previous page session reloaded mid-move. */
+export async function recoverInterruptedPushMove(
+  env?: PushEnvironment
+): Promise<PushMoveRecoveryResult | null> {
+  const resolved = resolveEnv(env)
+  if (!resolved.storage || !readPushMoveInProgress(resolved.storage)) return null
+  const recovered = await runInterruptedMoveRecovery(resolved, resolved.transport)
+  return recovered?.result ?? null
 }
 
 /** Read current push state without prompting for permission or hitting the network. */
@@ -302,9 +303,35 @@ export async function getPushStatus(env?: PushEnvironment): Promise<PushStatus> 
       subscriptionId: null
     }
   }
-  const stored = readStoredSubscriptionForHost(resolved.storage, hostId)
   try {
-    const registration = await getExistingRegistration(resolved.serviceWorker)
+    const recovered = await runInterruptedMoveRecovery(resolved, resolved.transport)
+    if (recovered) {
+      if (recovered.result.kind === 'restored-old' && hostId === recovered.move.newHostId) {
+        return {
+          state: 'error',
+          hideContent,
+          subscriptionId: null,
+          retryMove: true,
+          activeOtherHost: {
+            hostId: recovered.move.oldHostId,
+            hostName: recovered.move.oldHostName
+          },
+          message: moveFailedRestoredMessage(recovered.move.oldHostName)
+        }
+      }
+      if (recovered.result.kind === 'both-off') {
+        return {
+          state: 'off',
+          hideContent,
+          subscriptionId: null,
+          bothOff: true,
+          message: PUSH_BOTH_OFF_MESSAGE
+        }
+      }
+    }
+
+    const stored = readStoredSubscriptionForHost(resolved.storage, hostId)
+    const registration = await getExistingPushRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
     if (
       browserSub &&
@@ -323,6 +350,16 @@ export async function getPushStatus(env?: PushEnvironment): Promise<PushStatus> 
     const activeOtherHost = browserSub
       ? await resolveOtherActiveHostRef(resolved, hostId, browserSub.endpoint)
       : null
+
+    if (hasPushBothOffNotice(resolved.storage, hostId) && !activeOtherHost) {
+      return {
+        state: 'off',
+        hideContent,
+        subscriptionId: null,
+        bothOff: true,
+        message: PUSH_BOTH_OFF_MESSAGE
+      }
+    }
 
     if (stored?.supersededByHostId) {
       const supersededHostName = await resolveHostDisplayName(
@@ -405,6 +442,11 @@ export async function subscribeToPush(options?: {
   }
 
   const notificationApi = resolved.Notification!
+  let pendingMove: PushMoveInProgress | null = null
+  let moveRevokedOldEndpoint = false
+  let activePushManager: PushServiceWorkerRegistration['pushManager']
+  let activeTransport: PushClientTransport | null = null
+  let activeHostId: string | null = null
   try {
     let permission = notificationApi.permission
     if (permission !== 'granted') {
@@ -427,6 +469,7 @@ export async function subscribeToPush(options?: {
     }
 
     const transport = resolved.transport ?? defaultTransport()
+    activeTransport = transport
     const config = await transport.pushConfig()
     const hostId = resolveCurrentHostId(resolved, transport)
     if (!hostId) {
@@ -435,11 +478,13 @@ export async function subscribeToPush(options?: {
         'Could not determine authenticated host for push subscription.'
       )
     }
+    activeHostId = hostId
 
     const newPublicKey = normalizeBase64UrlNoPad(config.publicKey)
     const applicationServerKey = urlBase64ToUint8Array(config.publicKey)
-    const registration = await ensureRegistration(resolved.serviceWorker)
+    const registration = await ensurePushRegistration(resolved.serviceWorker)
     const pushManager = registration.pushManager
+    activePushManager = pushManager
     if (!pushManager) {
       return {
         state: 'unsupported-browser',
@@ -485,25 +530,36 @@ export async function subscribeToPush(options?: {
             message: movePushConfirmMessage(otherHostRef.hostName)
           }
         }
-        const oldEndpoint = browserSub.endpoint
+        if (otherHostRef) {
+          const primaryOwner = otherOwners.owners[0] ?? null
+          const oldPublicKey =
+            primaryOwner?.publicKey ??
+            (browserSub.options?.applicationServerKey
+              ? bytesToBase64UrlNoPad(bufferToBytes(browserSub.options.applicationServerKey))
+              : undefined)
+          pendingMove = {
+            newHostId: hostId,
+            newHostName: currentHostName,
+            newHideContent: hideContent,
+            oldHostId: primaryOwner?.hostId ?? '',
+            oldHostName: otherHostRef.hostName,
+            oldSubscriptionId: primaryOwner?.id ?? '',
+            oldEndpoint: browserSub.endpoint,
+            ...(oldPublicKey ? { oldPublicKey } : {}),
+            oldHideContent: primaryOwner?.hideContent ?? true,
+            ...(primaryOwner ? {} : { oldWasUnattributedLegacy: true })
+          }
+          // Persist move marker BEFORE step (a) so reload mid-move resumes recovery.
+          writePushMoveInProgress(resolved.storage, pendingMove)
+        }
+        // Step (a): unsubscribe the old browser endpoint.
         await browserSub.unsubscribe()
         browserSub = null
-        if (otherHostRef) {
-          const superseded = markEndpointOwnersSuperseded(
-            resolved.storage,
-            hostId,
-            currentHostName,
-            oldEndpoint
-          )
-          void logFrontendError({
-            level: 'info',
-            source: 'push',
-            message: `Moved Web Push subscription to host ${hostId}; superseded ${superseded.length} prior host record(s)`
-          })
-        }
+        if (pendingMove) moveRevokedOldEndpoint = true
       }
     }
 
+    // Step (b): subscribe the browser with the new host's VAPID key.
     if (!browserSub) {
       browserSub = await pushManager.subscribe({
         userVisibleOnly: true,
@@ -511,12 +567,30 @@ export async function subscribeToPush(options?: {
       })
     }
 
+    // Step (c): register the new subscription with the new host.
     const subscription = serializePushSubscription(browserSub)
     const reply = await transport.pushSubscribe({
       subscription,
       origin: resolved.origin,
       hideContent
     })
+
+    // Step (d): only after (a), (b), and (c) all succeed, mark old record superseded.
+    if (pendingMove) {
+      const superseded = markEndpointOwnersSuperseded(
+        resolved.storage,
+        hostId,
+        currentHostName,
+        pendingMove.oldEndpoint
+      )
+      clearPushMoveInProgress(resolved.storage)
+      void logFrontendError({
+        level: 'info',
+        source: 'push',
+        message: `Moved Web Push subscription to host ${hostId}; superseded ${superseded.length} prior host record(s)`
+      })
+    }
+    clearPushBothOffNotice(resolved.storage)
     writePushHideContent(hideContent, env, hostId)
     writeStoredSubscription(resolved.storage, {
       hostId,
@@ -543,6 +617,42 @@ export async function subscribeToPush(options?: {
       source: 'push',
       message: `Web Push subscribe failed (${code ?? 'unknown'}): ${error instanceof Error ? error.message : String(error)}`
     })
+    if (pendingMove && moveRevokedOldEndpoint) {
+      const recovery = await recoverPushMove({
+        move: pendingMove,
+        pushManager: activePushManager,
+        storage: resolved.storage,
+        origin: resolved.origin,
+        currentHostId: activeHostId,
+        currentTransport: activeTransport,
+        registerSubscriptionForHost: resolved.registerSubscriptionForHost
+      })
+      if (recovery.kind === 'restored-old') {
+        return {
+          state: 'error',
+          hideContent,
+          subscriptionId: null,
+          errorCode: code,
+          retryMove: true,
+          activeOtherHost: {
+            hostId: pendingMove.oldHostId,
+            hostName: pendingMove.oldHostName
+          },
+          message: moveFailedRestoredMessage(pendingMove.oldHostName)
+        }
+      }
+      return {
+        state: 'error',
+        hideContent,
+        subscriptionId: null,
+        errorCode: code,
+        bothOff: true,
+        message: PUSH_BOTH_OFF_MESSAGE
+      }
+    }
+    if (pendingMove) {
+      clearPushMoveInProgress(resolved.storage)
+    }
     return {
       state: 'error',
       hideContent,
@@ -583,7 +693,7 @@ export async function unsubscribeFromPush(options?: {
     }
 
     clearStoredSubscriptionForHost(resolved.storage, hostId)
-    const registration = await getExistingRegistration(resolved.serviceWorker)
+    const registration = await getExistingPushRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
     if (
       browserSub &&
@@ -635,7 +745,7 @@ export async function updatePushHideContent(
   }
 
   try {
-    const registration = await getExistingRegistration(resolved.serviceWorker)
+    const registration = await getExistingPushRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
     if (!browserSub) {
       clearStoredSubscriptionForHost(resolved.storage, hostId)

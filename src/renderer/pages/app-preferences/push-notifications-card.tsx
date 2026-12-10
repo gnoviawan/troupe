@@ -5,6 +5,7 @@ import { SettingsCard } from '@/components/settings/SettingsGroup'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { SettingsRow, settingsDescriptionId } from '@/components/settings/SettingsRow'
 import { SettingsSwitchRow } from '@/components/settings/SettingsSwitchRow'
+import { Button } from '@/components/ui/button'
 import { ADMIN_OFF_MESSAGE, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import { getAcpTransport } from '@/lib/acp-transport'
 import {
@@ -152,6 +153,22 @@ function PushNotificationsCardInner(): React.JSX.Element {
     setMoveConfirmHost(null)
   }
 
+  const handleRetryMove = async (): Promise<void> => {
+    if (toggleDisabled) return
+    interactionGenRef.current += 1
+    setBusy(true)
+    try {
+      const next = await subscribeToPush({
+        hideContent: status.hideContent,
+        replaceOtherHost: true
+      })
+      setStatus(next)
+      setMoveConfirmHost(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleHideContentChange = async (hideContent: boolean): Promise<void> => {
     if (hideContentDisabled) return
     interactionGenRef.current += 1
@@ -210,11 +227,29 @@ function PushNotificationsCardInner(): React.JSX.Element {
       {!disabledReason &&
         status.state === 'off' &&
         status.message &&
-        (status.activeOtherHost || status.supersededBy) && (
-          <SettingsNotice tone="info">{status.message}</SettingsNotice>
+        (status.bothOff || status.activeOtherHost || status.supersededBy) && (
+          <SettingsNotice tone={status.bothOff ? 'warning' : 'info'}>
+            {status.message}
+          </SettingsNotice>
         )}
       {status.state === 'error' && !deviceNotApproved && status.message && (
-        <SettingsNotice tone="danger" role="alert">
+        <SettingsNotice
+          tone="danger"
+          role="alert"
+          action={
+            status.retryMove ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                disabled={busy}
+                onClick={() => void handleRetryMove()}
+              >
+                Retry
+              </Button>
+            ) : undefined
+          }
+        >
           {status.message}
         </SettingsNotice>
       )}

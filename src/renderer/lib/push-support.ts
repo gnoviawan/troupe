@@ -1,5 +1,9 @@
-import type { PushSubscription as ProtocolPushSubscription } from '@shared/types/generated/protocol'
-import type { PushStorage } from './push-storage'
+import type {
+  PushSubscription as ProtocolPushSubscription,
+  PushSubscribePayload,
+  PushSubscribeReply
+} from '@shared/types/generated/protocol'
+import type { PushStorage, StoredPushSubscription } from './push-storage'
 
 export type PushState =
   | 'unsupported-insecure'
@@ -24,6 +28,12 @@ export const DENIED_PUSH_MESSAGE =
 
 export const NOT_APPROVED_PUSH_MESSAGE =
   'Approve this device on the host before turning on push notifications.'
+
+export const PUSH_BOTH_OFF_MESSAGE = 'Push is off for both hosts. Turn it on again.'
+
+export function moveFailedRestoredMessage(oldHostName: string): string {
+  return `Could not move push notifications here. Push notifications are still on for ${oldHostName} in this browser.`
+}
 
 export function otherHostPushMessage(hostName: string): string {
   return `Push notifications are on for ${hostName} in this browser. Turn on to move push notifications here.`
@@ -76,6 +86,10 @@ export interface PushSupportEnv {
   origin?: string
   hostId?: string | null
   resolveHostName?: (hostId: string) => Promise<string | null> | string | null
+  registerSubscriptionForHost?: (
+    hostId: string,
+    payload: PushSubscribePayload
+  ) => Promise<PushSubscribeReply>
   userAgent?: string
   platform?: string
   maxTouchPoints?: number
@@ -141,7 +155,8 @@ export function resolvePushSupportEnv(overrides?: PushSupportEnv) {
               return null
             }
           })(),
-    resolveHostName: overrides?.resolveHostName
+    resolveHostName: overrides?.resolveHostName,
+    registerSubscriptionForHost: overrides?.registerSubscriptionForHost
   }
 }
 
@@ -257,6 +272,65 @@ export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
     if (a[i] !== b[i]) return false
   }
   return true
+}
+
+export function browserSubMatchesKey(
+  browserSub: PushBrowserSubscription,
+  applicationServerKey: Uint8Array,
+  newPublicKey: string,
+  endpointOwners: StoredPushSubscription[],
+  hasUnattributedLegacy: boolean
+): boolean {
+  if (browserSub.options?.applicationServerKey) {
+    return equalBytes(bufferToBytes(browserSub.options.applicationServerKey), applicationServerKey)
+  }
+  // When a browser hides `options.applicationServerKey`, only treat the
+  // existing subscription as same-key when every active local owner explicitly
+  // recorded the matching VAPID public key.
+  if (hasUnattributedLegacy || endpointOwners.length === 0) return false
+  return endpointOwners.every(
+    (owner) =>
+      typeof owner.publicKey === 'string' &&
+      owner.publicKey.length > 0 &&
+      normalizeBase64UrlNoPad(owner.publicKey) === newPublicKey
+  )
+}
+
+export async function getExistingPushRegistration(
+  sw: PushServiceWorkerContainer | null
+): Promise<PushServiceWorkerRegistration | null> {
+  if (!sw) return null
+  if (typeof sw.getRegistration === 'function') {
+    const existing = await sw.getRegistration('/')
+    if (existing) return existing
+  }
+  if (sw.ready) {
+    return sw.ready
+  }
+  return null
+}
+
+export async function ensurePushRegistration(
+  sw: PushServiceWorkerContainer | null
+): Promise<PushServiceWorkerRegistration> {
+  if (!sw) throw new Error('Service worker unavailable')
+  if (typeof sw.getRegistration === 'function') {
+    const existing = await sw.getRegistration('/')
+    if (existing?.pushManager) return existing
+  }
+  if (typeof sw.register === 'function') {
+    const registered = await sw.register('/sw.js')
+    if (sw.ready) {
+      const ready = await sw.ready
+      if (ready?.pushManager) return ready
+    }
+    if (registered?.pushManager) return registered
+  }
+  if (sw.ready) {
+    const ready = await sw.ready
+    if (ready?.pushManager) return ready
+  }
+  throw new Error('Service worker PushManager unavailable')
 }
 
 export function serializePushSubscription(sub: PushBrowserSubscription): ProtocolPushSubscription {

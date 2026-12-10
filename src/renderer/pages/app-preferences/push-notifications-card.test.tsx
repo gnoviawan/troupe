@@ -331,4 +331,58 @@ describe('PushNotificationsCard', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(toggle).toBeEnabled()
   })
+
+  it('shows Retry button on a restored move failure and retries move without re-prompting', async () => {
+    statusRef.current = {
+      state: 'error',
+      hideContent: true,
+      subscriptionId: null,
+      retryMove: true,
+      activeOtherHost: { hostId: 'host-b', hostName: 'Work Mac' },
+      message:
+        'Could not move push notifications here. Push notifications are still on for Work Mac in this browser.'
+    }
+    subscribeToPushMock.mockResolvedValueOnce({
+      state: 'on',
+      hideContent: true,
+      subscriptionId: 'sub-home-mini'
+    })
+
+    render(<PushNotificationsCard />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not move push notifications here. Push notifications are still on for Work Mac in this browser.'
+    )
+    const retryButton = screen.getByRole('button', { name: 'Retry' })
+    fireEvent.click(retryButton)
+
+    await waitFor(() => {
+      expect(subscribeToPushMock).toHaveBeenCalledWith({
+        hideContent: true,
+        replaceOtherHost: true
+      })
+      expect(
+        screen.getByRole('switch', { name: 'Push notifications on this device' })
+      ).toHaveAttribute('aria-checked', 'true')
+    })
+  })
+
+  it('shows the literal both-off notice with toggle off when both move and rollback failed', async () => {
+    statusRef.current = {
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null,
+      bothOff: true,
+      message: 'Push is off for both hosts. Turn it on again.'
+    }
+
+    render(<PushNotificationsCard />)
+
+    expect(
+      await screen.findByText('Push is off for both hosts. Turn it on again.')
+    ).toBeInTheDocument()
+    const toggle = screen.getByRole('switch', { name: 'Push notifications on this device' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).toBeEnabled()
+  })
 })
