@@ -704,7 +704,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
             .insert("s1".into(), serde_json::from_value(session).expect("valid session"));
         let msg = json!({
             "id": "m1",
-            "role": "assistant",
+            "role": "agent",
             "blocks": [{ "type": "text", "text": "Deployed cleanly" }],
             "streaming": false,
             "timestamp": 1700000001000.0

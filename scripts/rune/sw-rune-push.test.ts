@@ -176,7 +176,24 @@ describe('public/sw.js Rune offline shell and push deep links', () => {
 
   it('cold-start notificationclick opens /rune/?host&chat when Rune is the active client', async () => {
     const worker = loadWorker()
-    await worker.fire('message', { data: { type: 'troupe:client-ready', client: 'rune' } })
+    // Cross-origin messages must be ignored and never flip the preferred client.
+    await worker.fire('message', {
+      origin: 'https://evil.example',
+      data: { type: 'troupe:client-ready', client: 'rune' }
+    })
+    await worker.fire('notificationclick', {
+      notification: {
+        close: () => {},
+        data: { hostId: 'host-check', chatId: 'chat-0' }
+      }
+    })
+    expect(worker.openedWindows).toEqual(['/?host=host-check&chat=chat-0'])
+    worker.openedWindows.length = 0
+
+    await worker.fire('message', {
+      origin: ORIGIN,
+      data: { type: 'troupe:client-ready', client: 'rune' }
+    })
 
     let closed = false
     await worker.fire('notificationclick', {
@@ -197,7 +214,10 @@ describe('public/sw.js Rune offline shell and push deep links', () => {
 
   it('cold-start notificationclick preserves /?host&chat for React users and acks warm Rune tabs', async () => {
     const worker = loadWorker()
-    await worker.fire('message', { data: { type: 'troupe:client-ready', client: 'react' } })
+    await worker.fire('message', {
+      origin: ORIGIN,
+      data: { type: 'troupe:client-ready', client: 'react' }
+    })
     await worker.fire('notificationclick', {
       notification: {
         close: () => {},
