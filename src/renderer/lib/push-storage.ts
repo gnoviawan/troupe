@@ -9,6 +9,12 @@ export const PUSH_MOVE_STORAGE_KEY = 'troupe.push.moveInProgress'
 /** Persisted when both move and rollback fail so both hosts show off + honest notice. */
 export const PUSH_BOTH_OFF_STORAGE_KEY = 'troupe.push.bothOffHosts'
 
+/**
+ * Recovery stage of a cross-host move marker. `moving` starts before step (a);
+ * `restoring` is written by recovery before it touches the browser or a host.
+ */
+export type PushMovePhase = 'moving' | 'restoring'
+
 export interface PushMoveInProgress {
   newHostId: string
   newHostName: string
@@ -20,6 +26,14 @@ export interface PushMoveInProgress {
   oldPublicKey?: string
   oldHideContent: boolean
   oldWasUnattributedLegacy?: boolean
+  /** Stage last persisted; absent means `moving` (markers written before this field existed). */
+  phase?: PushMovePhase
+  /** New-host registration id, persisted once step (c) succeeds so recovery can revoke it. */
+  newSubscriptionId?: string
+  /** Endpoint the new-host registration points at (the step (b) browser subscription). */
+  newEndpoint?: string
+  /** New host's normalized VAPID public key, used to recognize a completed move. */
+  newPublicKey?: string
 }
 
 export interface PushStorage {
@@ -337,6 +351,9 @@ export function readPushMoveInProgress(storage: PushStorage | null): PushMoveInP
       return null
     }
     const oldPublicKey = optionalNonEmptyString(parsed.oldPublicKey)
+    const newSubscriptionId = optionalNonEmptyString(parsed.newSubscriptionId)
+    const newEndpoint = optionalNonEmptyString(parsed.newEndpoint)
+    const newPublicKey = optionalNonEmptyString(parsed.newPublicKey)
     return {
       newHostId: parsed.newHostId,
       newHostName: parsed.newHostName,
@@ -348,7 +365,15 @@ export function readPushMoveInProgress(storage: PushStorage | null): PushMoveInP
       oldEndpoint: parsed.oldEndpoint,
       ...(oldPublicKey ? { oldPublicKey } : {}),
       oldHideContent: typeof parsed.oldHideContent === 'boolean' ? parsed.oldHideContent : true,
-      ...(parsed.oldWasUnattributedLegacy === true ? { oldWasUnattributedLegacy: true } : {})
+      ...(parsed.oldWasUnattributedLegacy === true ? { oldWasUnattributedLegacy: true } : {}),
+      ...(parsed.phase === 'restoring'
+        ? { phase: 'restoring' as const }
+        : parsed.phase === 'moving'
+          ? { phase: 'moving' as const }
+          : {}),
+      ...(newSubscriptionId ? { newSubscriptionId } : {}),
+      ...(newEndpoint ? { newEndpoint } : {}),
+      ...(newPublicKey ? { newPublicKey } : {})
     }
   } catch {
     return null

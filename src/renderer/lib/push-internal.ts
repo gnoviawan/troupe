@@ -112,6 +112,7 @@ export function runInterruptedMoveRecovery(
         currentTransport: activeTransport
       }
     },
-    registerSubscriptionForHost: resolved.registerSubscriptionForHost
+    registerSubscriptionForHost: resolved.registerSubscriptionForHost,
+    unregisterSubscriptionForHost: resolved.unregisterSubscriptionForHost
   })
 }

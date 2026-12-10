@@ -234,7 +234,8 @@ describe('renderer push move and recovery', () => {
       oldSubscriptionId: 'sub-work-mac',
       oldEndpoint: 'https://push.example/sub/123',
       oldPublicKey: TEST_VAPID_PUBLIC_KEY,
-      oldHideContent: false
+      oldHideContent: false,
+      phase: 'moving'
     })
     expect(
       (oldRecordAtStepA as { supersededByHostId?: string } | null)?.supersededByHostId

@@ -97,6 +97,8 @@ export interface PushSupportEnv {
     hostId: string,
     payload: PushSubscribePayload
   ) => Promise<PushSubscribeReply>
+  /** Revoke a host's push subscription record by id (move rollback / reload recovery). */
+  unregisterSubscriptionForHost?: (hostId: string, subscriptionId: string) => Promise<void>
   userAgent?: string
   platform?: string
   maxTouchPoints?: number
@@ -163,7 +165,8 @@ export function resolvePushSupportEnv(overrides?: PushSupportEnv) {
             }
           })(),
     resolveHostName: overrides?.resolveHostName,
-    registerSubscriptionForHost: overrides?.registerSubscriptionForHost
+    registerSubscriptionForHost: overrides?.registerSubscriptionForHost,
+    unregisterSubscriptionForHost: overrides?.unregisterSubscriptionForHost
   }
 }
 

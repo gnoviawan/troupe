@@ -15,7 +15,6 @@ import {
   rememberLastHostId,
   stripPushDeepLinkParamsFromUrl
 } from '@/lib/push-deep-link'
-import { readPushMoveInProgress } from '@/lib/push-storage'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useAcpStore } from '@/stores/acp-store'
 import { useConnectionStatusStore } from '@/stores/connection-status-store'
@@ -172,9 +171,9 @@ export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
       rememberLastHostId(initialLiveHostId)
     }
     try {
-      if (typeof window !== 'undefined' && readPushMoveInProgress(window.localStorage)) {
-        void recoverInterruptedPushMove()
-      }
+      // Always take the origin-wide push lock: the marker is re-read inside it,
+      // so this is cheap and cannot race another tab that is finishing recovery.
+      void recoverInterruptedPushMove().catch(() => undefined)
     } catch {
       // Storage unavailable; Preferences status check will handle recovery if needed.
     }

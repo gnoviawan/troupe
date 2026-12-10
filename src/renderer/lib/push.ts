@@ -103,15 +103,12 @@ export {
 /** Error code reported when a required push record could not be persisted. */
 export const PUSH_PERSIST_FAILED_CODE = 'PUSH_PERSIST_FAILED'
 
+/** Origin-scoped Web Lock name serializing every push mutation across tabs. */
+export const PUSH_MUTATION_LOCK_NAME = 'troupe-push-mutation'
+
 let pushMutationTail: Promise<unknown> = Promise.resolve()
 
-/**
- * Serialize every push mutation on this page. Boot move-recovery, subscribe,
- * unsubscribe and hide-content sync share one queue so a recovery rollback can
- * never race a user toggle and mistake the user's fresh subscription for an
- * orphan (or the reverse).
- */
-function withPushMutationLock<T>(task: () => Promise<T>): Promise<T> {
+function withLocalPushMutationLock<T>(task: () => Promise<T>): Promise<T> {
   const run = pushMutationTail.then(task, task)
   pushMutationTail = run.then(
     () => undefined,
@@ -120,10 +117,60 @@ function withPushMutationLock<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
+/**
+ * Serialize every push mutation per origin. The browser subscription, the
+ * service-worker registration, the local records and the move marker are all
+ * origin-wide, so the lease must be too: two tabs that boot with the same move
+ * marker must not both run recovery (the second would unsubscribe the endpoint
+ * the first just restored).
+ *
+ * Uses the Web Locks API when available and falls back to an in-module promise
+ * chain only when `navigator.locks` is undefined.
+ */
+function withPushMutationLock<T>(task: () => Promise<T>): Promise<T> {
+  let locks: LockManager | undefined
+  try {
+    locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+  } catch {
+    locks = undefined
+  }
+  if (!locks || typeof locks.request !== 'function') {
+    return withLocalPushMutationLock(task)
+  }
+  try {
+    let started = false
+    const leased = locks
+      .request(PUSH_MUTATION_LOCK_NAME, { mode: 'exclusive' }, () => {
+        started = true
+        return task()
+      })
+      .catch((error: unknown) => {
+        // Only a failed acquisition may fall back: once the task started, its
+        // own failure belongs to the caller.
+        if (started) throw error
+        void logFrontendError({
+          level: 'warn',
+          source: 'push',
+          message: `Web Locks unavailable for push mutations: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        })
+        return withLocalPushMutationLock(task)
+      }) as Promise<T>
+    return leased
+  } catch {
+    // Lock acquisition threw synchronously: the task has not started, so the
+    // same-page queue is a safe fallback.
+    return withLocalPushMutationLock(task)
+  }
+}
+
 /** Resume recovery if a previous page session reloaded mid-move. */
 export function recoverInterruptedPushMove(
   env?: PushEnvironment
 ): ReturnType<typeof recoverInterruptedPushMoveUnlocked> {
+  // The marker is re-read inside the lock (push-status/recoverPushMove), so a
+  // tab that queued behind another tab's finished recovery returns immediately.
   return withPushMutationLock(() => recoverInterruptedPushMoveUnlocked(env))
 }
 
@@ -281,7 +328,8 @@ async function subscribeToPushUnlocked(options?: {
             oldEndpoint: browserSub.endpoint,
             ...(oldPublicKey ? { oldPublicKey } : {}),
             oldHideContent: primaryOwner?.hideContent ?? true,
-            ...(primaryOwner ? {} : { oldWasUnattributedLegacy: true })
+            ...(primaryOwner ? {} : { oldWasUnattributedLegacy: true }),
+            phase: 'moving'
           }
           // Persist move marker BEFORE step (a) so reload mid-move resumes recovery.
           // If the marker is not durable, abort while the old host is still on.
@@ -332,6 +380,20 @@ async function subscribeToPushUnlocked(options?: {
       browserSub
     }
 
+    // Record the new-host registration id in the durable marker BEFORE any
+    // later step, so a reload (or a failed local write) can revoke the row it
+    // never managed to record locally.
+    if (pendingMove) {
+      pendingMove = {
+        ...pendingMove,
+        phase: 'moving',
+        newSubscriptionId: reply.id,
+        newEndpoint: subscription.endpoint,
+        newPublicKey
+      }
+      writePushMoveInProgress(resolved.storage, pendingMove)
+    }
+
     // Step (d): persist this host's record. Status checks and unsubscribe trust
     // only this record, so it must be durable before any old record is retired.
     clearPushBothOffNotice(resolved.storage)
@@ -378,6 +440,18 @@ async function subscribeToPushUnlocked(options?: {
       message: `Web Push subscribe failed (${code ?? 'unknown'}): ${error instanceof Error ? error.message : String(error)}`
     })
     if (pendingMove && moveRevokedOldEndpoint) {
+      // Step (c) may have registered with the new host before a later step
+      // failed (including the local record write): revoke that row before the
+      // rollback restores the old host, or repeated moves hit PUSH_LIMIT.
+      let revokedNewRegistrationId: string | undefined
+      if (registeredSubscription && activeTransport) {
+        try {
+          await activeTransport.pushUnsubscribe({ id: registeredSubscription.id })
+          revokedNewRegistrationId = registeredSubscription.id
+        } catch {
+          // Best effort: the marker still carries the id so reload recovery retries.
+        }
+      }
       const recovery = await recoverPushMove({
         move: pendingMove,
         pushManager: activePushManager,
@@ -385,7 +459,9 @@ async function subscribeToPushUnlocked(options?: {
         origin: resolved.origin,
         currentHostId: activeHostId,
         currentTransport: activeTransport,
-        registerSubscriptionForHost: resolved.registerSubscriptionForHost
+        registerSubscriptionForHost: resolved.registerSubscriptionForHost,
+        unregisterSubscriptionForHost: resolved.unregisterSubscriptionForHost,
+        ...(revokedNewRegistrationId ? { revokedNewRegistrationId } : {})
       })
       if (recovery.kind === 'restored-old') {
         return {

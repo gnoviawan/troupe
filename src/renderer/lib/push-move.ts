@@ -9,14 +9,20 @@ import {
   clearPushMoveInProgress,
   clearStoredSubscriptionForHost,
   clearUnattributedLegacyIfEndpoint,
+  markEndpointOwnersSuperseded,
   type PushMoveInProgress,
   type PushStorage,
   readPushMoveInProgress,
+  readStoredSubscriptionForHost,
   writePushBothOffNotice,
+  writePushMoveInProgress,
   writeStoredSubscription
 } from './push-storage'
 import {
+  bufferToBytes,
+  equalBytes,
   getExistingPushRegistration,
+  type PushBrowserSubscription,
   type PushServiceWorkerContainer,
   type PushServiceWorkerRegistration,
   serializePushSubscription,
@@ -33,19 +39,33 @@ export type RegisterHostPushSubscription = (
   payload: PushSubscribePayload
 ) => Promise<PushSubscribeReply>
 
+export type UnregisterHostPushSubscription = (
+  hostId: string,
+  subscriptionId: string
+) => Promise<void>
+
 export interface RecoverPushMoveTransport {
   pushSubscribe(payload: PushSubscribePayload): Promise<PushSubscribeReply>
+  pushUnsubscribe?(payload: { id: string }): Promise<unknown>
 }
 
 export type PushMoveRecoveryResult =
   | { kind: 'intact-old' }
   | { kind: 'restored-old'; subscriptionId: string; endpoint: string }
+  | { kind: 'moved' }
   | { kind: 'both-off' }
 
-function sendPushSubscribeOverSocket(
+/**
+ * Send one request frame over a pinned socket and settle on the first reply with
+ * a matching id. Shared by the cross-host push.subscribe (restore) and
+ * push.unsubscribe (new-registration cleanup) one-shot paths.
+ */
+function requestOverOneShotSocket(
   ws: WebSocket,
-  payload: PushSubscribePayload
-): Promise<PushSubscribeReply> {
+  type: 'push.subscribe' | 'push.unsubscribe',
+  payload: PushSubscribePayload | { id: string },
+  failureMessage: string
+): Promise<Record<string, unknown> | undefined> {
   return new Promise((resolve, reject) => {
     const reqId = randomUUID()
     let settled = false
@@ -62,7 +82,7 @@ function sendPushSubscribeOverSocket(
       reject(error)
     }
     const timer = setTimeout(() => {
-      fail(new Error('Timed out re-registering push subscription on previous host'))
+      fail(new Error(failureMessage))
     }, CROSS_HOST_PUSH_SUBSCRIBE_TIMEOUT_MS)
 
     ws.onerror = () => fail(new Error('Socket error while restoring previous host push'))
@@ -77,14 +97,9 @@ function sendPushSubscribeOverSocket(
       }
       if (frame.id !== reqId) return
       if (frame.ok === true) {
-        const reply = frame.payload as Partial<PushSubscribeReply> | undefined
-        if (typeof reply?.id === 'string' && reply.id.length > 0) {
-          settled = true
-          cleanup()
-          resolve({ id: reply.id })
-        } else {
-          fail(new Error('Previous host returned an invalid push.subscribe reply'))
-        }
+        settled = true
+        cleanup()
+        resolve(frame.payload as Record<string, unknown> | undefined)
         return
       }
       const err = frame.err as { code?: unknown; message?: unknown } | undefined
@@ -99,27 +114,32 @@ function sendPushSubscribeOverSocket(
     }
 
     try {
-      ws.send(JSON.stringify({ id: reqId, type: 'push.subscribe', payload }))
+      ws.send(JSON.stringify({ id: reqId, type, payload }))
     } catch (error) {
       fail(error instanceof Error ? error : new Error(String(error)))
     }
   })
 }
 
-/**
- * Re-register a restored browser push subscription with `hostId`. Uses the
- * active transport when already authenticated to `hostId`, or opens a pinned
- * one-shot authenticated socket over `hostId`'s saved routes.
- */
-export async function defaultRegisterSubscriptionForHost(
-  hostId: string,
-  payload: PushSubscribePayload,
-  currentHostId: string | null,
-  currentTransport: RecoverPushMoveTransport | null
+function sendPushSubscribeOverSocket(
+  ws: WebSocket,
+  payload: PushSubscribePayload
 ): Promise<PushSubscribeReply> {
-  if (currentHostId === hostId && currentTransport) {
-    return currentTransport.pushSubscribe(payload)
-  }
+  return requestOverOneShotSocket(
+    ws,
+    'push.subscribe',
+    payload,
+    'Timed out re-registering push subscription on previous host'
+  ).then((reply) => {
+    if (typeof reply?.id === 'string' && reply.id.length > 0) {
+      return { id: reply.id }
+    }
+    throw new Error('Previous host returned an invalid push.subscribe reply')
+  })
+}
+
+/** Open a device-authenticated one-shot socket to a saved host. */
+async function openPinnedHostSocket(hostId: string): Promise<WebSocket> {
   const savedHost = await savedHostsStore().getHost(hostId)
   if (!savedHost || savedHost.routes.length === 0) {
     throw new Error('Saved host routes unavailable for push restore')
@@ -149,11 +169,29 @@ export async function defaultRegisterSubscriptionForHost(
       }
     }
   })
+  return winner.connection
+}
+
+/**
+ * Re-register a restored browser push subscription with `hostId`. Uses the
+ * active transport when already authenticated to `hostId`, or opens a pinned
+ * one-shot authenticated socket over `hostId`'s saved routes.
+ */
+export async function defaultRegisterSubscriptionForHost(
+  hostId: string,
+  payload: PushSubscribePayload,
+  currentHostId: string | null,
+  currentTransport: RecoverPushMoveTransport | null
+): Promise<PushSubscribeReply> {
+  if (currentHostId === hostId && currentTransport) {
+    return currentTransport.pushSubscribe(payload)
+  }
+  const connection = await openPinnedHostSocket(hostId)
   try {
-    return await sendPushSubscribeOverSocket(winner.connection, payload)
+    return await sendPushSubscribeOverSocket(connection, payload)
   } finally {
     try {
-      winner.connection.close()
+      connection.close()
     } catch {
       // Already closed.
     }
@@ -161,14 +199,100 @@ export async function defaultRegisterSubscriptionForHost(
 }
 
 /**
- * Recover from a failed or reload-interrupted cross-host push move:
+ * Revoke a host registration created by a move that then failed locally. Uses
+ * the active transport when it belongs to `hostId`, otherwise a pinned one-shot
+ * socket, so a reload on the previous host can still clean up.
+ */
+export async function defaultUnregisterSubscriptionForHost(
+  hostId: string,
+  subscriptionId: string,
+  currentHostId: string | null,
+  currentTransport: RecoverPushMoveTransport | null
+): Promise<void> {
+  if (currentHostId === hostId && currentTransport?.pushUnsubscribe) {
+    await currentTransport.pushUnsubscribe({ id: subscriptionId })
+    return
+  }
+  const connection = await openPinnedHostSocket(hostId)
+  try {
+    await requestOverOneShotSocket(
+      connection,
+      'push.unsubscribe',
+      { id: subscriptionId },
+      'Timed out revoking push subscription on previous host'
+    )
+  } finally {
+    try {
+      connection.close()
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+/** `true`/`false` when the live subscription exposes its key, `null` when hidden. */
+function liveSubscriptionKeyMatches(
+  sub: PushBrowserSubscription,
+  publicKeyBase64: string | undefined
+): boolean | null {
+  if (!publicKeyBase64) return null
+  if (!sub.options?.applicationServerKey) return null
+  return equalBytes(
+    bufferToBytes(sub.options.applicationServerKey),
+    urlBase64ToUint8Array(publicKeyBase64)
+  )
+}
+
+/** Best-effort marker phase update: the marker already exists, so a failure is not fatal. */
+function persistRecoveryPhase(storage: PushStorage | null, move: PushMoveInProgress): void {
+  try {
+    writePushMoveInProgress(storage, { ...move, phase: 'restoring' })
+  } catch (error: unknown) {
+    void logFrontendError({
+      level: 'warn',
+      source: 'push',
+      message: `Push move recovery could not persist its phase: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    })
+  }
+}
+
+/** Revoke the new host's row registered by step (c) before rolling the move back. */
+async function revokeNewHostRegistration(
+  unregisterForHost: UnregisterHostPushSubscription,
+  move: PushMoveInProgress,
+  alreadyRevokedId: string | undefined
+): Promise<void> {
+  const id = move.newSubscriptionId
+  if (!id || id === alreadyRevokedId) return
+  try {
+    await unregisterForHost(move.newHostId, id)
+  } catch (error: unknown) {
+    void logFrontendError({
+      level: 'warn',
+      source: 'push',
+      message: `Push move recovery could not revoke the new host registration: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    })
+  }
+}
+
+/**
+ * Recover from a failed or reload-interrupted cross-host push move. Recovery is
+ * idempotent by OBSERVED state rather than by endpoint equality:
  * 1. If the old browser endpoint is still active, clear the marker and leave the old host on.
- * 2. Otherwise try to restore the old host by cleaning up any orphaned new-key
- *    browser subscription, re-subscribing with the old VAPID key, and
- *    re-registering with the old host.
- * 3. If restore also fails, clean up any browser subscription, clear both host
- *    records, and persist the both-off notice so neither host ever claims On for
- *    a dead endpoint.
+ * 2. If the live subscription is already registered to the old host (restore
+ *    finished before the marker was cleared), clear the marker and stop.
+ * 3. If the live subscription is already registered to the new host (move
+ *    finished before the marker was cleared), mark the old host superseded and stop.
+ * 4. Otherwise revoke any new-host registration, clean up the orphaned
+ *    new-key browser subscription, re-subscribe with the old VAPID key, and
+ *    re-register with the old host.
+ * 5. If restore also fails, clean up every browser subscription and host
+ *    record, and persist the both-off notice so neither host claims On for a
+ *    dead endpoint.
  */
 export async function recoverPushMove(input: {
   move: PushMoveInProgress
@@ -178,12 +302,19 @@ export async function recoverPushMove(input: {
   currentHostId: string | null
   currentTransport: RecoverPushMoveTransport | null
   registerSubscriptionForHost?: RegisterHostPushSubscription
+  unregisterSubscriptionForHost?: UnregisterHostPushSubscription
+  /** New-host registration already revoked by the in-process rollback. */
+  revokedNewRegistrationId?: string
 }): Promise<PushMoveRecoveryResult> {
   const { move, pushManager, storage, origin, currentHostId, currentTransport } = input
   const registerForHost: RegisterHostPushSubscription =
     input.registerSubscriptionForHost ??
     ((hostId, payload) =>
       defaultRegisterSubscriptionForHost(hostId, payload, currentHostId, currentTransport))
+  const unregisterForHost: UnregisterHostPushSubscription =
+    input.unregisterSubscriptionForHost ??
+    ((hostId, id) =>
+      defaultUnregisterSubscriptionForHost(hostId, id, currentHostId, currentTransport))
 
   let existingSub = null as Awaited<
     ReturnType<NonNullable<PushServiceWorkerRegistration['pushManager']>['getSubscription']>
@@ -199,6 +330,55 @@ export async function recoverPushMove(input: {
     clearPushMoveInProgress(storage)
     return { kind: 'intact-old' }
   }
+
+  // A previous recovery (or the move itself) already finished; only the marker
+  // removal was interrupted. Recognize it from what the browser and the local
+  // records actually show, never by comparing against `move.oldEndpoint`.
+  if (existingSub) {
+    const storedOld = readStoredSubscriptionForHost(storage, move.oldHostId)
+    const oldObserved = Boolean(
+      storedOld &&
+        !storedOld.supersededByHostId &&
+        storedOld.endpoint === existingSub.endpoint &&
+        liveSubscriptionKeyMatches(existingSub, move.oldPublicKey ?? storedOld.publicKey) !== false
+    )
+    const storedNew = readStoredSubscriptionForHost(storage, move.newHostId)
+    const newObserved = Boolean(
+      storedNew &&
+        !storedNew.supersededByHostId &&
+        storedNew.endpoint === existingSub.endpoint &&
+        liveSubscriptionKeyMatches(existingSub, move.newPublicKey ?? storedNew.publicKey) !== false
+    )
+    // A marker in `restoring` names the old host as the intended end state, so
+    // it wins if a shared-key endpoint could be attributed to both hosts.
+    if (storedOld && oldObserved && (move.phase === 'restoring' || !newObserved)) {
+      clearPushMoveInProgress(storage)
+      void logFrontendError({
+        level: 'info',
+        source: 'push',
+        message: `Push move recovery found host ${move.oldHostId} already restored; cleared the marker`
+      })
+      return {
+        kind: 'restored-old',
+        subscriptionId: storedOld.id,
+        endpoint: storedOld.endpoint
+      }
+    }
+    if (storedNew && newObserved) {
+      markEndpointOwnersSuperseded(storage, move.newHostId, move.newHostName, move.oldEndpoint)
+      clearPushMoveInProgress(storage)
+      void logFrontendError({
+        level: 'info',
+        source: 'push',
+        message: `Push move recovery found host ${move.newHostId} already moved; cleared the marker`
+      })
+      return { kind: 'moved' }
+    }
+  }
+
+  // Neither observed state matched: this recovery owns the rollback.
+  persistRecoveryPhase(storage, move)
+  await revokeNewHostRegistration(unregisterForHost, move, input.revokedNewRegistrationId)
 
   // Try to restore the previous host if we have its host id and VAPID key.
   if (pushManager && !move.oldWasUnattributedLegacy && move.oldHostId && move.oldPublicKey) {
@@ -267,7 +447,7 @@ export async function recoverPushMove(input: {
 
 const inFlightMoveRecoveries = new WeakMap<
   PushStorage,
-  Promise<{ move: PushMoveInProgress; result: PushMoveRecoveryResult }>
+  Promise<{ move: PushMoveInProgress; result: PushMoveRecoveryResult } | null>
 >()
 
 /** Deduplicate concurrent reload-recovery checks against the same storage instance. */
@@ -280,6 +460,7 @@ export async function runDeduplicatedMoveRecovery(input: {
     currentTransport: RecoverPushMoveTransport | null
   }
   registerSubscriptionForHost?: RegisterHostPushSubscription
+  unregisterSubscriptionForHost?: UnregisterHostPushSubscription
 }): Promise<{ move: PushMoveInProgress; result: PushMoveRecoveryResult } | null> {
   const { storage } = input
   if (!storage) return null
@@ -290,18 +471,23 @@ export async function runDeduplicatedMoveRecovery(input: {
   if (existing) return existing
 
   const task = (async () => {
+    // Re-read inside the origin-wide push lock: another tab may have finished
+    // this recovery (and cleared the marker) while we queued for it.
+    const current = readPushMoveInProgress(storage)
+    if (!current) return null
     const registration = await getExistingPushRegistration(input.serviceWorker)
     const { currentHostId, currentTransport } = input.getCurrentHostAndTransport()
     const result = await recoverPushMove({
-      move: pending,
+      move: current,
       pushManager: registration?.pushManager,
       storage,
       origin: input.origin,
       currentHostId,
       currentTransport,
-      registerSubscriptionForHost: input.registerSubscriptionForHost
+      registerSubscriptionForHost: input.registerSubscriptionForHost,
+      unregisterSubscriptionForHost: input.unregisterSubscriptionForHost
     })
-    return { move: pending, result }
+    return { move: current, result }
   })().finally(() => {
     inFlightMoveRecoveries.delete(storage)
   })

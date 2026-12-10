@@ -145,3 +145,63 @@ export function createFixture(overrides: Partial<PushEnvironment> = {}) {
     }
   }
 }
+
+export interface ExclusiveLocksHarness {
+  /** Every requested lease, in request order. */
+  requested: { name: string; mode: string | undefined }[]
+  /** Highest number of concurrently running lease callbacks. */
+  maxActive: () => number
+  restore: () => void
+}
+
+/**
+ * Install a real exclusive Web Locks queue on `navigator.locks`, so tests can
+ * simulate several tabs of one origin contending for the same lease.
+ */
+export function installExclusiveNavigatorLocks(): ExclusiveLocksHarness {
+  const original = navigator.locks
+  const requested: { name: string; mode: string | undefined }[] = []
+  let active = 0
+  let maxActive = 0
+  let queue: Promise<unknown> = Promise.resolve()
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: (
+        name: string,
+        optionsOrCallback: unknown,
+        maybeCallback?: unknown
+      ): Promise<unknown> => {
+        const options =
+          typeof optionsOrCallback === 'function'
+            ? undefined
+            : (optionsOrCallback as { mode?: string } | undefined)
+        const callback = (
+          typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback
+        ) as () => unknown
+        requested.push({ name, mode: options?.mode })
+        const run = queue.then(async () => {
+          active += 1
+          maxActive = Math.max(maxActive, active)
+          try {
+            return await callback()
+          } finally {
+            active -= 1
+          }
+        })
+        queue = run.then(
+          () => undefined,
+          () => undefined
+        )
+        return run
+      }
+    }
+  })
+  return {
+    requested,
+    maxActive: () => maxActive,
+    restore: () => {
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: original })
+    }
+  }
+}
