@@ -214,3 +214,15 @@ fn the_context_names_the_agent_of_a_chat_never_opened_here() {
         "{text}"
     );
 }
+
+#[test]
+fn a_mentioned_switched_chat_never_opened_here_reads_its_whole_chain() {
+    let (mut s, host) = mentioning();
+    s.chats_listed(Ok(Some(json!([
+        { "sessionId": "chat-2", "projectId": "p-a", "title": "Build fix", "continuedFrom": "chat-0", "createdAt": 2.0, "lastActivityAt": 2.0 },
+        { "sessionId": "chat-0", "projectId": "p-a", "title": "Build fix", "createdAt": 1.0, "lastActivityAt": 1.0 },
+    ]))));
+    s.composer_send(&host);
+    let read: Vec<Value> = tail_reads(&s).into_iter().map(|(_, p)| p["sessionId"].clone()).collect();
+    assert_eq!(read, [json!("chat-0"), json!("chat-2")], "both sessions of the conversation are read");
+}

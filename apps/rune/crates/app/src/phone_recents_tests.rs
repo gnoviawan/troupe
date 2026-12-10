@@ -736,3 +736,17 @@ fn the_drawer_lists_a_switched_chat_once() {
     assert!(present(&rt, "recent-c1"));
     assert!(!present(&rt, "recent-c0"), "the switched-from session folds into its continuer");
 }
+
+#[test]
+fn the_drawer_lands_on_a_folded_row_open_on_its_older_session() {
+    let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
+    let mut list = s.chats.list.clone();
+    list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
+    s.chats.replace(list);
+    s.open_chat("c0");
+    let mut rt = runtime_with(s, PHONE);
+    tap(&mut rt, "phone-menu");
+    rt.frame(0.3);
+    let focused: Vec<_> = rt.elements().into_iter().filter(|e| e.focused && !e.exiting).map(|e| (e.key, e.label, e.text)).collect();
+    assert!(!focused.is_empty() && !focused.iter().any(|(k, ..)| k.as_deref() == Some("drawer-close")), "the folded row takes focus: {focused:?}");
+}

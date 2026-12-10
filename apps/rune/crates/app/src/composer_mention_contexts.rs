@@ -70,8 +70,10 @@ impl State {
                 }
             };
         }
+        let saved = self.adopt_listed_chats();
         let plans: BTreeMap<String, Plan> =
             refs.iter().map(|(_, id)| (id.clone(), mention_transcript::plan(&self.chat.acp, id))).collect();
+        self.chat.acp.session_index = saved;
         let mut reads = BTreeMap::new();
         for plan in plans.values() {
             if let Plan::Read { read, .. } = plan {
@@ -143,7 +145,30 @@ impl State {
         self.resume_send(&host);
     }
 
+    /// React's index holds every listed chat; Rune's only the ones opened here. A mention
+    /// resolves and assembles its chain over both, as `delete_chat` does; the caller puts the
+    /// returned index back.
+    fn adopt_listed_chats(&mut self) -> Vec<Object> {
+        let saved = self.chat.acp.session_index.clone();
+        let listed = std::mem::take(&mut self.rail.listed);
+        self.chat.acp.adopt_listed_index(&listed);
+        self.rail.listed = listed;
+        saved
+    }
+
     fn build_mention_contexts(
+        &mut self,
+        refs: &[(String, String)],
+        plans: BTreeMap<String, Plan>,
+        reads: &BTreeMap<String, Option<Records>>,
+    ) -> ChatContexts {
+        let saved = self.adopt_listed_chats();
+        let contexts = self.chat_contexts_of(refs, plans, reads);
+        self.chat.acp.session_index = saved;
+        contexts
+    }
+
+    fn chat_contexts_of(
         &self,
         refs: &[(String, String)],
         mut plans: BTreeMap<String, Plan>,

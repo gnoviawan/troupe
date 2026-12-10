@@ -97,7 +97,7 @@ pub(crate) struct ChatFacts {
 pub(crate) fn chat_facts(s: &State, chat: &Chat) -> ChatFacts {
     ChatFacts {
         state: s.chat_live_state(&chat.session_id),
-        started_by: s.chat_started_by(&chat.session_id),
+        started_by: chat.absorbed.iter().chain([&chat.session_id]).find_map(|id| s.chat_started_by(id)),
         agents: s.row_agents(chat).len(),
         age: ids::age(ids::now_ms(), chat.last_activity_at),
     }

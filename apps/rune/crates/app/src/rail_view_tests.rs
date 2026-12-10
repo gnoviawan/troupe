@@ -218,15 +218,20 @@ fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_dr
 
 /// Alpha's chats as the host lists them: (id, title, continues, last activity).
 fn with_listed(rows: &[(&str, &str, Option<&str>, f64)]) -> Runtime<State> {
+    with_rows(
+        rows.iter()
+            .map(|(id, title, from, at)| json!({ "sessionId": id, "projectId": "p-a", "title": title, "continuedFrom": from, "createdAt": at, "lastActivityAt": at }))
+            .collect(),
+    )
+}
+
+/// The host's chat list rows as given.
+fn with_rows(chats: Vec<serde_json::Value>) -> Runtime<State> {
     let mut s = connected();
     for call in 1..=5 {
         s.apply(read_reply(call, serde_json::Value::Null));
     }
     s.apply(projects_frame());
-    let chats: Vec<_> = rows
-        .iter()
-        .map(|(id, title, from, at)| json!({ "sessionId": id, "projectId": "p-a", "title": title, "continuedFrom": from, "createdAt": at, "lastActivityAt": at }))
-        .collect();
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
     runtime_with(s, (1280.0, 800.0))
 }
@@ -286,4 +291,25 @@ fn a_folded_rows_delete_confirm_names_the_rows_title() {
     tap(&mut rt, &delete);
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "Delete “switch test”? This action cannot be undone."), "{texts:?}");
+}
+
+#[test]
+fn a_folded_row_of_chats_never_opened_here_stacks_each_members_agents() {
+    let rt = with_rows(vec![
+        json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "agents": ["second"], "createdAt": 20.0, "lastActivityAt": 20.0 }),
+        json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "agents": ["first"], "createdAt": 10.0, "lastActivityAt": 10.0 }),
+    ]);
+    let row = rt.state.row_chat("chat-1").expect("the folded row");
+    assert_eq!(rt.state.row_agents(&row), ["first", "second"]);
+}
+
+#[test]
+fn a_folded_row_keeps_the_conversations_started_by() {
+    let rt = with_rows(vec![
+        json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "createdAt": 20.0, "lastActivityAt": 20.0 }),
+        json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "startedBy": "chat-p", "createdAt": 10.0, "lastActivityAt": 10.0 }),
+        json!({ "sessionId": "chat-p", "projectId": "p-a", "title": "Parent", "createdAt": 5.0, "lastActivityAt": 5.0 }),
+    ]);
+    let row = rt.state.row_chat("chat-1").expect("the folded row");
+    assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
 }

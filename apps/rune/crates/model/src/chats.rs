@@ -186,6 +186,7 @@ pub fn fold_chains<'a>(chats: Vec<&'a Chat>, edge: impl Fn(&Chat) -> Option<Stri
             }
             row.created_at = members.iter().map(|m| m.created_at).fold(f64::INFINITY, f64::min);
             row.last_activity_at = members.iter().map(|m| m.last_activity_at).fold(f64::NEG_INFINITY, f64::max);
+            row.started_by = members.iter().find_map(|m| m.started_by.clone().filter(|p| !p.is_empty()));
             row.absorbed = older.iter().map(|m| m.session_id.clone()).collect();
             Some(Cow::Owned(row))
         })

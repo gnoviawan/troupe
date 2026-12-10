@@ -215,8 +215,11 @@ impl State {
         self.fold_switched(peers).into_iter().find(|c| c.shows(session_id))
     }
 
+    /// A chat's index row; React's index holds the host's listed chats too, so a chat never
+    /// opened here reads its listed row.
     fn index_entry(&self, session_id: &str) -> Option<&serde_json::Map<String, Value>> {
-        self.chat.acp.session_index.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(session_id))
+        let of = |e: &&serde_json::Map<String, Value>| e.get("id").and_then(Value::as_str) == Some(session_id);
+        self.chat.acp.session_index.iter().find(of).or_else(|| self.rail.listed.iter().find(of))
     }
 
     /// The chat's agents in run order (the index's `agents`, consecutive repeats folded).
