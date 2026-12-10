@@ -47,12 +47,10 @@ fn extract_offline_chat_reads_title_timestamp_and_messages() {
         "metadata": { "title": "Deploy pipeline", "lastActivityAt": 1_700_000_000_000.0 },
         "messages": [
             { "role": "user", "blocks": [{ "type": "text", "text": "Ship it" }] },
+            { "role": "thought", "blocks": [{ "type": "text", "text": "internal scratchpad" }] },
             {
                 "role": "agent",
-                "blocks": [
-                    { "type": "thought", "text": "internal scratchpad" },
-                    { "type": "text", "text": "Done." }
-                ]
+                "blocks": [{ "type": "text", "text": "Done." }]
             },
             { "role": "system", "blocks": [{ "type": "text", "text": "ignored" }] }
         ]
