@@ -62,3 +62,47 @@ fn the_launcher_question_wraps_inside_a_320_px_phone() {
     let wide = question_at(1280.0, "alpha");
     assert_eq!(wide[3], 28.0, "one line on a desktop pane: {wide:?}");
 }
+
+fn header_rects(collapsed: bool, lights: f32) -> Vec<(String, [f32; 4])> {
+    fn view(&(collapsed, lights): &(bool, f32), _: &mut rune::Cx<(bool, f32)>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        let toggle = (!collapsed).then(|| rune::el().key("toggle").w(28.0).h(28.0));
+        rail_header(t, collapsed, toggle, lights)
+    }
+    let mut rt = Runtime::new((collapsed, lights), view, (248.0, TOP_ROW), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.elements().into_iter().filter_map(|e| e.key.map(|k| (k.to_string(), e.rect))).collect()
+}
+
+fn rect_of(rects: &[(String, [f32; 4])], key: &str) -> Option<[f32; 4]> {
+    rects.iter().find(|(k, _)| k == key).map(|(_, r)| *r)
+}
+
+#[test]
+fn the_expanded_header_puts_the_mark_clear_of_the_traffic_lights() {
+    // macOS 26: three 14 pt lights on a 23 pt pitch from x = 22 end at x = 82.
+    let rects = header_rects(false, 82.0);
+    assert_eq!(rect_of(&rects, "rail-traffic-lights"), Some([0.0, 0.0, 86.0, 44.0]));
+    let mark = rect_of(&rects, "rail-header-mark").expect("the mark");
+    assert_eq!(mark[0], 86.0, "4 pt after the lights");
+    assert_eq!(mark[2], 28.0);
+    let toggle = rect_of(&rects, "toggle").expect("the toggle");
+    assert_eq!(toggle[0] + toggle[2], 248.0 - 16.0, "the toggle keeps its 16 pt from the edge");
+}
+
+#[test]
+fn without_traffic_lights_or_collapsed_the_mark_centres_on_the_icon_column() {
+    for (collapsed, lights) in [(false, 0.0), (true, 0.0), (true, 82.0)] {
+        let rects = header_rects(collapsed, lights);
+        assert_eq!(rect_of(&rects, "rail-traffic-lights"), None);
+        let mark = rect_of(&rects, "rail-header-mark").expect("the mark");
+        assert_eq!([mark[0], mark[2]], [0.0, COLLAPSED_RAIL], "collapsed {collapsed}, lights {lights}");
+    }
+}
+
+#[test]
+fn the_traffic_lights_centre_on_the_top_row() {
+    assert_eq!(TRAFFIC_LIGHTS.1 + 14.0 / 2.0, TOP_ROW / 2.0);
+    assert_eq!(mac_titlebar().traffic_lights_origin(), Some(TRAFFIC_LIGHTS));
+    assert_eq!(mac_titlebar().height(), TOP_ROW);
+}

@@ -261,6 +261,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(filter);
     let field = text_input(&h.query, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("command-history-search")
         .label("Search commands")
         .placeholder("Search commands...".to_owned(), c.muted_foreground)

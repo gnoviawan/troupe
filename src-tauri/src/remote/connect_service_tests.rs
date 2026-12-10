@@ -441,6 +441,54 @@ async fn connect_api_blocks_legacy_bearer_management_and_excludes_archived_scaff
         is_default: false,
     });
 
+    use axum::Extension;
+    use crate::web::auth::challenge::register_signed_test_device;
+    use crate::web::auth::principal::{DevicePrincipal, RemoteAuth};
+    use crate::web::auth::registry::{Access, Approval};
+    use crate::web::capabilities::{ws_requirement, Requirement};
+    use crate::web::connect_api::post_github_repos;
+
+    assert_eq!(
+        ws_requirement("connect.github_repos"),
+        Requirement::Write,
+        "connect.github_repos enumerates host gh credentials and must not be View-level"
+    );
+
+    let Json(repos_legacy_refused) = post_github_repos(
+        State(app_state.clone()),
+        ConnectInfo(remote_peer),
+        HeaderMap::new(),
+        None,
+    )
+    .await;
+    assert!(!repos_legacy_refused.success);
+    assert_eq!(
+        repos_legacy_refused.code.as_deref(),
+        Some("DEVICE_MANAGEMENT_FORBIDDEN")
+    );
+
+    register_signed_test_device(&state_dir, "viewer-phone", "viewer-cred-1", Approval::Approved);
+    RemoteAuth::shared(state_dir.clone())
+        .unwrap()
+        .approve("viewer-phone", Access::ViewOnly)
+        .unwrap();
+    let Json(repos_viewer_refused) = post_github_repos(
+        State(app_state.clone()),
+        ConnectInfo(remote_peer),
+        HeaderMap::new(),
+        Some(Extension(DevicePrincipal::Device {
+            device_id: "viewer-phone".into(),
+            access: Access::ViewOnly,
+            approval: Approval::Approved,
+        })),
+    )
+    .await;
+    assert!(!repos_viewer_refused.success);
+    assert_eq!(
+        repos_viewer_refused.code.as_deref(),
+        Some("DEVICE_MANAGEMENT_FORBIDDEN")
+    );
+
     assert!(
         !is_within_linked_connect_scaffolding_workspace(&app_state, &canon_ws),
         "workspace_root itself must not be exempted"

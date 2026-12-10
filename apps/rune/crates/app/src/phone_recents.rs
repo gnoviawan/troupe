@@ -159,6 +159,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
     el().w_full().px(8.0).child(
         text_input(edit, sans(16.0, 400.0, 24.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(RENAME_FIELD)
             .label(format!("Rename {title}"))
             .color(c.foreground)

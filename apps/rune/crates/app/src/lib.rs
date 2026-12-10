@@ -22,6 +22,8 @@ mod agent_auth;
 mod agent_auth_tests;
 mod agent_host;
 mod agent_icons;
+#[cfg(test)]
+mod agent_icons_tests;
 mod agent_switch;
 #[cfg(test)]
 mod agent_switch_tests;

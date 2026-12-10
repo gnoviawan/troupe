@@ -488,6 +488,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
             .color(c.foreground)
             .single_line()
+            .align_y(rune::Align::Center)
             .grow(1.0)
             .min_w(0.0)
             .on_edit_menu(move |s: &mut S| (h.form)(s, &rid).text(&name))

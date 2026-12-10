@@ -122,7 +122,14 @@ impl State {
     pub(crate) fn selection_note_drag(&mut self, d: &Drag, tx: &mut Tx) {
         let point = d.window_point();
         match d.phase {
-            Phase::Down => self.chat.selection.note_drag = Some(NoteDrag::default()),
+            Phase::Down => {
+                // As a press in its pane would: the Notes panel shows that chat's notes, so the
+                // drop lands among the cards of the chat the selection came from.
+                if let Some(session) = self.chat.selection.held.as_ref().map(|h| h.session.clone()) {
+                    self.focus_chat_pane(&session);
+                }
+                self.chat.selection.note_drag = Some(NoteDrag::default());
+            }
             Phase::Move => {
                 let zone = self.chat.selection.note_zone.borrow().clone();
                 let Some(drag) = self.chat.selection.note_drag.as_mut() else { return };

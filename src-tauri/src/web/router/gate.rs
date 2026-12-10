@@ -279,7 +279,7 @@ fn is_write_request(method: &axum::http::Method, path: &str) -> bool {
         "/git/log" | "/git/commit-detail" | "/git/commit-file-diff" |
         "/git/commit-context" | "/git/diff-stat" | "/github/context" |
         "/github/items" | "/github/item" | "/github/checks" | "/github/check-log" |
-        "/github/repo-meta" | "/github/repos" | "/worktree/list" | "/worktree/resolve-base-branch" |
+        "/github/repo-meta" | "/worktree/list" | "/worktree/resolve-base-branch" |
         "/worktree/parse-gitignore" | "/search/content" |
         "/mcp-servers/oauth/status" |
         "/api/automations/preview-schedule" | "/api/automation-suggestions/match" |
