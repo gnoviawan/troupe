@@ -603,9 +603,32 @@ test('a pending device gets no host data until the operator approves', async () 
     const status = await socket.request('get_auth_status', {})
     expect(status?.approval).toBe('pending')
 
-    // And nothing is pushed to a pending socket either: after a settle window
-    // the buffer must hold no watch state and no session-scoped event (a
-    // session event carries a string `sid`; auth-protocol frames do not).
+    // And nothing is pushed to a pending socket either — not even while the
+    // operator's own socket is actively fed: inside the window the operator
+    // watches `projects` and mutates the registry, and it must see the pushed
+    // frames while the pending socket's buffer stays empty (a session event
+    // would carry a string `sid`; auth-protocol frames do not).
+    await operator.request('watch', { watch: 'projects' })
+    const operatorReset = await operator.waitFrame(
+      (frame) => frame.type === 'watch' && frame.watch === 'projects' && frame.reset === true,
+      10_000
+    )
+    expect(operatorReset.state?.projects).toContainEqual(
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending' })
+    )
+    const operatorDelta = operator.waitFrame(
+      (frame) => frame.type === 'watch' && frame.watch === 'projects' && !frame.reset,
+      10_000
+    )
+    await operator.request('update_project', {
+      projectId: 'e2e-pending',
+      name: 'proj-remote-pending-renamed'
+    })
+    const delta = await operatorDelta
+    expect(delta.delta?.projects).toContainEqual(
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending-renamed' })
+    )
+
     await sleep(250)
     const leaked = socket
       .drainFrames()
@@ -651,7 +674,7 @@ test('a pending device gets no host data until the operator approves', async () 
 })
 
 for (const restored of ['allow', 'view-only'] as const) {
-  test(`remote policy off refuses remote auth; "Try again" opens the app after restore to ${restored}`, async ({
+  test(`remote policy off refuses remote auth; recovers by itself after restore to ${restored}`, async ({
     page
   }) => {
     const server = await RemoteHost.start({
@@ -697,15 +720,10 @@ for (const restored of ['allow', 'view-only'] as const) {
       ).toBeVisible()
 
       await server.restart(restored)
-      // The explicit retry races the transport's own host-offline probe: if a
-      // `/health` probe lands first, the socket authenticates, the page
-      // reloads onto the restored host, and the button is already gone. Either
-      // path must land on the workspace.
-      const tryAgain = page.getByRole('button', { name: 'Try again' })
-      if (await tryAgain.isVisible().catch(() => false)) {
-        await tryAgain.click().catch(() => {})
-      }
-      await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible()
+      // No click: the transport's own host-offline `/health` probe (or a /ws
+      // retry landing inside the quiet window) must drive the recovery — the
+      // workspace appears by itself once access is restored.
+      await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible({ timeout: 30_000 })
       await expect(page.locator('[aria-label^="Project: proj-remote"]').first()).toBeVisible()
     } finally {
       await proxy.close()
@@ -713,6 +731,47 @@ for (const restored of ['allow', 'view-only'] as const) {
     }
   })
 }
+
+test('remote policy off: "Try again" opens the app once access is restored', async ({ page }) => {
+  const server = await RemoteHost.start({
+    policy: 'off',
+    projects: [{ id: 'e2e-remote', name: 'proj-remote', path: '/tmp', color: 'blue' }]
+  })
+  const proxy = await startXffProxy(server.port)
+  try {
+    await page.addInitScript((token) => {
+      localStorage.setItem('termul.deviceId', 'e2e-device')
+      localStorage.setItem('termul.renameNotice', 'dismissed')
+      localStorage.setItem('termul.webAuthToken', token)
+    }, E2E_TOKEN)
+    // Hold the transport's auto-recovery off: its host-offline monitor only
+    // reconnects once /health answers, so aborting every /health keeps the
+    // gate screen up across the restore — the explicit retry is the only
+    // way out.
+    await page.route('**/health', (route) => route.abort())
+    await page.goto(`${proxy.baseUrl}/`)
+    await expect(
+      page.getByRole('heading', { name: 'Turned off by your administrator' })
+    ).toBeVisible()
+
+    await server.restart('allow')
+    // Even a settled window later the probe could not answer: still gated.
+    await sleep(2_000)
+    await expect(
+      page.getByRole('heading', { name: 'Turned off by your administrator' })
+    ).toBeVisible()
+
+    // The explicit retry's own /projects probe leaves the gate and opens the
+    // workspace — this is the click the auto-recovery test never exercises.
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[aria-label^="Project: proj-remote"]').first()).toBeVisible()
+    await page.unroute('**/health')
+  } finally {
+    await proxy.close()
+    await server.stop()
+  }
+})
 
 test('a paired device re-authenticates with its device key across three host restarts', async () => {
   const server = await RemoteHost.start({ policy: 'allow' })

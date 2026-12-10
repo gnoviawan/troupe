@@ -3246,8 +3246,15 @@ export class WsAcpTransport implements AcpTransport {
       lastSuccessfulUrl: lastSuccessfulRouteUrl(target, this.connectivityEpoch.current)
     })
     // A saved host with no routes was reached over the page origin: probe it
-    // there rather than declaring it dead forever.
-    if (target.routes.length === 0) return probeHostHealth()
+    // there rather than declaring it dead forever. But only when this page is
+    // that host's — when another saved host owns the origin (the same
+    // `isPageOriginOwnedByAnotherHost` guard `openSocket` applies before it
+    // falls back to the origin socket), that host's /health must not count as
+    // the target answering.
+    if (target.routes.length === 0) {
+      if (await isPageOriginOwnedByAnotherHost(target.id)) return false
+      return probeHostHealth()
+    }
     if (plan.candidates.length === 0) return false
     for (let i = 0; i < plan.candidates.length; i += ROUTE_MAX_CONCURRENT_PROBES) {
       const batch = plan.candidates.slice(i, i + ROUTE_MAX_CONCURRENT_PROBES)
@@ -3341,6 +3348,7 @@ export class WsAcpTransport implements AcpTransport {
     // authenticate, after which normal reconnect behavior resumes.
     if (this.tokenHalted || this.protocolHalted || this.hostOffline) return
     if (this.disposed || this.reconnectTimer) return
+    let budgetEdgeMs: number | null = null
     if (getActiveHostId() !== 'local') {
       this.firstUnreachableAt ??= Date.now()
       const elapsed = Date.now() - this.firstUnreachableAt
@@ -3360,10 +3368,19 @@ export class WsAcpTransport implements AcpTransport {
       // and probe `/health` fast so the channel reconnects at the first
       // answer instead of the next backoff slot.
       if (this.hasAuthenticatedOnce) this.startOfflineProbing()
+      budgetEdgeMs = INITIAL_UNREACHABLE_BUDGET_MS - elapsed
     }
     // Exponential backoff with ±25 % jitter. The attempt counter is reset only
     // by `stableTimer` (`RECONNECT_STABLE_MS` of stable connection), never merely on connect.
-    const delay = jitteredBackoffMs(this.reconnectAttempt)
+    let delay = jitteredBackoffMs(this.reconnectAttempt)
+    if (budgetEdgeMs !== null) {
+      // The elapsed budget is re-checked only when a retry fails — an
+      // unclamped 8 s rung would sleep straight past `firstUnreachableAt +
+      // 10 s` and surface 'host-offline' at ~15 s. Land one retry just past
+      // the budget edge so its failure check convicts on elapsed instead
+      // (#2380 v1a).
+      delay = Math.min(delay, Math.max(0, budgetEdgeMs) + 50)
+    }
     this.reconnectAttempt += 1
     this.unreachableAttempts += 1
     // Story 5.3 (AC3): fire the reconnect listener BEFORE setting the timer so
@@ -3378,11 +3395,17 @@ export class WsAcpTransport implements AcpTransport {
       // loop is engaging. Fired alongside `onReconnectStateChange(true)`.
       this.emitConnectionState('reconnecting')
     }
+    this.armReconnectTimer(delay)
+  }
+
+  /** Arm (or re-arm) the single backoff timer that runs one reconnect attempt. */
+  private armReconnectTimer(delayMs: number): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.lastReconnectAttemptAt = Date.now()
       void this.reconnect()
-    }, delay)
+    }, delayMs)
   }
 
   /**
@@ -3394,7 +3417,14 @@ export class WsAcpTransport implements AcpTransport {
    */
   private expediteReconnect(): boolean {
     if (!this.reconnectTimer) return false
-    if (Date.now() - this.lastReconnectAttemptAt < RECONNECT_EXPEDITE_MIN_INTERVAL_MS) return true
+    const waitMs = this.lastReconnectAttemptAt + RECONNECT_EXPEDITE_MIN_INTERVAL_MS - Date.now()
+    if (waitMs > 0) {
+      // Rate-limited — but the signal still earns the earliest allowed slot:
+      // re-arm the pending backoff at the limit edge instead of leaving a
+      // long delay that a `/health` answer just made moot (#2380 v1a).
+      this.armReconnectTimer(waitMs)
+      return true
+    }
     clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     this.lastReconnectAttemptAt = Date.now()

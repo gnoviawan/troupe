@@ -135,11 +135,14 @@ Merged work:
 Proven end to end in `remote-access.spec.ts` (Playwright e2e job), once per
 enabled mode (`allow` and `view-only`):
 
-- `remote policy off refuses remote auth; "Try again" opens the app after
-  restore to <mode>` — under `off`, a remote (proxied) `GET /projects` is
-  refused 403 `REMOTE_POLICY_OFF`, the `/ws` authenticate is refused
-  `REMOTE_POLICY_OFF`, and the web client shows the "Turned off by your
-  administrator" screen; `Try again` keeps it up while the policy is off, and
-  after the server restarts with remote access restored the app opens with
-  its projects — via the explicit retry, or the transport's own host-offline
-  `/health` probe reconnecting first, whichever wins the race.
+- `remote policy off refuses remote auth; recovers by itself after restore
+  to <mode>` — under `off`, a remote (proxied) `GET /projects` is refused 403
+  `REMOTE_POLICY_OFF`, the `/ws` authenticate is refused `REMOTE_POLICY_OFF`,
+  and the web client shows the "Turned off by your administrator" screen;
+  `Try again` keeps it up while the policy is off, and after the server
+  restarts with remote access restored the transport's own host-offline
+  `/health` probe reconnects and the app opens with its projects — no click.
+- `remote policy off: "Try again" opens the app once access is restored` —
+  with every `/health` probe aborted so auto-recovery cannot fire, the gate
+  screen survives the restart until the explicit click, whose
+  `retryWebAuthGate` re-probe opens the workspace on the restored host.
