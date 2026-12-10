@@ -622,12 +622,20 @@ impl State {
         if self.git.draft_cwd.as_deref() == Some(cwd) {
             return;
         }
-        self.git.draft_cwd = Some(cwd.to_owned());
+        let left = self.git.draft_cwd.replace(cwd.to_owned());
         // A generation still running answers into nothing: its token is stale now.
         self.git.generation_token += 1;
-        self.git.summary = TextEdit::default();
-        self.git.description = TextEdit::default();
-        self.git.amend = false;
+        // A Git tab holds its own message, as each `GitPanel` does: the one on the working copy
+        // the panel leaves keeps the shared box, and the one it moves onto brings its own.
+        let incoming = self.git.others.remove(&normalize_path(cwd)).unwrap_or_default();
+        let outgoing = CommitDraft {
+            summary: std::mem::replace(&mut self.git.summary, incoming.summary),
+            description: std::mem::replace(&mut self.git.description, incoming.description),
+            amend: std::mem::replace(&mut self.git.amend, incoming.amend),
+        };
+        if let Some(left) = left.filter(|l| self.git_other_cwds().iter().any(|c| normalize_path(c) == normalize_path(l))) {
+            self.git.others.insert(normalize_path(&left), outgoing);
+        }
         self.git.filter = TextEdit::default();
         self.git.discard.clear();
         self.git.pending_branch = None;
