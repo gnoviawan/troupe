@@ -182,7 +182,7 @@ export function createWebPersistenceApi(opts?: {
         'store_migrate_legacy_device',
         { legacyDeviceId, legacyToken }
       )
-      if (!reply || reply.done !== true) {
+      if (reply?.done !== true) {
         throw new Error('host did not confirm legacy device store migration')
       }
       const persisted = await markLegacyStoreMigrated(hostId)

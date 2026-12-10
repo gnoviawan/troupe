@@ -150,7 +150,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "store_write" => drop(round_trip::<StoreDeviceWriteReply>(label, body)),
         "store_delete" => drop(round_trip::<StoreDeleteReply>(label, body)),
         "store_migrate_legacy_device" => {
-            drop(round_trip::<StoreMigrateLegacyDeviceReply>(label, body));
+            let _ = round_trip::<StoreMigrateLegacyDeviceReply>(label, body);
         }
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
