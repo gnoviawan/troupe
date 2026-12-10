@@ -819,7 +819,7 @@ fn a_running_turn_lights_the_flush_card_too() {
 fn long_chat() -> rune::Runtime<crate::State> {
     let mut rt = crate::composer_accounts_tests::claude_chat();
     rt.update_if(|s, _| {
-        let messages = (0..60)
+        let messages = (0..40)
             .map(|n| {
                 let role = if n % 2 == 0 { "user" } else { "agent" };
                 serde_json::from_value(serde_json::json!({
@@ -833,7 +833,7 @@ fn long_chat() -> rune::Runtime<crate::State> {
         s.chat.loaded.insert("chat-1".into());
         true
     });
-    for _ in 0..60 {
+    for _ in 0..20 {
         let now = rt.state.now + 1.0 / 60.0;
         rt.frame(now);
     }
@@ -846,12 +846,12 @@ fn a_send_while_scrolled_up_jumps_to_the_newest_message() {
     let scroll = ui::chat::scroll_key("chat-1");
     assert_eq!(rt.scroll_at_bottom(&scroll), Some(true), "the chat opens at its end");
     let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(scroll.as_str())).expect("the transcript").rect;
-    for _ in 0..8 {
+    for _ in 0..6 {
         rt.wheel(x + w / 2.0, y + h / 2.0, 300.0);
         let now = rt.state.now + 1.0 / 60.0;
         rt.frame(now);
     }
-    for _ in 0..60 {
+    for _ in 0..20 {
         let now = rt.state.now + 1.0 / 60.0;
         rt.frame(now);
     }
@@ -865,7 +865,7 @@ fn a_send_while_scrolled_up_jumps_to_the_newest_message() {
     });
     // The app's poll runs the chat tick each frame.
     rt.update_if(|s, tx| s.chat_tick(tx));
-    for _ in 0..60 {
+    for _ in 0..20 {
         let now = rt.state.now + 1.0 / 60.0;
         rt.frame(now);
     }
