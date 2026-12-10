@@ -296,7 +296,11 @@ class RemoteHost {
     return `ws://127.0.0.1:${this.port}`
   }
 
-  static async start(opts: { policy: Policy; requireApproval?: boolean }): Promise<RemoteHost> {
+  static async start(opts: {
+    policy: Policy
+    requireApproval?: boolean
+    projects?: { id: string; name: string; path: string; color: string }[]
+  }): Promise<RemoteHost> {
     const stateDir = await mkdtemp(join(tmpdir(), 'termul-remote-e2e-'))
     if (opts.requireApproval) {
       const remoteDir = join(stateDir, 'remote')
@@ -311,6 +315,19 @@ class RemoteHost {
           devices: []
         }),
         { mode: 0o600 }
+      )
+    }
+    if (opts.projects) {
+      // Seed via the registry file, not POST /projects: under `off`/
+      // `view-only` the write guard refuses even a host-local-proven loopback
+      // request (this route never reads the proof header), so a boot-time
+      // file is the only reliable seed under those policies.
+      await writeFile(
+        join(stateDir, 'projects.json'),
+        JSON.stringify({
+          schemaVersion: 4,
+          projects: opts.projects.map((p) => ({ ...p, isArchived: false }))
+        })
       )
     }
     const host = new RemoteHost(stateDir, await freePort(), SERVER_BINARY)
@@ -615,26 +632,12 @@ for (const restored of ['allow', 'view-only'] as const) {
   test(`remote policy off refuses remote auth; "Try again" opens the app after restore to ${restored}`, async ({
     page
   }) => {
-    const server = await RemoteHost.start({ policy: 'off' })
+    const server = await RemoteHost.start({
+      policy: 'off',
+      projects: [{ id: 'e2e-remote', name: 'proj-remote', path: '/tmp', color: 'blue' }]
+    })
     const proxy = await startXffProxy(server.port)
     try {
-      // Under `off`/`view-only` even a loopback write needs the host-local
-      // credential — the bearer token alone is refused DeniedAdminPolicy.
-      const hostLocalToken = (
-        await readFile(join(server.stateDir, 'host-local.token'), 'utf8')
-      ).trim()
-      const api = await fetch(`${server.baseUrl}/projects`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${E2E_TOKEN}`,
-          'content-type': 'application/json',
-          'x-troupe-host-local': hostLocalToken
-        },
-        body: JSON.stringify({ id: 'e2e-remote', name: 'proj-remote', path: '/tmp', color: 'blue' })
-      })
-      // A refusal is still HTTP 200 — assert the IpcBody success flag.
-      expect(((await api.json()) as { success?: boolean }).success).toBe(true)
-
       // The same request through the proxy is refused by policy: HTTP gate…
       const httpRefusal = await fetch(`${proxy.baseUrl}/projects`, {
         headers: { Authorization: `Bearer ${E2E_TOKEN}` }
