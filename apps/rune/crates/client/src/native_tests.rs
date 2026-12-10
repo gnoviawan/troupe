@@ -111,3 +111,26 @@ fn a_zero_timeout_still_takes_a_ready_socket_event() {
         Some(SocketEvent::Opened(Attempt(3)))
     );
 }
+
+#[test]
+fn a_host_message_over_16_mib_reaches_the_machine() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let (events_tx, events) = mpsc::channel();
+    let (outgoing_tx, outgoing) = mpsc::channel();
+    let client = thread::spawn(move || run_socket(Attempt(1), &url, &events_tx, &outgoing));
+    let (stream, _) = listener.accept().unwrap();
+    let mut host = tungstenite::accept(stream).unwrap();
+    let payload = "x".repeat(33 << 20);
+
+    let sent = host.send(Message::text(payload.clone()));
+
+    assert_eq!(events.recv().unwrap(), SocketEvent::Opened(Attempt(1)));
+    let received = match events.recv_timeout(Duration::from_secs(30)).unwrap() {
+        SocketEvent::Text(Attempt(1), text) => text.len(),
+        other => panic!("expected the text, got {other:?} (host send: {sent:?})"),
+    };
+    drop(outgoing_tx);
+    client.join().unwrap();
+    assert_eq!(received, payload.len());
+}
