@@ -41,9 +41,13 @@ struct Caption {
 
 impl Caption {
     fn of(insets: rune::ChromeInsets) -> Self {
-        // macOS has a Rune titlebar too (`main.rs`), only to place and hide the traffic lights:
-        // the shell's top row already sits under them, so no screen needs a band there.
-        let mac = cfg!(target_os = "macos");
+        Self::on(insets, cfg!(target_os = "macos"))
+    }
+
+    /// [`Self::of`] on macOS (`mac`) or elsewhere. macOS has a Rune titlebar too (`main.rs`),
+    /// only to place and hide the traffic lights: the shell's top row already sits under them,
+    /// so no screen needs a band there.
+    fn on(insets: rune::ChromeInsets, mac: bool) -> Self {
         let titlebar = insets.height > 0.0 && !mac;
         Self { titlebar, width: if titlebar { insets.trailing } else { 0.0 }, lights: insets.leading }
     }
@@ -797,3 +801,7 @@ fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     }
     col().key("workspace-main").grow(1.0).w_full().min_h(0.0).center().child(main_body(s, t))
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;
