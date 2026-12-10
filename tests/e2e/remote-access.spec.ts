@@ -314,7 +314,14 @@ class RemoteHost {
       )
     }
     const host = new RemoteHost(stateDir, await freePort(), SERVER_BINARY)
-    await host.launch(opts.policy)
+    try {
+      await host.launch(opts.policy)
+    } catch (error) {
+      // A child that missed the readiness deadline is still alive: stop it
+      // and drop the state dir — no caller got a host to stop.
+      await host.stop()
+      throw error
+    }
     return host
   }
 
@@ -611,13 +618,22 @@ for (const restored of ['allow', 'view-only'] as const) {
     const server = await RemoteHost.start({ policy: 'off' })
     const proxy = await startXffProxy(server.port)
     try {
-      // A direct loopback seed is host-local and stays allowed under `off`.
+      // Under `off`/`view-only` even a loopback write needs the host-local
+      // credential — the bearer token alone is refused DeniedAdminPolicy.
+      const hostLocalToken = (
+        await readFile(join(server.stateDir, 'host-local.token'), 'utf8')
+      ).trim()
       const api = await fetch(`${server.baseUrl}/projects`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${E2E_TOKEN}`, 'content-type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${E2E_TOKEN}`,
+          'content-type': 'application/json',
+          'x-troupe-host-local': hostLocalToken
+        },
         body: JSON.stringify({ id: 'e2e-remote', name: 'proj-remote', path: '/tmp', color: 'blue' })
       })
-      expect(api.ok).toBe(true)
+      // A refusal is still HTTP 200 — assert the IpcBody success flag.
+      expect(((await api.json()) as { success?: boolean }).success).toBe(true)
 
       // The same request through the proxy is refused by policy: HTTP gate…
       const httpRefusal = await fetch(`${proxy.baseUrl}/projects`, {

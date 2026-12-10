@@ -251,6 +251,16 @@ export default function WorkspaceLayout(): React.JSX.Element {
     }
   }, [isLoaded, hostUnreachable, pendingOfflineChat])
 
+  // Mid-session the same screen latches until the channel is proven
+  // 'connected': 'reconnecting' between attempts must not keep remounting it
+  // (the cached-chat reader's selection is local state), and an early
+  // 'disconnected' must not drop it before the gate screens take over.
+  const [loadedOfflineLatched, setLoadedOfflineLatched] = useState(false)
+  useEffect(() => {
+    if (hostUnreachable) setLoadedOfflineLatched(true)
+    else if (controlChannel === 'connected') setLoadedOfflineLatched(false)
+  }, [hostUnreachable, controlChannel])
+
   // Show loading state while projects are loading.
   if (!isLoaded) {
     if (webAuthGate.status === 'policy-off') {
@@ -361,17 +371,11 @@ export default function WorkspaceLayout(): React.JSX.Element {
   }
 
   // The same `hostUnreachable` flag that gates the loading branch fires
-  // mid-session: once the transport's unreachable budget is exhausted the
-  // offline screen (cached chats + reconnect + host switch) takes over the
-  // shell, with the canvas mount layer kept alive behind it like the gate
-  // screens above (#2380 v1a).
-  if (hostUnreachable) {
-    return (
-      <>
-        <OfflineHostScreen hostId={activeHostId} />
-        <CanvasMountLayer key="canvas-mount-layer" />
-      </>
-    )
+  // mid-session (#2380 v1a). While onboarding is up there is no workspace to
+  // preserve, so the offline screen simply replaces it.
+  const offlineOverlay = hostUnreachable || loadedOfflineLatched
+  if (offlineOverlay && (onboarding.state === 'pending' || onboarding.state === 'show')) {
+    return <OfflineHostScreen hostId={activeHostId} />
   }
 
   // First run replaces the shell on every surface, after the token screen and
@@ -384,55 +388,62 @@ export default function WorkspaceLayout(): React.JSX.Element {
     return <Onboarding onClose={onboarding.close} />
   }
 
-  if (isMobileWebShell) {
-    return (
-      <>
-        <MobileWorkspaceShell
-          activeProject={activeProject}
-          activeProjectId={activeProjectId}
-          gitSheetOpen={gitSheetOpen}
-          gitSheetCwd={gitSheetCwd}
-          openGitSheet={openGitSheet}
-          closeGitSheet={closeGitSheet}
-          handleOpenAgentChat={tabOpeners.handleOpenAgentChat}
-          handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
-          handleAddTerminal={tabOpeners.handleAddTerminal}
-          handleCloseTerminal={terminalClose.handleCloseTerminal}
-          handleCloseEditorTab={editorTabClose.handleCloseEditorTab}
-          handleOpenProjectSettings={overlayActions.handleOpenProjectSettings}
-          handleOpenCommandHistory={overlayActions.handleOpenCommandHistory}
-          handleCreateTerminalInPane={tabOpeners.handleCreateTerminalInPane}
-          setIsCommandPaletteOpen={setIsCommandPaletteOpen}
-          setIsNewProjectModalOpen={setIsNewProjectModalOpen}
-          workspaceMain={workspaceMain}
-          appModals={appModals}
-        />
-        <CanvasMountLayer key="canvas-mount-layer" />
-      </>
-    )
-  }
+  const shell = isMobileWebShell ? (
+    <MobileWorkspaceShell
+      activeProject={activeProject}
+      activeProjectId={activeProjectId}
+      gitSheetOpen={gitSheetOpen}
+      gitSheetCwd={gitSheetCwd}
+      openGitSheet={openGitSheet}
+      closeGitSheet={closeGitSheet}
+      handleOpenAgentChat={tabOpeners.handleOpenAgentChat}
+      handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
+      handleAddTerminal={tabOpeners.handleAddTerminal}
+      handleCloseTerminal={terminalClose.handleCloseTerminal}
+      handleCloseEditorTab={editorTabClose.handleCloseEditorTab}
+      handleOpenProjectSettings={overlayActions.handleOpenProjectSettings}
+      handleOpenCommandHistory={overlayActions.handleOpenCommandHistory}
+      handleCreateTerminalInPane={tabOpeners.handleCreateTerminalInPane}
+      setIsCommandPaletteOpen={setIsCommandPaletteOpen}
+      setIsNewProjectModalOpen={setIsNewProjectModalOpen}
+      workspaceMain={workspaceMain}
+      appModals={appModals}
+    />
+  ) : (
+    <ShellFrame
+      projects={projects}
+      activeProject={activeProject}
+      activeProjectId={activeProjectId}
+      ssh={ssh}
+      isShortcutMenuOpen={isShortcutMenuOpen}
+      setIsShortcutMenuOpen={setIsShortcutMenuOpen}
+      setIsCommandPaletteOpen={setIsCommandPaletteOpen}
+      setIsNewProjectModalOpen={setIsNewProjectModalOpen}
+      onSelectProject={handleSelectProject}
+      handleAddGitTab={tabOpeners.handleAddGitTab}
+      handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
+      handleToggleThemePicker={handleToggleThemePicker}
+      handleOpenCanvas={tabOpeners.handleOpenCanvas}
+      handleNewTerminal={handleNewTerminal}
+      handleNewBrowserTab={handleNewBrowserTab}
+      workspaceMain={workspaceMain}
+      appModals={appModals}
+    />
+  )
 
+  // Once the transport's unreachable budget is exhausted the offline screen
+  // (cached chats + reconnect + host switch) covers the shell — but the shell
+  // stays MOUNTED, only hidden: unmounting it mid-session would flush the
+  // composer's debounced draft to a dead host and drop it, and remount every
+  // pane + canvas document on recovery. `display:none` keeps React state,
+  // scroll positions and iframe documents alive while blocking input, focus
+  // and the a11y tree — the same property the canvas mount layer relies on.
+  // The layer stays a keyed TOP-LEVEL sibling so it matches the gate screens'
+  // copy and the iframes' documents survive every swap.
   return (
     <>
-      <ShellFrame
-        projects={projects}
-        activeProject={activeProject}
-        activeProjectId={activeProjectId}
-        ssh={ssh}
-        isShortcutMenuOpen={isShortcutMenuOpen}
-        setIsShortcutMenuOpen={setIsShortcutMenuOpen}
-        setIsCommandPaletteOpen={setIsCommandPaletteOpen}
-        setIsNewProjectModalOpen={setIsNewProjectModalOpen}
-        onSelectProject={handleSelectProject}
-        handleAddGitTab={tabOpeners.handleAddGitTab}
-        handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
-        handleToggleThemePicker={handleToggleThemePicker}
-        handleOpenCanvas={tabOpeners.handleOpenCanvas}
-        handleNewTerminal={handleNewTerminal}
-        handleNewBrowserTab={handleNewBrowserTab}
-        workspaceMain={workspaceMain}
-        appModals={appModals}
-      />
+      <div className={offlineOverlay ? 'hidden' : 'contents'}>{shell}</div>
+      {offlineOverlay ? <OfflineHostScreen hostId={activeHostId} /> : null}
       <CanvasMountLayer key="canvas-mount-layer" />
     </>
   )

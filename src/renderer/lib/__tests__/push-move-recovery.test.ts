@@ -661,4 +661,142 @@ describe('push move reload recovery', () => {
         'Push notifications are off here because push was moved to Home Mini in this browser.'
     })
   })
+
+  it('bookkeeps but never restores when an explicit disable tombstoned the move marker (#2380 v1a)', async () => {
+    const registerSubscriptionForHost = vi.fn(async () => ({ id: 'sub-must-not-exist' }))
+    const unregisterSubscriptionForHost = vi.fn(async () => undefined)
+    const fixture = createFixture({
+      resolveHostName: (hostId) => HOST_NAMES[hostId] ?? null,
+      registerSubscriptionForHost,
+      unregisterSubscriptionForHost
+    })
+
+    // Work Mac's record survived the move; the move to Home Mini finished on
+    // the host but its supersede write failed, THEN the user explicitly
+    // disabled push — the marker is tombstoned, so recovery may only finish
+    // the bookkeeping, never bring Work Mac's registration back.
+    fixture.storage.setItem(
+      PUSH_SUBSCRIPTIONS_STORAGE_KEY,
+      JSON.stringify({
+        'host-b': {
+          hostId: 'host-b',
+          id: 'sub-work-mac',
+          endpoint: 'https://push.example/sub/123',
+          hideContent: false,
+          publicKey: TEST_VAPID_PUBLIC_KEY,
+          hostName: 'Work Mac'
+        }
+      })
+    )
+    fixture.storage.setItem(PUSH_MOVE_STORAGE_KEY, crashedMarker({ recoveryDisabled: true }))
+
+    fixture.setActiveHostId('host-a')
+    expect(await recoverInterruptedPushMove(fixture.env)).toEqual({ kind: 'disabled' })
+
+    // No re-subscribe, no old-host registration — only bookkeeping ran.
+    expect(registerSubscriptionForHost).not.toHaveBeenCalled()
+    expect(fixture.pushSubscribeBrowser).not.toHaveBeenCalled()
+    expect(fixture.storage.getItem(PUSH_MOVE_STORAGE_KEY)).toBeNull()
+
+    // Work Mac's record is superseded, not active: push stays off as asked.
+    fixture.setActiveHostId('host-b')
+    expect((await getPushStatus(fixture.env)).state).toBe('off')
+  })
+
+  it('reports restore persistence as pending, not a finished restore, when the record write fails (#2380 v1a)', async () => {
+    const fixture = createFixture({
+      resolveHostName: (hostId) => HOST_NAMES[hostId] ?? null
+    })
+
+    // The previous boot's recovery registered the restore row on Work Mac and
+    // persisted it in the marker, then died before the record write: live
+    // browser sub on the restored endpoint, NO stored record.
+    await fixture.pushSubscribeBrowser({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(TEST_VAPID_PUBLIC_KEY)
+    })
+    fixture.storage.setItem(
+      PUSH_MOVE_STORAGE_KEY,
+      crashedMarker({
+        phase: 'restoring',
+        oldEndpoint: 'https://push.example/sub/999',
+        restoredSubscriptionId: 'sub-work-mac-restored',
+        restoredEndpoint: 'https://push.example/sub/123'
+      })
+    )
+    fixture.storage.setFailWrites((key) => key === PUSH_SUBSCRIPTIONS_STORAGE_KEY)
+
+    fixture.setActiveHostId('host-a')
+    expect(await recoverInterruptedPushMove(fixture.env)).toEqual({
+      kind: 'restored-pending',
+      subscriptionId: 'sub-work-mac-restored',
+      endpoint: 'https://push.example/sub/123'
+    })
+    // The marker survives so the next boot retries the record write.
+    expect(fixture.storage.getItem(PUSH_MOVE_STORAGE_KEY)).not.toBeNull()
+
+    // Work Mac still reads On — proven by the live subscription, not the
+    // stale record. hideContent is the pref default — no subscribe ran here.
+    fixture.setActiveHostId('host-b')
+    expect(await getPushStatus(fixture.env)).toEqual({
+      state: 'on',
+      hideContent: true,
+      subscriptionId: 'sub-work-mac-restored'
+    })
+
+    // Storage heals: the next status writes the record and clears the marker.
+    fixture.storage.setFailWrites(null)
+    expect((await getPushStatus(fixture.env)).state).toBe('on')
+    expect(fixture.storage.getItem(PUSH_MOVE_STORAGE_KEY)).toBeNull()
+  })
+
+  it('tombstones the restored row before revoking it when the record write fails (#2380 v1a)', async () => {
+    const registerSubscriptionForHost = vi.fn(async () => ({ id: 'sub-work-mac-restored' }))
+    const unregisterSubscriptionForHost = vi.fn(async () => undefined)
+    const fixture = createFixture({
+      resolveHostName: (hostId) => HOST_NAMES[hostId] ?? null,
+      registerSubscriptionForHost,
+      unregisterSubscriptionForHost
+    })
+
+    // Work Mac subscribed before the move.
+    fixture.setActiveHostId('host-b')
+    fixture.transport.pushConfig.mockResolvedValue({
+      publicKey: TEST_VAPID_PUBLIC_KEY,
+      supported: true as const
+    })
+    fixture.transport.pushSubscribe.mockResolvedValueOnce({ id: 'sub-work-mac' })
+    expect((await subscribeToPush({ hideContent: false, env: fixture.env })).state).toBe('on')
+
+    fixture.storage.setItem(PUSH_MOVE_STORAGE_KEY, crashedMarker())
+    await fixture.browserUnsubscribe()
+    await fixture.pushSubscribeBrowser({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(TEST_VAPID_PUBLIC_KEY_2)
+    })
+
+    // Order: the restored-revoked tombstone must be persisted BEFORE the
+    // revoke call — a crash in between must not let the next boot adopt a
+    // row the old host already dropped.
+    const order: string[] = []
+    const origSetItem = fixture.storage.setItem
+    fixture.storage.setItem = (key: string, value: string) => {
+      if (
+        key === PUSH_MOVE_STORAGE_KEY &&
+        (JSON.parse(value) as { phase?: string }).phase === 'restored-revoked'
+      ) {
+        order.push('tombstone')
+      }
+      origSetItem(key, value)
+    }
+    unregisterSubscriptionForHost.mockImplementation(async () => {
+      order.push('revoke')
+    })
+    fixture.storage.setFailWrites((key) => key === PUSH_SUBSCRIPTIONS_STORAGE_KEY)
+
+    fixture.setActiveHostId('host-a')
+    expect(await recoverInterruptedPushMove(fixture.env)).toEqual({ kind: 'both-off' })
+    expect(unregisterSubscriptionForHost).toHaveBeenCalledWith('host-b', 'sub-work-mac-restored')
+    expect(order).toEqual(['tombstone', 'revoke'])
+  })
 })

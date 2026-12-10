@@ -493,6 +493,9 @@ export class WsAcpTransport implements AcpTransport {
    */
   private unreachableAttempts = 0
   private offlineTargetHost: SavedHost | null = null
+  /** The saved host the last `openSocket` resolved — kept past authenticate so a
+   * mid-session death can still probe every saved route. */
+  private selectedSavedHost: SavedHost | null = null
   private currentDirectSocketUrl: string | null = null
   private readonly explicitUrl: boolean
   private readonly hostProbe = new HostOfflineMonitor(
@@ -2649,6 +2652,9 @@ export class WsAcpTransport implements AcpTransport {
       savedHostResolution instanceof Promise
         ? await savedHostResolution.catch(logLookupFailure)
         : savedHostResolution
+    // Remember the selected host past authenticate: if it dies mid-session the
+    // slow probes + manual Reconnect must still see every saved route.
+    this.selectedSavedHost = savedHost
     if (
       !this.hasAuthenticatedOnce &&
       savedHost &&
@@ -3263,6 +3269,10 @@ export class WsAcpTransport implements AcpTransport {
         this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS ||
         elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
       ) {
+        // Authenticate cleared `offlineTargetHost`: restore it from the
+        // selected saved host so the slow probes and manual Reconnect cover
+        // every saved route, not just the last-answered URL.
+        this.offlineTargetHost = this.selectedSavedHost
         this.enterHostOffline('selected host stayed unreachable during boot; probing slowly')
         return
       }

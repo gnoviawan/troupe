@@ -665,16 +665,29 @@ describe('WorkspaceLayout - Empty States', () => {
       </TooltipProvider>
     )
     try {
-      const { rerender } = renderWithRouter()
+      const { rerender, container } = renderWithRouter()
       expect(screen.queryByTestId('offline-host-screen')).toBeNull()
+      const shellRail = () => container.querySelector('nav[aria-label="Projects"]')
+      expect(shellRail()).not.toBeNull()
 
       useShownConnectionStore.setState({ controlChannel: 'host-offline' })
       rerender(layout)
       expect(await screen.findByTestId('offline-host-screen')).toBeInTheDocument()
+      // The shell stays mounted (hidden) — unmounting mid-session would drop
+      // composer drafts and remount every pane on recovery.
+      expect(shellRail()).not.toBeNull()
+      expect(shellRail()?.closest('div.hidden')).not.toBeNull()
+
+      // A 'reconnecting' retry cycle must not unlatch the screen — the cached
+      // chat reader keeps its selection across failed attempts.
+      useShownConnectionStore.setState({ controlChannel: 'reconnecting' })
+      rerender(layout)
+      expect(screen.getByTestId('offline-host-screen')).toBeInTheDocument()
 
       useShownConnectionStore.setState({ controlChannel: 'connected' })
       rerender(layout)
       expect(screen.queryByTestId('offline-host-screen')).toBeNull()
+      expect(shellRail()?.closest('div.hidden')).toBeNull()
     } finally {
       tauriRef.current = prevTauri
       webAuthGateRef.current = { status: 'ok', submitting: false }

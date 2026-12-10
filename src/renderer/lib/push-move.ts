@@ -52,8 +52,15 @@ export interface RecoverPushMoveTransport {
 export type PushMoveRecoveryResult =
   | { kind: 'intact-old' }
   | { kind: 'restored-old'; subscriptionId: string; endpoint: string }
+  | {
+      /** Restore row + browser subscription exist but the local record write is still pending. */
+      kind: 'restored-pending'
+      subscriptionId: string
+      endpoint: string
+    }
   | { kind: 'moved' }
   | { kind: 'both-off' }
+  | { kind: 'disabled' }
 
 /**
  * Send one request frame over a pinned socket and settle on the first reply with
@@ -393,7 +400,10 @@ export async function recoverPushMove(input: {
     // The previous recovery's restore registered with the old host and its
     // endpoint is still live, but the page died before the local record
     // write: finish the record now rather than re-registering a second row.
+    // Only a `restoring` marker is adopted — a `restored-revoked` tombstone
+    // names a row the old host already dropped and must never be revived.
     if (
+      move.phase === 'restoring' &&
       move.restoredSubscriptionId &&
       move.restoredEndpoint &&
       existingSub.endpoint === move.restoredEndpoint &&
@@ -416,7 +426,9 @@ export async function recoverPushMove(input: {
         })
       } catch (error: unknown) {
         // The record write still is not durable: keep the marker (it names
-        // the registration id) so the next boot retries.
+        // the registration id) so the next boot retries, and report the
+        // pending write honestly — the stale record must not read as a
+        // finished restore.
         void logFrontendError({
           level: 'warn',
           source: 'push',
@@ -424,6 +436,11 @@ export async function recoverPushMove(input: {
             error instanceof Error ? error.message : String(error)
           }`
         })
+        return {
+          kind: 'restored-pending',
+          subscriptionId: move.restoredSubscriptionId,
+          endpoint: move.restoredEndpoint
+        }
       }
       return {
         kind: 'restored-old',
@@ -431,6 +448,34 @@ export async function recoverPushMove(input: {
         endpoint: move.restoredEndpoint
       }
     }
+  }
+
+  // An explicit disable tombstoned this marker: finish only the bookkeeping
+  // (supersede the old record, revoke any new-host row and a stale restored
+  // row) — never restore the old host's registration.
+  if (move.recoveryDisabled) {
+    const superseded = markEndpointOwnersSuperseded(
+      storage,
+      move.newHostId,
+      move.newHostName,
+      move.oldEndpoint
+    )
+    await revokeNewHostRegistration(unregisterForHost, move, input.revokedNewRegistrationId)
+    if (move.restoredSubscriptionId) {
+      try {
+        await unregisterForHost(move.oldHostId, move.restoredSubscriptionId)
+      } catch (error: unknown) {
+        void logFrontendError({
+          level: 'warn',
+          source: 'push',
+          message: `Push move recovery could not revoke the disabled move's restored registration on host ${move.oldHostId}: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        })
+      }
+    }
+    if (!superseded.writeFailed) clearPushMoveInProgress(storage)
+    return { kind: 'disabled' }
   }
 
   // Neither observed state matched: this recovery owns the rollback.
@@ -457,6 +502,7 @@ export async function recoverPushMove(input: {
   // Try to restore the previous host if we have its host id and VAPID key.
   if (pushManager && !move.oldWasUnattributedLegacy && move.oldHostId && move.oldPublicKey) {
     let restoredReply: PushSubscribeReply | null = null
+    let restoredEndpoint: string | null = null
     try {
       if (existingSub) {
         await existingSub.unsubscribe()
@@ -467,6 +513,7 @@ export async function recoverPushMove(input: {
         applicationServerKey: urlBase64ToUint8Array(move.oldPublicKey)
       })
       const restoredPayload = serializePushSubscription(restoredBrowserSub)
+      restoredEndpoint = restoredPayload.endpoint
       restoredReply = await registerForHost(move.oldHostId, {
         subscription: restoredPayload,
         origin,
@@ -506,6 +553,19 @@ export async function recoverPushMove(input: {
       // The restore row was registered but never made durable locally —
       // revoke it now so it cannot leak on the old host.
       if (restoredReply) {
+        // Tombstone the marker BEFORE revoking: a crash between the two must
+        // not let the next boot adopt (phase `restoring`) a row the old host
+        // already dropped.
+        try {
+          writePushMoveInProgress(storage, {
+            ...move,
+            phase: 'restored-revoked',
+            restoredSubscriptionId: restoredReply.id,
+            ...(restoredEndpoint ? { restoredEndpoint } : {})
+          })
+        } catch {
+          // Storage may itself be the failure source; the revoke still runs.
+        }
         try {
           await unregisterForHost(move.oldHostId, restoredReply.id)
         } catch (revokeError: unknown) {

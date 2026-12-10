@@ -12,8 +12,11 @@ export const PUSH_BOTH_OFF_STORAGE_KEY = 'troupe.push.bothOffHosts'
 /**
  * Recovery stage of a cross-host move marker. `moving` starts before step (a);
  * `restoring` is written by recovery before it touches the browser or a host.
+ * `restored-revoked` tombstones a restored row that recovery is revoking: a
+ * crash between the revoke and the cleanup must not let the next boot adopt
+ * a registration the old host already dropped.
  */
-export type PushMovePhase = 'moving' | 'restoring'
+export type PushMovePhase = 'moving' | 'restoring' | 'restored-revoked'
 
 export interface PushMoveInProgress {
   newHostId: string
@@ -42,6 +45,12 @@ export interface PushMoveInProgress {
   restoredSubscriptionId?: string
   /** Endpoint the restore registration points at (the restored browser subscription). */
   restoredEndpoint?: string
+  /**
+   * Set when the user explicitly disabled push while this move was still
+   * awaiting supersede bookkeeping: recovery finishes the bookkeeping but
+   * must never restore the old host's registration.
+   */
+  recoveryDisabled?: boolean
 }
 
 export interface PushStorage {
@@ -393,16 +402,17 @@ export function readPushMoveInProgress(storage: PushStorage | null): PushMoveInP
       ...(oldPublicKey ? { oldPublicKey } : {}),
       oldHideContent: typeof parsed.oldHideContent === 'boolean' ? parsed.oldHideContent : true,
       ...(parsed.oldWasUnattributedLegacy === true ? { oldWasUnattributedLegacy: true } : {}),
-      ...(parsed.phase === 'restoring'
-        ? { phase: 'restoring' as const }
-        : parsed.phase === 'moving'
-          ? { phase: 'moving' as const }
-          : {}),
+      ...(parsed.phase === 'restoring' ||
+      parsed.phase === 'restored-revoked' ||
+      parsed.phase === 'moving'
+        ? { phase: parsed.phase }
+        : {}),
       ...(newSubscriptionId ? { newSubscriptionId } : {}),
       ...(newEndpoint ? { newEndpoint } : {}),
       ...(newPublicKey ? { newPublicKey } : {}),
       ...(restoredSubscriptionId ? { restoredSubscriptionId } : {}),
-      ...(restoredEndpoint ? { restoredEndpoint } : {})
+      ...(restoredEndpoint ? { restoredEndpoint } : {}),
+      ...(parsed.recoveryDisabled === true ? { recoveryDisabled: true } : {})
     }
   } catch {
     return null

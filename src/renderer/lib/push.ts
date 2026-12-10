@@ -25,6 +25,7 @@ import {
   PUSH_SUBSCRIPTIONS_STORAGE_KEY,
   type PushMoveInProgress,
   PushStorageWriteError,
+  readPushMoveInProgress,
   readStoredSubscriptionForHost,
   writePushMoveInProgress,
   writeStoredSubscription
@@ -474,7 +475,7 @@ async function subscribeToPushUnlocked(options?: {
         unregisterSubscriptionForHost: resolved.unregisterSubscriptionForHost,
         ...(revokedNewRegistrationId ? { revokedNewRegistrationId } : {})
       })
-      if (recovery.kind === 'restored-old') {
+      if (recovery.kind === 'restored-old' || recovery.kind === 'restored-pending') {
         return {
           state: 'error',
           hideContent,
@@ -590,6 +591,17 @@ async function unsubscribeFromPushUnlocked(options?: {
       !hasOtherEndpointOwner(resolved.storage, hostId, browserSub.endpoint)
     ) {
       await browserSub.unsubscribe()
+    }
+    // An explicit disable on either side of an unfinished move must not let
+    // its marker later restore the old host: tombstone the recovery intent.
+    // The supersede bookkeeping still runs on the next recovery.
+    const pendingMove = readPushMoveInProgress(resolved.storage)
+    if (pendingMove && (pendingMove.newHostId === hostId || pendingMove.oldHostId === hostId)) {
+      try {
+        writePushMoveInProgress(resolved.storage, { ...pendingMove, recoveryDisabled: true })
+      } catch {
+        // Best effort: the same storage failure is why the marker lingered.
+      }
     }
     void logFrontendError({
       level: 'info',
