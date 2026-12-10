@@ -207,6 +207,14 @@ impl State {
         })
     }
 
+    /// The rail row that stands for `session_id`: a switched conversation's folded row, whose
+    /// title is the chain's (React's `entry.title`), else the chat itself.
+    pub(crate) fn row_chat(&self, session_id: &str) -> Option<Cow<'_, Chat>> {
+        let chat = self.chats.get(session_id)?;
+        let peers = self.chats.list.iter().filter(|c| c.project_id == chat.project_id).collect();
+        self.fold_switched(peers).into_iter().find(|c| c.shows(session_id))
+    }
+
     fn index_entry(&self, session_id: &str) -> Option<&serde_json::Map<String, Value>> {
         self.chat.acp.session_index.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(session_id))
     }

@@ -20,7 +20,7 @@ pub(crate) fn row_status(s: &State, project: &Project, chats: &[&Chat], hidden: 
         return status;
     }
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(&project.id);
     let rows: Vec<&str> = chats.iter().map(|c| c.session_id.as_str()).collect();
     let (count, first) = model::chat_activity::attention_outside_rows(&project.id, &s.needs_you_chats(), &rows, |i| {

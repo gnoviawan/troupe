@@ -334,7 +334,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a
 /// secondary press (at the pointer).
 fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
-    let Some(chat) = s.rail.chat.as_ref().and_then(|id| s.chats.get(id)) else {
+    let Some(chat) = s.rail.chat.as_ref().and_then(|id| s.row_chat(id)) else {
         return;
     };
     if !s.overlays.is_open(CHAT_MENU) {
@@ -474,7 +474,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 
 /// `formatChatReference`: a labeled plain-text block another agent can read the chat from.
 pub fn chat_reference(s: &State, session_id: &str) -> String {
-    let Some(chat) = s.chats.get(session_id) else {
+    let Some(chat) = s.row_chat(session_id) else {
         return session_id.to_owned();
     };
     let title = chat
@@ -642,8 +642,8 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             })
             .build(t, layer);
     }
-    let chat = s.rail.chat.as_ref().and_then(|id| s.chats.get(id));
-    if let Some(chat) = chat.filter(|_| s.overlays.is_open(DELETE_CHAT)) {
+    let chat = s.rail.chat.as_ref().and_then(|id| s.row_chat(id));
+    if let Some(chat) = chat.as_deref().filter(|_| s.overlays.is_open(DELETE_CHAT)) {
         let id = chat.session_id.clone();
         let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
         let (title, message) = crate::rail_delete::delete_copy(chat, scope);

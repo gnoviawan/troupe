@@ -53,9 +53,6 @@ pub struct ChatUi {
     pub(crate) requested: BTreeSet<String>,
     /// Sessions whose payload is in.
     pub loaded: BTreeSet<String>,
-    /// Chats whose transcript goes to its end at the next poll: a send from the composer
-    /// brings a reader who scrolled up back to the newest message.
-    pub(crate) to_end: BTreeSet<String>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.
     pub copy_ticks: BTreeMap<String, f64>,
     /// A chat to open once its project's workspace is showing.
@@ -645,11 +642,7 @@ impl State {
     /// `poll`'s chat step: the deferred turn ends, then this poll's commit animates if the host
     /// brought live chat updates (`host_motion`).
     pub(crate) fn chat_tick(&mut self, tx: &mut rune::Tx) -> bool {
-        let mut changed = self.flush_chat();
-        for session in std::mem::take(&mut self.chat.to_end) {
-            tx.scroll_to_bottom(ui::chat::scroll_key(&session));
-            changed |= self.chat.reader.set_at_end(&session, true);
-        }
+        let changed = self.flush_chat();
         let t = self.tokens();
         self.chat.motion.commit(tx, |opening| ui::chat::plan::disclosure_curve(t, opening));
         changed

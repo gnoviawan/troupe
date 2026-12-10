@@ -199,7 +199,7 @@ impl State {
                 .iter()
                 .find(|g| g.id == *id)
                 .map(|g| g.name.clone()),
-            Paint::Chat(id) => self.chats.get(id).map(|c| c.title.clone()),
+            Paint::Chat(id) => self.row_chat(id).map(|c| c.title.clone()),
         };
         let Some(name) = name else { return };
         let mut edit = TextEdit::new(&name);

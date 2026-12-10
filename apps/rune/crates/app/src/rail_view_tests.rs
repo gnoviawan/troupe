@@ -260,3 +260,30 @@ fn a_live_switch_folds_before_the_host_list_has_the_edge() {
     assert!(!present(&rt, "rail-chat-chat-0"));
     assert_eq!(listed(&rt), 1);
 }
+
+#[test]
+fn a_folded_rows_chat_reference_names_the_rows_title() {
+    let rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    let reference = crate::rail_menus::chat_reference(&rt.state, "chat-1");
+    assert!(reference.starts_with("Troupe chat: switch test\nChat ID: chat-1\n"), "{reference}");
+}
+
+#[test]
+fn a_folded_rows_delete_confirm_names_the_rows_title() {
+    let mut rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    let (x, y) = rt.find("rail-chat-chat-1").expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let delete = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some("Delete chat") || e.text.as_deref() == Some("Delete chat"))
+        .and_then(|e| e.key)
+        .expect("Delete chat");
+    tap(&mut rt, &delete);
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Delete “switch test”? This action cannot be undone."), "{texts:?}");
+}

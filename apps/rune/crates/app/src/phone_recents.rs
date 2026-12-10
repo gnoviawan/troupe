@@ -107,7 +107,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
 
 /// The row actions sheet.
 pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(chat) = s.phone.chat.as_ref().and_then(|id| s.chats.get(id)) else {
+    let Some(chat) = s.phone.chat.as_ref().and_then(|id| s.row_chat(id)) else {
         return;
     };
     let c = &t.colors;

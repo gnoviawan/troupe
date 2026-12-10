@@ -951,7 +951,6 @@ impl State {
             draft.history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
-            self.chat.to_end.insert(session.clone());
         }
     }
 
