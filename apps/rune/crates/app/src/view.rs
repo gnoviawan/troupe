@@ -79,7 +79,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
-    ui::overlay::root(root, layer)
+    ui::overlay::root(root, layer).on_paste(window_paste)
+}
+
+/// A paste no text field took. On the web the command editor's drawn caret turns the page's
+/// input method on, so its Ctrl+V comes as the browser's paste event, not as a key.
+fn window_paste(s: &mut State, text: &str, tx: &mut rune::Tx) {
+    if let Some(id) = tx.focused().and_then(crate::command_editor::field_terminal).map(str::to_owned) {
+        s.command_paste(&id, text);
+    }
 }
 
 /// A drag band the height of the shell's top row, for a screen without that row where the view

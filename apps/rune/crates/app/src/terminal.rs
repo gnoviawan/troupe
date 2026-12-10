@@ -64,6 +64,8 @@ pub enum SpawnFailure {
     Agent,
     /// A terminal profile, by its name: "Could not open <name>".
     Profile(String),
+    /// New terminal: the error, else "Failed to create terminal".
+    NewTerminal,
 }
 
 #[derive(Default)]
@@ -175,7 +177,9 @@ impl State {
         // No working copy path: the spawn's own default folder, as `getDefaultCwdForProject`.
         let Ok(cwd) = self.working_copy_cwd("Opening a terminal") else { return };
         self.leave_quick_view("new-terminal");
-        self.spawn_terminal_with(pane, cwd, shell);
+        if let Some(call) = self.spawn_terminal_with(pane, cwd, shell) {
+            self.terms.spawn_failures.insert(call, SpawnFailure::NewTerminal);
+        }
     }
 
     /// Asks the host for a shell in the visible project's folder; the spawn's call, when a
@@ -321,6 +325,11 @@ impl State {
                             self.toast_error(title, "");
                         }
                         Some(SpawnFailure::Profile(name)) => self.toast_error(&format!("Could not open {name}"), &e.message),
+                        // `toast.error(result.error || 'Failed to create terminal')`.
+                        Some(SpawnFailure::NewTerminal) => {
+                            let title = if e.message.is_empty() { "Failed to create terminal" } else { e.message.as_str() };
+                            self.toast_error(title, "");
+                        }
                         None => self.toast_error("Couldn't open a terminal", &e.message),
                     }
                 }

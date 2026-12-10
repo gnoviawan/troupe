@@ -96,17 +96,24 @@ fn a_key_bar_tap_leaves_the_keyboard_with_the_terminal() {
     }
 }
 
-/// One tap on Paste pastes the clipboard once (#2700).
+/// One tap on Paste pastes the clipboard once, and the Enter typed next runs it: the Paste
+/// button must not keep the keyboard, where Enter would press it again (#2700).
 #[test]
-fn one_tap_on_paste_pastes_the_clipboard_once() {
+fn one_tap_on_paste_then_enter_pastes_once_and_runs_it() {
     let mut rt = phone();
     touch_tap(&mut rt, "terminal-surface-pty-1", 0.1);
     let clipboard = rune::clipboard::memory();
     clipboard.set_text("echo phone-qa-pasted");
     rt.use_clipboard(&clipboard);
     touch_tap(&mut rt, "terminal-keys-paste", 0.3);
+    let enter = rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() };
+    rt.key(enter.clone());
+    rt.key_up(enter);
     for i in 1..=4 {
         rt.frame(0.5 + 0.02 * f64::from(i));
     }
-    assert_eq!(writes(&rt), ["echo phone-qa-pasted"]);
+    let sent = writes(&rt);
+    assert_eq!(sent.iter().filter(|w| w.as_str() == "echo phone-qa-pasted").count(), 1, "{sent:?}");
+    assert_eq!(sent.first().map(String::as_str), Some("echo phone-qa-pasted"), "{sent:?}");
+    assert_eq!(sent.len(), 2, "then Enter reaches the PTY: {sent:?}");
 }
