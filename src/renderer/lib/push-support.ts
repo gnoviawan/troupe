@@ -31,6 +31,13 @@ export const NOT_APPROVED_PUSH_MESSAGE =
 
 export const PUSH_BOTH_OFF_MESSAGE = 'Push is off for both hosts. Turn it on again.'
 
+export const PUSH_STORAGE_SAVE_FAILED_MESSAGE =
+  "Couldn't save notification settings on this device. Push stays off."
+
+export function moveNotPreparedMessage(oldHostName: string): string {
+  return `Couldn't save notification settings on this device. Push notifications stay on for ${oldHostName} in this browser.`
+}
+
 export function moveFailedRestoredMessage(oldHostName: string): string {
   return `Could not move push notifications here. Push notifications are still on for ${oldHostName} in this browser.`
 }

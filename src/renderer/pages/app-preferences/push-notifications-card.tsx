@@ -26,6 +26,8 @@ import {
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useWebAuthGate } from '@/lib/web-auth-gate'
 
+export const CHECKING_PUSH_STATUS_MESSAGE = 'Checking…'
+
 function initialPushStatus(): PushStatus {
   const hideContent = readPushHideContent()
   const support = detectPushSupport()
@@ -57,6 +59,7 @@ function PushNotificationsCardInner(): React.JSX.Element {
   const remotePolicy = useServerRemotePolicy()
   const authGate = useWebAuthGate()
   const [status, setStatus] = useState<PushStatus>(initialPushStatus)
+  const [checking, setChecking] = useState(true)
   const [busy, setBusy] = useState(false)
   const [moveConfirmHost, setMoveConfirmHost] = useState<PushHostRef | null>(null)
   const interactionGenRef = useRef(0)
@@ -65,12 +68,16 @@ function PushNotificationsCardInner(): React.JSX.Element {
     let cancelled = false
     const refresh = (): void => {
       const startGen = interactionGenRef.current
-      void getPushStatus().then((next) => {
-        if (!cancelled && interactionGenRef.current === startGen) {
-          setStatus(next)
-          setMoveConfirmHost(null)
-        }
-      })
+      void getPushStatus()
+        .then((next) => {
+          if (!cancelled && interactionGenRef.current === startGen) {
+            setStatus(next)
+            setMoveConfirmHost(null)
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setChecking(false)
+        })
     }
     refresh()
     const unsubscribeHost = getAcpTransport().onAuthenticatedHostChange?.(() => {
@@ -91,16 +98,19 @@ function PushNotificationsCardInner(): React.JSX.Element {
     status.state === 'unsupported-browser' ||
     status.state === 'denied'
 
-  const disabledReason = adminPolicyOff
-    ? ADMIN_OFF_MESSAGE
-    : deviceNotApproved
-      ? (status.message ?? NOT_APPROVED_PUSH_MESSAGE)
-      : unavailableState
-        ? (status.message ?? pushStateMessage(status.state) ?? null)
-        : null
+  const disabledReason = checking
+    ? CHECKING_PUSH_STATUS_MESSAGE
+    : adminPolicyOff
+      ? ADMIN_OFF_MESSAGE
+      : deviceNotApproved
+        ? (status.message ?? NOT_APPROVED_PUSH_MESSAGE)
+        : unavailableState
+          ? (status.message ?? pushStateMessage(status.state) ?? null)
+          : null
 
-  const toggleDisabled = busy || adminPolicyOff || deviceNotApproved || unavailableState
+  const toggleDisabled = checking || busy || adminPolicyOff || deviceNotApproved || unavailableState
   const hideContentDisabled =
+    checking ||
     busy ||
     adminPolicyOff ||
     deviceNotApproved ||

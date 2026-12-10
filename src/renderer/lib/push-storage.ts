@@ -28,6 +28,24 @@ export interface PushStorage {
   removeItem(key: string): void
 }
 
+/**
+ * Raised when a push record that the caller must not proceed without could not
+ * be persisted (private mode, quota exceeded, storage security error). Callers
+ * use this to unwind or abort instead of reporting state the browser did not
+ * durably record.
+ */
+export class PushStorageWriteError extends Error {
+  readonly key: string
+  readonly storageError: unknown
+
+  constructor(key: string, storageError?: unknown) {
+    super(`Could not persist push storage key ${key}`)
+    this.name = 'PushStorageWriteError'
+    this.key = key
+    this.storageError = storageError
+  }
+}
+
 export interface StoredPushSubscription {
   hostId: string
   id: string
@@ -148,21 +166,32 @@ export function readStoredSubscriptionForHost(
   return readStoredSubscriptionMap(storage)[hostId] ?? null
 }
 
+/**
+ * Persist a host's subscription record. Throws {@link PushStorageWriteError}
+ * when the record cannot be written so the caller can unwind the host and
+ * browser registration instead of claiming push is on without a local record.
+ */
 export function writeStoredSubscription(
   storage: PushStorage | null,
   record: StoredPushSubscription
 ): void {
-  if (!storage) return
+  if (!storage) {
+    throw new PushStorageWriteError(PUSH_SUBSCRIPTIONS_STORAGE_KEY)
+  }
+  const map = readStoredSubscriptionMap(storage)
+  map[record.hostId] = record
   try {
-    const map = readStoredSubscriptionMap(storage)
-    map[record.hostId] = record
     storage.setItem(PUSH_SUBSCRIPTIONS_STORAGE_KEY, JSON.stringify(map))
+  } catch (error) {
+    throw new PushStorageWriteError(PUSH_SUBSCRIPTIONS_STORAGE_KEY, error)
+  }
+  try {
     const legacy = readLegacyRecord(storage)
     if (legacy?.hostId === record.hostId) {
       storage.removeItem(PUSH_SUBSCRIPTION_STORAGE_KEY)
     }
   } catch {
-    // Private mode / quota exceeded; live state still updates.
+    // Legacy key cleanup is best effort; the current map is already durable.
   }
 }
 
@@ -326,15 +355,22 @@ export function readPushMoveInProgress(storage: PushStorage | null): PushMoveInP
   }
 }
 
+/**
+ * Persist the cross-host move marker. Throws {@link PushStorageWriteError} when
+ * it cannot be written; the move MUST abort before revoking the old endpoint so
+ * a reload can no longer lose the only recovery source.
+ */
 export function writePushMoveInProgress(
   storage: PushStorage | null,
   move: PushMoveInProgress
 ): void {
-  if (!storage) return
+  if (!storage) {
+    throw new PushStorageWriteError(PUSH_MOVE_STORAGE_KEY)
+  }
   try {
     storage.setItem(PUSH_MOVE_STORAGE_KEY, JSON.stringify(move))
-  } catch {
-    // Private mode / quota exceeded; live recovery still runs in this session.
+  } catch (error) {
+    throw new PushStorageWriteError(PUSH_MOVE_STORAGE_KEY, error)
   }
 }
 

@@ -115,8 +115,8 @@ describe('PushNotificationsCard', () => {
     })
     const hideContent = screen.getByRole('checkbox', { name: 'Hide message content' })
 
+    await waitFor(() => expect(toggle).toBeEnabled())
     expect(toggle).toHaveAttribute('aria-checked', 'false')
-    expect(toggle).toBeEnabled()
     expect(hideContent).toBeChecked()
 
     fireEvent.click(toggle)
@@ -329,7 +329,7 @@ describe('PushNotificationsCard', () => {
     ).toBeInTheDocument()
     const toggle = screen.getByRole('switch', { name: 'Push notifications on this device' })
     expect(toggle).toHaveAttribute('aria-checked', 'false')
-    expect(toggle).toBeEnabled()
+    await waitFor(() => expect(toggle).toBeEnabled())
   })
 
   it('shows Retry button on a restored move failure and retries move without re-prompting', async () => {
@@ -354,6 +354,11 @@ describe('PushNotificationsCard', () => {
       'Could not move push notifications here. Push notifications are still on for Work Mac in this browser.'
     )
     const retryButton = screen.getByRole('button', { name: 'Retry' })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('switch', { name: 'Push notifications on this device' })
+      ).toBeEnabled()
+    )
     fireEvent.click(retryButton)
 
     await waitFor(() => {
@@ -383,6 +388,33 @@ describe('PushNotificationsCard', () => {
     ).toBeInTheDocument()
     const toggle = screen.getByRole('switch', { name: 'Push notifications on this device' })
     expect(toggle).toHaveAttribute('aria-checked', 'false')
-    expect(toggle).toBeEnabled()
+    await waitFor(() => expect(toggle).toBeEnabled())
+  })
+
+  it('keeps the toggle disabled and shows Checking… until the first status check settles', async () => {
+    let resolveStatus: ((status: PushStatus) => void) | null = null
+    getPushStatusMock.mockImplementationOnce(
+      () =>
+        new Promise<PushStatus>((resolve) => {
+          resolveStatus = resolve
+        })
+    )
+
+    render(<PushNotificationsCard />)
+
+    const toggle = screen.getByRole('switch', { name: 'Push notifications on this device' })
+    expect(toggle).toBeDisabled()
+    expect(screen.getByText('Checking…')).toBeInTheDocument()
+    expect(getPushStatusMock).toHaveBeenCalledTimes(1)
+
+    // Even if the user somehow activates it, nothing is mutated before recovery settles.
+    fireEvent.click(toggle)
+    expect(subscribeToPushMock).not.toHaveBeenCalled()
+    expect(unsubscribeFromPushMock).not.toHaveBeenCalled()
+
+    resolveStatus!({ state: 'off', hideContent: true, subscriptionId: null })
+
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(screen.queryByText('Checking…')).toBeNull()
   })
 })
