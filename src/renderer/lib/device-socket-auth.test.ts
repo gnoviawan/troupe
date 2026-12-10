@@ -1066,6 +1066,330 @@ describe('store and terminal socket device-credential authentication', () => {
     expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-kept-token')
   })
 
+  it('does not persist a forbidden legacy migration refusal and retries on a later boot once the device has full control', async () => {
+    await seedCredential('host-a', 'server-dev-uuid', 'mig-forbidden-cred')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-forbidden-token')
+    window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
+
+    // HTTP + terminal already authenticated with the device credential.
+    expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
+
+    let viewOnly = true
+    let migrateCalls = 0
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'mig-forbidden-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => {
+      if (req.type === 'authenticate') {
+        return {
+          id: req.id,
+          ok: true,
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: {
+              id: 'server-dev-uuid',
+              approval: 'approved',
+              access: viewOnly ? 'view-only' : 'full-control'
+            },
+            capabilities: { write: !viewOnly, hostLocal: false }
+          }
+        }
+      }
+      if (req.type === 'store_migrate_legacy_device') {
+        migrateCalls += 1
+        if (viewOnly) {
+          return {
+            id: req.id,
+            ok: false,
+            err: {
+              code: 'forbidden',
+              message: 'legacy device store migration requires full-control device access'
+            }
+          }
+        }
+        expect(req.payload).toEqual({ legacyToken: 'legacy-forbidden-token' })
+        return {
+          id: req.id,
+          ok: true,
+          payload: { done: true, alreadyDone: false, copied: 1, skipped: 0 }
+        }
+      }
+      if (req.type === 'store_read') {
+        return { id: req.id, ok: true, payload: { value: null, revision: 0 } }
+      }
+      return { id: req.id, ok: true, payload: {} }
+    }
+
+    // Boot 1 (view-only grant): the host refuses with `forbidden`. Nothing is
+    // persisted as permanent and the shared token is kept.
+    const boot1 = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    expect(await boot1.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(await boot1.read<string>('shell-layout')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: shell-layout'
+    })
+    expect(migrateCalls).toBe(1)
+    expect(credentialRecords.get('host-a')).not.toHaveProperty('legacyStoreMigrationRefused')
+    expect(
+      (credentialRecords.get('host-a') as DeviceCredential).legacyStoreMigrated
+    ).toBeUndefined()
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-forbidden-token')
+
+    // Administrator grants full control: the next authenticated boot retries
+    // and, once the host replies done, marks the migration complete.
+    viewOnly = false
+    const boot2 = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    expect(await boot2.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(migrateCalls).toBe(2)
+    expect(credentialRecords.get('host-a')).toMatchObject({ legacyStoreMigrated: true })
+    expect(isSharedTokenMigrated()).toBe(true)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
+  })
+
+  it('keeps migration pending without a legacy token and runs it when a token is supplied later', async () => {
+    await seedCredential('host-a', 'server-dev-uuid', 'mig-late-token-cred')
+    setActiveHostId('host-a')
+    window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
+    // No shared token exists at upgrade: it was only session-cached in private
+    // mode (or its storage was cleared) and is gone now.
+    expect(getWebAuthToken()).toBeNull()
+    expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'ws')).toBe(false)
+
+    let migrateCalls = 0
+    const hostStore = new Map<string, unknown>()
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'mig-late-token-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => {
+      if (req.type === 'authenticate') {
+        return {
+          id: req.id,
+          ok: true,
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
+        }
+      }
+      if (req.type === 'store_migrate_legacy_device') {
+        migrateCalls += 1
+        expect(req.payload).toEqual({ legacyToken: 'late-shared-token' })
+        hostStore.set('device/server-dev-uuid/active-project', {
+          _version: 1,
+          data: 'proj-late'
+        })
+        return {
+          id: req.id,
+          ok: true,
+          payload: { done: true, alreadyDone: false, copied: 1, skipped: 0 }
+        }
+      }
+      if (req.type === 'store_read') {
+        const key = String(req.payload.key)
+        const value = hostStore.get(key) ?? null
+        return { id: req.id, ok: true, payload: { value, revision: value ? 1 : 0 } }
+      }
+      return { id: req.id, ok: true, payload: {} }
+    }
+
+    const boot = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+
+    // No token: channels authenticate with the device key, nothing is migrated
+    // or marked, and the v2 partition is simply empty.
+    expect(await boot.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(migrateCalls).toBe(0)
+    expect(
+      (credentialRecords.get('host-a') as DeviceCredential).legacyStoreMigrated
+    ).toBeUndefined()
+    expect((credentialRecords.get('host-a') as DeviceCredential).migrated).toBeUndefined()
+    expect(isSharedTokenMigrated()).toBe(false)
+
+    // The operator re-supplies the lost shared token (the same persistence path
+    // as submitWebAuthToken / a `#token=` fragment).
+    setWebAuthToken('late-shared-token')
+    expect(await boot.read<string>('active-project')).toEqual({
+      success: true,
+      data: 'proj-late'
+    })
+    expect(migrateCalls).toBe(1)
+    expect(credentialRecords.get('host-a')).toMatchObject({ legacyStoreMigrated: true })
+    expect(isSharedTokenMigrated()).toBe(true)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
+  })
+
+  it('persists a permanent STORE_LEGACY_ALREADY_CLAIMED refusal and never retries it', async () => {
+    await seedCredential('host-a', 'server-dev-uuid', 'mig-claimed-cred')
+    setActiveHostId('host-a')
+    setWebAuthToken('legacy-claimed-token')
+    window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
+
+    expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
+
+    let migrateCalls = 0
+    MockAuthSocket.openFrames = [
+      {
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-a',
+          publicSpki: 'aG9zdC1zcGtp',
+          carrier: 'ws',
+          nonce: 'mig-claimed-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      }
+    ]
+    MockAuthSocket.replyFactory = (req) => {
+      if (req.type === 'authenticate') {
+        return {
+          id: req.id,
+          ok: true,
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
+        }
+      }
+      if (req.type === 'store_migrate_legacy_device') {
+        migrateCalls += 1
+        return {
+          id: req.id,
+          ok: false,
+          err: {
+            code: 'STORE_LEGACY_ALREADY_CLAIMED',
+            message: 'legacy device partition has already been claimed by another device'
+          }
+        }
+      }
+      if (req.type === 'store_read') {
+        return { id: req.id, ok: true, payload: { value: null, revision: 0 } }
+      }
+      return { id: req.id, ok: true, payload: {} }
+    }
+
+    // Boot 1: permanent refusal -> durable marker, no completion, token kept.
+    const boot1 = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    expect(await boot1.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(migrateCalls).toBe(1)
+    expect(credentialRecords.get('host-a')).toMatchObject({
+      legacyStoreMigrationRefused: true
+    })
+    expect(
+      (credentialRecords.get('host-a') as DeviceCredential).legacyStoreMigrated
+    ).toBeUndefined()
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-claimed-token')
+
+    // Boot 2 (simulated reload): the permanent marker stops further calls.
+    const boot2 = createWebPersistenceApi({
+      url: 'ws://test/ws',
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
+    })
+    expect(await boot2.read<string>('active-project')).toEqual({
+      success: false,
+      code: 'KEY_NOT_FOUND',
+      error: 'Key not found: active-project'
+    })
+    expect(migrateCalls).toBe(1)
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-claimed-token')
+  })
+
+  it('does not clear a newly supplied token from a stale migrated flag without host confirmation', async () => {
+    await seedCredential('host-a', 'dev-1', 'stale-migrated-cred')
+    // A record written by an earlier build that inferred completion from a
+    // missing token: `migrated` is set, but the host never confirmed a copy.
+    credentialRecords.set('host-a', {
+      ...(credentialRecords.get('host-a') as DeviceCredential),
+      migrated: true
+    })
+    setActiveHostId('host-a')
+    setWebAuthToken('fresh-shared-token')
+
+    expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
+    expect(await recordDeviceChannelMigration('host-a', 'ws')).toBe(false)
+
+    expect(isSharedTokenMigrated()).toBe(false)
+    expect(getWebAuthToken()).toBe('fresh-shared-token')
+    expect(window.localStorage.getItem('termul.webAuthToken')).toBe('fresh-shared-token')
+  })
+
   it('rejects WebTerminalClient.connect when the socket closes during async credential lookup before authenticate is sent', async () => {
     await seedCredential('host-a', 'dev-1', 'term-close-cred')
     setActiveHostId('host-a')

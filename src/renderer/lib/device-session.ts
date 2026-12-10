@@ -30,8 +30,7 @@ import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { flagDeviceTrustRefusal } from './web-auth-gate'
-import { authHeader, hasLegacyWebAuthToken, setSharedTokenMigrated } from './web-auth-token'
-import { getDeviceId } from './web-client-identity'
+import { authHeader, setSharedTokenMigrated } from './web-auth-token'
 
 export type DeviceAuthChannel = 'ws' | 'http' | 'terminal'
 
@@ -442,18 +441,28 @@ async function exchangeChallenge(
     deviceId: record.deviceId,
     origin: issuingOrigin
   })
-  if (record.migrated) applySharedTokenMigrationFlag(true)
+  if (appliesClearedTokenState(record)) applySharedTokenMigrationFlag(true)
   await recordDeviceChannelMigration(challenge.hostId, 'http')
   return { token: reply.session, origin: issuingOrigin }
 }
 
-function isLegacyStoreMigrationDone(
-  record: DeviceCredential & { credential: string; deviceId: string }
-): boolean {
-  if (record.legacyStoreMigrated || record.migrated) return true
-  if (typeof hasLegacyWebAuthToken === 'function' && !hasLegacyWebAuthToken()) return true
-  const legacyId = getDeviceId()
-  return !legacyId || legacyId === record.deviceId
+/**
+ * Whether the host has confirmed and durably recorded the one-shot legacy
+ * device-store migration for this device.
+ *
+ * Only the host's `store_migrate_legacy_device` reply may set this. A missing
+ * legacy shared token is NOT evidence of completion: the token may only ever
+ * have been session-cached (private mode / failed localStorage write) or the
+ * browser storage may have been cleared, so migration stays pending until the
+ * host confirms the copy (or permanently refuses it).
+ */
+function isLegacyStoreMigrationDone(record: DeviceCredential): boolean {
+  return record.legacyStoreMigrated === true
+}
+
+/** Apply the "token already cleared" flag only for a host-confirmed migration. */
+function appliesClearedTokenState(record: DeviceCredential): boolean {
+  return record.migrated === true && record.legacyStoreMigrated === true
 }
 
 async function maybeFinalizeSharedTokenMigration(
@@ -483,11 +492,34 @@ async function maybeFinalizeSharedTokenMigration(
   return true
 }
 
+/**
+ * Host refusals that are PERMANENT for this device, and the only ones allowed
+ * to write the durable `legacyStoreMigrationRefused` marker:
+ *
+ * - `STORE_NO_LEGACY_DEVICE`: the host recorded no legacy partition for this
+ *   device, so there is nothing this client could ever migrate.
+ * - `STORE_LEGACY_ALREADY_CLAIMED`: a different device already claimed the
+ *   legacy partition; this device must never claim it.
+ *
+ * Every other refusal is transient. In particular `forbidden` means the device
+ * is not *currently* full-control, which depends on a mutable device grant and
+ * on administrator policy, so migration must be retried once access changes.
+ */
+export const PERMANENT_LEGACY_STORE_MIGRATION_REFUSALS: readonly string[] = [
+  'STORE_NO_LEGACY_DEVICE',
+  'STORE_LEGACY_ALREADY_CLAIMED'
+]
+
+/** Whether `code` is a host-defined permanent legacy-store migration refusal. */
+export function isPermanentLegacyStoreMigrationRefusal(code: string | null): boolean {
+  return code !== null && PERMANENT_LEGACY_STORE_MIGRATION_REFUSALS.includes(code)
+}
+
 /** Whether one-shot legacy device-store migration is already durably recorded in IndexedDB. */
 export async function isHostLegacyStoreMigrated(hostId: string | null): Promise<boolean> {
   if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
   const record = await loadDeviceCredential(hostId).catch(() => undefined)
-  return Boolean(record && (record.legacyStoreMigrated || record.migrated))
+  return Boolean(record?.legacyStoreMigrated)
 }
 
 /** Whether the host permanently refused legacy device-store migration (e.g. no recorded legacy id). */
@@ -498,12 +530,17 @@ export async function isHostLegacyStoreMigrationRefused(hostId: string | null): 
 }
 
 /**
- * Durably stop retrying legacy device-store migration after a permanent host
- * refusal (`STORE_NO_LEGACY_DEVICE`, `STORE_LEGACY_ALREADY_CLAIMED`,
- * `forbidden`) without marking migration complete and without clearing any
- * stored tokens or credentials.
+ * Durably stop retrying legacy device-store migration after a host-defined
+ * PERMANENT refusal (`PERMANENT_LEGACY_STORE_MIGRATION_REFUSALS` only) without
+ * marking migration complete and without clearing any stored tokens or
+ * credentials. Transient refusals (notably `forbidden`) are never persisted:
+ * this returns `false` and writes nothing.
  */
-export async function markLegacyStoreMigrationRefused(hostId: string | null): Promise<boolean> {
+export async function markLegacyStoreMigrationRefused(
+  hostId: string | null,
+  code: string | null
+): Promise<boolean> {
+  if (!isPermanentLegacyStoreMigrationRefusal(code)) return false
   if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
   const record = await loadDeviceCredential(hostId).catch(() => undefined)
   if (!isEnrolledRecord(record)) return false
@@ -517,6 +554,11 @@ export async function markLegacyStoreMigrationRefused(hostId: string | null): Pr
  * Durably record that one-shot eager legacy device-store migration finished
  * for `hostId`, and finalize shared-token clearing if all three web channels
  * (`ws`, `http`, `terminal`) have already authenticated with the credential.
+ *
+ * Call this ONLY after the host replied `{ done: true }` to
+ * `store_migrate_legacy_device`. Nothing else in the client may set the
+ * `legacyStoreMigrated` marker: a missing legacy token or a pre-existing v2
+ * partition is not proof that the legacy partition was copied.
  */
 export async function markLegacyStoreMigrated(hostId: string | null): Promise<boolean> {
   if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
@@ -550,7 +592,8 @@ export async function recordDeviceChannelMigration(
   if (!hostId || hostId === 'local' || !canUseDeviceSession()) return false
   const record = await loadDeviceCredential(hostId).catch(() => undefined)
   if (!isEnrolledRecord(record)) return false
-  if (record.migrated) {
+  if (appliesClearedTokenState(record)) {
+    // Only a host-confirmed migration may drop a later-supplied legacy token.
     applySharedTokenMigrationFlag(true)
   }
   let channels = authenticatedChannels.get(hostId)

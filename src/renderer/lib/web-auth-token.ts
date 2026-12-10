@@ -88,20 +88,6 @@ export function isSharedTokenMigrated(): boolean {
 }
 
 /**
- * Pure read-only check for whether a legacy shared token is currently held in
- * session memory or localStorage (never strips URL fragments or logs warnings).
- */
-export function hasLegacyWebAuthToken(): boolean {
-  if (sharedTokenMigrated) return false
-  if (sessionToken) return true
-  try {
-    return Boolean(safeLocalStorage()?.getItem(STORAGE_KEY))
-  } catch {
-    return false
-  }
-}
-
-/**
  * Resolve the current web auth token. Precedence: the `#token=` URL fragment
  * (persisted to localStorage AND the session cache on first sight), then the
  * session cache, then the persisted localStorage value; `null` when none

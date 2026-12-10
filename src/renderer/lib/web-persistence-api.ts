@@ -31,6 +31,7 @@ import {
   canUseDeviceSession,
   isHostLegacyStoreMigrated,
   isHostLegacyStoreMigrationRefused,
+  isPermanentLegacyStoreMigrationRefusal,
   markLegacyStoreMigrated,
   markLegacyStoreMigrationRefused
 } from './device-session'
@@ -125,6 +126,16 @@ export function createWebPersistenceApi(opts?: {
   let legacyMigrationDone = false
   let legacyMigrationFailedThisBoot = false
   let legacyMigrationInFlight: Promise<void> | null = null
+  /** The durable marker pair is read once per boot, not on every key operation. */
+  let legacyMigrationMarkersChecked = false
+  /**
+   * Store-socket auth epoch at which the host transiently refused the
+   * migration (`forbidden`: device not currently full-control, or
+   * `REMOTE_POLICY_OFF`). The refusal is never persisted, and the migration is
+   * retried on the next authenticated boot or as soon as this socket
+   * re-authenticates (which is when a changed grant or policy is observable).
+   */
+  let legacyMigrationRetryBlockedAtAuthEpoch: number | null = null
   const pendingDebounce = new Map<string, PendingDebounceEntry>()
   /** Last revision seen per host key; present = the key was read/written in this page. */
   const revisions = new Map<string, number>()
@@ -143,10 +154,17 @@ export function createWebPersistenceApi(opts?: {
 
   /**
    * Run the atomic host-side legacy partition copy once after the first
-   * approved v2 authentication. Only marks migration complete (enabling
-   * shared-token clearing) after the host replies `{ done: true }` and the
-   * local marker persists; on any failure, keeps the shared token so the next
-   * boot retries cleanly.
+   * approved v2 authentication.
+   *
+   * The client marks migration complete (which is what enables clearing the
+   * legacy shared token) ONLY after the host replies `{ done: true }` and the
+   * durable marker persists. A missing legacy token means "waiting for
+   * token": channels keep authenticating with the device key, nothing is
+   * marked, and the migration runs later when a token reappears
+   * (`submitWebAuthToken` / stored token / `#token=` fragment). A `forbidden`
+   * refusal is transient (the device is not currently full-control, and grants
+   * and policy are mutable), so it is never persisted and the migration is
+   * retried on the next boot or the next re-authentication.
    */
   async function runLegacyPartitionMigration(): Promise<void> {
     const hostId = socket.authenticatedHostId
@@ -161,25 +179,29 @@ export function createWebPersistenceApi(opts?: {
     ) {
       return
     }
-    const legacyDeviceId = getDeviceId()
-    if (!legacyDeviceId || legacyDeviceId === v2DeviceId) {
-      await markLegacyStoreMigrated(hostId).catch(() => undefined)
-      legacyMigrationDone = true
-      return
-    }
-    if (
-      (await isHostLegacyStoreMigrated(hostId)) ||
-      (await isHostLegacyStoreMigrationRefused(hostId))
-    ) {
-      legacyMigrationDone = true
-      return
+    if (!legacyMigrationMarkersChecked) {
+      legacyMigrationMarkersChecked = true
+      if (
+        (await isHostLegacyStoreMigrated(hostId)) ||
+        (await isHostLegacyStoreMigrationRefused(hostId))
+      ) {
+        legacyMigrationDone = true
+        return
+      }
     }
     if (!socket.allowPageToken) {
       return
     }
     const legacyToken = opts?.authToken ? opts.authToken() : getWebAuthToken()
     if (!legacyToken) {
-      legacyMigrationDone = true
+      // Waiting for a legacy token. Never infer completion from its absence:
+      // leave the migration pending so a later token still triggers the copy.
+      return
+    }
+    if (legacyMigrationRetryBlockedAtAuthEpoch === socket.authEpoch) {
+      // Already transiently refused on this authentication; do not hammer the
+      // host. A re-authentication (new boot, re-pair, policy recovery) changes
+      // the epoch and retries.
       return
     }
     try {
@@ -197,17 +219,24 @@ export function createWebPersistenceApi(opts?: {
       legacyMigrationDone = true
     } catch (err) {
       const code = isRecord(err) && typeof err.code === 'string' ? err.code : null
-      if (
-        code === 'STORE_NO_LEGACY_DEVICE' ||
-        code === 'STORE_LEGACY_ALREADY_CLAIMED' ||
-        code === 'forbidden'
-      ) {
+      if (isPermanentLegacyStoreMigrationRefusal(code)) {
         legacyMigrationDone = true
-        await markLegacyStoreMigrationRefused(hostId).catch(() => undefined)
+        await markLegacyStoreMigrationRefused(hostId, code).catch(() => undefined)
         void logFrontendError({
           level: 'warn',
           source: 'WebPersistenceApi.legacyMigration',
           message: `legacy device store migration permanently refused (${code}); stopping retries without clearing tokens`
+        })
+        return
+      }
+      if (code === 'forbidden' || code === 'REMOTE_POLICY_OFF') {
+        // Access/policy-dependent, NOT permanent: retry once this device has
+        // full control again (next boot, or the next re-authentication).
+        legacyMigrationRetryBlockedAtAuthEpoch = socket.authEpoch
+        void logFrontendError({
+          level: 'warn',
+          source: 'WebPersistenceApi.legacyMigration',
+          message: `legacy device store migration refused (${code}); it will retry once this device has full control`
         })
         return
       }

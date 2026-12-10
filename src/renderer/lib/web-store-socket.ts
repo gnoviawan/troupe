@@ -53,6 +53,14 @@ export class WebStoreSocket {
   private _authenticatedDeviceId: string | null = null
   private _authenticatedHostId: string | null = null
   private _authenticatedSignedDevice = false
+  /**
+   * Monotonic count of successful `authenticate` handshakes on this instance.
+   * Lets callers that must re-ask the host after a refusal (e.g. the legacy
+   * store migration, refused with `forbidden` while the device is not
+   * full-control) retry exactly when this socket has re-authenticated, which
+   * is when a changed access grant or policy can be observed.
+   */
+  private _authEpoch = 0
   private _allowPageToken = false
   private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
@@ -109,6 +117,11 @@ export class WebStoreSocket {
 
   get isSignedDeviceAuth(): boolean {
     return this._authenticatedSignedDevice
+  }
+
+  /** Successful `authenticate` handshakes so far on this socket instance. */
+  get authEpoch(): number {
+    return this._authEpoch
   }
 
   get allowPageToken(): boolean {
@@ -441,6 +454,7 @@ export class WebStoreSocket {
                 : (signedDeviceId ?? this.deviceId ?? getDeviceId())
             this._authenticatedSignedDevice = signedHostId !== null
             this.authed = true
+            this._authEpoch += 1
             this.deviceHalted = null
             void recordDeviceChannelMigration(signedHostId, 'ws')
             resolve()

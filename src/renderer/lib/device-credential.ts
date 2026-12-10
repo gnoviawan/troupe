@@ -16,9 +16,14 @@ export interface DeviceCredential {
   deviceId?: string
   /** True once all channels migrated to this device credential and cleared the legacy shared token. */
   migrated?: boolean
-  /** True once one-shot eager legacy device-store migration completed durably for this host. */
+  /** True once the host confirmed (`done`) the one-shot eager legacy device-store migration for this host. */
   legacyStoreMigrated?: boolean
-  /** True once the host permanently refused legacy device-store migration (e.g. no recorded legacy id); stops retrying without clearing tokens. */
+  /**
+   * True only after a host-defined PERMANENT refusal (`STORE_NO_LEGACY_DEVICE`,
+   * `STORE_LEGACY_ALREADY_CLAIMED`). Transient refusals such as `forbidden`
+   * (device not currently full-control) are never persisted, so migration is
+   * retried after the device's access or policy changes.
+   */
   legacyStoreMigrationRefused?: boolean
 }
 
