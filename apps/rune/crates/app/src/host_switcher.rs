@@ -440,9 +440,9 @@ impl State {
             return;
         };
         if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
-            self.remote_host = Some(updated);
+            self.remote_host = Some(updated.clone());
         }
-        remote_hosts::save(&self.remote_hosts);
+        remote_hosts::save_host(&self.remote_hosts, &updated);
         log::info!("[host-switcher] renamed saved host {host_id}");
         self.host_switcher.renaming_id = None;
         self.host_switcher.rename_error = None;
@@ -458,9 +458,9 @@ impl State {
         };
         if let Some(updated) = self.remote_hosts.set_archived(host_id, !existing.archived, now) {
             if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
-                self.remote_host = Some(updated);
+                self.remote_host = Some(updated.clone());
             }
-            remote_hosts::save(&self.remote_hosts);
+            remote_hosts::save_host(&self.remote_hosts, &updated);
             log::info!(
                 "[host-switcher] {} host {host_id} (local only)",
                 if existing.archived { "unarchived" } else { "archived" }
@@ -582,6 +582,10 @@ impl State {
                         "Could not clear local browser storage for this host. The host was kept so you can try again."
                             .to_owned()
                     })?;
+                    remote_hosts::delete_host_async(&host_id).await.map_err(|err| {
+                        log::warn!("[host-switcher] failed to delete saved host record for {host_id}: {err}");
+                        "Could not delete the saved host record. Try again.".to_owned()
+                    })?;
                     Ok::<String, String>(host_id)
                 }
                 .await;
@@ -593,7 +597,7 @@ impl State {
         }
     }
 
-    /// Drain asynchronous browser host-removal completions before deleting the saved-host record.
+    /// Drain asynchronous browser host-removal completions after all durable deletes commit.
     pub(crate) fn host_switcher_tick(&mut self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
@@ -609,18 +613,7 @@ impl State {
                             device_auth.clear_host_memory(&host_id);
                         }
                         self.offline_chats.delete_host(&host_id);
-                        let mut next_hosts = self.remote_hosts.clone();
-                        next_hosts.remove_host(&host_id);
-                        if let Err(err) = remote_hosts::try_save(&next_hosts) {
-                            log::warn!(
-                                "[host-switcher] failed to delete saved host record for {host_id}: {err}"
-                            );
-                            self.host_switcher.removing = false;
-                            self.host_switcher.remove_error =
-                                Some("Could not delete the saved host record. Try again.".to_owned());
-                            continue;
-                        }
-                        self.remote_hosts = next_hosts;
+                        self.remote_hosts.remove_host(&host_id);
                         self.finish_host_removal(&host_id);
                     }
                     Err(message) => {

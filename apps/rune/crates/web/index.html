@@ -98,6 +98,299 @@ async function startPage({ init, wasm, gpu, global }) {
 // END startPage
 
 
+// Saved remote hosts backed by React's `troupe-remote-v1` (v3) `hosts` IndexedDB store.
+// Uses the exact per-host record shape from `src/renderer/lib/saved-hosts.ts` so both
+// clients on the same origin share one host list. Migrates any legacy `troupe.remoteHosts.v1`
+// localStorage entries once without overwriting existing IndexedDB records, then deletes
+// the legacy key after commit.
+// BEGIN savedHostsBridge
+async function installSavedHostsBridge(options = {}) {
+    const LEGACY_STORAGE_KEY = 'troupe.remoteHosts.v1';
+    const ROUTE_KINDS = new Set(['lan', 'tailnet', 'tunnel', 'custom']);
+    const idb = options.indexedDB ?? globalThis.indexedDB;
+    const storage = options.localStorage ?? (() => {
+        try { return globalThis.localStorage; } catch { return null; }
+    })();
+    const openRemoteDb = () => new Promise((resolve, reject) => {
+        if (!idb) {
+            reject(new Error('IndexedDB is unavailable'));
+            return;
+        }
+        const req = idb.open('troupe-remote-v1', 3);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        };
+        req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
+        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+        req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();
+            resolve(db);
+        };
+    });
+    const normalizeRouteUrl = (raw) => {
+        if (typeof raw !== 'string') return null;
+        try {
+            const url = new URL(raw);
+            if (url.protocol === 'ws:') url.protocol = 'http:';
+            else if (url.protocol === 'wss:') url.protocol = 'https:';
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+            if (url.username || url.password) return null;
+            return url.origin;
+        } catch {
+            return null;
+        }
+    };
+    const isFiniteTime = (value) => typeof value === 'number' && Number.isFinite(value);
+    const normalizeRoute = (value) => {
+        if (!value || typeof value !== 'object') return null;
+        const url = normalizeRouteUrl(value.url);
+        if (!url || !ROUTE_KINDS.has(value.kind)) return null;
+        if (value.source !== 'advertised' && value.source !== 'manual') return null;
+        if (!isFiniteTime(value.firstSeenAt) || !isFiniteTime(value.lastSeenAt)) return null;
+        return {
+            url,
+            kind: value.kind,
+            source: value.source,
+            firstSeenAt: value.firstSeenAt,
+            lastSeenAt: value.lastSeenAt,
+        };
+    };
+    const normalizeHint = (value) => {
+        if (!value || typeof value !== 'object') return null;
+        if (!Number.isFinite(value.epoch) || typeof value.routeUrl !== 'string' || !isFiniteTime(value.lastSuccessAt)) {
+            return null;
+        }
+        return {
+            epoch: value.epoch,
+            routeUrl: value.routeUrl,
+            lastSuccessAt: value.lastSuccessAt,
+        };
+    };
+    const normalizeHost = (value) => {
+        if (!value || typeof value !== 'object') return null;
+        if (typeof value.id !== 'string' || value.id.length === 0) return null;
+        if (typeof value.displayName !== 'string') return null;
+        if (value.customDisplayName !== undefined && typeof value.customDisplayName !== 'boolean') return null;
+        if (typeof value.publicSpki !== 'string') return null;
+        if (!Array.isArray(value.routes) || typeof value.archived !== 'boolean') return null;
+        const routes = [];
+        const seen = new Set();
+        for (const rawRoute of value.routes) {
+            const route = normalizeRoute(rawRoute);
+            if (!route || seen.has(route.url)) continue;
+            seen.add(route.url);
+            routes.push(route);
+        }
+        const host = {
+            id: value.id,
+            displayName: value.displayName,
+            ...(value.customDisplayName === true ? { customDisplayName: true } : {}),
+            publicSpki: value.publicSpki,
+            routes,
+            archived: value.archived,
+        };
+        if (value.credentials && typeof value.credentials === 'object') {
+            const slot = {};
+            if (typeof value.credentials.credentialRef === 'string') {
+                slot.credentialRef = value.credentials.credentialRef;
+            }
+            host.credentials = slot;
+        }
+        if (Array.isArray(value.networkHints)) {
+            const hints = value.networkHints.map(normalizeHint).filter(Boolean);
+            if (hints.length > 0) host.networkHints = hints;
+        }
+        return host;
+    };
+
+    const hosts = new Map();
+    let memoryOnly = !idb;
+    let tail = Promise.resolve();
+    const enqueue = (operation) => {
+        const result = tail.then(operation);
+        tail = result.then(() => {}, () => {});
+        return result;
+    };
+    const fallback = () => {
+        if (!memoryOnly) {
+            console.warn('troupe: saved host storage unavailable; using page memory');
+        }
+        memoryOnly = true;
+    };
+
+    if (!memoryOnly) {
+        try {
+            const db = await openRemoteDb();
+            try {
+                const rows = await new Promise((resolve, reject) => {
+                    const req = db.transaction('hosts', 'readonly').objectStore('hosts').getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+                });
+                for (const raw of rows) {
+                    const host = normalizeHost(raw);
+                    if (host) hosts.set(host.id, host);
+                }
+            } finally {
+                db.close();
+            }
+        } catch {
+            fallback();
+        }
+    }
+
+    // One-time migration from legacy `troupe.remoteHosts.v1` localStorage map into
+    // shared IDB `hosts` store without overwriting existing records.
+    let legacyRaw = null;
+    try {
+        legacyRaw = storage?.getItem(LEGACY_STORAGE_KEY) ?? null;
+    } catch {
+        legacyRaw = null;
+    }
+    if (legacyRaw !== null) {
+        const legacyHosts = [];
+        try {
+            const parsed = JSON.parse(legacyRaw);
+            const entries = Array.isArray(parsed)
+                ? parsed
+                : parsed && typeof parsed === 'object' && parsed.hosts && typeof parsed.hosts === 'object'
+                    ? Object.values(parsed.hosts)
+                    : [];
+            for (const entry of entries) {
+                const host = normalizeHost(entry);
+                if (host && !hosts.has(host.id)) legacyHosts.push(host);
+            }
+        } catch {
+            // Corrupt legacy payload: still drop the obsolete key when IDB is healthy.
+        }
+
+        if (memoryOnly) {
+            for (const host of legacyHosts) {
+                if (!hosts.has(host.id)) hosts.set(host.id, host);
+            }
+        } else {
+            let migrationCommitted = true;
+            if (legacyHosts.length > 0) {
+                try {
+                    const db = await openRemoteDb();
+                    try {
+                        const existingInTx = new Map();
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('hosts', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            const store = tx.objectStore('hosts');
+                            for (const candidate of legacyHosts) {
+                                const read = store.get(candidate.id);
+                                read.onsuccess = () => {
+                                    if (read.result === undefined) {
+                                        store.put(candidate);
+                                        existingInTx.set(candidate.id, candidate);
+                                    } else {
+                                        const current = normalizeHost(read.result);
+                                        if (current) existingInTx.set(current.id, current);
+                                    }
+                                };
+                                read.onerror = () => reject(read.error || new Error('IndexedDB read failed'));
+                            }
+                        });
+                        for (const [id, host] of existingInTx) {
+                            if (!hosts.has(id)) hosts.set(id, host);
+                        }
+                    } finally {
+                        db.close();
+                    }
+                } catch (error) {
+                    migrationCommitted = false;
+                    console.warn('troupe: could not migrate legacy saved hosts into IndexedDB', error);
+                }
+            }
+            if (migrationCommitted) {
+                try {
+                    storage?.removeItem(LEGACY_STORAGE_KEY);
+                } catch {
+                    // Ignore storage restrictions.
+                }
+            }
+        }
+    }
+
+    const api = {
+        snapshotJson() {
+            const out = {};
+            for (const [id, host] of hosts) out[id] = host;
+            return JSON.stringify({ hosts: out });
+        },
+        put(hostJson) {
+            let parsed;
+            try {
+                parsed = typeof hostJson === 'string' ? JSON.parse(hostJson) : hostJson;
+            } catch {
+                return false;
+            }
+            const host = normalizeHost(parsed);
+            if (!host) return false;
+            hosts.set(host.id, host);
+            if (!memoryOnly) {
+                void enqueue(async () => {
+                    try {
+                        const db = await openRemoteDb();
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const tx = db.transaction('hosts', 'readwrite');
+                                tx.oncomplete = () => resolve();
+                                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                                tx.objectStore('hosts').put(host);
+                            });
+                        } finally {
+                            db.close();
+                        }
+                    } catch (error) {
+                        console.warn('troupe: could not persist saved host to IndexedDB', error);
+                        fallback();
+                    }
+                });
+            }
+            return true;
+        },
+        deleteAsync(hostId) {
+            return enqueue(async () => {
+                if (idb) {
+                    const db = await openRemoteDb();
+                    try {
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('hosts', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            tx.objectStore('hosts').delete(hostId);
+                        });
+                    } finally {
+                        db.close();
+                    }
+                }
+                hosts.delete(hostId);
+                return true;
+            });
+        },
+        flush() {
+            return tail;
+        },
+        isMemoryOnly() {
+            return memoryOnly;
+        },
+    };
+    globalThis.TROUPE_HOSTS = api;
+    return api;
+}
+// END savedHostsBridge
+
 // Device credentials use the React client's IndexedDB database and object store. Private keys
 // are non-extractable CryptoKey objects and never enter the wasm linear memory; wasm sees only
 // public metadata and asks this bridge to sign each pinned challenge.
@@ -395,6 +688,45 @@ async function installOfflineChatsBridge(options = {}) {
         // Ignore storage restrictions.
     }
 
+    const patchSummaryJson = (existingJson, title, updatedAt) => {
+        let parsed;
+        try {
+            parsed = JSON.parse(existingJson);
+        } catch {
+            return null;
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+        let changed = false;
+        const cleanTitle = typeof title === 'string' && title.trim().length > 0 ? title : null;
+        const cleanUpdatedAt = typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt > 0
+            ? updatedAt
+            : null;
+        const hasMetadata = parsed.metadata && typeof parsed.metadata === 'object' && !Array.isArray(parsed.metadata);
+        if (cleanTitle !== null) {
+            if (hasMetadata) {
+                if (parsed.metadata.title !== cleanTitle) {
+                    parsed.metadata.title = cleanTitle;
+                    changed = true;
+                }
+            } else if (parsed.title !== cleanTitle) {
+                parsed.title = cleanTitle;
+                changed = true;
+            }
+        }
+        if (cleanUpdatedAt !== null) {
+            if (hasMetadata) {
+                if (parsed.metadata.lastActivityAt !== cleanUpdatedAt) {
+                    parsed.metadata.lastActivityAt = cleanUpdatedAt;
+                    changed = true;
+                }
+            } else if (parsed.updatedAt !== cleanUpdatedAt) {
+                parsed.updatedAt = cleanUpdatedAt;
+                changed = true;
+            }
+        }
+        return changed ? JSON.stringify(parsed) : null;
+    };
+
     const api = {
         budget,
         snapshotJson() {
@@ -421,6 +753,76 @@ async function installOfflineChatsBridge(options = {}) {
             memory.set(key(hostId, chatId), row);
             pruneMemory();
             void enqueue(() => persistRow(row));
+            return true;
+        },
+        updateSummary(hostId, chatId, title, updatedAt) {
+            if (!hostId || hostId === 'local' || !chatId) return false;
+            const k = key(hostId, chatId);
+            const existing = memory.get(k);
+            // Never create synthetic summary-only rows or overwrite full payloads with
+            // text-only reconstructions: only patch summary metadata on existing rows.
+            if (!existing) return false;
+            const nextJson = patchSummaryJson(existing.json, title, updatedAt);
+            if (nextJson === null) return false;
+            const bytes = new TextEncoder().encode(nextJson).byteLength;
+            if (bytes > budget) return false;
+            clock = Math.max(Date.now(), clock + 1);
+            const nextRow = { ...existing, json: nextJson, bytes, accessed: clock };
+            memory.set(k, nextRow);
+            pruneMemory();
+            if (!memoryOnly) {
+                void enqueue(() => withBudgetLock(async () => {
+                    if (memoryOnly) return false;
+                    try {
+                        const db = await openRemoteDb();
+                        let patched = null;
+                        try {
+                            patched = await new Promise((resolve, reject) => {
+                                const req = db.transaction('chats', 'readonly').objectStore('chats').get([hostId, chatId]);
+                                req.onsuccess = () => {
+                                    const stored = req.result;
+                                    if (!stored || typeof stored.json !== 'string') {
+                                        resolve(null);
+                                        return;
+                                    }
+                                    const patchedJson = patchSummaryJson(stored.json, title, updatedAt);
+                                    if (patchedJson === null) {
+                                        resolve(null);
+                                        return;
+                                    }
+                                    const patchedBytes = new TextEncoder().encode(patchedJson).byteLength;
+                                    if (patchedBytes > budget) {
+                                        resolve(null);
+                                        return;
+                                    }
+                                    resolve({
+                                        hostId,
+                                        chatId,
+                                        json: patchedJson,
+                                        bytes: patchedBytes,
+                                        accessed: nextRow.accessed,
+                                    });
+                                };
+                                req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+                            });
+                        } finally {
+                            db.close();
+                        }
+                        if (!patched) return false;
+                        try {
+                            return await writeBudgeted(patched, false);
+                        } catch (error) {
+                            if (!(error && typeof error === 'object' && error.name === 'QuotaExceededError')) {
+                                throw error;
+                            }
+                            return await writeBudgeted(patched, true);
+                        }
+                    } catch {
+                        fallback();
+                        return false;
+                    }
+                }));
+            }
             return true;
         },
         touch(hostId, chatId) {
@@ -499,6 +901,11 @@ async function installOfflineChatsBridge(options = {}) {
 // END offlineChatsBridge
 
 try {
+    try {
+        await installSavedHostsBridge();
+    } catch (error) {
+        console.warn('troupe: saved host storage is unavailable', error);
+    }
     try {
         await installDeviceBridge();
     } catch (error) {

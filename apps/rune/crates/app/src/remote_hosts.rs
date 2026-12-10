@@ -4,16 +4,12 @@
 //! credential material belongs to `client::device`; removal clears only the
 //! target host's credential and local cache, never another host's.
 
-use model::remote::{MIXED_CONTENT_ROUTE_REASON, SavedHosts};
+use model::remote::{MIXED_CONTENT_ROUTE_REASON, SavedHost, SavedHosts};
 use model::remote_cache::{LOCAL_HOST_ID, OfflineCachedChat, OfflineChatCache, extract_offline_chat};
-#[cfg(target_arch = "wasm32")]
-use model::remote_cache::offline_chat_payload_json;
 use troupe_protocol::ws::{Route, RoutesChanged};
 
 use crate::State;
 
-#[cfg(target_arch = "wasm32")]
-const STORAGE_KEY: &str = "troupe.remoteHosts.v1";
 #[cfg(target_arch = "wasm32")]
 const ACTIVE_HOST_KEY: &str = "troupe.activeHostId";
 
@@ -225,6 +221,12 @@ mod store {
         web_sys::window()?.session_storage().ok().flatten()
     }
 
+    fn hosts_bridge() -> Option<JsValue> {
+        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("TROUPE_HOSTS"))
+            .ok()
+            .filter(|value| !value.is_undefined() && !value.is_null())
+    }
+
     fn chats_bridge() -> Option<JsValue> {
         js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("TROUPE_OFFLINE_CHATS"))
             .ok()
@@ -232,32 +234,65 @@ mod store {
     }
 
     pub fn load() -> SavedHosts {
-        let Some(text) = local_storage().and_then(|storage| storage.get_item(STORAGE_KEY).ok().flatten()) else {
+        let Some(bridge) = hosts_bridge() else {
+            return SavedHosts::default();
+        };
+        let Some(function) = js_sys::Reflect::get(&bridge, &JsValue::from_str("snapshotJson"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+        else {
+            return SavedHosts::default();
+        };
+        let Some(text) = function.call0(&bridge).ok().and_then(|v| v.as_string()) else {
             return SavedHosts::default();
         };
         match serde_json::from_str(&text) {
             Ok(hosts) => hosts,
             Err(e) => {
-                log::warn!("[remote] ignoring unreadable saved hosts in browser storage: {e}");
+                log::warn!("[remote] ignoring unreadable saved hosts snapshot from IndexedDB: {e}");
                 SavedHosts::default()
             }
         }
     }
 
-    pub fn try_save(hosts: &SavedHosts) -> Result<(), String> {
-        let text = serde_json::to_string(hosts).map_err(|e| e.to_string())?;
-        let Some(storage) = local_storage() else {
-            return Err("Browser localStorage is unavailable".to_owned());
+    pub fn save_host(host: &SavedHost) {
+        let Ok(text) = serde_json::to_string(host) else {
+            log::warn!("[remote] could not serialize saved host {}", host.id);
+            return;
         };
-        storage
-            .set_item(STORAGE_KEY, &text)
-            .map_err(|_| "Could not write saved hosts to browser storage".to_owned())
+        let Some(bridge) = hosts_bridge() else {
+            log::warn!("[remote] saved host bridge unavailable; cannot persist {}", host.id);
+            return;
+        };
+        let Ok(function) = js_sys::Reflect::get(&bridge, &JsValue::from_str("put"))
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        else {
+            log::warn!("[remote] saved host bridge put() unavailable");
+            return;
+        };
+        if function.call1(&bridge, &JsValue::from_str(&text)).is_err() {
+            log::warn!("[remote] failed to persist saved host {} to IndexedDB", host.id);
+        }
     }
 
-    pub fn save(hosts: &SavedHosts) {
-        if let Err(e) = try_save(hosts) {
-            log::warn!("[remote] {e}");
-        }
+    pub async fn delete_host_async(host_id: &str) -> Result<(), String> {
+        let Some(bridge) = hosts_bridge() else {
+            return Err("Saved host store is unavailable".to_owned());
+        };
+        let function = js_sys::Reflect::get(&bridge, &JsValue::from_str("deleteAsync"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+            .ok_or_else(|| "Saved host deletion is unavailable".to_owned())?;
+        let value = function
+            .call1(&bridge, &JsValue::from_str(host_id))
+            .map_err(|_| "Could not start saved host deletion".to_owned())?;
+        let promise = value
+            .dyn_into::<js_sys::Promise>()
+            .map_err(|_| "Saved host deletion did not return a promise".to_owned())?;
+        wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map_err(|_| "IndexedDB failed to delete the saved host record".to_owned())?;
+        Ok(())
     }
 
     pub fn load_offline_chats() -> OfflineChatCache {
@@ -306,6 +341,28 @@ mod store {
             &JsValue::from_str(chat_id),
             &JsValue::from_str(payload_json),
         );
+    }
+
+    pub fn update_offline_chat_summary(
+        host_id: &str,
+        chat_id: &str,
+        title: &str,
+        updated_at: Option<u64>,
+    ) {
+        let Some(bridge) = chats_bridge() else {
+            return;
+        };
+        let Ok(function) = js_sys::Reflect::get(&bridge, &JsValue::from_str("updateSummary"))
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        else {
+            return;
+        };
+        let args = js_sys::Array::new();
+        args.push(&JsValue::from_str(host_id));
+        args.push(&JsValue::from_str(chat_id));
+        args.push(&JsValue::from_str(title));
+        args.push(&updated_at.map_or(JsValue::NULL, |ts| JsValue::from_f64(ts as f64)));
+        let _ = function.apply(&bridge, &args);
     }
 
     pub fn touch_offline_chat(host_id: &str, chat_id: &str) {
@@ -436,12 +493,35 @@ pub fn load() -> SavedHosts {
     store::load()
 }
 
+#[cfg(all(not(target_arch = "wasm32"), test))]
 pub(crate) fn save(hosts: &SavedHosts) {
     store::save(hosts);
 }
 
+pub(crate) fn save_host(hosts: &SavedHosts, host: &SavedHost) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = host;
+        store::save(hosts);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = hosts;
+        store::save_host(host);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn try_save(hosts: &SavedHosts) -> Result<(), String> {
     store::try_save(hosts)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn delete_host_async(host_id: &str) -> Result<(), String> {
+    if host_id.is_empty() || host_id == LOCAL_HOST_ID {
+        return Ok(());
+    }
+    store::delete_host_async(host_id).await
 }
 
 pub fn load_offline_chats() -> OfflineChatCache {
@@ -651,8 +731,8 @@ impl State {
                 }
                 self.host_switcher.offline_reconnecting = false;
                 self.host_switcher.blocked_route_reason = None;
-                self.remote_host = Some(current);
-                save(&self.remote_hosts);
+                self.remote_host = Some(current.clone());
+                save_host(&self.remote_hosts, &current);
             }
             Err(e) => {
                 log::warn!("[remote] {e}");
@@ -674,9 +754,9 @@ impl State {
             return;
         };
         let now = crate::ids::now_ms() as u64;
-        if self.remote_hosts.merge_routes(&host, &changed.routes, now).is_some() {
-            self.remote_host = self.remote_hosts.get(&host, now);
-            save(&self.remote_hosts);
+        if let Some(updated) = self.remote_hosts.merge_routes(&host, &changed.routes, now) {
+            self.remote_host = Some(updated.clone());
+            save_host(&self.remote_hosts, &updated);
         }
     }
 
@@ -702,11 +782,12 @@ impl State {
             };
             if self.offline_chats.upsert(&host_id, entry.clone()) {
                 #[cfg(target_arch = "wasm32")]
-                if let Some(merged) = self.offline_chats.get_chat(&host_id, &entry.chat_id)
-                    && let Ok(json) = serde_json::to_string(&offline_chat_payload_json(&merged))
-                {
-                    store::put_offline_chat_json(&host_id, &merged.chat_id, &json);
-                }
+                store::update_offline_chat_summary(
+                    &host_id,
+                    &entry.chat_id,
+                    &entry.title,
+                    entry.updated_at,
+                );
                 #[cfg(not(target_arch = "wasm32"))]
                 updates.push(entry);
             }

@@ -320,14 +320,16 @@ function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } =
               ;(tx.oncomplete as (() => void) | undefined)?.()
             })
           }
+          let pendingReqs = 0
           let commitScheduled = false
-          const ensureCommit = () => {
-            if (!commitScheduled) {
+          const maybeScheduleCommit = () => {
+            if (pendingReqs === 0 && !commitScheduled) {
               commitScheduled = true
               scheduleCommit()
             }
           }
           const makeReq = <T>(compute: () => T) => {
+            pendingReqs += 1
             const r: Record<string, unknown> = {}
             queueMicrotask(() => {
               try {
@@ -339,8 +341,10 @@ function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } =
                 tx.error = error
                 ;(r.onerror as (() => void) | undefined)?.()
                 ;(tx.onerror as (() => void) | undefined)?.()
+              } finally {
+                pendingReqs -= 1
+                maybeScheduleCommit()
               }
-              ensureCommit()
             })
             return r
           }
@@ -365,12 +369,14 @@ function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } =
               const entries = [...staged.entries()]
               let idx = 0
               const r: Record<string, unknown> = {}
+              pendingReqs += 1
               const step = () => {
                 queueMicrotask(() => {
                   if (idx >= entries.length) {
                     r.result = null
                     ;(r.onsuccess as (() => void) | undefined)?.()
-                    ensureCommit()
+                    pendingReqs -= 1
+                    maybeScheduleCommit()
                     return
                   }
                   const [rawKey, value] = entries[idx]!
@@ -404,15 +410,31 @@ function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } =
   return fakeIdb
 }
 
-describe('Rune web IndexedDB offline chat cache and device clearAsync bridges', () => {
+describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAsync bridges', () => {
   const bridges = new Function(
-    `${block('deviceBridge')}\n${block('offlineChatsBridge')}\nreturn { installDeviceBridge, installOfflineChatsBridge }`
+    `${block('savedHostsBridge')}\n${block('deviceBridge')}\n${block('offlineChatsBridge')}\nreturn { installSavedHostsBridge, installDeviceBridge, installOfflineChatsBridge }`
   )() as {
+    installSavedHostsBridge: (options?: {
+      indexedDB?: unknown
+      localStorage?: { getItem: (k: string) => string | null; removeItem: (k: string) => void }
+    }) => Promise<{
+      snapshotJson: () => string
+      put: (hostJson: string) => boolean
+      deleteAsync: (hostId: string) => Promise<boolean>
+      flush: () => Promise<void>
+      isMemoryOnly: () => boolean
+    }>
     installDeviceBridge: () => Promise<void>
     installOfflineChatsBridge: (options?: { budget?: number; indexedDB?: unknown }) => Promise<{
       budget: number
       snapshotJson: () => string
       put: (hostId: string, chatId: string, payloadJson: string) => boolean
+      updateSummary: (
+        hostId: string,
+        chatId: string,
+        title: string,
+        updatedAt: number | null
+      ) => boolean
       touch: (hostId: string, chatId: string) => boolean
       deleteHost: (hostId: string) => Promise<void>
       flush: () => Promise<void>
@@ -525,5 +547,269 @@ describe('Rune web IndexedDB offline chat cache and device clearAsync bridges', 
       ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
       ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
     }
+  })
+
+  test('savedHostsBridge shares troupe-remote-v1 hosts store with React shape, migrates localStorage once without overwrite, and deletes durably', async () => {
+    const idb = makeFakeIndexedDb()
+    const prevIdb = globalThis.indexedDB
+    const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
+    const NOW = 1_700_000_000_000
+    const fakeLocal = new Map<string, string>()
+    const localStorageStub = {
+      getItem: (k: string) => fakeLocal.get(k) ?? null,
+      removeItem: (k: string) => {
+        fakeLocal.delete(k)
+      }
+    }
+    try {
+      ;(globalThis as Record<string, unknown>).indexedDB = idb
+
+      // Seed the shared IndexedDB `hosts` store with a React-written SavedHost record.
+      const reactAlpha = {
+        id: 'host-alpha',
+        displayName: 'React Studio',
+        publicSpki: 'spki-alpha',
+        routes: [
+          {
+            url: 'https://alpha.example.com',
+            kind: 'tunnel',
+            source: 'advertised',
+            firstSeenAt: NOW,
+            lastSeenAt: NOW
+          }
+        ],
+        archived: false
+      }
+      idb.stores.set('hosts', new Map([[JSON.stringify('host-alpha'), reactAlpha]]))
+
+      // Legacy Rune localStorage holds a stale host-alpha (must NOT overwrite React's)
+      // plus host-beta (must migrate into IDB with React's exact SavedHost shape).
+      fakeLocal.set(
+        'troupe.remoteHosts.v1',
+        JSON.stringify({
+          hosts: {
+            'host-alpha': {
+              id: 'host-alpha',
+              displayName: 'Stale Legacy Name',
+              publicSpki: 'spki-alpha-stale',
+              routes: [
+                {
+                  url: 'https://stale.example.com',
+                  kind: 'tunnel',
+                  source: 'advertised',
+                  firstSeenAt: NOW - 10_000,
+                  lastSeenAt: NOW - 5_000
+                }
+              ],
+              archived: false
+            },
+            'host-beta': {
+              id: 'host-beta',
+              displayName: 'Migrated Box',
+              customDisplayName: true,
+              publicSpki: 'spki-beta',
+              routes: [
+                {
+                  url: 'https://beta.example.com/',
+                  kind: 'tunnel',
+                  source: 'advertised',
+                  firstSeenAt: NOW - 2_000,
+                  lastSeenAt: NOW - 1_000
+                }
+              ],
+              archived: false,
+              credentials: { credentialRef: 'cred-ref-beta' },
+              networkHints: [
+                { epoch: 2, routeUrl: 'https://beta.example.com', lastSuccessAt: NOW - 500 }
+              ]
+            }
+          }
+        })
+      )
+
+      const hostsBridge = await bridges.installSavedHostsBridge({
+        indexedDB: idb,
+        localStorage: localStorageStub
+      })
+
+      // Legacy localStorage key is deleted once migration commits.
+      expect(fakeLocal.has('troupe.remoteHosts.v1')).toBe(false)
+
+      // Rune sees both React's authoritative host-alpha and migrated host-beta.
+      const expectedBeta = {
+        id: 'host-beta',
+        displayName: 'Migrated Box',
+        customDisplayName: true,
+        publicSpki: 'spki-beta',
+        routes: [
+          {
+            url: 'https://beta.example.com',
+            kind: 'tunnel',
+            source: 'advertised',
+            firstSeenAt: NOW - 2_000,
+            lastSeenAt: NOW - 1_000
+          }
+        ],
+        archived: false,
+        credentials: { credentialRef: 'cred-ref-beta' },
+        networkHints: [{ epoch: 2, routeUrl: 'https://beta.example.com', lastSuccessAt: NOW - 500 }]
+      }
+      const snap = JSON.parse(hostsBridge.snapshotJson()) as {
+        hosts: Record<string, Record<string, unknown>>
+      }
+      expect(snap.hosts['host-alpha']).toEqual(reactAlpha)
+      expect(snap.hosts['host-beta']).toEqual(expectedBeta)
+
+      // IDB `hosts` store holds per-host records keyed by `id` in React's exact SavedHost shape.
+      expect([...(idb.stores.get('hosts')?.keys() ?? [])].sort()).toEqual([
+        '"host-alpha"',
+        '"host-beta"'
+      ])
+      expect(idb.stores.get('hosts')?.get('"host-alpha"')).toEqual(reactAlpha)
+      expect(idb.stores.get('hosts')?.get('"host-beta"')).toEqual(expectedBeta)
+
+      // Rune puts host-gamma in React's shape (omitting customDisplayName when false).
+      const expectedGamma = {
+        id: 'host-gamma',
+        displayName: 'Rune Added',
+        publicSpki: 'spki-gamma',
+        routes: [
+          {
+            url: 'https://gamma.example.com',
+            kind: 'tailnet',
+            source: 'advertised',
+            firstSeenAt: NOW,
+            lastSeenAt: NOW
+          }
+        ],
+        archived: false
+      }
+      expect(hostsBridge.put(JSON.stringify({ ...expectedGamma, customDisplayName: false }))).toBe(
+        true
+      )
+      await hostsBridge.flush()
+      expect(idb.stores.get('hosts')?.get('"host-gamma"')).toEqual(expectedGamma)
+
+      // Failing IDB delete rejects and keeps host-alpha intact for retry.
+      idb.setFailWrite(new Error('hosts store locked'))
+      await expect(hostsBridge.deleteAsync('host-alpha')).rejects.toThrow('hosts store locked')
+      const afterFail = JSON.parse(hostsBridge.snapshotJson()) as {
+        hosts: Record<string, unknown>
+      }
+      expect(afterFail.hosts['host-alpha']).toBeDefined()
+      expect(idb.stores.get('hosts')?.has('"host-alpha"')).toBe(true)
+
+      // Succeeding IDB delete removes host-alpha from IDB `hosts` and memory, leaving beta & gamma.
+      idb.setFailWrite(undefined)
+      await expect(hostsBridge.deleteAsync('host-alpha')).resolves.toBe(true)
+      expect([...(idb.stores.get('hosts')?.keys() ?? [])].sort()).toEqual([
+        '"host-beta"',
+        '"host-gamma"'
+      ])
+    } finally {
+      ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
+      ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
+    }
+  })
+
+  test('savedHostsBridge preserves legacy localStorage key when migration write fails', async () => {
+    const idb = makeFakeIndexedDb({ failWrite: new Error('disk full') })
+    const fakeLocal = new Map<string, string>([
+      [
+        'troupe.remoteHosts.v1',
+        JSON.stringify({
+          hosts: {
+            'host-legacy': {
+              id: 'host-legacy',
+              displayName: 'Legacy Host',
+              publicSpki: 'spki-legacy',
+              routes: [
+                {
+                  url: 'https://legacy.example.com',
+                  kind: 'tunnel',
+                  source: 'advertised',
+                  firstSeenAt: 1000,
+                  lastSeenAt: 2000
+                }
+              ],
+              archived: false
+            }
+          }
+        })
+      ]
+    ])
+    const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
+    try {
+      await bridges.installSavedHostsBridge({
+        indexedDB: idb,
+        localStorage: {
+          getItem: (k: string) => fakeLocal.get(k) ?? null,
+          removeItem: (k: string) => {
+            fakeLocal.delete(k)
+          }
+        }
+      })
+      expect(fakeLocal.has('troupe.remoteHosts.v1')).toBe(true)
+    } finally {
+      ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
+    }
+  })
+
+  test('offlineChatsBridge updateSummary preserves full-fidelity SessionPayload fields and skips uncached chats', async () => {
+    const idb = makeFakeIndexedDb()
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+
+    const fullPayload = {
+      version: 2,
+      metadata: {
+        id: 'chat-rich',
+        projectId: 'proj-1',
+        title: 'Original Title',
+        lastActivityAt: 1_700_000_000_000
+      },
+      messages: [
+        {
+          id: 'm1',
+          role: 'assistant',
+          content: 'Running checks',
+          thoughts: [{ id: 'th-1', text: 'Inspecting workspace' }],
+          toolCalls: [
+            {
+              id: 'tc-1',
+              name: 'run_command',
+              status: 'completed',
+              input: { cmd: 'git status' },
+              output: 'clean'
+            }
+          ]
+        }
+      ]
+    }
+    expect(bridge.put('host-alpha', 'chat-rich', JSON.stringify(fullPayload))).toBe(true)
+    await bridge.flush()
+
+    // Updating summary metadata patches title + lastActivityAt in place without losing non-text blocks.
+    expect(
+      bridge.updateSummary('host-alpha', 'chat-rich', 'Renamed Title', 1_700_000_050_000)
+    ).toBe(true)
+    // Uncached chats are skipped so synthetic summary-only rows are never created in IDB `chats`.
+    expect(
+      bridge.updateSummary('host-alpha', 'chat-unopened', 'Unopened Summary', 1_700_000_060_000)
+    ).toBe(false)
+    await bridge.flush()
+
+    expect(idb.stores.get('chats')?.size).toBe(1)
+    const storedRow = idb.stores.get('chats')?.get(JSON.stringify(['host-alpha', 'chat-rich'])) as {
+      json: string
+    }
+    const storedPayload = JSON.parse(storedRow.json) as typeof fullPayload
+    expect(storedPayload).toEqual({
+      ...fullPayload,
+      metadata: {
+        ...fullPayload.metadata,
+        title: 'Renamed Title',
+        lastActivityAt: 1_700_000_050_000
+      }
+    })
   })
 })
