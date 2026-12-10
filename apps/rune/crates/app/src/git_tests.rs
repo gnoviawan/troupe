@@ -708,3 +708,69 @@ fn picking_a_worktree_moves_the_changes_panel_to_it() {
     assert_eq!(s.git.cache.commit_context(WT).and_then(|c| c.branch.clone()).as_deref(), Some("chat/3c913d1e"), "the panel commits to the worktree's branch");
     assert_eq!(s.active_project().unwrap().client.git_branch.as_deref(), Some("feature/login"), "the project keeps its folder's branch");
 }
+
+/// `git_stash` does nothing while a commit message generates, so its actions are off then too.
+#[test]
+fn stash_actions_stay_off_while_a_message_generates() {
+    let stashed = |path: &str| match path {
+        p if p.starts_with("/git/stash-list") => json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first" }]),
+        p => host(p),
+    };
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, stashed);
+    rt.invalidate();
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    crate::tests::tap(&mut rt, "git-stash-button");
+    crate::tests::tap(&mut rt, "git-stash-menu-item3");
+    assert!(crate::tests::present(&rt, "git-stash-menu-0-menu"));
+    rt.state.git.generating = true;
+    rt.invalidate();
+    rt.frame(0.5);
+    crate::tests::tap(&mut rt, "git-stash-menu-0-item3");
+    assert!(rt.state.overlays.is_open(STASH_MENU), "a disabled Drop leaves the menu open");
+    assert!(rt.state.git.unsent.iter().all(|(_, r)| !r.path.starts_with("/git/stash-")), "no stash write");
+}
+
+fn pick_worktree(s: &mut State, wt: &str) {
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "chat/3c913d1e", "path": wt, "createdAt": "" })).unwrap()]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), wt.into());
+}
+
+/// `useProjectGitBranch` keeps polling the project folder while the panel shows a worktree.
+#[test]
+fn the_project_folder_branch_polls_while_a_worktree_is_picked() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    pick_worktree(&mut s, WT);
+    s.git_tick();
+    answer_all(&mut s, host);
+    s.now += 31.0;
+    s.git_tick();
+    let folder_reads = s.git.unsent.iter().filter(|(_, r)| r.path == "/git/commit-context" && r.body.as_ref().and_then(|b| b["cwd"].as_str()) == Some("/w/alpha")).count();
+    assert_eq!(folder_reads, 1, "{:?}", s.git.unsent.iter().map(|(_, r)| (&r.path, &r.body)).collect::<Vec<_>>());
+}
+
+/// A worktree picked during a git write resets the commit box then, not after the write, so
+/// a summary typed meanwhile stays.
+#[test]
+fn a_summary_typed_during_a_write_survives_the_write_settling() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.git.mutating = true;
+    pick_worktree(&mut s, WT);
+    s.git_tick();
+    assert!(s.git.unsent.is_empty(), "no read during the write");
+    s.git.summary = rune::TextEdit::new("wip");
+    s.git.mutating = false;
+    s.git_tick();
+    assert_eq!(s.git.summary.text, "wip");
+}

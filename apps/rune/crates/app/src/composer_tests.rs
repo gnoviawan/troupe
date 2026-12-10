@@ -832,3 +832,27 @@ fn a_worktree_chat_foot_names_its_worktree_and_branch() {
     project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "renamed", "path": "/w/alpha/.termul/worktrees/3c913d1e", "createdAt": "" })).unwrap()]);
     assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("renamed".into()) }, "the listed worktree's branch wins");
 }
+
+/// `ComposerWorktreeLabel` reads the session the launch created, before the chat list lists it.
+#[test]
+fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
+    use ui::composer::view::Foot;
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = loaded();
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.git_branch = Some("main".into());
+    let launch = crate::launch::Launch {
+        project_id: "p-a".into(),
+        pane: None,
+        spawn: Value::Null,
+        worktree_progress: None,
+        worktree: Some(crate::launch::LaunchWorktree { path: WT.into(), branch: "chat/3c913d1e".into() }),
+        handoff: None,
+        replaces: None,
+        config_id: "claude".into(),
+        cwd: WT.into(),
+        send: ui::composer::Send::Text { text: String::new() },
+    };
+    s.install_launched_chat("chat-w", "agent-1", &launch);
+    assert_eq!(s.foot(&Host::Chat("chat-w".into())), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });
+}
