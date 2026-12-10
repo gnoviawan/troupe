@@ -151,7 +151,12 @@ fn challenge_new_fails_closed_capping_full_control_grants_to_view_only() {
     let dir = tempfile::tempdir().unwrap();
     let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
     let grant = auth
-        .create_pairing(&host_principal(), Access::FullControl, 1_000, RemotePolicy::Unrestricted)
+        .create_pairing(
+            &host_principal(),
+            Access::FullControl,
+            crate::web::auth::challenge::now(),
+            RemotePolicy::Unrestricted,
+        )
         .unwrap();
     let key = TestKey::new();
     let mut challenge = Challenge::new(dir.path().to_path_buf(), "ws")
