@@ -774,3 +774,23 @@ fn a_summary_typed_during_a_write_survives_the_write_settling() {
     s.git_tick();
     assert_eq!(s.git.summary.text, "wip");
 }
+
+/// Each `GitPanel` holds its own message (`use-git-actions`' `useState`): a Git tab's on a
+/// worktree survives the Side panel moving onto that worktree and off it again.
+#[test]
+fn a_worktree_tabs_message_survives_the_panel_moving_onto_its_worktree_and_back() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.workspace.step(model::workspace::Event::AddGitTab(WT.into(), None));
+    s.git_tick();
+    answer_all(&mut s, host);
+    *s.git_draft_mut(WT).0 = rune::TextEdit::new("tab message");
+    assert_eq!(s.git_summary(WT).text, "tab message");
+    pick_worktree(&mut s, WT);
+    s.git_tick();
+    assert_eq!(s.git_summary(WT).text, "tab message", "the panel moved onto the tab's worktree");
+    s.layout.record.worktree_pick_by_project.remove("p-a");
+    s.git_tick();
+    assert_eq!(s.git_summary(WT).text, "tab message", "the panel moved off it again");
+}
