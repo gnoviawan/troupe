@@ -120,6 +120,9 @@ fn a_host_message_over_16_mib_reaches_the_machine() {
     let (outgoing_tx, outgoing) = mpsc::channel();
     let client = thread::spawn(move || run_socket(Attempt(1), &url, &events_tx, &outgoing));
     let (stream, _) = listener.accept().unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
     let mut host = tungstenite::accept(stream).unwrap();
     let payload = "x".repeat(33 << 20);
 
