@@ -115,7 +115,7 @@ impl State {
             self.fs_watch.reloads.remove(&id);
             self.toasts.dismiss(id);
         }
-        let name = path.rsplit(['/', '\']).next().unwrap_or(path).to_owned();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
         let id = self.toasts.push(self.now, ToastKind::Message, "File changed externally", Some(&name));
         self.toasts.action(id, "Reload");
         self.toasts.cancel(id, "Overwrite");
