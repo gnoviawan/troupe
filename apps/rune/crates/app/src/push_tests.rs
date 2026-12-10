@@ -585,6 +585,11 @@ fn unconfirmed_privacy_checkbox_retries_the_desired_value_not_its_inverse() {
     s.push.confirmed_hide_content = None;
     s.push.hide_content = false;
     s.push.error = None;
+    s.push.active_subscription = Some(ActiveSubscription {
+        subscription: sample_subscription(),
+        origin: "https://troupe.example".into(),
+        application_server_key: Some("vapid-pub-1".into()),
+    });
     s.sync.sent.clear();
     let mut rt = open_preferences(s);
     assert!(!rt.state.push.displayed_hide_content(), "unconfirmed subscription shows unchecked");
