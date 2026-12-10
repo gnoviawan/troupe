@@ -423,7 +423,7 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
         .width(224.0)
         .open(s.overlays.is_open(id))
         .on_close(move |s: &mut State| s.close(id))
-        .item(MenuItem::new("Create new branch...").icon(glyph("Plus")).disabled(writes_off).on_select(move |s: &mut State| {
+        .item(MenuItem::new("Create new branch...").icon(glyph("Plus")).disabled(generating).on_select(move |s: &mut State| {
             s.close(id);
             s.git_open_dialog(create_cwd.clone(), CREATE_BRANCH);
         }))
@@ -436,7 +436,7 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
         let name = branch.clone();
         let here = current.as_deref() == Some(branch.as_str());
         let cwd = cwd.to_owned();
-        menu = menu.item(MenuItem::new(branch.clone()).checked(here).disabled(writes_off).on_select(move |s: &mut State| {
+        menu = menu.item(MenuItem::new(branch.clone()).checked(here).disabled(generating).on_select(move |s: &mut State| {
             if here {
                 s.close(id);
             } else {
