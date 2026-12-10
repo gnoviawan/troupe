@@ -16,6 +16,17 @@ export interface StoredPushSubscription {
   id: string
   endpoint: string
   hideContent: boolean
+  /** Normalized URL-safe base64 VAPID public key bound to this subscription. */
+  publicKey?: string
+  /** Cached display name for this host when subscribed (fallback if saved-hosts lookup misses). */
+  hostName?: string
+  /** Set when another host on this browser origin replaced the PushManager subscription. */
+  supersededByHostId?: string
+  supersededByHostName?: string
+}
+
+function optionalNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
 function parseStoredRecord(value: unknown, fallbackHostId?: string): StoredPushSubscription | null {
@@ -36,11 +47,19 @@ function parseStoredRecord(value: unknown, fallbackHostId?: string): StoredPushS
   ) {
     return null
   }
+  const publicKey = optionalNonEmptyString(record.publicKey)
+  const hostName = optionalNonEmptyString(record.hostName)
+  const supersededByHostId = optionalNonEmptyString(record.supersededByHostId)
+  const supersededByHostName = optionalNonEmptyString(record.supersededByHostName)
   return {
     hostId,
     id: record.id,
     endpoint: record.endpoint,
-    hideContent: typeof record.hideContent === 'boolean' ? record.hideContent : true
+    hideContent: typeof record.hideContent === 'boolean' ? record.hideContent : true,
+    ...(publicKey ? { publicKey } : {}),
+    ...(hostName ? { hostName } : {}),
+    ...(supersededByHostId ? { supersededByHostId } : {}),
+    ...(supersededByHostName ? { supersededByHostName } : {})
   }
 }
 
@@ -149,25 +168,90 @@ export function clearStoredSubscriptionForHost(storage: PushStorage | null, host
   }
 }
 
+export interface OtherEndpointOwners {
+  owners: StoredPushSubscription[]
+  hasUnattributedLegacy: boolean
+}
+
+export function findOtherActiveEndpointOwners(
+  storage: PushStorage | null,
+  excludeHostId: string,
+  endpoint: string
+): OtherEndpointOwners {
+  if (!storage || !endpoint) return { owners: [], hasUnattributedLegacy: false }
+  const map = readStoredSubscriptionMap(storage)
+  const owners: StoredPushSubscription[] = []
+  for (const entry of Object.values(map)) {
+    if (
+      entry.hostId !== excludeHostId &&
+      !entry.supersededByHostId &&
+      entry.endpoint === endpoint
+    ) {
+      owners.push(entry)
+    }
+  }
+  const legacy = readLegacyRecord(storage)
+  const hasUnattributedLegacy = Boolean(
+    legacy && legacy.hostId === null && legacy.endpoint === endpoint
+  )
+  return { owners, hasUnattributedLegacy }
+}
+
 export function hasOtherEndpointOwner(
   storage: PushStorage | null,
   excludeHostId: string,
   endpoint: string
 ): boolean {
-  if (!storage || !endpoint) return false
-  const map = readStoredSubscriptionMap(storage)
-  for (const entry of Object.values(map)) {
-    if (entry.hostId !== excludeHostId && entry.endpoint === endpoint) {
-      return true
+  const { owners, hasUnattributedLegacy } = findOtherActiveEndpointOwners(
+    storage,
+    excludeHostId,
+    endpoint
+  )
+  return owners.length > 0 || hasUnattributedLegacy
+}
+
+/**
+ * Mark active local records on `oldEndpoint` (owned by other hosts) as
+ * superseded by `newHostId`, and remove any unattributed legacy record for that
+ * dead endpoint. Their remote hosts prune the revoked endpoint on 410 Gone.
+ */
+export function markEndpointOwnersSuperseded(
+  storage: PushStorage | null,
+  newHostId: string,
+  newHostName: string,
+  oldEndpoint: string
+): string[] {
+  if (!storage || !newHostId || !oldEndpoint) return []
+  const supersededHostIds: string[] = []
+  try {
+    const map = readStoredSubscriptionMap(storage)
+    let changed = false
+    for (const entry of Object.values(map)) {
+      if (
+        entry.hostId !== newHostId &&
+        !entry.supersededByHostId &&
+        entry.endpoint === oldEndpoint
+      ) {
+        map[entry.hostId] = {
+          ...entry,
+          supersededByHostId: newHostId,
+          supersededByHostName: newHostName
+        }
+        supersededHostIds.push(entry.hostId)
+        changed = true
+      }
     }
+    if (changed) {
+      storage.setItem(PUSH_SUBSCRIPTIONS_STORAGE_KEY, JSON.stringify(map))
+    }
+    const legacy = readLegacyRecord(storage)
+    if (legacy && legacy.hostId === null && legacy.endpoint === oldEndpoint) {
+      storage.removeItem(PUSH_SUBSCRIPTION_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage update errors; browser subscription was already replaced.
   }
-  // An unattributed legacy record on this origin may belong to another host; do
-  // not destroy its shared browser PushSubscription when unsubscribing hostId.
-  const legacy = readLegacyRecord(storage)
-  if (legacy && legacy.hostId === null && legacy.endpoint === endpoint) {
-    return true
-  }
-  return false
+  return supersededHostIds
 }
 
 export function hideContentStorageKey(hostId: string | null): string {

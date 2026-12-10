@@ -1,5 +1,4 @@
 import type {
-  PushSubscription as ProtocolPushSubscription,
   PushConfigReply,
   PushSubscribePayload,
   PushSubscribeReply,
@@ -10,45 +9,75 @@ import { AcpTransportError, getAcpTransport } from './acp-transport'
 import { logFrontendError } from './log-api'
 import {
   clearStoredSubscriptionForHost,
+  findOtherActiveEndpointOwners,
   hasOtherEndpointOwner,
   hideContentStorageKey,
+  markEndpointOwnersSuperseded,
   PUSH_HIDE_CONTENT_STORAGE_KEY,
   PUSH_SUBSCRIPTION_STORAGE_KEY,
   PUSH_SUBSCRIPTIONS_STORAGE_KEY,
-  type PushStorage,
   readStoredSubscriptionForHost,
+  type StoredPushSubscription,
   writeStoredSubscription
 } from './push-storage'
+import {
+  bufferToBytes,
+  DENIED_PUSH_MESSAGE,
+  detectPushSupport,
+  equalBytes,
+  INSECURE_PUSH_MESSAGE,
+  IOS_INSTALL_PUSH_MESSAGE,
+  isDeviceApprovalPushError,
+  isIosBrowser,
+  isStandaloneDisplay,
+  movePushConfirmMessage,
+  NOT_APPROVED_PUSH_MESSAGE,
+  normalizeBase64UrlNoPad,
+  otherHostPushMessage,
+  type PushBrowserSubscription,
+  type PushServiceWorkerContainer,
+  type PushServiceWorkerRegistration,
+  type PushState,
+  type PushSupportEnv,
+  type PushSupportResult,
+  pushErrorMessage,
+  pushStateMessage,
+  resolvePushSupportEnv,
+  serializePushSubscription,
+  supersededPushMessage,
+  UNSUPPORTED_BROWSER_PUSH_MESSAGE,
+  urlBase64ToUint8Array
+} from './push-support'
+import { savedHostsStore } from './saved-hosts'
 
 export {
+  DENIED_PUSH_MESSAGE,
+  detectPushSupport,
+  INSECURE_PUSH_MESSAGE,
+  IOS_INSTALL_PUSH_MESSAGE,
+  isDeviceApprovalPushError,
+  isIosBrowser,
+  isStandaloneDisplay,
+  movePushConfirmMessage,
+  NOT_APPROVED_PUSH_MESSAGE,
+  otherHostPushMessage,
   PUSH_HIDE_CONTENT_STORAGE_KEY,
   PUSH_SUBSCRIPTION_STORAGE_KEY,
-  PUSH_SUBSCRIPTIONS_STORAGE_KEY
+  PUSH_SUBSCRIPTIONS_STORAGE_KEY,
+  type PushState,
+  type PushSupportResult,
+  pushErrorMessage,
+  pushStateMessage,
+  serializePushSubscription,
+  supersededPushMessage,
+  UNSUPPORTED_BROWSER_PUSH_MESSAGE,
+  urlBase64ToUint8Array
 }
 
-export type PushState =
-  | 'unsupported-insecure'
-  | 'unsupported-browser'
-  | 'ios-needs-install'
-  | 'denied'
-  | 'off'
-  | 'on'
-  | 'error'
-
-export const INSECURE_PUSH_MESSAGE =
-  'Notifications need a secure (HTTPS) address. Open Troupe through your tunnel address or HTTPS to turn them on.'
-
-export const IOS_INSTALL_PUSH_MESSAGE =
-  'On iPhone and iPad, add Troupe to your Home Screen first, then turn on notifications here.'
-
-export const UNSUPPORTED_BROWSER_PUSH_MESSAGE =
-  'This browser does not support Web Push notifications.'
-
-export const DENIED_PUSH_MESSAGE =
-  'Notifications are blocked in this browser. Allow them in your browser site settings, then try again.'
-
-export const NOT_APPROVED_PUSH_MESSAGE =
-  'Approve this device on the host before turning on push notifications.'
+export interface PushHostRef {
+  hostId: string
+  hostName: string
+}
 
 export interface PushStatus {
   state: PushState
@@ -56,6 +85,12 @@ export interface PushStatus {
   subscriptionId: string | null
   message?: string
   errorCode?: string
+  /** Another host currently owns this browser origin's PushManager subscription. */
+  activeOtherHost?: PushHostRef
+  /** This host's previous subscription was replaced by another host on this browser. */
+  supersededBy?: PushHostRef
+  /** Subscribing would revoke another host's different-VAPID subscription; confirm first. */
+  needsMoveConfirmation?: boolean
 }
 
 export interface PushClientTransport {
@@ -65,103 +100,13 @@ export interface PushClientTransport {
   getAuthenticatedHostId?(): string | null
 }
 
-interface PushNotificationApi {
-  permission: NotificationPermission
-  requestPermission(): Promise<NotificationPermission>
-}
-
-interface PushBrowserSubscription {
-  endpoint: string
-  expirationTime?: number | null
-  options?: { applicationServerKey?: ArrayBuffer | ArrayBufferView | null }
-  toJSON?: () => {
-    endpoint?: string
-    expirationTime?: number | null
-    keys?: { p256dh?: string; auth?: string }
-  }
-  getKey?: (name: 'p256dh' | 'auth') => ArrayBuffer | null
-  unsubscribe(): Promise<boolean>
-}
-
-interface PushServiceWorkerRegistration {
-  pushManager?: {
-    getSubscription(): Promise<PushBrowserSubscription | null>
-    subscribe(options: {
-      userVisibleOnly: boolean
-      applicationServerKey: Uint8Array<ArrayBuffer>
-    }): Promise<PushBrowserSubscription>
-  }
-}
-
-interface PushServiceWorkerContainer {
-  ready?: Promise<PushServiceWorkerRegistration>
-  getRegistration?: (scope?: string) => Promise<PushServiceWorkerRegistration | undefined>
-  register?: (scriptURL: string) => Promise<PushServiceWorkerRegistration>
-}
-
-export interface PushEnvironment {
-  isSecureContext?: boolean
-  origin?: string
-  hostId?: string | null
-  userAgent?: string
-  platform?: string
-  maxTouchPoints?: number
-  standalone?: boolean
-  matchMedia?: (query: string) => { matches: boolean }
-  serviceWorker?: PushServiceWorkerContainer | null
-  hasPushManager?: boolean
-  Notification?: PushNotificationApi | null
-  storage?: PushStorage | null
+export interface PushEnvironment extends PushSupportEnv {
   transport?: PushClientTransport | null
 }
 
 function resolveEnv(overrides?: PushEnvironment) {
-  const win = typeof window !== 'undefined' ? window : undefined
-  const nav =
-    typeof navigator !== 'undefined'
-      ? (navigator as Navigator & { standalone?: boolean })
-      : undefined
-
   return {
-    isSecureContext:
-      overrides?.isSecureContext ??
-      (win && typeof win.isSecureContext === 'boolean' ? win.isSecureContext : false),
-    origin: overrides?.origin ?? win?.location?.origin ?? '',
-    hasExplicitHostId: Boolean(overrides && 'hostId' in overrides),
-    hostId:
-      overrides && 'hostId' in overrides && typeof overrides.hostId === 'string' && overrides.hostId
-        ? overrides.hostId
-        : null,
-    userAgent: overrides?.userAgent ?? nav?.userAgent ?? '',
-    platform: overrides?.platform ?? nav?.platform ?? '',
-    maxTouchPoints: overrides?.maxTouchPoints ?? nav?.maxTouchPoints ?? 0,
-    standalone: overrides?.standalone ?? nav?.standalone ?? false,
-    matchMedia:
-      overrides?.matchMedia ??
-      (win && typeof win.matchMedia === 'function' ? win.matchMedia.bind(win) : undefined),
-    serviceWorker:
-      overrides && 'serviceWorker' in overrides
-        ? (overrides.serviceWorker ?? null)
-        : ((nav?.serviceWorker as PushServiceWorkerContainer | undefined) ?? null),
-    hasPushManager:
-      overrides?.hasPushManager ??
-      (typeof PushManager !== 'undefined' || (win !== undefined && 'PushManager' in win)),
-    Notification:
-      overrides && 'Notification' in overrides
-        ? (overrides.Notification ?? null)
-        : typeof Notification !== 'undefined'
-          ? Notification
-          : null,
-    storage:
-      overrides && 'storage' in overrides
-        ? (overrides.storage ?? null)
-        : (() => {
-            try {
-              return win?.localStorage ?? null
-            } catch {
-              return null
-            }
-          })(),
+    ...resolvePushSupportEnv(overrides),
     transport: overrides?.transport ?? null
   }
 }
@@ -194,156 +139,65 @@ function resolveCurrentHostId(
   return null
 }
 
-export function isIosBrowser(env?: PushEnvironment): boolean {
-  const resolved = resolveEnv(env)
-  if (/iPad|iPhone|iPod/i.test(resolved.userAgent)) return true
-  return resolved.platform === 'MacIntel' && resolved.maxTouchPoints > 1
-}
-
-export function isStandaloneDisplay(env?: PushEnvironment): boolean {
-  const resolved = resolveEnv(env)
-  if (resolved.standalone) return true
+async function resolveHostDisplayName(
+  hostId: string,
+  fallbackName: string | undefined,
+  resolved: ReturnType<typeof resolveEnv>
+): Promise<string> {
   try {
-    return resolved.matchMedia?.('(display-mode: standalone)')?.matches === true
+    const lookedUp = resolved.resolveHostName
+      ? await resolved.resolveHostName(hostId)
+      : (await savedHostsStore().getHost(hostId))?.displayName
+    if (typeof lookedUp === 'string' && lookedUp.trim().length > 0) {
+      return lookedUp.trim()
+    }
   } catch {
-    return false
+    // Saved-hosts store unavailable; fall back to cached name or host id.
   }
+  return fallbackName && fallbackName.trim().length > 0 ? fallbackName.trim() : hostId
 }
 
-export type PushSupportResult =
-  | 'supported'
-  | 'unsupported-insecure'
-  | 'ios-needs-install'
-  | 'unsupported-browser'
-  | 'denied'
-
-/**
- * Evaluate whether Web Push can be turned on in the current browser context.
- * Secure context and iOS Home Screen installation are checked before API
- * presence because iOS Safari hides PushManager/Notification until installed.
- */
-export function detectPushSupport(env?: PushEnvironment): PushSupportResult {
-  const resolved = resolveEnv(env)
-  if (!resolved.isSecureContext) return 'unsupported-insecure'
-  if (isIosBrowser(env) && !isStandaloneDisplay(env)) return 'ios-needs-install'
-  if (!resolved.serviceWorker || !resolved.hasPushManager || !resolved.Notification) {
-    return 'unsupported-browser'
-  }
-  if (resolved.Notification.permission === 'denied') return 'denied'
-  return 'supported'
-}
-
-export function pushStateMessage(state: PushState): string | undefined {
-  switch (state) {
-    case 'unsupported-insecure':
-      return INSECURE_PUSH_MESSAGE
-    case 'ios-needs-install':
-      return IOS_INSTALL_PUSH_MESSAGE
-    case 'unsupported-browser':
-      return UNSUPPORTED_BROWSER_PUSH_MESSAGE
-    case 'denied':
-      return DENIED_PUSH_MESSAGE
-    default:
-      return undefined
-  }
-}
-
-export function isDeviceApprovalPushError(code?: string): boolean {
-  return (
-    code === 'DEVICE_PENDING' ||
-    code === 'DEVICE_REJECTED' ||
-    code === 'DEVICE_REVOKED' ||
-    code === 'AUTH_NOT_A_DEVICE' ||
-    code === 'AUTH_REVOKED' ||
-    code === 'AUTH_NOT_APPROVED'
+async function resolveOtherActiveHostRef(
+  resolved: ReturnType<typeof resolveEnv>,
+  hostId: string,
+  endpoint: string
+): Promise<PushHostRef | null> {
+  const { owners, hasUnattributedLegacy } = findOtherActiveEndpointOwners(
+    resolved.storage,
+    hostId,
+    endpoint
   )
-}
-
-export function pushErrorMessage(code?: string, fallback?: string): string {
-  switch (code) {
-    case 'DEVICE_PENDING':
-      return NOT_APPROVED_PUSH_MESSAGE
-    case 'DEVICE_REJECTED':
-    case 'DEVICE_REVOKED':
-    case 'AUTH_REVOKED':
-    case 'AUTH_NOT_APPROVED':
-      return 'This device is not approved for push notifications.'
-    case 'AUTH_NOT_A_DEVICE':
-      return 'Pair this device before turning on push notifications.'
-    case 'PUSH_RATE_LIMITED':
-      return 'Too many push requests. Try again in a minute.'
-    case 'PUSH_LIMIT':
-      return 'Too many push subscriptions on this device. Remove an old one and try again.'
-    default:
-      return fallback || 'Could not update push notifications.'
+  if (owners.length > 0) {
+    const primary = owners[0]
+    const hostName = await resolveHostDisplayName(primary.hostId, primary.hostName, resolved)
+    return { hostId: primary.hostId, hostName }
   }
-}
-
-export function urlBase64ToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
-  const normalized = base64Url.replaceAll('-', '+').replaceAll('_', '/')
-  const padding = '='.repeat((4 - (normalized.length % 4)) % 4)
-  const raw = atob(normalized + padding)
-  const bytes = new Uint8Array(new ArrayBuffer(raw.length))
-  for (let i = 0; i < raw.length; i++) {
-    bytes[i] = raw.charCodeAt(i)
+  if (hasUnattributedLegacy) {
+    return { hostId: '', hostName: 'another host' }
   }
-  return bytes
+  return null
 }
 
-function bytesToBase64UrlNoPad(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i])
+function browserSubMatchesKey(
+  browserSub: PushBrowserSubscription,
+  applicationServerKey: Uint8Array,
+  newPublicKey: string,
+  endpointOwners: StoredPushSubscription[],
+  hasUnattributedLegacy: boolean
+): boolean {
+  if (browserSub.options?.applicationServerKey) {
+    return equalBytes(bufferToBytes(browserSub.options.applicationServerKey), applicationServerKey)
   }
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
-}
-
-function normalizeBase64UrlNoPad(value: string): string {
-  return value.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
-}
-
-function bufferToBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
-  if (input instanceof ArrayBuffer) return new Uint8Array(input)
-  return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
-}
-
-function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
-}
-
-export function serializePushSubscription(sub: PushBrowserSubscription): ProtocolPushSubscription {
-  const json = typeof sub.toJSON === 'function' ? sub.toJSON() : {}
-  const endpoint = json.endpoint ?? sub.endpoint
-  const rawP256dh =
-    json.keys?.p256dh ??
-    (() => {
-      const key = sub.getKey?.('p256dh')
-      return key ? bytesToBase64UrlNoPad(new Uint8Array(key)) : ''
-    })()
-  const rawAuth =
-    json.keys?.auth ??
-    (() => {
-      const key = sub.getKey?.('auth')
-      return key ? bytesToBase64UrlNoPad(new Uint8Array(key)) : ''
-    })()
-  if (!endpoint || !rawP256dh || !rawAuth) {
-    throw new Error('Browser returned an incomplete push subscription')
-  }
-  const expirationTime = json.expirationTime ?? sub.expirationTime
-  return {
-    endpoint,
-    keys: {
-      p256dh: normalizeBase64UrlNoPad(rawP256dh),
-      auth: normalizeBase64UrlNoPad(rawAuth)
-    },
-    ...(typeof expirationTime === 'number' && Number.isFinite(expirationTime)
-      ? { expirationTime }
-      : {})
-  }
+  // When a browser hides `options.applicationServerKey`, only treat the
+  // existing subscription as same-key when every active local owner explicitly
+  // recorded the matching VAPID public key.
+  if (hasUnattributedLegacy || endpointOwners.length === 0) return false
+  return endpointOwners.every(
+    (owner) =>
+      typeof owner.publicKey === 'string' &&
+      owner.publicKey.length > 0 &&
+      normalizeBase64UrlNoPad(owner.publicKey) === newPublicKey
+  )
 }
 
 /** Hide message content defaults to ON for privacy, scoped per authenticated host. */
@@ -455,6 +309,7 @@ export async function getPushStatus(env?: PushEnvironment): Promise<PushStatus> 
     if (
       browserSub &&
       stored &&
+      !stored.supersededByHostId &&
       stored.hostId === hostId &&
       browserSub.endpoint === stored.endpoint
     ) {
@@ -464,6 +319,40 @@ export async function getPushStatus(env?: PushEnvironment): Promise<PushStatus> 
         subscriptionId: stored.id
       }
     }
+
+    const activeOtherHost = browserSub
+      ? await resolveOtherActiveHostRef(resolved, hostId, browserSub.endpoint)
+      : null
+
+    if (stored?.supersededByHostId) {
+      const supersededHostName = await resolveHostDisplayName(
+        stored.supersededByHostId,
+        stored.supersededByHostName,
+        resolved
+      )
+      return {
+        state: 'off',
+        hideContent,
+        subscriptionId: null,
+        supersededBy: {
+          hostId: stored.supersededByHostId,
+          hostName: supersededHostName
+        },
+        ...(activeOtherHost ? { activeOtherHost } : {}),
+        message: supersededPushMessage(supersededHostName)
+      }
+    }
+
+    if (activeOtherHost) {
+      return {
+        state: 'off',
+        hideContent,
+        subscriptionId: null,
+        activeOtherHost,
+        message: otherHostPushMessage(activeOtherHost.hostName)
+      }
+    }
+
     return {
       state: 'off',
       hideContent,
@@ -489,9 +378,16 @@ export async function getPushStatus(env?: PushEnvironment): Promise<PushStatus> 
 /**
  * Turn on Web Push notifications on this device.
  * Call ONLY from a user gesture (for example, toggling the settings switch).
+ *
+ * A browser origin holds one PushManager subscription at a time. When another
+ * host owns that subscription with a different VAPID key, `subscribeToPush`
+ * returns `needsMoveConfirmation: true` without revoking the other host unless
+ * `replaceOtherHost: true` is passed after user confirmation. Same-key hosts
+ * share the existing endpoint without confirmation.
  */
 export async function subscribeToPush(options?: {
   hideContent?: boolean
+  replaceOtherHost?: boolean
   env?: PushEnvironment
 }): Promise<PushStatus> {
   const env = options?.env
@@ -532,6 +428,15 @@ export async function subscribeToPush(options?: {
 
     const transport = resolved.transport ?? defaultTransport()
     const config = await transport.pushConfig()
+    const hostId = resolveCurrentHostId(resolved, transport)
+    if (!hostId) {
+      throw new AcpTransportError(
+        'AUTH_HOST_UNKNOWN',
+        'Could not determine authenticated host for push subscription.'
+      )
+    }
+
+    const newPublicKey = normalizeBase64UrlNoPad(config.publicKey)
     const applicationServerKey = urlBase64ToUint8Array(config.publicKey)
     const registration = await ensureRegistration(resolved.serviceWorker)
     const pushManager = registration.pushManager
@@ -544,14 +449,61 @@ export async function subscribeToPush(options?: {
       }
     }
 
+    const currentHostName = await resolveHostDisplayName(hostId, undefined, resolved)
     let browserSub = await pushManager.getSubscription()
-    if (browserSub?.options?.applicationServerKey) {
-      const existingKey = bufferToBytes(browserSub.options.applicationServerKey)
-      if (!equalBytes(existingKey, applicationServerKey)) {
+    if (browserSub) {
+      const otherOwners = findOtherActiveEndpointOwners(
+        resolved.storage,
+        hostId,
+        browserSub.endpoint
+      )
+      const selfStored = readStoredSubscriptionForHost(resolved.storage, hostId)
+      const endpointOwners = [
+        ...otherOwners.owners,
+        ...(selfStored &&
+        !selfStored.supersededByHostId &&
+        selfStored.endpoint === browserSub.endpoint
+          ? [selfStored]
+          : [])
+      ]
+      const sameKey = browserSubMatchesKey(
+        browserSub,
+        applicationServerKey,
+        newPublicKey,
+        endpointOwners,
+        otherOwners.hasUnattributedLegacy
+      )
+      if (!sameKey) {
+        const otherHostRef = await resolveOtherActiveHostRef(resolved, hostId, browserSub.endpoint)
+        if (otherHostRef && !options?.replaceOtherHost) {
+          return {
+            state: 'off',
+            hideContent,
+            subscriptionId: null,
+            activeOtherHost: otherHostRef,
+            needsMoveConfirmation: true,
+            message: movePushConfirmMessage(otherHostRef.hostName)
+          }
+        }
+        const oldEndpoint = browserSub.endpoint
         await browserSub.unsubscribe()
         browserSub = null
+        if (otherHostRef) {
+          const superseded = markEndpointOwnersSuperseded(
+            resolved.storage,
+            hostId,
+            currentHostName,
+            oldEndpoint
+          )
+          void logFrontendError({
+            level: 'info',
+            source: 'push',
+            message: `Moved Web Push subscription to host ${hostId}; superseded ${superseded.length} prior host record(s)`
+          })
+        }
       }
     }
+
     if (!browserSub) {
       browserSub = await pushManager.subscribe({
         userVisibleOnly: true,
@@ -565,19 +517,14 @@ export async function subscribeToPush(options?: {
       origin: resolved.origin,
       hideContent
     })
-    const hostId = resolveCurrentHostId(resolved, transport)
-    if (!hostId) {
-      throw new AcpTransportError(
-        'AUTH_HOST_UNKNOWN',
-        'Could not determine authenticated host for push subscription.'
-      )
-    }
     writePushHideContent(hideContent, env, hostId)
     writeStoredSubscription(resolved.storage, {
       hostId,
       id: reply.id,
       endpoint: subscription.endpoint,
-      hideContent
+      hideContent,
+      publicKey: newPublicKey,
+      hostName: currentHostName
     })
     void logFrontendError({
       level: 'info',
@@ -616,7 +563,7 @@ export async function unsubscribeFromPush(options?: {
   const hostId = resolveCurrentHostId(resolved, resolved.transport)
   const stored = readStoredSubscriptionForHost(resolved.storage, hostId)
 
-  if (!hostId || !stored) {
+  if (!hostId || !stored || stored.supersededByHostId) {
     return {
       state: 'off',
       hideContent,
@@ -695,6 +642,7 @@ export async function updatePushHideContent(
       writePushHideContent(hideContent, env, hostId)
       return { state: 'off', hideContent, subscriptionId: null }
     }
+    const existing = readStoredSubscriptionForHost(resolved.storage, hostId)
     const transport = resolved.transport ?? defaultTransport()
     const subscription = serializePushSubscription(browserSub)
     const reply = await transport.pushSubscribe({
@@ -707,7 +655,9 @@ export async function updatePushHideContent(
       hostId,
       id: reply.id,
       endpoint: subscription.endpoint,
-      hideContent
+      hideContent,
+      ...(existing?.publicKey ? { publicKey: existing.publicKey } : {}),
+      ...(existing?.hostName ? { hostName: existing.hostName } : {})
     })
     return {
       state: 'on',

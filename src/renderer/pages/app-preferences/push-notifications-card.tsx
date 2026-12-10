@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { rowId } from '@/components/settings/row-id'
 import { SettingsCard } from '@/components/settings/SettingsGroup'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
@@ -10,7 +11,10 @@ import {
   detectPushSupport,
   getPushStatus,
   isDeviceApprovalPushError,
+  movePushConfirmMessage,
   NOT_APPROVED_PUSH_MESSAGE,
+  otherHostPushMessage,
+  type PushHostRef,
   type PushStatus,
   pushStateMessage,
   readPushHideContent,
@@ -53,6 +57,7 @@ function PushNotificationsCardInner(): React.JSX.Element {
   const authGate = useWebAuthGate()
   const [status, setStatus] = useState<PushStatus>(initialPushStatus)
   const [busy, setBusy] = useState(false)
+  const [moveConfirmHost, setMoveConfirmHost] = useState<PushHostRef | null>(null)
   const interactionGenRef = useRef(0)
 
   useEffect(() => {
@@ -60,7 +65,10 @@ function PushNotificationsCardInner(): React.JSX.Element {
     const refresh = (): void => {
       const startGen = interactionGenRef.current
       void getPushStatus().then((next) => {
-        if (!cancelled && interactionGenRef.current === startGen) setStatus(next)
+        if (!cancelled && interactionGenRef.current === startGen) {
+          setStatus(next)
+          setMoveConfirmHost(null)
+        }
       })
     }
     refresh()
@@ -107,10 +115,41 @@ function PushNotificationsCardInner(): React.JSX.Element {
       const next = enabled
         ? await subscribeToPush({ hideContent: status.hideContent })
         : await unsubscribeFromPush()
-      setStatus(next)
+      if (enabled && next.needsMoveConfirmation && next.activeOtherHost) {
+        setStatus({
+          ...next,
+          needsMoveConfirmation: false,
+          message: otherHostPushMessage(next.activeOtherHost.hostName)
+        })
+        setMoveConfirmHost(next.activeOtherHost)
+      } else {
+        setStatus(next)
+        setMoveConfirmHost(null)
+      }
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleConfirmMovePush = async (): Promise<void> => {
+    if (busy || !moveConfirmHost) return
+    interactionGenRef.current += 1
+    setBusy(true)
+    try {
+      const next = await subscribeToPush({
+        hideContent: status.hideContent,
+        replaceOtherHost: true
+      })
+      setStatus(next)
+      setMoveConfirmHost(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCancelMovePush = (): void => {
+    if (busy) return
+    setMoveConfirmHost(null)
   }
 
   const handleHideContentChange = async (hideContent: boolean): Promise<void> => {
@@ -168,11 +207,27 @@ function PushNotificationsCardInner(): React.JSX.Element {
           {disabledReason}
         </SettingsNotice>
       )}
+      {!disabledReason &&
+        status.state === 'off' &&
+        status.message &&
+        (status.activeOtherHost || status.supersededBy) && (
+          <SettingsNotice tone="info">{status.message}</SettingsNotice>
+        )}
       {status.state === 'error' && !deviceNotApproved && status.message && (
         <SettingsNotice tone="danger" role="alert">
           {status.message}
         </SettingsNotice>
       )}
+      <ConfirmDialog
+        isOpen={moveConfirmHost !== null}
+        title="Move push notifications here?"
+        message={moveConfirmHost ? movePushConfirmMessage(moveConfirmHost.hostName) : ''}
+        confirmLabel="Move push here"
+        cancelLabel="Cancel"
+        isLoading={busy}
+        onConfirm={() => void handleConfirmMovePush()}
+        onCancel={handleCancelMovePush}
+      />
     </>
   )
 }

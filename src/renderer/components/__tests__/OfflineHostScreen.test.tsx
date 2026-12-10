@@ -6,6 +6,11 @@ import {
   type OfflineChat,
   type OfflineChatBackend
 } from '@/lib/offline-chat-cache'
+import {
+  clearPendingOfflineCachedChat,
+  getPendingOfflineCachedChat,
+  requestOfflineCachedChatOpen
+} from '@/lib/push-deep-link'
 import { createSavedHostStore, type SavedHost, type SavedHostsBackend } from '@/lib/saved-hosts'
 import { useShownConnectionStore } from '@/stores/connection-status-store'
 import { OfflineHostScreen } from '../OfflineHostScreen'
@@ -47,6 +52,7 @@ function memoryChatBackend(): OfflineChatBackend {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  clearPendingOfflineCachedChat()
   useShownConnectionStore.setState({ controlChannel: 'host-offline', terminalChannel: 'connected' })
 })
 
@@ -214,5 +220,54 @@ describe('OfflineHostScreen', () => {
     expect(await within(root).findByRole('alert')).toHaveTextContent(
       'Could not update archive state for this host.'
     )
+  })
+
+  it('automatically opens a deep-linked cached chat from offlineChatCache and allows returning to the list', async () => {
+    const hostsStore = createSavedHostStore(memoryHostsBackend())
+    await hostsStore.upsertHost(
+      { id: 'host-off', displayName: 'Office Mini', publicSpki: 'spki-off', generation: 1 },
+      [],
+      NOW
+    )
+    const chatCache = createOfflineChatCache(async () => memoryChatBackend())
+    await chatCache.put('host-off', 'chat-deep', {
+      metadata: {
+        id: 'chat-deep',
+        title: 'Cached deploy check',
+        lastActivityAt: NOW - 60_000
+      },
+      messages: [
+        {
+          id: 'm1',
+          role: 'agent',
+          blocks: [{ type: 'text', text: 'Deploy finished cleanly.' }],
+          streaming: false,
+          timestamp: NOW - 60_000
+        }
+      ]
+    })
+
+    requestOfflineCachedChatOpen('host-off', 'chat-deep')
+
+    render(
+      <TooltipProvider>
+        <OfflineHostScreen
+          hostId="host-off"
+          hostsStore={hostsStore}
+          chatCache={chatCache}
+          onReconnect={vi.fn()}
+          now={NOW}
+        />
+      </TooltipProvider>
+    )
+
+    expect(await screen.findByText('Deploy finished cleanly.')).toBeInTheDocument()
+    expect(screen.getByText('Cached deploy check')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(getPendingOfflineCachedChat()).toBeNull()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByRole('list', { name: 'Cached chats' })).toBeInTheDocument()
   })
 })

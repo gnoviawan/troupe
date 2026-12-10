@@ -2,6 +2,7 @@ import { getAcpTransport } from './acp-transport'
 import { isSamePageOrigin, resolveSelectedSavedHost } from './active-host-route'
 import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
+import { offlineChatCache } from './offline-chat-cache'
 import { openAgentChatInOwnProject } from './open-agent-chat'
 import { planRouteRace } from './route-racer'
 import { navigateToChatSession, navigateToWorkspaceRoot } from './router-navigate'
@@ -14,6 +15,42 @@ export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
  * unreachable (powered off, tunnel 502, stalled handshake).
  */
 export const HOST_AUTH_OFFLINE_FALLBACK_MS = 3_000
+
+export interface PendingOfflineCachedChat {
+  hostId: string
+  chatId: string
+}
+
+let pendingOfflineCachedChat: PendingOfflineCachedChat | null = null
+const pendingOfflineCachedChatListeners = new Set<() => void>()
+
+export function getPendingOfflineCachedChat(): PendingOfflineCachedChat | null {
+  return pendingOfflineCachedChat
+}
+
+export function subscribePendingOfflineCachedChat(listener: () => void): () => void {
+  pendingOfflineCachedChatListeners.add(listener)
+  return () => {
+    pendingOfflineCachedChatListeners.delete(listener)
+  }
+}
+
+export function requestOfflineCachedChatOpen(hostId: string, chatId: string): void {
+  if (!hostId || hostId === 'local' || !chatId) return
+  if (pendingOfflineCachedChat?.hostId === hostId && pendingOfflineCachedChat.chatId === chatId) {
+    return
+  }
+  pendingOfflineCachedChat = { hostId, chatId }
+  for (const listener of pendingOfflineCachedChatListeners) listener()
+}
+
+export function clearPendingOfflineCachedChat(hostId?: string, chatId?: string): void {
+  if (!pendingOfflineCachedChat) return
+  if (hostId && pendingOfflineCachedChat.hostId !== hostId) return
+  if (chatId && pendingOfflineCachedChat.chatId !== chatId) return
+  pendingOfflineCachedChat = null
+  for (const listener of pendingOfflineCachedChatListeners) listener()
+}
 
 /** Persist the last authenticated host id for this origin so offline deep links can match it. */
 export function rememberLastHostId(hostId: string): void {
@@ -48,8 +85,8 @@ export interface PushDeepLinkDeps {
   navigateToSavedHost: (url: string) => void
   origin: string
   isOnline: () => boolean
-  hasCachedSession: (chatId: string) => boolean
-  openCachedChat: (chatId: string) => void
+  hasCachedSession: (chatId: string, hostId?: string | null) => boolean | Promise<boolean>
+  openCachedChat: (chatId: string, hostId?: string | null) => void
   navigateToChat: (chatId: string) => void
   openHostHome: () => void
 }
@@ -224,19 +261,25 @@ export async function handleOfflineCachedDeepLinkFallback(
   deps: PushDeepLinkDeps
 ): Promise<'opened-cached' | 'pending-host'> {
   if (deps.getAuthenticatedHostId()) return 'pending-host'
-  if (!target.chatId || !deps.hasCachedSession(target.chatId)) return 'pending-host'
+  if (!target.chatId) return 'pending-host'
 
+  const storedHostId = await resolveStoredHostId(deps)
   if (target.hostId) {
-    const storedHostId = await resolveStoredHostId(deps)
     if (!storedHostId || storedHostId !== target.hostId) return 'pending-host'
   }
+  const resolvedHostId = target.hostId ?? storedHostId
+
+  const hasCached = await deps.hasCachedSession(target.chatId, resolvedHostId)
+  if (!hasCached) return 'pending-host'
+  // Live authentication may have won while awaiting durable offline cache lookup.
+  if (deps.getAuthenticatedHostId()) return 'pending-host'
 
   void logFrontendError({
     level: 'info',
     source: 'push-deep-link',
     message: `Host unreachable while online; opening cached chat ${target.chatId} from stored host state`
   })
-  deps.openCachedChat(target.chatId)
+  deps.openCachedChat(target.chatId, resolvedHostId)
   deps.navigateToChat(target.chatId)
   return 'opened-cached'
 }
@@ -293,8 +336,9 @@ export async function handlePushDeepLink(
     return 'opened-host'
   }
 
-  if (deps.hasCachedSession(target.chatId)) {
-    deps.openCachedChat(target.chatId)
+  const resolvedHostId = target.hostId ?? (await resolveCurrentHostId(deps))
+  if (await deps.hasCachedSession(target.chatId, resolvedHostId)) {
+    deps.openCachedChat(target.chatId, resolvedHostId)
     deps.navigateToChat(target.chatId)
     return 'opened-cached'
   }
@@ -314,20 +358,23 @@ export async function handlePushDeepLink(
 }
 
 export function createBrowserPushDeepLinkDeps(
-  hasCachedSession: (chatId: string) => boolean
+  hasInMemorySession: (chatId: string) => boolean,
+  chatCache: Pick<typeof offlineChatCache, 'get'> = offlineChatCache
 ): PushDeepLinkDeps {
+  const getStoredHostId = (): string | null => {
+    const active = getActiveHostId()
+    if (active && active !== 'local') return active
+    if (typeof window === 'undefined') return null
+    try {
+      return window.localStorage.getItem(LAST_HOST_ID_STORAGE_KEY)
+    } catch {
+      return null
+    }
+  }
+
   return {
     getAuthenticatedHostId: () => getAcpTransport().getAuthenticatedHostId?.() ?? null,
-    getStoredHostId: () => {
-      const active = getActiveHostId()
-      if (active && active !== 'local') return active
-      if (typeof window === 'undefined') return null
-      try {
-        return window.localStorage.getItem(LAST_HOST_ID_STORAGE_KEY)
-      } catch {
-        return null
-      }
-    },
+    getStoredHostId,
     findSavedHostIdForOrigin: async (origin: string) => {
       const normalized = normalizeRouteUrl(origin)
       if (!normalized) return null
@@ -357,9 +404,28 @@ export function createBrowserPushDeepLinkDeps(
     },
     origin: typeof window !== 'undefined' ? window.location.origin : '',
     isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
-    hasCachedSession,
-    openCachedChat: (chatId: string) => {
-      openAgentChatInOwnProject(chatId, 'push-deep-link')
+    hasCachedSession: async (chatId: string, hostId?: string | null) => {
+      if (hasInMemorySession(chatId)) return true
+      const effectiveHostId = hostId && hostId !== 'local' ? hostId : getStoredHostId()
+      if (!effectiveHostId || effectiveHostId === 'local') return false
+      try {
+        return (await chatCache.get(effectiveHostId, chatId)) !== null
+      } catch {
+        return false
+      }
+    },
+    openCachedChat: (chatId: string, hostId?: string | null) => {
+      const effectiveHostId = hostId && hostId !== 'local' ? hostId : getStoredHostId()
+      if (
+        effectiveHostId &&
+        effectiveHostId !== 'local' &&
+        !getAcpTransport().getAuthenticatedHostId?.()
+      ) {
+        requestOfflineCachedChatOpen(effectiveHostId, chatId)
+      }
+      if (hasInMemorySession(chatId) || getAcpTransport().getAuthenticatedHostId?.()) {
+        openAgentChatInOwnProject(chatId, 'push-deep-link')
+      }
     },
     navigateToChat: (chatId: string) => {
       navigateToChatSession(chatId)

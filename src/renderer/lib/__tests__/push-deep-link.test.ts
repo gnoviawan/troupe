@@ -4,7 +4,14 @@ import { useConnectionStatusStore } from '@/stores/connection-status-store'
 import type { AcpConnectionState } from '../acp-transport'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from '../host-context'
 import {
+  createOfflineChatCache,
+  type OfflineChat,
+  type OfflineChatBackend
+} from '../offline-chat-cache'
+import {
   buildSavedHostDeepLinkUrl,
+  clearPendingOfflineCachedChat,
+  getPendingOfflineCachedChat,
   handleOfflineCachedDeepLinkFallback,
   handlePushDeepLink,
   LAST_HOST_ID_STORAGE_KEY,
@@ -191,7 +198,7 @@ describe('push deep link helpers', () => {
     const outcome = await handlePushDeepLink({ hostId: 'host-1', chatId: 'chat-cached' }, deps)
 
     expect(outcome).toBe('opened-cached')
-    expect(deps.openCachedChat).toHaveBeenCalledWith('chat-cached')
+    expect(deps.openCachedChat).toHaveBeenCalledWith('chat-cached', 'host-1')
     expect(deps.navigateToChat).toHaveBeenCalledWith('chat-cached')
   })
 
@@ -354,7 +361,7 @@ describe('push deep link helpers', () => {
         matchingDeps
       )
     ).toBe('opened-cached')
-    expect(matchingDeps.openCachedChat).toHaveBeenCalledWith('chat-cached')
+    expect(matchingDeps.openCachedChat).toHaveBeenCalledWith('chat-cached', 'host-1')
     expect(matchingDeps.navigateToChat).toHaveBeenCalledWith('chat-cached')
 
     const crossHostDeps = makeDeps({
@@ -429,6 +436,7 @@ describe('usePushDeepLink hook', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    clearPendingOfflineCachedChat()
     __resetHostAuthenticationForTesting()
     __resetSavedHostsForTesting()
     hostIdRef.current = null
@@ -739,6 +747,105 @@ describe('usePushDeepLink hook', () => {
         expect(navigateToChatMock).toHaveBeenCalledWith('chat-cold')
       })
       offline.unmount()
+    } finally {
+      if (onLineDescriptor) {
+        Object.defineProperty(navigator, 'onLine', onLineDescriptor)
+      } else {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+      }
+    }
+  })
+
+  it('opens durable offlineChatCache chat after a cold online restart with empty useAcpStore.sessions when host is down', async () => {
+    const rows = new Map<string, OfflineChat>()
+    const backend: OfflineChatBackend = {
+      all: async () => [...rows.values()],
+      put: async (row) => {
+        rows.set(`${row.hostId}/${row.chatId}`, row)
+      },
+      delete: async (hostId, chatId) => {
+        rows.delete(`${hostId}/${chatId}`)
+      }
+    }
+    const durableCache = createOfflineChatCache(async () => backend)
+    await durableCache.put('host-1', 'chat-idb-only', {
+      metadata: {
+        id: 'chat-idb-only',
+        title: 'Cached deploy check',
+        lastActivityAt: 1_700_000_000_000
+      },
+      messages: [
+        { id: 'm1', role: 'agent', blocks: [{ type: 'text', text: 'Deploy finished cleanly.' }] }
+      ]
+    })
+
+    // Cold restart: empty in-memory sessions, browser online, host unreachable.
+    sessionsRef.current = {}
+    window.localStorage.setItem(LAST_HOST_ID_STORAGE_KEY, 'host-1')
+    window.history.replaceState(null, '', '/?host=host-1&chat=chat-idb-only')
+
+    const { unmount } = renderHook(() =>
+      usePushDeepLink({ authFallbackTimeoutMs: 30, chatCache: durableCache })
+    )
+
+    expect(getPendingOfflineCachedChat()).toBeNull()
+    expect(navigateToChatMock).not.toHaveBeenCalled()
+
+    await waitFor(() => {
+      expect(getPendingOfflineCachedChat()).toEqual({
+        hostId: 'host-1',
+        chatId: 'chat-idb-only'
+      })
+      expect(navigateToChatMock).toHaveBeenCalledWith('chat-idb-only')
+    })
+    // In-memory store was empty, so we did not rely on sessionsRef.
+    expect(openAgentChatMock).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('?host=host-1&chat=chat-idb-only')
+
+    // Once host-1 later authenticates, offline override clears and URL params are consumed.
+    hostIdRef.current = 'host-1'
+    for (const listener of hostListeners) listener('host-1')
+
+    await waitFor(() => {
+      expect(getPendingOfflineCachedChat()).toBeNull()
+      expect(window.location.search).toBe('')
+    })
+    unmount()
+  })
+
+  it('opens durable offlineChatCache chat on cold offline restart with empty useAcpStore.sessions', async () => {
+    const rows = new Map<string, OfflineChat>()
+    const backend: OfflineChatBackend = {
+      all: async () => [...rows.values()],
+      put: async (row) => {
+        rows.set(`${row.hostId}/${row.chatId}`, row)
+      },
+      delete: async (hostId, chatId) => {
+        rows.delete(`${hostId}/${chatId}`)
+      }
+    }
+    const durableCache = createOfflineChatCache(async () => backend)
+    await durableCache.put('host-1', 'chat-cold-idb', {
+      metadata: { id: 'chat-cold-idb', title: 'Cold cached chat' },
+      messages: [{ id: 'm1', role: 'agent', blocks: [{ type: 'text', text: 'Saved offline.' }] }]
+    })
+
+    sessionsRef.current = {}
+    window.localStorage.setItem(LAST_HOST_ID_STORAGE_KEY, 'host-1')
+    const onLineDescriptor = Object.getOwnPropertyDescriptor(navigator, 'onLine')
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+    window.history.replaceState(null, '', '/?host=host-1&chat=chat-cold-idb')
+    try {
+      const { unmount } = renderHook(() => usePushDeepLink({ chatCache: durableCache }))
+      await waitFor(() => {
+        expect(getPendingOfflineCachedChat()).toEqual({
+          hostId: 'host-1',
+          chatId: 'chat-cold-idb'
+        })
+        expect(navigateToChatMock).toHaveBeenCalledWith('chat-cold-idb')
+      })
+      expect(openAgentChatMock).not.toHaveBeenCalled()
+      unmount()
     } finally {
       if (onLineDescriptor) {
         Object.defineProperty(navigator, 'onLine', onLineDescriptor)

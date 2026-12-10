@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { type AcpConnectionState, getAcpTransport } from '@/lib/acp-transport'
 import { recordPushNotificationEventId } from '@/lib/chat-notify'
+import type { offlineChatCache } from '@/lib/offline-chat-cache'
 import {
+  clearPendingOfflineCachedChat,
   createBrowserPushDeepLinkDeps,
   HOST_AUTH_OFFLINE_FALLBACK_MS,
   handleOfflineCachedDeepLinkFallback,
@@ -29,6 +31,8 @@ interface PendingDeepLink {
 export interface UsePushDeepLinkOptions {
   /** Override the bounded wait before falling back to a cached offline chat. */
   authFallbackTimeoutMs?: number
+  /** Override the durable offline chat cache (tests). */
+  chatCache?: Pick<typeof offlineChatCache, 'get'>
 }
 
 /**
@@ -41,17 +45,21 @@ export interface UsePushDeepLinkOptions {
 export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
   const pendingTargetRef = useRef<PendingDeepLink | null>(null)
   const fallbackTimeoutMs = options?.authFallbackTimeoutMs ?? HOST_AUTH_OFFLINE_FALLBACK_MS
+  const chatCache = options?.chatCache
 
   useEffect(() => {
     if (isTauriContext()) return
     let cancelled = false
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null
     let unsubscribeConnection: (() => void) | null = null
+    let fallbackInFlight = false
+    let fallbackRetryRequested = false
     let dispatchSeq = 0
 
     const transport = getAcpTransport()
-    const deps = createBrowserPushDeepLinkDeps((chatId) =>
-      Boolean(useAcpStore.getState().sessions[chatId])
+    const deps = createBrowserPushDeepLinkDeps(
+      (chatId) => Boolean(useAcpStore.getState().sessions[chatId]),
+      chatCache
     )
 
     const clearOfflineFallbackWatchers = (): void => {
@@ -63,6 +71,7 @@ export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
         unsubscribeConnection()
         unsubscribeConnection = null
       }
+      fallbackRetryRequested = false
     }
 
     const tryOfflineFallback = async (): Promise<void> => {
@@ -75,21 +84,28 @@ export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
       ) {
         return
       }
-      clearOfflineFallbackWatchers()
-      const outcome = await handleOfflineCachedDeepLinkFallback(pending.target, deps)
-      if (!cancelled && pendingTargetRef.current === pending && outcome === 'opened-cached') {
-        pending.offlineFallbackApplied = true
+      if (fallbackInFlight) {
+        fallbackRetryRequested = true
+        return
+      }
+      fallbackInFlight = true
+      try {
+        const outcome = await handleOfflineCachedDeepLinkFallback(pending.target, deps)
+        if (!cancelled && pendingTargetRef.current === pending && outcome === 'opened-cached') {
+          pending.offlineFallbackApplied = true
+          clearOfflineFallbackWatchers()
+        }
+      } finally {
+        fallbackInFlight = false
+        if (fallbackRetryRequested && !cancelled) {
+          fallbackRetryRequested = false
+          void tryOfflineFallback()
+        }
       }
     }
 
     const armOfflineFallback = (): void => {
       clearOfflineFallbackWatchers()
-      const currentState =
-        transport.getConnectionState?.() ?? useConnectionStatusStore.getState().controlChannel
-      if (isHostUnreachableState(currentState)) {
-        void tryOfflineFallback()
-        return
-      }
       unsubscribeConnection = useConnectionStatusStore.subscribe((state) => {
         if (isHostUnreachableState(state.controlChannel)) {
           void tryOfflineFallback()
@@ -99,6 +115,11 @@ export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
         fallbackTimer = null
         void tryOfflineFallback()
       }, fallbackTimeoutMs)
+      const currentState =
+        transport.getConnectionState?.() ?? useConnectionStatusStore.getState().controlChannel
+      if (isHostUnreachableState(currentState)) {
+        void tryOfflineFallback()
+      }
     }
 
     const dispatch = async (target: PushDeepLinkTarget, fromInitialUrl = false): Promise<void> => {
@@ -130,6 +151,7 @@ export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
     const handleAuthenticatedHost = (hostId: string | null): void => {
       if (!hostId || cancelled) return
       rememberLastHostId(hostId)
+      clearPendingOfflineCachedChat()
       const queued = pendingTargetRef.current
       if (!queued) return
       pendingTargetRef.current = null
@@ -183,5 +205,5 @@ export function usePushDeepLink(options?: UsePushDeepLinkOptions): void {
       unsubscribeHost?.()
       sw?.removeEventListener?.('message', handleSwMessage)
     }
-  }, [fallbackTimeoutMs])
+  }, [fallbackTimeoutMs, chatCache])
 }

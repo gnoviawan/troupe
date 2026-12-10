@@ -63,7 +63,8 @@ vi.mock('@/lib/push', async () => {
         : 'supported',
     readPushHideContent: () => statusRef.current.hideContent,
     getPushStatus: () => getPushStatusMock(),
-    subscribeToPush: (opts?: { hideContent?: boolean }) => subscribeToPushMock(opts),
+    subscribeToPush: (opts?: { hideContent?: boolean; replaceOtherHost?: boolean }) =>
+      subscribeToPushMock(opts),
     unsubscribeFromPush: () => unsubscribeFromPushMock(),
     updatePushHideContent: (hideContent: boolean) => updatePushHideContentMock(hideContent)
   }
@@ -232,5 +233,102 @@ describe('PushNotificationsCard', () => {
       'Could not update push notifications.'
     )
     expect(toggle).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('shows the other host name and asks to confirm moving push here before replacing another host subscription', async () => {
+    statusRef.current = {
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null,
+      activeOtherHost: { hostId: 'host-b', hostName: 'Work Mac' },
+      message:
+        'Push notifications are on for Work Mac in this browser. Turn on to move push notifications here.'
+    }
+    subscribeToPushMock.mockImplementation(
+      async (opts?: { hideContent?: boolean; replaceOtherHost?: boolean }) => {
+        if (!opts?.replaceOtherHost) {
+          return {
+            state: 'off',
+            hideContent: opts?.hideContent ?? true,
+            subscriptionId: null,
+            activeOtherHost: { hostId: 'host-b', hostName: 'Work Mac' },
+            needsMoveConfirmation: true,
+            message:
+              'Push notifications are on for Work Mac in this browser. Move push notifications here? This turns off push notifications for Work Mac on this browser.'
+          }
+        }
+        return {
+          state: 'on',
+          hideContent: opts?.hideContent ?? true,
+          subscriptionId: 'sub-home-mini'
+        }
+      }
+    )
+
+    render(<PushNotificationsCard />)
+
+    expect(
+      await screen.findByText(
+        'Push notifications are on for Work Mac in this browser. Turn on to move push notifications here.'
+      )
+    ).toBeInTheDocument()
+
+    const toggle = screen.getByRole('switch', { name: 'Push notifications on this device' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+    // First toggle opens the move confirmation dialog.
+    fireEvent.click(toggle)
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByText('Move push notifications here?')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Push notifications are on for Work Mac in this browser. Move push notifications here? This turns off push notifications for Work Mac on this browser.'
+      )
+    ).toBeInTheDocument()
+    expect(subscribeToPushMock).toHaveBeenCalledWith({ hideContent: true })
+
+    // Canceling closes the dialog without replacing.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+    // Toggling again and confirming calls subscribeToPush with replaceOtherHost: true.
+    fireEvent.click(toggle)
+    const confirmButton = await screen.findByRole('button', { name: 'Move push here' })
+    fireEvent.click(confirmButton)
+
+    await waitFor(() => {
+      expect(subscribeToPushMock).toHaveBeenLastCalledWith({
+        hideContent: true,
+        replaceOtherHost: true
+      })
+      expect(toggle).toHaveAttribute('aria-checked', 'true')
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+    })
+  })
+
+  it('shows the old host toggle off with a superseded note after push moved to another host', async () => {
+    statusRef.current = {
+      state: 'off',
+      hideContent: true,
+      subscriptionId: null,
+      supersededBy: { hostId: 'host-a', hostName: 'Home Mini' },
+      activeOtherHost: { hostId: 'host-a', hostName: 'Home Mini' },
+      message:
+        'Push notifications are off here because push was moved to Home Mini in this browser.'
+    }
+
+    render(<PushNotificationsCard />)
+
+    expect(
+      await screen.findByText(
+        'Push notifications are off here because push was moved to Home Mini in this browser.'
+      )
+    ).toBeInTheDocument()
+    const toggle = screen.getByRole('switch', { name: 'Push notifications on this device' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(toggle).toBeEnabled()
   })
 })
