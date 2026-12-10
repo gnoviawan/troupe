@@ -22,6 +22,8 @@ vi.mock('./tauri-runtime', () => ({
   isTauriContext: () => false
 }))
 
+import { probeHostHealth } from './acp-transport/host-offline'
+import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from './active-host-base'
 import { type DeviceCredential, deviceDigest } from './device-credential'
 import {
   __resetDeviceSessionsForTesting,
@@ -607,5 +609,80 @@ describe('device-session', () => {
     releaseSession?.(jsonResponse({ session: 'stale-cleared-session', expiresAt: now + 300_000 }))
     expect(await pending2).toBeNull()
     expect(getCachedDeviceSession('host-a')).toBeNull()
+  })
+
+  it('binds a device session bearer to its issuing host origin and never sends host B bearer to host A', async () => {
+    await seedCredential('host-b', 'dev-b', 'cred-b')
+    setActiveHostId('host-b')
+    setActiveHostBaseUrl('host-b', 'https://host-b.example')
+    setWebAuthToken('host-a-legacy-token')
+    const now = Date.now()
+
+    try {
+      // Mint a live session against host B's origin.
+      fetchMock
+        .mockResolvedValueOnce(
+          jsonResponse({ hostId: 'host-b', nonce: 'nonce-b', expiresAt: now + 30_000 })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({ session: 'host-b-live-session-bearer', expiresAt: now + 300_000 })
+        )
+        .mockResolvedValueOnce(jsonResponse({ configured: true }))
+        .mockResolvedValueOnce(jsonResponse({ configured: false }))
+
+      // Request targeting host B receives host B's bearer.
+      const toHostB = await deviceFetch('https://host-b.example/acp/factory-key', (auth) => ({
+        headers: auth
+      }))
+      expect(toHostB.ok).toBe(true)
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        1,
+        'https://host-b.example/api/auth/session/challenge',
+        expect.objectContaining({ method: 'POST' })
+      )
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        'https://host-b.example/api/auth/session',
+        expect.objectContaining({ method: 'POST' })
+      )
+      expect(fetchMock).toHaveBeenNthCalledWith(3, 'https://host-b.example/acp/factory-key', {
+        headers: { Authorization: 'Bearer host-b-live-session-bearer' }
+      })
+
+      // Request targeting host A's origin (the page origin) MUST NEVER receive host B's bearer
+      // (nor any legacy bearer while host B is active).
+      const toHostA = await deviceFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
+        headers: auth
+      }))
+      expect(toHostA.ok).toBe(true)
+      const [hostAUrl, hostAInit] = fetchMock.mock.calls[3] as [string, RequestInit]
+      expect(hostAUrl).toBe(`${window.location.origin}/acp/factory-key`)
+      expect(hostAInit.headers).toBeUndefined()
+
+      // Cached session lookup with a mismatched origin also returns null.
+      expect(getCachedDeviceSession('host-b', 'https://host-b.example')).toBe(
+        'host-b-live-session-bearer'
+      )
+      expect(getCachedDeviceSession('host-b', window.location.origin)).toBeNull()
+
+      // probeHostHealth sends host B's cached session bearer to host B, never to host A.
+      fetchMock
+        .mockResolvedValueOnce(new Response('', { status: 200 }))
+        .mockResolvedValueOnce(new Response('', { status: 200 }))
+      expect(await probeHostHealth()).toBe(true)
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        5,
+        'https://host-b.example/health',
+        expect.objectContaining({
+          headers: { Authorization: 'Bearer host-b-live-session-bearer' }
+        })
+      )
+      expect(await probeHostHealth(window.location.origin)).toBe(true)
+      const [probeHostAUrl, probeHostAInit] = fetchMock.mock.calls[5] as [string, RequestInit]
+      expect(probeHostAUrl).toBe(`${window.location.origin}/health`)
+      expect(probeHostAInit.headers).toBeUndefined()
+    } finally {
+      __resetActiveHostRouteForTesting()
+    }
   })
 })

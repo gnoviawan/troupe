@@ -64,6 +64,11 @@ pub struct HostMeta {
     /// above this floor, so a stale writer cannot overwrite the new value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deleted_revs: BTreeMap<String, u64>,
+    /// Completed legacy-device to v2-device partition migrations, keyed by
+    /// `"<legacyDeviceId>/<v2DeviceId>"` (neither id can contain `'/'`) with
+    /// the completion timestamp in unix milliseconds.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub migrated_device_partitions: BTreeMap<String, u64>,
 }
 
 /// Borrowed envelope for serialization (no clone of the map per write).

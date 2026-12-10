@@ -1706,6 +1706,43 @@
       "required": ["revision"],
       "type": "object"
     },
+    "StoreMigrateLegacyDevicePayload": {
+      "additionalProperties": false,
+      "description": "`store_migrate_legacy_device` request payload.",
+      "properties": {
+        "legacyDeviceId": {
+          "type": "string"
+        },
+        "legacyToken": {
+          "type": "string"
+        }
+      },
+      "required": ["legacyDeviceId", "legacyToken"],
+      "type": "object"
+    },
+    "StoreMigrateLegacyDeviceReply": {
+      "description": "`store_migrate_legacy_device` reply.",
+      "properties": {
+        "alreadyDone": {
+          "type": "boolean"
+        },
+        "copied": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "skipped": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["done", "alreadyDone", "copied", "skipped"],
+      "type": "object"
+    },
     "StoreReadPayload": {
       "additionalProperties": false,
       "description": "`store_read` request payload.",
@@ -2943,6 +2980,7 @@
         "store_read",
         "store_write",
         "store_delete",
+        "store_migrate_legacy_device",
         "add_project",
         "update_project",
         "remove_project",

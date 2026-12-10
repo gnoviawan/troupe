@@ -39,7 +39,6 @@ import {
   recordDeviceChannelMigration
 } from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
-import { LEGACY_STORE_MIGRATED_KEY } from './legacy-device-store-migration'
 import { logFrontendError } from './log-api'
 import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
 import {
@@ -627,46 +626,26 @@ describe('store and terminal socket device-credential authentication', () => {
     }
   })
 
-  it('eagerly migrates the whole legacy partition on first approved v2 auth without overwriting v2 keys, writes a durable marker, and clears the shared token only afterwards', async () => {
+  it('invokes host-side store_migrate_legacy_device once on approved v2 auth and clears the shared token only after host replies done', async () => {
     await seedCredential('host-a', 'server-dev-uuid', 'mig-store-cred')
     setActiveHostId('host-a')
     setWebAuthToken('legacy-shared-token')
     window.localStorage.setItem('termul.deviceId', 'legacy-local-device')
 
-    // HTTP + terminal already migrated; shared token must stay until eager migration persists its marker.
+    // HTTP + terminal already migrated; shared token must stay until host confirms store migration.
     expect(await recordDeviceChannelMigration('host-a', 'http')).toBe(false)
     expect(await recordDeviceChannelMigration('host-a', 'terminal')).toBe(false)
     expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-shared-token')
 
-    const mentionKey = `acp/mention-recents/${encodeURIComponent('proj-b\0/repo/wt-1')}`
     const hostStore = new Map<string, unknown>([
       ['device/legacy-local-device/active-project', { _version: 1, data: 'proj-a' }],
+      ['device/legacy-local-device/acp/sessions/index', { _version: 1, data: ['sess-1'] }],
       ['device/legacy-local-device/shell-layout', { _version: 1, data: { sidebar: 220 } }],
-      ['device/server-dev-uuid/shell-layout', { _version: 1, data: { sidebar: 360 } }],
-      [
-        'device/legacy-local-device/project-prefs',
-        { _version: 1, data: { projects: { 'proj-b': { worktrees: [{ path: '/repo/wt-1' }] } } } }
-      ],
-      [
-        'device/legacy-local-device/workspace/proj-a',
-        { _version: 1, data: { tabs: [{ sessionId: 'sess-a1' }] } }
-      ],
-      [
-        'device/legacy-local-device/workspace/proj-b',
-        { _version: 1, data: { tabs: [{ sessionId: 'sess-b1' }] } }
-      ],
-      ['device/legacy-local-device/terminals/proj-b', { _version: 1, data: [{ id: 'term-b1' }] }],
-      [
-        'device/legacy-local-device/agents/composer-options/agent-1',
-        { _version: 1, data: { model: 'claude-4' } }
-      ],
-      ['device/legacy-local-device/chat-draft/proj-b/sess-b1', { _version: 1, data: 'draft-b1' }],
-      ['device/legacy-local-device/thread-notes/sess-b1', { _version: 1, data: 'notes-b1' }],
-      [`device/legacy-local-device/${mentionKey}`, { _version: 1, data: ['src/index.ts'] }],
-      ['shared/lww/acp/agents', { _version: 1, data: [{ id: 'agent-1' }] }]
+      ['device/server-dev-uuid/shell-layout', { _version: 1, data: { sidebar: 360 } }]
     ])
 
-    let tokenAtMarkerWrite: string | null = null
+    let tokenDuringHostMigration: string | null = null
+    let migrateCalls = 0
     MockAuthSocket.openFrames = [
       {
         type: 'authChallenge',
@@ -675,117 +654,91 @@ describe('store and terminal socket device-credential authentication', () => {
           hostId: 'host-a',
           publicSpki: 'aG9zdC1zcGtp',
           carrier: 'ws',
-          nonce: 'mig-eager-nonce',
+          nonce: 'mig-host-op-nonce',
           expiresAt: Date.now() + 30_000
         }
       }
     ]
     MockAuthSocket.replyFactory = (req) => {
       if (req.type === 'authenticate') {
-        const isV2 = req.payload.version === 2
         return {
           id: req.id,
           ok: true,
-          payload: isV2
-            ? {
-                version: 2,
-                host: {
-                  id: 'host-a',
-                  displayName: 'Host',
-                  publicSpki: 'aG9zdC1zcGtp',
-                  generation: 1
-                },
-                device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
-                capabilities: { write: true, hostLocal: false }
-              }
-            : { historyMode: 'live_only' }
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
         }
       }
-      if (req.type === 'list_persisted_sessions') {
-        return { id: req.id, ok: true, payload: [{ id: 'sess-b1', projectId: 'proj-b' }] }
+      if (req.type === 'store_migrate_legacy_device') {
+        migrateCalls += 1
+        tokenDuringHostMigration = window.localStorage.getItem('termul.webAuthToken')
+        expect(req.payload).toEqual({
+          legacyDeviceId: 'legacy-local-device',
+          legacyToken: 'legacy-shared-token'
+        })
+        const prefix = 'device/legacy-local-device/'
+        let copied = 0
+        let skipped = 0
+        for (const [k, v] of Array.from(hostStore.entries())) {
+          if (!k.startsWith(prefix)) continue
+          const target = `device/server-dev-uuid/${k.slice(prefix.length)}`
+          if (hostStore.has(target)) {
+            skipped += 1
+          } else {
+            hostStore.set(target, v)
+            copied += 1
+          }
+        }
+        return {
+          id: req.id,
+          ok: true,
+          payload: { done: true, alreadyDone: false, copied, skipped }
+        }
       }
       if (req.type === 'store_read') {
         const key = String(req.payload.key)
         const value = hostStore.get(key) ?? null
         return { id: req.id, ok: true, payload: { value, revision: value ? 1 : 0 } }
       }
-      if (req.type === 'store_write') {
-        const key = String(req.payload.key)
-        if (key === `device/server-dev-uuid/${LEGACY_STORE_MIGRATED_KEY}`) {
-          tokenAtMarkerWrite = window.localStorage.getItem('termul.webAuthToken')
-        }
-        hostStore.set(key, req.payload.value)
-        return { id: req.id, ok: true, payload: { revision: 2 } }
-      }
       if (req.type === 'store_delete') {
         hostStore.delete(String(req.payload.key))
-        return { id: req.id, ok: true, payload: {} }
+        return { id: req.id, ok: true, payload: { existed: true } }
       }
       return { id: req.id, ok: true, payload: {} }
     }
 
     const api = createWebPersistenceApi({
       url: 'ws://test/ws',
-      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket,
-      discoverLegacyProjects: async () => [
-        { id: 'proj-a', path: '/repo/a' },
-        { id: 'proj-b', path: '/repo/b' }
-      ]
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
     })
 
-    // First read triggers one-shot eager migration for the entire legacy partition.
+    // First device-scoped read triggers the single host-side migration op.
     expect(await api.read<string>('active-project')).toEqual({
       success: true,
       data: 'proj-a'
     })
-
-    // Every legacy key — including unopened Project B — was copied into the v2 partition.
-    expect(hostStore.get('device/server-dev-uuid/active-project')).toEqual({
-      _version: 1,
-      data: 'proj-a'
+    expect(await api.read<string[]>('acp/sessions/index')).toEqual({
+      success: true,
+      data: ['sess-1']
     })
-    expect(hostStore.get('device/server-dev-uuid/workspace/proj-a')).toEqual({
-      _version: 1,
-      data: { tabs: [{ sessionId: 'sess-a1' }] }
-    })
-    expect(hostStore.get('device/server-dev-uuid/workspace/proj-b')).toEqual({
-      _version: 1,
-      data: { tabs: [{ sessionId: 'sess-b1' }] }
-    })
-    expect(hostStore.get('device/server-dev-uuid/terminals/proj-b')).toEqual({
-      _version: 1,
-      data: [{ id: 'term-b1' }]
-    })
-    expect(hostStore.get('device/server-dev-uuid/agents/composer-options/agent-1')).toEqual({
-      _version: 1,
-      data: { model: 'claude-4' }
-    })
-    expect(hostStore.get('device/server-dev-uuid/chat-draft/proj-b/sess-b1')).toEqual({
-      _version: 1,
-      data: 'draft-b1'
-    })
-    expect(hostStore.get('device/server-dev-uuid/thread-notes/sess-b1')).toEqual({
-      _version: 1,
-      data: 'notes-b1'
-    })
-    expect(hostStore.get(`device/server-dev-uuid/${mentionKey}`)).toEqual({
-      _version: 1,
-      data: ['src/index.ts']
-    })
-
-    // Existing v2 key was NEVER overwritten by legacy value.
-    expect(hostStore.get('device/server-dev-uuid/shell-layout')).toEqual({
-      _version: 1,
+    expect(await api.read<{ sidebar: number }>('shell-layout')).toEqual({
+      success: true,
       data: { sidebar: 360 }
     })
 
-    // Durable completion markers were persisted, and shared token was still intact when writing the marker,
-    // then cleared only after the marker was durable.
-    expect(tokenAtMarkerWrite).toBe('legacy-shared-token')
-    expect(hostStore.get(`device/server-dev-uuid/${LEGACY_STORE_MIGRATED_KEY}`)).toMatchObject({
-      _version: 1,
-      data: { fromDeviceId: 'legacy-local-device' }
-    })
+    // Exactly one v2 socket opened (zero legacy v1 sockets) and one migration call.
+    expect(MockAuthSocket.instances).toHaveLength(1)
+    expect(migrateCalls).toBe(1)
+    // Shared token was still intact when the host op ran, then cleared after host replied done.
+    expect(tokenDuringHostMigration).toBe('legacy-shared-token')
     expect(credentialRecords.get('host-a')).toMatchObject({ legacyStoreMigrated: true })
     expect(isSharedTokenMigrated()).toBe(true)
     expect(window.localStorage.getItem('termul.webAuthToken')).toBeNull()
@@ -801,6 +754,8 @@ describe('store and terminal socket device-credential authentication', () => {
     const hostStore = new Map<string, unknown>([
       ['device/legacy-local-device/active-project', { _version: 1, data: 'proj-legacy' }]
     ])
+    const hostMarkers = new Set<string>()
+    let migrateCalls = 0
 
     MockAuthSocket.openFrames = [
       {
@@ -817,49 +772,65 @@ describe('store and terminal socket device-credential authentication', () => {
     ]
     MockAuthSocket.replyFactory = (req) => {
       if (req.type === 'authenticate') {
-        const isV2 = req.payload.version === 2
         return {
           id: req.id,
           ok: true,
-          payload: isV2
-            ? {
-                version: 2,
-                host: {
-                  id: 'host-a',
-                  displayName: 'Host',
-                  publicSpki: 'aG9zdC1zcGtp',
-                  generation: 1
-                },
-                device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
-                capabilities: { write: true, hostLocal: false }
-              }
-            : { historyMode: 'live_only' }
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
         }
       }
-      if (req.type === 'list_persisted_sessions') {
-        return { id: req.id, ok: false, err: { code: 'unsupported', message: 'live_only' } }
+      if (req.type === 'store_migrate_legacy_device') {
+        migrateCalls += 1
+        const marker = `${String(req.payload.legacyDeviceId)}/server-dev-uuid`
+        if (hostMarkers.has(marker)) {
+          return {
+            id: req.id,
+            ok: true,
+            payload: { done: true, alreadyDone: true, copied: 0, skipped: 0 }
+          }
+        }
+        hostMarkers.add(marker)
+        const prefix = `device/${String(req.payload.legacyDeviceId)}/`
+        let copied = 0
+        for (const [k, v] of Array.from(hostStore.entries())) {
+          if (!k.startsWith(prefix)) continue
+          const target = `device/server-dev-uuid/${k.slice(prefix.length)}`
+          if (!hostStore.has(target)) {
+            hostStore.set(target, v)
+            copied += 1
+          }
+        }
+        return {
+          id: req.id,
+          ok: true,
+          payload: { done: true, alreadyDone: false, copied, skipped: 0 }
+        }
       }
       if (req.type === 'store_read') {
         const key = String(req.payload.key)
         const value = hostStore.get(key) ?? null
         return { id: req.id, ok: true, payload: { value, revision: value ? 1 : 0 } }
       }
-      if (req.type === 'store_write') {
-        hostStore.set(String(req.payload.key), req.payload.value)
-        return { id: req.id, ok: true, payload: { revision: 2 } }
-      }
       if (req.type === 'store_delete') {
         hostStore.delete(String(req.payload.key))
-        return { id: req.id, ok: true, payload: {} }
+        return { id: req.id, ok: true, payload: { existed: true } }
       }
       return { id: req.id, ok: true, payload: {} }
     }
 
-    // First boot: eager migration runs, copies active-project, then user deletes active-project.
+    // First boot: host migration runs, copies active-project, then user deletes active-project.
     const boot1 = createWebPersistenceApi({
       url: 'ws://test/ws',
-      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket,
-      discoverLegacyProjects: async () => []
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
     })
     expect(await boot1.read<string>('active-project')).toEqual({
       success: true,
@@ -874,12 +845,11 @@ describe('store and terminal socket device-credential authentication', () => {
       data: 'proj-legacy'
     })
 
-    // Simulate full browser reload with brand-new createWebPersistenceApi instance (zero in-memory state).
+    // Simulate full browser reload with brand-new createWebPersistenceApi instance.
     const socketsBeforeReload = MockAuthSocket.instances.length
     const boot2 = createWebPersistenceApi({
       url: 'ws://test/ws',
-      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket,
-      discoverLegacyProjects: async () => []
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
     })
     const afterReload = await boot2.read<string>('active-project')
     expect(afterReload).toEqual({
@@ -887,12 +857,11 @@ describe('store and terminal socket device-credential authentication', () => {
       code: 'KEY_NOT_FOUND',
       error: 'Key not found: active-project'
     })
-    // Only the single v2 socket opened on reload — zero legacy v1 sockets opened.
     expect(MockAuthSocket.instances.length - socketsBeforeReload).toBe(1)
-    expect(MockAuthSocket.instances[socketsBeforeReload].sent[0].payload.version).toBe(2)
+    expect(migrateCalls).toBe(1)
   })
 
-  it('keeps the shared token and retries on next boot when eager legacy store migration fails', async () => {
+  it('keeps the shared token and retries on next boot when host store_migrate_legacy_device fails', async () => {
     await seedCredential('host-a', 'server-dev-uuid', 'mig-retry-cred')
     setActiveHostId('host-a')
     setWebAuthToken('legacy-retry-token')
@@ -904,6 +873,7 @@ describe('store and terminal socket device-credential authentication', () => {
     const hostStore = new Map<string, unknown>([
       ['device/legacy-local-device/active-project', { _version: 1, data: 'proj-retry' }]
     ])
+    let failMigration = true
 
     MockAuthSocket.openFrames = [
       {
@@ -920,47 +890,52 @@ describe('store and terminal socket device-credential authentication', () => {
     ]
     MockAuthSocket.replyFactory = (req) => {
       if (req.type === 'authenticate') {
-        const isV2 = req.payload.version === 2
         return {
           id: req.id,
           ok: true,
-          payload: isV2
-            ? {
-                version: 2,
-                host: {
-                  id: 'host-a',
-                  displayName: 'Host',
-                  publicSpki: 'aG9zdC1zcGtp',
-                  generation: 1
-                },
-                device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
-                capabilities: { write: true, hostLocal: false }
-              }
-            : { historyMode: 'live_only' }
+          payload: {
+            version: 2,
+            host: {
+              id: 'host-a',
+              displayName: 'Host',
+              publicSpki: 'aG9zdC1zcGtp',
+              generation: 1
+            },
+            device: { id: 'server-dev-uuid', approval: 'approved', access: 'full-control' },
+            capabilities: { write: true, hostLocal: false }
+          }
         }
       }
-      if (req.type === 'list_persisted_sessions') {
-        return { id: req.id, ok: false, err: { code: 'unsupported', message: 'live_only' } }
+      if (req.type === 'store_migrate_legacy_device') {
+        if (failMigration) {
+          return {
+            id: req.id,
+            ok: false,
+            err: { code: 'STORE_WRITE_FAILED', message: 'transient host io error' }
+          }
+        }
+        hostStore.set(
+          'device/server-dev-uuid/active-project',
+          hostStore.get('device/legacy-local-device/active-project')
+        )
+        return {
+          id: req.id,
+          ok: true,
+          payload: { done: true, alreadyDone: false, copied: 1, skipped: 0 }
+        }
       }
       if (req.type === 'store_read') {
         const key = String(req.payload.key)
         const value = hostStore.get(key) ?? null
         return { id: req.id, ok: true, payload: { value, revision: value ? 1 : 0 } }
       }
-      if (req.type === 'store_write') {
-        hostStore.set(String(req.payload.key), req.payload.value)
-        return { id: req.id, ok: true, payload: { revision: 2 } }
-      }
       return { id: req.id, ok: true, payload: {} }
     }
 
-    // Boot 1: discovery fails mid-migration -> no marker written, shared token kept.
+    // Boot 1: host migration fails -> no marker written, shared token kept.
     const boot1 = createWebPersistenceApi({
       url: 'ws://test/ws',
-      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket,
-      discoverLegacyProjects: async () => {
-        throw new Error('transient host failure')
-      }
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
     })
     const boot1Read = await boot1.read<string>('active-project')
     expect(boot1Read).toEqual({
@@ -968,24 +943,22 @@ describe('store and terminal socket device-credential authentication', () => {
       code: 'KEY_NOT_FOUND',
       error: 'Key not found: active-project'
     })
-    expect(hostStore.has(`device/server-dev-uuid/${LEGACY_STORE_MIGRATED_KEY}`)).toBe(false)
     expect(
       (credentialRecords.get('host-a') as DeviceCredential | undefined)?.legacyStoreMigrated
     ).toBeUndefined()
     expect(isSharedTokenMigrated()).toBe(false)
     expect(window.localStorage.getItem('termul.webAuthToken')).toBe('legacy-retry-token')
 
-    // Boot 2: fresh instance retries migration, succeeds, persists marker, and clears shared token.
+    // Boot 2: fresh instance retries migration, host replies done, marker persisted, shared token cleared.
+    failMigration = false
     const boot2 = createWebPersistenceApi({
       url: 'ws://test/ws',
-      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket,
-      discoverLegacyProjects: async () => []
+      WebSocketImpl: MockAuthSocket as unknown as typeof WebSocket
     })
     expect(await boot2.read<string>('active-project')).toEqual({
       success: true,
       data: 'proj-retry'
     })
-    expect(hostStore.has(`device/server-dev-uuid/${LEGACY_STORE_MIGRATED_KEY}`)).toBe(true)
     expect(
       (credentialRecords.get('host-a') as DeviceCredential | undefined)?.legacyStoreMigrated
     ).toBe(true)

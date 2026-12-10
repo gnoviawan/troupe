@@ -267,6 +267,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("store_read", CommandClass::read()),
     ("store_write", CommandClass::idempotent()),
     ("store_delete", CommandClass::idempotent()),
+    ("store_migrate_legacy_device", CommandClass::idempotent()),
     ("add_project", CommandClass::idempotent()),
     ("update_project", CommandClass::idempotent()),
     ("remove_project", CommandClass::idempotent()),

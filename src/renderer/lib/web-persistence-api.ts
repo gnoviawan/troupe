@@ -21,16 +21,23 @@ import {
   type StampedValue
 } from '@shared/types/ipc.types'
 import { scopedKey, scopeOf } from '@shared/types/persistence.types'
-import type { StoreWatchState } from '@shared/types/web-protocol.types'
+import type {
+  StoreMigrateLegacyDeviceReply,
+  StoreWatchState
+} from '@shared/types/web-protocol.types'
 import { getAcpTransport } from './acp-transport'
 import { findUnresolvedCommand, openCommand, resolveCommand } from './command-journal'
-import { canUseDeviceSession } from './device-session'
+import {
+  canUseDeviceSession,
+  isHostLegacyStoreMigrated,
+  markLegacyStoreMigrated
+} from './device-session'
 import { authenticatedHostReady } from './host-context'
-import { type DiscoveredProject, LegacyPartitionMigrator } from './legacy-device-store-migration'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
 import { isTauriContext } from './tauri-runtime'
+import { getWebAuthToken } from './web-auth-token'
 import { getDeviceId } from './web-client-identity'
 import { type StoreError, WebStoreSocket } from './web-store-socket'
 
@@ -111,24 +118,11 @@ export function createWebPersistenceApi(opts?: {
   authToken?: () => string | null
   /** Send an app-level `ping` this often while connected (default: never). */
   keepAliveMs?: number
-  /** Test seam: override project discovery during one-shot legacy partition migration. */
-  discoverLegacyProjects?: () => Promise<DiscoveredProject[]>
 }): WebPersistenceApi {
   const socket = new WebStoreSocket(opts)
-  const legacyMigrator = new LegacyPartitionMigrator({
-    explicitDeviceId: opts?.deviceId,
-    authToken: opts?.authToken,
-    discoverProjects: opts?.discoverLegacyProjects,
-    createLegacySocket: (legacyDeviceId, token) =>
-      new WebStoreSocket({
-        url: opts?.url,
-        WebSocketImpl: opts?.WebSocketImpl,
-        deviceId: legacyDeviceId,
-        authToken: () => token,
-        forceLegacyAuth: true,
-        silentFailure: true
-      })
-  })
+  let legacyMigrationDone = false
+  let legacyMigrationFailedThisBoot = false
+  let legacyMigrationInFlight: Promise<void> | null = null
   const pendingDebounce = new Map<string, PendingDebounceEntry>()
   /** Last revision seen per host key; present = the key was read/written in this page. */
   const revisions = new Map<string, number>()
@@ -145,6 +139,79 @@ export function createWebPersistenceApi(opts?: {
   const ok = (): IpcResult<void> => ({ success: true, data: undefined })
   const deviceId = (): string => opts?.deviceId ?? socket.authenticatedDeviceId ?? getDeviceId()
 
+  /**
+   * Run the atomic host-side legacy partition copy once after the first
+   * approved v2 authentication. Only marks migration complete (enabling
+   * shared-token clearing) after the host replies `{ done: true }` and the
+   * local marker persists; on any failure, keeps the shared token so the next
+   * boot retries cleanly.
+   */
+  async function runLegacyPartitionMigration(): Promise<void> {
+    const hostId = socket.authenticatedHostId
+    const v2DeviceId = socket.authenticatedDeviceId
+    if (
+      !socket.isSignedDeviceAuth ||
+      !hostId ||
+      hostId === 'local' ||
+      !v2DeviceId ||
+      isTauriContext() ||
+      opts?.deviceId
+    ) {
+      return
+    }
+    const legacyDeviceId = getDeviceId()
+    if (!legacyDeviceId || legacyDeviceId === v2DeviceId) {
+      await markLegacyStoreMigrated(hostId).catch(() => undefined)
+      legacyMigrationDone = true
+      return
+    }
+    if (await isHostLegacyStoreMigrated(hostId)) {
+      legacyMigrationDone = true
+      return
+    }
+    if (!socket.allowPageToken) {
+      return
+    }
+    const legacyToken = opts?.authToken ? opts.authToken() : getWebAuthToken()
+    if (!legacyToken) {
+      legacyMigrationDone = true
+      return
+    }
+    try {
+      const reply = await socket.request<StoreMigrateLegacyDeviceReply>(
+        'store_migrate_legacy_device',
+        { legacyDeviceId, legacyToken }
+      )
+      if (!reply || reply.done !== true) {
+        throw new Error('host did not confirm legacy device store migration')
+      }
+      const persisted = await markLegacyStoreMigrated(hostId)
+      if (!persisted) {
+        throw new Error('failed to persist legacyStoreMigrated marker in device credential store')
+      }
+      legacyMigrationDone = true
+    } catch (err) {
+      legacyMigrationFailedThisBoot = true
+      void logFrontendError({
+        level: 'warn',
+        source: 'WebPersistenceApi.legacyMigration',
+        message: `legacy device store migration did not complete and will retry on next boot: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      })
+    }
+  }
+
+  async function ensureLegacyPartitionMigrated(): Promise<void> {
+    if (legacyMigrationDone || legacyMigrationFailedThisBoot) return
+    if (legacyMigrationInFlight) return legacyMigrationInFlight
+    const run = runLegacyPartitionMigration().finally(() => {
+      if (legacyMigrationInFlight === run) legacyMigrationInFlight = null
+    })
+    legacyMigrationInFlight = run
+    return run
+  }
+
   async function resolveHostKey(logicalKey: string): Promise<IpcResult<string>> {
     if (scopeOf(logicalKey) !== 'device' || opts?.deviceId || !canUseDeviceSession()) {
       return { success: true, data: scopedKey(logicalKey, deviceId()) }
@@ -153,11 +220,7 @@ export function createWebPersistenceApi(opts?: {
       const connected = await toResult(() => socket.connect())
       if (!connected.success) return connected
     }
-    await legacyMigrator.ensureMigrated({
-      hostId: socket.authenticatedHostId,
-      authenticatedDeviceId: socket.authenticatedDeviceId,
-      v2Socket: socket
-    })
+    await ensureLegacyPartitionMigrated()
     return { success: true, data: scopedKey(logicalKey, deviceId()) }
   }
 

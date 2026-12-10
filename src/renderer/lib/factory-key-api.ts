@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
 import { deviceFetch, hasHttpAuth } from '@/lib/device-session'
+import { serverBase } from '@/lib/ipc/http'
 import { isTauriContext } from '@/lib/tauri-runtime'
 
 function saveError(reason: unknown): Error {
@@ -26,7 +27,7 @@ export const factoryKeyApi = {
       return invoke<boolean>('acp_factory_key_status')
     }
     if (!(await hasHttpAuth())) return false
-    const response = await deviceFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
+    const response = await deviceFetch(`${serverBase()}/acp/factory-key`, (auth) => ({
       headers: auth
     }))
     if (!response.ok) {
@@ -47,18 +48,20 @@ export const factoryKeyApi = {
       return
     }
     // Never send a credential to an unsecured or unauthenticated web host.
+    const base = serverBase()
+    const targetUrl = new URL(`${base}/acp/factory-key`, window.location.origin)
     if (
-      window.location.protocol !== 'https:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1' &&
-      window.location.hostname !== '[::1]'
+      targetUrl.protocol !== 'https:' &&
+      targetUrl.hostname !== 'localhost' &&
+      targetUrl.hostname !== '127.0.0.1' &&
+      targetUrl.hostname !== '[::1]'
     ) {
       throw new Error('Connect to Troupe over HTTPS to send a Factory API key.')
     }
     if (!(await hasHttpAuth())) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await deviceFetch(`${window.location.origin}/acp/factory-key`, (auth) => ({
+    const response = await deviceFetch(`${base}/acp/factory-key`, (auth) => ({
       method: 'POST',
       headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ config, key: key.trim() })

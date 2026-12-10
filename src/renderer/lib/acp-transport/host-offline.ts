@@ -15,6 +15,7 @@ import {
   getCachedDeviceSession,
   hasStoredDeviceCredential
 } from '../device-session'
+import { serverBase } from '../ipc/http'
 import { authHeader } from '../web-auth-token'
 
 /** WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`). */
@@ -29,14 +30,14 @@ export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
 /** Ask the host `GET /health`. True when it answers with a 2xx status. */
 export async function probeHostHealth(baseUrl?: string | null): Promise<boolean> {
   if (typeof fetch !== 'function') return false
-  const origin = baseUrl ?? (typeof window === 'undefined' ? '' : window.location.origin)
+  const origin = baseUrl ?? serverBase()
   if (!origin) return false
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
     let headers: Record<string, string> | undefined
     if (canUseDeviceSession() && (await hasStoredDeviceCredential())) {
-      const cached = getCachedDeviceSession()
+      const cached = getCachedDeviceSession(undefined, origin)
       headers = cached ? { Authorization: `Bearer ${cached}` } : undefined
     } else {
       headers = authHeader(origin)

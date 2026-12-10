@@ -50,6 +50,13 @@ interface CachedSession {
   refreshAt: number
   hostId: string
   deviceId: string
+  /** Normalized HTTP(S) origin (`https://host:port`) that issued this session bearer. */
+  origin: string
+}
+
+interface SessionBinding {
+  token: string
+  origin: string
 }
 
 interface HttpChallengeReply {
@@ -75,7 +82,7 @@ export class DeviceSessionError extends Error {
 }
 
 const sessions = new Map<string, CachedSession>()
-const inFlight = new Map<string, Promise<string | null>>()
+const inFlight = new Map<string, Promise<SessionBinding | null>>()
 const authenticatedChannels = new Map<string, Set<DeviceAuthChannel>>()
 const hostGenerations = new Map<string, number>()
 let globalGeneration = 0
@@ -155,6 +162,21 @@ function originBase(): string {
   if (activeRoute) return activeRoute
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
+}
+
+/** Normalize an HTTP(S) URL (absolute or relative to page origin) to its origin. */
+function normalizeHttpOrigin(raw: string): string | null {
+  if (!raw) return null
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : undefined
+    const parsed = base ? new URL(raw, base) : new URL(raw)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (parsed.username || parsed.password) return null
+    return parsed.origin
+  } catch {
+    return null
+  }
 }
 
 function isEnrolledRecord(
@@ -302,12 +324,20 @@ export function canUseDeviceSession(): boolean {
   return !isTauriContext() && deviceSecurityState() === 'ready' && typeof indexedDB !== 'undefined'
 }
 
-/** Synchronous read of a still-fresh cached session for the active host. */
-export function getCachedDeviceSession(hostId?: string): string | null {
+/**
+ * Synchronous read of a still-fresh cached session for the active host.
+ * When `targetUrl` is provided, returns `null` unless `targetUrl`'s origin
+ * matches the origin that issued the cached session bearer.
+ */
+export function getCachedDeviceSession(hostId?: string, targetUrl?: string | null): string | null {
   const target = resolveKnownDeviceHostId(hostId)
   if (!target) return null
   const cached = sessions.get(target)
   if (!cached || Date.now() >= cached.refreshAt) return null
+  if (targetUrl !== undefined) {
+    const targetOrigin = targetUrl ? normalizeHttpOrigin(targetUrl) : null
+    if (!targetOrigin || targetOrigin !== cached.origin) return null
+  }
   return cached.token
 }
 
@@ -327,8 +357,11 @@ export async function hasStoredDeviceCredential(hostId?: string): Promise<boolea
   return false
 }
 
-async function requestChallenge(expectedHostId: string | null): Promise<HttpChallengeReply | null> {
-  const res = await fetchWithTimeout(`${originBase()}${CHALLENGE_PATH}`, { method: 'POST' })
+async function requestChallenge(
+  expectedHostId: string | null,
+  base: string
+): Promise<HttpChallengeReply | null> {
+  const res = await fetchWithTimeout(`${base}${CHALLENGE_PATH}`, { method: 'POST' })
   if (!res.ok) {
     const { code, message } = await readErrorBody(res)
     if (isDeviceTrustErrorCode(code)) {
@@ -357,9 +390,11 @@ async function requestChallenge(expectedHostId: string | null): Promise<HttpChal
 async function exchangeChallenge(
   challenge: HttpChallengeReply,
   record: DeviceCredential & { credential: string; deviceId: string },
+  base: string,
+  issuingOrigin: string,
   expectedGlobalGen: number,
   expectedHostGen: number
-): Promise<string | null> {
+): Promise<SessionBinding | null> {
   const deviceChallenge: DeviceChallenge = {
     version: 2,
     hostId: challenge.hostId,
@@ -370,7 +405,7 @@ async function exchangeChallenge(
   }
   const signature = await signDeviceChallenge(record, deviceChallenge, record.credential)
   const issuedAt = Date.now()
-  const res = await fetchWithTimeout(`${originBase()}${SESSION_PATH}`, {
+  const res = await fetchWithTimeout(`${base}${SESSION_PATH}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -404,11 +439,12 @@ async function exchangeChallenge(
     expiresAt: reply.expiresAt,
     refreshAt: computeRefreshAt(issuedAt, reply.expiresAt),
     hostId: challenge.hostId,
-    deviceId: record.deviceId
+    deviceId: record.deviceId,
+    origin: issuingOrigin
   })
   if (record.migrated) applySharedTokenMigrationFlag(true)
   await recordDeviceChannelMigration(challenge.hostId, 'http')
-  return reply.session
+  return { token: reply.session, origin: issuingOrigin }
 }
 
 function isLegacyStoreMigrationDone(
@@ -523,6 +559,109 @@ export function resetDeviceMigrationState(hostId?: string): void {
   applySharedTokenMigrationFlag(false)
 }
 
+function getDeviceSessionBinding(options?: {
+  forceRefresh?: boolean
+  failedToken?: string
+  hostId?: string
+  signal?: AbortSignal | null
+}): Promise<SessionBinding | null> {
+  const signal = options?.signal
+  if (signal?.aborted) {
+    return Promise.reject(abortError(signal))
+  }
+  if (!canUseDeviceSession() || handlingRefusal) {
+    return Promise.resolve(null)
+  }
+  const forceRefresh = options?.forceRefresh === true
+  const failedToken = options?.failedToken
+  const knownHostId = resolveKnownDeviceHostId(options?.hostId)
+  const base = originBase()
+  const expectedOrigin = normalizeHttpOrigin(base) ?? ''
+
+  if (knownHostId) {
+    const cached = sessions.get(knownHostId)
+    if (
+      cached &&
+      Date.now() < cached.refreshAt &&
+      (!expectedOrigin || cached.origin === expectedOrigin)
+    ) {
+      if (!forceRefresh) return Promise.resolve({ token: cached.token, origin: cached.origin })
+      if (failedToken && cached.token !== failedToken) {
+        return Promise.resolve({ token: cached.token, origin: cached.origin })
+      }
+    }
+    if (
+      (forceRefresh && (!failedToken || cached?.token === failedToken)) ||
+      (cached && expectedOrigin && cached.origin !== expectedOrigin)
+    ) {
+      sessions.delete(knownHostId)
+    }
+    const existing = inFlight.get(knownHostId)
+    if (existing) return awaitWithAbort(existing, signal)
+    const startGlobalGen = globalGeneration
+    const startHostGen = hostGeneration(knownHostId)
+    const promise = (async (): Promise<SessionBinding | null> => {
+      const record = await loadDeviceCredential(knownHostId).catch(() => undefined)
+      if (!isEnrolledRecord(record)) {
+        sessions.delete(knownHostId)
+        return null
+      }
+      const challenge = await requestChallenge(knownHostId, base)
+      if (!challenge) return null
+      return await exchangeChallenge(
+        challenge,
+        record,
+        base,
+        expectedOrigin,
+        startGlobalGen,
+        startHostGen
+      )
+    })().finally(() => {
+      if (inFlight.get(knownHostId) === promise) inFlight.delete(knownHostId)
+    })
+    inFlight.set(knownHostId, promise)
+    return awaitWithAbort(promise, signal)
+  }
+
+  const existingDiscovery = inFlight.get(ORIGIN_DISCOVERY_KEY)
+  if (existingDiscovery) return awaitWithAbort(existingDiscovery, signal)
+  const startGlobalGen = globalGeneration
+  const promise = (async (): Promise<SessionBinding | null> => {
+    const ids = await listStoredHostIds()
+    let anyEnrolled = false
+    for (const id of ids) {
+      const candidate = await loadDeviceCredential(id).catch(() => undefined)
+      if (isEnrolledRecord(candidate)) {
+        anyEnrolled = true
+        break
+      }
+    }
+    if (!anyEnrolled) return null
+    const challenge = await requestChallenge(null, base)
+    if (!challenge) return null
+    if (startGlobalGen !== globalGeneration) return null
+    const startHostGen = hostGeneration(challenge.hostId)
+    const record = await loadDeviceCredential(challenge.hostId).catch(() => undefined)
+    if (!isEnrolledRecord(record)) return null
+    if (startGlobalGen !== globalGeneration || startHostGen !== hostGeneration(challenge.hostId)) {
+      return null
+    }
+    discoveredOriginHostId = challenge.hostId
+    return await exchangeChallenge(
+      challenge,
+      record,
+      base,
+      expectedOrigin,
+      startGlobalGen,
+      startHostGen
+    )
+  })().finally(() => {
+    if (inFlight.get(ORIGIN_DISCOVERY_KEY) === promise) inFlight.delete(ORIGIN_DISCOVERY_KEY)
+  })
+  inFlight.set(ORIGIN_DISCOVERY_KEY, promise)
+  return awaitWithAbort(promise, signal)
+}
+
 /**
  * Obtain a valid memory-only HTTP session bearer for the active host, or `null`
  * when no enrolled device credential exists. Concurrent refreshes for the same
@@ -536,76 +675,7 @@ export function getDeviceSession(options?: {
   hostId?: string
   signal?: AbortSignal | null
 }): Promise<string | null> {
-  const signal = options?.signal
-  if (signal?.aborted) {
-    return Promise.reject(abortError(signal))
-  }
-  if (!canUseDeviceSession() || handlingRefusal) {
-    return Promise.resolve(null)
-  }
-  const forceRefresh = options?.forceRefresh === true
-  const failedToken = options?.failedToken
-  const knownHostId = resolveKnownDeviceHostId(options?.hostId)
-
-  if (knownHostId) {
-    const cached = sessions.get(knownHostId)
-    if (cached && Date.now() < cached.refreshAt) {
-      if (!forceRefresh) return Promise.resolve(cached.token)
-      if (failedToken && cached.token !== failedToken) return Promise.resolve(cached.token)
-    }
-    if (forceRefresh && (!failedToken || cached?.token === failedToken)) {
-      sessions.delete(knownHostId)
-    }
-    const existing = inFlight.get(knownHostId)
-    if (existing) return awaitWithAbort(existing, signal)
-    const startGlobalGen = globalGeneration
-    const startHostGen = hostGeneration(knownHostId)
-    const promise = (async (): Promise<string | null> => {
-      const record = await loadDeviceCredential(knownHostId).catch(() => undefined)
-      if (!isEnrolledRecord(record)) {
-        sessions.delete(knownHostId)
-        return null
-      }
-      const challenge = await requestChallenge(knownHostId)
-      if (!challenge) return null
-      return await exchangeChallenge(challenge, record, startGlobalGen, startHostGen)
-    })().finally(() => {
-      if (inFlight.get(knownHostId) === promise) inFlight.delete(knownHostId)
-    })
-    inFlight.set(knownHostId, promise)
-    return awaitWithAbort(promise, signal)
-  }
-
-  const existingDiscovery = inFlight.get(ORIGIN_DISCOVERY_KEY)
-  if (existingDiscovery) return awaitWithAbort(existingDiscovery, signal)
-  const startGlobalGen = globalGeneration
-  const promise = (async (): Promise<string | null> => {
-    const ids = await listStoredHostIds()
-    let anyEnrolled = false
-    for (const id of ids) {
-      const candidate = await loadDeviceCredential(id).catch(() => undefined)
-      if (isEnrolledRecord(candidate)) {
-        anyEnrolled = true
-        break
-      }
-    }
-    if (!anyEnrolled) return null
-    const challenge = await requestChallenge(null)
-    if (!challenge) return null
-    if (startGlobalGen !== globalGeneration) return null
-    const startHostGen = hostGeneration(challenge.hostId)
-    const record = await loadDeviceCredential(challenge.hostId).catch(() => undefined)
-    if (!isEnrolledRecord(record)) return null
-    if (startGlobalGen !== globalGeneration || startHostGen !== hostGeneration(challenge.hostId)) {
-      return null
-    }
-    discoveredOriginHostId = challenge.hostId
-    return await exchangeChallenge(challenge, record, startGlobalGen, startHostGen)
-  })().finally(() => {
-    if (inFlight.get(ORIGIN_DISCOVERY_KEY) === promise) inFlight.delete(ORIGIN_DISCOVERY_KEY)
-  })
-  inFlight.set(ORIGIN_DISCOVERY_KEY, promise)
-  return awaitWithAbort(promise, signal)
+  return getDeviceSessionBinding(options).then((binding) => binding?.token ?? null)
 }
 
 async function fetchWithDeviceSession(
@@ -617,16 +687,23 @@ async function fetchWithDeviceSession(
   if (effectiveSignal?.aborted) {
     throw abortError(effectiveSignal)
   }
-  let session: string | null
+  const requestOrigin = normalizeHttpOrigin(url)
+  const activeOrigin = normalizeHttpOrigin(originBase())
+  if (activeOrigin && (!requestOrigin || requestOrigin !== activeOrigin)) {
+    // Refuse to attach the active host's bearer (or any bearer) to a URL
+    // whose origin does not match the host that issued it.
+    return fetch(url, buildInit(undefined))
+  }
+  let binding: SessionBinding | null
   try {
-    session = await getDeviceSession({ signal: effectiveSignal })
+    binding = await getDeviceSessionBinding({ signal: effectiveSignal })
   } catch (err) {
     if (err instanceof DeviceSessionError) {
       return errorJsonResponse(err.code, err.message)
     }
     throw err
   }
-  if (!session) {
+  if (!binding) {
     const gate = getWebAuthGateState()
     if (gate.status === 'policy-off') {
       return errorJsonResponse('REMOTE_POLICY_OFF', 'Turned off by your administrator')
@@ -634,7 +711,7 @@ async function fetchWithDeviceSession(
     if (gate.status === 'unauthorized' && gate.reason) {
       return errorJsonResponse('DEVICE_REVOKED', 'Device authorization revoked')
     }
-    const res = await fetch(url, buildInit(authHeader()))
+    const res = await fetch(url, buildInit(authHeader(requestOrigin)))
     if (res.status === 403) {
       const { code } = await readErrorBody(res)
       if (code === 'REMOTE_POLICY_OFF') {
@@ -644,7 +721,11 @@ async function fetchWithDeviceSession(
     return res
   }
 
-  const res = await fetch(url, buildInit({ Authorization: `Bearer ${session}` }))
+  if (!requestOrigin || !binding.origin || binding.origin !== requestOrigin) {
+    return fetch(url, buildInit(undefined))
+  }
+
+  const res = await fetch(url, buildInit({ Authorization: `Bearer ${binding.token}` }))
   if (res.status === 403) {
     const { code } = await readErrorBody(res)
     if (code === 'REMOTE_POLICY_OFF') {
@@ -660,11 +741,11 @@ async function fetchWithDeviceSession(
     return res
   }
 
-  let refreshed: string | null
+  let refreshed: SessionBinding | null
   try {
-    refreshed = await getDeviceSession({
+    refreshed = await getDeviceSessionBinding({
       forceRefresh: true,
-      failedToken: session,
+      failedToken: binding.token,
       signal: effectiveSignal
     })
   } catch (err) {
@@ -674,9 +755,11 @@ async function fetchWithDeviceSession(
     if (effectiveSignal?.aborted) throw err
     return res
   }
-  if (!refreshed) return res
+  if (!refreshed || !requestOrigin || !refreshed.origin || refreshed.origin !== requestOrigin) {
+    return res
+  }
 
-  const retryRes = await fetch(url, buildInit({ Authorization: `Bearer ${refreshed}` }))
+  const retryRes = await fetch(url, buildInit({ Authorization: `Bearer ${refreshed.token}` }))
   if (retryRes.status === 401 || retryRes.status === 403) {
     const retryError = await readErrorBody(retryRes)
     if (isDeviceTrustErrorCode(retryError.code)) {
@@ -700,7 +783,7 @@ export function deviceFetch(
   signal?: AbortSignal | null
 ): Promise<Response> {
   if (!canUseDeviceSession() || handlingRefusal) {
-    return fetch(url, buildInit(authHeader()))
+    return fetch(url, buildInit(authHeader(normalizeHttpOrigin(url))))
   }
   return fetchWithDeviceSession(url, buildInit, signal)
 }

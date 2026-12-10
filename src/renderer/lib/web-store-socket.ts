@@ -52,6 +52,8 @@ export class WebStoreSocket {
   private authed = false
   private _authenticatedDeviceId: string | null = null
   private _authenticatedHostId: string | null = null
+  private _authenticatedSignedDevice = false
+  private _allowPageToken = false
   private challengeHostId: string | null = null
   private connecting: Promise<void> | null = null
   private cancelOpen: ((err: StoreError) => void) | null = null
@@ -79,8 +81,6 @@ export class WebStoreSocket {
   private readonly deviceId: string | undefined
   private readonly authToken: () => string | null
   private readonly keepAliveMs: number
-  private readonly forceLegacyAuth: boolean
-  private readonly silentFailure: boolean
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(opts?: {
@@ -89,16 +89,10 @@ export class WebStoreSocket {
     deviceId?: string
     authToken?: () => string | null
     keepAliveMs?: number
-    /** Internal: read-only legacy partition migration socket. */
-    forceLegacyAuth?: boolean
-    /** Internal: suppress global auth-gate/host-context side effects. */
-    silentFailure?: boolean
   }) {
     this.deviceId = opts?.deviceId
     this.authToken = opts?.authToken ?? (() => getWebAuthToken() ?? 'dev')
     this.keepAliveMs = opts?.keepAliveMs ?? 0
-    this.forceLegacyAuth = opts?.forceLegacyAuth === true
-    this.silentFailure = opts?.silentFailure === true
     this.explicitUrl = opts?.url !== undefined
     this.wsUrl =
       opts?.url ?? (typeof window !== 'undefined' ? resolveWsUrl() : 'ws://127.0.0.1:8080/ws')
@@ -113,6 +107,14 @@ export class WebStoreSocket {
     return this._authenticatedHostId
   }
 
+  get isSignedDeviceAuth(): boolean {
+    return this._authenticatedSignedDevice
+  }
+
+  get allowPageToken(): boolean {
+    return this._allowPageToken
+  }
+
   close(): void {
     this.stopKeepAlive()
     const ws = this.socket
@@ -121,6 +123,8 @@ export class WebStoreSocket {
     this.authed = false
     this._authenticatedDeviceId = null
     this._authenticatedHostId = null
+    this._authenticatedSignedDevice = false
+    this._allowPageToken = false
     this.challengeHostId = null
     this.cancelOpen = null
     if (ws) {
@@ -231,6 +235,9 @@ export class WebStoreSocket {
       this.authed = false
       this._authenticatedDeviceId = null
       this._authenticatedHostId = null
+      this._authenticatedSignedDevice = false
+      const allowPageToken = this.explicitUrl || isSamePageOrigin(targetUrl)
+      this._allowPageToken = allowPageToken
       this.challengeHostId = null
       const challengeWaiter = new SocketChallengeWaiter()
       const acceptChallenge = (payload: unknown) => {
@@ -240,7 +247,6 @@ export class WebStoreSocket {
         challengeWaiter.accept(payload)
       }
 
-      const allowPageToken = this.explicitUrl || isSamePageOrigin(targetUrl)
       ws.onopen = () => {
         void this.authenticate(
           ws,
@@ -314,6 +320,8 @@ export class WebStoreSocket {
           this.authed = false
           this._authenticatedDeviceId = null
           this._authenticatedHostId = null
+          this._authenticatedSignedDevice = false
+          this._allowPageToken = false
           this.challengeHostId = null
           if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) this.hostOffline = true
           this.rejectAll({ code: 'WS_ERROR', message: 'WebSocket closed' })
@@ -333,13 +341,11 @@ export class WebStoreSocket {
           code: 'WS_TIMEOUT',
           message: 'persistence socket handshake timed out'
         }
-        if (!this.silentFailure) {
-          void logFrontendError({
-            level: 'warn',
-            source: 'WebStoreSocket.handshakeTimeout',
-            message: `persistence socket upgrade/authenticate did not complete within ${HANDSHAKE_TIMEOUT_MS}ms`
-          })
-        }
+        void logFrontendError({
+          level: 'warn',
+          source: 'WebStoreSocket.handshakeTimeout',
+          message: `persistence socket upgrade/authenticate did not complete within ${HANDSHAKE_TIMEOUT_MS}ms`
+        })
         ws.onopen = null
         ws.onmessage = null
         ws.onerror = null
@@ -387,7 +393,7 @@ export class WebStoreSocket {
               reply as { device?: { id?: unknown; approval?: unknown } } | undefined
             )?.device
             if (signedHostId && replyDevice?.approval === 'pending') {
-              if (!this.silentFailure) flagDeviceWaiting()
+              flagDeviceWaiting()
               try {
                 ws.close()
               } catch {
@@ -399,51 +405,49 @@ export class WebStoreSocket {
             const host = (reply as { host?: { id?: string } } | undefined)?.host
             const resolvedHostId =
               (typeof host?.id === 'string' && host.id ? host.id : null) ?? getChallengeHostId()
-            if (!this.silentFailure) {
-              if (!isTauriContext() && !resolvedHostId && getActiveHostId() !== 'local') {
-                const err = {
-                  code: 'HOST_ID_REQUIRED',
-                  message: 'Authenticated server did not identify the selected remote host'
-                }
-                this.halted = err
-                this.authed = false
-                this.stopKeepAlive()
-                this.socket?.close()
-                this.rejectAll(err)
-                reject(err)
-                return
+            if (!isTauriContext() && !resolvedHostId && getActiveHostId() !== 'local') {
+              const err = {
+                code: 'HOST_ID_REQUIRED',
+                message: 'Authenticated server did not identify the selected remote host'
               }
-              if (!isTauriContext() && !activateAuthenticatedHost(resolvedHostId ?? 'local')) {
-                const err = { code: 'closed', message: 'Host changed; reloading client' }
-                this.halted = err
-                void logFrontendError({
-                  level: 'warn',
-                  source: 'WebStoreSocket.handshake',
-                  message:
-                    'Authenticated host changed; stopping persistence transport before reload'
-                })
-                this.authed = false
-                this.stopKeepAlive()
-                this.socket?.close()
-                this.rejectAll(err)
-                switchHost(resolvedHostId ?? 'local')
-                reject(err)
-                return
-              }
+              this.halted = err
+              this.authed = false
+              this.stopKeepAlive()
+              this.socket?.close()
+              this.rejectAll(err)
+              reject(err)
+              return
+            }
+            if (!isTauriContext() && !activateAuthenticatedHost(resolvedHostId ?? 'local')) {
+              const err = { code: 'closed', message: 'Host changed; reloading client' }
+              this.halted = err
+              void logFrontendError({
+                level: 'warn',
+                source: 'WebStoreSocket.handshake',
+                message: 'Authenticated host changed; stopping persistence transport before reload'
+              })
+              this.authed = false
+              this.stopKeepAlive()
+              this.socket?.close()
+              this.rejectAll(err)
+              switchHost(resolvedHostId ?? 'local')
+              reject(err)
+              return
             }
             this._authenticatedHostId = resolvedHostId
             this._authenticatedDeviceId =
               typeof replyDevice?.id === 'string' && replyDevice.id.length > 0
                 ? replyDevice.id
                 : (signedDeviceId ?? this.deviceId ?? getDeviceId())
+            this._authenticatedSignedDevice = signedHostId !== null
             this.authed = true
             this.deviceHalted = null
-            if (!this.silentFailure) void recordDeviceChannelMigration(signedHostId, 'ws')
+            void recordDeviceChannelMigration(signedHostId, 'ws')
             resolve()
           },
           reject: (err) => {
             reject(err)
-            if (this.socket !== ws || this.silentFailure) return
+            if (this.socket !== ws) return
             if (isDeviceTrustErrorCode(err.code)) {
               void handleDeviceSessionRefusal(getChallengeHostId(), err.code, 'WebStoreSocket')
               if (err.code !== 'DEVICE_PENDING') {
@@ -466,7 +470,7 @@ export class WebStoreSocket {
       // desktop Channel) passes `authToken: () => null` and presents none. Never
       // send the page origin's legacy bearer token to another saved host's route.
       const legacyToken = allowPageToken ? this.authToken() : null
-      if (this.forceLegacyAuth || !canUseDeviceSession()) {
+      if (!canUseDeviceSession()) {
         sendAuthenticate(buildAuthenticatePayload(legacyToken, this.deviceId), null)
         return
       }

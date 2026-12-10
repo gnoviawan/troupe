@@ -264,6 +264,7 @@ fn view_only_may_read_but_not_mutate() {
         "list_antigravity_usage",
         "subagent_settings_get",
         "store_read",
+        "store_migrate_legacy_device",
         "mark_chat_read",
     ] {
         assert!(
