@@ -266,6 +266,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         let key = format!("tab-rename-{}", tab.id());
         text_input(&rename.edit, sans(12.0, 500.0, 12.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(key)
             .label("Terminal name")
             .color(ink)

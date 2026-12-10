@@ -61,12 +61,24 @@ export function parseDevReposJson(raw: string): DevRepoSeed[] {
   })
 }
 
+export function resolveDevDbPath(raw = process.env.CONNECT_DB_PATH): string {
+  const trimmed = raw?.trim()
+  return trimmed ? trimmed : ':memory:'
+}
+
+export function shouldAllowEphemeralEncryptionKey(
+  dbPath: string,
+  tokenEncryptionSecret = process.env.TOKEN_ENCRYPTION_SECRET
+): boolean {
+  return dbPath === ':memory:' && !tokenEncryptionSecret?.trim()
+}
+
 if (import.meta.main) {
   const port = Number(process.env.CONNECT_PORT ?? '8787')
   const hostname = process.env.CONNECT_HOST ?? '127.0.0.1'
   const connectPublicUrl = process.env.CONNECT_PUBLIC_URL?.trim() ?? ''
   const appPublicUrl = process.env.APP_PUBLIC_URL ?? 'http://localhost:5173'
-  const dbPath = process.env.CONNECT_DB_PATH ?? ':memory:'
+  const dbPath = resolveDevDbPath(process.env.CONNECT_DB_PATH)
   const devRepos = process.env.CONNECT_DEV_REPOS_JSON
     ? parseDevReposJson(process.env.CONNECT_DEV_REPOS_JSON)
     : undefined
@@ -84,7 +96,10 @@ if (import.meta.main) {
       issuerPrivateKeyPkcs8: process.env.CONNECT_ISSUER_PRIVATE_PKCS8,
       issuerPublicKeySpki: process.env.CONNECT_ISSUER_PUBLIC_SPKI,
       tokenEncryptionSecret: process.env.TOKEN_ENCRYPTION_SECRET,
-      allowEphemeralEncryptionKey: !process.env.TOKEN_ENCRYPTION_SECRET?.trim(),
+      allowEphemeralEncryptionKey: shouldAllowEphemeralEncryptionKey(
+        dbPath,
+        process.env.TOKEN_ENCRYPTION_SECRET
+      ),
       githubClientId: process.env.GITHUB_CLIENT_ID,
       githubClientSecret: process.env.GITHUB_CLIENT_SECRET,
       githubAppId: process.env.GITHUB_APP_ID,

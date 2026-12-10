@@ -19,7 +19,11 @@ import {
   toBase64Url,
   verifyEnrollmentGrant
 } from './crypto'
-import { parseDevReposJson } from './dev-server'
+import {
+  parseDevReposJson,
+  resolveDevDbPath,
+  shouldAllowEphemeralEncryptionKey
+} from './dev-server'
 import { listUserGithubRepos, mintEphemeralRepoCloneToken } from './github'
 import { HostRelayRoom, RelayRoomHub, type RelaySocketLike } from './relay-room'
 import { type RunningConnectServer, startConnectServer } from './server'
@@ -1701,6 +1705,43 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
       expect(closeCalls).toContainEqual({ code: 1000, reason: 'abnormal' })
     } finally {
       ;(globalThis as Record<string, unknown>).WebSocketPair = prevWsPair
+    }
+  })
+
+  test('dev-server allows ephemeral at-rest encryption key only when dbPath is :memory:', async () => {
+    expect(resolveDevDbPath(undefined)).toBe(':memory:')
+    expect(resolveDevDbPath('   ')).toBe(':memory:')
+    expect(resolveDevDbPath(' ./connect.sqlite ')).toBe('./connect.sqlite')
+
+    expect(shouldAllowEphemeralEncryptionKey(':memory:', undefined)).toBe(true)
+    expect(shouldAllowEphemeralEncryptionKey(':memory:', '   ')).toBe(true)
+    expect(shouldAllowEphemeralEncryptionKey(':memory:', 'explicit-secret')).toBe(false)
+    expect(shouldAllowEphemeralEncryptionKey('./connect.sqlite', undefined)).toBe(false)
+    expect(shouldAllowEphemeralEncryptionKey('./connect.sqlite', '   ')).toBe(false)
+    expect(shouldAllowEphemeralEncryptionKey('./connect.sqlite', 'explicit-secret')).toBe(false)
+
+    const store = new SqliteConnectStore(':memory:')
+    try {
+      await expect(
+        createConnectRuntime({
+          store,
+          tunnels: new RelayOnlyTunnelProvider(),
+          relayHub: new RelayRoomHub(),
+          config: {
+            connectPublicUrl: 'http://127.0.0.1:8787',
+            appPublicUrl: 'http://127.0.0.1:5173',
+            defaultMaxHosts: 3,
+            proMaxHosts: 15,
+            teamMaxHosts: 50,
+            allowEphemeralEncryptionKey: shouldAllowEphemeralEncryptionKey(
+              './connect.sqlite',
+              undefined
+            )
+          }
+        })
+      ).rejects.toThrow(/TOKEN_ENCRYPTION_SECRET/)
+    } finally {
+      store.close()
     }
   })
 })

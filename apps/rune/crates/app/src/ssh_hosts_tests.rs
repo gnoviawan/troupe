@@ -324,3 +324,22 @@ fn organize_saves_the_group_and_tags_and_can_clear_them() {
     assert!(cleared["profile"].get("group").is_none(), "{cleared}");
     assert!(cleared["profile"].get("tags").is_none(), "{cleared}");
 }
+
+/// The Add host dialog's fields centre their line as a web `<input>` does: the caret in Port
+/// (with "22" typed) and in the empty Group and Tags fields (showing their placeholders) sits as
+/// far under the field's top edge as over its bottom, not at the top of the 34 px box.
+#[test]
+fn the_add_host_fields_centre_their_text() {
+    let mut rt = hosts_workspace(library());
+    rt.update(|s, _| s.ssh_edit_host(None));
+    rt.frame(0.016);
+    rt.frame(0.5);
+    for key in ["ssh-form-host", "ssh-form-port", "ssh-form-user", "ssh-form-key", "ssh-form-name", "ssh-form-group", "ssh-form-tags"] {
+        rt.update(|_, tx| tx.focus(key.to_owned(), true));
+        rt.frame(0.6);
+        let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is showing"));
+        let (r, c) = (e.rect, e.caret.unwrap_or_else(|| panic!("{key} has a caret")));
+        let (above, below) = (c[1] - r[1], r[1] + r[3] - (c[1] + c[3]));
+        assert!(above > 0.0 && (above - below).abs() <= 0.5, "{key}: {above} above the line, {below} below: {r:?} {c:?}");
+    }
+}

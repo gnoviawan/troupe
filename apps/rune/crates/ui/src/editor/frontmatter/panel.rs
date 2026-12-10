@@ -110,6 +110,7 @@ fn scalar_field<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>
     let (path_e, key_e) = (path.to_owned(), key.to_owned());
     text_input(edit, sans(13.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key(field_key(path, key))
         .label(key.to_owned())
         .color(c.foreground)
@@ -188,6 +189,7 @@ fn add_form<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, file: Opt
             .child(
                 text_input(&file.key, sans(13.0, 400.0, 20.0))
                     .single_line()
+                    .align_y(rune::Align::Center)
                     .key(format!("fm-new-key-{path}"))
                     .label("Property key")
                     .placeholder("Property key".to_owned(), c.muted_foreground)
