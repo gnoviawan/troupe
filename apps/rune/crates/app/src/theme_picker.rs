@@ -138,6 +138,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         );
     let field = text_input(&s.picker.query, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("picker-search")
         .label("Search themes")
         .placeholder("Search themes…".to_owned(), c.muted_foreground)

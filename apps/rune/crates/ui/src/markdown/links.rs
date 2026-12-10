@@ -194,7 +194,10 @@ fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, mut ca
         cand = &cand[c.len_utf8()..];
     }
     let cand = trim_trailing(cand);
-    if cand.contains(['/', '\\']) && has_path_evidence(cand) {
+    // React's pattern needs a segment on each side of a separator: a lone `/` (the one in
+    // "Page / board") or `~/` is prose, not a path.
+    let segments = cand.split(['/', '\\']).filter(|s| !s.is_empty()).count();
+    if segments >= 2 && has_path_evidence(cand) {
         out.push(from..from + cand.len());
     }
 }

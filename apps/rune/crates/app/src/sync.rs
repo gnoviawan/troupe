@@ -587,6 +587,7 @@ impl State {
                     self.composer.namespaces.insert(session_id, namespace);
                 }
                 self.chats.replace(list);
+                self.cache_listed_chats();
             }
             Ok(Some(Err(e))) => log::warn!("[app] unreadable chat list: {e}"),
             Ok(None) => {
@@ -706,6 +707,7 @@ impl State {
                 let became_live = status == Status::Live && previous != Status::Live;
                 self.connection.note_control(&status, self.now);
                 self.status = status;
+                self.host_switcher_status_changed(&self.status.clone());
                 self.note_link_status(&previous);
                 if became_live {
                     self.selector_reconnected();

@@ -55,6 +55,7 @@ impl<'a> Input<'a> {
     pub fn build(self, t: &Tokens) -> El {
         field(t, self.edit, &self.placeholder, self.disabled, self.coarse, self.label, self.invalid)
             .single_line()
+            .align_y(rune::Align::Center)
             .h(if self.coarse { 44.0 } else { 40.0 })
             .radius(8.0)
     }

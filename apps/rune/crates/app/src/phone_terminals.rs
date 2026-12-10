@@ -131,6 +131,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
     let c = &t.colors;
     text_input(edit, sans(16.0, 400.0, 24.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key(RENAME_FIELD)
         .label(format!("Rename {spoken}"))
         .color(c.foreground)

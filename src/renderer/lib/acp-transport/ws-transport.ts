@@ -1,10 +1,18 @@
 import {
+  DEVICE_CHALLENGE_WAIT_MS,
   DeviceApprovalRefusal,
   DeviceAuth,
   deviceRefusalKind,
-  pollDeviceApproval
+  pollDeviceApproval,
+  validDeviceChallenge
 } from '../device-auth'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
+import {
+  hasStoredDeviceCredential,
+  recordDeviceChannelMigration,
+  resetDeviceMigrationState,
+  resolveKnownDeviceHostId
+} from '../device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
 import { flagDeviceAuthenticated, flagDeviceRejected, flagDeviceWaiting } from '../web-auth-gate'
@@ -250,7 +258,7 @@ const FALLBACK_SEND_PROMPT_INACTIVITY_MS = 3_600_000
 const HEARTBEAT_INTERVAL_MS = 30_000
 
 const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 90_000
-const DEVICE_CHALLENGE_WAIT_MS = 2_000
+/** Maximum time to wait for a v2 server's `authChallenge` before legacy fallback. */
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -2681,6 +2689,13 @@ export class WsAcpTransport implements AcpTransport {
         if (refusal) {
           await this.deviceAuth.refused(refusal.code)
           const refusalKind = deviceRefusalKind(refusal.code)
+          if (
+            refusalKind === 'revoked' ||
+            refusalKind === 'rejected' ||
+            refusalKind === 're-pair'
+          ) {
+            resetDeviceMigrationState(savedHost.id)
+          }
           if (refusalKind === 'pending') {
             flagDeviceWaiting()
             throw refusal
@@ -3484,25 +3499,9 @@ export class WsAcpTransport implements AcpTransport {
     return deviceSecurityState() === 'ready' && typeof indexedDB !== 'undefined'
   }
 
-  private validDeviceChallenge(payload: unknown): DeviceChallenge | null {
-    if (!payload || typeof payload !== 'object') return null
-    const challenge = payload as Partial<DeviceChallenge>
-    if (
-      challenge.version !== 2 ||
-      typeof challenge.hostId !== 'string' ||
-      typeof challenge.publicSpki !== 'string' ||
-      typeof challenge.carrier !== 'string' ||
-      typeof challenge.nonce !== 'string' ||
-      typeof challenge.expiresAt !== 'number'
-    ) {
-      return null
-    }
-    return challenge as DeviceChallenge
-  }
-
   private acceptDeviceChallenge(payload: unknown): void {
     if (this.authed || this.deviceChallengeFailure) return
-    const challenge = this.validDeviceChallenge(payload)
+    const challenge = validDeviceChallenge(payload)
     if (!challenge) {
       this.deviceChallengeFailure = new Error('InvalidDeviceChallenge')
     } else if (
@@ -3518,10 +3517,24 @@ export class WsAcpTransport implements AcpTransport {
     for (const wake of this.deviceChallengeWaiters) wake()
   }
 
+  private async hasEnrolledCredentialForFallbackCheck(): Promise<boolean> {
+    if (this.deviceAuth.hasCredential) return true
+    const targetHostId =
+      this.deviceChallengePin?.hostId ?? this.activeSavedHost?.id ?? resolveKnownDeviceHostId()
+    if (targetHostId) {
+      return await this.deviceAuth.restore(targetHostId)
+    }
+    return await hasStoredDeviceCredential()
+  }
+
   private async waitForDeviceChallenge(): Promise<DeviceChallenge | null> {
     if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
     if (this.deviceChallenge) return this.deviceChallenge
-    if (!this.expectsDeviceChallenge() || this.deviceChallengeAbsent) return null
+    if (!this.expectsDeviceChallenge()) return null
+    const enrolledBeforeWait = await this.hasEnrolledCredentialForFallbackCheck()
+    if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
+    if (this.deviceChallenge) return this.deviceChallenge
+    if (this.deviceChallengeAbsent && !enrolledBeforeWait) return null
     await new Promise<void>((resolve) => {
       let finished = false
       const finish = () => {
@@ -3536,6 +3549,17 @@ export class WsAcpTransport implements AcpTransport {
     })
     if (this.deviceChallengeFailure) throw this.deviceChallengeFailure
     if (this.deviceChallenge) return this.deviceChallenge
+    if (enrolledBeforeWait || (await this.hasEnrolledCredentialForFallbackCheck())) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'WsAcpTransport.handshake',
+        message: 'Enrolled device did not receive authChallenge in time; refusing legacy fallback'
+      })
+      throw new AcpTransportError(
+        'DEVICE_CHALLENGE_MISSING',
+        'Device authentication challenge did not arrive'
+      )
+    }
     this.deviceChallengeAbsent = true
     return null
   }
@@ -3773,7 +3797,8 @@ export class WsAcpTransport implements AcpTransport {
       historyMode?: HistoryMode
       runtimePolicy?: AcpRuntimePolicy
     },
-    adopted = false
+    adopted = false,
+    authenticatedWithCredential = adopted
   ): void {
     this.invalidateApprovalPoll()
     const explicitHostId = typeof auth.hostId === 'string' && auth.hostId ? auth.hostId : null
@@ -3804,7 +3829,16 @@ export class WsAcpTransport implements AcpTransport {
       this.authenticatedDeviceAccess = auth.capabilities.write ? 'full-control' : 'view-only'
     }
     this.noteAuthenticatedHost(auth)
-    if (this.deviceAuth.hasCredential) flagDeviceAuthenticated()
+    if (this.deviceAuth.hasCredential) {
+      flagDeviceAuthenticated()
+    }
+    if (authenticatedWithCredential && this.deviceAuth.hasCredential) {
+      const activeId = getActiveHostId()
+      const deviceHostId =
+        this.activeSavedHost?.id ??
+        (activeId !== 'local' ? activeId : (this.deviceChallenge?.hostId ?? null))
+      void recordDeviceChannelMigration(deviceHostId, 'ws')
+    }
     this.negotiatedHistoryMode = auth?.historyMode ?? 'live_only'
     this.runtimePolicy = auth?.runtimePolicy ?? null
     this.authed = true
@@ -3900,6 +3934,8 @@ export class WsAcpTransport implements AcpTransport {
             ? await this.deviceAuth.payload(challenge, this.authenticateToken())
             : buildAuthenticatePayload(this.authenticateToken())
         )
+        const authenticatedWithCredential =
+          Boolean(challenge) && this.deviceAuth.lastHandshakeUsedCredential
         await this.deviceAuth.enrolled(auth)
         if (this.deviceAuth.hasCredential)
           this.authenticateRoutePayload = ({ challenge }) =>
@@ -3973,11 +4009,19 @@ export class WsAcpTransport implements AcpTransport {
           )
           return
         }
-        this.finishAuthenticatedHandshake(auth)
+        this.finishAuthenticatedHandshake(auth, false, authenticatedWithCredential)
       } catch (err) {
         if (err instanceof AcpTransportError) {
           await this.deviceAuth.refused(err.code)
-          if (deviceRefusalKind(err.code) === 'pending') flagDeviceWaiting()
+          const refusalKind = deviceRefusalKind(err.code)
+          if (
+            refusalKind === 'revoked' ||
+            refusalKind === 'rejected' ||
+            refusalKind === 're-pair'
+          ) {
+            resetDeviceMigrationState(this.deviceChallenge?.hostId ?? this.activeSavedHost?.id)
+          }
+          if (refusalKind === 'pending') flagDeviceWaiting()
         }
         if (err instanceof Error && err.message === 'HostKeyChanged') {
           this.tokenHalted = true

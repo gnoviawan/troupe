@@ -43,9 +43,9 @@ fn gaps(field: [f32; 4], caret: [f32; 4]) -> (f32, f32) {
     (caret[1] - field[1], field[1] + field[3] - (caret[1] + caret[3]))
 }
 
-/// A web `<input>` centres its line in the box; a Rune text field draws it at the top. The
-/// panel field pads it so the line sits in the middle of the 32 px field (`h-8`) callers use,
-/// and of the 44 px touch field, instead of 0 px under the top edge and 16 px over the bottom.
+/// A web `<input>` centres its line in the box; a Rune text field draws it at the top unless it
+/// is aligned with `align_y(Align::Center)`. The panel field is, so the line sits in the middle
+/// of the 32 px field (`h-8`) callers use, and of the 44 px touch field, instead of 0 px under the top edge and 16 px over the bottom.
 #[test]
 fn the_panel_field_centres_its_line() {
     for height in [None, Some(32.0)] {
@@ -61,11 +61,11 @@ fn the_panel_field_centres_its_line() {
 }
 
 /// A field of another height (the 28 px Git filters, the 36 px shortcut filter) centres its line
-/// at that height through `panel_field_h`; `panel_field(..).h(28.0)` sits it 2 px low.
+/// at that height, through `panel_field_h` or `panel_field(..).h(28.0)` alike.
 #[test]
 fn a_panel_field_of_its_own_height_centres_its_line() {
     let (field, caret) = laid_out(Some(28.0), false);
-    assert_eq!(gaps(field, caret), (8.0, 4.0), "the 32 px padding in a 28 px box: {field:?} {caret:?}");
+    assert_eq!(gaps(field, caret), (6.0, 6.0), "centred in a 28 px box: {field:?} {caret:?}");
     for (h, gap) in [(28.0, 6.0), (36.0, 10.0), (32.0, 8.0)] {
         let (field, caret) = laid_out_with(Some(h), false, true);
         assert_eq!(field[3], h, "{h} px tall: {field:?}");

@@ -6,6 +6,7 @@ import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { OfflineHostScreen } from '@/components/OfflineHostScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
+import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { ShellFrame } from '@/components/shell/ShellFrame'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
@@ -252,6 +253,9 @@ export default function WorkspaceLayout(): React.JSX.Element {
 
   // Show loading state while projects are loading.
   if (!isLoaded) {
+    if (webAuthGate.status === 'policy-off') {
+      return <RemotePolicyOffScreen />
+    }
     if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
       return <DevicePendingScreen />
     }
@@ -339,11 +343,18 @@ export default function WorkspaceLayout(): React.JSX.Element {
   if (
     webAuthGate.status === 'unauthorized' ||
     webAuthGate.status === 'waiting' ||
-    webAuthGate.status === 'rejected'
+    webAuthGate.status === 'rejected' ||
+    webAuthGate.status === 'policy-off'
   ) {
     return (
       <>
-        {webAuthGate.status === 'unauthorized' ? <WebTokenGateScreen /> : <DevicePendingScreen />}
+        {webAuthGate.status === 'unauthorized' ? (
+          <WebTokenGateScreen />
+        ) : webAuthGate.status === 'policy-off' ? (
+          <RemotePolicyOffScreen />
+        ) : (
+          <DevicePendingScreen />
+        )}
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )

@@ -31,13 +31,14 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 /// The rail's body. `toggle` is false in the phone drawer, which has its own close button;
-/// `still` is Reduce Motion.
+/// `still` is Reduce Motion; `lights` is the macOS traffic lights' reach (`shell::rail_header`).
 pub fn body(
     s: &State,
     t: &'static Tokens,
     collapsed: bool,
     still: bool,
     toggle: Option<El>,
+    lights: f32,
     layer: &mut Vec<El>,
 ) -> El {
     let active = s.active_project();
@@ -258,7 +259,7 @@ pub fn body(
     col()
         .w_full()
         .h_full()
-        .child(shell::rail_header(t, collapsed, toggle))
+        .child(shell::rail_header(t, collapsed, toggle, lights))
         .child(body.scroll(rune::ScrollSpec {
             stick_bottom: false,
         }).on_layout_tx(crate::rail_project_drag::watch_rail))

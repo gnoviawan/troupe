@@ -77,6 +77,29 @@ pub fn sign(public_spki: &str, transcript: &str) -> Option<js_sys::Promise> {
     call2("sign", public_spki, transcript)?.dyn_into::<js_sys::Promise>().ok()
 }
 
+/// Durably delete `host_id`'s device credential in IndexedDB and wait for the
+/// transaction to commit before returning. Propagates storage errors so host
+/// removal never deletes the saved-host row while credential material remains.
+pub async fn clear_async(host_id: &str) -> Result<(), String> {
+    let Some(bridge) = bridge() else {
+        return Err("Browser device credential store is unavailable".to_owned());
+    };
+    let function = js_sys::Reflect::get(&bridge, &JsValue::from_str("clearAsync"))
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok())
+        .ok_or_else(|| "Browser device credential deletion is unavailable".to_owned())?;
+    let value = function
+        .call1(&bridge, &JsValue::from_str(host_id))
+        .map_err(|_| "Could not start browser device credential deletion".to_owned())?;
+    let promise = value
+        .dyn_into::<js_sys::Promise>()
+        .map_err(|_| "Browser device credential deletion did not return a promise".to_owned())?;
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map_err(|_| "IndexedDB failed to delete the device credential".to_owned())?;
+    Ok(())
+}
+
 /// A synchronous metadata cache whose writes go through to the React-compatible
 /// IndexedDB object store. The private key stays a `CryptoKey` in the page bridge.
 #[derive(Default)]
@@ -124,6 +147,10 @@ impl DeviceCredentialStore for BrowserDeviceStore {
         {
             let _ = function.call1(&bridge, &JsValue::from_str(host_id));
         }
+    }
+
+    fn clear_memory(&self, host_id: &str) {
+        self.memory.clear(host_id);
     }
 
     fn external_signing(&self) -> bool {

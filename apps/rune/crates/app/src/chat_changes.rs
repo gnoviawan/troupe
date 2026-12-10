@@ -203,7 +203,9 @@ impl State {
     pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
-        if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
+        // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
+        // `selection_visible` counts it, not only the active pane's tab.
+        if self.chat.selection.held.as_ref().is_some_and(|h| !self.chat.drawn.borrow().iter().any(|d| *d == h.session)) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.chat.selection.drop_held();
         }
@@ -416,11 +418,28 @@ impl State {
         self.selection_visible(held) && crate::chat_view::composer_shown(self, &held.session)
     }
 
-    /// Whether the held selection's chat is the one on screen and laid out. Save to Notes
-    /// needs only this: a question card in the composer's place does not stop it.
+    /// Whether the held selection's chat is on screen and laid out: drawn last frame in any
+    /// pane, not only the active one, as React's per-chat `SelectionContextLayer` acts in
+    /// whichever pane holds it. Save to Notes needs only this: a question card in the
+    /// composer's place does not stop it.
     pub(crate) fn selection_visible(&self, held: &Held) -> bool {
-        crate::view::active_chat_session(self).as_deref() == Some(held.session.as_str())
+        self.chat.drawn.borrow().iter().any(|d| *d == held.session)
             && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
+    }
+
+    /// Makes the pane holding `session`'s chat the active one, as a press inside it does: the
+    /// selection bar floats above the panes, so a press on it reaches no pane.
+    pub(crate) fn focus_chat_pane(&mut self, session: &str) {
+        // The pane showing it: the one whose active tab is the chat.
+        let pane = model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| {
+            leaf.tabs.iter().any(|tab| {
+                matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == session)
+                    && leaf.active_tab_id.as_deref() == Some(tab.id())
+            })
+        });
+        if let Some(pane) = pane.map(|leaf| leaf.id.clone()) {
+            self.workspace.focus_pane(&pane);
+        }
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.
@@ -441,6 +460,8 @@ impl State {
         }
         self.chat.selection.drop_held();
         self.chat.selection.hover = false;
+        // The composer takes the keyboard, so its pane becomes the active one.
+        self.focus_chat_pane(&held.session);
         let kind = if held.context.language.is_some() { "code" } else { "text" };
         log::info!("[chat] added a selection context ({kind}, {} chars)", held.context.text.chars().count());
         let pill = Pill::Context { text: held.context.text, language: held.context.language };

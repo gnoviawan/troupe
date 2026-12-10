@@ -20,6 +20,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str) -> El {
     let c = &t.colors;
     text_input(edit, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -91,6 +92,7 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
     let c = &t.colors;
     text_input(edit, sans(12.0, 400.0, 16.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key(RENAME_FIELD)
         .label("Rename")
         .color(c.foreground)

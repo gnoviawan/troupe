@@ -1,0 +1,792 @@
+//! Host switcher state and actions: list saved hosts, switch active host without
+//! killing host PTYs, rename locally, archive locally, remove with confirmation
+//! (deleting only that host's record, cache and credential), reconnect an offline
+//! host, and connect/pair a new host URL.
+
+use std::collections::BTreeMap;
+
+use client::link::Status;
+#[cfg(not(target_arch = "wasm32"))]
+use model::remote::last_successful_route_url;
+use model::remote::{SavedHost, saved_host_last_seen_at};
+use model::remote_cache::{
+    LOCAL_HOST_ID, LOCAL_HOST_LABEL, OfflineCachedChat, format_relative_time_ms,
+    parse_connect_host_url,
+};
+use model::setup::AuthGate;
+use rune::TextEdit;
+
+use crate::{State, remote_hosts};
+
+/// Overlay key for the host switcher popover.
+pub const KEY: &str = "host-switcher";
+/// Overlay key for the remove-host confirmation dialog.
+pub const REMOVE_CONFIRM: &str = "host-remove";
+/// Anchor key for the desktop tool-strip button.
+pub const TRIGGER_KEY: &str = "host-switcher-trigger";
+/// Anchor key for the phone drawer row trigger.
+pub const DRAWER_TRIGGER_KEY: &str = "drawer-host-switcher";
+/// Anchor key for the offline screen header trigger.
+pub const OFFLINE_TRIGGER_KEY: &str = "offline-host-switcher";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostReachability {
+    Online,
+    Reconnecting,
+    Offline,
+    Unknown,
+}
+
+impl HostReachability {
+    #[must_use]
+    pub fn status_label(self, last_seen_at: Option<u64>, now_ms: u64) -> String {
+        let seen = last_seen_at.map(|ts| format_relative_time_ms(ts, now_ms));
+        match self {
+            Self::Online => "Online".to_owned(),
+            Self::Reconnecting => "Reconnecting…".to_owned(),
+            Self::Offline => match seen {
+                Some(rel) if !rel.is_empty() => format!("Offline · Last seen {rel}"),
+                _ => "Offline".to_owned(),
+            },
+            Self::Unknown => match seen {
+                Some(rel) if !rel.is_empty() => format!("Last seen {rel}"),
+                _ => "Saved".to_owned(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayHost {
+    pub id: String,
+    pub display_name: String,
+    pub is_local: bool,
+    pub archived: bool,
+    pub last_seen_at: Option<u64>,
+    pub status: HostReachability,
+}
+
+pub struct HostSwitcherUi {
+    pub active_host_id: String,
+    pub is_desktop: bool,
+    pub is_local_supervised: bool,
+    pub device_auth: Option<client::DeviceAuth>,
+    pub anchor: String,
+    pub renaming_id: Option<String>,
+    pub rename_input: TextEdit,
+    pub rename_error: Option<String>,
+    pub pending_remove: Option<SavedHost>,
+    pub remove_error: Option<String>,
+    pub removing: bool,
+    pub blocked_route_reason: Option<String>,
+    pub add_open: bool,
+    pub connect_input: TextEdit,
+    pub connect_error: Option<String>,
+    pub selected_offline_chat: Option<String>,
+    pub offline_reconnecting: bool,
+    pub host_statuses: BTreeMap<String, HostReachability>,
+    pub now_override: Option<u64>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) removal_inbox:
+        std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<Result<String, String>>>>,
+    #[cfg(test)]
+    pub(crate) switched_hosts: Vec<String>,
+    #[cfg(test)]
+    pub(crate) connect_targets: Vec<String>,
+    #[cfg(test)]
+    pub(crate) reconnect_requests: Vec<String>,
+}
+
+impl Default for HostSwitcherUi {
+    fn default() -> Self {
+        Self {
+            active_host_id: remote_hosts::restored_active_host_id(),
+            is_desktop: !cfg!(target_arch = "wasm32"),
+            is_local_supervised: false,
+            device_auth: None,
+            anchor: TRIGGER_KEY.to_owned(),
+            renaming_id: None,
+            rename_input: TextEdit::default(),
+            rename_error: None,
+            pending_remove: None,
+            remove_error: None,
+            removing: false,
+            blocked_route_reason: None,
+            add_open: false,
+            connect_input: TextEdit::default(),
+            connect_error: None,
+            selected_offline_chat: None,
+            offline_reconnecting: false,
+            host_statuses: BTreeMap::new(),
+            now_override: None,
+            #[cfg(target_arch = "wasm32")]
+            removal_inbox: std::rc::Rc::new(std::cell::RefCell::new(
+                std::collections::VecDeque::new(),
+            )),
+            #[cfg(test)]
+            switched_hosts: Vec::new(),
+            #[cfg(test)]
+            connect_targets: Vec::new(),
+            #[cfg(test)]
+            reconnect_requests: Vec::new(),
+        }
+    }
+}
+
+fn current_origin_label(server: &str) -> String {
+    if let Ok(parsed) = url::Url::parse(server)
+        && let Some(host) = parsed.host_str()
+    {
+        return match parsed.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+    }
+    "Current server".to_owned()
+}
+
+impl State {
+    pub(crate) fn host_switcher_now_ms(&self) -> u64 {
+        self.host_switcher
+            .now_override
+            .unwrap_or_else(|| crate::ids::now_ms() as u64)
+    }
+
+    pub(crate) fn resolve_host_reachability(&self, host_id: &str, is_local: bool) -> HostReachability {
+        if let Some(status) = self.host_switcher.host_statuses.get(host_id) {
+            return *status;
+        }
+        if is_local && self.host_switcher.is_desktop {
+            return HostReachability::Online;
+        }
+        if host_id == self.host_switcher.active_host_id {
+            if self.host_switcher.blocked_route_reason.is_some() {
+                return HostReachability::Offline;
+            }
+            if self.status == Status::Live {
+                return HostReachability::Online;
+            }
+            if self.first_run.auth == AuthGate::NetworkError && !self.host_switcher.offline_reconnecting {
+                return HostReachability::Offline;
+            }
+            return match self.status {
+                Status::Live => HostReachability::Online,
+                Status::Connecting | Status::Reconnecting { .. } => HostReachability::Reconnecting,
+                Status::Halted { .. } | Status::Stopped | Status::HostOffline => {
+                    HostReachability::Offline
+                }
+            };
+        }
+        HostReachability::Unknown
+    }
+
+    /// Visible and archived host rows matching React's `HostSwitcher`:
+    /// desktop lists `"This computer"` first above saved remote hosts.
+    #[must_use]
+    pub fn host_switcher_display_hosts(&self) -> (Vec<DisplayHost>, Vec<DisplayHost>) {
+        let mut visible = Vec::new();
+        let mut archived = Vec::new();
+        let desktop = self.host_switcher.is_desktop;
+        let active_id = self.host_switcher.active_host_id.as_str();
+
+        if desktop {
+            visible.push(DisplayHost {
+                id: LOCAL_HOST_ID.to_owned(),
+                display_name: LOCAL_HOST_LABEL.to_owned(),
+                is_local: true,
+                archived: false,
+                last_seen_at: None,
+                status: self.resolve_host_reachability(LOCAL_HOST_ID, true),
+            });
+        }
+
+        for host in self.remote_hosts.hosts() {
+            let item = DisplayHost {
+                id: host.id.clone(),
+                display_name: host.display_name.clone(),
+                is_local: false,
+                archived: host.archived,
+                last_seen_at: saved_host_last_seen_at(&host),
+                status: self.resolve_host_reachability(&host.id, false),
+            };
+            if host.archived {
+                archived.push(item);
+            } else {
+                visible.push(item);
+            }
+        }
+
+        if !desktop && visible.is_empty() && active_id == LOCAL_HOST_ID {
+            visible.push(DisplayHost {
+                id: LOCAL_HOST_ID.to_owned(),
+                display_name: current_origin_label(&self.server),
+                is_local: true,
+                archived: false,
+                last_seen_at: None,
+                status: self.resolve_host_reachability(LOCAL_HOST_ID, false),
+            });
+        }
+
+        (visible, archived)
+    }
+
+    #[must_use]
+    pub fn active_display_host(&self) -> Option<DisplayHost> {
+        let (visible, archived) = self.host_switcher_display_hosts();
+        let active_id = self.host_switcher.active_host_id.as_str();
+        visible
+            .iter()
+            .chain(archived.iter())
+            .find(|host| host.id == active_id)
+            .cloned()
+            .or_else(|| visible.into_iter().next())
+    }
+
+    #[must_use]
+    pub fn active_host_label(&self) -> String {
+        self.active_display_host()
+            .map(|host| host.display_name)
+            .unwrap_or_else(|| {
+                if self.host_switcher.is_desktop {
+                    LOCAL_HOST_LABEL.to_owned()
+                } else {
+                    current_origin_label(&self.server)
+                }
+            })
+    }
+
+    /// True when the active saved remote host is offline or retrying after a failed connect,
+    /// so its cached chats should be offered for offline reading.
+    #[must_use]
+    pub(crate) fn active_host_offline_readable(&self) -> bool {
+        let active_id = self.host_switcher.active_host_id.as_str();
+        if active_id == LOCAL_HOST_ID || self.status == Status::Live {
+            return false;
+        }
+        let reachability = self.resolve_host_reachability(active_id, false);
+        self.host_switcher.blocked_route_reason.is_some()
+            || reachability == HostReachability::Offline
+            || (reachability == HostReachability::Reconnecting
+                && (self.host_switcher.offline_reconnecting
+                    || (!self.projects.store.is_loaded
+                        && matches!(self.status, Status::Reconnecting { .. }))))
+            || self.first_run.auth == AuthGate::NetworkError
+    }
+
+    /// True when the full-page offline fallback screen should replace the workspace.
+    #[must_use]
+    pub fn is_offline_host_screen(&self) -> bool {
+        !self.projects.store.is_loaded && self.active_host_offline_readable()
+    }
+
+    #[must_use]
+    pub fn offline_host_reconnecting(&self) -> bool {
+        if self.host_switcher.blocked_route_reason.is_some() {
+            return false;
+        }
+        matches!(self.status, Status::Connecting | Status::Reconnecting { .. })
+            || self.resolve_host_reachability(&self.host_switcher.active_host_id, false)
+                == HostReachability::Reconnecting
+    }
+
+    #[must_use]
+    pub fn active_offline_chats(&self) -> Vec<OfflineCachedChat> {
+        let Some(host) = self.active_display_host() else {
+            return Vec::new();
+        };
+        if host.is_local {
+            return Vec::new();
+        }
+        self.offline_chats.list_host(&host.id)
+    }
+
+    pub fn toggle_host_switcher(&mut self, anchor: &str) {
+        if self.overlays.is_open(KEY) && self.host_switcher.anchor == anchor {
+            self.close(KEY);
+            return;
+        }
+        self.host_switcher.anchor = anchor.to_owned();
+        self.overlays.open(KEY);
+    }
+
+    pub(crate) fn host_switcher_closed(&mut self) {
+        self.host_switcher.renaming_id = None;
+        self.host_switcher.rename_error = None;
+        self.host_switcher.add_open = false;
+        self.host_switcher.connect_error = None;
+        self.host_switcher.selected_offline_chat = None;
+    }
+
+    pub(crate) fn host_remove_closed(&mut self) {
+        self.host_switcher.pending_remove = None;
+        self.host_switcher.remove_error = None;
+        self.host_switcher.removing = false;
+    }
+
+    /// Switch the client to `host_id` (Rune's equivalent of React's `switchHost`).
+    /// Never kills host PTYs: dropping/reloading client sockets detaches cleanly.
+    pub fn switch_host(&mut self, host_id: &str) {
+        if host_id.is_empty() {
+            return;
+        }
+        if host_id == self.host_switcher.active_host_id {
+            let status = self.resolve_host_reachability(host_id, host_id == LOCAL_HOST_ID);
+            if status != HostReachability::Offline {
+                self.close(KEY);
+            }
+            return;
+        }
+        let target = host_id.to_owned();
+        self.close(KEY);
+        log::info!("[host-switcher] switching active host to {target}");
+        #[cfg(test)]
+        self.host_switcher.switched_hosts.push(target.clone());
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.host_switcher.active_host_id = target.clone();
+            self.host_switcher.selected_offline_chat = None;
+            remote_hosts::web_switch_host(&target);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(wake) = self.waker.clone() {
+                let target_config = self.config_for_host(&target);
+                let is_local_supervised = target == LOCAL_HOST_ID
+                    && target_config.as_ref().is_some_and(|c| c.host_local.is_some());
+                crate::reload_for_host(self, wake, target, is_local_supervised, target_config);
+                return;
+            }
+            let now = self.host_switcher_now_ms();
+            self.host_switcher.active_host_id = target.clone();
+            self.host_switcher.is_local_supervised = target == LOCAL_HOST_ID;
+            self.host_switcher.selected_offline_chat = None;
+            if target == LOCAL_HOST_ID {
+                self.remote_host = None;
+                self.server = crate::LAUNCH
+                    .get()
+                    .and_then(|l| l.config.as_ref().map(|c| c.base_url.clone()))
+                    .unwrap_or_default();
+            } else if let Some(saved) = self.remote_hosts.get(&target, now) {
+                self.server = self.preferred_route_url(&saved).unwrap_or_default();
+                self.remote_host = Some(saved);
+            } else {
+                self.remote_host = None;
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn preferred_route_url(&self, host: &SavedHost) -> Option<String> {
+        last_successful_route_url(host, self.remote_epoch.current())
+            .or_else(|| host.routes.first().map(|route| route.url.clone()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn config_for_host(&self, host_id: &str) -> Option<client::Config> {
+        if host_id == LOCAL_HOST_ID {
+            return crate::LAUNCH.get().and_then(|launch| launch.config.clone());
+        }
+        let now = self.host_switcher_now_ms();
+        let saved = self.remote_hosts.get(host_id, now)?;
+        let base_url = self.preferred_route_url(&saved)?;
+        let device = self
+            .host_switcher
+            .device_auth
+            .clone()
+            .or_else(|| remote_hosts::native_device_auth(None));
+        Some(client::Config {
+            base_url,
+            token: None,
+            device_id: self.device_id.clone(),
+            client_instance_id: format!("rune-{}", crate::ids::uuid()),
+            seed: crate::seed(),
+            host_local: None,
+            device,
+        })
+    }
+
+    pub fn start_rename_host(&mut self, host_id: &str) {
+        if host_id == LOCAL_HOST_ID {
+            return;
+        }
+        let now = self.host_switcher_now_ms();
+        let Some(host) = self.remote_hosts.get(host_id, now) else {
+            return;
+        };
+        self.host_switcher.renaming_id = Some(host.id);
+        self.host_switcher.rename_input = TextEdit::new(&host.display_name);
+        self.host_switcher.rename_error = None;
+    }
+
+    pub fn cancel_rename_host(&mut self) {
+        self.host_switcher.renaming_id = None;
+        self.host_switcher.rename_error = None;
+    }
+
+    pub fn save_rename_host(&mut self) {
+        let Some(host_id) = self.host_switcher.renaming_id.clone() else {
+            return;
+        };
+        let trimmed = self.host_switcher.rename_input.text.trim().to_owned();
+        if trimmed.is_empty() {
+            self.host_switcher.rename_error = Some("Enter a host name.".to_owned());
+            return;
+        }
+        let now = self.host_switcher_now_ms();
+        let Some(updated) = self.remote_hosts.rename_host(&host_id, &trimmed, now) else {
+            self.host_switcher.rename_error = Some("Could not rename this host.".to_owned());
+            return;
+        };
+        if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
+            self.remote_host = Some(updated.clone());
+        }
+        remote_hosts::save_host(&self.remote_hosts, &updated);
+        log::info!("[host-switcher] renamed saved host {host_id}");
+        self.host_switcher.renaming_id = None;
+        self.host_switcher.rename_error = None;
+    }
+
+    pub fn toggle_archive_host(&mut self, host_id: &str) {
+        if host_id == LOCAL_HOST_ID {
+            return;
+        }
+        let now = self.host_switcher_now_ms();
+        let Some(existing) = self.remote_hosts.get(host_id, now) else {
+            return;
+        };
+        if let Some(updated) = self.remote_hosts.set_archived(host_id, !existing.archived, now) {
+            if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
+                self.remote_host = Some(updated.clone());
+            }
+            remote_hosts::save_host(&self.remote_hosts, &updated);
+            log::info!(
+                "[host-switcher] {} host {host_id} (local only)",
+                if existing.archived { "unarchived" } else { "archived" }
+            );
+        }
+    }
+
+    pub fn request_remove_host(&mut self, host_id: &str) {
+        if host_id == LOCAL_HOST_ID {
+            return;
+        }
+        let now = self.host_switcher_now_ms();
+        let Some(host) = self.remote_hosts.get(host_id, now) else {
+            return;
+        };
+        self.host_switcher.pending_remove = Some(host);
+        self.host_switcher.remove_error = None;
+        self.host_switcher.removing = false;
+        self.overlays.open(REMOVE_CONFIRM);
+    }
+
+    pub fn cancel_remove_host(&mut self) {
+        if self.host_switcher.removing {
+            return;
+        }
+        self.close(REMOVE_CONFIRM);
+    }
+
+    /// Delete only the pending host's cached chats, device credential, namespaced storage,
+    /// and finally its saved-host record (record LAST, matching React's `removeSavedHostData`).
+    /// Never closes as success or switches away until every durable delete commits.
+    pub fn confirm_remove_host(&mut self) {
+        if self.host_switcher.removing {
+            return;
+        }
+        let Some(target) = self.host_switcher.pending_remove.clone() else {
+            self.close(REMOVE_CONFIRM);
+            return;
+        };
+        if target.id.is_empty() || target.id == LOCAL_HOST_ID {
+            self.close(REMOVE_CONFIRM);
+            return;
+        }
+        self.host_switcher.remove_error = None;
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Err(err) = remote_hosts::try_delete_offline_host(&target.id) {
+                log::warn!("[host-switcher] failed to delete cached chats for {}: {err}", target.id);
+                self.host_switcher.remove_error = Some(
+                    "Could not remove cached chats for this host. The host was kept so you can try again."
+                        .to_owned(),
+                );
+                return;
+            }
+
+            if let Some(device_auth) = &self.host_switcher.device_auth
+                && let Err(err) = device_auth.try_clear_host(&target.id)
+            {
+                log::warn!(
+                    "[host-switcher] failed to clear device credential for {}: {err}",
+                    target.id
+                );
+                self.host_switcher.remove_error = Some(
+                    "Could not remove the device credential for this host. The host was kept so you can try again."
+                        .to_owned(),
+                );
+                return;
+            }
+            if let Err(err) = remote_hosts::try_clear_host_credential_storage(&target.id) {
+                log::warn!(
+                    "[host-switcher] failed to clear host credential storage for {}: {err}",
+                    target.id
+                );
+                self.host_switcher.remove_error = Some(
+                    "Could not remove the device credential for this host. The host was kept so you can try again."
+                        .to_owned(),
+                );
+                return;
+            }
+
+            let mut next_hosts = self.remote_hosts.clone();
+            next_hosts.remove_host(&target.id);
+            if let Err(err) = remote_hosts::try_save(&next_hosts) {
+                log::warn!(
+                    "[host-switcher] failed to delete saved host record for {}: {err}",
+                    target.id
+                );
+                self.host_switcher.remove_error =
+                    Some("Could not delete the saved host record. Try again.".to_owned());
+                return;
+            }
+
+            self.remote_hosts = next_hosts;
+            self.offline_chats.delete_host(&target.id);
+            self.finish_host_removal(&target.id);
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.host_switcher.removing = true;
+            let host_id = target.id;
+            let inbox = self.host_switcher.removal_inbox.clone();
+            let waker = self.waker.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let outcome = async {
+                    remote_hosts::delete_offline_host_async(&host_id).await.map_err(|err| {
+                        log::warn!("[host-switcher] failed to delete cached chats for {host_id}: {err}");
+                        "Could not remove cached chats for this host. The host was kept so you can try again."
+                            .to_owned()
+                    })?;
+                    client::browser_device::clear_async(&host_id).await.map_err(|err| {
+                        log::warn!("[host-switcher] failed to clear device credential for {host_id}: {err}");
+                        "Could not remove the device credential for this host. The host was kept so you can try again."
+                            .to_owned()
+                    })?;
+                    remote_hosts::clear_host_namespaced_storage_strict(&host_id).map_err(|err| {
+                        log::warn!("[host-switcher] failed to clear browser storage for {host_id}: {err}");
+                        "Could not clear local browser storage for this host. The host was kept so you can try again."
+                            .to_owned()
+                    })?;
+                    remote_hosts::delete_host_async(&host_id).await.map_err(|err| {
+                        log::warn!("[host-switcher] failed to delete saved host record for {host_id}: {err}");
+                        "Could not delete the saved host record. Try again.".to_owned()
+                    })?;
+                    Ok::<String, String>(host_id)
+                }
+                .await;
+                inbox.borrow_mut().push_back(outcome);
+                if let Some(wake) = waker {
+                    wake();
+                }
+            });
+        }
+    }
+
+    /// Drain asynchronous browser host-removal completions after all durable deletes commit.
+    pub(crate) fn host_switcher_tick(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let outcomes: Vec<Result<String, String>> =
+                self.host_switcher.removal_inbox.borrow_mut().drain(..).collect();
+            if outcomes.is_empty() {
+                return false;
+            }
+            for outcome in outcomes {
+                match outcome {
+                    Ok(host_id) => {
+                        if let Some(device_auth) = &self.host_switcher.device_auth {
+                            device_auth.clear_host_memory(&host_id);
+                        }
+                        self.offline_chats.delete_host(&host_id);
+                        self.remote_hosts.remove_host(&host_id);
+                        self.finish_host_removal(&host_id);
+                    }
+                    Err(message) => {
+                        self.host_switcher.removing = false;
+                        self.host_switcher.remove_error = Some(message);
+                    }
+                }
+            }
+            true
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            false
+        }
+    }
+
+    fn finish_host_removal(&mut self, host_id: &str) {
+        self.host_switcher.removing = false;
+        self.host_switcher.remove_error = None;
+        self.host_switcher.pending_remove = None;
+        self.close(REMOVE_CONFIRM);
+
+        if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
+            self.remote_host = None;
+        }
+        self.host_switcher.host_statuses.remove(host_id);
+        self.host_switcher.selected_offline_chat = None;
+        if host_id == self.host_switcher.active_host_id {
+            self.host_switcher.blocked_route_reason = None;
+        }
+        log::info!("[host-switcher] removed saved host {host_id} and its local cache");
+
+        if host_id == self.host_switcher.active_host_id {
+            let remaining = self.remote_hosts.hosts();
+            let next_id = if self.host_switcher.is_desktop {
+                LOCAL_HOST_ID.to_owned()
+            } else {
+                remaining
+                    .iter()
+                    .find(|h| !h.archived)
+                    .or_else(|| remaining.first())
+                    .map(|h| h.id.clone())
+                    .unwrap_or_else(|| LOCAL_HOST_ID.to_owned())
+            };
+            self.switch_host(&next_id);
+        }
+    }
+
+    pub fn toggle_add_host(&mut self) {
+        self.host_switcher.add_open = !self.host_switcher.add_open;
+        self.host_switcher.connect_error = None;
+    }
+
+    pub fn submit_add_host(&mut self) {
+        let Some(parsed) = parse_connect_host_url(&self.host_switcher.connect_input.text) else {
+            self.host_switcher.connect_error =
+                Some("Enter a valid http:// or https:// host or pairing link.".to_owned());
+            return;
+        };
+        self.host_switcher.connect_error = None;
+        self.host_switcher.connect_input = TextEdit::default();
+        self.host_switcher.add_open = false;
+        self.close(KEY);
+        log::info!("[host-switcher] opening pairing/connect link");
+        #[cfg(test)]
+        self.host_switcher.connect_targets.push(parsed.clone());
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            remote_hosts::web_navigate(&parsed);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Ok(mut url) = url::Url::parse(&parsed) else { return };
+            let pairing = url
+                .fragment()
+                .and_then(|frag| client::device::pairing_from_fragment(frag).ok().flatten());
+            let target_host_id = pairing
+                .as_ref()
+                .map(|p| p.host_id.clone())
+                .unwrap_or_else(|| LOCAL_HOST_ID.to_owned());
+            url.set_fragment(None);
+            let base_url = url.as_str().trim_end_matches('/').to_owned();
+            if let Some(wake) = self.waker.clone() {
+                let device = remote_hosts::native_device_auth(pairing)
+                    .or_else(|| self.host_switcher.device_auth.clone());
+                let config = client::Config {
+                    base_url,
+                    token: None,
+                    device_id: self.device_id.clone(),
+                    client_instance_id: format!("rune-{}", crate::ids::uuid()),
+                    seed: crate::seed(),
+                    host_local: None,
+                    device,
+                };
+                crate::reload_for_host(self, wake, target_host_id, false, Some(config));
+            }
+        }
+    }
+
+    pub(crate) fn host_switcher_status_changed(&mut self, status: &Status) {
+        if matches!(
+            status,
+            Status::Live | Status::Stopped | Status::Halted { .. } | Status::HostOffline
+        ) {
+            self.host_switcher.offline_reconnecting = false;
+            self.host_switcher
+                .host_statuses
+                .remove(&self.host_switcher.active_host_id);
+        }
+        // When leaving the offline page, close a switcher still anchored to the offline trigger
+        // so Rune does not keep an invisible modal input scope for an unmounted anchor.
+        if matches!(status, Status::Live)
+            && self.overlays.is_open(KEY)
+            && self.host_switcher.anchor == OFFLINE_TRIGGER_KEY
+        {
+            self.close(KEY);
+        }
+    }
+
+    pub fn reconnect_host(&mut self, host_id: &str) {
+        if self.host_switcher.blocked_route_reason.is_some() {
+            let now = self.host_switcher_now_ms();
+            let has_secure_route = self.remote_hosts.get(host_id, now).is_some_and(|host| {
+                host.routes.iter().any(|r| r.url.starts_with("https://"))
+                    || host.network_hints.iter().any(|h| h.route_url.starts_with("https://"))
+            });
+            if !has_secure_route {
+                log::warn!(
+                    "[host-switcher] skipping reconnect for {host_id}: {}",
+                    self.host_switcher.blocked_route_reason.as_deref().unwrap_or("")
+                );
+                self.host_switcher.offline_reconnecting = false;
+                return;
+            }
+            self.host_switcher.blocked_route_reason = None;
+        }
+        log::info!("[host-switcher] retrying connection for host {host_id}");
+        #[cfg(test)]
+        self.host_switcher.reconnect_requests.push(host_id.to_owned());
+        self.host_switcher.offline_reconnecting = true;
+        // Derive active host state from `self.status` instead of pinning an override
+        // so terminal failures re-enable retry and a live link returns to Online.
+        self.host_switcher.host_statuses.remove(host_id);
+        self.status = Status::Reconnecting { tries: 1, delay_s: 0.0 };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(wake) = self.waker.clone()
+            && let Some(config) = self.config_for_host(host_id)
+        {
+            let race = self.route_race_config(&config);
+            self.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
+            self.connect(crate::Host::connect_with_race(config, wake, race));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Reconnect the socket directly without reopening the boot splash gate,
+            // keeping the offline screen visible while the retry runs.
+            self.first_run.connected_config = None;
+            self.first_run_connect();
+        }
+    }
+
+    pub fn open_offline_chat(&mut self, chat_id: &str) {
+        self.host_switcher.selected_offline_chat = Some(chat_id.to_owned());
+        let host_id = self.host_switcher.active_host_id.clone();
+        if host_id != LOCAL_HOST_ID {
+            self.offline_chats.touch(&host_id, chat_id);
+            remote_hosts::touch_offline_chat(&host_id, chat_id);
+        }
+    }
+
+    pub fn close_offline_chat(&mut self) {
+        self.host_switcher.selected_offline_chat = None;
+    }
+}
