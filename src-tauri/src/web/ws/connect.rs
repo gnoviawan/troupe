@@ -16,7 +16,7 @@ use crate::remote::connect_service::{
     UpdateConnectSettingsInput,
 };
 use crate::web::auth::{
-    connect_grant::{default_workspace_root, ConnectConfigFile},
+    connect_grant::{default_workspace_root, validate_workspace_root, ConnectConfigFile},
     devices::{
         ensure_manager, DEVICE_MANAGEMENT_FORBIDDEN_CODE, DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE,
     },
@@ -148,10 +148,19 @@ pub(super) async fn handle_ensure_github_repo(
             "malformed projects.ensure_repo payload",
         );
     };
-    let workspace_root = env
-        .remote_auth()
-        .map(|auth| ConnectConfigFile::load_or_default(&auth.storage_dir).workspace_root)
-        .unwrap_or_else(default_workspace_root);
+    let workspace_root = match env.remote_auth() {
+        Some(auth) => {
+            let raw = ConnectConfigFile::load_or_default(&auth.storage_dir).workspace_root;
+            match validate_workspace_root(&raw, &auth.storage_dir) {
+                Ok(valid) => valid,
+                Err((code, msg)) => {
+                    log::warn!("projects.ensure_repo rejected: stored workspace root failed validation");
+                    return WsReply::err_with_code(id, code, msg);
+                }
+            }
+        }
+        None => default_workspace_root(),
+    };
     let host = ProjectHost {
         registry: &env.registry,
         acp: &env.acp,

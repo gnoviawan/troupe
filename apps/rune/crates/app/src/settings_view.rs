@@ -148,6 +148,9 @@ impl State {
 
     /// Reads what the shown page lists, once per window.
     pub(crate) fn settings_page_opened(&mut self) {
+        if self.settings_page().id == "preferences" {
+            self.push_refresh_env();
+        }
         if self.settings_page().id == crate::settings_mcp::PAGE {
             self.mcp_page_opened();
         }
@@ -185,6 +188,7 @@ impl State {
         self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
         self.device_trust_close_settings();
+        self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);
@@ -491,6 +495,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::mcp_install_view::install_dialog(s, t, phone, height, layer);
     crate::settings_browser::clear_confirm(s, t, layer);
     crate::device_trust_view::revoke_confirm(s, t, layer);
+    crate::push_view::move_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,
         "Reset all settings?",

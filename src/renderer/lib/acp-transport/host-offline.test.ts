@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from '../active-host-base'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from '../host-context'
 import { clearWebAuthToken, setWebAuthToken } from '../web-auth-token'
 import { HOST_OFFLINE_PROBE_INTERVAL_MS, HostOfflineMonitor, probeHostHealth } from './host-offline'
 
@@ -44,6 +46,21 @@ describe('probeHostHealth', () => {
       expect(init.headers).toBeUndefined()
     } finally {
       clearWebAuthToken()
+    }
+  })
+
+  it('probes the active saved host route instead of window.location.origin when baseUrl is omitted', async () => {
+    const fetchMock = stubHealth([true])
+    setActiveHostId('host-b')
+    setActiveHostBaseUrl('host-b', 'https://host-b.example.com')
+    try {
+      expect(await probeHostHealth()).toBe(true)
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe('https://host-b.example.com/health')
+      expect(init.headers).toBeUndefined()
+    } finally {
+      __resetActiveHostRouteForTesting()
+      __resetHostAuthenticationForTesting()
     }
   })
 

@@ -9,6 +9,7 @@ import { EXPLORER } from './explorer'
 import { GIT } from './git'
 import { GITHUB } from './github'
 import { PHONE } from './phone'
+import { PUSH } from './push'
 import { RAIL } from './rail'
 import { SETTINGS } from './settings'
 import { SHELL } from './shell'
@@ -33,5 +34,6 @@ export const SURFACES: Surface[] = [
   ...AUTOMATIONS,
   ...GITHUB,
   ...SHELL,
-  ...PHONE
+  ...PHONE,
+  ...PUSH
 ]

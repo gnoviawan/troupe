@@ -98,6 +98,299 @@ async function startPage({ init, wasm, gpu, global }) {
 // END startPage
 
 
+// Saved remote hosts backed by React's `troupe-remote-v1` (v3) `hosts` IndexedDB store.
+// Uses the exact per-host record shape from `src/renderer/lib/saved-hosts.ts` so both
+// clients on the same origin share one host list. Migrates any legacy `troupe.remoteHosts.v1`
+// localStorage entries once without overwriting existing IndexedDB records, then deletes
+// the legacy key after commit.
+// BEGIN savedHostsBridge
+async function installSavedHostsBridge(options = {}) {
+    const LEGACY_STORAGE_KEY = 'troupe.remoteHosts.v1';
+    const ROUTE_KINDS = new Set(['lan', 'tailnet', 'tunnel', 'custom']);
+    const idb = options.indexedDB ?? globalThis.indexedDB;
+    const storage = options.localStorage ?? (() => {
+        try { return globalThis.localStorage; } catch { return null; }
+    })();
+    const openRemoteDb = () => new Promise((resolve, reject) => {
+        if (!idb) {
+            reject(new Error('IndexedDB is unavailable'));
+            return;
+        }
+        const req = idb.open('troupe-remote-v1', 3);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        };
+        req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
+        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+        req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();
+            resolve(db);
+        };
+    });
+    const normalizeRouteUrl = (raw) => {
+        if (typeof raw !== 'string') return null;
+        try {
+            const url = new URL(raw);
+            if (url.protocol === 'ws:') url.protocol = 'http:';
+            else if (url.protocol === 'wss:') url.protocol = 'https:';
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+            if (url.username || url.password) return null;
+            return url.origin;
+        } catch {
+            return null;
+        }
+    };
+    const isFiniteTime = (value) => typeof value === 'number' && Number.isFinite(value);
+    const normalizeRoute = (value) => {
+        if (!value || typeof value !== 'object') return null;
+        const url = normalizeRouteUrl(value.url);
+        if (!url || !ROUTE_KINDS.has(value.kind)) return null;
+        if (value.source !== 'advertised' && value.source !== 'manual') return null;
+        if (!isFiniteTime(value.firstSeenAt) || !isFiniteTime(value.lastSeenAt)) return null;
+        return {
+            url,
+            kind: value.kind,
+            source: value.source,
+            firstSeenAt: value.firstSeenAt,
+            lastSeenAt: value.lastSeenAt,
+        };
+    };
+    const normalizeHint = (value) => {
+        if (!value || typeof value !== 'object') return null;
+        if (!Number.isFinite(value.epoch) || typeof value.routeUrl !== 'string' || !isFiniteTime(value.lastSuccessAt)) {
+            return null;
+        }
+        return {
+            epoch: value.epoch,
+            routeUrl: value.routeUrl,
+            lastSuccessAt: value.lastSuccessAt,
+        };
+    };
+    const normalizeHost = (value) => {
+        if (!value || typeof value !== 'object') return null;
+        if (typeof value.id !== 'string' || value.id.length === 0) return null;
+        if (typeof value.displayName !== 'string') return null;
+        if (value.customDisplayName !== undefined && typeof value.customDisplayName !== 'boolean') return null;
+        if (typeof value.publicSpki !== 'string') return null;
+        if (!Array.isArray(value.routes) || typeof value.archived !== 'boolean') return null;
+        const routes = [];
+        const seen = new Set();
+        for (const rawRoute of value.routes) {
+            const route = normalizeRoute(rawRoute);
+            if (!route || seen.has(route.url)) continue;
+            seen.add(route.url);
+            routes.push(route);
+        }
+        const host = {
+            id: value.id,
+            displayName: value.displayName,
+            ...(value.customDisplayName === true ? { customDisplayName: true } : {}),
+            publicSpki: value.publicSpki,
+            routes,
+            archived: value.archived,
+        };
+        if (value.credentials && typeof value.credentials === 'object') {
+            const slot = {};
+            if (typeof value.credentials.credentialRef === 'string') {
+                slot.credentialRef = value.credentials.credentialRef;
+            }
+            host.credentials = slot;
+        }
+        if (Array.isArray(value.networkHints)) {
+            const hints = value.networkHints.map(normalizeHint).filter(Boolean);
+            if (hints.length > 0) host.networkHints = hints;
+        }
+        return host;
+    };
+
+    const hosts = new Map();
+    let memoryOnly = !idb;
+    let tail = Promise.resolve();
+    const enqueue = (operation) => {
+        const result = tail.then(operation);
+        tail = result.then(() => {}, () => {});
+        return result;
+    };
+    const fallback = () => {
+        if (!memoryOnly) {
+            console.warn('troupe: saved host storage unavailable; using page memory');
+        }
+        memoryOnly = true;
+    };
+
+    if (!memoryOnly) {
+        try {
+            const db = await openRemoteDb();
+            try {
+                const rows = await new Promise((resolve, reject) => {
+                    const req = db.transaction('hosts', 'readonly').objectStore('hosts').getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+                });
+                for (const raw of rows) {
+                    const host = normalizeHost(raw);
+                    if (host) hosts.set(host.id, host);
+                }
+            } finally {
+                db.close();
+            }
+        } catch {
+            fallback();
+        }
+    }
+
+    // One-time migration from legacy `troupe.remoteHosts.v1` localStorage map into
+    // shared IDB `hosts` store without overwriting existing records.
+    let legacyRaw = null;
+    try {
+        legacyRaw = storage?.getItem(LEGACY_STORAGE_KEY) ?? null;
+    } catch {
+        legacyRaw = null;
+    }
+    if (legacyRaw !== null) {
+        const legacyHosts = [];
+        try {
+            const parsed = JSON.parse(legacyRaw);
+            const entries = Array.isArray(parsed)
+                ? parsed
+                : parsed && typeof parsed === 'object' && parsed.hosts && typeof parsed.hosts === 'object'
+                    ? Object.values(parsed.hosts)
+                    : [];
+            for (const entry of entries) {
+                const host = normalizeHost(entry);
+                if (host && !hosts.has(host.id)) legacyHosts.push(host);
+            }
+        } catch {
+            // Corrupt legacy payload: still drop the obsolete key when IDB is healthy.
+        }
+
+        if (memoryOnly) {
+            for (const host of legacyHosts) {
+                if (!hosts.has(host.id)) hosts.set(host.id, host);
+            }
+        } else {
+            let migrationCommitted = true;
+            if (legacyHosts.length > 0) {
+                try {
+                    const db = await openRemoteDb();
+                    try {
+                        const existingInTx = new Map();
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('hosts', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            const store = tx.objectStore('hosts');
+                            for (const candidate of legacyHosts) {
+                                const read = store.get(candidate.id);
+                                read.onsuccess = () => {
+                                    if (read.result === undefined) {
+                                        store.put(candidate);
+                                        existingInTx.set(candidate.id, candidate);
+                                    } else {
+                                        const current = normalizeHost(read.result);
+                                        if (current) existingInTx.set(current.id, current);
+                                    }
+                                };
+                                read.onerror = () => reject(read.error || new Error('IndexedDB read failed'));
+                            }
+                        });
+                        for (const [id, host] of existingInTx) {
+                            if (!hosts.has(id)) hosts.set(id, host);
+                        }
+                    } finally {
+                        db.close();
+                    }
+                } catch (error) {
+                    migrationCommitted = false;
+                    console.warn('troupe: could not migrate legacy saved hosts into IndexedDB', error);
+                }
+            }
+            if (migrationCommitted) {
+                try {
+                    storage?.removeItem(LEGACY_STORAGE_KEY);
+                } catch {
+                    // Ignore storage restrictions.
+                }
+            }
+        }
+    }
+
+    const api = {
+        snapshotJson() {
+            const out = {};
+            for (const [id, host] of hosts) out[id] = host;
+            return JSON.stringify({ hosts: out });
+        },
+        put(hostJson) {
+            let parsed;
+            try {
+                parsed = typeof hostJson === 'string' ? JSON.parse(hostJson) : hostJson;
+            } catch {
+                return false;
+            }
+            const host = normalizeHost(parsed);
+            if (!host) return false;
+            hosts.set(host.id, host);
+            if (!memoryOnly) {
+                void enqueue(async () => {
+                    try {
+                        const db = await openRemoteDb();
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const tx = db.transaction('hosts', 'readwrite');
+                                tx.oncomplete = () => resolve();
+                                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                                tx.objectStore('hosts').put(host);
+                            });
+                        } finally {
+                            db.close();
+                        }
+                    } catch (error) {
+                        console.warn('troupe: could not persist saved host to IndexedDB', error);
+                        fallback();
+                    }
+                });
+            }
+            return true;
+        },
+        deleteAsync(hostId) {
+            return enqueue(async () => {
+                if (idb) {
+                    const db = await openRemoteDb();
+                    try {
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('hosts', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            tx.objectStore('hosts').delete(hostId);
+                        });
+                    } finally {
+                        db.close();
+                    }
+                }
+                hosts.delete(hostId);
+                return true;
+            });
+        },
+        flush() {
+            return tail;
+        },
+        isMemoryOnly() {
+            return memoryOnly;
+        },
+    };
+    globalThis.TROUPE_HOSTS = api;
+    return api;
+}
+// END savedHostsBridge
+
 // Device credentials use the React client's IndexedDB database and object store. Private keys
 // are non-extractable CryptoKey objects and never enter the wasm linear memory; wasm sees only
 // public metadata and asks this bridge to sign each pinned challenge.
@@ -106,18 +399,24 @@ async function installDeviceBridge() {
     if (!globalThis.indexedDB || !globalThis.crypto?.subtle) return;
     const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
         .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    const openKeys = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open('troupe-remote-v1', 2);
+    const openRemoteDb = () => new Promise((resolve, reject) => {
+        const req = indexedDB.open('troupe-remote-v1', 3);
         req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
             if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
         };
         req.onerror = () => reject(req.error);
-        req.onsuccess = () => resolve(req.result);
+        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+        req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();
+            resolve(db);
+        };
     });
     const transact = async (mode, operation) => {
-        const db = await openKeys();
+        const db = await openRemoteDb();
         try {
             return await new Promise((resolve, reject) => {
                 const transaction = db.transaction('keys', mode);
@@ -125,15 +424,15 @@ async function installDeviceBridge() {
                 let result;
                 if (req) req.onsuccess = () => { result = req.result; };
                 transaction.oncomplete = () => resolve(result);
-                transaction.onabort = () => reject(transaction.error);
-                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error || new Error('IndexedDB transaction aborted'));
+                transaction.onerror = () => reject(transaction.error || new Error('IndexedDB transaction failed'));
             });
         } finally {
             db.close();
         }
     };
     const loadRows = async () => {
-        const db = await openKeys();
+        const db = await openRemoteDb();
         try {
             return await new Promise((resolve, reject) => {
                 const rows = [];
@@ -217,6 +516,13 @@ async function installDeviceBridge() {
                 console.warn('troupe: could not clear the device credential', error);
             });
         },
+        async clearAsync(hostId) {
+            await transact('readwrite', (store) => store.delete(hostId));
+            const record = records.get(hostId);
+            records.delete(hostId);
+            if (record?.publicSpki) keysByPublic.delete(record.publicSpki);
+            return true;
+        },
         sign(publicSpki, transcript) {
             const privateKey = keysByPublic.get(publicSpki);
             if (!privateKey) return Promise.resolve(null);
@@ -230,11 +536,780 @@ async function installDeviceBridge() {
 }
 // END deviceBridge
 
+// Offline chat cache backed by React's `troupe-remote-v1` (v3) `chats` IndexedDB store.
+// Enforces the same 50 MiB byte budget, cross-host LRU eviction, QuotaExceededError recovery,
+// serialized single-row writes, and durable host deletion without localStorage serialization.
+// Also serves Rune's push-cache `getJson`/`remove` reads and deletes for cold deep links.
+// BEGIN offlineChatsBridge
+async function installOfflineChatsBridge(options = {}) {
+    const budget = typeof options.budget === 'number' && options.budget > 0
+        ? options.budget
+        : 50 * 1024 * 1024;
+    const idb = options.indexedDB ?? globalThis.indexedDB;
+    const openRemoteDb = () => new Promise((resolve, reject) => {
+        if (!idb) {
+            reject(new Error('IndexedDB is unavailable'));
+            return;
+        }
+        const req = idb.open('troupe-remote-v1', 3);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        };
+        req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
+        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+        req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();
+            resolve(db);
+        };
+    });
+
+    const memory = new Map();
+    let memoryOnly = !idb;
+    let tail = Promise.resolve();
+    let clock = 0;
+    const key = (hostId, chatId) => JSON.stringify([hostId, chatId]);
+    const enqueue = (operation) => {
+        const result = tail.then(operation);
+        tail = result.then(() => {}, () => {});
+        return result;
+    };
+    const fallback = () => {
+        if (!memoryOnly) {
+            console.warn('troupe: offline chat storage unavailable; using bounded page memory');
+        }
+        memoryOnly = true;
+    };
+    const pruneMemory = () => {
+        let total = 0;
+        for (const row of memory.values()) total += row.bytes;
+        if (total <= budget) return;
+        const ordered = [...memory.values()].sort((a, b) => a.accessed - b.accessed);
+        for (const row of ordered) {
+            if (total <= budget) break;
+            memory.delete(key(row.hostId, row.chatId));
+            total -= row.bytes;
+        }
+    };
+    const withBudgetLock = (operation) => {
+        if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+            return navigator.locks.request('troupe-offline-chat-budget', operation);
+        }
+        return operation();
+    };
+    const writeBudgeted = async (row, evictAll) => {
+        if (row.bytes > budget) return false;
+        const db = await openRemoteDb();
+        try {
+            return await new Promise((resolve, reject) => {
+                const tx = db.transaction('chats', 'readwrite');
+                tx.oncomplete = () => resolve(true);
+                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                const store = tx.objectStore('chats');
+                const read = store.getAll();
+                read.onsuccess = () => {
+                    const rows = (read.result || [])
+                        .filter((r) => r.hostId !== row.hostId || r.chatId !== row.chatId)
+                        .sort((a, b) => a.accessed - b.accessed);
+                    let total = rows.reduce((sum, r) => sum + (r.bytes || 0), row.bytes);
+                    for (const victim of rows) {
+                        if (!evictAll && total <= budget) break;
+                        store.delete([victim.hostId, victim.chatId]);
+                        total -= victim.bytes || 0;
+                    }
+                    store.put(row);
+                };
+                read.onerror = () => reject(read.error || new Error('IndexedDB read failed'));
+            });
+        } finally {
+            db.close();
+        }
+    };
+    const persistRow = (row) => withBudgetLock(async () => {
+        if (memoryOnly || row.bytes > budget) return false;
+        try {
+            try {
+                return await writeBudgeted(row, false);
+            } catch (error) {
+                if (!(error && typeof error === 'object' && error.name === 'QuotaExceededError')) {
+                    throw error;
+                }
+                // Evict disposable chat rows only; hosts and keys stores remain untouched.
+                return await writeBudgeted(row, true);
+            }
+        } catch {
+            fallback();
+            return false;
+        }
+    });
+
+    if (!memoryOnly) {
+        try {
+            const db = await openRemoteDb();
+            try {
+                const rows = await new Promise((resolve, reject) => {
+                    const req = db.transaction('chats', 'readonly').objectStore('chats').getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+                });
+                for (const row of rows) {
+                    if (!row || typeof row.hostId !== 'string' || typeof row.chatId !== 'string' || typeof row.json !== 'string') {
+                        continue;
+                    }
+                    const bytes = typeof row.bytes === 'number'
+                        ? row.bytes
+                        : new TextEncoder().encode(row.json).byteLength;
+                    const accessed = typeof row.accessed === 'number' ? row.accessed : 0;
+                    if (accessed > clock) clock = accessed;
+                    memory.set(key(row.hostId, row.chatId), {
+                        hostId: row.hostId,
+                        chatId: row.chatId,
+                        json: row.json,
+                        bytes,
+                        accessed,
+                    });
+                }
+                pruneMemory();
+            } finally {
+                db.close();
+            }
+        } catch {
+            fallback();
+        }
+    }
+
+    // Drop legacy whole-cache localStorage key if a previous build created it.
+    try {
+        globalThis.localStorage?.removeItem('troupe.offlineChats.v1');
+    } catch {
+        // Ignore storage restrictions.
+    }
+
+    const patchSummaryJson = (existingJson, title, updatedAt) => {
+        let parsed;
+        try {
+            parsed = JSON.parse(existingJson);
+        } catch {
+            return null;
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+        let changed = false;
+        const cleanTitle = typeof title === 'string' && title.trim().length > 0 ? title : null;
+        const cleanUpdatedAt = typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt > 0
+            ? updatedAt
+            : null;
+        const hasMetadata = parsed.metadata && typeof parsed.metadata === 'object' && !Array.isArray(parsed.metadata);
+        if (cleanTitle !== null) {
+            if (hasMetadata) {
+                if (parsed.metadata.title !== cleanTitle) {
+                    parsed.metadata.title = cleanTitle;
+                    changed = true;
+                }
+            } else if (parsed.title !== cleanTitle) {
+                parsed.title = cleanTitle;
+                changed = true;
+            }
+        }
+        if (cleanUpdatedAt !== null) {
+            if (hasMetadata) {
+                if (parsed.metadata.lastActivityAt !== cleanUpdatedAt) {
+                    parsed.metadata.lastActivityAt = cleanUpdatedAt;
+                    changed = true;
+                }
+            } else if (parsed.updatedAt !== cleanUpdatedAt) {
+                parsed.updatedAt = cleanUpdatedAt;
+                changed = true;
+            }
+        }
+        return changed ? JSON.stringify(parsed) : null;
+    };
+
+    const api = {
+        budget,
+        snapshotJson() {
+            const out = [];
+            for (const row of memory.values()) {
+                out.push({
+                    hostId: row.hostId,
+                    chatId: row.chatId,
+                    json: row.json,
+                    accessed: row.accessed,
+                });
+            }
+            return JSON.stringify(out);
+        },
+        put(hostId, chatId, payloadJson) {
+            if (!hostId || hostId === 'local' || !chatId || typeof payloadJson !== 'string') {
+                return false;
+            }
+            try {
+                const parsed = JSON.parse(payloadJson);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.exhausted === 'boolean') {
+                    return false;
+                }
+            } catch {
+                // Non-JSON payloads still obey the byte budget below.
+            }
+            const bytes = new TextEncoder().encode(payloadJson).byteLength;
+            if (bytes > budget) return false;
+            clock = Math.max(Date.now(), clock + 1);
+            const row = { hostId, chatId, json: payloadJson, bytes, accessed: clock };
+            memory.delete(key(hostId, chatId));
+            memory.set(key(hostId, chatId), row);
+            pruneMemory();
+            void enqueue(() => persistRow(row));
+            return true;
+        },
+        updateSummary(hostId, chatId, title, updatedAt) {
+            if (!hostId || hostId === 'local' || !chatId) return false;
+            const k = key(hostId, chatId);
+            const existing = memory.get(k);
+            // Never create synthetic summary-only rows or overwrite full payloads with
+            // text-only reconstructions: only patch summary metadata on existing rows.
+            if (!existing) return false;
+            const nextJson = patchSummaryJson(existing.json, title, updatedAt);
+            if (nextJson === null) return false;
+            const bytes = new TextEncoder().encode(nextJson).byteLength;
+            if (bytes > budget) return false;
+            clock = Math.max(Date.now(), clock + 1);
+            const nextRow = { ...existing, json: nextJson, bytes, accessed: clock };
+            memory.set(k, nextRow);
+            pruneMemory();
+            if (!memoryOnly) {
+                void enqueue(() => withBudgetLock(async () => {
+                    if (memoryOnly) return false;
+                    try {
+                        const db = await openRemoteDb();
+                        let patched = null;
+                        try {
+                            patched = await new Promise((resolve, reject) => {
+                                const req = db.transaction('chats', 'readonly').objectStore('chats').get([hostId, chatId]);
+                                req.onsuccess = () => {
+                                    const stored = req.result;
+                                    if (!stored || typeof stored.json !== 'string') {
+                                        resolve(null);
+                                        return;
+                                    }
+                                    const patchedJson = patchSummaryJson(stored.json, title, updatedAt);
+                                    if (patchedJson === null) {
+                                        resolve(null);
+                                        return;
+                                    }
+                                    const patchedBytes = new TextEncoder().encode(patchedJson).byteLength;
+                                    if (patchedBytes > budget) {
+                                        resolve(null);
+                                        return;
+                                    }
+                                    resolve({
+                                        hostId,
+                                        chatId,
+                                        json: patchedJson,
+                                        bytes: patchedBytes,
+                                        accessed: nextRow.accessed,
+                                    });
+                                };
+                                req.onerror = () => reject(req.error || new Error('IndexedDB read failed'));
+                            });
+                        } finally {
+                            db.close();
+                        }
+                        if (!patched) return false;
+                        try {
+                            return await writeBudgeted(patched, false);
+                        } catch (error) {
+                            if (!(error && typeof error === 'object' && error.name === 'QuotaExceededError')) {
+                                throw error;
+                            }
+                            return await writeBudgeted(patched, true);
+                        }
+                    } catch {
+                        fallback();
+                        return false;
+                    }
+                }));
+            }
+            return true;
+        },
+        touch(hostId, chatId) {
+            const k = key(hostId, chatId);
+            const existing = memory.get(k);
+            if (!existing) return false;
+            clock = Math.max(Date.now(), clock + 1);
+            const accessed = clock;
+            memory.set(k, { ...existing, accessed });
+            if (!memoryOnly) {
+                void enqueue(async () => {
+                    try {
+                        const db = await openRemoteDb();
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const tx = db.transaction('chats', 'readwrite');
+                                tx.oncomplete = () => resolve();
+                                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                                const store = tx.objectStore('chats');
+                                const read = store.get([hostId, chatId]);
+                                read.onsuccess = () => {
+                                    if (read.result) store.put({ ...read.result, accessed });
+                                };
+                            });
+                        } finally {
+                            db.close();
+                        }
+                    } catch {
+                        fallback();
+                    }
+                });
+            }
+            return true;
+        },
+        getJson(hostId, chatId) {
+            if (!hostId || !chatId) return null;
+            const row = memory.get(key(hostId, chatId));
+            return row && typeof row.json === 'string' ? row.json : null;
+        },
+        remove(hostId, chatId) {
+            if (!hostId || !chatId) return false;
+            const k = key(hostId, chatId);
+            const removed = memory.delete(k);
+            if (!memoryOnly) {
+                void enqueue(async () => {
+                    try {
+                        const db = await openRemoteDb();
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const tx = db.transaction('chats', 'readwrite');
+                                tx.oncomplete = () => resolve();
+                                tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                                tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                                tx.objectStore('chats').delete([hostId, chatId]);
+                            });
+                        } finally {
+                            db.close();
+                        }
+                    } catch {
+                        fallback();
+                    }
+                });
+            }
+            return removed;
+        },
+        deleteHost(hostId) {
+            return enqueue(async () => {
+                if (idb) {
+                    const db = await openRemoteDb();
+                    try {
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('chats', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            const store = tx.objectStore('chats');
+                            const read = store.getAll();
+                            read.onsuccess = () => {
+                                for (const row of read.result || []) {
+                                    if (row.hostId === hostId) {
+                                        store.delete([row.hostId, row.chatId]);
+                                    }
+                                }
+                            };
+                            read.onerror = () => reject(read.error || new Error('IndexedDB read failed'));
+                        });
+                    } finally {
+                        db.close();
+                    }
+                }
+                for (const [k, row] of memory.entries()) {
+                    if (row.hostId === hostId) memory.delete(k);
+                }
+            });
+        },
+        flush() {
+            return tail;
+        },
+        isMemoryOnly() {
+            return memoryOnly;
+        },
+    };
+    globalThis.TROUPE_OFFLINE_CHATS = api;
+    return api;
+}
+// END offlineChatsBridge
+
+// BEGIN pushBridge
+function installPushBridge(global = globalThis) {
+    const SW_URL = '/sw.js';
+    const SW_SCOPE = '/';
+    const b64urlEncode = (bytes) => {
+        const arr = new Uint8Array(bytes);
+        let binary = '';
+        for (let i = 0; i < arr.length; i += 1) binary += String.fromCharCode(arr[i]);
+        return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    };
+    const b64urlNormalize = (text) =>
+        typeof text === 'string' ? text.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '') : '';
+    const b64urlDecode = (text) => {
+        const normalized = String(text || '').replaceAll('-', '+').replaceAll('_', '/');
+        const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+        const raw = atob(normalized + pad);
+        const out = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+        return out;
+    };
+    const isIos = () => {
+        const nav = global.navigator;
+        if (!nav) return false;
+        const ua = String(nav.userAgent || '');
+        if (/iPad|iPhone|iPod/i.test(ua)) return true;
+        return nav.platform === 'MacIntel' && Number(nav.maxTouchPoints || 0) > 1;
+    };
+    const isStandalone = () => {
+        const nav = global.navigator;
+        if (nav?.standalone === true) return true;
+        try {
+            return Boolean(global.matchMedia?.('(display-mode: standalone)')?.matches);
+        } catch {
+            return false;
+        }
+    };
+    const extractSubscription = (sub) => {
+        if (!sub || typeof sub.endpoint !== 'string' || !sub.endpoint) return null;
+        let p256dh = '';
+        let auth = '';
+        try {
+            const p = typeof sub.getKey === 'function' ? sub.getKey('p256dh') : null;
+            const a = typeof sub.getKey === 'function' ? sub.getKey('auth') : null;
+            if (p) p256dh = b64urlEncode(p);
+            if (a) auth = b64urlEncode(a);
+        } catch {}
+        if (!p256dh || !auth) {
+            const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null;
+            if (!p256dh) p256dh = b64urlNormalize(json?.keys?.p256dh);
+            if (!auth) auth = b64urlNormalize(json?.keys?.auth);
+        }
+        if (!p256dh || !auth) return null;
+        const exp = typeof sub.expirationTime === 'number' && Number.isFinite(sub.expirationTime)
+            ? Math.floor(sub.expirationTime)
+            : null;
+        return { endpoint: sub.endpoint, expirationTime: exp, keys: { p256dh, auth } };
+    };
+    const extractApplicationServerKey = (sub) => {
+        const rawKey = sub?.options?.applicationServerKey;
+        if (!rawKey) return null;
+        try {
+            const bytes = ArrayBuffer.isView(rawKey)
+                ? new Uint8Array(rawKey.buffer, rawKey.byteOffset, rawKey.byteLength)
+                : new Uint8Array(rawKey);
+            return bytes.length > 0 ? b64urlEncode(bytes) : null;
+        } catch {
+            return null;
+        }
+    };
+    const getRegistration = async () => {
+        const sw = global.navigator?.serviceWorker;
+        if (!sw || typeof sw.getRegistration !== 'function') return null;
+        return (await sw.getRegistration(SW_SCOPE)) || (await sw.getRegistration()) || null;
+    };
+    const detect = () => {
+        const nav = global.navigator;
+        const hasNotification = typeof global.Notification !== 'undefined';
+        const permission = hasNotification ? String(global.Notification.permission || 'default') : 'unsupported';
+        return {
+            secureContext: Boolean(global.isSecureContext),
+            isIos: isIos(),
+            isStandalone: isStandalone(),
+            serviceWorker: Boolean(nav && 'serviceWorker' in nav && nav.serviceWorker),
+            pushManager: Boolean('PushManager' in global && global.PushManager),
+            notification: hasNotification,
+            permission,
+            origin: String(global.location?.origin || ''),
+        };
+    };
+
+    let navigateListener = null;
+    const pendingNavigations = [];
+
+    const bridge = {
+        detectJson() {
+            return JSON.stringify(detect());
+        },
+        async requestPermission() {
+            if (typeof global.Notification === 'undefined') return 'unsupported';
+            const current = String(global.Notification.permission || 'default');
+            if (current === 'granted' || current === 'denied') return current;
+            if (typeof global.Notification.requestPermission !== 'function') return 'unsupported';
+            try {
+                return String((await global.Notification.requestPermission()) || 'default');
+            } catch {
+                return 'denied';
+            }
+        },
+        async existingSubscriptionJson() {
+            const origin = String(global.location?.origin || '');
+            try {
+                const reg = await getRegistration();
+                if (!reg?.pushManager || typeof reg.pushManager.getSubscription !== 'function') {
+                    return JSON.stringify({ ok: true, subscription: null, origin });
+                }
+                const sub = await reg.pushManager.getSubscription();
+                if (!sub) {
+                    return JSON.stringify({ ok: true, subscription: null, origin });
+                }
+                const parsed = extractSubscription(sub);
+                if (!parsed) {
+                    return JSON.stringify({ ok: false, message: 'Incomplete push subscription' });
+                }
+                return JSON.stringify({
+                    ok: true,
+                    subscription: parsed,
+                    origin,
+                    applicationServerKey: extractApplicationServerKey(sub),
+                });
+            } catch (error) {
+                return JSON.stringify({
+                    ok: false,
+                    message: String(error?.message || error || 'Could not inspect push subscription'),
+                });
+            }
+        },
+        async subscribe(vapidPublicKey, replaceExpectedEndpoint = null) {
+            try {
+                const env = detect();
+                if (!env.secureContext) {
+                    return JSON.stringify({ ok: false, code: 'insecure', message: 'Secure context required' });
+                }
+                if (env.isIos && !env.isStandalone) {
+                    return JSON.stringify({ ok: false, code: 'ios', message: 'Add to Home Screen required' });
+                }
+                if (!env.serviceWorker || !env.pushManager || !env.notification) {
+                    return JSON.stringify({ ok: false, code: 'unsupported', message: 'Web Push is not supported' });
+                }
+                const permission = await bridge.requestPermission();
+                if (permission !== 'granted') {
+                    return JSON.stringify({ ok: false, code: 'denied', message: 'Notification permission was denied' });
+                }
+                const sw = global.navigator.serviceWorker;
+                let reg = (await getRegistration()) || (await sw.register(SW_URL, { scope: SW_SCOPE }));
+                if (sw.ready) {
+                    try { reg = (await sw.ready) || reg; } catch {}
+                }
+                if (!reg?.pushManager) {
+                    return JSON.stringify({ ok: false, code: 'unsupported', message: 'PushManager is unavailable' });
+                }
+                const expectedReplace = typeof replaceExpectedEndpoint === 'string' && replaceExpectedEndpoint
+                    ? replaceExpectedEndpoint
+                    : null;
+                const appServerKey = b64urlDecode(vapidPublicKey);
+                let sub = typeof reg.pushManager.getSubscription === 'function'
+                    ? await reg.pushManager.getSubscription()
+                    : null;
+                let createdFresh = false;
+                let unsubscribedOldEndpoint = null;
+                if (sub) {
+                    const existingKeyB64 = extractApplicationServerKey(sub);
+                    const sameKey = existingKeyB64 !== null
+                        && existingKeyB64 === b64urlNormalize(vapidPublicKey);
+                    if (expectedReplace !== null) {
+                        if (sub.endpoint !== expectedReplace) {
+                            return JSON.stringify({
+                                ok: false,
+                                code: 'key_mismatch',
+                                endpoint: sub.endpoint,
+                                message: 'The browser push subscription changed before confirmation completed',
+                            });
+                        }
+                        const removed = typeof sub.unsubscribe === 'function'
+                            ? Boolean(await sub.unsubscribe())
+                            : false;
+                        if (!removed) {
+                            return JSON.stringify({
+                                ok: false,
+                                code: 'unsubscribe_failed',
+                                message: 'Browser refused to replace the existing push subscription',
+                            });
+                        }
+                        unsubscribedOldEndpoint = sub.endpoint;
+                        sub = null;
+                    } else if (existingKeyB64 !== null && !sameKey) {
+                        return JSON.stringify({
+                            ok: false,
+                            code: 'key_mismatch',
+                            endpoint: sub.endpoint,
+                            message: 'Another subscription exists with a different application server key',
+                        });
+                    }
+                }
+                if (!sub) {
+                    try {
+                        sub = await reg.pushManager.subscribe({
+                            userVisibleOnly: true,
+                            applicationServerKey: appServerKey,
+                        });
+                        createdFresh = true;
+                    } catch (subError) {
+                        if (unsubscribedOldEndpoint) {
+                            return JSON.stringify({
+                                ok: false,
+                                code: 'subscribe_failed_after_unsubscribe',
+                                endpoint: unsubscribedOldEndpoint,
+                                message: String(subError?.message || subError || 'Subscribe failed after removing prior subscription'),
+                            });
+                        }
+                        throw subError;
+                    }
+                }
+                const parsed = extractSubscription(sub);
+                if (!parsed) {
+                    return JSON.stringify({ ok: false, code: 'invalid', message: 'Incomplete push subscription' });
+                }
+                const reportedKey = extractApplicationServerKey(sub)
+                    || (createdFresh ? b64urlNormalize(vapidPublicKey) : null);
+                return JSON.stringify({
+                    ok: true,
+                    subscription: parsed,
+                    origin: env.origin,
+                    applicationServerKey: reportedKey,
+                });
+            } catch (error) {
+                return JSON.stringify({ ok: false, code: 'failed', message: String(error?.message || error || 'Subscribe failed') });
+            }
+        },
+        async unsubscribe(expectedEndpoint) {
+            try {
+                const reg = await getRegistration();
+                const sub = reg?.pushManager && typeof reg.pushManager.getSubscription === 'function'
+                    ? await reg.pushManager.getSubscription()
+                    : null;
+                if (!sub) {
+                    return JSON.stringify({ ok: true, unsubscribed: true, skipped: false });
+                }
+                if (
+                    typeof expectedEndpoint === 'string'
+                    && expectedEndpoint
+                    && sub.endpoint !== expectedEndpoint
+                ) {
+                    return JSON.stringify({ ok: true, unsubscribed: false, skipped: true });
+                }
+                const unsubscribed = typeof sub.unsubscribe === 'function' ? Boolean(await sub.unsubscribe()) : false;
+                if (!unsubscribed) {
+                    return JSON.stringify({
+                        ok: false,
+                        unsubscribed: false,
+                        skipped: false,
+                        message: 'Browser refused to remove the push subscription.',
+                    });
+                }
+                return JSON.stringify({ ok: true, unsubscribed: true, skipped: false });
+            } catch (error) {
+                return JSON.stringify({
+                    ok: false,
+                    unsubscribed: false,
+                    skipped: false,
+                    message: String(error?.message || error || 'Unsubscribe failed'),
+                });
+            }
+        },
+        onNavigate(cb) {
+            if (typeof cb !== 'function') return;
+            navigateListener = cb;
+            while (pendingNavigations.length > 0) {
+                const next = pendingNavigations.shift();
+                try { cb(JSON.stringify(next)); } catch {}
+            }
+        },
+        navigateTo(url) {
+            if (typeof url !== 'string' || !url) return false;
+            try {
+                const base = global.location?.origin || 'https://troupe.invalid';
+                const parsed = new URL(url, base);
+                if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+                if (typeof global.location?.assign === 'function') {
+                    global.location.assign(parsed.href);
+                    return true;
+                }
+            } catch {}
+            return false;
+        },
+    };
+
+    const parseNavigateMessage = (data) => {
+        if (!data || typeof data !== 'object' || data.type !== 'troupe:push-navigate') return null;
+        let hostId = typeof data.hostId === 'string' && data.hostId.trim() ? data.hostId.trim() : null;
+        let chatId = typeof data.chatId === 'string' && data.chatId.trim() ? data.chatId.trim() : null;
+        if ((!hostId || !chatId) && typeof data.url === 'string') {
+            const raw = data.url;
+            if (raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\')) {
+                try {
+                    const base = global.location?.origin || 'https://troupe.invalid';
+                    const resolved = new URL(raw, base);
+                    if (resolved.origin === base && resolved.search) {
+                        const params = new URLSearchParams(resolved.search);
+                        if (!hostId) hostId = params.get('host')?.trim() || null;
+                        if (!chatId) chatId = params.get('chat')?.trim() || null;
+                    }
+                } catch {}
+            }
+        }
+        if (!hostId && !chatId) return null;
+        return { hostId, chatId };
+    };
+
+    const swContainer = global.navigator?.serviceWorker;
+    if (swContainer && typeof swContainer.addEventListener === 'function') {
+        swContainer.addEventListener('message', (event) => {
+            const target = parseNavigateMessage(event?.data);
+            if (!target) return;
+            const replyPort = event?.ports?.[0];
+            if (replyPort && typeof replyPort.postMessage === 'function') {
+                try { replyPort.postMessage({ type: 'troupe:push-navigate-ack' }); } catch {}
+            }
+            if (navigateListener) {
+                try { navigateListener(JSON.stringify(target)); } catch {}
+            } else {
+                pendingNavigations.push(target);
+            }
+        });
+    }
+    if (swContainer) {
+        const announceRune = (worker) => {
+            try { worker?.postMessage?.({ type: 'troupe:client-ready', client: 'rune' }); } catch {}
+        };
+        if (swContainer.controller) {
+            announceRune(swContainer.controller);
+        } else if (swContainer.ready && typeof swContainer.ready.then === 'function') {
+            void swContainer.ready.then((reg) => announceRune(reg?.active)).catch(() => {});
+        }
+    }
+
+    global.TROUPE_PUSH = bridge;
+    return bridge;
+}
+// END pushBridge
+
 try {
+    try {
+        await installSavedHostsBridge();
+    } catch (error) {
+        console.warn('troupe: saved host storage is unavailable', error);
+    }
     try {
         await installDeviceBridge();
     } catch (error) {
         console.warn('troupe: device credential storage is unavailable', error);
+    }
+    try {
+        await installOfflineChatsBridge();
+    } catch (error) {
+        console.warn('troupe: offline chat cache storage is unavailable', error);
+    }
+    try {
+        installPushBridge(globalThis);
+    } catch (error) {
+        console.warn('troupe: web push bridge is unavailable', error);
     }
     await startPage({
         init,

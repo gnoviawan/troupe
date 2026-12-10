@@ -31,6 +31,12 @@ pub struct Device {
     pub approval_code_hash: Option<String>,
     #[serde(default)]
     pub origin: DeviceOrigin,
+    /// Legacy browser `deviceId` presented when this device enrolled with the
+    /// legacy shared token. Bound server-side at enrollment and immutable once
+    /// recorded so `store_migrate_legacy_device` only ever migrates this
+    /// device's own legacy partition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_device_id: Option<String>,
 }
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Device([REDACTED])") }

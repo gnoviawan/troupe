@@ -1,10 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
 import { getActiveRemoteHttpBase } from '@/lib/active-remote-route'
-import { getActiveHostId } from '@/lib/host-context'
-import { resolveRemoteOrLocalAuthHeaders, serverBase } from '@/lib/ipc/http'
+import { hasHttpAuth } from '@/lib/device-session'
+import { fetchServerWithAuth, resolveRemoteOrLocalAuthHeaders, serverBase } from '@/lib/ipc/http'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { authHeader } from '@/lib/web-auth-token'
 
 function saveError(reason: unknown): Error {
   if (
@@ -29,12 +28,15 @@ export const factoryKeyApi = {
       return invoke<boolean>('acp_factory_key_status')
     }
     const isRemote = Boolean(getActiveRemoteHttpBase())
-    const usesDeviceAuth = isRemote || getActiveHostId() !== 'local'
-    const headers = usesDeviceAuth ? await resolveRemoteOrLocalAuthHeaders(true) : authHeader()
-    if (!headers || (!isRemote && !headers.Authorization)) return false
-    const response = await fetch(`${serverBase()}/acp/factory-key`, { headers })
+    const authed = isRemote
+      ? Boolean(await resolveRemoteOrLocalAuthHeaders(true))
+      : await hasHttpAuth()
+    if (!authed) return false
+    const response = await fetchServerWithAuth('/acp/factory-key', (auth) => ({
+      headers: auth
+    }))
     if (!response.ok) {
-      if (usesDeviceAuth && (response.status === 401 || response.status === 403)) return false
+      if (isRemote && (response.status === 401 || response.status === 403)) return false
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
     const body = (await response.json()) as { configured: boolean }
@@ -52,25 +54,28 @@ export const factoryKeyApi = {
       return
     }
     // Never send a credential to an unsecured or unauthenticated web host.
+    const base = serverBase()
+    const targetUrl = new URL(`${base}/acp/factory-key`, window.location.origin)
     if (
-      window.location.protocol !== 'https:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1' &&
-      window.location.hostname !== '[::1]'
+      targetUrl.protocol !== 'https:' &&
+      targetUrl.hostname !== 'localhost' &&
+      targetUrl.hostname !== '127.0.0.1' &&
+      targetUrl.hostname !== '[::1]'
     ) {
       throw new Error('Connect to Troupe over HTTPS to send a Factory API key.')
     }
     const isRemote = Boolean(getActiveRemoteHttpBase())
-    const usesDeviceAuth = isRemote || getActiveHostId() !== 'local'
-    const headers = usesDeviceAuth ? await resolveRemoteOrLocalAuthHeaders(true) : authHeader()
-    if (!headers || (!isRemote && !headers.Authorization)) {
+    const authed = isRemote
+      ? Boolean(await resolveRemoteOrLocalAuthHeaders(true))
+      : await hasHttpAuth()
+    if (!authed) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await fetch(`${serverBase()}/acp/factory-key`, {
+    const response = await fetchServerWithAuth('/acp/factory-key', (auth) => ({
       method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
+      headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ config, key: key.trim() })
-    })
+    }))
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
         throw new Error('Sign in to the Troupe server before entering an API key.')

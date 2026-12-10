@@ -29,8 +29,9 @@ use tokio_tungstenite::{
 };
 
 use crate::remote::connect_service::{
-    allowed_app_origins_for_config, normalized_key, now_ms, poll_headless_link_once,
-    runtime_for_dir, send_heartbeat, sign_relay_host_auth,
+    allowed_app_origins_for_config, clear_pending_headless_if_matching, normalized_key, now_ms,
+    poll_headless_link_once, retry_pending_unlink, runtime_for_dir, send_heartbeat,
+    sign_relay_host_auth,
 };
 use crate::remote::e2ee::{E2eeClientFrame, HostE2eePending};
 use crate::web::auth::{
@@ -44,6 +45,8 @@ const RECONNECT_BACKOFF: Duration = Duration::from_secs(2);
 const CLI_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const TRANSIENT_POLL_BACKOFF_SECS: &[u64] = &[2, 4, 8, 15];
 const RELAY_FORWARDED_IP: &str = "203.0.113.1";
+const RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+const PENDING_UNLINK_RETRY: Duration = Duration::from_secs(60);
 
 struct AbortOnDrop(Option<JoinHandle<()>>);
 
@@ -327,6 +330,7 @@ async fn run_daemon_loop(
     let mut wake_rx = rt.wake.subscribe();
     let mut pending_transient_streak: usize = 0;
     let mut next_pending_poll_at = tokio::time::Instant::now();
+    let mut next_unlink_retry_at = tokio::time::Instant::now();
 
     loop {
         if *stop_rx.borrow() {
@@ -338,9 +342,17 @@ async fn run_daemon_loop(
 
         if !cfg.linked || cfg.host_link_token.is_none() {
             rt.relay_connected.store(false, Ordering::Relaxed);
+            if cfg.pending_unlink.is_some() && tokio::time::Instant::now() >= next_unlink_retry_at {
+                tokio::select! {
+                    _ = wait_stopped(&mut stop_rx) => break,
+                    done = retry_pending_unlink(&state_dir) => if !done {
+                        next_unlink_retry_at = tokio::time::Instant::now() + PENDING_UNLINK_RETRY;
+                    },
+                }
+            }
             if let Some(pending) = PendingHeadlessRequest::load(&state_dir) {
                 if now_ms() >= pending.expires_at_ms {
-                    PendingHeadlessRequest::clear(&state_dir);
+                    clear_pending_headless_if_matching(&state_dir, &pending.request_id);
                     pending_transient_streak = 0;
                 } else if tokio::time::Instant::now() >= next_pending_poll_at {
                     let poll_fut = poll_headless_link_once(
@@ -518,14 +530,16 @@ async fn run_relay_session(
                 let latest = ConnectConfigFile::load_or_default(state_dir);
                 *rt.linked_app_origins.lock() = allowed_app_origins_for_config(&latest);
                 if LinkFingerprint::from_cfg(&latest) != initial_fp {
-                    let _ = relay_sink.send(WsMessage::Close(None)).await;
+                    let _ = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Close(None))).await;
                     return Ok(RelayExit::ConfigChanged);
                 }
             }
             Some(frame) = out_rx.recv() => {
                 if let Ok(json) = serde_json::to_string(&frame) {
-                    if relay_sink.send(WsMessage::Text(json.into())).await.is_err() {
-                        return Err("relay socket write failed".into());
+                    let sent = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Text(json.into()))).await;
+                    if !matches!(sent, Ok(Ok(()))) {
+                        log::warn!("Troupe Connect relay write failed or timed out; reconnecting");
+                        return Err("relay socket write failed or timed out".into());
                     }
                 }
             }
@@ -564,7 +578,12 @@ async fn run_relay_session(
                             ControlFrame::HttpRes { .. } => {}
                         }
                     }
-                    WsMessage::Ping(payload) => { let _ = relay_sink.send(WsMessage::Pong(payload)).await; }
+                    WsMessage::Ping(payload) => {
+                        let sent = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Pong(payload))).await;
+                        if !matches!(sent, Ok(Ok(()))) {
+                            return Err("relay socket pong failed or timed out".into());
+                        }
+                    }
                     WsMessage::Close(_) => return Ok(RelayExit::Closed),
                     _ => {}
                 }

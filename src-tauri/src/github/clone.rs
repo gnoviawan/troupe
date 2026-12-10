@@ -336,14 +336,10 @@ pub fn registered_repo_slugs(registry: &ProjectRegistry) -> Vec<String> {
 }
 
 #[derive(Deserialize)]
-struct GhOwner {
-    login: String,
-}
+struct GhOwner { login: String, #[serde(rename = "type", default)] kind: String }
 
 #[derive(Deserialize)]
-struct GhBranchRef {
-    name: String,
-}
+struct GhBranchRef { name: String }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -356,29 +352,87 @@ struct GhRepoItem {
     description: Option<String>,
 }
 
-async fn try_list_via_gh() -> Option<Vec<GhRepoItem>> {
-    let mut cmd = Command::new("gh");
-    cmd.args([
-        "repo",
-        "list",
-        "--json",
-        "nameWithOwner,name,owner,defaultBranchRef,isPrivate,description",
-        "--limit",
-        "100",
-    ])
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::null())
-    .env("GH_PROMPT_DISABLED", "1");
-    crate::process_util::background_command_hygiene(&mut cmd);
-    let output = tokio::time::timeout(GH_LIST_TIMEOUT, cmd.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
-        return None;
+#[derive(Deserialize)]
+struct GhApiRepoItem {
+    full_name: String,
+    owner: Option<GhOwner>,
+    default_branch: Option<String>,
+    #[serde(default)]
+    private: bool,
+    description: Option<String>,
+    #[allow(dead_code)]
+    updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ListedGhRepo {
+    pub full_name: String,
+    pub owner: String,
+    pub name: String,
+    pub default_branch: String,
+    pub is_private: bool,
+    pub description: Option<String>,
+    pub user_owned: bool,
+}
+
+pub(crate) fn parse_gh_api_repos(bytes: &[u8]) -> Option<Vec<ListedGhRepo>> {
+    let raw = serde_json::from_slice::<Vec<GhApiRepoItem>>(bytes).ok()?;
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        let Ok((slug_owner, name)) = validate_repo_slug(&item.full_name) else { continue };
+        let user_owned = item.owner.as_ref().is_some_and(|o| o.kind.eq_ignore_ascii_case("User"));
+        let owner = item.owner.map(|o| o.login).unwrap_or(slug_owner);
+        out.push(ListedGhRepo {
+            full_name: item.full_name,
+            owner,
+            name,
+            default_branch: item.default_branch.filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "main".into()),
+            is_private: item.private,
+            description: item.description.filter(|d| !d.trim().is_empty()),
+            user_owned,
+        });
     }
-    serde_json::from_slice::<Vec<GhRepoItem>>(&output.stdout).ok()
+    Some(out)
+}
+
+pub(crate) fn parse_gh_list_repos(bytes: &[u8]) -> Option<Vec<ListedGhRepo>> {
+    let raw = serde_json::from_slice::<Vec<GhRepoItem>>(bytes).ok()?;
+    Some(raw.into_iter().map(|item| ListedGhRepo {
+        full_name: item.name_with_owner,
+        owner: item.owner.login,
+        name: item.name,
+        default_branch: item.default_branch_ref.map(|b| b.name).filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "main".into()),
+        is_private: item.is_private,
+        description: item.description.filter(|d| !d.trim().is_empty()),
+        user_owned: true,
+    }).collect())
+}
+
+async fn run_gh_stdout(args: &[&str]) -> Option<Vec<u8>> {
+    let mut cmd = Command::new("gh");
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .env("GH_PROMPT_DISABLED", "1");
+    crate::process_util::background_command_hygiene(&mut cmd);
+    let out = tokio::time::timeout(GH_LIST_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+async fn try_list_via_gh() -> Option<Vec<ListedGhRepo>> {
+    if let Some(bytes) = run_gh_stdout(&[
+        "api",
+        "user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
+    ]).await {
+        if let Some(repos) = parse_gh_api_repos(&bytes) {
+            return Some(repos);
+        }
+    }
+    let bytes = run_gh_stdout(&[
+        "repo", "list", "--json", "nameWithOwner,name,owner,defaultBranchRef,isPrivate,description", "--limit", "100",
+    ]).await?;
+    parse_gh_list_repos(&bytes)
 }
 
 pub async fn list_accessible_repos(
@@ -386,70 +440,49 @@ pub async fn list_accessible_repos(
     linked_login: Option<String>,
 ) -> GithubReposReply {
     let registered = registered_repo_projects(registry);
-    if let Some(gh_items) = try_list_via_gh().await {
-        let mut seen = BTreeMap::new();
-        let mut repos = Vec::with_capacity(gh_items.len() + registered.len());
-        let first_owner = gh_items.first().map(|i| i.owner.login.clone());
-        for item in gh_items {
-            let key = item.name_with_owner.to_ascii_lowercase();
-            let existing = registered.get(&key);
-            seen.insert(key, ());
-            repos.push(GithubAccessibleRepo {
-                full_name: item.name_with_owner,
-                owner: item.owner.login,
-                name: item.name,
-                default_branch: item
-                    .default_branch_ref
-                    .map(|b| b.name)
-                    .unwrap_or_else(|| "main".to_string()),
-                is_private: item.is_private,
-                description: item.description.filter(|d| !d.trim().is_empty()),
-                local_project_id: existing.map(|(_, p)| p.id.clone()),
-                local_path: existing.and_then(|(_, p)| p.path.clone()),
-            });
-        }
-        for (key, (slug, project)) in &registered {
-            if seen.contains_key(key) {
-                continue;
-            }
-            if let Ok((owner, name)) = validate_repo_slug(slug) {
-                repos.push(GithubAccessibleRepo {
-                    full_name: slug.clone(),
-                    owner,
-                    name,
-                    default_branch: "main".to_string(),
-                    is_private: false,
-                    description: None,
-                    local_project_id: Some(project.id.clone()),
-                    local_path: project.path.clone(),
-                });
-            }
-        }
-        return GithubReposReply {
-            repos,
-            login: linked_login.or(first_owner),
-        };
+    let gh_items = try_list_via_gh().await.unwrap_or_default();
+    let mut seen = BTreeMap::new();
+    let mut repos = Vec::with_capacity(gh_items.len() + registered.len());
+    let first_owner = gh_items
+        .iter()
+        .find(|i| i.user_owned)
+        .or_else(|| gh_items.first())
+        .map(|i| i.owner.clone());
+    for item in gh_items {
+        let key = item.full_name.to_ascii_lowercase();
+        let existing = registered.get(&key);
+        seen.insert(key, ());
+        repos.push(GithubAccessibleRepo {
+            full_name: item.full_name,
+            owner: item.owner,
+            name: item.name,
+            default_branch: item.default_branch,
+            is_private: item.is_private,
+            description: item.description,
+            local_project_id: existing.map(|(_, p)| p.id.clone()),
+            local_path: existing.and_then(|(_, p)| p.path.clone()),
+        });
     }
-
-    let repos = registered
-        .into_values()
-        .filter_map(|(slug, project)| {
-            let (owner, name) = validate_repo_slug(&slug).ok()?;
-            Some(GithubAccessibleRepo {
-                full_name: slug,
+    for (key, (slug, project)) in &registered {
+        if seen.contains_key(key) {
+            continue;
+        }
+        if let Ok((owner, name)) = validate_repo_slug(slug) {
+            repos.push(GithubAccessibleRepo {
+                full_name: slug.clone(),
                 owner,
                 name,
                 default_branch: "main".to_string(),
                 is_private: false,
                 description: None,
-                local_project_id: Some(project.id),
-                local_path: project.path,
-            })
-        })
-        .collect();
+                local_project_id: Some(project.id.clone()),
+                local_path: project.path.clone(),
+            });
+        }
+    }
     GithubReposReply {
         repos,
-        login: linked_login,
+        login: linked_login.or(first_owner),
     }
 }
 
@@ -485,18 +518,11 @@ async fn ensure_git_installed() -> Result<(), (String, String)> {
     crate::process_util::background_command_hygiene(&mut cmd);
     match cmd.status().await {
         Ok(status) if status.success() => Ok(()),
-        Ok(_) => Err((
-            "GIT_NOT_INSTALLED".to_string(),
-            "Git is not working on this computer yet. Reinstall Git and try again.".to_string(),
-        )),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err((
-            "GIT_NOT_INSTALLED".to_string(),
-            "Git is not installed on this computer yet. Install Git and try again.".to_string(),
-        )),
-        Err(err) => Err((
-            "GIT_NOT_INSTALLED".to_string(),
-            format!("Unable to run Git on this computer: {err}"),
-        )),
+        Ok(_) => Err(("GIT_NOT_INSTALLED".into(), "Git is not working on this computer yet. Reinstall Git and try again.".into())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Err(("GIT_NOT_INSTALLED".into(), "Git is not installed on this computer yet. Install Git and try again.".into()))
+        }
+        Err(err) => Err(("GIT_NOT_INSTALLED".into(), format!("Unable to run Git on this computer: {err}"))),
     }
 }
 

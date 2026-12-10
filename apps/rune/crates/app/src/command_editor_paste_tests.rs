@@ -83,3 +83,50 @@ fn an_editor_paste_answered_after_the_command_started_does_not_reach_the_running
     assert!(writes(&rt).is_empty(), "the late editor paste is dropped, not typed into the running command");
 }
 
+/// On the web the editor's drawn caret turns the page's input method on, so Ctrl+V reaches
+/// Rune as the browser's paste event, with no field focused, not as a key (#2700).
+#[test]
+fn a_browser_paste_while_the_editor_has_focus_lands_in_the_draft() {
+    let mut rt = at_prompt();
+    assert_eq!(rt.presented_focus_key(), Some("command-editor-pty-1"));
+    rt.paste("echo ctrlv-qa");
+    rt.frame(0.06);
+    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo ctrlv-qa");
+    rt.paste("echo ctrlv-qa");
+    rt.frame(0.08);
+    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo ctrlv-qaecho ctrlv-qa", "a second paste doubles it");
+    assert!(writes(&rt).is_empty(), "the paste stays in the draft");
+}
+
+/// The window takes a paste only while the editor has focus: elsewhere an unclaimed Ctrl+V
+/// stays a plain key, with no clipboard read (on the web, the browser's permission prompt).
+#[test]
+fn the_window_paste_follows_the_editors_focus() {
+    let mut rt = at_prompt();
+    assert_eq!(rt.state.terms.editor.has_focus.as_deref(), Some("pty-1"));
+    let (x, y) = rt.find("tab-term-pty-1").expect("the tab");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.06);
+    assert_ne!(rt.presented_focus_key(), Some("command-editor-pty-1"));
+    assert_eq!(rt.state.terms.editor.has_focus, None);
+    rt.paste("echo away");
+    rt.frame(0.08);
+    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "");
+}
+
+/// A browser paste after Enter, while the line is being submitted, reaches neither the editor
+/// nor the command, as the editor's own keys are dropped then.
+#[test]
+fn a_browser_paste_while_the_line_is_submitting_is_dropped() {
+    let mut rt = at_prompt();
+    rt.paste("ls");
+    rt.frame(0.06);
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    rt.frame(0.08);
+    assert_eq!(rt.state.terms.editor.sessions.read("pty-1").phase, model::terminal::session::Phase::Submitting);
+    rt.paste("echo late");
+    rt.frame(0.1);
+    assert!(!writes(&rt).iter().any(|w| w.contains("echo late")), "{:?}", writes(&rt));
+    assert!(!rt.state.terms.editor.sessions.draft("pty-1").contains("echo late"));
+}

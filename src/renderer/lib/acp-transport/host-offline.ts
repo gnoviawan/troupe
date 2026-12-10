@@ -10,6 +10,11 @@
  * reconnects once the host answers.
  */
 
+import {
+  canUseDeviceSession,
+  getCachedDeviceSession,
+  hasStoredDeviceCredential
+} from '../device-session'
 import { serverBase } from '../ipc/http'
 import { authHeader } from '../web-auth-token'
 
@@ -30,7 +35,13 @@ export async function probeHostHealth(baseUrl?: string | null): Promise<boolean>
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
-    const headers = authHeader(origin)
+    let headers: Record<string, string> | undefined
+    if (canUseDeviceSession() && (await hasStoredDeviceCredential())) {
+      const cached = getCachedDeviceSession(undefined, origin)
+      headers = cached ? { Authorization: `Bearer ${cached}` } : undefined
+    } else {
+      headers = authHeader(origin)
+    }
     const res = await fetch(`${origin}/health`, {
       method: 'GET',
       ...(headers ? { headers } : {}),

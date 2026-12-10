@@ -384,6 +384,7 @@ fn pending_device_cap_is_literal() {
             revoked: false,
             approval_code_hash: None,
             origin: crate::web::auth::registry::DeviceOrigin::Paired,
+            legacy_device_id: None,
         })
         .collect();
     registry.save(dir.path()).unwrap();

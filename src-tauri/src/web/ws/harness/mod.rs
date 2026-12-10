@@ -62,6 +62,8 @@ mod relay_prompt_tests;
 mod watch_hub_tests;
 mod store_tests;
 #[cfg(test)]
+mod store_migration_tests;
+#[cfg(test)]
 mod store_desktop_import_tests;
 #[cfg(test)]
 mod watch_scoped_tests;

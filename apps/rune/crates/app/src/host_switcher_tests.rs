@@ -1,0 +1,627 @@
+use std::sync::Arc;
+
+use client::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, generate_device_key};
+use client::link::Status;
+use client::ws::Command;
+use model::remote_cache::{
+    CachedChatMessage, CachedMessageRole, LOCAL_HOST_ID, LOCAL_HOST_LABEL,
+    OFFLINE_SAVED_CHATS_LABEL, OfflineCachedChat,
+};
+use rune::Runtime;
+use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsRequestType};
+
+use crate::State;
+use crate::host_switcher::{HostReachability, TRIGGER_KEY};
+use crate::tests::{loaded, present, runtime_with, tap};
+
+const NOW: u64 = 1_700_000_000_000;
+
+fn auth_host(id: &str, name: &str, spki: &str) -> AuthHost {
+    AuthHost {
+        id: id.into(),
+        display_name: name.into(),
+        public_spki: spki.into(),
+        generation: 1,
+    }
+}
+
+fn tunnel_route(url: &str) -> Route {
+    Route {
+        url: url.into(),
+        kind: RouteKind::Tunnel,
+        source: RouteSource::Advertised,
+    }
+}
+
+fn seeded_state(desktop: bool, active_host_id: &str) -> (State, Arc<MemoryDeviceStore>) {
+    let mut s = loaded();
+    s.host_switcher.is_desktop = desktop;
+    s.host_switcher.active_host_id = active_host_id.to_owned();
+    s.host_switcher.now_override = Some(NOW);
+
+    s.remote_hosts
+        .upsert_host(
+            &auth_host("host-alpha", "Home Studio", "spki-alpha"),
+            &[tunnel_route("https://alpha.example.com")],
+            NOW - 120_000,
+        )
+        .unwrap();
+    s.remote_hosts
+        .upsert_host(
+            &auth_host("host-beta", "Cloud Box", "spki-beta"),
+            &[tunnel_route("https://beta.example.com")],
+            NOW - 300_000,
+        )
+        .unwrap();
+
+    let store = Arc::new(MemoryDeviceStore::new());
+    let mut alpha_cred = generate_device_key().unwrap();
+    alpha_cred.credential = Some("cred-alpha".into());
+    alpha_cred.host_public_spki = Some("spki-alpha".into());
+    let mut beta_cred = generate_device_key().unwrap();
+    beta_cred.credential = Some("cred-beta".into());
+    beta_cred.host_public_spki = Some("spki-beta".into());
+    store.save("host-alpha", &alpha_cred);
+    store.save("host-beta", &beta_cred);
+    let device_auth = DeviceAuth::new(store.clone());
+    assert!(device_auth.restore("host-alpha"));
+    assert!(device_auth.restore("host-beta"));
+    s.host_switcher.device_auth = Some(device_auth);
+
+    s.offline_chats.upsert(
+        "host-alpha",
+        OfflineCachedChat {
+            chat_id: "chat-1".into(),
+            title: "Deploy pipeline".into(),
+            updated_at: Some(NOW - 180_000),
+            preview: "Done.".into(),
+            messages: vec![
+                CachedChatMessage {
+                    role: CachedMessageRole::User,
+                    content: "Ship it".into(),
+                },
+                CachedChatMessage {
+                    role: CachedMessageRole::Assistant,
+                    content: "Done.".into(),
+                },
+            ],
+        },
+    );
+    s.offline_chats.upsert(
+        "host-beta",
+        OfflineCachedChat {
+            chat_id: "chat-1".into(),
+            title: "Cloud Box maintenance".into(),
+            updated_at: Some(NOW - 60_000),
+            preview: "Ready.".into(),
+            messages: vec![CachedChatMessage {
+                role: CachedMessageRole::Assistant,
+                content: "Ready.".into(),
+            }],
+        },
+    );
+
+    (s, store)
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
+}
+
+fn rect_y(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements()
+        .iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing element {key}"))
+        .rect[1]
+}
+
+#[test]
+fn two_hosts_render_with_active_marked_and_statuses() {
+    let (s, _store) = seeded_state(false, "host-alpha");
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+
+    let painted = texts(&rt);
+    assert!(painted.iter().any(|t| t == "Hosts"));
+    assert!(painted.iter().any(|t| t == "Home Studio"));
+    assert!(painted.iter().any(|t| t == "Cloud Box"));
+    assert!(painted.iter().any(|t| t == "Active"));
+    assert!(painted.iter().any(|t| t == "Online"));
+    assert!(painted.iter().any(|t| t == "Last seen 5m"));
+    assert!(painted.iter().any(|t| t == "Add host"));
+    assert!(present(&rt, "host-active-host-alpha"));
+    assert!(!present(&rt, "host-active-host-beta"));
+    assert!(!present(&rt, "host-row-local"), "web hides desktop local row when saved hosts exist");
+}
+
+#[test]
+fn desktop_shows_this_computer_first_above_saved_hosts() {
+    let (s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+
+    let painted = texts(&rt);
+    assert!(painted.iter().any(|t| t == LOCAL_HOST_LABEL));
+    assert!(present(&rt, "host-active-local"));
+    assert!(present(&rt, "host-row-local"));
+    assert!(present(&rt, "host-row-host-alpha"));
+    assert!(present(&rt, "host-row-host-beta"));
+
+    let local_y = rect_y(&rt, "host-row-local");
+    let alpha_y = rect_y(&rt, "host-row-host-alpha");
+    let beta_y = rect_y(&rt, "host-row-host-beta");
+    assert!(local_y < alpha_y, "This computer must render before Home Studio");
+    assert!(alpha_y < beta_y, "Home Studio must render before Cloud Box");
+
+    let (visible, _) = rt.state.host_switcher_display_hosts();
+    let names: Vec<&str> = visible.iter().map(|h| h.display_name.as_str()).collect();
+    assert_eq!(names, vec!["This computer", "Home Studio", "Cloud Box"]);
+}
+
+#[test]
+fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.sync.sent.clear();
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-select-host-beta");
+
+    assert_eq!(rt.state.host_switcher.switched_hosts, vec!["host-beta"]);
+    assert_eq!(rt.state.host_switcher.active_host_id, "host-beta");
+    assert!(!present(&rt, "host-switcher-content"), "popover closes after switching");
+
+    let killed_any_pty = rt.state.sync.sent.iter().any(|cmd| {
+        matches!(
+            cmd,
+            Command::Call { kind: WsRequestType::CloseSession, .. }
+        )
+    });
+    assert!(!killed_any_pty, "host switch must never kill host sessions or PTYs");
+}
+
+#[test]
+fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.projects.store.is_loaded = false;
+    s.status = Status::Stopped;
+    s.host_switcher
+        .host_statuses
+        .insert("host-alpha".into(), HostReachability::Offline);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    assert!(present(&rt, "offline-host-screen"));
+    let painted = texts(&rt);
+    assert!(painted.iter().any(|t| t == OFFLINE_SAVED_CHATS_LABEL));
+    assert!(painted.iter().any(|t| t == "Home Studio is currently unreachable."));
+    assert!(painted.iter().any(|t| t == "Deploy pipeline"));
+    assert!(painted.iter().any(|t| t == "Reconnect"));
+
+    tap(&mut rt, "offline-chat-chat-1");
+    let reader = texts(&rt);
+    assert!(reader.iter().any(|t| t == "Ship it"));
+    assert!(reader.iter().any(|t| t == "Done."));
+    assert!(reader.iter().any(|t| t == "Back"));
+
+    tap(&mut rt, "offline-chat-back");
+    assert!(texts(&rt).iter().any(|t| t == "Deploy pipeline"));
+
+    tap(&mut rt, "offline-reconnect");
+    assert_eq!(rt.state.host_switcher.reconnect_requests, vec!["host-alpha"]);
+    assert!(texts(&rt).iter().any(|t| t == "Reconnecting…"));
+
+    // Failed retry returns to Offline so the user can retry again.
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Status(Status::Stopped));
+        true
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.offline_host_reconnecting());
+    assert!(texts(&rt).iter().any(|t| t == "Reconnect"));
+
+    // Native pre-hydration automatic retry also exposes the offline screen with cached chats.
+    rt.update_if(|s, _| {
+        s.host_switcher.offline_reconnecting = false;
+        s.apply(client::ws::Output::Status(Status::Reconnecting { tries: 1, delay_s: 1.0 }));
+        true
+    });
+    rt.frame(0.016);
+    assert!(rt.state.is_offline_host_screen());
+    assert!(present(&rt, "offline-host-screen"));
+    assert!(texts(&rt).iter().any(|t| t == "Deploy pipeline"));
+
+    // Opening the switcher on the offline page then becoming Live closes the offline-anchored popover.
+    tap(&mut rt, crate::host_switcher::OFFLINE_TRIGGER_KEY);
+    assert!(present(&rt, "host-switcher-content"));
+
+    // Successful reconnect clears the offline reconnect latch, closes the offline-anchored
+    // switcher, and reports Online even if the boot probe earlier reported NetworkError.
+    rt.update_if(|s, _| {
+        s.first_run.auth = model::setup::AuthGate::NetworkError;
+        s.apply(client::ws::Output::Status(Status::Live));
+        true
+    });
+    rt.frame(0.016);
+    assert!(!rt.state.offline_host_reconnecting());
+    assert!(!rt.state.is_offline_host_screen());
+    assert!(!present(&rt, "host-switcher-content"));
+    assert_eq!(
+        rt.state.resolve_host_reachability("host-alpha", false),
+        HostReachability::Online
+    );
+}
+
+#[test]
+fn remove_requires_confirmation_and_leaves_other_host_record_cache_and_credential_untouched() {
+    let root = std::env::temp_dir().join(format!("troupe-r6-remove-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (s, store) = seeded_state(false, "host-alpha");
+    crate::remote_hosts::save(&s.remote_hosts);
+    crate::remote_hosts::save_offline_chats(&s.offline_chats);
+    client::device::native_file::save_credential(&file, "host-alpha", &store.load("host-alpha").unwrap());
+    client::device::native_file::save_credential(&file, "host-beta", &store.load("host-beta").unwrap());
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-beta");
+
+    assert!(present(&rt, "host-remove-dialog"));
+    let dialog_texts = texts(&rt);
+    assert!(dialog_texts.iter().any(|t| t == "Remove host"));
+    assert!(dialog_texts.iter().any(|t| t.contains("Other hosts are not affected.")));
+
+    tap(&mut rt, "cancel");
+    assert!(!present(&rt, "host-remove-dialog"));
+    assert!(rt.state.remote_hosts.get("host-beta", NOW).is_some(), "cancel leaves host intact");
+
+    tap(&mut rt, "host-remove-host-beta");
+    tap(&mut rt, "confirm");
+
+    assert!(rt.state.remote_hosts.get("host-beta", NOW).is_none());
+    assert!(rt.state.offline_chats.list_host("host-beta").is_empty());
+    assert_eq!(store.load("host-beta"), None);
+    assert_eq!(client::device::native_file::load_credential(&file, "host-beta"), None);
+
+    let alpha_disk = crate::remote_hosts::load().get("host-alpha", NOW).expect("alpha record preserved on disk");
+    assert_eq!(alpha_disk.display_name, "Home Studio");
+    assert_eq!(rt.state.offline_chats.list_host("host-alpha").len(), 1);
+    assert_eq!(rt.state.offline_chats.list_host("host-alpha")[0].title, "Deploy pipeline");
+    assert_eq!(store.load("host-alpha").and_then(|r| r.credential), Some("cred-alpha".into()));
+    assert_eq!(
+        client::device::native_file::load_credential(&file, "host-alpha").and_then(|r| r.credential),
+        Some("cred-alpha".into())
+    );
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn rename_validates_persists_to_disk_and_survives_reconnect() {
+    let root = std::env::temp_dir().join(format!("troupe-r6-rename-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (s, _store) = seeded_state(false, "host-alpha");
+    crate::remote_hosts::save(&s.remote_hosts);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-rename-host-alpha");
+    assert!(present(&rt, "host-rename-input"));
+
+    rt.update_if(|s, _| {
+        s.host_switcher.rename_input = rune::TextEdit::new("   ");
+        true
+    });
+    rt.frame(0.016);
+    tap(&mut rt, "host-rename-save");
+    assert!(texts(&rt).iter().any(|t| t == "Enter a host name."));
+
+    rt.update_if(|s, _| {
+        s.host_switcher.rename_input = rune::TextEdit::new("Studio Rack");
+        true
+    });
+    rt.frame(0.016);
+    tap(&mut rt, "host-rename-save");
+
+    assert_eq!(
+        rt.state.remote_hosts.get("host-alpha", NOW).unwrap().display_name,
+        "Studio Rack"
+    );
+    assert_eq!(
+        crate::remote_hosts::load().get("host-alpha", NOW).unwrap().display_name,
+        "Studio Rack"
+    );
+    assert!(texts(&rt).iter().any(|t| t == "Studio Rack"));
+
+    rt.state.remote_authenticated(&client::ws::AuthenticatedReply {
+        host: Some(auth_host("host-alpha", "Home Studio", "spki-alpha")),
+        routes: Some(vec![tunnel_route("https://alpha.example.com")]),
+        ..Default::default()
+    });
+    assert_eq!(
+        rt.state.remote_hosts.get("host-alpha", NOW).unwrap().display_name,
+        "Studio Rack",
+        "local custom host name survives reconnect"
+    );
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn add_host_validates_and_opens_pairing_url_and_archive_is_local_only() {
+    let (s, _store) = seeded_state(false, "host-alpha");
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-archive-host-beta");
+    assert!(texts(&rt).iter().any(|t| t == "Archived (local only)"));
+    assert!(rt.state.remote_hosts.get("host-beta", NOW).unwrap().archived);
+
+    tap(&mut rt, "host-add-button");
+    assert!(present(&rt, "host-connect-input"));
+    rt.update_if(|s, _| {
+        s.host_switcher.connect_input = rune::TextEdit::new("javascript:alert(1)");
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    tap(&mut rt, "host-connect-submit");
+    let painted = texts(&rt);
+    assert!(
+        painted
+            .iter()
+            .any(|t| t == "Enter a valid http:// or https:// host or pairing link."),
+        "expected connect error in {:?} (state error = {:?})",
+        painted,
+        rt.state.host_switcher.connect_error
+    );
+
+    rt.update_if(|s, _| {
+        s.host_switcher.connect_input =
+            rune::TextEdit::new("https://studio.example.com/#pair=abc&host=host-3&key=fp");
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.016);
+    tap(&mut rt, "host-connect-submit");
+    assert_eq!(
+        rt.state.host_switcher.connect_targets,
+        vec!["https://studio.example.com/#pair=abc&host=host-3&key=fp"]
+    );
+}
+
+#[test]
+fn remove_keeps_saved_host_and_does_not_switch_when_credential_clear_fails() {
+    struct FailingClearStore {
+        inner: MemoryDeviceStore,
+    }
+    impl DeviceCredentialStore for FailingClearStore {
+        fn load(&self, host_id: &str) -> Option<client::device::DeviceKeyRecord> {
+            self.inner.load(host_id)
+        }
+        fn save(&self, host_id: &str, record: &client::device::DeviceKeyRecord) {
+            self.inner.save(host_id, record);
+        }
+        fn clear(&self, host_id: &str) {
+            self.inner.clear(host_id);
+        }
+        fn try_clear(&self, _host_id: &str) -> Result<(), String> {
+            Err("credential store locked".into())
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("troupe-r6-remove-fail-cred-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (mut s, seed_store) = seeded_state(false, "host-alpha");
+    let failing = Arc::new(FailingClearStore {
+        inner: MemoryDeviceStore::new(),
+    });
+    failing.save("host-alpha", &seed_store.load("host-alpha").unwrap());
+    failing.save("host-beta", &seed_store.load("host-beta").unwrap());
+    let auth = DeviceAuth::new(failing.clone());
+    assert!(auth.restore("host-alpha"));
+    assert!(auth.restore("host-beta"));
+    s.host_switcher.device_auth = Some(auth);
+
+    crate::remote_hosts::save(&s.remote_hosts);
+    crate::remote_hosts::save_offline_chats(&s.offline_chats);
+    client::device::native_file::save_credential(&file, "host-alpha", &seed_store.load("host-alpha").unwrap());
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-alpha");
+    tap(&mut rt, "confirm");
+
+    // Host record stays intact on memory and disk, dialog remains open with error alert, and no switch happens.
+    assert!(present(&rt, "host-remove-dialog"));
+    assert!(present(&rt, "host-remove-error"));
+    assert!(texts(&rt).iter().any(|t| {
+        t == "Could not remove the device credential for this host. The host was kept so you can try again."
+    }));
+    assert!(rt.state.remote_hosts.get("host-alpha", NOW).is_some());
+    assert!(crate::remote_hosts::load().get("host-alpha", NOW).is_some());
+    assert!(rt.state.host_switcher.switched_hosts.is_empty());
+    assert_eq!(rt.state.host_switcher.active_host_id, "host-alpha");
+    assert!(
+        client::device::native_file::load_credential(&file, "host-alpha").is_some(),
+        "host-alpha credential remains retryable"
+    );
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_keeps_saved_host_and_credential_when_offline_chat_delete_fails() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("troupe-r6-remove-fail-chat-{}", std::process::id()));
+    let remote_dir = root.join("remote");
+    std::fs::create_dir_all(&remote_dir).unwrap();
+    let file = remote_dir.join("client.json");
+    let victim = root.join("victim");
+    std::fs::write(&victim, b"{}").unwrap();
+    symlink(&victim, remote_dir.join("offline-chats.json")).unwrap();
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (s, store) = seeded_state(false, "host-alpha");
+    crate::remote_hosts::save(&s.remote_hosts);
+    client::device::native_file::save_credential(&file, "host-alpha", &store.load("host-alpha").unwrap());
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-alpha");
+    tap(&mut rt, "confirm");
+
+    assert!(present(&rt, "host-remove-dialog"));
+    assert!(texts(&rt).iter().any(|t| {
+        t == "Could not remove cached chats for this host. The host was kept so you can try again."
+    }));
+    assert!(rt.state.remote_hosts.get("host-alpha", NOW).is_some());
+    assert!(crate::remote_hosts::load().get("host-alpha", NOW).is_some());
+    assert!(store.load("host-alpha").is_some(), "credential untouched when step 1 fails");
+    assert!(
+        client::device::native_file::load_credential(&file, "host-alpha").is_some(),
+        "disk credential untouched when step 1 fails"
+    );
+    assert!(rt.state.host_switcher.switched_hosts.is_empty());
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remove_deletes_cache_and_credential_before_removing_saved_host_record() {
+    struct OrderCheckingStore {
+        inner: MemoryDeviceStore,
+        file: std::path::PathBuf,
+        saw_host_still_present_during_cred_clear: std::sync::atomic::AtomicBool,
+    }
+    impl DeviceCredentialStore for OrderCheckingStore {
+        fn load(&self, host_id: &str) -> Option<client::device::DeviceKeyRecord> {
+            self.inner.load(host_id)
+        }
+        fn save(&self, host_id: &str, record: &client::device::DeviceKeyRecord) {
+            self.inner.save(host_id, record);
+        }
+        fn clear(&self, host_id: &str) {
+            self.inner.clear(host_id);
+        }
+        fn try_clear(&self, host_id: &str) -> Result<(), String> {
+            let disk_hosts = client::device::native_file::load_hosts(&self.file);
+            if disk_hosts.get(host_id, NOW).is_some() {
+                self.saw_host_still_present_during_cred_clear
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.clear(host_id);
+            Ok(())
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("troupe-r6-remove-order-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (mut s, seed_store) = seeded_state(false, "host-alpha");
+    let checker = Arc::new(OrderCheckingStore {
+        inner: MemoryDeviceStore::new(),
+        file: file.clone(),
+        saw_host_still_present_during_cred_clear: std::sync::atomic::AtomicBool::new(false),
+    });
+    checker.save("host-alpha", &seed_store.load("host-alpha").unwrap());
+    let auth = DeviceAuth::new(checker.clone());
+    assert!(auth.restore("host-alpha"));
+    s.host_switcher.device_auth = Some(auth);
+
+    crate::remote_hosts::save(&s.remote_hosts);
+    crate::remote_hosts::save_offline_chats(&s.offline_chats);
+    client::device::native_file::save_credential(&file, "host-alpha", &seed_store.load("host-alpha").unwrap());
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-alpha");
+    tap(&mut rt, "confirm");
+
+    assert!(
+        checker
+            .saw_host_still_present_during_cred_clear
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "saved-host record must still exist on disk while device credential is being deleted"
+    );
+    assert!(rt.state.remote_hosts.get("host-alpha", NOW).is_none());
+    assert!(crate::remote_hosts::load().get("host-alpha", NOW).is_none());
+    assert_eq!(rt.state.host_switcher.switched_hosts, vec!["host-beta"]);
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn mixed_content_blocked_host_shows_secure_address_guidance_and_cached_chats() {
+    let (mut s, _store) = seeded_state(false, "host-lan");
+    s.remote_hosts
+        .upsert_host(
+            &auth_host("host-lan", "Studio LAN", "spki-lan"),
+            &[Route {
+                url: "http://192.168.1.40:8190".into(),
+                kind: RouteKind::Lan,
+                source: RouteSource::Advertised,
+            }],
+            NOW - 60_000,
+        )
+        .unwrap();
+    s.offline_chats.upsert(
+        "host-lan",
+        OfflineCachedChat {
+            chat_id: "chat-lan".into(),
+            title: "LAN cached chat".into(),
+            updated_at: Some(NOW - 30_000),
+            preview: "Saved locally".into(),
+            messages: vec![CachedChatMessage {
+                role: CachedMessageRole::Assistant,
+                content: "Saved locally".into(),
+            }],
+        },
+    );
+    s.projects.store.is_loaded = false;
+    s.status = Status::Stopped;
+    s.host_switcher.blocked_route_reason = Some(model::remote::MIXED_CONTENT_ROUTE_REASON.to_owned());
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(rt.state.is_offline_host_screen());
+    assert!(present(&rt, "offline-host-screen"));
+    let painted = texts(&rt);
+    assert!(painted.iter().any(|t| t == OFFLINE_SAVED_CHATS_LABEL));
+    assert!(
+        painted
+            .iter()
+            .any(|t| t.contains(model::remote::MIXED_CONTENT_ROUTE_REASON)),
+        "expected mixed-content guidance in {:?}",
+        painted
+    );
+    assert!(painted.iter().any(|t| t == "LAN cached chat"));
+
+    // Pressing Reconnect must not spin Reconnecting or attempt an insecure connection.
+    tap(&mut rt, "offline-reconnect");
+    assert!(!rt.state.offline_host_reconnecting());
+    assert!(rt.state.host_switcher.reconnect_requests.is_empty());
+    assert_eq!(
+        rt.state.resolve_host_reachability("host-lan", false),
+        HostReachability::Offline
+    );
+}

@@ -153,6 +153,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::StoreSharedWriteReply>(g);
     add::<ws::StoreDeletePayload>(g);
     add::<ws::StoreDeleteReply>(g);
+    add::<ws::StoreMigrateLegacyDevicePayload>(g);
+    add::<ws::StoreMigrateLegacyDeviceReply>(g);
     add::<ws::AddProjectPayload>(g);
     add::<ws::UpdateProjectPayload>(g);
     add::<ws::RemoveProjectPayload>(g);

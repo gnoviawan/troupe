@@ -154,6 +154,7 @@ impl State {
         // The agent the launcher shows (the first one before any pick), not only the saved pick.
         let changed = self.shown_agent(host).map(|a| a.id.as_str()) != Some(id);
         self.composer.picked = Some(id.to_owned());
+        self.sync_selected_agent();
         if changed && let Host::Launcher(project) = host {
             // The new agent's saved worktree choice replaces the last one's.
             self.reset_launch_workspace(project);
@@ -202,6 +203,7 @@ impl State {
         log::info!("[composer] {} agent configs", self.composer.agents.len());
         let configs = self.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
+        self.sync_selected_agent();
         self.import_agents_changed();
     }
 
@@ -210,17 +212,33 @@ impl State {
     pub(crate) fn last_agent_loaded(&mut self, data: Option<Value>) {
         self.composer.picked_read = true;
         if self.composer.picked.is_some() {
+            self.sync_selected_agent();
             return;
         }
         self.composer.picked = data
             .filter(|v| v.get("mode").and_then(Value::as_str) == Some("acp"))
             .and_then(|v| v.get("agentId").and_then(Value::as_str).map(str::to_owned));
+        self.sync_selected_agent();
         // A launcher already on screen restores for the agent it now shows.
         if self.composer.picked.is_some()
             && self.workspace.launcher_pane().is_some()
             && let Some(project) = self.workspace.project().map(str::to_owned)
         {
             self.restore_launch_isolation(&project);
+        }
+    }
+
+    /// `setSelectedAgentConfigId` (`useAcpAgents`, launcher picks, `rememberNewChatAgent`): the
+    /// agent the launcher starts new chats on, which terminal assist and Generate message use.
+    /// Like `useAcpAgents`, nothing is selected until the saved pick has been read.
+    pub(crate) fn sync_selected_agent(&mut self) {
+        if !self.composer.picked_read {
+            return;
+        }
+        let selected = self.shown_agent_id(&Host::Launcher(String::new()));
+        if self.chat.acp.selected_agent_config_id != selected {
+            log::info!("[composer] selected agent: {}", selected.as_deref().unwrap_or("none"));
+            self.acp_step(model::acp::Event::SetSelectedAgentConfigId(selected));
         }
     }
 }

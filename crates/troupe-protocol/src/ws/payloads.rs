@@ -344,6 +344,31 @@ pub struct StoreDeleteReply {
     pub existed: bool,
 }
 
+/// `store_migrate_legacy_device` request payload.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoreMigrateLegacyDevicePayload {
+    pub legacy_token: String,
+}
+
+impl std::fmt::Debug for StoreMigrateLegacyDevicePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreMigrateLegacyDevicePayload")
+            .field("legacy_token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// `store_migrate_legacy_device` reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreMigrateLegacyDeviceReply {
+    pub done: bool,
+    pub already_done: bool,
+    pub copied: u64,
+    pub skipped: u64,
+}
+
 /// `add_project` request payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

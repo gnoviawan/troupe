@@ -27,6 +27,7 @@ import {
   getActiveHostId,
   setActiveHostId
 } from '../host-context'
+import { handlePushDeepLink, parsePushDeepLinkFromSearch } from '../push-deep-link'
 import { AcpTransportError } from './types'
 
 interface Frame {
@@ -724,9 +725,13 @@ describe('WsAcpTransport saved-host routes', () => {
         }
       } as unknown as typeof WebSocket
     })
+    const seenHostIds: Array<string | null> = []
+    initial.onAuthenticatedHostChange((id) => seenHostIds.push(id))
     try {
       await initial.connect()
       expect(getActiveHostId()).toBe('partial-host-1')
+      expect(initial.getAuthenticatedHostId()).toBe('partial-host-1')
+      expect(seenHostIds).toEqual(['partial-host-1'])
       expect(reload).toHaveBeenCalledTimes(0)
     } finally {
       initial.dispose()
@@ -749,6 +754,78 @@ describe('WsAcpTransport saved-host routes', () => {
     } finally {
       mismatched.dispose()
       Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('notifies onAuthenticatedHostChange on route-raced authentication so a cold push deep link resolves', async () => {
+    const host = new FakeHost()
+    const lan = route('http://192.168.1.20:8080', 'lan')
+    const tunnel = route('https://host-race.example.ts.net', 'tunnel')
+    const savedHost: SavedHost = {
+      id: 'host-race-1',
+      displayName: 'Raced Host',
+      publicSpki: 'spki-race-1',
+      routes: [lan, tunnel],
+      archived: false
+    }
+    const probe: RouteProbe<WebSocket> = async (candidate) => {
+      const socket = new ProbeSocket(host, candidate.url)
+      return {
+        hostId: 'host-race-1',
+        connection: socket as unknown as WebSocket,
+        historyMode: 'live_only'
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: ProbeSocket as unknown as typeof WebSocket,
+      savedHost,
+      routeProbe: probe
+    })
+
+    const notifiedHostIds: Array<string | null> = []
+    const navigatedChats: string[] = []
+    const target = parsePushDeepLinkFromSearch('?host=host-race-1&chat=chat-raced-42')!
+    const deps = {
+      getAuthenticatedHostId: () => transport.getAuthenticatedHostId(),
+      getStoredHostId: () => null,
+      findSavedHostIdForOrigin: async () => null,
+      findSavedHostRouteUrl: async () => null,
+      navigateToSavedHost: vi.fn(),
+      origin: 'https://host-race.example.ts.net',
+      isOnline: () => true,
+      hasCachedSession: () => false,
+      openCachedChat: vi.fn(),
+      navigateToChat: (chatId: string) => {
+        navigatedChats.push(chatId)
+      },
+      openHostHome: vi.fn()
+    }
+
+    try {
+      // Cold start before route-race finishes: deep link waits as pending-host.
+      expect(transport.getAuthenticatedHostId()).toBeNull()
+      const initialOutcome = await handlePushDeepLink(target, deps)
+      expect(initialOutcome).toBe('pending-host')
+      expect(navigatedChats).toEqual([])
+
+      let resolvedAfterRace: Promise<string> | null = null
+      transport.onAuthenticatedHostChange((hostId) => {
+        notifiedHostIds.push(hostId)
+        if (hostId) {
+          resolvedAfterRace = handlePushDeepLink(target, deps)
+        }
+      })
+
+      await transport.connect()
+
+      expect(transport.getAuthenticatedHostId()).toBe('host-race-1')
+      expect(notifiedHostIds).toEqual(['host-race-1'])
+      expect(resolvedAfterRace).not.toBeNull()
+      expect(await resolvedAfterRace!).toBe('navigated')
+      expect(navigatedChats).toEqual(['chat-raced-42'])
+    } finally {
+      transport.dispose()
     }
   })
 })

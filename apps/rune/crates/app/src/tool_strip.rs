@@ -240,6 +240,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
                 }),
         );
     }
+    strip = strip.child(crate::host_switcher_view::tool_strip_button(s, t));
     // React's connection lamp is the web client. The desktop app hides it.
     #[cfg(target_arch = "wasm32")]
     {

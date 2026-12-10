@@ -129,7 +129,6 @@ fn an_authenticated_reply_pins_the_host_and_routes_changed_only_updates_that_hos
 #[cfg(unix)]
 #[test]
 fn persistence_refuses_target_symlink_and_ignores_old_temp_symlink() {
-    let _guard = STORE_TEST_LOCK.lock().unwrap();
     use std::os::unix::fs::{symlink, PermissionsExt};
     let root = std::env::temp_dir().join(format!("troupe-r5-symlink-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -207,4 +206,99 @@ fn route_racing_turns_on_only_with_an_enrolled_device_credential() {
     assert_eq!(payload["deviceId"], serde_json::json!("registry-device"));
     assert_eq!(payload["clientInstanceId"], serde_json::json!("tab"));
     assert!(payload.get("token").is_none(), "the shared bearer token is never in a route payload");
+}
+
+#[test]
+fn build_switch_url_replaces_or_clears_troupe_host_id() {
+    assert_eq!(
+        super::build_switch_url("https://a.example/?foo=1&troupeHostId=host-a#chat", "host-b", true).as_deref(),
+        Some("https://a.example/?foo=1&troupeHostId=host-b#chat")
+    );
+    assert_eq!(
+        super::build_switch_url("https://a.example/?foo=1&troupeHostId=host-a#chat", "host-b", false).as_deref(),
+        Some("https://a.example/?foo=1#chat")
+    );
+    assert_eq!(
+        super::build_switch_url("https://a.example/?troupeHostId=host-a", "local", true).as_deref(),
+        Some("https://a.example/")
+    );
+}
+
+#[test]
+fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_https() {
+    let mut hosts = model::remote::SavedHosts::default();
+    hosts
+        .upsert_host(
+            &auth_host(),
+            &[
+                lan(),
+                Route {
+                    url: "https://host-1.trycloudflare.com".into(),
+                    kind: RouteKind::Tunnel,
+                    source: RouteSource::Advertised,
+                },
+            ],
+            1_700_000_000_000,
+        )
+        .unwrap();
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "host-1",
+            &hosts,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::Url("https://host-1.trycloudflare.com".into())
+    );
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "local",
+            &hosts,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::Url("https://origin-a.example".into())
+    );
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "missing-host",
+            &hosts,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::Url("https://origin-a.example".into())
+    );
+
+    // An HTTPS page must never fall back to an insecure http:// LAN route.
+    let mut lan_only = model::remote::SavedHosts::default();
+    lan_only
+        .upsert_host(&auth_host(), &[lan()], 1_700_000_000_000)
+        .unwrap();
+    assert_eq!(
+        super::resolve_web_base_url(
+            "https://origin-a.example",
+            "host-1",
+            &lan_only,
+            Some("https:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::BlockedMixedContent {
+            host_id: "host-1".into(),
+            reason: model::remote::MIXED_CONTENT_ROUTE_REASON,
+        }
+    );
+    // An HTTP page may still use the http:// LAN route.
+    assert_eq!(
+        super::resolve_web_base_url(
+            "http://origin-a.local:8190",
+            "host-1",
+            &lan_only,
+            Some("http:"),
+            1_700_000_000_000,
+        ),
+        super::WebBaseUrlResolution::Url("http://192.168.1.20:8080".into())
+    );
 }
