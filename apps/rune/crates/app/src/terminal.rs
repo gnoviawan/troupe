@@ -114,9 +114,6 @@ pub struct TerminalUi {
     /// Focus as the last close-free poll saw it: Rune's focus rescue runs in the close's own
     /// commit, so the next poll cannot tell its landing spot from a control the user chose.
     pub focus_before_close: Option<String>,
-    /// A terminal this client just opened in a tab: the next poll gives it the keyboard
-    /// (React `ConnectedTerminal` focuses on mount, `autoFocus`).
-    pub(crate) focus_new: Option<String>,
     pub history: crate::command_history::HistoryUi,
     /// The command editor's sessions, drafts and completions.
     pub editor: crate::command_editor::EditorUi,
@@ -384,7 +381,6 @@ impl State {
             None => {
                 self.github_sign_in_spawned(call, &s.id);
                 self.workspace.step(WorkspaceEvent::AddTerminalTab(s.id.clone(), pane));
-                self.terms.focus_new = Some(s.id.clone());
             }
         }
         if self.shown_active_terminal().as_deref() == Some(s.id.as_str()) {
@@ -523,18 +519,6 @@ impl State {
                 self.terms.restored_names.insert(call, name);
             }
         }
-    }
-
-    /// A terminal just opened in a tab takes the keyboard, as React's does on mount; its
-    /// command editor takes it on from there once the shell reaches a trusted prompt.
-    fn focus_new_terminal(&mut self, tx: &mut Tx) {
-        let Some(id) = self.terms.focus_new.take() else { return };
-        if !self.terms.views.contains_key(&id) || !self.shows_terminal(&id) {
-            return;
-        }
-        log::info!("[term] a new terminal takes the keyboard");
-        self.terms.focused = Some(id.clone());
-        tx.focus_when_shown(format!("terminal-surface-{id}"), false);
     }
 
     /// Keyboard focus after a terminal tab closed (`handleClosePane` in React, where the
