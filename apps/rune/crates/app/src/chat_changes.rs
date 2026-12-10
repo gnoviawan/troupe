@@ -203,7 +203,9 @@ impl State {
     pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
-        if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
+        // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
+        // `selection_visible` counts it, not only the active pane's tab.
+        if self.chat.selection.held.as_ref().is_some_and(|h| !self.chat.drawn.borrow().iter().any(|d| *d == h.session)) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.chat.selection.drop_held();
         }

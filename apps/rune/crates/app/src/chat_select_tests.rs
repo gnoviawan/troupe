@@ -240,6 +240,9 @@ fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
 /// A mouse click on a floating bar chip, as a reader makes it: the pointer moves there, a
 /// frame passes, then it presses and lets go with frames between.
 fn click_chip(rt: &mut Runtime<State>, key: &str) {
+    // The app's per-frame poll runs between the selection and the click, as it does live.
+    rt.update_if(|s, _| s.chat_changes_tick().0);
+    assert!(rt.state.chat.selection.held.is_some(), "the poll keeps a selection of a chat on screen");
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
@@ -363,6 +366,7 @@ fn add_to_context_works_in_a_quick_chat() {
 
 /// Cmd+L (Ctrl+L elsewhere), with Shift for Save to Notes, through the app's key handler.
 fn selection_key(rt: &mut Runtime<State>, shift: bool) -> bool {
+    rt.update_if(|s, _| s.chat_changes_tick().0);
     let mac = rt.state.shortcuts.platform.mac;
     let mods = rune::Mods { cmd: true, ctrl: !mac, shift, ..rune::Mods::default() };
     let mut handled = false;
