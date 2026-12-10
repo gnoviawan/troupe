@@ -70,9 +70,8 @@ fn live_config_id(s: &State, agent_id: &str) -> Option<String> {
         .or_else(|| {
             acp.session_index
                 .iter()
-                .find(|row| row.get("agentId").and_then(serde_json::Value::as_str) == Some(agent_id))
-                .and_then(|row| row.get("agentConfigId").and_then(serde_json::Value::as_str))
-                .filter(|id| !id.is_empty())
+                .filter(|row| row.get("agentId").and_then(serde_json::Value::as_str) == Some(agent_id))
+                .find_map(|row| row.get("agentConfigId").and_then(serde_json::Value::as_str).filter(|id| !id.is_empty()))
                 .map(str::to_owned)
         })
 }

@@ -28,6 +28,8 @@ fn a_live_agent_id_resolves_through_its_reuse_key() {
 #[test]
 fn a_live_agent_id_resolves_through_the_chat_index() {
     let mut s = state();
+    // The first row this agent runs may carry no config; a later one that does still counts.
+    s.chat.acp.session_index.push(serde_json::from_value(json!({ "id": "chat-0", "agentId": "agent-9" })).expect("a row"));
     s.chat.acp.session_index.push(serde_json::from_value(json!({ "id": "chat-1", "agentId": "agent-9", "agentConfigId": "cfg-claude" })).expect("a row"));
     let data = agent_ref_data(&s, "agent-9", None);
     assert_eq!(data.agent_id.as_deref(), Some("cfg-claude"));
