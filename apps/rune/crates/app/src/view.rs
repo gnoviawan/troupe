@@ -79,13 +79,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
-    ui::overlay::root(root, layer).on_paste(window_paste)
+    let root = ui::overlay::root(root, layer);
+    // Only while the command editor has focus: a window paste handler otherwise turns an
+    // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
+    if s.terms.editor.has_focus.is_some() { root.on_paste(window_paste) } else { root }
 }
 
 /// A paste no text field took. On the web the command editor's drawn caret turns the page's
 /// input method on, so its Ctrl+V comes as the browser's paste event, not as a key.
 fn window_paste(s: &mut State, text: &str, tx: &mut rune::Tx) {
-    if let Some(id) = tx.focused().and_then(crate::command_editor::field_terminal).map(str::to_owned) {
+    if let Some(id) = tx.focused().and_then(crate::command_editor::field_terminal).map(str::to_owned)
+        && s.terms.editor.sessions.read(&id).phase != model::terminal::session::Phase::Submitting
+    {
         s.command_paste(&id, text);
     }
 }
