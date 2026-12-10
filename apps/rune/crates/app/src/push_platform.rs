@@ -372,8 +372,14 @@ pub(crate) mod bridge {
         true
     }
 
-    pub fn unsubscribe(inbox: Inbox, wake: Option<Waker>) -> bool {
-        let Some(promise) = call0("unsubscribe").and_then(|v| v.dyn_into::<js_sys::Promise>().ok())
+    pub fn unsubscribe(
+        expected_endpoint: Option<&str>,
+        inbox: Inbox,
+        wake: Option<Waker>,
+    ) -> bool {
+        let arg = expected_endpoint.map(JsValue::from_str).unwrap_or(JsValue::UNDEFINED);
+        let Some(promise) =
+            call1("unsubscribe", &arg).and_then(|v| v.dyn_into::<js_sys::Promise>().ok())
         else {
             return false;
         };
@@ -383,13 +389,16 @@ pub(crate) mod bridge {
                 .ok()
                 .and_then(|v| v.as_string())
                 .and_then(|text| serde_json::from_str::<UnsubscribeWire>(&text).ok())
-                .map_or(Ok(()), |wire| {
-                    if wire.ok {
-                        Ok(())
-                    } else {
-                        Err(wire.message.unwrap_or_else(|| "Push unsubscribe failed".into()))
-                    }
-                });
+                .map_or_else(
+                    || Err("Could not clean up browser push subscription".into()),
+                    |wire| {
+                        if wire.ok {
+                            Ok(())
+                        } else {
+                            Err(wire.message.unwrap_or_else(|| "Push unsubscribe failed".into()))
+                        }
+                    },
+                );
             push_event(&inbox, &wake, BridgeEvent::Unsubscribed(outcome));
         });
         true
@@ -497,7 +506,11 @@ pub(crate) mod bridge {
         }
     }
 
-    pub fn unsubscribe(_inbox: Inbox, _wake: Option<Waker>) -> bool {
+    pub fn unsubscribe(
+        _expected_endpoint: Option<&str>,
+        _inbox: Inbox,
+        _wake: Option<Waker>,
+    ) -> bool {
         #[cfg(test)]
         {
             TEST_BROWSER_UNSUBSCRIBES.with(|c| c.set(c.get() + 1));

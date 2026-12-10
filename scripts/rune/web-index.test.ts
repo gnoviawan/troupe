@@ -263,7 +263,7 @@ describe('Rune web push bridge', () => {
     requestPermission: () => Promise<string>
     existingSubscriptionJson: () => Promise<string | null>
     subscribe: (vapidPublicKey: string) => Promise<string>
-    unsubscribe: () => Promise<string>
+    unsubscribe: (expectedEndpoint?: string) => Promise<string>
     onNavigate: (cb: (payloadJson: string) => void) => void
     navigateTo: (url: string) => boolean
   }
@@ -618,5 +618,36 @@ describe('Rune web push bridge', () => {
     expect(bridge.navigateTo('https://host-b.example/rune/?host=host-b&chat=s1')).toBe(true)
     expect(bridge.navigateTo('javascript:alert(1)')).toBe(false)
     expect(assigned).toEqual(['https://host-b.example/rune/?host=host-b&chat=s1'])
+  })
+
+  test('unsubscribe preserves the live browser subscription when its endpoint does not match', async () => {
+    let unsubCalls = 0
+    const liveSub = {
+      endpoint: 'https://push.example/ep-2',
+      unsubscribe: async () => {
+        unsubCalls += 1
+        return true
+      }
+    }
+    const bridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => liveSub
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+
+    const mismatch = JSON.parse(await bridge.unsubscribe('https://push.example/ep-1'))
+    expect(mismatch).toEqual({ ok: true, unsubscribed: false })
+    expect(unsubCalls).toBe(0)
+
+    const matched = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(matched).toEqual({ ok: true, unsubscribed: true })
+    expect(unsubCalls).toBe(1)
   })
 })

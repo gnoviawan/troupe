@@ -64,6 +64,16 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
     ) || (status == PushStatus::Denied && s.push.subscription_id.is_some());
 
     let displayed_checked = s.push.displayed_hide_content();
+    let next_hide_content = if s.push.env.is_web
+        && s.push.subscription_id.is_some()
+        && s.push.confirmed_hide_content.is_none()
+    {
+        // Unconfirmed on the host: selecting retries the requested privacy value rather than
+        // inverting the unchecked fallback display.
+        s.push.hide_content
+    } else {
+        !displayed_checked
+    };
     let hide_description = if s.push.env.is_web && s.push.subscription_id.is_some() {
         if s.push.subscribe_in_flight.is_some() || s.push.hide_content_sync_needed {
             "Updating notification privacy on the host…"
@@ -75,12 +85,24 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
     } else {
         DESCRIPTION_HIDE_CONTENT
     };
-    rows.push(hide_content_row(t, displayed_checked, hide_description, hide_disabled));
+    rows.push(hide_content_row(
+        t,
+        displayed_checked,
+        next_hide_content,
+        hide_description,
+        hide_disabled,
+    ));
 
     (rows, notices)
 }
 
-fn hide_content_row(t: &Tokens, checked: bool, description: &str, disabled: bool) -> El {
+fn hide_content_row(
+    t: &Tokens,
+    checked: bool,
+    next_value: bool,
+    description: &str,
+    disabled: bool,
+) -> El {
     let c = &t.colors;
     let words = col()
         .key("words")
@@ -113,7 +135,7 @@ fn hide_content_row(t: &Tokens, checked: bool, description: &str, disabled: bool
         r = r
             .focusable(true)
             .hover(c.foreground.alpha(0.03))
-            .on_press(move |s: &mut State| s.push_set_hide_content(!checked));
+            .on_press(move |s: &mut State| s.push_set_hide_content(next_value));
     }
     r
 }

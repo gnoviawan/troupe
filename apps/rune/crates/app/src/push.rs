@@ -30,42 +30,15 @@ pub use crate::push_state::{
     MSG_REVOKED, MSG_UNSUPPORTED, PermissionState, PushBusy, PushEnvironment, PushStatus, PushUi,
     chat_notice,
 };
-pub(crate) use crate::push_state::{BridgeEvent, SubscribeKind, SubscribeOp};
+pub(crate) use crate::push_state::{
+    BridgeEvent, SubscribeKind, SubscribeOp, device_approval_from_error,
+    is_definite_prewrite_rejection,
+};
 use crate::push_storage::{self, StoredPushSubscription};
 use crate::sync::Pending;
 use crate::State;
 
 const MAX_EXISTING_LOOKUP_RETRIES: u8 = 1;
-
-fn device_approval_from_error(code: &str) -> Option<DeviceApproval> {
-    match code {
-        "DEVICE_PENDING" => Some(DeviceApproval::Pending),
-        "DEVICE_REJECTED" => Some(DeviceApproval::Rejected),
-        "DEVICE_REVOKED" => Some(DeviceApproval::Revoked),
-        "AUTH_NOT_A_DEVICE" => Some(DeviceApproval::NotADevice),
-        _ => None,
-    }
-}
-
-/// True only for host rejections guaranteed to happen BEFORE `push.json` is written.
-/// Storage/transport/unknown errors are ambiguous because the host may have applied the write.
-fn is_definite_prewrite_rejection(code: &str) -> bool {
-    matches!(
-        code,
-        "DEVICE_PENDING"
-            | "DEVICE_REJECTED"
-            | "DEVICE_REVOKED"
-            | "AUTH_NOT_A_DEVICE"
-            | "FORBIDDEN"
-            | "UNAUTHORIZED"
-            | "RATE_LIMITED"
-            | "INVALID_PARAMS"
-            | "INVALID_PAYLOAD"
-            | "PUSH_LIMIT"
-            | "POLICY_DISABLED"
-            | "AUTH_HOST_UNKNOWN"
-    )
-}
 
 impl State {
     pub fn push_status(&self) -> PushStatus {
@@ -128,9 +101,27 @@ impl State {
                 log::warn!("[push] could not remember last authenticated host id: {err}");
             }
             if self.push.env.is_web {
-                self.sync_push_state_for_host(&host.id);
+                let same_host = self.push.last_synced_host_id.as_deref() == Some(host.id.as_str());
+                let has_pending_user_op = self.push.subscribe_in_flight.is_some()
+                    || self.push.hide_content_sync_needed
+                    || self.push.busy != PushBusy::Idle;
+                if same_host && has_pending_user_op {
+                    // Preserve in-flight or queued user privacy/subscription operations across
+                    // same-host reconnect so reauthentication never overwrites a pending choice.
+                } else {
+                    if !same_host {
+                        self.push.generation = self.push.generation.wrapping_add(1);
+                        self.push.busy = PushBusy::Idle;
+                        self.push.subscribe_in_flight = None;
+                        self.push.unsubscribe_pending = false;
+                        self.push.hide_content_sync_needed = false;
+                        self.push.error = None;
+                    }
+                    self.sync_push_state_for_host(&host.id);
+                }
             }
         } else if self.push.env.is_web {
+            self.push.last_synced_host_id = None;
             self.push.subscription_id = None;
             self.push.subscription_endpoint = None;
             self.push.confirmed_hide_content = None;
@@ -147,9 +138,10 @@ impl State {
     }
 
     /// Load ONLY `host_id`'s stored push record and desired privacy preference.
-    /// Restored web preferences are never marked host-confirmed; they queue reconciliation
-    /// once the matching browser subscription is confirmed.
+    /// Restored web preferences are never marked host-confirmed and are NEVER automatically
+    /// replayed over the host, preventing stale localStorage data from downgrading host privacy.
     fn sync_push_state_for_host(&mut self, host_id: &str) {
+        self.push.last_synced_host_id = Some(host_id.to_owned());
         let desired =
             push_storage::load_hide_content_for_host(self.push.store.as_ref(), Some(host_id))
                 .unwrap_or(true);
@@ -176,7 +168,7 @@ impl State {
                     self.push.subscription_endpoint = Some(record.endpoint);
                     if !same_sub || self.push.confirmed_hide_content != Some(desired) {
                         self.push.confirmed_hide_content = None;
-                        self.push.hide_content_sync_needed = true;
+                        self.push.hide_content_sync_needed = false;
                     }
                 }
             }
@@ -322,8 +314,13 @@ impl State {
         }
         let generation = self.push.generation;
         let hide_content = self.push.hide_content;
-        self.push.subscribe_in_flight =
-            Some(SubscribeOp { kind, generation, sent_hide_content: hide_content });
+        let sent_endpoint = subscription.endpoint.clone();
+        self.push.subscribe_in_flight = Some(SubscribeOp {
+            kind,
+            generation,
+            sent_hide_content: hide_content,
+            sent_endpoint,
+        });
         self.push.hide_content_sync_needed = false;
         let payload =
             serde_json::to_value(PushSubscribePayload { subscription, origin, hide_content })
@@ -336,18 +333,20 @@ impl State {
         generation: u64,
         result: Result<Option<Value>, WsError>,
     ) {
-        let Some(op) = self.push.subscribe_in_flight.filter(|op| op.generation == generation)
-        else {
+        if !self.push.subscribe_in_flight.as_ref().is_some_and(|op| op.generation == generation) {
             log::debug!("[push] ignoring stale push.subscribe reply (gen {generation})");
             return;
-        };
-        self.push.subscribe_in_flight = None;
+        }
+        let op = self.push.subscribe_in_flight.take().expect("checked in-flight op");
 
         if self.push.unsubscribe_pending && self.push.busy == PushBusy::Unsubscribing {
             if let Ok(Some(value)) = result
                 && let Ok(reply) = serde_json::from_value::<PushSubscribeReply>(value)
             {
                 self.push.subscription_id = Some(reply.id);
+                if !op.sent_endpoint.is_empty() {
+                    self.push.subscription_endpoint = Some(op.sent_endpoint.clone());
+                }
                 if op.kind == SubscribeKind::PrivacyUpdate {
                     self.push.confirmed_hide_content = Some(op.sent_hide_content);
                     self.persist_hide_content_best_effort(op.sent_hide_content);
@@ -376,13 +375,7 @@ impl State {
                         );
                         return;
                     };
-                    let endpoint = self
-                        .push
-                        .active_subscription
-                        .as_ref()
-                        .map(|a| a.subscription.endpoint.clone())
-                        .or_else(|| self.push.subscription_endpoint.clone())
-                        .unwrap_or_default();
+                    let endpoint = op.sent_endpoint.clone();
                     log::info!("[push] push subscription registered with host");
                     self.push.subscription_id = Some(reply.id.clone());
                     self.push.subscription_endpoint =
@@ -551,7 +544,8 @@ impl State {
         }
 
         self.push.active_subscription = None;
-        if !bridge::unsubscribe(self.push.inbox.clone(), self.waker.clone()) {
+        if !bridge::unsubscribe(removed_endpoint.as_deref(), self.push.inbox.clone(), self.waker.clone())
+        {
             self.push.busy = PushBusy::Idle;
         }
     }

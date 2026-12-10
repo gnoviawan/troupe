@@ -233,8 +233,7 @@ fn deep_links_target_rune_mount_and_in_place_navigate_opens_matching_chat() {
     assert_eq!(s.chat_route.pending.as_deref(), Some("chat-99"));
     assert_eq!(bridge::clear_query_calls(), 0, "in-place navigate does not touch address bar");
 
-    // Host-only deep link opens host workspace without setting a chat id.
-    s.chat_route.pending = None;
+    // Host-only deep link clears any older queued chat and opens host workspace.
     let home = s.push_deep_link_receive(
         DeepLink { host_id: Some("host-1".into()), chat_id: None },
         11.0,
@@ -258,6 +257,8 @@ fn offline_deep_link_waits_3s_then_opens_cached_chat_for_matching_stored_host() 
     s.remote_host = None;
     s.status = Status::Connecting;
     s.now = 10.0;
+    s.chats.is_loaded = true;
+    s.workspace.ready = true;
     insert_cached_session(&mut s, "s1");
 
     s.push_deep_link_start("?host=host-1&chat=s1");
@@ -288,6 +289,28 @@ fn offline_deep_link_waits_3s_then_opens_cached_chat_for_matching_stored_host() 
     assert_eq!(s.push.pending_deep_link, None);
     assert_eq!(s.chat_route.pending, None, "does not re-open already-opened cached chat");
     assert_eq!(bridge::clear_query_calls(), 1);
+}
+
+#[test]
+fn offline_deep_link_stays_pending_when_chat_list_is_not_loaded() {
+    let store = Arc::new(MemoryStore::default());
+    store.insert_raw(LAST_HOST_ID_STORAGE_KEY, "host-1");
+
+    let mut s = web_state();
+    s.push.store = store;
+    s.remote_host = None;
+    s.status = Status::HostOffline;
+    s.now = 5.0;
+    s.chats.is_loaded = false;
+    s.workspace.ready = false;
+    insert_cached_session(&mut s, "s1");
+
+    s.push_deep_link_start("?host=host-1&chat=s1");
+    assert_eq!(s.chat_route.pending, None);
+    assert!(
+        s.push.pending_deep_link.as_ref().is_some_and(|p| !p.offline_fallback_applied),
+        "must not mark offline fallback applied while chat list is unloaded"
+    );
 }
 
 #[test]
@@ -419,7 +442,8 @@ fn reloaded_web_subscription_shows_unconfirmed_false_until_host_confirms() {
     s.push.store = store;
     s.first_run.remote_policy = Some("unrestricted".into());
 
-    // Authenticate as host-1: desired hideContent is true, but host confirmation is None.
+    // Authenticate as host-1: desired hideContent is true, but host confirmation is None,
+    // and Rune does NOT auto-replay unverified localStorage over the host on reload.
     s.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(auth_host("host-1", "Studio")),
         ..Default::default()
@@ -429,10 +453,17 @@ fn reloaded_web_subscription_shows_unconfirmed_false_until_host_confirms() {
     assert_eq!(s.push.confirmed_hide_content, None);
     assert!(!s.push.displayed_hide_content(), "must NOT show checked before host confirms");
 
-    // Settings UI displays updating copy while host confirmation is pending.
+    let sent_before = s.sync.sent.len();
+    s.push_existing_discovered(Ok(Some(ActiveSubscription {
+        subscription: sample_subscription(),
+        origin: "https://troupe.example".into(),
+    })));
+    assert_eq!(s.sync.sent.len(), sent_before, "reload never auto-writes stale storage to host");
+
+    // Settings UI displays unconfirmed retry copy until the user explicitly confirms.
     let rt = open_preferences(s);
     assert!(!rt.state.push.displayed_hide_content());
-    assert!(shows(&rt, "Updating notification privacy on the host…"));
+    assert!(shows(&rt, "Notification privacy is not yet confirmed by the host. Select to retry."));
 }
 
 #[test]
@@ -477,16 +508,74 @@ fn ambiguous_host_write_failure_clears_confirmation_and_renders_retry_state() {
     assert!(shows(&rt, "Notification privacy is not yet confirmed by the host. Select to retry."));
     assert!(shows(&rt, "Notification privacy is unconfirmed on the host: disk I/O timeout"));
 
-    // Clicking the unchecked checkbox retries with hideContent: true.
+    // Selecting the unconfirmed checkbox retries the requested value (false), not !display.
     let before_retry = rt.state.sync.sent.len();
     tap(&mut rt, "push-hide-content");
     assert!(
         rt.state.sync.sent[before_retry..].iter().any(|c| matches!(
             c,
             Command::Call { kind: WsRequestType::PushSubscribe, payload, .. }
-                if payload["hideContent"] == json!(true)
+                if payload["hideContent"] == json!(false)
         )),
-        "tapping unconfirmed checkbox dispatches retry push.subscribe"
+        "tapping unconfirmed checkbox retries the requested hideContent value"
+    );
+}
+
+#[test]
+fn push_rate_limited_keeps_confirmation_reconnect_preserves_in_flight_and_reply_keeps_sent_endpoint()
+{
+    let store = Arc::new(MemoryStore::default());
+    let mut s = web_state();
+    s.push.store = store.clone();
+    s.push.env.permission = PermissionState::Granted;
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        host: Some(auth_host("host-1", "Studio")),
+        ..Default::default()
+    }));
+    subscribe_current_host(&mut s, "sub-42", "https://push.example/ep-1");
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
+
+    // 1. PUSH_RATE_LIMITED is a definite pre-write rejection: keeps confirmed true.
+    let before_rl = s.sync.sent.len();
+    s.push_set_hide_content(false);
+    let rl_call = match &s.sync.sent[before_rl] {
+        Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+    s.apply(Output::Reply {
+        call: rl_call,
+        result: Err(WsError {
+            code: "PUSH_RATE_LIMITED".into(),
+            message: "Too many push requests".into(),
+            details: None,
+        }),
+    });
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
+    assert!(s.push.hide_content);
+    assert!(s.push.displayed_hide_content());
+
+    // 2. Same-host reconnect while a privacy update is in flight preserves desired choice,
+    // and reply stores the sent endpoint even if active_subscription rotated mid-flight.
+    let before_change = s.sync.sent.len();
+    s.push_set_hide_content(false);
+    let change_call = match &s.sync.sent[before_change] {
+        Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+    let mut rotated = sample_subscription();
+    rotated.endpoint = "https://push.example/ep-rotated".into();
+    s.push.active_subscription =
+        Some(ActiveSubscription { subscription: rotated, origin: "https://troupe.example".into() });
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        host: Some(auth_host("host-1", "Studio")),
+        ..Default::default()
+    }));
+    assert!(!s.push.hide_content, "same-host reconnect preserves in-flight choice");
+    s.apply(Output::Reply { call: change_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
+    assert_eq!(
+        read_subscription_for_host(store.as_ref(), "host-1").map(|r| r.endpoint),
+        Some("https://push.example/ep-1".into())
     );
 }
 

@@ -154,11 +154,12 @@ pub(crate) enum SubscribeKind {
     PrivacyUpdate,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SubscribeOp {
     pub kind: SubscribeKind,
     pub generation: u64,
     pub sent_hide_content: bool,
+    pub sent_endpoint: String,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -186,6 +187,7 @@ pub struct PushUi {
     pub pending_deep_link: Option<PendingDeepLink>,
     pub last_navigation: Option<String>,
     pub(crate) store: Arc<dyn KeyValueStore>,
+    pub(crate) last_synced_host_id: Option<String>,
     pub(crate) permission_pending: bool,
     pub(crate) pending_vapid_key: Option<String>,
     pub(crate) generation: u64,
@@ -212,6 +214,7 @@ impl Default for PushUi {
             pending_deep_link: None,
             last_navigation: None,
             store: push_storage::default_store(),
+            last_synced_host_id: None,
             permission_pending: false,
             pending_vapid_key: None,
             generation: 0,
@@ -288,10 +291,7 @@ impl PushUi {
         }
         self.confirmed_hide_content != Some(self.hide_content)
             || self.hide_content_sync_needed
-            || matches!(
-                self.subscribe_in_flight,
-                Some(op) if op.kind == SubscribeKind::PrivacyUpdate
-            )
+            || self.subscribe_in_flight.as_ref().is_some_and(|op| op.kind == SubscribeKind::PrivacyUpdate)
     }
 }
 
@@ -316,4 +316,37 @@ pub fn chat_notice(
         body: body.to_owned(),
         target: Some(Target::Chat(event.session_id().to_owned())),
     }
+}
+
+pub(crate) fn device_approval_from_error(code: &str) -> Option<DeviceApproval> {
+    match code {
+        "DEVICE_PENDING" => Some(DeviceApproval::Pending),
+        "DEVICE_REJECTED" => Some(DeviceApproval::Rejected),
+        "DEVICE_REVOKED" => Some(DeviceApproval::Revoked),
+        "AUTH_NOT_A_DEVICE" => Some(DeviceApproval::NotADevice),
+        _ => None,
+    }
+}
+
+/// True only for host rejections guaranteed to happen BEFORE `push.json` is written.
+/// Storage/transport/unknown errors are ambiguous because the host may have applied the write.
+pub(crate) fn is_definite_prewrite_rejection(code: &str) -> bool {
+    matches!(
+        code,
+        "DEVICE_PENDING"
+            | "DEVICE_REJECTED"
+            | "DEVICE_REVOKED"
+            | "AUTH_NOT_A_DEVICE"
+            | "AUTH_REVOKED"
+            | "AUTH_NOT_APPROVED"
+            | "FORBIDDEN"
+            | "UNAUTHORIZED"
+            | "RATE_LIMITED"
+            | "PUSH_RATE_LIMITED"
+            | "INVALID_PARAMS"
+            | "INVALID_PAYLOAD"
+            | "PUSH_LIMIT"
+            | "POLICY_DISABLED"
+            | "AUTH_HOST_UNKNOWN"
+    )
 }

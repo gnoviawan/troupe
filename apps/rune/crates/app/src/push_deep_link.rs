@@ -118,6 +118,13 @@ impl State {
     }
 
     fn has_cached_chat(&self, chat_id: &str) -> bool {
+        if !self.chats.is_loaded {
+            return false;
+        }
+        let quick = self.chats.get(chat_id).is_some_and(model::chats::Chat::is_quick);
+        if !quick && !self.workspace.ready {
+            return false;
+        }
         self.chat.acp.sessions.contains_key(chat_id) || self.chats.get(chat_id).is_some()
     }
 
@@ -247,6 +254,7 @@ impl State {
             log::info!("[push] opening deep-linked chat");
             DeepLinkOutcome::OpenedChat
         } else {
+            self.chat_route.pending = None;
             log::info!("[push] opening deep-linked host workspace");
             DeepLinkOutcome::OpenedHostHome
         }

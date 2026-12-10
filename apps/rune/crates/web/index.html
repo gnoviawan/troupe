@@ -407,12 +407,20 @@ function installPushBridge(global = globalThis) {
                 return JSON.stringify({ ok: false, code: 'failed', message: String(error?.message || error || 'Subscribe failed') });
             }
         },
-        async unsubscribe() {
+        async unsubscribe(expectedEndpoint) {
             try {
                 const reg = await getRegistration();
                 const sub = reg?.pushManager && typeof reg.pushManager.getSubscription === 'function'
                     ? await reg.pushManager.getSubscription()
                     : null;
+                if (
+                    sub
+                    && typeof expectedEndpoint === 'string'
+                    && expectedEndpoint
+                    && sub.endpoint !== expectedEndpoint
+                ) {
+                    return JSON.stringify({ ok: true, unsubscribed: false });
+                }
                 const unsubscribed = sub && typeof sub.unsubscribe === 'function' ? await sub.unsubscribe() : false;
                 return JSON.stringify({ ok: true, unsubscribed: Boolean(unsubscribed) });
             } catch (error) {
