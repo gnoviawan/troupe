@@ -94,6 +94,34 @@ impl State {
         self.run_editor_effects();
     }
 
+    /// The Overwrite button on the "File changed externally" toast a refused save raised.
+    pub(crate) fn fs_watch_cancel(&mut self, toast: u64) {
+        let Some(path) = self.fs_watch.reloads.remove(&toast) else {
+            return;
+        };
+        self.toasts.dismiss(toast);
+        log::info!("[fs-watch] overwrite {path}");
+        self.editors.step(model::editor::Event::Overwrite { path });
+        self.run_editor_effects();
+    }
+
+    /// The host refused a save because `path` changed on disk (`notifyExternalChange`): one
+    /// "File changed externally" toast with Overwrite and Reload, in place of the watcher's
+    /// Reload-only toast for the same file.
+    pub(crate) fn toast_save_conflict(&mut self, path: &str) {
+        self.sweep_fs_reloads();
+        let stale: Vec<u64> = self.fs_watch.reloads.iter().filter(|(_, p)| *p == path).map(|(id, _)| *id).collect();
+        for id in stale {
+            self.fs_watch.reloads.remove(&id);
+            self.toasts.dismiss(id);
+        }
+        let name = path.rsplit(['/', '\']).next().unwrap_or(path).to_owned();
+        let id = self.toasts.push(self.now, ToastKind::Message, "File changed externally", Some(&name));
+        self.toasts.action(id, "Reload");
+        self.toasts.cancel(id, "Overwrite");
+        self.fs_watch.reloads.insert(id, path.to_owned());
+    }
+
     pub(crate) fn fs_state(&mut self, scope: &str, _state: &Value) {
         if self.fs_watch.project.as_deref() != Some(scope) {
             return;

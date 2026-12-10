@@ -151,6 +151,9 @@ mod device_trust_gate_view;
 #[cfg(test)]
 mod device_trust_tests;
 mod device_trust_view;
+mod editor_autosave;
+#[cfg(test)]
+mod editor_autosave_tests;
 mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
@@ -974,6 +977,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
+    state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
@@ -1051,6 +1055,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.next_blink(),
         state.next_find_refresh(),
         state.next_draft_sync(),
+        state.next_auto_save(),
         next_git,
         next_changes,
         next_explorer,

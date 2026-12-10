@@ -1266,7 +1266,8 @@ impl State {
             return;
         }
         // The leaving project's drafts reach its record before it is saved and parked; the
-        // debounce would let the buffers close first.
+        // debounce would let the buffers close first. Pending auto saves write now too.
+        self.flush_auto_saves();
         self.flush_drafts();
         self.persist_workspace();
         if self.workspace.has_tree(&project_id) {

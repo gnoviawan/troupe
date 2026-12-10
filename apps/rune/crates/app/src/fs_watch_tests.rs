@@ -431,3 +431,68 @@ fn a_delta_for_another_project_is_ignored() {
     ));
     assert!(s.git.unsent.is_empty());
 }
+
+#[test]
+fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_reload() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.editors.key(
+        "/w/alpha/a.rs",
+        &KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Mods::default(),
+        },
+    );
+    s.now = 20.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    s.editors.save("/w/alpha/a.rs");
+    s.run_editor_effects();
+    s.editor_fetched(
+        crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
+        Err(client::http::HttpError::Refused {
+            status: 409,
+            code: "PRECONDITION_FAILED".into(),
+            message: "the file changed since it was read; nothing was written".into(),
+        }),
+    );
+    let notices: Vec<_> = s.toasts.visible().iter().filter(|t| t.title == "File changed externally").collect();
+    assert_eq!(notices.len(), 1, "one notice, not the watcher's and the save's stacked");
+    assert_eq!(
+        (notices[0].description.as_deref(), notices[0].action.as_deref(), notices[0].cancel.as_deref()),
+        (Some("a.rs"), Some("Reload"), Some("Overwrite"))
+    );
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Failed to save a.rs"));
+    let id = notices[0].id;
+
+    // Overwrite writes the buffer with no precondition.
+    s.fs_watch_cancel(id);
+    assert!(s.toasts.visible().iter().all(|t| t.id != id));
+    let doc = &s.editors.docs.docs["/w/alpha/a.rs"];
+    assert_eq!((doc.saving.as_deref(), doc.external_conflict), (Some("xdisk"), false));
+}
+
+#[test]
+fn reload_on_a_refused_saves_notice_reads_the_disk_version() {
+    let mut s = State::default();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.editors.key(
+        "/w/alpha/a.rs",
+        &KeyEvent {
+            key: Key::Text("x".into()),
+            mods: Mods::default(),
+        },
+    );
+    s.editors.save("/w/alpha/a.rs");
+    s.run_editor_effects();
+    s.editor_fetched(
+        crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
+        Err(client::http::HttpError::Refused { status: 409, code: "PRECONDITION_FAILED".into(), message: String::new() }),
+    );
+    let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("notice").id;
+    s.fs_watch_action(id);
+    let doc = &s.editors.docs.docs["/w/alpha/a.rs"];
+    assert!(!doc.external_conflict);
+    assert_ne!(doc.load, model::editor::Load::Ready, "the disk version is read again");
+}

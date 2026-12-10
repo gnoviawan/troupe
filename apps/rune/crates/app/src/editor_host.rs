@@ -36,6 +36,7 @@ pub struct EditorHost {
     /// Each file's buffer revision, when it last changed, and whether its draft was copied
     /// since.
     drafted: std::collections::BTreeMap<String, (u64, f64, bool)>,
+    pub(crate) auto: crate::editor_autosave::AutoSave,
 }
 
 impl State {
@@ -158,8 +159,10 @@ impl State {
                 Effect::Saved { path, clean } => {
                     self.note_self_save(&path);
                     self.editor_images_forget(&path);
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-                    self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
+                    if !self.auto_save_landed(&path) {
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                        self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
+                    }
                     if !clean {
                         // Edits landed while the write was in flight: a close waiting on the
                         // write saves again, and closes only once the disk holds them.
@@ -189,8 +192,11 @@ impl State {
                         }
                     }
                 }
-                Effect::SaveFailed { path, message } => {
-                    self.toast_error("Save failed", &message);
+                Effect::SaveFailed { path, .. } => {
+                    if !self.auto_save_failed(&path) {
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+                        self.toast_error(&format!("Failed to save {name}"), "");
+                    }
                     self.editor_host.closing.remove(&path);
                     if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
                         && let Some(bulk) = self.editor_host.bulk.take()
@@ -200,8 +206,7 @@ impl State {
                 }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-                    self.toasts.push(self.now, ToastKind::Error, "File changed externally", Some(&name));
+                    self.toast_save_conflict(&path);
                     self.editor_host.closing.remove(&path);
                     if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
                         && let Some(bulk) = self.editor_host.bulk.take()
