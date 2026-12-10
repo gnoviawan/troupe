@@ -344,6 +344,7 @@ fn saved_host_route_selection_prefers_https_hint_direct_and_navigates_on_mismatc
     let host_b = SavedHost {
         id: "host-b".into(),
         display_name: "Beta".into(),
+        custom_display_name: false,
         public_spki: "spki-host-b".into(),
         routes: vec![
             SavedHostRoute {

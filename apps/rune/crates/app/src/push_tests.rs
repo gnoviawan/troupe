@@ -71,6 +71,7 @@ pub(crate) fn saved_host(id: &str, url: &str) -> SavedHost {
     SavedHost {
         id: id.into(),
         display_name: format!("Host {id}"),
+        custom_display_name: false,
         public_spki: format!("spki-{id}"),
         routes: vec![SavedHostRoute {
             url: url.into(),
