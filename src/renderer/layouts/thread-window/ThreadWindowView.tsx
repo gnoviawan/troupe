@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AgentChatPanel } from '@/components/chat/AgentChatPanel'
 import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { ProjectIcon } from '@/components/ProjectIcon'
+import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
@@ -245,6 +246,7 @@ export function ThreadWindowView({
     })
   }, [phase, sessionId])
 
+  if (gate.status === 'policy-off') return <RemotePolicyOffScreen />
   if (gate.status === 'unauthorized') return <WebTokenGateScreen />
   // A device credential the host has not approved, or rejected: offer Pair
   // again here too, as the workspace does.

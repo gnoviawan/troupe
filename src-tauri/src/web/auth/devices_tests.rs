@@ -16,6 +16,7 @@ fn device(id: &str, access: Access, approval: Approval, code: Option<&str>) -> D
         revoked: false,
         approval_code_hash: code.map(approval_code_hash),
         origin: DeviceOrigin::Paired,
+        legacy_device_id: None,
     }
 }
 

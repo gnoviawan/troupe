@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 139 request types including chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, and older transcript pages', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(139)
+  it('exports exactly 140 request types including chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, and older transcript pages', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(140)
     const expected = [
       'send_prompt',
       'cancel_prompt',
@@ -170,6 +170,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'store_read',
       'store_write',
       'store_delete',
+      'store_migrate_legacy_device',
       // Option B: project-list mutations.
       'add_project',
       'update_project',

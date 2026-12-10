@@ -517,7 +517,10 @@ self.addEventListener('message', (event) => {
   }
 })
 
-/** Build a same-origin relative deep link strictly from validated ids. */
+/**
+ * Build a same-origin relative deep link strictly from validated ids. The
+ * Rune client lives under `/rune/`; React (the default) under `/`.
+ */
 function buildPushDeepLink(hostId, chatId, client = 'react') {
   const base = client === 'rune' ? '/rune/' : '/'
   let url = `${base}?host=${encodeURIComponent(hostId)}`
@@ -528,7 +531,7 @@ function buildPushDeepLink(hostId, chatId, client = 'react') {
 }
 
 /**
- * Parse and validate a v1 Web Push payload. Rejects anything other than v===1
+ * Parse and validate a Web Push payload. Rejects anything other than v===1
  * with non-empty string ids, and ignores any URL carried in the payload.
  */
 function parsePushPayload(data) {
@@ -547,79 +550,69 @@ function parsePushPayload(data) {
   } catch {
     return null
   }
-  if (!payload || typeof payload !== 'object' || payload.v !== 1) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return null
   }
-  const eventId = typeof payload.eventId === 'string' && payload.eventId.trim()
-    ? payload.eventId.trim()
-    : null
-  const hostId = typeof payload.hostId === 'string' && payload.hostId.trim()
-    ? payload.hostId.trim()
-    : null
-  const kind = typeof payload.kind === 'string' && payload.kind.trim()
-    ? payload.kind.trim()
-    : null
-  if (!eventId || !hostId || !kind) {
+  if (payload.v !== 1) {
     return null
   }
-  const chatId = typeof payload.chatId === 'string' && payload.chatId.trim()
-    ? payload.chatId.trim()
-    : null
-  const title = typeof payload.title === 'string' && payload.title.trim()
-    ? payload.title.trim()
-    : 'Troupe'
-  const body = typeof payload.body === 'string' && payload.body.trim()
-    ? payload.body.trim()
-    : 'An agent needs you'
-  return { eventId, hostId, chatId, kind, title, body, tag: eventId }
+  if (typeof payload.eventId !== 'string' || payload.eventId.length === 0) {
+    return null
+  }
+  if (typeof payload.hostId !== 'string' || payload.hostId.length === 0) {
+    return null
+  }
+  if (
+    payload.chatId !== undefined &&
+    payload.chatId !== null &&
+    (typeof payload.chatId !== 'string' || payload.chatId.length === 0)
+  ) {
+    return null
+  }
+  const chatId = typeof payload.chatId === 'string' ? payload.chatId : null
+  const url = buildPushDeepLink(payload.hostId, chatId)
+  const title =
+    typeof payload.title === 'string' && payload.title.length > 0 ? payload.title : 'Troupe'
+  const body = typeof payload.body === 'string' ? payload.body : ''
+  return {
+    eventId: payload.eventId,
+    hostId: payload.hostId,
+    chatId,
+    url,
+    title,
+    body
+  }
 }
 
-function sendPushNavigateWithAck(client, message) {
-  if (!client || typeof client.postMessage !== 'function') {
-    return Promise.resolve(false)
-  }
-  if (typeof MessageChannel !== 'function') {
-    try {
-      client.postMessage(message)
-      return Promise.resolve(true)
-    } catch {
-      return Promise.resolve(false)
-    }
-  }
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = (acked) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(acked)
-    }
-    const timer = setTimeout(() => finish(false), PUSH_NAVIGATE_ACK_TIMEOUT_MS)
-    try {
-      const channel = new MessageChannel()
-      channel.port1.onmessage = (event) => {
-        if (event?.data?.type === 'troupe:push-navigate-ack') {
-          finish(true)
-        }
+/**
+ * Rebuild a safe same-origin relative deep link strictly from validated ids
+ * for the given client shell ('rune' | 'react'). Never trusts `data.url` from
+ * notification payloads; without a host id it opens the client's root.
+ */
+function resolveClickDeepLink(data, client) {
+  if (data && typeof data === 'object') {
+    if (typeof data.hostId === 'string' && data.hostId.length > 0) {
+      const chatId =
+        typeof data.chatId === 'string' && data.chatId.length > 0 ? data.chatId : null
+      return {
+        hostId: data.hostId,
+        chatId,
+        url: buildPushDeepLink(data.hostId, chatId, client)
       }
-      client.postMessage(message, [channel.port2])
-    } catch {
-      finish(false)
     }
-  })
+  }
+  return { hostId: null, chatId: null, url: client === 'rune' ? '/rune/' : '/' }
 }
 
 self.addEventListener('push', (event) => {
-  const parsed = parsePushPayload(event?.data)
+  const parsed = parsePushPayload(event.data)
   if (!parsed) {
     return
   }
   event.waitUntil(
     (async () => {
-      // Tell open same-origin windows which eventId arrived via push so local chat
-      // notifications can dedupe against it in addition to OS tag matching. This is the
-      // React p3 contract; keeping it additive here means a React client open online is not
-      // notified twice for the same event.
+      // Tell open same-origin windows which eventId arrived via push so local
+      // chat notifications can dedupe against it in addition to OS tag matching.
       if (self.clients && typeof self.clients.matchAll === 'function') {
         try {
           const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
@@ -641,35 +634,84 @@ self.addEventListener('push', (event) => {
       }
       await self.registration.showNotification(parsed.title, {
         body: parsed.body,
-        tag: parsed.tag,
+        tag: parsed.eventId,
         data: {
-          eventId: parsed.eventId,
           hostId: parsed.hostId,
           chatId: parsed.chatId,
-          kind: parsed.kind
+          url: parsed.url
         }
       })
     })()
   )
 })
 
+/**
+ * Ask an existing window client to handle a push deep link in-place and wait
+ * briefly for an acknowledgement over a MessageChannel. If the tab is still
+ * booting or runs an older bundle without the listener, resolves false so
+ * `notificationclick` falls back to `client.navigate(url)`.
+ */
+function sendPushNavigateWithAck(client, payload) {
+  if (
+    typeof client.postMessage !== 'function' ||
+    typeof MessageChannel !== 'function' ||
+    typeof setTimeout !== 'function'
+  ) {
+    return Promise.resolve(false)
+  }
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    let settled = false
+    const finish = (acked) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      channel.port1.onmessage = null
+      try {
+        channel.port1.close()
+      } catch {
+        // Ignore close errors.
+      }
+      resolve(acked)
+    }
+    const timer = setTimeout(() => finish(false), PUSH_NAVIGATE_ACK_TIMEOUT_MS)
+    channel.port1.onmessage = (msgEvent) => {
+      const data = msgEvent && msgEvent.data
+      if (data && data.type === 'troupe:push-navigate-ack') {
+        finish(true)
+      }
+    }
+    try {
+      client.postMessage(payload, [channel.port2])
+    } catch {
+      try {
+        channel.port2.close()
+      } catch {
+        // Ignore close errors.
+      }
+      finish(false)
+    }
+  })
+}
+
+/** True when a window client is showing the Rune web client. */
+function isRuneWindowClient(client) {
+  try {
+    return isRunePath(new URL(client.url).pathname)
+  } catch {
+    return false
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
-  const notification = event?.notification
-  if (notification && typeof notification.close === 'function') {
-    notification.close()
+  if (event.notification && typeof event.notification.close === 'function') {
+    event.notification.close()
   }
-  const raw = notification?.data
-  const hostId = typeof raw?.hostId === 'string' && raw.hostId.trim() ? raw.hostId.trim() : null
-  const chatId = typeof raw?.chatId === 'string' && raw.chatId.trim() ? raw.chatId.trim() : null
-  if (!hostId) {
-    return
-  }
+  const data = event.notification ? event.notification.data : null
   event.waitUntil(
     (async () => {
-      const cache = await openCache()
-      const preferredClient = await readPreferredClient(cache)
-      const fallbackUrl = buildPushDeepLink(hostId, chatId, preferredClient)
-
+      // Cold starts open whichever client shell the user last loaded.
+      const preferredClient = await readPreferredClient(await openCache())
       if (self.clients && typeof self.clients.matchAll === 'function') {
         const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         const sameOrigin = list.filter((client) => {
@@ -690,30 +732,22 @@ self.addEventListener('notificationclick', (event) => {
               // Ignore focus failures on detached/backgrounded clients.
             }
           }
-          const existingIsRune = (() => {
-            try {
-              return isRunePath(new URL(existing.url).pathname)
-            } catch {
-              return false
-            }
-          })()
-          const targetUrl = buildPushDeepLink(
-            hostId,
-            chatId,
-            existingIsRune ? 'rune' : preferredClient
+          const target = resolveClickDeepLink(
+            data,
+            isRuneWindowClient(existing) ? 'rune' : preferredClient
           )
           const acked = await sendPushNavigateWithAck(existing, {
             type: 'troupe:push-navigate',
-            hostId,
-            chatId,
-            url: targetUrl
+            hostId: target.hostId,
+            chatId: target.chatId,
+            url: target.url
           })
           if (acked) {
             return
           }
           if (typeof existing.navigate === 'function') {
             try {
-              await existing.navigate(targetUrl)
+              await existing.navigate(target.url)
               return
             } catch {
               // Fall through to openWindow if navigate is unsupported or fails.
@@ -722,7 +756,7 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (self.clients && typeof self.clients.openWindow === 'function') {
-        await self.clients.openWindow(fallbackUrl)
+        await self.clients.openWindow(resolveClickDeepLink(data, preferredClient).url)
       }
     })()
   )

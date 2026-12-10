@@ -306,10 +306,9 @@ describe('public/sw.js Rune offline shell and push deep links', () => {
           body: 'An agent needs you',
           tag: 'evt-1',
           data: {
-            eventId: 'evt-1',
             hostId: 'host-1',
             chatId: 's1',
-            kind: 'permission_needed'
+            url: '/?host=host-1&chat=s1'
           }
         }
       }

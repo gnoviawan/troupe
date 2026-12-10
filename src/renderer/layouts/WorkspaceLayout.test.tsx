@@ -25,8 +25,9 @@ vi.mock('@/lib/web-auth-gate', () => ({
   useWebAuthGate: () => webAuthGateRef.current,
   checkWebAuthGate: vi.fn(),
   useWebAuthGateOk: () => webAuthGateRef.current.status === 'ok',
-  // WebTokenGateScreen (rendered by the #907 tests) imports these:
+  // WebTokenGateScreen / RemotePolicyOffScreen import these:
   submitWebAuthToken: vi.fn(async () => 'ok'),
+  retryWebAuthGate: vi.fn(async () => 'ok'),
   flagWebAuthUnauthorized: vi.fn(),
   isUnauthorizedResult: vi.fn(() => false),
   getWebAuthGateState: () => webAuthGateRef.current,
@@ -1361,6 +1362,29 @@ describe('WorkspaceLayout - desktop shell', () => {
     expect(screen.getByText('Loading...')).toBeInTheDocument()
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
     expect(document.querySelector('main')).toBeNull()
+  })
+
+  it('shows "Turned off by your administrator" at boot and mid-session when webAuthGate is policy-off', () => {
+    const prevTauri = tauriRef.current
+    const prevGate = webAuthGateRef.current
+    try {
+      tauriRef.current = false
+      webAuthGateRef.current = { status: 'policy-off', submitting: false }
+      mockUseProjectsLoaded.mockReturnValue(false)
+
+      const { unmount } = renderWithRouter()
+      expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+      unmount()
+
+      mockUseProjectsLoaded.mockReturnValue(true)
+      renderWithRouter()
+      expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    } finally {
+      tauriRef.current = prevTauri
+      webAuthGateRef.current = prevGate
+    }
   })
 
   it('unmounts the Side panel when it is hidden', () => {

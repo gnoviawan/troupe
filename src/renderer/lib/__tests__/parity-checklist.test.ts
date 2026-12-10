@@ -412,7 +412,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/acp_factory_key_status/)
       expect(content).toMatch(/acp_factory_key_save/)
       expect(content).toMatch(/\/acp\/factory-key/)
-      expect(content).toMatch(/authHeader\(\)/)
+      expect(content).toMatch(/deviceFetch\(/)
       expect(content).not.toMatch(/localStorage|sessionStorage/)
     })
 
@@ -1451,7 +1451,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/isTauriContext\(\)/)
       expect(content).toMatch(/invoke<ArrayBuffer>\('read_media_bytes'/)
       expect(content).toMatch(/\/fs\/raw\?path=/)
-      expect(content).toMatch(/authHeader\(\)/)
+      expect(content).toMatch(/deviceFetch\(/)
       expect(content).toMatch(/boundedFsRequest\(/)
     })
 
@@ -2120,7 +2120,7 @@ describe('Client identity boot parity (AD-4)', () => {
     for (const client of [
       join('acp-transport', 'ws-transport.ts'),
       'web-terminal-api.ts',
-      'web-persistence-api.ts'
+      'web-store-socket.ts'
     ]) {
       const content = readFileSync(join(LIB_DIR, client), 'utf-8')
       expect(content, client).toMatch(/buildAuthenticatePayload\(/)
@@ -3410,7 +3410,7 @@ describe('MCP catalog icon parity (spine AD-1, AD-15)', () => {
     expect(desktop).toMatch(/getAcpTransport\(\)\.getMcpCatalogIcon\(name\)/)
     const web = readFileSync(join(LIB_DIR, 'web-mcp-catalog-api.ts'), 'utf-8')
     expect(web).toMatch(/\/mcp-catalog\/icon\/\$\{encodeURIComponent\(name\)\}/)
-    expect(web).toMatch(/headers: authHeader\(\)/)
+    expect(web).toMatch(/deviceFetch\(/)
     const transport = readTsModule(join(LIB_DIR, 'acp-transport'))
     expect(transport).toMatch(/'get_mcp_catalog_icon'/)
     const types = readFileSync(join(SHARED_TYPES, 'mcp-catalog.types.ts'), 'utf-8')
