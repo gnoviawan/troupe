@@ -10,20 +10,13 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
     agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256},
-    hkdf::{KeyType, Salt, HKDF_SHA256},
+    hkdf::{Salt, HKDF_SHA256},
     rand::SystemRandom,
     signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::web::auth::{challenge::valid_spki, identity::HostIdentity};
-
-struct Aes256KeyLen;
-impl KeyType for Aes256KeyLen {
-    fn len(&self) -> usize {
-        32
-    }
-}
 
 const SPKI_P256_PREFIX: &[u8] = &[
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
@@ -206,21 +199,14 @@ fn derive_pair(
     is_host: bool,
 ) -> Result<E2eeCipherPair, String> {
     let prk = Salt::new(HKDF_SHA256, channel_id.as_bytes()).extract(shared_secret);
-    let mut c2h_key = [0u8; 32];
-    prk.expand(&[b"troupe-e2ee-c2h-v1"], Aes256KeyLen)
-        .and_then(|okm| okm.fill(&mut c2h_key))
-        .map_err(|_| "hkdf expand c2h failed".to_string())?;
-    let mut h2c_key = [0u8; 32];
-    prk.expand(&[b"troupe-e2ee-h2c-v1"], Aes256KeyLen)
-        .and_then(|okm| okm.fill(&mut h2c_key))
-        .map_err(|_| "hkdf expand h2c failed".to_string())?;
-
-    let c2h = LessSafeKey::new(
-        UnboundKey::new(&AES_256_GCM, &c2h_key).map_err(|_| "aes init failed".to_string())?,
-    );
-    let h2c = LessSafeKey::new(
-        UnboundKey::new(&AES_256_GCM, &h2c_key).map_err(|_| "aes init failed".to_string())?,
-    );
+    let c2h = LessSafeKey::new(UnboundKey::from(
+        prk.expand(&[b"troupe-e2ee-c2h-v1"], &AES_256_GCM)
+            .map_err(|_| "hkdf expand c2h failed".to_string())?,
+    ));
+    let h2c = LessSafeKey::new(UnboundKey::from(
+        prk.expand(&[b"troupe-e2ee-h2c-v1"], &AES_256_GCM)
+            .map_err(|_| "hkdf expand h2c failed".to_string())?,
+    ));
 
     if is_host {
         Ok(E2eeCipherPair {

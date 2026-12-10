@@ -278,6 +278,9 @@ export interface SubagentSettingsInput {
   deleteProfiles?: string[]
 }
 
+/** How the empty-chat discard ended on the host. */
+export type EmptySessionDelete = 'deleted' | 'kept' | 'absent'
+
 export interface AcpTransport {
   /** Generic host `/ws` request bridge used by Troupe Connect and ensure-repo across desktop, LAN, and E2EE relay. */
   callHostWs?<T>(type: string, payload?: Record<string, unknown>): Promise<T>
@@ -556,6 +559,13 @@ export interface AcpTransport {
    * the same idempotent success.
    */
   deleteSession?(sessionId: SessionId): Promise<boolean>
+  /**
+   * The empty-chat discard (#2529): `delete_session` with `onlyIfEmpty`. The
+   * host deletes the record only while it has no messages. `'kept'` means
+   * another client sent to it first, so it stays; `'deleted'` and `'absent'`
+   * both leave no record.
+   */
+  deleteEmptySession?(sessionId: SessionId): Promise<EmptySessionDelete>
   /** Quick-chat local rename. Sets the host `LocalAlias` title. */
   renameSession?(sessionId: SessionId, title: string): Promise<{ title?: string | null }>
   newSession(

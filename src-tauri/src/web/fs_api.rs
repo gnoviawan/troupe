@@ -390,7 +390,18 @@ pub(super) fn ensure_remote_within_project_root<T>(
     if peer.ip().is_loopback() {
         return None;
     }
-    if crate::web::connect_api::is_within_linked_connect_workspace(state, resolved) {
+    crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
+}
+
+fn ensure_remote_within_project_or_scaffolding_root<T>(
+    resolved: &Path,
+    peer: SocketAddr,
+    state: &AppState,
+) -> Option<IpcBody<T>> {
+    if peer.ip().is_loopback() {
+        return None;
+    }
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(state, resolved) {
         return None;
     }
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
@@ -662,7 +673,9 @@ pub async fn mkdir(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    if let Some(outside) = ensure_remote_within_project_root::<()>(&path, peer, &state) {
+    if let Some(outside) =
+        ensure_remote_within_project_or_scaffolding_root::<()>(&path, peer, &state)
+    {
         return (StatusCode::OK, Json(outside));
     }
     let result = tokio::task::spawn_blocking(move || fs::create_dir_all(&path))
@@ -705,7 +718,9 @@ pub async fn write(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    if let Some(outside) = ensure_remote_within_project_root::<()>(&path, peer, &state) {
+    if let Some(outside) =
+        ensure_remote_within_project_or_scaffolding_root::<()>(&path, peer, &state)
+    {
         return (StatusCode::OK, Json(outside));
     }
     let content = req.content;
@@ -1147,12 +1162,32 @@ pub async fn copy(
 pub async fn git_init(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(req): Json<GitInitRequest>,
 ) -> impl IntoResponse {
-    let resolved = match super::git_api::resolve_cwd::<()>(&req.cwd, &state, Some(peer), true) {
-        Ok(path) => path,
-        Err((status, body)) => return (status, body),
+    if let Some(forbidden) = check_local_only_with_headers::<()>(
+        peer,
+        state.allow_remote_writes,
+        state.shared_live_writes_denied,
+        &state,
+        &headers,
+        "/git/init",
+    ) {
+        return (StatusCode::OK, Json(forbidden));
+    }
+    let resolved = match resolve_request_path(Path::new(&req.cwd)) {
+        Ok(safe) => safe,
+        Err((msg, code)) => {
+            return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
+        }
     };
+    if !crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(&state, &resolved) {
+        if let Some(err) =
+            super::git_api::ensure_within_project_boundary::<()>(&resolved, &state.registry)
+        {
+            return (StatusCode::OK, Json(err));
+        }
+    }
     let cwd = match resolved.to_str() {
         Some(s) if !s.is_empty() => s.to_string(),
         _ => {

@@ -53,6 +53,11 @@ pub struct SelectorUi {
     /// side by side and each settles its own.
     pub(crate) signing_in:
         std::collections::BTreeMap<String, crate::composer_selector_setup::SelectorSignIn>,
+    /// A live chat's Thinking, Fast mode and on/off picks shown before the agent answers
+    /// (`useOptimisticSelect`, `useOptimisticSwitch`), by (session, option): the wire value
+    /// and the call that sent it. That call's answer drops it; a refusal drops it too, so the
+    /// advertised value shows again. An earlier pick's answer leaves it (its generation).
+    pub(crate) optimistic: BTreeMap<(String, String), (Value, client::CallId)>,
 }
 
 /// How long a failed favorites read waits before it is asked again.
@@ -264,21 +269,35 @@ impl State {
             }
             SelectorAct::ToggleFlyout(id) => self.draft_mut(host).selector.open_flyout = id,
             SelectorAct::SetOption { option_id, value } => {
+                // A footer option's flyout closes on its pick (`OptionRow`); the Edit flyout
+                // stays open for Context and Fast mode (`EditableRow`).
+                let ui = &mut self.draft_mut(host).selector;
+                if ui.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
+                    ui.open_flyout = None;
+                }
+                // The value already shown is not set again (`if (next !== value)`, and
+                // `useOptimisticSelect`'s no-op), whatever its category; the desktop Edit
+                // flyout's Context list sets it regardless (`trySet` with no check), while the
+                // phone sheet skips it before it gets here.
+                let ctx = self.selector_ctx(host);
+                let option = ctx.option(&option_id);
+                let context = option.is_some_and(sel::is_context_option);
+                if !context && option.and_then(|o| ctx.effective_value(o)).as_deref() == Some(value.as_str()) {
+                    return;
+                }
                 self.selector_set_option(host, &option_id, Value::String(value))
             }
             SelectorAct::ToggleOption { option_id, checked } => {
                 let ctx = self.selector_ctx(host);
-                let option = ctx
-                    .options
-                    .iter()
-                    .find(|o| o.get("id").and_then(Value::as_str) == Some(option_id.as_str()));
+                let option = ctx.option(&option_id);
                 let wire = match option {
                     Some(o) if o.get("type").and_then(Value::as_str) == Some("boolean") => {
                         Some(Value::Bool(checked))
                     }
+                    // The next value follows the one shown, a pick on its way included.
                     Some(o) => {
-                        let stored = sel::stored_config_value(o);
-                        sel::opposite_fast_mode_value(o, stored.as_deref())
+                        let shown = ctx.effective_value(o);
+                        sel::opposite_fast_mode_value(o, shown.as_deref())
                             .and_then(|next| sel::wire_config_value(o, &next))
                     }
                     None => None,
@@ -760,12 +779,20 @@ impl State {
                     return;
                 }
                 log::info!("[composer] a chat set an option");
+                let shows = self.shows_before_ack(host, option_id);
+                let before = self.sync.last_call();
                 self.acp_step(Event::SetConfigOption(
                     session.clone(),
                     option_id.to_owned(),
-                    value,
+                    value.clone(),
                     None,
                 ));
+                // The set goes out at once as the next call: the pick shows until that call
+                // settles (`useOptimisticSelect`'s generation); one never sent shows nothing.
+                if shows && self.sync.last_call() != before {
+                    let call = self.sync.last_call();
+                    self.composer.selector.optimistic.insert((session.clone(), option_id.to_owned()), (value, call));
+                }
             }
             Host::Launcher(_) => {
                 let Some(config_id) = self.shown_agent_id(host) else {
@@ -803,6 +830,55 @@ impl State {
                 self.save_picks(config_id, patch);
             }
         }
+    }
+
+    /// Whether a live chat shows the option's pick before the agent answers: Thinking and Fast
+    /// mode (`useOptimisticSelect`) and an on/off option (`useOptimisticSwitch`), not Context
+    /// or a footer choice, which show the agent's answer.
+    fn shows_before_ack(&self, host: &Host, option_id: &str) -> bool {
+        let ctx = self.selector_ctx(host);
+        let controls = ctx.controls();
+        let id_of = |o: &Option<Value>| o.as_ref().and_then(|o| o.get("id")).and_then(Value::as_str).map(str::to_owned);
+        id_of(&controls.thought_level).as_deref() == Some(option_id)
+            || id_of(&controls.fast_mode).as_deref() == Some(option_id)
+            || ctx.options.iter().any(|o| {
+                o.get("id").and_then(Value::as_str) == Some(option_id)
+                    && o.get("type").and_then(Value::as_str) == Some("boolean")
+            })
+    }
+
+    /// The agent answered the set sent as `call` (`ok`) or refused it: the pick it showed is
+    /// dropped, for the answer's value or, refused, the advertised one. A later pick stays
+    /// shown, whatever its value: a newer selection soft-replaces the older one's settlement
+    /// (`useOptimisticSelect` ignores a superseded generation).
+    pub(crate) fn settle_optimistic(&mut self, call: client::CallId, session_id: &str, option_id: &str) {
+        let key = (session_id.to_owned(), option_id.to_owned());
+        if self.composer.selector.optimistic.get(&key).is_some_and(|(_, sent)| *sent == call) {
+            self.composer.selector.optimistic.remove(&key);
+        }
+    }
+
+    /// Drops the open flyout once focus, having been inside it, lands elsewhere but its
+    /// trigger: a press outside it (the search field, another model) or a Tab out. The press
+    /// itself goes on to what it landed on (Radix `onInteractOutside` on a non-modal popover).
+    pub(crate) fn selector_flyout_focus_tick(&mut self, focused: Option<&str>) -> bool {
+        let mut changed = false;
+        for (host, draft) in &mut self.composer.drafts {
+            let Some(id) = draft.selector.open_flyout.clone().filter(|_| draft.agent_open) else {
+                draft.flyout_focused = None;
+                continue;
+            };
+            let (scope, trigger) = ui::composer::selector::flyout_focus_keys(&host.key(), &id);
+            let inside = focused.is_some_and(|f| f == scope || f.strip_prefix(scope.as_str()).is_some_and(|r| r.starts_with('-')));
+            if inside {
+                draft.flyout_focused = Some(id);
+            } else if draft.flyout_focused.as_deref() == Some(id.as_str()) && focused != Some(trigger.as_str()) {
+                draft.selector.open_flyout = None;
+                draft.flyout_focused = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The picks a launcher held for `config_id`, taken for its new chat.

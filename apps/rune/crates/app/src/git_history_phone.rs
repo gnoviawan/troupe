@@ -2,6 +2,7 @@
 //! refresh, a full-width filter, and two-line rows beside the lane graph. The desktop table
 //! stays in `git_history_view`.
 
+use ui::overlay::FieldMenu as _;
 use model::git::graph::MOBILE_GEOMETRY;
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -43,6 +44,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     refresh = refresh.child(mark);
     let edit_cwd = cwd.to_owned();
     let filter = text_input(&s.history_filters(cwd).query, sans(16.0, 400.0, 24.0))
+        .key("phone-history-filter")
         .single_line()
         .label("Filter commits")
         .placeholder("Filter commits...".to_owned(), c.muted_foreground)
@@ -54,7 +56,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.6))
-        .on_edit(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query);
+        .on_edit_menu(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query);
     let head = col()
         .w_full()
         .px(12.0)

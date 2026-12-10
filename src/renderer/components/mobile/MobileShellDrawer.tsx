@@ -2,6 +2,7 @@ import { useReducedMotion } from 'framer-motion'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { findVisibleQuestionFocusTarget } from '@/components/chat/use-approval-dock'
+import { HostSwitcher } from '@/components/HostSwitcher'
 import {
   CalendarClock,
   Camera,
@@ -409,6 +410,12 @@ export function MobileShellDrawer({
             Browse and open chats, terminals, editors and GitHub issues
           </SheetDescription>
         </SheetHeader>
+
+        {!isTauriContext() && (
+          <div className="shrink-0 px-2 pb-1">
+            <HostSwitcher variant="row" />
+          </div>
+        )}
 
         {/* Section tabs, one line: switch the list below without closing the drawer. */}
         <nav aria-label="Sections" className="shrink-0 px-2 pb-2">

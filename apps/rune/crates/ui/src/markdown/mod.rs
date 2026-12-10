@@ -450,9 +450,9 @@ pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, 
         .key(format!("{key}-action"));
     if let Some(copy) = hooks.on_copy.clone() {
         let key = key.to_owned();
-        button.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| copy(s, &key, text.clone(), tx))
+        button.on_press(move |s: &mut S, tx: &mut rune::Tx| copy(s, &key, text.clone(), tx))
     } else {
-        button.on_press_tx(copies::<S>(text))
+        button.on_press(copies::<S>(text))
     }
 }
 
@@ -486,7 +486,7 @@ fn code_card<S: 'static>(
             title: "Save code".to_owned(),
             error: "Failed to download".to_owned(),
         };
-        download.key(format!("code-download-{parent_key}-{index}")).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+        download.key(format!("code-download-{parent_key}-{index}")).on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
     } else {
         download
     };

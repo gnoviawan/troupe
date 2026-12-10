@@ -318,7 +318,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("connect.unlink", CommandClass::idempotent()),
     ("connect.settings", CommandClass::idempotent()),
     ("connect.github_repos", CommandClass::read()),
-    ("projects.ensure_repo", CommandClass::idempotent()),
+    ("projects.ensure_repo", CommandClass::command(Replay::Payload)),
 ];
 
 /// The class of a `/ws` request type; `None` for a type the host does not
@@ -387,6 +387,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["request.connectionId", "request.remotePath"]
         }
         "sftp_rename" => &["request.connectionId", "request.oldPath", "request.newPath"],
+        "projects.ensure_repo" => &["repoFullName", "baseBranch", "createWorktree"],
         _ => &[],
     }
 }

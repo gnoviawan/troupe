@@ -49,6 +49,9 @@ pub(crate) enum DeviceTrustCall {
 pub struct DeviceTrustUi {
     pub pairing: PairingModel,
     pub pairing_open: bool,
+    /// The open panel belongs to a card that owns pairing (the web Connect another device card,
+    /// the desktop Tunnel address card), not to Paired devices' own Pair a device toggle.
+    pub(crate) pairing_from_card: bool,
     pub qr: Option<rune::Pixels>,
     pub copied_until: Option<f64>,
     pub list: DeviceListModel,
@@ -85,7 +88,9 @@ pub(crate) struct DeviceTrustInputs {
     pub web_link_allows_writes: bool,
     /// `/health` says this is a standalone server.
     pub standalone: bool,
-    /// The web Connect another device card is shown (`/server/config` loaded).
+    /// A card that owns pairing is shown: on the web, Connect another device (`/server/config`
+    /// loaded); on the desktop, Tunnel address while remote access runs (React
+    /// `RemoteAccessPopover` mounts `ServerQrPanel` while `isRunning`).
     pub connect_card: bool,
     /// The access level the pairing selector asks for.
     pub requested_access: DeviceAccess,
@@ -104,7 +109,8 @@ pub(crate) struct DeviceTrustResolved {
     pub can_full_control: bool,
     /// The access a pairing code may carry now (React `effectiveAccess`).
     pub access: DeviceAccess,
-    /// The Connect another device card is shown and owns pairing.
+    /// The Connect another device (web) or Tunnel address (desktop) card is shown and owns
+    /// pairing.
     pub connect_card: bool,
     /// Web: Paired devices may offer its own Pair a device toggle, before the check on this
     /// device's own row (React `canPairFromSection`).
@@ -180,8 +186,9 @@ impl State {
             host_allows_writes: self.about.host_allows_writes,
             web_link_allows_writes,
             standalone: self.first_run.standalone_server,
-            // React `ServerSection` renders `ServerQrPanel` once `/server/config` has loaded.
-            connect_card: web && self.about.config.is_some(),
+            // React `ServerSection` renders `ServerQrPanel` once `/server/config` has loaded; the
+            // desktop popover once remote access runs.
+            connect_card: if web { self.about.config.is_some() } else { self.tunnel_card_pairs() },
             requested_access: self.device_trust.pairing.requested_access,
         }
     }
@@ -260,10 +267,31 @@ impl State {
         if !about_open {
             return;
         }
-        if resolved.connect_card && !self.device_trust.pairing_open {
+        if resolved.connect_card && !self.device_trust.pairing_from_card {
+            // The card takes over pairing. In React it is a newly mounted `ServerQrPanel`, so a
+            // panel Paired devices held unmounts: the card starts at the default access (Full
+            // control when permitted, else View only) and mints its own code.
+            if self.device_trust.pairing_open {
+                log::info!("[device-trust] tunnel card takes over pairing; remounting the panel");
+                self.device_trust_unmount_pairing();
+            }
             self.device_trust.pairing_open = true;
+            self.device_trust.pairing_from_card = true;
         }
         if !self.device_trust.pairing_open {
+            return;
+        }
+        // A panel its owner no longer shows unmounts (React unmounts `ServerQrPanel`), so a
+        // hidden panel never mints: the card went away, or Paired devices stopped offering
+        // pairing (a policy downgrade to view-only on a web client).
+        let shown = if self.device_trust.pairing_from_card {
+            resolved.connect_card
+        } else {
+            self.device_trust_can_pair_from_section()
+        };
+        if !shown {
+            log::info!("[device-trust] pairing panel hidden; unmounting it");
+            self.device_trust_unmount_pairing();
             return;
         }
         let pairing = &self.device_trust.pairing;
@@ -284,7 +312,8 @@ impl State {
     pub(crate) fn device_trust_can_pair_from_section(&self) -> bool {
         let resolved = self.device_trust_resolved();
         if !resolved.web {
-            return resolved.pairing_allowed;
+            // The Tunnel address card pairs while remote access runs: one panel, one code.
+            return resolved.pairing_allowed && !resolved.connect_card;
         }
         if !resolved.section_may_pair {
             return false;
@@ -346,6 +375,7 @@ impl State {
     /// (React remounts `ServerQrPanel`: Full control when permitted, else View only).
     fn device_trust_unmount_pairing(&mut self) {
         self.device_trust.pairing_open = false;
+        self.device_trust.pairing_from_card = false;
         self.device_trust.pairing.unmount();
         self.device_trust.pairing_refused_under = None;
         self.device_trust.qr = None;
@@ -358,18 +388,26 @@ impl State {
             self.device_trust_unmount_pairing();
         } else if self.device_trust_can_pair_from_section() {
             self.device_trust.pairing_open = true;
+            self.device_trust.pairing_from_card = false;
             self.start_device_pairing();
         }
     }
 
-    /// Switch the pairing panel between View only and Full control and mint a fresh code.
+    /// Switch the pairing panel between View only and Full control. A fresh code mints only
+    /// when the effective access changes: React re-runs `pairing.create` on an
+    /// `effectiveAccess` change, so picking the option already in effect keeps the code and
+    /// its expiry.
     pub(crate) fn set_device_pairing_access(&mut self, access: DeviceAccess) {
-        let changed = self.device_trust.pairing.requested_access != access;
+        let can_full = self.device_trust_can_full_control();
+        let policy = self.device_trust_policy();
+        let before = self.device_trust.pairing.resolve_access(can_full, policy);
         self.device_trust.pairing.requested_access = access;
-        if changed {
-            self.device_trust.qr = None;
-            self.device_trust.copied_until = None;
+        let changed = self.device_trust.pairing.resolve_access(can_full, policy) != before;
+        if !changed {
+            return;
         }
+        self.device_trust.qr = None;
+        self.device_trust.copied_until = None;
         if self.device_trust.pairing_open {
             self.start_device_pairing();
         }
@@ -785,10 +823,9 @@ impl State {
             changed = true;
         }
         let mut next_wake = self.device_trust.copied_until;
-        if self.device_trust.pairing_open
-            && self.device_trust.pairing.status == PairingStatus::Ready
-            && !self.device_trust.pairing.regenerating
-        {
+        // A New code request in flight does not pause the countdown (React's interval keeps
+        // running): at expiry the old QR and link go and a fresh code is requested.
+        if self.device_trust.pairing_open && self.device_trust.pairing.status == PairingStatus::Ready {
             let shown = self.device_trust.pairing.remaining_ms.div_ceil(1_000);
             if self.device_trust.pairing.tick(mono_ms(now)) {
                 log::info!("[device-trust] pairing code expired; regenerating");

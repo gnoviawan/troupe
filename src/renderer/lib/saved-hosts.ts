@@ -46,6 +46,8 @@ export interface RouteNetworkHint {
 export interface SavedHost {
   id: string
   displayName: string
+  /** True when the user locally renamed this host; preserved across reconnects. */
+  customDisplayName?: boolean
   publicSpki: string
   routes: SavedHostRoute[]
   archived: boolean
@@ -102,6 +104,7 @@ function isHost(value: unknown): value is SavedHost {
     typeof host.id === 'string' &&
     host.id.length > 0 &&
     typeof host.displayName === 'string' &&
+    (host.customDisplayName === undefined || typeof host.customDisplayName === 'boolean') &&
     typeof host.publicSpki === 'string' &&
     Array.isArray(host.routes) &&
     host.routes.every(isSavedRoute) &&
@@ -297,9 +300,11 @@ export class SavedHostsStore {
       const existing = await this.readHost(identity.id, now)
       if (existing && existing.publicSpki !== identity.publicSpki)
         throw new HostKeyChanged(identity.id)
+      const keepCustomName = existing?.customDisplayName === true
       const host: SavedHost = {
         id: identity.id,
-        displayName: identity.displayName,
+        displayName: keepCustomName ? existing.displayName : identity.displayName,
+        ...(keepCustomName ? { customDisplayName: true } : {}),
         publicSpki: identity.publicSpki,
         routes: mergeAdvertisedRoutes(existing?.routes ?? [], advertised, now),
         archived: existing?.archived ?? false,
@@ -358,6 +363,20 @@ export class SavedHostsStore {
       const host = await this.readHost(hostId, Date.now())
       if (!host) return null
       host.archived = archived
+      await this.saveHost(host)
+      return clone(host)
+    })
+  }
+
+  /** Rename a saved host locally on this device. */
+  async renameHost(hostId: string, displayName: string): Promise<SavedHost | null> {
+    const trimmed = displayName.trim()
+    if (!trimmed) return null
+    return this.mutate(async () => {
+      const host = await this.readHost(hostId, Date.now())
+      if (!host) return null
+      host.displayName = trimmed
+      host.customDisplayName = true
       await this.saveHost(host)
       return clone(host)
     })
@@ -430,6 +449,24 @@ export function __resetSavedHostsForTesting(): void {
   sharedStore = null
   fallbackBackend = null
   warnedIndexedFailure = false
+}
+
+/** Most recent finite timestamp across routes and network hints, or null. */
+export function savedHostLastSeenAt(
+  host: Pick<SavedHost, 'routes' | 'networkHints'>
+): number | null {
+  let latest: number | null = null
+  for (const route of host.routes) {
+    if (isFiniteTime(route.lastSeenAt) && (latest === null || route.lastSeenAt > latest)) {
+      latest = route.lastSeenAt
+    }
+  }
+  for (const hint of host.networkHints ?? []) {
+    if (isFiniteTime(hint.lastSuccessAt) && (latest === null || hint.lastSuccessAt > latest)) {
+      latest = hint.lastSuccessAt
+    }
+  }
+  return latest
 }
 
 export class HostKeyChanged extends Error {

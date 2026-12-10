@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 
 use axum::{
     extract::{ConnectInfo, State},
+    http::HeaderMap,
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use serde::Deserialize;
 use troupe_protocol::ws::{
@@ -26,8 +27,22 @@ use crate::remote::connect_service::{
     current_status, link_host, unlink_host, update_settings, LinkHostInput,
     UpdateConnectSettingsInput,
 };
-use crate::web::auth::connect_grant::{default_workspace_root, ConnectConfigFile};
-use crate::web::fs_api::{check_local_only, IpcBody};
+use crate::web::auth::{
+    connect_grant::{
+        default_workspace_root, resolve_workspace_root_canonical, validate_workspace_root,
+        ConnectConfigFile,
+    },
+    devices::{
+        ensure_manager, DEVICE_MANAGEMENT_FORBIDDEN_CODE, DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE,
+        DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+    },
+    principal::{DevicePrincipal, RemoteAuth},
+};
+use crate::web::capabilities::names_a_proxy;
+use crate::web::command_ledger::{no_entity, run_http, Fingerprint};
+use crate::web::fs_api::{
+    check_local_only_with_policy_and_proof, host_local_http_proof, IpcBody,
+};
 use crate::web::project_registry::ProjectHost;
 use crate::web::ws::AppState;
 
@@ -56,33 +71,93 @@ pub(crate) fn state_dir_from_app(state: &AppState) -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
 }
 
-pub fn is_within_linked_connect_workspace(state: &AppState, resolved: &Path) -> bool {
+#[allow(dead_code)]
+pub(crate) fn is_within_linked_connect_scaffolding_workspace(
+    state: &AppState,
+    resolved: &Path,
+) -> bool {
     let Some(dir) = state_dir_from_app(state) else {
         return false;
     };
-    let cfg = ConnectConfigFile::load_or_default(&dir);
+    let Ok(Some(cfg)) = ConnectConfigFile::load(&dir) else {
+        return false;
+    };
     if !cfg.linked {
         return false;
     }
-    let root = cfg.workspace_root.trim();
-    if root.is_empty() {
-        return false;
-    }
-    let _ = std::fs::create_dir_all(root);
-    let Ok(canon_root) = std::fs::canonicalize(root) else {
+    let Ok(canon_ws) = resolve_workspace_root_canonical(&cfg.workspace_root, &dir) else {
         return false;
     };
-    resolved.starts_with(&canon_root)
+    if resolved == canon_ws || !resolved.starts_with(&canon_ws) {
+        return false;
+    }
+    for project in state.registry.snapshot().projects {
+        if !project.is_archived {
+            continue;
+        }
+        let Some(raw_path) = project.path.as_deref() else {
+            continue;
+        };
+        if let Ok(canon_proj) = std::fs::canonicalize(raw_path) {
+            if resolved.starts_with(&canon_proj) {
+                return false;
+            }
+        } else if resolved.starts_with(Path::new(raw_path)) {
+            return false;
+        }
+    }
+    true
 }
 
-fn write_guard<T>(state: &AppState, peer: SocketAddr, route: &str) -> Option<Json<IpcBody<T>>> {
-    check_local_only::<T>(
+fn ensure_http_connect_manager<T>(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    principal: Option<&DevicePrincipal>,
+    route: &str,
+) -> Result<PathBuf, Json<IpcBody<T>>> {
+    let host_local = host_local_http_proof(peer, headers, state);
+    if let Some(refused) = check_local_only_with_policy_and_proof::<T>(
         peer,
         state.allow_remote_writes,
         state.shared_live_writes_denied,
+        crate::web::host_policy::current(),
+        host_local,
         route,
-    )
-    .map(Json)
+    ) {
+        return Err(Json(refused));
+    }
+    let Some(dir) = state_dir_from_app(state) else {
+        return Err(Json(IpcBody::err(
+            "Host remote identity directory unavailable.",
+            "CONNECT_UNAVAILABLE",
+        )));
+    };
+    if host_local {
+        return Ok(dir);
+    }
+    if let Some(principal) = principal {
+        let remote_auth = RemoteAuth::shared(dir.clone()).map_err(|_| {
+            Json(IpcBody::err(
+                DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+                DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+            ))
+        })?;
+        ensure_manager(principal, &remote_auth)
+            .map_err(|err| Json(IpcBody::err(err.message, err.code)))?;
+        return Ok(dir);
+    }
+    if state.web_auth.is_none()
+        && peer.ip().is_loopback()
+        && !state.shared_live_writes_denied
+        && !names_a_proxy(headers)
+    {
+        return Ok(dir);
+    }
+    Err(Json(IpcBody::err(
+        DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE,
+        DEVICE_MANAGEMENT_FORBIDDEN_CODE,
+    )))
 }
 
 pub async fn get_status(State(state): State<AppState>) -> Json<IpcBody<ConnectLinkStatus>> {
@@ -108,16 +183,19 @@ pub struct ConnectLinkHttpRequest {
 pub async fn post_link(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    principal: Option<Extension<DevicePrincipal>>,
     Json(req): Json<ConnectLinkHttpRequest>,
 ) -> Json<IpcBody<ConnectLinkStatus>> {
-    if let Some(refused) = write_guard(&state, peer, "/connect/link") {
-        return refused;
-    }
-    let Some(dir) = state_dir_from_app(&state) else {
-        return Json(IpcBody::err(
-            "Host remote identity directory unavailable.",
-            "CONNECT_UNAVAILABLE",
-        ));
+    let dir = match ensure_http_connect_manager(
+        &state,
+        peer,
+        &headers,
+        principal.as_ref().map(|Extension(p)| p),
+        "/connect/link",
+    ) {
+        Ok(dir) => dir,
+        Err(refused) => return refused,
     };
     match link_host(
         &dir,
@@ -140,15 +218,18 @@ pub async fn post_link(
 pub async fn post_unlink(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    principal: Option<Extension<DevicePrincipal>>,
 ) -> Json<IpcBody<ConnectLinkStatus>> {
-    if let Some(refused) = write_guard(&state, peer, "/connect/unlink") {
-        return refused;
-    }
-    let Some(dir) = state_dir_from_app(&state) else {
-        return Json(IpcBody::err(
-            "Host remote identity directory unavailable.",
-            "CONNECT_UNAVAILABLE",
-        ));
+    let dir = match ensure_http_connect_manager(
+        &state,
+        peer,
+        &headers,
+        principal.as_ref().map(|Extension(p)| p),
+        "/connect/unlink",
+    ) {
+        Ok(dir) => dir,
+        Err(refused) => return refused,
     };
     match unlink_host(&dir).await {
         Ok(status) => Json(IpcBody::ok(status)),
@@ -159,16 +240,19 @@ pub async fn post_unlink(
 pub async fn post_settings(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    principal: Option<Extension<DevicePrincipal>>,
     Json(req): Json<UpdateConnectSettingsInput>,
 ) -> Json<IpcBody<ConnectLinkStatus>> {
-    if let Some(refused) = write_guard(&state, peer, "/connect/settings") {
-        return refused;
-    }
-    let Some(dir) = state_dir_from_app(&state) else {
-        return Json(IpcBody::err(
-            "Host remote identity directory unavailable.",
-            "CONNECT_UNAVAILABLE",
-        ));
+    let dir = match ensure_http_connect_manager(
+        &state,
+        peer,
+        &headers,
+        principal.as_ref().map(|Extension(p)| p),
+        "/connect/settings",
+    ) {
+        Ok(dir) => dir,
+        Err(refused) => return refused,
     };
     match update_settings(&dir, Some(&state.registry), req).await {
         Ok(status) => Json(IpcBody::ok(status)),
@@ -179,24 +263,63 @@ pub async fn post_settings(
 pub async fn post_ensure_repo(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(req): Json<EnsureGithubRepoRequest>,
 ) -> Json<IpcBody<EnsureGithubRepoReply>> {
-    if let Some(refused) = write_guard(&state, peer, "/projects/ensure-repo") {
-        return refused;
+    let host_local = host_local_http_proof(peer, &headers, &state);
+    if let Some(refused) = check_local_only_with_policy_and_proof::<EnsureGithubRepoReply>(
+        peer,
+        state.allow_remote_writes,
+        state.shared_live_writes_denied,
+        crate::web::host_policy::current(),
+        host_local,
+        "/projects/ensure-repo",
+    ) {
+        return Json(refused);
     }
-    let workspace_root = state_dir_from_app(&state)
-        .map(|dir| ConnectConfigFile::load_or_default(&dir).workspace_root)
-        .unwrap_or_else(default_workspace_root);
-    let host = ProjectHost {
-        registry: &state.registry,
-        acp: &state.acp,
-        pty: &state.pty,
-        relay: &state.relay,
-    };
-    match ensure_github_repo(req, Path::new(&workspace_root), &default_git_base_url(), host).await {
-        Ok(reply) => Json(IpcBody::ok(reply)),
-        Err((code, msg)) => Json(IpcBody::err(msg, code)),
-    }
+    let fp = Fingerprint::of(
+        "projects.ensure_repo",
+        &serde_json::to_value(&req).unwrap_or_default(),
+    );
+    let state_for_run = state.clone();
+    let body = run_http(
+        state.relay.ledger(),
+        &headers,
+        "projects.ensure_repo",
+        fp,
+        no_entity(),
+        async move {
+            let workspace_root = match state_dir_from_app(&state_for_run) {
+                Some(dir) => {
+                    let raw = ConnectConfigFile::load_or_default(&dir).workspace_root;
+                    match validate_workspace_root(&raw, &dir) {
+                        Ok(valid) => valid,
+                        Err((code, msg)) => return IpcBody::err(msg, code),
+                    }
+                }
+                None => default_workspace_root(),
+            };
+            let host = ProjectHost {
+                registry: &state_for_run.registry,
+                acp: &state_for_run.acp,
+                pty: &state_for_run.pty,
+                relay: &state_for_run.relay,
+            };
+            match ensure_github_repo(
+                req,
+                Path::new(&workspace_root),
+                &default_git_base_url(),
+                host,
+            )
+            .await
+            {
+                Ok(reply) => IpcBody::ok(reply),
+                Err((code, msg)) => IpcBody::err(msg, code),
+            }
+        },
+    )
+    .await;
+    Json(body)
 }
 
 pub async fn post_github_repos(State(state): State<AppState>) -> Json<IpcBody<GithubReposReply>> {

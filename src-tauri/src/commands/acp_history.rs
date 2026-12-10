@@ -272,12 +272,53 @@ pub async fn acp_history_save(
 #[tauri::command]
 pub async fn acp_history_delete(
     session_id: String,
+    only_if_empty: Option<bool>,
     host: State<'_, HostHistoryStore>,
     ws_relay: State<'_, Arc<crate::web::WsRelaySink>>,
     acp: State<'_, Arc<crate::acp::AcpManager>>,
 ) -> Result<IpcResult<bool>, String> {
     let log_session_id = crate::logging::redact_session_id(&session_id);
     log::info!("[acp-history] delete start session_id={}", log_session_id);
+    // #2529: the empty-chat discard, the same host check `delete_session`
+    // makes with `onlyIfEmpty`. A chat that has messages is kept and reported
+    // with its own code.
+    if only_if_empty == Some(true) {
+        if let Some(persistence) = &host.0 {
+            match acp
+                .delete_persisted_session_if_empty(persistence, &session_id)
+                .await
+            {
+                Ok(crate::acp::manager::EmptyChatDiscard::Kept) => {
+                    return Ok(IpcResult::error(
+                        "the chat has messages".to_string(),
+                        "ACP_HISTORY_NOT_EMPTY",
+                    ));
+                }
+                Ok(crate::acp::manager::EmptyChatDiscard::Deleted) => {
+                    ws_relay.inner().forget_chat_activity(&session_id);
+                    crate::web::watch::publish_chat_history(
+                        ws_relay.inner(),
+                        &[session_id.as_str()],
+                    );
+                    log::info!("[acp-history] empty chat deleted session_id={}", log_session_id);
+                    return Ok(IpcResult::success(true));
+                }
+                // Absent: the plain delete below reports it.
+                Err(crate::acp::SessionPersistenceError::SessionNotFound) => {}
+                Err(error) => {
+                    log::error!(
+                        "[acp-history] empty-chat delete failure session_id={} error={}",
+                        log_session_id,
+                        error
+                    );
+                    return Ok(IpcResult::error(
+                        error.to_string(),
+                        "ACP_HISTORY_DELETE_FAILED",
+                    ));
+                }
+            }
+        }
+    }
     match &host.0 {
         Some(persistence) => match acp.delete_persisted_session(persistence, &session_id).await {
             Ok(()) => {

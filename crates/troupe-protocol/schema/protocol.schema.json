@@ -609,6 +609,10 @@
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
       "properties": {
+        "onlyIfEmpty": {
+          "description": "Delete only a chat with no messages yet (the empty-chat discard after a\nfirst-send restart). A chat another client has sent to stays, and the\nreply is `{ \"deleted\": false, \"kept\": true }`.",
+          "type": "boolean"
+        },
         "sessionId": {
           "type": "string"
         }

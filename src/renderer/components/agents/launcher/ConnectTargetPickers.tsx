@@ -83,7 +83,7 @@ export function ConnectTargetPickers(): React.JSX.Element | null {
 
   return (
     <>
-      {fleetHosts.length > 0 && (
+      {(fleetHosts.length > 0 || Boolean(composerTargetHostId)) && (
         <Select
           value={selectedHostValue}
           onValueChange={(value) => {
@@ -108,11 +108,16 @@ export function ConnectTargetPickers(): React.JSX.Element | null {
                   ? selectedFleetHost.online
                     ? 'bg-connection'
                     : 'bg-muted-foreground/50'
-                  : 'bg-connection'
+                  : composerTargetHostId
+                    ? 'bg-muted-foreground/50'
+                    : 'bg-connection'
               )}
             />
             <SelectValue>
-              {selectedFleetHost?.displayName ?? hostStatus?.displayName ?? 'This computer'}
+              {selectedFleetHost?.displayName ??
+                (composerTargetHostId
+                  ? composerTargetHostId
+                  : (hostStatus?.displayName ?? 'This computer'))}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -125,6 +130,18 @@ export function ConnectTargetPickers(): React.JSX.Element | null {
                   />
                   <span>{hostStatus?.displayName ?? 'This computer'}</span>
                   <span className="text-xs text-muted-foreground">Current</span>
+                </span>
+              </SelectItem>
+            )}
+            {composerTargetHostId && !selectedFleetHost && (
+              <SelectItem value={composerTargetHostId} className={STRIP_MENU_ITEM_CLASS}>
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50"
+                  />
+                  <span>{composerTargetHostId}</span>
+                  <span className="text-xs text-muted-foreground">Unavailable</span>
                 </span>
               </SelectItem>
             )}

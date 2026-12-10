@@ -3,6 +3,7 @@
 //! 50, the catalog's source card with its sync switch, polled while it syncs, and two or three
 //! cards per row by width (one on a phone). The rules and words are `model::settings::mcp_catalog`.
 
+use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use model::settings::mcp_catalog::{self as rules, Block, More, Page, Row, Search};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -385,7 +386,7 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) ->
     }
     let mut foot = row().key("foot").w_full().gap(8.0).items_end().child(facts);
     if let Some(url) = r.repository_url.clone() {
-        foot = foot.child(ui::quiet_icon_button(t, glyph("ExternalLink"), format!("Open the {name} repository"), 28.0, 13.0).key("repository").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        foot = foot.child(ui::quiet_icon_button(t, glyph("ExternalLink"), format!("Open the {name} repository"), 28.0, 13.0).key("repository").on_press(move |_: &mut State, tx: &mut Tx| {
             if let Err(e) = tx.open_url(&url) {
                 log::warn!("[settings.McpCatalogBrowser] the repository link did not open: {e}");
             }
@@ -412,7 +413,7 @@ fn source_card(s: &State, t: &'static Tokens) -> El {
                 .items_center()
                 .child(text("official MCP Registry").font(sans(12.0, 500.0, 16.0)).color(c.primary))
                 .child(rune::icon(glyph("ExternalLink"), 12.0).color(c.primary).a11y_hidden())
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(registry) {
                         log::warn!("[settings.McpCatalogBrowser] the registry link did not open: {e}");
                     }
@@ -479,7 +480,7 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
         "Search the MCP catalog",
         "Search the MCP catalog",
         phone,
-        |e| e.on_edit(|s: &mut State| &mut s.mcp_ui.catalog.query).on_input_change(|s: &mut State, _| s.catalog_query_changed()),
+        |e| e.on_edit_menu(|s: &mut State| &mut s.mcp_ui.catalog.query).on_input_change(|s: &mut State, _| s.catalog_query_changed()),
         |e| e.on_press(|s: &mut State| s.mcp_ui.catalog.query = TextEdit::new("")),
     )
     .w_full();

@@ -34,9 +34,10 @@
  */
 
 import { useEffect, useSyncExternalStore } from 'react'
-import { getActiveHostId } from './host-context'
+import { getActiveRemoteHttpBase } from './active-remote-route'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedWebClient } from './troupe-connect/hosted-mode'
 
 const LOG_SOURCE = 'web-setup-gate'
 
@@ -120,9 +121,10 @@ export function checkWebSetupGate(): void {
     resolve('ok')
     return
   }
-  // A saved remote host (e.g. linked via Troupe Connect on app.usetroupe.dev)
-  // is already configured; probing the static web origin's /health would fail.
-  if (getActiveHostId() !== 'local') {
+  // Hosted web SPA (`app.usetroupe.dev`) or a cross-origin remote route has no
+  // co-located setup-mode server on `window.location.origin`; same-origin
+  // `troupe-server` deployments still probe `/health` for `setupRequired`.
+  if (isHostedWebClient() || getActiveRemoteHttpBase()) {
     resolve('ok')
     return
   }

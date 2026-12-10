@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, Monitor, RefreshCw } from '@/components/icons'
+import { Monitor, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
@@ -7,6 +7,7 @@ import { isTauriContext } from '@/lib/tauri-runtime'
 import { buildGithubOAuthStartUrl } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
+import { SettingsDisclosure } from '../SettingsDisclosure'
 import { SettingsCard, SettingsGroup } from '../SettingsGroup'
 import { SettingsSection, useSettingsSectionVisible } from '../SettingsLayout'
 import { SettingsNotice } from '../SettingsNotice'
@@ -45,7 +46,6 @@ export function TroupeConnectSettings(): React.JSX.Element {
     removeFleetHost
   } = useTroupeConnectStore()
 
-  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [urlDraft, setUrlDraft] = useState(connectUrl)
   const [workspaceDraft, setWorkspaceDraft] = useState(hostStatus?.workspaceRoot ?? '')
   const [nameDraft, setNameDraft] = useState(hostStatus?.displayName ?? '')
@@ -337,7 +337,7 @@ export function TroupeConnectSettings(): React.JSX.Element {
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        {!isHere && (
+                        {!isHere && !isTauriContext() && (
                           <Button
                             variant="secondary"
                             size="xs"
@@ -364,176 +364,156 @@ export function TroupeConnectSettings(): React.JSX.Element {
         </SettingsGroup>
       )}
 
-      {/* Advanced disclosure (collapsed by default for non-dev clarity) */}
-      <SettingsGroup
+      {/* Advanced disclosure (collapsed by default; force-mounted so search reveal works) */}
+      <SettingsDisclosure
+        id="troupe-connect-advanced"
         title="Advanced"
         description="Encryption posture, folder location for downloaded repositories, and self-hosted server settings."
+        summary="Relay encryption, downloaded repositories folder, and server URL"
       >
-        <SettingsCard>
-          <button
-            type="button"
-            aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((v) => !v)}
-            className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-foreground hover:bg-muted/40"
-          >
-            <span>Advanced options</span>
-            <ChevronRight
-              size={14}
-              className={cn(
-                'text-muted-foreground transition-transform',
-                advancedOpen && 'rotate-90'
-              )}
-            />
-          </button>
+        <SettingsSwitchRow
+          id={TROUPE_CONNECT_ANCHORS.e2eeOnly}
+          label="End-to-end encrypted relay only"
+          description="Disable managed cloud hostnames and carry every remote frame through P-256 + AES-256-GCM encrypted relay sockets."
+          checked={hostStatus?.e2eeOnly ?? false}
+          disabled={!hostStatus}
+          onToggle={(checked) => {
+            if (hostStatus) {
+              void updateCurrentHostSettings({ e2eeOnly: checked })
+            }
+          }}
+        />
 
-          {advancedOpen && (
-            <div className="divide-y divide-border border-t-[0.5px] border-border">
-              {hostStatus && (
-                <>
-                  <SettingsSwitchRow
-                    id={TROUPE_CONNECT_ANCHORS.e2eeOnly}
-                    label="End-to-end encrypted relay only"
-                    description="Disable managed cloud hostnames and carry every remote frame through P-256 + AES-256-GCM encrypted relay sockets."
-                    checked={hostStatus.e2eeOnly}
-                    onToggle={(checked) => void updateCurrentHostSettings({ e2eeOnly: checked })}
-                  />
-
-                  <div className="flex flex-col gap-2 px-4 py-3">
-                    <label
-                      htmlFor="troupe-connect-computer-name"
-                      className="text-sm font-medium text-foreground"
-                    >
-                      Computer name
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        id="troupe-connect-computer-name"
-                        value={nameDraft}
-                        onChange={(e) => setNameDraft(e.target.value)}
-                        className="h-8 text-sm"
-                      />
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        onClick={() =>
-                          void updateCurrentHostSettings({ displayName: nameDraft.trim() })
-                        }
-                      >
-                        Save
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div
-                    id={TROUPE_CONNECT_ANCHORS.workspaceFolder}
-                    className="flex flex-col gap-2 px-4 py-3"
-                  >
-                    <label
-                      htmlFor="troupe-connect-workspace-input"
-                      className="text-sm font-medium text-foreground"
-                    >
-                      Downloaded repositories folder
-                    </label>
-                    <span className="text-xs text-muted-foreground">
-                      When you start a chat on a GitHub repository that is not on this computer yet,
-                      Troupe downloads it here.
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        id="troupe-connect-workspace-input"
-                        value={workspaceDraft}
-                        onChange={(e) => setWorkspaceDraft(e.target.value)}
-                        className="h-8 font-mono text-xs"
-                      />
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        onClick={() =>
-                          void updateCurrentHostSettings({
-                            workspaceRoot: workspaceDraft.trim()
-                          })
-                        }
-                      >
-                        Save
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <div id={TROUPE_CONNECT_ANCHORS.serverUrl} className="flex flex-col gap-2 px-4 py-3">
-                <label
-                  htmlFor="troupe-connect-url-input"
-                  className="text-sm font-medium text-foreground"
+        {hostStatus && (
+          <>
+            <div className="flex flex-col gap-2 px-4 py-3">
+              <label
+                htmlFor="troupe-connect-computer-name"
+                className="text-sm font-medium text-foreground"
+              >
+                Computer name
+              </label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="troupe-connect-computer-name"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  className="h-8 text-sm"
+                />
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => void updateCurrentHostSettings({ displayName: nameDraft.trim() })}
                 >
-                  Troupe Connect server
-                </label>
-                <span className="text-xs text-muted-foreground">
-                  Use the hosted service or point to your own self-hosted Troupe Connect instance.
-                </span>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="troupe-connect-url-input"
-                    value={urlDraft}
-                    onChange={(e) => setUrlDraft(e.target.value)}
-                    className="h-8 font-mono text-xs"
-                  />
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => {
-                      setConnectUrl(urlDraft)
-                      if (hostStatus) {
-                        void updateCurrentHostSettings({ connectUrl: urlDraft })
-                      } else {
-                        void refresh()
-                      }
-                    }}
-                  >
-                    Save
-                  </Button>
-                </div>
+                  Save
+                </Button>
               </div>
-
-              {!session && (
-                <div className="flex flex-col gap-2 px-4 py-3">
-                  <label
-                    htmlFor="troupe-connect-pat-input"
-                    className="text-sm font-medium text-foreground"
-                  >
-                    Sign in with a GitHub token
-                  </label>
-                  <span className="text-xs text-muted-foreground">
-                    For self-hosted servers without a browser OAuth callback configured.
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id="troupe-connect-pat-input"
-                      type="password"
-                      value={tokenDraft}
-                      onChange={(e) => setTokenDraft(e.target.value)}
-                      placeholder="ghp_..."
-                      className="h-8 font-mono text-xs"
-                    />
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      disabled={!tokenDraft.trim() || loading}
-                      onClick={() => {
-                        const tok = tokenDraft.trim()
-                        setTokenDraft('')
-                        void signInDevOrToken({ githubToken: tok })
-                      }}
-                    >
-                      Sign in
-                    </Button>
-                  </div>
-                </div>
-              )}
             </div>
-          )}
-        </SettingsCard>
-      </SettingsGroup>
+
+            <div
+              id={TROUPE_CONNECT_ANCHORS.workspaceFolder}
+              className="flex flex-col gap-2 px-4 py-3"
+            >
+              <label
+                htmlFor="troupe-connect-workspace-input"
+                className="text-sm font-medium text-foreground"
+              >
+                Downloaded repositories folder
+              </label>
+              <span className="text-xs text-muted-foreground">
+                When you start a chat on a GitHub repository that is not on this computer yet,
+                Troupe downloads it here.
+              </span>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="troupe-connect-workspace-input"
+                  value={workspaceDraft}
+                  onChange={(e) => setWorkspaceDraft(e.target.value)}
+                  className="h-8 font-mono text-xs"
+                />
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() =>
+                    void updateCurrentHostSettings({
+                      workspaceRoot: workspaceDraft.trim()
+                    })
+                  }
+                >
+                  Save
+                </Button>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div id={TROUPE_CONNECT_ANCHORS.serverUrl} className="flex flex-col gap-2 px-4 py-3">
+          <label htmlFor="troupe-connect-url-input" className="text-sm font-medium text-foreground">
+            Troupe Connect server
+          </label>
+          <span className="text-xs text-muted-foreground">
+            Use the hosted service or point to your own self-hosted Troupe Connect instance.
+          </span>
+          <div className="flex items-center gap-2">
+            <Input
+              id="troupe-connect-url-input"
+              value={urlDraft}
+              onChange={(e) => setUrlDraft(e.target.value)}
+              className="h-8 font-mono text-xs"
+            />
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => {
+                setConnectUrl(urlDraft)
+                if (hostStatus) {
+                  void updateCurrentHostSettings({ connectUrl: urlDraft })
+                } else {
+                  void refresh()
+                }
+              }}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+
+        {!session && (
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <label
+              htmlFor="troupe-connect-pat-input"
+              className="text-sm font-medium text-foreground"
+            >
+              Sign in with a GitHub token
+            </label>
+            <span className="text-xs text-muted-foreground">
+              For self-hosted servers without a browser OAuth callback configured.
+            </span>
+            <div className="flex items-center gap-2">
+              <Input
+                id="troupe-connect-pat-input"
+                type="password"
+                value={tokenDraft}
+                onChange={(e) => setTokenDraft(e.target.value)}
+                placeholder="ghp_..."
+                className="h-8 font-mono text-xs"
+              />
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={!tokenDraft.trim() || loading}
+                onClick={() => {
+                  const tok = tokenDraft.trim()
+                  setTokenDraft('')
+                  void signInDevOrToken({ githubToken: tok })
+                }}
+              >
+                Sign in
+              </Button>
+            </div>
+          </div>
+        )}
+      </SettingsDisclosure>
     </div>
   )
 }

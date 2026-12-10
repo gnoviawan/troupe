@@ -128,6 +128,7 @@ import { dialogApi, persistenceApi } from '@/lib/api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { logFrontendError } from '@/lib/log-api'
+import { replaceCommandTokensInline } from '@/lib/skill-tokens'
 import { platform as osPlatform } from '@/lib/tauri-os'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import {
@@ -1299,14 +1300,31 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     const targetRepo = place.quick ? null : useTroupeConnectStore.getState().composerTargetRepo
     if (differentHostId) {
       if (!prompt.trim() && attachments.length === 0) return
-      handoffLaunchToComputer({
+      let wirePromptText = replaceCommandTokensInline(prompt).trim()
+      let displayPromptText = prompt.trim()
+      try {
+        const parts = buildPromptParts()
+        wirePromptText = parts.wireTrimmed
+        displayPromptText = parts.displayTrimmed
+      } catch {
+        // Keep command-token wire conversion when host-local skill paths are absent on this host.
+      }
+      const handedOff = handoffLaunchToComputer({
         targetHostId: differentHostId,
         baseBranch: baseBranch ?? targetRepo?.defaultBranch ?? null,
         createWorktree: isolationMode === 'worktree',
-        promptText: prompt.trim(),
+        promptText: wirePromptText,
+        displayPromptText,
         configId: selectedConfig?.id ?? null,
         hasAttachments: attachments.length > 0
       })
+      if (handedOff) {
+        launchDraftValueRef.current = ''
+        if (launchDraftKey) {
+          void persistenceApi.delete(launchDraftKey).catch(() => {})
+        }
+        setPrompt('')
+      }
       return
     }
     let resolvedProjectId = activeProjectId
@@ -1610,7 +1628,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     canUseWorktree,
     baseBranch,
     existingWorktreeId,
-    prompt
+    prompt,
+    launchDraftKey
   ])
 
   const handleKeyDown = useCallback(

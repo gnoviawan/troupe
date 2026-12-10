@@ -13,6 +13,11 @@ fn e2ee_channel_round_trips_ciphertext_rejects_mitm_and_rejects_replays() {
     // MITM key mismatch must fail before deriving keys
     assert!(client_accept_hello(&hello, &evil_host.public_spki).is_err());
 
+    // Tampered hello transcript field with matching pinned SPKI must fail signature check
+    let mut tampered = hello.clone();
+    tampered.channel_id = "chan-tampered".into();
+    assert!(client_accept_hello(&tampered, &host.public_spki).is_err());
+
     let (mut client_cipher, client_reply) =
         client_accept_hello(&hello, &host.public_spki).unwrap();
     let mut host_cipher = pending.complete(&client_reply).unwrap();

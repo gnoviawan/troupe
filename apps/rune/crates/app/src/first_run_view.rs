@@ -3,6 +3,7 @@
 //! (`RestartingScreen`), the access token screen (`WebTokenGateScreen`) and the three onboarding
 //! steps (`Onboarding`).
 
+use ui::overlay::FieldMenu as _;
 use model::setup::{self, AuthGate, Submit};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -188,10 +189,9 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
             Some(
                 field(t, &w.port, "Port", false)
                     .key("setup-port")
-                    .on_edit(|s: &mut State| {
-                        s.wizard_edited("port");
-                        &mut s.first_run.wizard.port
-                    })
+                    .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.port)
+                    // A change clears its error; the menu and a click only read the field.
+                    .on_input_change(|s: &mut State, _| s.wizard_edited("port"))
                     .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_wizard()),
             ),
             Some(hint(t, "The part after the colon in the address — like :8080. The default works for most people.")),
@@ -250,10 +250,10 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(label(t, "Folder for terminal data")),
                 Some(
                     field(t, &w.sessions_dir, "Folder for terminal data", true)
-                        .on_edit(|s: &mut State| {
-                            s.wizard_edited("sessionsDir");
-                            &mut s.first_run.wizard.sessions_dir
-                        }),
+                        .key("setup-sessions-dir")
+                        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.sessions_dir)
+                        // A change clears its error; the menu and a click only read the field.
+                        .on_input_change(|s: &mut State, _| s.wizard_edited("sessionsDir")),
                 ),
                 Some(hint(t, "Where Troupe keeps terminal sessions.")),
                 err("sessionsDir"),
@@ -262,10 +262,10 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(label(t, "Projects list file")),
                 Some(
                     field(t, &w.projects_file, "Projects list file", true)
-                        .on_edit(|s: &mut State| {
-                            s.wizard_edited("projectsFile");
-                            &mut s.first_run.wizard.projects_file
-                        }),
+                        .key("setup-projects-file")
+                        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.projects_file)
+                        // A change clears its error; the menu and a click only read the field.
+                        .on_input_change(|s: &mut State, _| s.wizard_edited("projectsFile")),
                 ),
                 Some(hint(t, "Where Troupe stores your project list.")),
                 err("projectsFile"),
@@ -275,10 +275,10 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 Some(label(t, "How often to check for updates")),
                 Some(
                     field(t, &w.interval, "How often to check for updates", false)
-                        .on_edit(|s: &mut State| {
-                            s.wizard_edited("updateIntervalSecs");
-                            &mut s.first_run.wizard.interval
-                        }),
+                        .key("setup-update-interval")
+                        .on_edit_menu(|s: &mut State| &mut s.first_run.wizard.interval)
+                        // A change clears its error; the menu and a click only read the field.
+                        .on_input_change(|s: &mut State, _| s.wizard_edited("updateIntervalSecs")),
                 ),
                 Some(hint(t, "Seconds between checks — 21600 is every 6 hours.")),
                 err("updateIntervalSecs"),
@@ -356,7 +356,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .border(1.0, c.input)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.first_run.token)
+        .on_edit_menu(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
     let mut form = col()
         .key("token-form")

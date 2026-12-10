@@ -204,6 +204,7 @@ export function createE2eeRelayWebSocket(
 ): WebSocket {
   const raw = new WebSocketImpl(socketUrl)
   let state: number = WebSocket.CONNECTING
+  let closed = false
   let session: E2eeWebCryptoSession | null = null
   let handshakeDone = false
   let sendChain: Promise<void> = Promise.resolve()
@@ -223,6 +224,7 @@ export function createE2eeRelayWebSocket(
   let oncloseHandler: ((this: WebSocket, ev: CloseEvent) => unknown) | null = null
 
   const emitErrorAndClose = (): void => {
+    closed = true
     if (state === WebSocket.CLOSED) return
     state = WebSocket.CLOSED
     const errEv = new Event('error')
@@ -238,8 +240,11 @@ export function createE2eeRelayWebSocket(
   const enqueueEncryptedSend = (plaintext: string): void => {
     sendChain = sendChain
       .then(async () => {
-        if (!session || raw.readyState !== WebSocket.OPEN) return
+        if (closed || !session || state !== WebSocket.OPEN || raw.readyState !== WebSocket.OPEN) {
+          return
+        }
         const sealed = await session.sealText(plaintext)
+        if (closed || state !== WebSocket.OPEN || raw.readyState !== WebSocket.OPEN) return
         raw.send(sealed)
       })
       .catch(() => {
@@ -253,6 +258,7 @@ export function createE2eeRelayWebSocket(
   }
 
   raw.onclose = (ev) => {
+    closed = true
     state = WebSocket.CLOSED
     oncloseHandler?.call(facade, ev)
     for (const fn of listeners.close) fn(ev)
@@ -265,14 +271,17 @@ export function createE2eeRelayWebSocket(
       handshakeDone = true
       recvChain = recvChain
         .then(async () => {
+          if (closed || state !== WebSocket.CONNECTING) return
           const hello = JSON.parse(text) as E2eeHelloFrame
           const accepted = await acceptE2eeHello(hello, pinnedHostPublicSpki)
+          if (closed || state !== WebSocket.CONNECTING || raw.readyState !== WebSocket.OPEN) return
           session = accepted.session
           raw.send(JSON.stringify(accepted.reply))
           state = WebSocket.OPEN
           const openEv = new Event('open')
           onopenHandler?.call(facade, openEv)
           for (const fn of listeners.open) fn(openEv)
+          if (closed || state !== WebSocket.OPEN) return
           for (const queued of preHandshakeQueue.splice(0)) {
             enqueueEncryptedSend(queued)
           }
@@ -285,8 +294,9 @@ export function createE2eeRelayWebSocket(
 
     recvChain = recvChain
       .then(async () => {
-        if (!session) return
+        if (closed || !session || state !== WebSocket.OPEN) return
         const plaintext = await session.openText(text)
+        if (closed || state !== WebSocket.OPEN) return
         const data = plaintext.startsWith('__bin__:')
           ? fromBase64Url(plaintext.slice('__bin__:'.length)).buffer
           : plaintext
@@ -352,8 +362,14 @@ export function createE2eeRelayWebSocket(
       enqueueEncryptedSend(text)
     },
     close(code?: number, reason?: string) {
-      state = WebSocket.CLOSING
+      closed = true
+      if (state !== WebSocket.CLOSED) {
+        state = WebSocket.CLOSING
+      }
       raw.close(code, reason)
+      if (raw.readyState === WebSocket.CLOSED) {
+        state = WebSocket.CLOSED
+      }
     },
     addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
       const fn = typeof listener === 'function' ? listener : listener.handleEvent.bind(listener)

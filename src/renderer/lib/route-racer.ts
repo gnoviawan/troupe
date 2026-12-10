@@ -325,9 +325,9 @@ export class ConnectivityEpoch {
 
 /**
  * Flap prevention for standby direct routes. Failure of the working route is
- * the only immediate voluntary replacement; a healthy tunnel is replaced only
- * by a direct route that stayed healthy through the stability window and only
- * outside the inter-switch dwell.
+ * the only immediate voluntary replacement; a healthy tunnel, relay, or custom
+ * fallback is replaced only by a direct route that stayed healthy through the
+ * stability window and only outside the inter-switch dwell.
  */
 export class RouteSwitchPolicy {
   private readonly healthySince = new Map<string, number>()
@@ -356,7 +356,13 @@ export class RouteSwitchPolicy {
     const now = input.now ?? Date.now()
     if (input.currentFailed) return true
     if (!isDirect(input.candidate)) return false
-    if (input.current.kind !== 'tunnel' && input.current.kind !== 'custom') return false
+    if (
+      input.current.kind !== 'tunnel' &&
+      input.current.kind !== 'custom' &&
+      input.current.kind !== 'relay'
+    ) {
+      return false
+    }
     const currentUrl = normalizeRouteUrl(input.current.url)
     const candidateUrl = normalizeRouteUrl(input.candidate.url)
     if (!candidateUrl || candidateUrl === currentUrl) return false

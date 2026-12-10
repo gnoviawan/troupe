@@ -1,16 +1,19 @@
+import { PersistenceKeys } from '@shared/types/persistence.types'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { launchChat } from '@/components/agents/launcher/launch-chat'
+import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import {
   popPendingLaunchForActiveHost,
   provisionGithubRepoForLaunch
 } from '@/lib/troupe-connect/launch-handoff'
-import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
+import { saveCrossHostLaunchIntent, useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useWebAuthGateOk } from '@/lib/web-auth-gate'
 import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
+import { useWorkspaceStore } from '@/stores/workspace-store'
 
 const SOURCE = 'use-troupe-connect-boot'
 
@@ -47,6 +50,28 @@ export function useTroupeConnectBoot(): void {
     consumedRef.current = true
 
     void (async () => {
+      let placeholderId: string | null = null
+      let resolvedProjectId: string | null = activeProjectId
+
+      const restorePromptOnAbort = async (): Promise<void> => {
+        const draft = (intent.displayPromptText ?? intent.promptText).trim()
+        if (draft.length === 0) return
+        if (resolvedProjectId) {
+          try {
+            await persistenceApi.write(PersistenceKeys.lastLaunchDraft(resolvedProjectId), draft)
+          } catch {
+            // Ignore persistence write failures during recovery
+          }
+          const activePaneId = useWorkspaceStore.getState().activePaneId
+          if (activePaneId) {
+            useWorkspaceStore.getState().showAgentLauncher(activePaneId)
+          }
+        } else {
+          saveCrossHostLaunchIntent(intent)
+          consumedRef.current = false
+        }
+      }
+
       try {
         let projectId = activeProjectId
         let projectPath =
@@ -59,15 +84,19 @@ export function useTroupeConnectBoot(): void {
           })
           projectId = reply.projectId
           projectPath = reply.projectPath
+          resolvedProjectId = projectId
         } else if (!projectId && projects[0]) {
           projectId = projects[0].id
           projectPath = projects[0].path ?? null
+          resolvedProjectId = projectId
         }
 
         if (!projectId || !projectPath) {
+          await restorePromptOnAbort()
           toast.error('Select a GitHub repository or open a folder on this computer first.')
           return
         }
+        resolvedProjectId = projectId
 
         const configId =
           (intent.configId && agentConfigs.some((c) => c.id === intent.configId)
@@ -78,16 +107,22 @@ export function useTroupeConnectBoot(): void {
           null
 
         if (!configId) {
+          await restorePromptOnAbort()
           toast.error('Configure an agent on this computer to start the chat.')
           return
         }
 
-        const blocks =
+        const wireBlocks =
           intent.promptText.trim().length > 0
             ? [{ type: 'text' as const, text: intent.promptText }]
             : []
+        const displaySource = intent.displayPromptText ?? intent.promptText
+        const displayBlocks =
+          displaySource.trim().length > 0
+            ? [{ type: 'text' as const, text: displaySource }]
+            : wireBlocks
 
-        const { started } = launchChat({
+        const launched = launchChat({
           configId,
           projectId,
           surface: { kind: 'pane' },
@@ -96,14 +131,18 @@ export function useTroupeConnectBoot(): void {
             ? { projectRoot: projectPath, baseBranch: intent.baseBranch }
             : undefined,
           placeholder: {
-            initialUserBlocks: blocks.length > 0 ? blocks : undefined
+            initialUserBlocks: displayBlocks.length > 0 ? displayBlocks : undefined
           },
           beforeStart: async () => ({
-            blocks: blocks.length > 0 ? blocks : null
+            blocks: wireBlocks.length > 0 ? wireBlocks : null
           })
         })
-        await started
+        placeholderId = launched.placeholderId
+        await launched.started
       } catch (err) {
+        if (!placeholderId || !useAcpStore.getState().sessions[placeholderId]) {
+          await restorePromptOnAbort()
+        }
         const msg = err instanceof Error ? err.message : String(err)
         toast.error(msg)
         void logFrontendError({

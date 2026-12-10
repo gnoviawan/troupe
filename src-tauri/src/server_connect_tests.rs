@@ -41,6 +41,10 @@ fn parses_status_link_request_and_unlink_subcommands() {
         }
     );
 
+    let wait = parse_connect_args(&args(&["wait", "--state-dir", "/tmp/troupe-state"])).unwrap();
+    assert_eq!(wait.command, ConnectCommand::Wait);
+    assert_eq!(wait.state_dir, Some(PathBuf::from("/tmp/troupe-state")));
+
     assert!(parse_connect_args(&args(&["link"])).is_err());
     assert!(parse_connect_args(&args(&["request"])).is_err());
 }

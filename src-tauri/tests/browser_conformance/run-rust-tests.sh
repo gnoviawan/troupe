@@ -42,12 +42,14 @@ fi
 # A test outside the record gets one rerun on its own, since a few fail only
 # under the load of a full run. Names are read a line at a time because a
 # doc-test name holds spaces. A rerun clears the test only when it ran that
-# test and it passed: a filter that matches nothing also exits 0.
+# test and it passed: a filter that matches nothing also exits 0. The rerun
+# is limited to --lib because browser_conformance has harness = false, so it
+# ignores the name filter and would rerun its whole suite for every name.
 unknown="$(comm -23 "$failing" "$known")"
 still_failing="$(mktemp)"
 while IFS= read -r name; do
   [ -n "$name" ] || continue
-  rerun="$(cargo test --features conformance -- --exact "$name" 2>&1)"
+  rerun="$(cargo test --features conformance --lib -- --exact "$name" 2>&1)"
   rerun_status=$?
   if [ "$rerun_status" -eq 0 ] && grep -q "^test result: ok[.] 1 passed" <<<"$rerun"; then
     echo "flaky: $name failed in the full run and passed on its own"

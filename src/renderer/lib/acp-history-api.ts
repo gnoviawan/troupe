@@ -65,6 +65,25 @@ export const acpHistoryApi = {
     return invokeHistory<boolean>('acp_history_delete', { sessionId })
   },
 
+  /**
+   * The empty-chat discard (#2529): `acp_history_delete` with `onlyIfEmpty`.
+   * `'kept'` when the chat has messages (code `ACP_HISTORY_NOT_EMPTY`).
+   */
+  async deleteIfEmpty(sessionId: string): Promise<'deleted' | 'kept' | 'absent'> {
+    let result: IpcResult<boolean>
+    try {
+      result = await invoke<IpcResult<boolean>>('acp_history_delete', {
+        sessionId,
+        onlyIfEmpty: true
+      })
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error))
+    }
+    if (result.success) return result.data ? 'deleted' : 'absent'
+    if (result.code === 'ACP_HISTORY_NOT_EMPTY') return 'kept'
+    throw new Error(result.error)
+  },
+
   async flush(): Promise<void> {
     await invokeHistory<void>('acp_history_flush')
   },

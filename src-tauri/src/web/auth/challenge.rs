@@ -157,7 +157,7 @@ impl Challenge {
         } else if payload.get("connectGrant").is_some() {
             let (device, credential, approval_code, created) =
                 self.verify_connect_grant(payload, now(), legacy_access)?;
-            if created {
+            if created || approval_code.is_some() {
                 self.auth
                     .emit_device_paired(&device, approval_code.clone(), false);
             }
@@ -282,6 +282,9 @@ impl Challenge {
         time: u64,
         access: Access,
     ) -> Result<(Device, String, Option<String>, bool), Error> {
+        if self.carrier == "http" {
+            return Err(Error::InvalidSecret);
+        }
         self.check_open(time)?;
         let grant = p["connectGrant"]
             .as_str()

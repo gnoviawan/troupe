@@ -1,9 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
+import { SETTINGS_REVEAL_EVENT } from '../SettingsLayout'
 import { TroupeConnectSettings } from './TroupeConnectSettings'
+import { humanFleetStatus } from './troupe-connect-copy'
 
 vi.mock('../SettingsLayout', () => ({
+  SETTINGS_REVEAL_EVENT: 'settings:reveal',
   useSettingsSectionVisible: () => true
 }))
 
@@ -13,6 +16,7 @@ describe('TroupeConnectSettings', () => {
     refresh: vi.fn().mockResolvedValue(undefined),
     setConnectUrl: vi.fn(),
     signInDevOrToken: vi.fn().mockResolvedValue(true),
+    signInViaSystemBrowser: vi.fn().mockResolvedValue(true),
     signOut: vi.fn().mockResolvedValue(undefined),
     linkCurrentHost: vi.fn().mockResolvedValue(true),
     unlinkCurrentHost: vi.fn().mockResolvedValue(undefined),
@@ -66,18 +70,39 @@ describe('TroupeConnectSettings', () => {
     })
   })
 
-  it('renders plain-language signed-out state with Sign in with GitHub and collapsed Advanced disclosure', () => {
+  it('renders plain-language signed-out state with Sign in with GitHub and force-mounted collapsed Advanced disclosure', () => {
     render(<TroupeConnectSettings />)
 
     expect(screen.getByText('Sign in to Troupe Connect')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeTruthy()
     expect(screen.getByText(/Free includes up to 3 connected computers/i)).toBeTruthy()
 
-    // Advanced disclosure is collapsed by default
-    expect(screen.queryByText('End-to-end encrypted relay only')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /Advanced options/i }))
+    // Advanced disclosure is collapsed by default, but #setting-troupe-connect-e2ee-only stays mounted inside [hidden]
+    const e2eeRow = document.getElementById('setting-troupe-connect-e2ee-only')
+    expect(e2eeRow).not.toBeNull()
+    expect(e2eeRow?.closest('[hidden]')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
+    expect(e2eeRow?.closest('[hidden]')).toBeNull()
     expect(screen.getByText('End-to-end encrypted relay only')).toBeTruthy()
     expect(screen.getByText('Downloaded repositories folder')).toBeTruthy()
+  })
+
+  it('keeps #setting-troupe-connect-e2ee-only mounted when hostStatus is null and reveals on SETTINGS_REVEAL_EVENT', () => {
+    useTroupeConnectStore.setState({ hostStatus: null })
+    render(<TroupeConnectSettings />)
+
+    const e2eeRow = document.getElementById('setting-troupe-connect-e2ee-only')
+    expect(e2eeRow).not.toBeNull()
+    expect(e2eeRow?.closest('[hidden]')).not.toBeNull()
+
+    const switchControl = document.getElementById('troupe-connect-e2ee-only')
+    expect(switchControl?.hasAttribute('disabled')).toBe(true)
+
+    act(() => {
+      e2eeRow!.dispatchEvent(new CustomEvent(SETTINGS_REVEAL_EVENT, { bubbles: true }))
+    })
+    expect(e2eeRow?.closest('[hidden]')).toBeNull()
   })
 
   it('renders signed-in fleet computers, Free 3-computer entitlement, and 6-digit headless server approval', () => {
@@ -175,5 +200,40 @@ describe('TroupeConnectSettings', () => {
     render(<TroupeConnectSettings />)
     expect(screen.getByText(/Computer limit reached \(3 of 3\)/i)).toBeTruthy()
     expect(screen.getByText(/Free plan allows up to 3 linked computers/i)).toBeTruthy()
+  })
+
+  it('distinguishes Online · Same Wi-Fi (lan) vs Online · Tailnet (tailnet) in humanFleetStatus', () => {
+    expect(
+      humanFleetStatus({
+        online: false,
+        e2eeOnly: false,
+        routes: [{ kind: 'lan', url: 'http://192.168.1.2:7777' }]
+      })
+    ).toBe('Offline')
+
+    // In test environment location.protocol is 'http:'
+    expect(
+      humanFleetStatus({
+        online: true,
+        e2eeOnly: false,
+        routes: [{ kind: 'lan', url: 'http://192.168.1.2:7777' }]
+      })
+    ).toBe('Online · Same Wi-Fi')
+
+    expect(
+      humanFleetStatus({
+        online: true,
+        e2eeOnly: false,
+        routes: [{ kind: 'tailnet', url: 'http://100.64.0.5:7777' }]
+      })
+    ).toBe('Online · Tailnet')
+
+    expect(
+      humanFleetStatus({
+        online: true,
+        e2eeOnly: true,
+        routes: [{ kind: 'tailnet', url: 'https://box.tailnet.ts.net' }]
+      })
+    ).toBe('Online · Tailnet')
   })
 })

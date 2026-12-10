@@ -284,6 +284,12 @@ export type ConnectLinkStatus = {
  * deleted and `false` when it was already absent.
  */
 export type DeleteSessionPayload = {
+  /**
+   * Delete only a chat with no messages yet (the empty-chat discard after a
+   * first-send restart). A chat another client has sent to stays, and the
+   * reply is `{ "deleted": false, "kept": true }`.
+   */
+  onlyIfEmpty?: boolean
   sessionId: string
 }
 

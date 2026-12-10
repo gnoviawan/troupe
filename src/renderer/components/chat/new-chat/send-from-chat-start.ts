@@ -159,12 +159,15 @@ export function sendFromChatStart(args: {
     const session = state.sessions[sessionId]
     const configId = session ? chatConfigId(state, session) : null
     if (differentHostId) {
-      const hasAttachments = displayBlocks.some((b) => b.type !== 'text')
+      const hasAttachments =
+        blocks.some((b) => b.type !== 'text' && b.type !== 'resource_link') ||
+        displayBlocks.some((b) => b.type !== 'text')
       const handedOff = handoffLaunchToComputer({
         targetHostId: differentHostId,
         baseBranch: pick?.baseBranch ?? targetRepo?.defaultBranch ?? null,
         createWorktree: pick?.isolationMode === 'worktree',
-        promptText: textOf(displayBlocks),
+        promptText: textOf(blocks),
+        displayPromptText: textOf(displayBlocks),
         configId,
         hasAttachments
       })

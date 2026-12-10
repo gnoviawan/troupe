@@ -13,6 +13,7 @@ fn placement(maximized: bool, restore: Option<((i32, i32), (u32, u32))>) -> Wind
         full_screen: false,
         restore,
         display: None,
+        work_area: None,
     }
 }
 

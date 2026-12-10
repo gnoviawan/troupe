@@ -1,6 +1,7 @@
 //! The rail's forms: the new group modal (`NewGroupModal`; the new project modal is
 //! `new_project_view`) and the inline rename field a project or group row turns into.
 
+use ui::overlay::FieldMenu as _;
 use model::projects::{Event as ProjectEvent, ProjectUpdates};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, text, text_input};
 use theme::Tokens;
@@ -57,7 +58,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     )
     .key("group-name")
     .autofocus()
-    .on_edit(|s: &mut State| &mut s.rail.group_name)
+    .on_edit_menu(|s: &mut State| &mut s.rail.group_name)
     .on_submit(|s: &mut State, _tx: &mut Tx| s.create_group());
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
@@ -100,7 +101,7 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
         .radius(4.0)
         .fill(c.card)
         .border(1.0, c.border)
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             &mut s
                 .rail
                 .rename

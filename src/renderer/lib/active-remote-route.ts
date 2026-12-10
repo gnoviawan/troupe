@@ -123,10 +123,14 @@ export function getActiveRemoteHttpBase(): string | null {
  * origin's `termul.webAuthToken` across hosts. Relayed HTTP requests attach
  * `X-Troupe-Connect-Authorization` (verified & stripped at the Connect edge).
  */
-export function getActiveRemoteAuthHeaders(nowMs = Date.now()): Record<string, string> {
-  if (!current) return {}
+export function getActiveRemoteAuthHeaders(
+  nowMs = Date.now(),
+  fallbackHostId?: string
+): Record<string, string> {
+  const targetHostId = current?.hostId ?? fallbackHostId
+  if (!targetHostId) return {}
   const headers: Record<string, string> = {}
-  if (current.endpointBase.includes('/v1/relay/')) {
+  if (current?.endpointBase.includes('/v1/relay/')) {
     try {
       const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
       if (raw) {
@@ -141,7 +145,7 @@ export function getActiveRemoteAuthHeaders(nowMs = Date.now()): Record<string, s
   }
   if (
     cachedDeviceSession &&
-    cachedDeviceSession.hostId === current.hostId &&
+    cachedDeviceSession.hostId === targetHostId &&
     cachedDeviceSession.expiresAtMs > nowMs + 5_000
   ) {
     headers.Authorization = `Bearer ${cachedDeviceSession.bearer}`

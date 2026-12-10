@@ -163,3 +163,297 @@ async fn link_and_unlink_host_persists_redacted_config_and_surfaces_quota_errors
     assert!(!unlinked.linked);
     assert!(mock_state.lock().unlinked);
 }
+
+#[test]
+fn managed_tunnel_mode_omits_token_on_wire_but_persists_losslessly_on_disk() {
+    use crate::remote::tunnel_config::TunnelMode;
+
+    let dir = TempDir::new().unwrap();
+    let mode = TunnelMode::Managed {
+        tunnel_token: "cf_managed_secret_token_xyz".into(),
+        hostname: "h1.connect.usetroupe.dev".into(),
+    };
+    let wire = serde_json::to_value(&mode).unwrap();
+    assert_eq!(
+        wire,
+        json!({
+            "mode": "managed",
+            "hostname": "h1.connect.usetroupe.dev"
+        })
+    );
+    assert!(wire.get("tunnelToken").is_none());
+
+    mode.save(dir.path()).unwrap();
+    let loaded = TunnelMode::load(dir.path()).unwrap();
+    assert_eq!(loaded, mode);
+}
+
+#[tokio::test]
+async fn connect_daemon_lease_deduplicates_per_state_dir_and_preserves_primary_port() {
+    use crate::remote::connect_relay::{active_daemon_refs_for_test, ConnectDaemonLease};
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let registry = Arc::new(ProjectRegistry::new());
+    let primary_addr: SocketAddr = "127.0.0.1:18401".parse().unwrap();
+    let secondary_addr: SocketAddr = "127.0.0.1:18402".parse().unwrap();
+
+    let lease1 = ConnectDaemonLease::start(dir.path(), primary_addr, Arc::clone(&registry));
+    assert_eq!(active_daemon_refs_for_test(dir.path()), 1);
+    assert_eq!(
+        runtime_for_dir(dir.path()).local_port.load(Ordering::Relaxed),
+        18401
+    );
+
+    let lease2 = ConnectDaemonLease::start(dir.path(), secondary_addr, Arc::clone(&registry));
+    assert_eq!(active_daemon_refs_for_test(dir.path()), 2);
+    assert_eq!(
+        runtime_for_dir(dir.path()).local_port.load(Ordering::Relaxed),
+        18401,
+        "secondary listener lease must not clobber primary local_port"
+    );
+
+    lease2.stop().await;
+    assert_eq!(active_daemon_refs_for_test(dir.path()), 1);
+    assert_eq!(
+        runtime_for_dir(dir.path()).local_port.load(Ordering::Relaxed),
+        18401
+    );
+
+    lease1.stop().await;
+    assert_eq!(active_daemon_refs_for_test(dir.path()), 0);
+    assert_eq!(
+        runtime_for_dir(dir.path()).local_port.load(Ordering::Relaxed),
+        0
+    );
+}
+
+#[tokio::test]
+async fn headless_request_persists_pending_file_retries_transient_errors_and_caches_app_origin() {
+    let dir = TempDir::new().unwrap();
+    let poll_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls_for_route = Arc::clone(&poll_calls);
+
+    let app = Router::new()
+        .route(
+            "/v1/meta",
+            get(|| async {
+                Json(json!({
+                    "appPublicUrl": "https://app-custom.usetroupe.dev"
+                }))
+            }),
+        )
+        .route(
+            "/v1/host-requests",
+            post(|| async {
+                Json(json!({
+                    "requestId": "req-headless-1",
+                    "code": "654321",
+                    "expiresAtMs": now_ms() + 120_000
+                }))
+            }),
+        )
+        .route(
+            "/v1/host-requests/{id}",
+            get(move || {
+                let n = calls_for_route.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    match n {
+                        0 => (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            Json(json!({ "error": "rate limited" })),
+                        ),
+                        1 => (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            Json(json!({ "error": "deploying" })),
+                        ),
+                        _ => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "status": "approved",
+                                "hostLinkToken": "thl_headless_ok",
+                                "issuerPublicSpki": "spki_test",
+                                "githubUserId": 77,
+                                "githubLogin": "gnoviawan"
+                            })),
+                        ),
+                    }
+                }
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let (resolved_url, ticket) = start_headless_link_request(
+        dir.path(),
+        Some(&base_url),
+        "@gnoviawan",
+        Some("Headless Box"),
+    )
+    .await
+    .expect("headless request created");
+    assert_eq!(ticket.code, "654321");
+    assert!(
+        PendingHeadlessRequest::load(dir.path()).is_some(),
+        "pending request must be saved on disk for --no-wait / wait"
+    );
+
+    // 429 and 503 must return CONNECT_TRANSIENT and keep PendingHeadlessRequest intact
+    let (err1, _) = poll_headless_link_once(dir.path(), &resolved_url, &ticket.request_id, None)
+        .await
+        .expect_err("429 is transient");
+    assert_eq!(err1, "CONNECT_TRANSIENT");
+    assert!(PendingHeadlessRequest::load(dir.path()).is_some());
+
+    let (err2, _) = poll_headless_link_once(dir.path(), &resolved_url, &ticket.request_id, None)
+        .await
+        .expect_err("503 is transient");
+    assert_eq!(err2, "CONNECT_TRANSIENT");
+    assert!(PendingHeadlessRequest::load(dir.path()).is_some());
+
+    // Subsequent approval completes linking, clears pending file, and caches /v1/meta appPublicUrl
+    let approved = poll_headless_link_once(
+        dir.path(),
+        &resolved_url,
+        &ticket.request_id,
+        Some("Headless Box"),
+    )
+    .await
+    .expect("approved")
+    .expect("status present");
+    assert!(approved.linked);
+    assert!(PendingHeadlessRequest::load(dir.path()).is_none());
+    assert!(is_linked_connect_app_origin("https://app-custom.usetroupe.dev"));
+
+    unlink_host(dir.path()).await.unwrap();
+    assert!(!is_linked_connect_app_origin("https://app-custom.usetroupe.dev"));
+}
+
+#[tokio::test]
+async fn connect_api_blocks_legacy_bearer_management_and_excludes_archived_scaffolding_paths() {
+    use axum::extract::{ConnectInfo, State};
+    use axum::http::HeaderMap;
+    use std::net::SocketAddr;
+    use crate::acp::AcpManager;
+    use crate::web::auth::{WebAuth, WebAuthToken};
+    use crate::web::connect_api::{
+        is_within_linked_connect_scaffolding_workspace, post_settings,
+    };
+    use crate::web::connection_runtime::ConnectionRuntime;
+    use crate::web::project_registry::ProjectSummary;
+    use crate::web::sink::WsRelaySink;
+    use crate::web::ws::{AppState, HistoryMode};
+
+    let tmp = TempDir::new().unwrap();
+    let state_dir = tmp.path().join("state");
+    let ws_root = tmp.path().join("workspace-projects");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    std::fs::create_dir_all(&ws_root).unwrap();
+
+    let pty = crate::web::test_pty_manager();
+    let registry = Arc::new(ProjectRegistry::new());
+    let web_auth = Arc::new(WebAuth::new(
+        WebAuthToken::new("legacy_shared_bearer_secret_token_00112233").unwrap(),
+    ));
+    web_auth.set_host_local_credential(
+        WebAuthToken::new("host_local_owner_secret_998877_00112233").unwrap(),
+    );
+
+    let app_state = AppState {
+        terminal_events: pty.terminal_events(),
+        cwd_tracker: pty.cwd_tracker(),
+        git_tracker: pty.git_tracker(),
+        exit_code_tracker: pty.exit_code_tracker(),
+        acp: Arc::new(AcpManager::new(vec![])),
+        pty,
+        relay: Arc::new(WsRelaySink::new()),
+        registry: Arc::clone(&registry),
+        history_mode: HistoryMode::LiveOnly,
+        acp_catalog: None,
+        acp_install: None,
+        store: None,
+        allow_remote_writes: true,
+        shared_live_writes_denied: false,
+        pending_oauth_flows: Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
+        oauth_base_url: "http://127.0.0.1".into(),
+        web_auth: Some(web_auth),
+        server_admin: None,
+        connections: ConnectionRuntime::default().with_remote_auth_dir(state_dir.clone()),
+    };
+
+    // Remote legacy bearer caller (no DevicePrincipal extension) under --allow-remote-writes -> FORBIDDEN
+    let remote_peer: SocketAddr = "203.0.113.9:51234".parse().unwrap();
+    let Json(refused) = post_settings(
+        State(app_state.clone()),
+        ConnectInfo(remote_peer),
+        HeaderMap::new(),
+        None,
+        Json(UpdateConnectSettingsInput {
+            display_name: Some("Pwned".into()),
+            ..Default::default()
+        }),
+    )
+    .await;
+    assert!(!refused.success);
+    assert_eq!(refused.code.as_deref(), Some("DEVICE_MANAGEMENT_FORBIDDEN"));
+
+    // Host-local loopback caller with x-troupe-host-local proof -> ALLOWED
+    let loopback_peer: SocketAddr = "127.0.0.1:51235".parse().unwrap();
+    let mut local_headers = HeaderMap::new();
+    local_headers.insert(
+        troupe_protocol::HOST_LOCAL_HEADER,
+        "host_local_owner_secret_998877_00112233".parse().unwrap(),
+    );
+    let Json(allowed) = post_settings(
+        State(app_state.clone()),
+        ConnectInfo(loopback_peer),
+        local_headers,
+        None,
+        Json(UpdateConnectSettingsInput {
+            display_name: Some("Trusted Owner".into()),
+            workspace_root: Some(ws_root.to_string_lossy().into_owned()),
+            ..Default::default()
+        }),
+    )
+    .await;
+    assert!(allowed.success);
+
+    // Mark linked and verify scaffolding boundary rules
+    let mut cfg = ConnectConfigFile::load_or_default(&state_dir);
+    cfg.linked = true;
+    cfg.workspace_root = ws_root.to_string_lossy().into_owned();
+    cfg.save(&state_dir).unwrap();
+
+    let canon_ws = std::fs::canonicalize(&ws_root).unwrap();
+    let scaffold_child = canon_ws.join("new-app");
+    let archived_dir = canon_ws.join("archived-app");
+    std::fs::create_dir_all(&archived_dir).unwrap();
+    registry.upsert(ProjectSummary {
+        id: "proj-archived".into(),
+        name: "archived-app".into(),
+        color: "blue".into(),
+        path: Some(archived_dir.to_string_lossy().into_owned()),
+        is_archived: true,
+        is_default: false,
+    });
+
+    assert!(
+        !is_within_linked_connect_scaffolding_workspace(&app_state, &canon_ws),
+        "workspace_root itself must not be exempted"
+    );
+    assert!(
+        is_within_linked_connect_scaffolding_workspace(&app_state, &scaffold_child),
+        "strict non-archived child under workspace_root is allowed for scaffolding"
+    );
+    assert!(
+        !is_within_linked_connect_scaffolding_workspace(
+            &app_state,
+            &std::fs::canonicalize(&archived_dir).unwrap().join("README.md")
+        ),
+        "archived project inside workspace_root must not be exempted"
+    );
+}

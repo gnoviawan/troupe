@@ -37,6 +37,7 @@ import {
 } from '@shared/types/ipc.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
+import { getActiveHostBaseUrl } from '../active-host-base'
 import {
   clearActiveRemoteDeviceSession,
   getActiveRemoteAuthHeaders,
@@ -45,18 +46,20 @@ import {
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
 import { runCommand } from '../command-engine'
+import { getActiveHostId } from '../host-context'
 import { isTauriContext } from '../tauri-runtime'
 import { authHeader } from '../web-auth-token'
 
 /**
- * Same-origin base for the embedded server, or the winning route endpoint base
- * when connected to a saved remote machine from `app.usetroupe.dev`. Returns
+ * Base URL for the web server. In web/remote mode returns the active saved
+ * host's winning route (including Troupe Connect relay endpoint bases) when
+ * switched away from the page origin, else `window.location.origin`. Returns
  * the empty string under Tauri (desktop build) so a misconfigured call fails
  * fast rather than hitting a phantom origin.
  */
 export function serverBase(): string {
   if (isTauriContext()) return ''
-  const remoteBase = getActiveRemoteHttpBase()
+  const remoteBase = getActiveRemoteHttpBase() ?? getActiveHostBaseUrl()
   if (remoteBase) return remoteBase
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
@@ -67,7 +70,18 @@ let inFlightDeviceSession: Promise<boolean> | null = null
 async function mintActiveRemoteDeviceSession(): Promise<boolean> {
   if (inFlightDeviceSession) return inFlightDeviceSession
   const remote = getActiveRemoteRoute()
-  if (!remote) return false
+  const sameOriginHostId =
+    !remote && !isTauriContext() && getActiveHostId() !== 'local' && !authHeader()?.Authorization
+      ? getActiveHostId()
+      : null
+  if (!remote && !sameOriginHostId) return false
+
+  const targetHostId = remote?.hostId ?? sameOriginHostId
+  if (!targetHostId) return false
+  const endpointBase =
+    remote?.endpointBase ??
+    (typeof window !== 'undefined' && window.location ? window.location.origin : '')
+  if (!endpointBase) return false
 
   inFlightDeviceSession = (async () => {
     try {
@@ -75,10 +89,11 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
         import('../device-credential-store'),
         import('../device-credential')
       ])
-      const record = await loadDeviceCredential(remote.hostId)
+      const record = await loadDeviceCredential(targetHostId)
       if (!record?.credential || !record.deviceId) return false
-      const relayHeaders = getActiveRemoteAuthHeaders()
-      const challengeRes = await fetch(`${remote.endpointBase}/api/auth/session/challenge`, {
+      const hostPublicSpki = remote?.hostPublicSpki ?? record.hostPublicSpki ?? ''
+      const relayHeaders = remote ? getActiveRemoteAuthHeaders() : {}
+      const challengeRes = await fetch(`${endpointBase}/api/auth/session/challenge`, {
         method: 'POST',
         headers: relayHeaders
       })
@@ -93,15 +108,15 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
         record,
         {
           version: 2,
-          hostId: challengeBody.hostId ?? remote.hostId,
-          publicSpki: remote.hostPublicSpki,
+          hostId: challengeBody.hostId ?? targetHostId,
+          publicSpki: hostPublicSpki,
           carrier: 'http',
           nonce: challengeBody.nonce,
           expiresAt: challengeBody.expiresAt
         },
         record.credential
       )
-      const sessionRes = await fetch(`${remote.endpointBase}/api/auth/session`, {
+      const sessionRes = await fetch(`${endpointBase}/api/auth/session`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...relayHeaders },
         body: JSON.stringify({
@@ -118,7 +133,7 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
         expiresAt?: number
       }
       if (!sessionBody.session || typeof sessionBody.expiresAt !== 'number') return false
-      setActiveRemoteDeviceSession(remote.hostId, sessionBody.session, sessionBody.expiresAt)
+      setActiveRemoteDeviceSession(targetHostId, sessionBody.session, sessionBody.expiresAt)
       return true
     } catch {
       return false
@@ -138,7 +153,13 @@ export function currentHttpAuthHeaders(): Record<string, string> | undefined {
     const headers = getActiveRemoteAuthHeaders()
     return Object.keys(headers).length > 0 ? headers : undefined
   }
-  return authHeader()
+  const legacy = authHeader()
+  if (legacy?.Authorization) return legacy
+  if (!isTauriContext() && getActiveHostId() !== 'local') {
+    const headers = getActiveRemoteAuthHeaders(Date.now(), getActiveHostId())
+    return Object.keys(headers).length > 0 ? headers : undefined
+  }
+  return legacy
 }
 
 export async function resolveRemoteOrLocalAuthHeaders(
@@ -152,7 +173,18 @@ export async function resolveRemoteOrLocalAuthHeaders(
     }
     return Object.keys(headers).length > 0 ? headers : undefined
   }
-  return authHeader()
+  const legacy = authHeader()
+  if (legacy?.Authorization) return legacy
+  if (!isTauriContext() && getActiveHostId() !== 'local') {
+    const activeHostId = getActiveHostId()
+    let headers = getActiveRemoteAuthHeaders(Date.now(), activeHostId)
+    if (ensureDeviceSession && !headers.Authorization) {
+      await mintActiveRemoteDeviceSession()
+      headers = getActiveRemoteAuthHeaders(Date.now(), activeHostId)
+    }
+    return Object.keys(headers).length > 0 ? headers : undefined
+  }
+  return legacy
 }
 
 async function fetchServerWithAuth(
@@ -160,8 +192,12 @@ async function fetchServerWithAuth(
   buildInit: (headers: Record<string, string> | undefined) => RequestInit
 ): Promise<Response> {
   const base = serverBase()
-  let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
-  if (res.status === 401 && getActiveRemoteRoute()) {
+  const initialHeaders = currentHttpAuthHeaders()
+  let res = await fetch(`${base}${path}`, buildInit(initialHeaders))
+  const canRefreshDeviceSession =
+    Boolean(getActiveRemoteRoute()) ||
+    (!isTauriContext() && getActiveHostId() !== 'local' && !authHeader()?.Authorization)
+  if (res.status === 401 && canRefreshDeviceSession) {
     clearActiveRemoteDeviceSession()
     if (await mintActiveRemoteDeviceSession()) {
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))

@@ -3,6 +3,7 @@
 //! and a Close. The workspace tab bar is hidden on a phone, so these rows are how a terminal is
 //! reached, renamed and closed. The footer's primary pill becomes New terminal.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::Tab;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -106,7 +107,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
         .child(text(shown.clone()).font(sans(16.0, 400.0, 24.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .on_press(move |s: &mut State| s.drawer_select_terminal(&pane, &tab));
     if active {
-        select = select.fill(c.secondary).focus_selected(true);
+        select = select.fill(c.secondary).focus_selected(true).autofocus();
     }
     let renaming = s.phone.rename.as_ref().filter(|(id, _)| *id == r.terminal);
     let rename = match renaming {
@@ -115,7 +116,7 @@ fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) ->
             let (terminal, current) = (r.terminal.clone(), shown);
             mobile::icon_button(t, glyph("Edit"), &format!("Rename {spoken}"))
                 .key(format!("drawer-terminal-rename-{}", r.terminal))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.drawer_start_rename(&terminal, &current, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.drawer_start_rename(&terminal, &current, tx))
         }
     };
     let tab = r.tab.clone();
@@ -139,7 +140,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, spoken: &str) -> El {
         .radius(6.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .on_edit(|s: &mut State| if let Some((_, edit)) = &mut s.phone.rename { edit } else { &mut s.terms.spare_edit })
+        .on_edit_menu(|s: &mut State| if let Some((_, edit)) = &mut s.phone.rename { edit } else { &mut s.terms.spare_edit })
         .on_submit(|s: &mut State, _tx: &mut Tx| s.drawer_end_rename(true))
         .on_input_key(|s: &mut State, key: &KeyEvent, _tx: &mut Tx| {
             if matches!(key.key, Key::Escape) {

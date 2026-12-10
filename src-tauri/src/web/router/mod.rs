@@ -514,6 +514,9 @@ pub fn router(
 }
 
 /// Same as [`router`], but with an injectable static-root for unit tests.
+/// `server_admin` mirrors [`router`]'s last parameter: `Some` registers the
+/// `/server/config` reconfigure routes (standalone), `None` keeps them absent
+/// (desktop-style state).
 #[allow(clippy::too_many_arguments)]
 pub fn router_with_static(
     acp: Arc<AcpManager>,
@@ -561,8 +564,14 @@ pub fn router_with_static(
         .route("/git/unstage-hunk", post(git_hunk_api::unstage_hunk))
         .route("/git/discard", post(git_api::discard))
         .route("/git/log", post(git_api::get_log))
-        .route("/git/commit-detail", post(git_history_api::get_commit_detail))
-        .route("/git/commit-file-diff", post(git_history_api::get_commit_file_diff))
+        .route(
+            "/git/commit-detail",
+            post(git_history_api::get_commit_detail),
+        )
+        .route(
+            "/git/commit-file-diff",
+            post(git_history_api::get_commit_file_diff),
+        )
         .route("/git/commit", post(git_api::commit))
         .route("/git/push", post(git_api::push))
         .route("/git/commit-context", post(git_api::get_commit_context))
@@ -576,6 +585,8 @@ pub fn router_with_static(
         .route("/git/branch-list", get(git_api::branch_list))
         .route("/git/branch-switch", post(git_api::branch_switch))
         .route("/git/diff-stat", post(git_diff_stat_api::get_diff_stat))
+        // GitHub issues & PRs (spec-github-integration); twins of the
+        // desktop `github_*` commands over the shared `GithubService`.
         .route("/github/context", post(github_api::context))
         .route("/github/items", post(github_api::list_items))
         .route("/github/item", post(github_api::get_item))
@@ -618,10 +629,24 @@ pub fn router_with_static(
         .route("/worktree/remove", post(worktree_api::remove))
         .route("/worktree/branches", get(worktree_api::branches))
         .route("/worktree/check-dirty", get(worktree_api::check_dirty))
-        .route("/worktree/resolve-base-branch", post(worktree_api::resolve_base_branch))
-        .route("/worktree/copy-include-files", post(worktree_api::copy_include_files))
-        .route("/worktree/rename-branch", post(worktree_rename_api::rename_branch))
-        .route("/acp/factory-key", get(acp_api::factory_key_status).post(acp_api::factory_key_save));
+        .route(
+            "/worktree/resolve-base-branch",
+            post(worktree_api::resolve_base_branch),
+        )
+        .route(
+            "/worktree/copy-include-files",
+            post(worktree_api::copy_include_files),
+        )
+        .route(
+            "/worktree/rename-branch",
+            post(worktree_rename_api::rename_branch),
+        )
+        .route(
+            "/acp/factory-key",
+            get(acp_api::factory_key_status).post(acp_api::factory_key_save),
+        );
+    // Canvas routes parity (test/dev variant): the boundary is wired so
+    // open's doc-path validation behavior matches production.
     let mut r = r
         .merge(crate::web::connect_api::connect_router())
         .merge(crate::web::html_preview_api::html_preview_router())
@@ -693,6 +718,8 @@ pub fn router_with_static(
                 },
             },
         ));
+    // Parity with `router`: the standalone `/server/config` reconfigure routes
+    // register only when a `ServerAdminContext` is present (gh-1105).
     if server_admin.is_some() {
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
         r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
@@ -704,8 +731,12 @@ pub fn router_with_static(
         r = r.route("/server/tunnel/share", post(server_tunnel_share));
     }
     let r = r.fallback_service(assets::static_service_from(static_dir));
+    // PWA parity with `router`: mark the unversioned shell/PWA files no-cache
+    // so the disk-served bundle doesn't stall SW updates (same layer).
     let r = r.layer(middleware::from_fn(assets::shell_no_cache_headers));
     let r = r.layer(middleware::from_fn(route_deadline::bound));
+    // #857 parity with `router`: gzip + immutable hashed-asset caching on the
+    // disk-served static bundle.
     let r = r
         .layer(middleware::from_fn(assets::immutable_asset_cache_headers))
         .layer(assets::static_compression_layer());
