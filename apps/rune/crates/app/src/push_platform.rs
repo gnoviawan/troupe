@@ -353,14 +353,16 @@ pub(crate) mod bridge {
 
     pub fn subscribe(
         vapid_public_key: &str,
-        replace_existing: bool,
+        replace_expected_endpoint: Option<&str>,
         inbox: Inbox,
         wake: Option<Waker>,
     ) -> bool {
+        let replace_arg =
+            replace_expected_endpoint.map(JsValue::from_str).unwrap_or(JsValue::NULL);
         let Some(promise) = call2(
             "subscribe",
             &JsValue::from_str(vapid_public_key),
-            &JsValue::from_bool(replace_existing),
+            &replace_arg,
         )
         .and_then(|v| v.dyn_into::<js_sys::Promise>().ok()) else {
             return false;
@@ -496,7 +498,7 @@ pub(crate) fn parse_unsubscribe_wire(text: &str) -> Result<(), String> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod bridge {
     #[cfg(test)]
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use rune::Waker;
 
@@ -506,7 +508,7 @@ pub(crate) mod bridge {
     #[cfg(test)]
     thread_local! {
         static TEST_SUBSCRIBE_FAILS: Cell<bool> = const { Cell::new(false) };
-        static TEST_LAST_SUBSCRIBE_REPLACE: Cell<Option<bool>> = const { Cell::new(None) };
+        static TEST_LAST_SUBSCRIBE_REPLACE: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
         static TEST_BROWSER_UNSUBSCRIBES: Cell<usize> = const { Cell::new(0) };
         static TEST_CLEAR_QUERY_CALLS: Cell<usize> = const { Cell::new(0) };
     }
@@ -519,14 +521,14 @@ pub(crate) mod bridge {
     #[cfg(test)]
     pub fn reset_test_counters() {
         TEST_SUBSCRIBE_FAILS.with(|slot| slot.set(false));
-        TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| slot.set(None));
+        TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| *slot.borrow_mut() = None);
         TEST_BROWSER_UNSUBSCRIBES.with(|slot| slot.set(0));
         TEST_CLEAR_QUERY_CALLS.with(|slot| slot.set(0));
     }
 
     #[cfg(test)]
-    pub fn last_subscribe_replace() -> Option<bool> {
-        TEST_LAST_SUBSCRIBE_REPLACE.with(Cell::get)
+    pub fn last_subscribe_replace_endpoint() -> Option<Option<String>> {
+        TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| slot.borrow().clone())
     }
 
     #[cfg(test)]
@@ -553,13 +555,15 @@ pub(crate) mod bridge {
 
     pub fn subscribe(
         _vapid_public_key: &str,
-        _replace_existing: bool,
+        _replace_expected_endpoint: Option<&str>,
         _inbox: Inbox,
         _wake: Option<Waker>,
     ) -> bool {
         #[cfg(test)]
         {
-            TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| slot.set(Some(_replace_existing)));
+            TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| {
+                *slot.borrow_mut() = Some(_replace_expected_endpoint.map(str::to_owned));
+            });
             !TEST_SUBSCRIBE_FAILS.with(Cell::get)
         }
         #[cfg(not(test))]

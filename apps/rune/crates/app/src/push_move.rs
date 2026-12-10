@@ -85,10 +85,26 @@ impl State {
             host_id,
             endpoint,
         );
-        if let Some(primary) = found.owners.first() {
-            let host_name =
-                self.resolve_host_display_name(&primary.host_id, primary.host_name.as_deref());
-            return Some(PushHostRef { host_id: primary.host_id.clone(), host_name });
+        if !found.owners.is_empty() {
+            let names: Vec<String> = found
+                .owners
+                .iter()
+                .map(|o| self.resolve_host_display_name(&o.host_id, o.host_name.as_deref()))
+                .collect();
+            let host_name = match names.as_slice() {
+                [only] => only.clone(),
+                [first, second] => format!("{first} and {second}"),
+                [first, second, rest @ ..] => {
+                    let n = rest.len();
+                    let noun = if n == 1 { "other host" } else { "other hosts" };
+                    format!("{first}, {second}, and {n} {noun}")
+                }
+                [] => unreachable!(),
+            };
+            return Some(PushHostRef {
+                host_id: found.owners[0].host_id.clone(),
+                host_name,
+            });
         }
         if found.has_unattributed_legacy {
             return Some(PushHostRef {
@@ -151,13 +167,31 @@ impl State {
         vapid_key: String,
         old_endpoint: String,
     ) {
-        log::info!("[push] browser push owned by another host with different VAPID key; confirming move");
         self.push.busy = PushBusy::Idle;
         self.push.pending_vapid_key = None;
         self.push.active_other_host = Some(other_host.clone());
+        if self.settings_window() != Some(model::settings::Window::App) {
+            // Preferences closed before the async reply arrived; do not push an invisible overlay.
+            self.push.pending_move_confirm = None;
+            return;
+        }
+        log::info!("[push] browser push owned by another host with different VAPID key; confirming move");
         self.push.pending_move_confirm =
             Some(PushMoveConfirm { other_host, vapid_key, old_endpoint });
         self.overlays.open(PUSH_MOVE_CONFIRM);
+    }
+
+    /// Close any move-confirmation dialog and abort an unconfirmed subscribe kickoff when
+    /// Preferences closes so no invisible overlay can remain on the Back stack.
+    pub(crate) fn push_close_settings(&mut self) {
+        self.push.pending_move_confirm = None;
+        self.push.replace_other_host_endpoint = None;
+        self.push.pending_vapid_key = None;
+        if self.push.busy == PushBusy::Subscribing && self.push.subscribe_in_flight.is_none() {
+            self.push.generation = self.push.generation.wrapping_add(1);
+            self.push.busy = PushBusy::Idle;
+        }
+        self.close(PUSH_MOVE_CONFIRM);
     }
 
     /// Load ONLY `host_id`'s stored push record and desired privacy preference.

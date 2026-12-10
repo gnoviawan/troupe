@@ -273,8 +273,9 @@ function isWithinByteLimit(response, limit) {
  */
 async function networkFirstRune(request, event) {
   const url = new URL(request.url)
-  const isNav = request.mode === 'navigate' || url.pathname === '/rune' || url.pathname === '/rune/'
-  const cacheKey = isNav ? '/rune/' : isRuneAssetPath(url.pathname) ? url.pathname : null
+  const isAsset = isRuneAssetPath(url.pathname)
+  const isNav = !isAsset && (request.mode === 'navigate' || url.pathname === '/rune' || url.pathname === '/rune/')
+  const cacheKey = isAsset ? url.pathname : isNav ? '/rune/' : null
   const cache = await openCache()
   try {
     const response = await fetch(request, navigationFetchInit(request))
@@ -284,17 +285,16 @@ async function networkFirstRune(request, event) {
     if (response.ok && isNav) {
       recordPreferredClient(event, cache, 'rune')
     }
-    if (isNav && response.status >= 500 && cache) {
-      const shell = await matchCached(cache, ['/rune/'])
-      if (shell) {
-        return shell
+    if (response.status >= 500 && cache && cacheKey) {
+      const hit = await matchCached(cache, [cacheKey])
+      if (hit) {
+        return hit
       }
     }
     return response
   } catch {
-    if (cache) {
-      const keys = isNav ? ['/rune/'] : [cacheKey]
-      const hit = await matchCached(cache, keys)
+    if (cache && cacheKey) {
+      const hit = await matchCached(cache, [cacheKey])
       if (hit) {
         return hit
       }

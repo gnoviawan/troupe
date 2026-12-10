@@ -15,7 +15,7 @@ use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsError, WsRe
 
 use crate::State;
 use crate::new_chat::QuickView;
-use crate::offline_chat_cache::NativeChatCacheStore;
+use crate::offline_chat_cache::{ChatCacheStore, NativeChatCacheStore};
 use crate::push::{
     ActiveSubscription, DEEP_LINK_FALLBACK_TIMEOUT_SECS, DeepLink, DeepLinkOutcome, DeviceApproval,
     PUSH_MOVE_CONFIRM, PermissionState, PushBusy, PushHostRef, PushStatus, build_deep_link,
@@ -56,6 +56,7 @@ fn insert_cached_session(s: &mut State, chat_id: &str) {
         .acp
         .sessions
         .insert(chat_id.into(), serde_json::from_value(session).expect("valid cached session"));
+    s.chat.loaded.insert(chat_id.into());
 }
 
 fn subscribe_current_host(s: &mut State, sub_id: &str, endpoint: &str) {
@@ -720,7 +721,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
     let mut cold = State::default();
     cold.push.env = web_env();
     cold.push.store = store;
-    cold.push.chat_cache = cache;
+    cold.push.chat_cache = cache.clone();
     cold.remote_host = None;
     cold.status = Status::HostOffline;
     cold.now = 10.0;
@@ -728,15 +729,82 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
     assert!(!cold.chats.is_loaded);
     assert!(!cold.workspace.ready);
 
-    // Cold deep link hydrates s1 from the persistent cache and opens it directly.
+    // Cold deep link hydrates s1 from the persistent cache, marks it display-ready, and opens it.
     cold.push_deep_link_start("?host=host-1&chat=s1");
     assert!(cold.chats.is_loaded);
+    assert!(cold.chat.loaded.contains("s1"), "hydrated chat must be marked display-ready");
     assert_eq!(
         cold.chat.acp.sessions.get("s1").and_then(|s| s.title.as_deref()),
         Some("Release train")
     );
     assert_eq!(cold.chat.acp.messages.get("s1").map(Vec::len), Some(1));
     assert_eq!(cold.new_chat.quick, Some(QuickView::Chat("s1".into())));
+
+    // Persisted JSON uses React SessionPayload `metadata.id`, and Rune hydrates React-written rows too.
+    let saved_raw = cache.get_json("host-1", "s1").expect("persisted snapshot");
+    let saved_json: serde_json::Value = serde_json::from_str(&saved_raw).expect("valid json");
+    assert_eq!(saved_json["metadata"]["id"], json!("s1"));
+    assert_eq!(saved_json["metadata"]["title"], json!("Release train"));
+    assert_eq!(saved_json["metadata"]["messageCount"], json!(1));
+    assert_eq!(saved_json["metadata"]["status"], json!("closed"));
+
+    // A chat listed during a connected session (in chats.list) but never opened (!chat.loaded)
+    // still hydrates its persisted React-formatted snapshot when offline.
+    cache
+        .put_json(
+            "host-1",
+            "s-react",
+            &json!({
+                "metadata": {
+                    "id": "s-react",
+                    "agentId": "claude",
+                    "title": "From React Cache",
+                    "cwd": "/repo",
+                    "projectId": "p-a",
+                    "createdAt": 1700000000000.0,
+                    "lastActivityAt": 1700000002000.0,
+                    "messageCount": 1,
+                    "status": "closed"
+                },
+                "messages": [{
+                    "id": "m-r1",
+                    "role": "agent",
+                    "blocks": [{ "type": "text", "text": "Hello from React snapshot" }],
+                    "streaming": false,
+                    "timestamp": 1700000002000.0
+                }]
+            })
+            .to_string(),
+        )
+        .expect("seed react snapshot");
+    cold.chats.list.push(model::chats::Chat {
+        session_id: "s-react".into(),
+        project_id: Some("p-a".into()),
+        title: "From React Cache".into(),
+        last_activity_at: 1700000002000.0,
+        cwd: Some("/repo".into()),
+        created_at: 1700000000000.0,
+        kind: None,
+        discovered: false,
+        model_name: None,
+        model_id: None,
+        worktree_path: None,
+        worktree_branch: None,
+        started_by: None,
+    });
+    assert!(!cold.chat.loaded.contains("s-react"));
+    cold.new_chat.quick = None;
+    cold.push_deep_link_start("?host=host-1&chat=s-react");
+    assert!(cold.chat.loaded.contains("s-react"));
+    assert_eq!(cold.chat.acp.messages.get("s-react").map(Vec::len), Some(1));
+    assert_eq!(cold.new_chat.quick, Some(QuickView::Chat("s-react".into())));
+
+    // Deleting a chat removes its persistent snapshot so offline deep link can no longer hydrate it.
+    let mut deleter = web_state();
+    deleter.push.chat_cache = cache.clone();
+    deleter.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    deleter.remove_offline_cached_chat("s1");
+    assert_eq!(cache.get_json("host-1", "s1"), None);
 
     // An uncached chat stays PendingHost without fabricating a session.
     cold.new_chat.quick = None;
@@ -938,7 +1006,7 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
     // Must open explicit move confirmation dialog and NOT replace browser sub yet.
     assert_eq!(rt.state.push_status(), PushStatus::Off);
     assert!(rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
-    assert_eq!(bridge::last_subscribe_replace(), None);
+    assert_eq!(bridge::last_subscribe_replace_endpoint(), None);
     assert!(shows(&rt, "Move push notifications here?"));
     assert!(shows(
         &rt,
@@ -985,7 +1053,10 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
     });
     assert!(!rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
     assert_eq!(rt.state.push_status(), PushStatus::Subscribing);
-    assert_eq!(bridge::last_subscribe_replace(), Some(true));
+    assert_eq!(
+        bridge::last_subscribe_replace_endpoint(),
+        Some(Some("https://push.example/ep-a".into()))
+    );
 
     let mut sub_b = sample_subscription();
     sub_b.endpoint = "https://push.example/ep-b".into();
@@ -1062,10 +1133,109 @@ fn same_vapid_key_hosts_share_browser_subscription_without_move_confirm() {
     assert!(!host_b.overlays.is_open(PUSH_MOVE_CONFIRM));
     assert_eq!(host_b.push.pending_move_confirm, None);
     assert_eq!(host_b.push_status(), PushStatus::Subscribing);
-    assert_eq!(bridge::last_subscribe_replace(), Some(false));
+    assert_eq!(bridge::last_subscribe_replace_endpoint(), Some(None));
     assert_eq!(
         read_subscription_for_host(store.as_ref(), "host-a")
             .and_then(|r| r.superseded_by_host_id),
         None
+    );
+}
+
+#[test]
+fn multi_owner_move_warns_all_owners_closing_preferences_blocks_invisible_dialog_and_partial_move_supersedes()
+{
+    bridge::reset_test_counters();
+    let store = Arc::new(MemoryStore::default());
+    for (id, name) in [("host-a", "Alpha"), ("host-b", "Beta")] {
+        write_subscription(
+            store.as_ref(),
+            &StoredPushSubscription {
+                host_id: id.into(),
+                id: format!("sub-{id}"),
+                endpoint: "https://push.example/ep-shared".into(),
+                hide_content: true,
+                public_key: Some("vapid-ab".into()),
+                host_name: Some(name.into()),
+                superseded_by_host_id: None,
+                superseded_by_host_name: None,
+            },
+        )
+        .expect("seed shared owner");
+    }
+
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.env.permission = PermissionState::Granted;
+    s.push.approval = DeviceApproval::Approved;
+    s.push.store = store.clone();
+    s.remote_host = Some(SavedHost {
+        id: "host-c".into(),
+        display_name: "Gamma".into(),
+        ..saved_host("host-c", "https://troupe.example")
+    });
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let mut shared = sample_subscription();
+    shared.endpoint = "https://push.example/ep-shared".into();
+    s.push_existing_discovered(Ok(Some(ActiveSubscription {
+        subscription: shared,
+        origin: "https://troupe.example".into(),
+        application_server_key: Some("vapid-ab".into()),
+    })));
+    assert_eq!(
+        s.push.active_other_host,
+        Some(PushHostRef { host_id: "host-a".into(), host_name: "Alpha and Beta".into() })
+    );
+
+    // 1. Closing Preferences before push.config replies must NOT open an invisible overlay.
+    let mut rt = open_preferences(s);
+    let before = rt.state.sync.sent.len();
+    rt.update_if(|s, _| {
+        s.push_toggle();
+        true
+    });
+    let late_call = match &rt.state.sync.sent[before] {
+        Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
+        other => panic!("expected push.config, got {other:?}"),
+    };
+    rt.update_if(|s, _| {
+        s.close_settings();
+        s.apply(Output::Reply {
+            call: late_call,
+            result: Ok(Some(json!({ "publicKey": "vapid-c", "supported": true }))),
+        });
+        true
+    });
+    assert!(!rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
+    assert_eq!(rt.state.push.pending_move_confirm, None);
+    assert_eq!(rt.state.push.busy, PushBusy::Idle);
+
+    // 2. Partial move failure (unsubscribe succeeded, subscribe threw) clears active_subscription
+    // and supersedes both prior owners so the next toggle does not re-prompt for ep-shared.
+    rt.update_if(|s, _| {
+        s.push.busy = PushBusy::Subscribing;
+        s.push.replace_other_host_endpoint = Some("https://push.example/ep-shared".into());
+        s.push
+            .inbox
+            .lock()
+            .unwrap()
+            .push(crate::push_state::BridgeEvent::Subscribed(Err((
+                "subscribe_failed_after_unsubscribe".into(),
+                "push service unavailable".into(),
+                Some("https://push.example/ep-shared".into()),
+            ))));
+        s.push_tick(5.0);
+        true
+    });
+    assert_eq!(rt.state.push.active_subscription, None);
+    assert_eq!(rt.state.push.active_other_host, None);
+    assert_eq!(
+        read_subscription_for_host(store.as_ref(), "host-a")
+            .and_then(|r| r.superseded_by_host_id),
+        Some("host-c".into())
+    );
+    assert_eq!(
+        read_subscription_for_host(store.as_ref(), "host-b")
+            .and_then(|r| r.superseded_by_host_id),
+        Some("host-c".into())
     );
 }

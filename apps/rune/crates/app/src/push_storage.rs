@@ -259,7 +259,7 @@ pub fn mark_endpoint_owners_superseded(
     if let Some((None, _, legacy_endpoint, _)) = read_legacy_record(store)
         && legacy_endpoint == old_endpoint
     {
-        let _ = store.remove_item(PUSH_SUBSCRIPTION_STORAGE_KEY);
+        store.remove_item(PUSH_SUBSCRIPTION_STORAGE_KEY)?;
     }
     Ok(superseded)
 }

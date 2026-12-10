@@ -117,15 +117,11 @@ impl State {
         self.server.clone()
     }
 
-    fn has_in_memory_chat(&self, chat_id: &str) -> bool {
-        if !self.chats.is_loaded {
+    fn has_loaded_in_memory_chat(&self, chat_id: &str) -> bool {
+        if !self.chats.is_loaded || !self.chat.loaded.contains(chat_id) {
             return false;
         }
-        let quick = self.chats.get(chat_id).is_some_and(model::chats::Chat::is_quick);
-        if !quick && !self.workspace.ready {
-            return false;
-        }
-        self.chat.acp.sessions.contains_key(chat_id) || self.chats.get(chat_id).is_some()
+        self.chat.acp.sessions.contains_key(chat_id)
     }
 
     fn stored_host_id_for_current_origin(&self) -> Option<String> {
@@ -277,7 +273,7 @@ impl State {
             );
             return DeepLinkOutcome::PendingHost;
         }
-        let available = self.has_in_memory_chat(chat_id)
+        let available = self.has_loaded_in_memory_chat(chat_id)
             || self.hydrate_offline_cached_chat(target_host, chat_id);
         if !available {
             return DeepLinkOutcome::PendingHost;

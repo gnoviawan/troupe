@@ -188,6 +188,7 @@ impl State {
         self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
         self.device_trust_close_settings();
+        self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);

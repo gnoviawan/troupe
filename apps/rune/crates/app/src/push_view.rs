@@ -87,9 +87,9 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
     let next_hide_content = if s.push.env.is_web
         && s.push.subscription_id.is_some()
         && s.push.confirmed_hide_content.is_none()
+        && s.push.error.is_some()
     {
-        // Unconfirmed on the host: selecting retries the requested privacy value rather than
-        // inverting the unchecked fallback display.
+        // Unconfirmed after an ambiguous/failed host write: selecting retries the requested value.
         s.push.hide_content
     } else {
         !displayed_checked

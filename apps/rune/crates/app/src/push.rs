@@ -238,11 +238,11 @@ impl State {
         if self.maybe_prompt_move_push(&vapid_key) {
             return;
         }
-        let replace_existing = self.push.replace_other_host_endpoint.is_some();
+        let replace_expected = self.push.replace_other_host_endpoint.clone();
         self.push.pending_vapid_key = None;
         if !bridge::subscribe(
             &vapid_key,
-            replace_existing,
+            replace_expected.as_deref(),
             self.push.inbox.clone(),
             self.waker.clone(),
         ) {
@@ -699,9 +699,9 @@ impl State {
                             continue;
                         }
                         if code == "key_mismatch"
-                            && self.push.replace_other_host_endpoint.is_none()
                             && let Some(vapid_key) = self.push.pending_public_key.clone()
                         {
+                            self.push.replace_other_host_endpoint = None;
                             let old_endpoint = endpoint.unwrap_or_default();
                             let other_host = self
                                 .current_host_id()
@@ -712,6 +712,22 @@ impl State {
                                 });
                             self.open_move_push_confirm(other_host, vapid_key, old_endpoint);
                             continue;
+                        }
+                        if code == "subscribe_failed_after_unsubscribe" {
+                            let removed = endpoint
+                                .or_else(|| self.push.replace_other_host_endpoint.clone());
+                            if let Some(old_ep) = removed.as_deref().filter(|s| !s.is_empty()) {
+                                if self
+                                    .push
+                                    .active_subscription
+                                    .as_ref()
+                                    .is_some_and(|a| a.subscription.endpoint == old_ep)
+                                {
+                                    self.push.active_subscription = None;
+                                }
+                                self.mark_moved_push_superseded(old_ep);
+                                self.refresh_other_host_status();
+                            }
                         }
                         log::warn!("[push] browser push subscribe failed ({code}): {message}");
                         if code == "denied" {

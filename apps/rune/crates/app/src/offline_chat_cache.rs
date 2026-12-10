@@ -14,23 +14,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::State;
 
+fn default_closed_status() -> String {
+    "closed".to_owned()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CachedChatMetadata {
-    pub session_id: String,
+    /// Matches React `SessionIndexEntry.id`; also accepts legacy `sessionId` on read.
+    #[serde(alias = "sessionId")]
+    pub id: String,
     #[serde(default)]
     pub agent_id: String,
     #[serde(default)]
-    pub project_id: Option<String>,
+    pub project_id: String,
     #[serde(default)]
-    pub title: Option<String>,
+    pub title: String,
     #[serde(default)]
-    pub cwd: Option<String>,
+    pub cwd: String,
     #[serde(default)]
     pub created_at: f64,
     #[serde(default)]
     pub last_activity_at: f64,
     #[serde(default)]
+    pub message_count: usize,
+    #[serde(default = "default_closed_status")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
 }
 
@@ -47,6 +57,7 @@ pub struct CachedChatPayload {
 pub trait ChatCacheStore: Send + Sync {
     fn get_json(&self, host_id: &str, chat_id: &str) -> Option<String>;
     fn put_json(&self, host_id: &str, chat_id: &str, payload_json: &str) -> Result<(), String>;
+    fn remove(&self, host_id: &str, chat_id: &str) -> Result<(), String>;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -84,13 +95,33 @@ impl ChatCacheStore for BrowserChatCacheStore {
             .ok()
             .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
             .ok_or_else(|| "TROUPE_CHAT_CACHE.put is unavailable".to_owned())?;
-        func.call3(
-            &obj,
-            &JsValue::from_str(host_id),
-            &JsValue::from_str(chat_id),
-            &JsValue::from_str(payload_json),
-        )
-        .map_err(|_| "TROUPE_CHAT_CACHE.put failed".to_owned())?;
+        let accepted = func
+            .call3(
+                &obj,
+                &JsValue::from_str(host_id),
+                &JsValue::from_str(chat_id),
+                &JsValue::from_str(payload_json),
+            )
+            .map_err(|_| "TROUPE_CHAT_CACHE.put failed".to_owned())?
+            .as_bool()
+            .unwrap_or(false);
+        if !accepted {
+            return Err("TROUPE_CHAT_CACHE.put rejected snapshot (over byte budget)".to_owned());
+        }
+        Ok(())
+    }
+
+    fn remove(&self, host_id: &str, chat_id: &str) -> Result<(), String> {
+        use wasm_bindgen::{JsCast, JsValue};
+        let Some(obj) = Self::bridge_obj() else {
+            return Ok(());
+        };
+        let func = js_sys::Reflect::get(&obj, &JsValue::from_str("remove"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+            .ok_or_else(|| "TROUPE_CHAT_CACHE.remove is unavailable".to_owned())?;
+        func.call2(&obj, &JsValue::from_str(host_id), &JsValue::from_str(chat_id))
+            .map_err(|_| "TROUPE_CHAT_CACHE.remove failed".to_owned())?;
         Ok(())
     }
 }
@@ -136,6 +167,17 @@ impl ChatCacheStore for NativeChatCacheStore {
         };
         crate::push_storage::write_atomic_private(&path, payload_json.as_bytes())
     }
+
+    fn remove(&self, host_id: &str, chat_id: &str) -> Result<(), String> {
+        let Some(path) = self.entry_path(host_id, chat_id) else {
+            return Ok(());
+        };
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err.to_string()),
+        }
+    }
 }
 
 pub fn default_chat_cache() -> Arc<dyn ChatCacheStore> {
@@ -161,23 +203,29 @@ impl State {
         let listed = self.chats.get(session_id);
         let project_id = listed
             .and_then(|c| c.project_id.clone())
-            .or_else(|| session.rest.get("projectId").and_then(|v| v.as_str()).map(str::to_owned));
+            .or_else(|| session.rest.get("projectId").and_then(|v| v.as_str()).map(str::to_owned))
+            .unwrap_or_default();
+        let title = session
+            .title
+            .clone()
+            .or_else(|| listed.and_then(|c| c.named_title()).map(str::to_owned))
+            .unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned());
+        let messages = self.chat.acp.messages.get(session_id).cloned().unwrap_or_default();
         let now = crate::ids::now_ms();
         let payload = CachedChatPayload {
             metadata: CachedChatMetadata {
-                session_id: session.id.clone(),
+                id: session.id.clone(),
                 agent_id: session.agent_id.clone(),
                 project_id,
-                title: session
-                    .title
-                    .clone()
-                    .or_else(|| listed.and_then(|c| c.named_title()).map(str::to_owned)),
-                cwd: listed.and_then(|c| c.cwd.clone()),
+                title,
+                cwd: listed.and_then(|c| c.cwd.clone()).unwrap_or_default(),
                 created_at: listed.map_or(now, |c| c.created_at),
                 last_activity_at: now,
+                message_count: messages.len(),
+                status: default_closed_status(),
                 kind: listed.and_then(|c| c.kind.clone()),
             },
-            messages: self.chat.acp.messages.get(session_id).cloned().unwrap_or_default(),
+            messages,
             tool_calls: self.chat.acp.tool_calls.get(session_id).cloned().unwrap_or_default(),
         };
         let Ok(json) = serde_json::to_string(&payload) else {
@@ -185,6 +233,16 @@ impl State {
         };
         if let Err(err) = self.push.chat_cache.put_json(&host_id, session_id, &json) {
             log::warn!("[push] could not persist offline chat snapshot: {err}");
+        }
+    }
+
+    /// Delete any persisted offline chat snapshot for `session_id` after confirmed deletion.
+    pub(crate) fn remove_offline_cached_chat(&self, session_id: &str) {
+        let Some(host_id) = self.current_host_id() else {
+            return;
+        };
+        if let Err(err) = self.push.chat_cache.remove(&host_id, session_id) {
+            log::warn!("[push] could not remove deleted chat snapshot: {err}");
         }
     }
 
@@ -198,12 +256,16 @@ impl State {
             log::warn!("[push] ignoring unreadable offline cached chat snapshot");
             return false;
         };
-        if !payload.metadata.session_id.is_empty() && payload.metadata.session_id != chat_id {
+        if payload.metadata.id != chat_id {
             return false;
         }
+        let project_id = (!payload.metadata.project_id.trim().is_empty())
+            .then_some(payload.metadata.project_id);
+        let title_opt = (!payload.metadata.title.trim().is_empty()).then_some(payload.metadata.title);
+        let cwd_opt = (!payload.metadata.cwd.trim().is_empty()).then_some(payload.metadata.cwd);
         let mut rest = Object::new();
-        if let Some(project_id) = payload.metadata.project_id.as_ref() {
-            rest.insert("projectId".into(), serde_json::Value::String(project_id.clone()));
+        if let Some(pid) = project_id.as_ref() {
+            rest.insert("projectId".into(), serde_json::Value::String(pid.clone()));
         }
         let session = Session {
             id: chat_id.to_owned(),
@@ -213,7 +275,7 @@ impl State {
                 payload.metadata.agent_id.clone()
             },
             status: SessionStatus::Closed,
-            title: payload.metadata.title.clone(),
+            title: title_opt.clone(),
             active_turn: false,
             open_turn_id: None,
             agent_working: Some(false),
@@ -235,14 +297,10 @@ impl State {
         if self.chats.get(chat_id).is_none() {
             self.chats.list.push(Chat {
                 session_id: chat_id.to_owned(),
-                project_id: payload.metadata.project_id,
-                title: payload
-                    .metadata
-                    .title
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned()),
+                project_id,
+                title: title_opt.unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned()),
                 last_activity_at: payload.metadata.last_activity_at,
-                cwd: payload.metadata.cwd,
+                cwd: cwd_opt,
                 created_at: payload.metadata.created_at,
                 kind: payload.metadata.kind,
                 discovered: false,
@@ -254,6 +312,7 @@ impl State {
             });
         }
         self.chats.is_loaded = true;
+        self.chat.loaded.insert(chat_id.to_owned());
         true
     }
 }

@@ -285,14 +285,30 @@ async function installChatCacheBridge(global = globalThis) {
         }
     }
 
+    const evictMemoryToBudget = (incomingKey, incomingBytes) => {
+        const evicted = [];
+        const entries = [...rows.entries()]
+            .filter(([k]) => k !== incomingKey)
+            .sort((a, b) => (a[1].accessed || 0) - (b[1].accessed || 0));
+        let total = entries.reduce((sum, [, r]) => sum + (r.bytes || 0), incomingBytes);
+        for (const [k, victim] of entries) {
+            if (total <= OFFLINE_CHAT_BYTE_BUDGET) break;
+            rows.delete(k);
+            evicted.push([k, victim]);
+            total -= victim.bytes || 0;
+        }
+        return evicted;
+    };
+
     const writeBudgeted = async (row) => {
         if (!idb || row.bytes > OFFLINE_CHAT_BYTE_BUDGET) return;
         const db = await openDb();
         try {
-            await new Promise((resolve, reject) => {
+            const diskEvictedKeys = await new Promise((resolve, reject) => {
+                const evictedKeys = [];
                 const tx = db.transaction('chats', 'readwrite');
-                tx.oncomplete = () => resolve();
-                tx.onerror = tx.onabort = () => reject(tx.error);
+                tx.oncomplete = () => resolve(evictedKeys);
+                tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
                 const store = tx.objectStore('chats');
                 const read = store.getAll();
                 read.onsuccess = () => {
@@ -303,12 +319,15 @@ async function installChatCacheBridge(global = globalThis) {
                     for (const victim of existing) {
                         if (total <= OFFLINE_CHAT_BYTE_BUDGET) break;
                         store.delete([victim.hostId, victim.chatId]);
-                        rows.delete(keyOf(victim.hostId, victim.chatId));
+                        evictedKeys.push(keyOf(victim.hostId, victim.chatId));
                         total -= victim.bytes || 0;
                     }
                     store.put(row);
                 };
             });
+            for (const key of diskEvictedKeys) {
+                rows.delete(key);
+            }
         } finally {
             db.close();
         }
@@ -332,10 +351,22 @@ async function installChatCacheBridge(global = globalThis) {
             }
             const bytes = utf8Bytes(payloadJson);
             if (bytes > OFFLINE_CHAT_BYTE_BUDGET) return false;
+            const entryKey = keyOf(hostId, chatId);
+            const previous = rows.get(entryKey);
             const row = { hostId, chatId, json: payloadJson, bytes, accessed: Date.now() };
-            rows.set(keyOf(hostId, chatId), row);
+            const evicted = evictMemoryToBudget(entryKey, bytes);
+            rows.set(entryKey, row);
             if (idb) {
                 void writeBudgeted(row).catch((error) => {
+                    // Roll back in-memory eviction/write if the IndexedDB commit failed so
+                    // previously persisted entries remain readable.
+                    if (rows.get(entryKey) === row) {
+                        if (previous) rows.set(entryKey, previous);
+                        else rows.delete(entryKey);
+                        for (const [k, v] of evicted) {
+                            if (!rows.has(k)) rows.set(k, v);
+                        }
+                    }
                     console.warn('troupe: could not persist offline chat cache entry', error);
                 });
             }
@@ -500,7 +531,7 @@ function installPushBridge(global = globalThis) {
                 });
             }
         },
-        async subscribe(vapidPublicKey, replaceExisting = false) {
+        async subscribe(vapidPublicKey, replaceExpectedEndpoint = null) {
             try {
                 const env = detect();
                 if (!env.secureContext) {
@@ -524,47 +555,79 @@ function installPushBridge(global = globalThis) {
                 if (!reg?.pushManager) {
                     return JSON.stringify({ ok: false, code: 'unsupported', message: 'PushManager is unavailable' });
                 }
+                const expectedReplace = typeof replaceExpectedEndpoint === 'string' && replaceExpectedEndpoint
+                    ? replaceExpectedEndpoint
+                    : null;
                 const appServerKey = b64urlDecode(vapidPublicKey);
                 let sub = typeof reg.pushManager.getSubscription === 'function'
                     ? await reg.pushManager.getSubscription()
                     : null;
-                if (sub?.options?.applicationServerKey) {
-                    const rawKey = sub.options.applicationServerKey;
-                    const existingKey = ArrayBuffer.isView(rawKey)
-                        ? new Uint8Array(rawKey.buffer, rawKey.byteOffset, rawKey.byteLength)
-                        : new Uint8Array(rawKey);
-                    const sameKey = existingKey.length === appServerKey.length
-                        && existingKey.every((byte, idx) => byte === appServerKey[idx]);
-                    if (!sameKey) {
-                        if (!replaceExisting) {
+                let createdFresh = false;
+                let unsubscribedOldEndpoint = null;
+                if (sub) {
+                    const existingKeyB64 = extractApplicationServerKey(sub);
+                    const sameKey = existingKeyB64 !== null
+                        && existingKeyB64 === b64urlNormalize(vapidPublicKey);
+                    if (expectedReplace !== null) {
+                        if (sub.endpoint !== expectedReplace) {
                             return JSON.stringify({
                                 ok: false,
                                 code: 'key_mismatch',
                                 endpoint: sub.endpoint,
-                                message: 'Another subscription exists with a different application server key',
+                                message: 'The browser push subscription changed before confirmation completed',
                             });
                         }
-                        if (typeof sub.unsubscribe === 'function') {
-                            await sub.unsubscribe();
-                            sub = null;
+                        const removed = typeof sub.unsubscribe === 'function'
+                            ? Boolean(await sub.unsubscribe())
+                            : false;
+                        if (!removed) {
+                            return JSON.stringify({
+                                ok: false,
+                                code: 'unsubscribe_failed',
+                                message: 'Browser refused to replace the existing push subscription',
+                            });
                         }
+                        unsubscribedOldEndpoint = sub.endpoint;
+                        sub = null;
+                    } else if (existingKeyB64 !== null && !sameKey) {
+                        return JSON.stringify({
+                            ok: false,
+                            code: 'key_mismatch',
+                            endpoint: sub.endpoint,
+                            message: 'Another subscription exists with a different application server key',
+                        });
                     }
                 }
                 if (!sub) {
-                    sub = await reg.pushManager.subscribe({
-                        userVisibleOnly: true,
-                        applicationServerKey: appServerKey,
-                    });
+                    try {
+                        sub = await reg.pushManager.subscribe({
+                            userVisibleOnly: true,
+                            applicationServerKey: appServerKey,
+                        });
+                        createdFresh = true;
+                    } catch (subError) {
+                        if (unsubscribedOldEndpoint) {
+                            return JSON.stringify({
+                                ok: false,
+                                code: 'subscribe_failed_after_unsubscribe',
+                                endpoint: unsubscribedOldEndpoint,
+                                message: String(subError?.message || subError || 'Subscribe failed after removing prior subscription'),
+                            });
+                        }
+                        throw subError;
+                    }
                 }
                 const parsed = extractSubscription(sub);
                 if (!parsed) {
                     return JSON.stringify({ ok: false, code: 'invalid', message: 'Incomplete push subscription' });
                 }
+                const reportedKey = extractApplicationServerKey(sub)
+                    || (createdFresh ? b64urlNormalize(vapidPublicKey) : null);
                 return JSON.stringify({
                     ok: true,
                     subscription: parsed,
                     origin: env.origin,
-                    applicationServerKey: extractApplicationServerKey(sub) || b64urlNormalize(vapidPublicKey),
+                    applicationServerKey: reportedKey,
                 });
             } catch (error) {
                 return JSON.stringify({ ok: false, code: 'failed', message: String(error?.message || error || 'Subscribe failed') });

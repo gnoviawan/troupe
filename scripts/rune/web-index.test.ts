@@ -262,7 +262,7 @@ describe('Rune web push bridge', () => {
     detectJson: () => string
     requestPermission: () => Promise<string>
     existingSubscriptionJson: () => Promise<string | null>
-    subscribe: (vapidPublicKey: string, replaceExisting?: boolean) => Promise<string>
+    subscribe: (vapidPublicKey: string, replaceExpectedEndpoint?: string | null) => Promise<string>
     unsubscribe: (expectedEndpoint?: string) => Promise<string>
     onNavigate: (cb: (payloadJson: string) => void) => void
     navigateTo: (url: string) => boolean
@@ -517,12 +517,69 @@ describe('Rune web push bridge', () => {
       message: 'Another subscription exists with a different application server key'
     })
 
-    // 1b. Mismatched key WITH replaceExisting=true replaces the subscription cleanly.
-    const replaced = JSON.parse(await mismatchBridge.subscribe(newKeyB64, true))
+    // 1b. Mismatched key WITH a stale expected endpoint refuses to unsubscribe a different endpoint.
+    const staleExpected = JSON.parse(
+      await mismatchBridge.subscribe(newKeyB64, 'https://push.example/other-tab')
+    )
+    expect(unsubscribed).toBe(0)
+    expect(subscribeCalls).toBe(0)
+    expect(staleExpected).toEqual({
+      ok: false,
+      code: 'key_mismatch',
+      endpoint: 'https://push.example/old',
+      message: 'The browser push subscription changed before confirmation completed'
+    })
+
+    // 1c. Mismatched key WITH matching replaceExpectedEndpoint replaces the subscription cleanly.
+    const replaced = JSON.parse(
+      await mismatchBridge.subscribe(newKeyB64, 'https://push.example/old')
+    )
     expect(unsubscribed).toBe(1)
     expect(subscribeCalls).toBe(1)
     expect(replaced.ok).toBe(true)
     expect(replaced.subscription.endpoint).toBe('https://push.example/new')
+
+    // 1d. Confirmed replacement with unreadable applicationServerKey still unsubscribes and
+    // reports subscribe_failed_after_unsubscribe if pushManager.subscribe throws.
+    let hiddenUnsub = 0
+    const hiddenKeySub = {
+      endpoint: 'https://push.example/hidden-old',
+      options: {},
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => {
+        hiddenUnsub += 1
+        return true
+      }
+    }
+    const hiddenBridge = installPushBridge({
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => hiddenKeySub,
+              subscribe: async () => {
+                throw new Error('push service unavailable')
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const partialFail = JSON.parse(
+      await hiddenBridge.subscribe(newKeyB64, 'https://push.example/hidden-old')
+    )
+    expect(hiddenUnsub).toBe(1)
+    expect(partialFail).toEqual({
+      ok: false,
+      code: 'subscribe_failed_after_unsubscribe',
+      endpoint: 'https://push.example/hidden-old',
+      message: 'push service unavailable'
+    })
 
     // 2. Matching key reuses the existing subscription without unsubscribing.
     let reusedUnsub = 0
@@ -748,7 +805,19 @@ describe('Rune web push bridge', () => {
     expect(cache.getJson('host-1', 's1')).toBe('{"metadata":{"sessionId":"s1","title":"Cached"}}')
     expect(cache.getJson('host-2', 's1')).toBeNull()
 
-    expect(cache.put('host-1', 's2', '{"metadata":{"sessionId":"s2","title":"New"}}')).toBe(true)
-    expect(cache.getJson('host-1', 's2')).toBe('{"metadata":{"sessionId":"s2","title":"New"}}')
+    expect(cache.put('host-1', 's2', '{"metadata":{"id":"s2","title":"New"}}')).toBe(true)
+    expect(cache.getJson('host-1', 's2')).toBe('{"metadata":{"id":"s2","title":"New"}}')
+    cache.remove('host-1', 's2')
+    expect(cache.getJson('host-1', 's2')).toBeNull()
+
+    // Memory-only mode enforces the 50 MiB budget by evicting oldest entries.
+    const memCache = await installChatCacheBridge({})
+    const bigA = 'a'.repeat(30 * 1024 * 1024)
+    const bigB = 'b'.repeat(30 * 1024 * 1024)
+    expect(memCache.put('host-1', 'big-a', bigA)).toBe(true)
+    expect(memCache.getJson('host-1', 'big-a')).toBe(bigA)
+    expect(memCache.put('host-1', 'big-b', bigB)).toBe(true)
+    expect(memCache.getJson('host-1', 'big-a')).toBeNull()
+    expect(memCache.getJson('host-1', 'big-b')).toBe(bigB)
   })
 })

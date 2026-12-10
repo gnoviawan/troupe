@@ -172,6 +172,27 @@ describe('public/sw.js Rune offline shell and push deep links', () => {
     // ?ui= client switch still bypasses the worker so the server can set troupe_ui.
     const uiSwitch = worker.fireFetch({ url: `${ORIGIN}/?ui=react`, mode: 'navigate' })
     expect(uiSwitch.respondWith).not.toHaveBeenCalled()
+
+    // Direct navigation to /rune/app.js must NOT overwrite cached /rune/ HTML shell.
+    worker.fetchMock.mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : (input as { url: string }).url
+      if (url.endsWith('/rune/app.js')) {
+        return new Response('JS_NAV_BODY', { status: 200 })
+      }
+      return new Response('BAD_GATEWAY', { status: 502 })
+    })
+    const directJsNav = worker.fireFetch({ url: `${ORIGIN}/rune/app.js`, mode: 'navigate' })
+    expect(await (await directJsNav.outcome())?.text()).toBe('JS_NAV_BODY')
+    await Promise.all(directJsNav.waits)
+
+    // 502 proxy outage falls back to cached Rune HTML AND cached JS/WASM assets.
+    worker.fetchMock.mockResolvedValue(new Response('BAD_GATEWAY', { status: 502 }))
+    const outageShell = worker.fireFetch({ url: `${ORIGIN}/rune/?host=host-1`, mode: 'navigate' })
+    expect(await (await outageShell.outcome())?.text()).toBe(runeHtml)
+    const outageJs = worker.fireFetch({ url: `${ORIGIN}/rune/app.js`, mode: 'cors' })
+    expect(await (await outageJs.outcome())?.text()).toBe('JS_NAV_BODY')
+    const outageWasm = worker.fireFetch({ url: `${ORIGIN}/rune/app_bg.wasm`, mode: 'cors' })
+    expect(await (await outageWasm.outcome())?.text()).toBe('WASM_BYTES')
   })
 
   it('cold-start notificationclick opens /rune/?host&chat when Rune is the active client', async () => {

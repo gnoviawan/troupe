@@ -177,6 +177,7 @@ impl State {
                     && self.settle_delete(session_id)
                 {
                     self.chats.remove(session_id);
+                    self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }
                 self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null)));
