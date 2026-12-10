@@ -72,15 +72,15 @@ class WsClient {
       } catch {
         return
       }
-      for (const waiter of [...this.waiters]) {
-        if (waiter.pred(frame)) {
-          this.waiters.delete(waiter)
-          clearTimeout(waiter.timer)
-          waiter.resolve(frame)
-          return
-        }
+      // The writer coalesces back-to-back pushed events into one
+      // `{"type":"events","events":[…]}` frame — fan each one out so
+      // `authChallenge`/`device.revoked`/`watch` waiters see them
+      // individually (auth_required + authChallenge ride the same frame).
+      if (frame.type === 'events' && Array.isArray(frame.events)) {
+        for (const event of frame.events as Frame[]) this.dispatch(event)
+        return
       }
-      this.frames.push(frame)
+      this.dispatch(frame)
     })
   }
 
@@ -92,6 +92,19 @@ class WsClient {
       socket.once('error', reject)
     })
     return client
+  }
+
+  /** Route one inbound frame to the first matching waiter, else buffer it. */
+  private dispatch(frame: Frame): void {
+    for (const waiter of [...this.waiters]) {
+      if (waiter.pred(frame)) {
+        this.waiters.delete(waiter)
+        clearTimeout(waiter.timer)
+        waiter.resolve(frame)
+        return
+      }
+    }
+    this.frames.push(frame)
   }
 
   /** First buffered-or-future frame matching `pred` (a frame goes to one waiter). */
