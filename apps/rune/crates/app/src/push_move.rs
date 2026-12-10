@@ -170,7 +170,7 @@ impl State {
         self.push.busy = PushBusy::Idle;
         self.push.pending_vapid_key = None;
         self.push.active_other_host = Some(other_host.clone());
-        if self.settings_window() != Some(model::settings::Window::App) {
+        if self.settings_window() != Some(crate::settings_view::Window::App) {
             // Preferences closed before the async reply arrived; do not push an invisible overlay.
             self.push.pending_move_confirm = None;
             return;
