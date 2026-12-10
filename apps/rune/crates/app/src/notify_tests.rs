@@ -20,6 +20,9 @@ fn alpha() -> State {
 
 fn with_chat() -> State {
     let mut s = alpha();
+    // Existing detailed-copy tests inspect project + chat titles; push_tests covers the default
+    // hideContent=true privacy copy.
+    s.push.hide_content = false;
     let session = json!({
         "id": "s1", "agentId": "a1", "status": "active", "title": "Deploy",
         "activeTurn": true, "openTurnId": null, "projectId": "p-a"

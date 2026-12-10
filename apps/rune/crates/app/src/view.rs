@@ -79,7 +79,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
-    ui::overlay::root(root, layer)
+    let root = ui::overlay::root(root, layer);
+    // Only while the command editor has focus: a window paste handler otherwise turns an
+    // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
+    if s.terms.editor.has_focus.is_some() { root.on_paste(window_paste) } else { root }
+}
+
+/// A paste no text field took. On the web the command editor's drawn caret turns the page's
+/// input method on, so its Ctrl+V comes as the browser's paste event, not as a key.
+fn window_paste(s: &mut State, text: &str, tx: &mut rune::Tx) {
+    if let Some(id) = tx.focused().and_then(crate::command_editor::field_terminal).map(str::to_owned)
+        && s.terms.editor.sessions.read(&id).phase != model::terminal::session::Phase::Submitting
+    {
+        s.command_paste(&id, text);
+    }
 }
 
 /// A drag band the height of the shell's top row, for a screen without that row where the view
@@ -258,7 +271,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
             .key("toaster-layer")
             .paint_order(1)
             .pin(None, None, Some(16.0), Some(16.0))
-            .child(s.toasts.build_with_action(
+            .child(s.toasts.build_with_actions(
                 t,
                 |id| {
                     Box::new(move |s: &mut State| {
@@ -276,6 +289,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
                         s.popout_toast_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
+                |id| Some(Box::new(move |s: &mut State| s.fs_watch_cancel(id)) as Box<dyn Fn(&mut State)>),
             ))
 }
 

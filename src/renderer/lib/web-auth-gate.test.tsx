@@ -17,17 +17,23 @@
 
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { useProjectRegistry } from '@/hooks/use-project-registry'
 import { _setInitialDevicePairingForTesting, getInitialDevicePairing } from '@/lib/device-pairing'
+import { postJsonOnce } from '@/lib/ipc/http'
+import { logFrontendError } from '@/lib/log-api'
 import {
   _resetWebAuthGateForTesting,
   checkWebAuthGate,
   flagDeviceAuthenticated,
   flagDeviceRejected,
   flagDeviceWaiting,
+  flagRemotePolicyOff,
   flagWebAuthUnauthorized,
+  getAuthRecoveryGeneration,
   getWebAuthGateState,
+  retryWebAuthGate,
   submitWebAuthToken,
   useWebAuthGate,
   useWebAuthGateOk
@@ -291,6 +297,86 @@ describe('web auth gate (lib)', () => {
     checkWebAuthGate()
     expect(getWebAuthGateState().status).toBe('unauthorized')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('transitions to policy-off idempotently without remote log POSTs and recovers via retryWebAuthGate', async () => {
+    const policyOff = () =>
+      jsonResponse(
+        {
+          success: false,
+          code: 'REMOTE_POLICY_OFF',
+          error: 'Turned off by your administrator'
+        },
+        false,
+        403
+      )
+    fetchMock.mockResolvedValueOnce(policyOff())
+    checkWebAuthGate()
+    await waitFor(() => expect(getWebAuthGateState().status).toBe('policy-off'))
+
+    // Idempotent policy-off flag must never POST to /log/frontend-error.
+    flagRemotePolicyOff('http')
+    flagRemotePolicyOff('http')
+    expect(vi.mocked(logFrontendError)).not.toHaveBeenCalled()
+
+    // While policy-off, frontend-error POSTs short-circuit without touching fetch.
+    const fetchCountBeforeLog = fetchMock.mock.calls.length
+    const logRes = await postJsonOnce<void>('/log/frontend-error', { message: 'ignored' })
+    expect(logRes).toMatchObject({ success: false, code: 'REMOTE_POLICY_OFF' })
+    expect(fetchMock.mock.calls.length).toBe(fetchCountBeforeLog)
+
+    // Administrator restores access: explicit retry leaves policy-off and bumps recovery generation.
+    const genBefore = getAuthRecoveryGeneration()
+    fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
+    const outcome = await retryWebAuthGate()
+    expect(outcome).toBe('ok')
+    expect(getWebAuthGateState().status).toBe('ok')
+    expect(getAuthRecoveryGeneration()).toBeGreaterThan(genBefore)
+  })
+})
+
+describe('RemotePolicyOffScreen (component)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    _resetWebAuthGateForTesting()
+    clearWebAuthToken()
+    window.localStorage.clear()
+  })
+
+  afterEach(() => {
+    _resetWebAuthGateForTesting()
+    clearWebAuthToken()
+    window.localStorage.clear()
+  })
+
+  it('renders "Turned off by your administrator" and leaves policy-off when Try again succeeds', async () => {
+    flagRemotePolicyOff('test')
+    render(<RemotePolicyOffScreen />)
+
+    expect(screen.getByText('Turned off by your administrator')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Try again' })
+    expect(button).toBeEnabled()
+
+    // Still off on first retry -> stays policy-off.
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          success: false,
+          code: 'REMOTE_POLICY_OFF',
+          error: 'Turned off by your administrator'
+        },
+        false,
+        403
+      )
+    )
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled())
+    expect(getWebAuthGateState().status).toBe('policy-off')
+
+    // Access restored -> retry flips gate back to ok.
+    fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(getWebAuthGateState().status).toBe('ok'))
   })
 })
 

@@ -360,3 +360,12 @@ fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
         (ClassKind::Command, Some(Replay::Never), false, false)
     );
 }
+
+#[test]
+fn store_migrate_legacy_device_is_an_idempotent_write_kept_out_of_the_ledger() {
+    let (_, class) = class_of("store_migrate_legacy_device").unwrap();
+    assert_eq!(
+        (class.kind, class.replay, class.ledgered()),
+        (ClassKind::Idempotent, None, false)
+    );
+}

@@ -256,9 +256,11 @@ describe('Rune web startup ordering', () => {
 })
 
 /** Minimal in-memory IndexedDB fake supporting `troupe-remote-v1` v3 stores and fault injection. */
-function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } = {}) {
+function makeFakeIndexedDb(
+  options: { failWrite?: Error; quotaOnce?: boolean; existingVersion?: number } = {}
+) {
   const stores = new Map<string, Map<string, unknown>>()
-  let version = 0
+  let version = options.existingVersion ?? 0
   let quotaRemaining = options.quotaOnce ? 1 : 0
   let failWrite: Error | undefined = options.failWrite
   const writes: Array<{ store: string; op: string; key?: unknown }> = []
@@ -397,6 +399,15 @@ function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } =
         }
       }
       queueMicrotask(() => {
+        if (requestedVersion && requestedVersion < version) {
+          const err = new Error(
+            `The requested version (${requestedVersion}) is less than the existing version (${version}).`
+          )
+          err.name = 'VersionError'
+          req.error = err
+          ;(req.onerror as (() => void) | undefined)?.()
+          return
+        }
         req.result = db
         if (requestedVersion && requestedVersion > version) {
           version = requestedVersion
@@ -436,6 +447,8 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
         updatedAt: number | null
       ) => boolean
       touch: (hostId: string, chatId: string) => boolean
+      getJson: (hostId: string, chatId: string) => string | null
+      remove: (hostId: string, chatId: string) => boolean
       deleteHost: (hostId: string) => Promise<void>
       flush: () => Promise<void>
       isMemoryOnly: () => boolean
@@ -547,6 +560,63 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
       ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
       ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
     }
+  })
+
+  // React at `/` upgrades the shared database to its version first. A bridge that asks for
+  // an older version gets a VersionError, Rune loses its device key, shows the
+  // secure-connection notice on loopback and falls back to the legacy token, which the host
+  // never lets manage paired devices (#2699).
+  const classicDbVersion = Number(
+    readFileSync(
+      fileURLToPath(new URL('../../src/renderer/lib/remote-db.ts', import.meta.url)),
+      'utf8'
+    ).match(/export const REMOTE_DB_VERSION = (\d+)/)?.[1]
+  )
+  const withDeviceBridge = async (
+    idb: ReturnType<typeof makeFakeIndexedDb>,
+    run: (dev: { snapshotJson: () => string } | undefined) => void
+  ) => {
+    const prevIdb = globalThis.indexedDB
+    const prevDevice = (globalThis as Record<string, unknown>).TROUPE_DEVICE
+    try {
+      ;(globalThis as Record<string, unknown>).indexedDB = idb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = undefined
+      await bridges.installDeviceBridge().catch(() => {})
+      run((globalThis as Record<string, unknown>).TROUPE_DEVICE as { snapshotJson: () => string })
+    } finally {
+      ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
+    }
+  }
+
+  test('deviceBridge installs on a page the classic client already opened, so loopback pairing is offered', async () => {
+    expect(classicDbVersion).toBeGreaterThan(0)
+    await withDeviceBridge(makeFakeIndexedDb({ existingVersion: classicDbVersion }), (dev) => {
+      expect(dev).toBeDefined()
+    })
+  })
+
+  test("deviceBridge keeps the saved device credential after the classic client's upgrade, so paired devices stay manageable", async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: classicDbVersion })
+    idb.stores.set('hosts', new Map())
+    idb.stores.set('chats', new Map())
+    idb.stores.set(
+      'keys',
+      new Map([
+        [
+          '"host-alpha"',
+          { privateKey: {}, publicSpki: 'spki-a', credential: 'cred-a', deviceId: 'dev-a' }
+        ]
+      ])
+    )
+    await withDeviceBridge(idb, (dev) => {
+      const records = JSON.parse(dev?.snapshotJson() ?? '{"records":{}}').records
+      expect(records['host-alpha']).toEqual({
+        publicSpki: 'spki-a',
+        credential: 'cred-a',
+        deviceId: 'dev-a'
+      })
+    })
   })
 
   test('savedHostsBridge shares troupe-remote-v1 hosts store with React shape, migrates localStorage once without overwrite, and deletes durably', async () => {
@@ -870,5 +940,508 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
     }>
     expect(snapshot).toHaveLength(1)
     expect(JSON.parse(snapshot[0].json)).toEqual(fullPayload)
+  })
+
+  test('offlineChatsBridge getJson and remove serve the Rune push cache synchronously', async () => {
+    const idb = makeFakeIndexedDb()
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+
+    const payload = JSON.stringify({ metadata: { id: 's1', title: 'Cached' }, messages: [] })
+    expect(bridge.put('host-1', 's1', payload)).toBe(true)
+    expect(bridge.getJson('host-1', 's1')).toBe(payload)
+    expect(bridge.getJson('host-1', 'missing')).toBeNull()
+    await bridge.flush()
+    expect(idb.stores.get('chats')?.has(JSON.stringify(['host-1', 's1']))).toBe(true)
+
+    expect(bridge.remove('host-1', 's1')).toBe(true)
+    expect(bridge.getJson('host-1', 's1')).toBeNull()
+    await bridge.flush()
+    expect(idb.stores.get('chats')?.has(JSON.stringify(['host-1', 's1']))).toBe(false)
+  })
+})
+
+describe('Rune web push bridge', () => {
+  const installPushBridge = new Function(`${block('pushBridge')}\nreturn installPushBridge`)() as (
+    global: Record<string, unknown>
+  ) => {
+    detectJson: () => string
+    requestPermission: () => Promise<string>
+    existingSubscriptionJson: () => Promise<string | null>
+    subscribe: (vapidPublicKey: string, replaceExpectedEndpoint?: string | null) => Promise<string>
+    unsubscribe: (expectedEndpoint?: string) => Promise<string>
+    onNavigate: (cb: (payloadJson: string) => void) => void
+    navigateTo: (url: string) => boolean
+  }
+
+  test('detectJson reports secure context, iOS standalone, SW, PushManager and permission without prompting', () => {
+    let prompted = false
+    const fake: Record<string, unknown> = {
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: {
+        permission: 'default',
+        requestPermission: async () => {
+          prompted = true
+          return 'granted'
+        }
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+        standalone: false,
+        serviceWorker: {}
+      },
+      location: { origin: 'https://troupe.example' }
+    }
+    const bridge = installPushBridge(fake)
+    const detected = JSON.parse(bridge.detectJson())
+    expect(detected).toEqual({
+      secureContext: true,
+      isIos: true,
+      isStandalone: false,
+      serviceWorker: true,
+      pushManager: true,
+      notification: true,
+      permission: 'default',
+      origin: 'https://troupe.example'
+    })
+    expect(prompted).toBe(false)
+  })
+
+  test('subscribe registers /sw.js with root scope and returns base64url keys', async () => {
+    const registered: Array<{ url: string; scope: string }> = []
+    let subscribedOpts: Record<string, unknown> | undefined
+    const p256dh = new Uint8Array(65).fill(4)
+    const auth = new Uint8Array(16).fill(7)
+    const fakeSub = {
+      endpoint: 'https://push.example/v1/abc',
+      expirationTime: null,
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => true
+    }
+    const reg = {
+      pushManager: {
+        getSubscription: async () => null,
+        subscribe: async (opts: Record<string, unknown>) => {
+          subscribedOpts = opts
+          return fakeSub
+        }
+      }
+    }
+    const fake: Record<string, unknown> = {
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: {
+        permission: 'default',
+        requestPermission: async () => 'granted'
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 Chrome/130',
+        serviceWorker: {
+          getRegistration: async () => null,
+          register: async (url: string, opts: { scope: string }) => {
+            registered.push({ url, scope: opts.scope })
+            return reg
+          },
+          ready: Promise.resolve(reg)
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    }
+    const bridge = installPushBridge(fake)
+    const reply = JSON.parse(await bridge.subscribe('AQID'))
+    expect(registered).toEqual([{ url: '/sw.js', scope: '/' }])
+    expect(subscribedOpts?.userVisibleOnly).toBe(true)
+    expect(Array.from(subscribedOpts?.applicationServerKey as Uint8Array)).toEqual([1, 2, 3])
+    expect(reply.ok).toBe(true)
+    expect(reply.origin).toBe('https://troupe.example')
+    expect(reply.subscription.endpoint).toBe('https://push.example/v1/abc')
+    expect(reply.subscription.keys.p256dh).not.toContain('=')
+    expect(reply.subscription.keys.auth).not.toContain('=')
+  })
+
+  test('subscribe fails cleanly when notification permission is denied', async () => {
+    const fake: Record<string, unknown> = {
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: {
+        permission: 'default',
+        requestPermission: async () => 'denied'
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 Chrome/130',
+        serviceWorker: {
+          getRegistration: async () => null,
+          register: async () => {
+            throw new Error('must not register when denied')
+          }
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    }
+    const bridge = installPushBridge(fake)
+    const reply = JSON.parse(await bridge.subscribe('AQID'))
+    expect(reply.ok).toBe(false)
+    expect(reply.code).toBe('denied')
+  })
+
+  test('existingSubscriptionJson distinguishes active, confirmed absent, and lookup errors', async () => {
+    const p256dh = new Uint8Array(65).fill(5)
+    const auth = new Uint8Array(16).fill(9)
+    const fakeSub = {
+      endpoint: 'https://push.example/v1/existing',
+      expirationTime: null,
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer)
+    }
+
+    // 1. Active subscription returns ok: true with subscription payload.
+    const activeBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: { getSubscription: async () => fakeSub }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const active = JSON.parse((await activeBridge.existingSubscriptionJson()) ?? '')
+    expect(active.ok).toBe(true)
+    expect(active.origin).toBe('https://troupe.example')
+    expect(active.subscription.endpoint).toBe('https://push.example/v1/existing')
+
+    // 2. Confirmed absence returns ok: true with subscription: null.
+    const absentBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: { getSubscription: async () => null }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const absent = JSON.parse((await absentBridge.existingSubscriptionJson()) ?? '')
+    expect(absent).toEqual({
+      ok: true,
+      subscription: null,
+      origin: 'https://troupe.example'
+    })
+
+    // 3. Rejected getSubscription returns ok: false with an error message (never absent).
+    const failedBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => {
+                throw new Error('storage offline')
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const failed = JSON.parse((await failedBridge.existingSubscriptionJson()) ?? '')
+    expect(failed).toEqual({
+      ok: false,
+      message: 'storage offline'
+    })
+
+    // 4. Incomplete subscription object returns ok: false rather than confirmed absence.
+    const incompleteBridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/bad' }) }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const incomplete = JSON.parse((await incompleteBridge.existingSubscriptionJson()) ?? '')
+    expect(incomplete).toEqual({
+      ok: false,
+      message: 'Incomplete push subscription'
+    })
+  })
+
+  test('subscribe replaces an existing subscription when its applicationServerKey differs', async () => {
+    const oldKey = new Uint8Array([1, 2, 3, 4])
+    const newKey = new Uint8Array([9, 8, 7, 6])
+    const newKeyB64 = Buffer.from(newKey).toString('base64url')
+    const oldKeyB64 = Buffer.from(oldKey).toString('base64url')
+    const p256dh = new Uint8Array(65).fill(3)
+    const auth = new Uint8Array(16).fill(5)
+
+    // 1. Mismatched key unsubscribes the old subscription and creates a fresh one.
+    let unsubscribed = 0
+    let subscribeCalls = 0
+    const staleSub = {
+      endpoint: 'https://push.example/old',
+      options: { applicationServerKey: oldKey.buffer },
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => {
+        unsubscribed += 1
+        return true
+      }
+    }
+    const freshSub = {
+      endpoint: 'https://push.example/new',
+      options: { applicationServerKey: newKey.buffer },
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer)
+    }
+    const mismatchBridge = installPushBridge({
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => staleSub,
+              subscribe: async () => {
+                subscribeCalls += 1
+                return freshSub
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    // 1a. Mismatched key WITHOUT replaceExisting returns key_mismatch without unsubscribing.
+    const blocked = JSON.parse(await mismatchBridge.subscribe(newKeyB64))
+    expect(unsubscribed).toBe(0)
+    expect(subscribeCalls).toBe(0)
+    expect(blocked).toEqual({
+      ok: false,
+      code: 'key_mismatch',
+      endpoint: 'https://push.example/old',
+      message: 'Another subscription exists with a different application server key'
+    })
+
+    // 1b. Mismatched key WITH a stale expected endpoint refuses to unsubscribe a different endpoint.
+    const staleExpected = JSON.parse(
+      await mismatchBridge.subscribe(newKeyB64, 'https://push.example/other-tab')
+    )
+    expect(unsubscribed).toBe(0)
+    expect(subscribeCalls).toBe(0)
+    expect(staleExpected).toEqual({
+      ok: false,
+      code: 'key_mismatch',
+      endpoint: 'https://push.example/old',
+      message: 'The browser push subscription changed before confirmation completed'
+    })
+
+    // 1c. Mismatched key WITH matching replaceExpectedEndpoint replaces the subscription cleanly.
+    const replaced = JSON.parse(
+      await mismatchBridge.subscribe(newKeyB64, 'https://push.example/old')
+    )
+    expect(unsubscribed).toBe(1)
+    expect(subscribeCalls).toBe(1)
+    expect(replaced.ok).toBe(true)
+    expect(replaced.subscription.endpoint).toBe('https://push.example/new')
+
+    // 1d. Confirmed replacement with unreadable applicationServerKey still unsubscribes and
+    // reports subscribe_failed_after_unsubscribe if pushManager.subscribe throws.
+    let hiddenUnsub = 0
+    const hiddenKeySub = {
+      endpoint: 'https://push.example/hidden-old',
+      options: {},
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => {
+        hiddenUnsub += 1
+        return true
+      }
+    }
+    const hiddenBridge = installPushBridge({
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => hiddenKeySub,
+              subscribe: async () => {
+                throw new Error('push service unavailable')
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const partialFail = JSON.parse(
+      await hiddenBridge.subscribe(newKeyB64, 'https://push.example/hidden-old')
+    )
+    expect(hiddenUnsub).toBe(1)
+    expect(partialFail).toEqual({
+      ok: false,
+      code: 'subscribe_failed_after_unsubscribe',
+      endpoint: 'https://push.example/hidden-old',
+      message: 'push service unavailable'
+    })
+
+    // 2. Matching key reuses the existing subscription without unsubscribing.
+    let reusedUnsub = 0
+    let reusedSubscribe = 0
+    const matchingSub = {
+      endpoint: 'https://push.example/keep',
+      options: { applicationServerKey: oldKey.buffer },
+      getKey: (name: string) => (name === 'p256dh' ? p256dh.buffer : auth.buffer),
+      unsubscribe: async () => {
+        reusedUnsub += 1
+        return true
+      }
+    }
+    const matchBridge = installPushBridge({
+      isSecureContext: true,
+      PushManager: function PushManager() {},
+      Notification: { permission: 'granted', requestPermission: async () => 'granted' },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => matchingSub,
+              subscribe: async () => {
+                reusedSubscribe += 1
+                return freshSub
+              }
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+    const kept = JSON.parse(await matchBridge.subscribe(oldKeyB64))
+    expect(reusedUnsub).toBe(0)
+    expect(reusedSubscribe).toBe(0)
+    expect(kept.ok).toBe(true)
+    expect(kept.subscription.endpoint).toBe('https://push.example/keep')
+  })
+
+  test('push-navigate messages ack via MessageChannel, buffer pre-boot, and ignore untrusted URLs', () => {
+    let messageHandler: ((event: unknown) => void) | undefined
+    const assigned: string[] = []
+    const bridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          addEventListener: (event: string, fn: (event: unknown) => void) => {
+            if (event === 'message') messageHandler = fn
+          }
+        }
+      },
+      location: {
+        origin: 'https://troupe.example',
+        assign: (url: string) => {
+          assigned.push(url)
+        }
+      }
+    })
+    expect(messageHandler).toBeDefined()
+
+    // 1. Message before WASM registers onNavigate is acked immediately and buffered.
+    const preBootAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', hostId: 'host-1', chatId: 'chat-7' },
+      ports: [{ postMessage: (msg: unknown) => preBootAcks.push(msg) }]
+    })
+    expect(preBootAcks).toEqual([{ type: 'troupe:push-navigate-ack' }])
+
+    // 2. Same-origin /rune/?host=...&chat=... url fallback parses params; untrusted URL is ignored.
+    const urlAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', url: '/rune/?host=host-2&chat=chat%2F9' },
+      ports: [{ postMessage: (msg: unknown) => urlAcks.push(msg) }]
+    })
+    expect(urlAcks).toEqual([{ type: 'troupe:push-navigate-ack' }])
+
+    const evilAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', url: 'https://evil.example/?host=host-3&chat=bad' },
+      ports: [{ postMessage: (msg: unknown) => evilAcks.push(msg) }]
+    })
+    expect(evilAcks).toEqual([])
+
+    // 3. Registering onNavigate flushes buffered targets in order, then delivers live messages.
+    const delivered: Array<{ hostId: string | null; chatId: string | null }> = []
+    bridge.onNavigate((json) => delivered.push(JSON.parse(json)))
+    expect(delivered).toEqual([
+      { hostId: 'host-1', chatId: 'chat-7' },
+      { hostId: 'host-2', chatId: 'chat/9' }
+    ])
+
+    const liveAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', hostId: 'host-4', chatId: 'chat-10' },
+      ports: [{ postMessage: (msg: unknown) => liveAcks.push(msg) }]
+    })
+    expect(liveAcks).toEqual([{ type: 'troupe:push-navigate-ack' }])
+    expect(delivered).toEqual([
+      { hostId: 'host-1', chatId: 'chat-7' },
+      { hostId: 'host-2', chatId: 'chat/9' },
+      { hostId: 'host-4', chatId: 'chat-10' }
+    ])
+
+    // 4. navigateTo accepts https URLs and rejects javascript: URLs.
+    expect(bridge.navigateTo('https://host-b.example/rune/?host=host-b&chat=s1')).toBe(true)
+    expect(bridge.navigateTo('javascript:alert(1)')).toBe(false)
+    expect(assigned).toEqual(['https://host-b.example/rune/?host=host-b&chat=s1'])
+  })
+
+  test('unsubscribe distinguishes skipped endpoint mismatch, false failure, and true success', async () => {
+    let unsubCalls = 0
+    let unsubResult = true
+    let liveSub: { endpoint: string; unsubscribe: () => Promise<boolean> } | null = {
+      endpoint: 'https://push.example/ep-2',
+      unsubscribe: async () => {
+        unsubCalls += 1
+        return unsubResult
+      }
+    }
+    const bridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          getRegistration: async () => ({
+            pushManager: {
+              getSubscription: async () => liveSub
+            }
+          })
+        }
+      },
+      location: { origin: 'https://troupe.example' }
+    })
+
+    // Endpoint mismatch preserves the live subscription with skipped: true.
+    const mismatch = JSON.parse(await bridge.unsubscribe('https://push.example/ep-1'))
+    expect(mismatch).toEqual({ ok: true, unsubscribed: false, skipped: true })
+    expect(unsubCalls).toBe(0)
+
+    // Matching endpoint where browser unsubscribe() returns false surfaces ok: false.
+    unsubResult = false
+    const refused = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(refused).toEqual({
+      ok: false,
+      unsubscribed: false,
+      skipped: false,
+      message: 'Browser refused to remove the push subscription.'
+    })
+    expect(unsubCalls).toBe(1)
+
+    // Matching endpoint where browser unsubscribe() returns true succeeds.
+    unsubResult = true
+    const matched = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(matched).toEqual({ ok: true, unsubscribed: true, skipped: false })
+    expect(unsubCalls).toBe(2)
+
+    // Already-absent browser subscription succeeds cleanly.
+    liveSub = null
+    const absent = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(absent).toEqual({ ok: true, unsubscribed: true, skipped: false })
   })
 })

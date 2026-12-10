@@ -9,7 +9,12 @@
 
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { shouldNotifyForChatEvent, shouldNotifyForTurnEnd } from '@/lib/chat-notify'
+import {
+  _resetNotificationEventDedupeForTesting,
+  recordPushNotificationEventId,
+  shouldNotifyForChatEvent,
+  shouldNotifyForTurnEnd
+} from '@/lib/chat-notify'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { sendDesktopNotification } from '@/lib/tauri-notification-api'
 import { mockAcpSession } from '@/lib/test-utils/acp'
@@ -145,6 +150,7 @@ describe('useChatNotifications', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    _resetNotificationEventDedupeForTesting()
     listeners.clear()
     workspaceState.root = { type: 'leaf', id: 'leaf-1', activeTabId: null, tabs: [] }
     useAcpStore.setState({
@@ -343,6 +349,43 @@ describe('useChatNotifications', () => {
     })
 
     expect(openAgentChatInOwnProject).toHaveBeenCalledWith(SESSION_ID, 'use-chat-notifications')
+  })
+
+  it('dedupes duplicate eventIds and suppresses local notification when push already claimed it', () => {
+    renderHook(() => useChatNotifications())
+    setPageHidden(true)
+
+    emit('acp:permission_request', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      requestId: 'req-dedupe-1',
+      toolCall: {},
+      options: []
+    })
+    emit('acp:permission_request', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      requestId: 'req-dedupe-1',
+      toolCall: {},
+      options: []
+    })
+
+    expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
+    expect(sendDesktopNotification).toHaveBeenCalledWith(
+      'Fix login bug',
+      'Agent needs your approval',
+      expect.objectContaining({ tag: 'req-dedupe-1', onClick: expect.any(Function) })
+    )
+
+    recordPushNotificationEventId('turn-push-1')
+    emit('acp:prompt_complete', {
+      agentId: 'agent-1',
+      sessionId: SESSION_ID,
+      stopReason: 'end_turn',
+      turnId: 'turn-push-1'
+    })
+
+    expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
   })
 
   it('unsubscribes on unmount', () => {

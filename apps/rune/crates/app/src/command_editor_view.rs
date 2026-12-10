@@ -145,6 +145,7 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
             }
         });
     let keyed = id.to_owned();
+    let focused = id.to_owned();
     let mut field = col()
         .key(field_key(id))
         .role("textbox")
@@ -155,6 +156,13 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
         .px(PAD)
         .py(PAD + CONTENT_PAD)
         .on_key(move |s: &mut State, key, tx| s.command_editor_key(&keyed, key, tx))
+        .on_focus_change(move |s: &mut State, on, _tx| {
+            if on {
+                s.terms.editor.has_focus = Some(focused.clone());
+            } else if s.terms.editor.has_focus.as_ref() == Some(&focused) {
+                s.terms.editor.has_focus = None;
+            }
+        })
         .child(body);
     // CodeMirror anchors the list at the completed word's start, not at the caret.
     let word_x = s.completion_from(id).map_or(caret_x, |from| caret_x - sel.head.saturating_sub(from) as f32 * cell_w).max(0.0);

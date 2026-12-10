@@ -138,6 +138,7 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'settings.app-troupe-mcp',
   'settings.app-shortcuts',
   'settings.app-about',
+  'notifications.push',
   'device-trust.paired-devices',
   'phone.journey-mobile-header-palette-parity',
   'snapshots.page',
