@@ -34,14 +34,6 @@ fn tunnel_route(url: &str) -> Route {
     }
 }
 
-fn rect_y(rt: &Runtime<State>, key: &str) -> f32 {
-    rt.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
-        .unwrap_or_else(|| panic!("no element keyed {key}"))
-        .rect[1]
-}
-
 fn seeded_state(desktop: bool, active_host_id: &str) -> (State, Arc<MemoryDeviceStore>) {
     let mut s = loaded();
     s.host_switcher.is_desktop = desktop;
