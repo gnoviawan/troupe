@@ -15,7 +15,9 @@ import {
   randomToken,
   sha256B64Url,
   signEnrollmentGrant,
-  verifyHmacSha256Hex
+  signP256Transcript,
+  verifyHmacSha256Hex,
+  verifyP256Transcript
 } from './crypto'
 import { listUserGithubRepos, mintEphemeralRepoCloneToken } from './github'
 import {
@@ -49,9 +51,19 @@ export interface ConnectRuntime {
   issuerPublicSpki: string
   atRestSecret: string
   hostLocks: KeyedMutex
-  isHostRelayOnline?: (hostId: string) => Promise<boolean> | boolean
+  isHostRelayOnline?: (hostId: string, expectedPublicSpki?: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
+}
+
+async function isMatchingIssuerKeyPair(privatePkcs8: string, publicSpki: string): Promise<boolean> {
+  try {
+    const transcript = 'troupe-connect-issuer-selftest-v1'
+    const sig = await signP256Transcript(privatePkcs8, transcript)
+    return await verifyP256Transcript(publicSpki, transcript, sig)
+  } catch {
+    return false
+  }
 }
 
 export async function createConnectRuntime(input: {
@@ -59,7 +71,7 @@ export async function createConnectRuntime(input: {
   store: ConnectStore
   tunnels: TunnelProvider
   relayHub: RelayRoomHub
-  isHostRelayOnline?: (hostId: string) => Promise<boolean> | boolean
+  isHostRelayOnline?: (hostId: string, expectedPublicSpki?: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
 }): Promise<ConnectRuntime> {
@@ -75,16 +87,42 @@ export async function createConnectRuntime(input: {
     )
   }
 
-  let issuerPrivatePkcs8 =
-    input.config.issuerPrivateKeyPkcs8 || input.store.getMeta('issuer_private_pkcs8') || undefined
-  let issuerPublicSpki =
-    input.config.issuerPublicKeySpki || input.store.getMeta('issuer_public_spki') || undefined
-  if (!issuerPrivatePkcs8 || !issuerPublicSpki) {
-    const generated = await generateP256KeyPair()
-    issuerPrivatePkcs8 = generated.privatePkcs8
-    issuerPublicSpki = generated.publicSpki
-    input.store.setMeta('issuer_private_pkcs8', issuerPrivatePkcs8)
-    input.store.setMeta('issuer_public_spki', issuerPublicSpki)
+  const cfgPriv = input.config.issuerPrivateKeyPkcs8?.trim() || ''
+  const cfgPub = input.config.issuerPublicKeySpki?.trim() || ''
+  let issuerPrivatePkcs8: string
+  let issuerPublicSpki: string
+
+  if (cfgPriv || cfgPub) {
+    if (!cfgPriv || !cfgPub) {
+      throw new Error(
+        'ISSUER_PRIVATE_KEY_PKCS8 and ISSUER_PUBLIC_KEY_SPKI must both be configured together'
+      )
+    }
+    if (!(await isMatchingIssuerKeyPair(cfgPriv, cfgPub))) {
+      throw new Error(
+        'Configured ISSUER_PRIVATE_KEY_PKCS8 and ISSUER_PUBLIC_KEY_SPKI do not form a valid matching P-256 keypair'
+      )
+    }
+    issuerPrivatePkcs8 = cfgPriv
+    issuerPublicSpki = cfgPub
+  } else {
+    const storedPriv = input.store.getMeta('issuer_private_pkcs8')?.trim() || ''
+    const storedPub = input.store.getMeta('issuer_public_spki')?.trim() || ''
+    if (storedPriv && storedPub && (await isMatchingIssuerKeyPair(storedPriv, storedPub))) {
+      issuerPrivatePkcs8 = storedPriv
+      issuerPublicSpki = storedPub
+    } else {
+      const generated = await generateP256KeyPair()
+      if (!(await isMatchingIssuerKeyPair(generated.privatePkcs8, generated.publicSpki))) {
+        throw new Error('Generated issuer P-256 keypair failed startup self-test')
+      }
+      issuerPrivatePkcs8 = generated.privatePkcs8
+      issuerPublicSpki = generated.publicSpki
+      input.store.transaction(() => {
+        input.store.setMeta('issuer_private_pkcs8', issuerPrivatePkcs8)
+        input.store.setMeta('issuer_public_spki', issuerPublicSpki)
+      })
+    }
   }
   return {
     ...input,
@@ -163,14 +201,12 @@ export async function authorizeRelayHttpAccess(input: {
   connectAuthHeader: string | null
   authorizationHeader: string | null
   nowMs: number
-}): Promise<{ ok: true } | { ok: false; status: number; code: string; error: string }> {
+}): Promise<
+  { ok: true; hostPublicSpki: string } | { ok: false; status: number; code: string; error: string }
+> {
   const host = input.store.getHost(input.hostId)
   if (!host) {
     return { ok: false, status: 404, code: 'HOST_NOT_FOUND', error: 'Host not found' }
-  }
-  const cleanPath = input.subpath.split('?')[0] || '/'
-  if (cleanPath === '/health') {
-    return { ok: true }
   }
   const explicitToken = extractBearerValue(input.connectAuthHeader)
   const fallbackAuth = extractBearerValue(input.authorizationHeader)
@@ -208,13 +244,15 @@ export async function authorizeRelayHttpAccess(input: {
       error: 'Host enforces E2EE-only mode; plaintext HTTP relay is disabled'
     }
   }
-  return { ok: true }
+  return { ok: true, hostPublicSpki: host.publicSpki }
 }
 
 export function stripConnectRelayHeaders(request: Request): Request {
   const headers = new Headers(request.headers)
   headers.delete(RELAY_CONNECT_AUTH_HEADER)
   headers.delete('Origin')
+  headers.delete('x-troupe-host-spki')
+  headers.delete('x-troupe-expected-host-spki')
   const auth = extractBearerValue(headers.get('Authorization'))
   if (auth?.startsWith('tcs_')) {
     headers.delete('Authorization')
@@ -231,7 +269,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
   const url = new URL(request.url)
   const path = url.pathname
 
-  if (request.method === 'GET' && path === '/v1/health') {
+  if (request.method === 'GET' && (path === '/v1/health' || path === '/health')) {
     return jsonResponse(request, 200, { ok: true, issuerPublicSpki: rt.issuerPublicSpki })
   }
 
@@ -268,7 +306,9 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       })
     }
     const sanitized = stripConnectRelayHeaders(request)
-    const res = await rt.relayHub.room(hostId).forwardHttp(sanitized, subpath)
+    const res = await rt.relayHub
+      .room(hostId)
+      .forwardHttp(sanitized, subpath, verdict.hostPublicSpki)
     const mergedHeaders = new Headers(res.headers)
     for (const [k, v] of Object.entries(connectCorsHeaders(request))) mergedHeaders.set(k, v)
     const body = NULL_BODY_STATUSES.has(res.status) ? null : res.body
@@ -433,8 +473,8 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     const hosts = await Promise.all(
       rawHosts.map(async (h) => {
         const relayOnline = rt.isHostRelayOnline
-          ? await rt.isHostRelayOnline(h.hostId)
-          : rt.relayHub.isHostConnected(h.hostId)
+          ? await rt.isHostRelayOnline(h.hostId, h.publicSpki)
+          : rt.relayHub.isHostConnected(h.hostId, h.publicSpki)
         const online = relayOnline || nowMs - h.lastSeenAtMs <= HOST_ONLINE_WINDOW_MS
         const routes: AdvertisedRouteRecord[] = []
         if (!h.e2eeOnly) {
@@ -612,9 +652,13 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       )
       return jsonResponse(request, 200, minted)
     } catch (err) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? (err as { code: string }).code
+          : 'REPO_TOKEN_DENIED'
       return jsonResponse(request, 403, {
         error: err instanceof Error ? err.message : 'Repository inaccessible',
-        code: 'REPO_TOKEN_DENIED'
+        code
       })
     }
   }

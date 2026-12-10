@@ -1,3 +1,4 @@
+import { bumpAuthRecoveryGeneration } from './auth-recovery-generation'
 import {
   consumePairingFragment,
   type DeviceChallenge,
@@ -15,6 +16,96 @@ import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pai
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
+
+/** Bounded wait for the server's pre-auth `authChallenge` frame on v2 sockets. */
+export const DEVICE_CHALLENGE_WAIT_MS = 2_000
+
+/** Waiter for a single socket's pre-auth `authChallenge` frame. */
+export class SocketChallengeWaiter {
+  private challenge: DeviceChallenge | null = null
+  private readonly waiters = new Set<() => void>()
+
+  accept(payload: unknown): DeviceChallenge | null {
+    const parsed = validDeviceChallenge(payload)
+    if (!parsed) return null
+    this.challenge = parsed
+    this.wakeAll()
+    return parsed
+  }
+
+  get current(): DeviceChallenge | null {
+    return this.challenge
+  }
+
+  cancel(): void {
+    this.wakeAll()
+  }
+
+  async wait(timeoutMs = DEVICE_CHALLENGE_WAIT_MS): Promise<DeviceChallenge | null> {
+    if (this.challenge) return this.challenge
+    await new Promise<void>((resolve) => {
+      let finished = false
+      const finish = () => {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        this.waiters.delete(finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      this.waiters.add(finish)
+    })
+    return this.challenge
+  }
+
+  private wakeAll(): void {
+    for (const wake of this.waiters) wake()
+    this.waiters.clear()
+  }
+}
+
+/** Validate a wire `authChallenge` payload before trusting any field. */
+export function validDeviceChallenge(payload: unknown): DeviceChallenge | null {
+  if (!payload || typeof payload !== 'object') return null
+  const challenge = payload as Partial<DeviceChallenge>
+  if (
+    challenge.version !== 2 ||
+    typeof challenge.hostId !== 'string' ||
+    typeof challenge.publicSpki !== 'string' ||
+    typeof challenge.carrier !== 'string' ||
+    typeof challenge.nonce !== 'string' ||
+    typeof challenge.expiresAt !== 'number'
+  ) {
+    return null
+  }
+  return challenge as DeviceChallenge
+}
+
+/**
+ * Build a signed v2 `authenticate` payload using an already-enrolled device
+ * credential for `challenge.hostId`, reusing the shared WebCrypto signer.
+ * Throws `HostKeyChanged` when `expectedHostId` does not match
+ * `challenge.hostId`, and returns `null` when this browser holds no enrolled
+ * credential for `challenge.hostId`.
+ */
+export async function buildDeviceCredentialPayload(
+  challenge: DeviceChallenge,
+  expectedHostId?: string | null
+): Promise<Record<string, unknown> | null> {
+  if (deviceSecurityState() !== 'ready' || typeof indexedDB === 'undefined') return null
+  if (expectedHostId && challenge.hostId !== expectedHostId) {
+    throw new Error('HostKeyChanged')
+  }
+  const record = await loadDeviceCredential(challenge.hostId)
+  if (!record?.credential || !record?.deviceId) return null
+  return {
+    ...buildAuthenticatePayload(undefined, record.deviceId),
+    version: 2,
+    publicSpki: record.publicSpki,
+    signature: await signDeviceChallenge(record, challenge, record.credential),
+    credential: record.credential
+  }
+}
 
 /** Classify device trust refusals without trusting their human message text. */
 export function deviceRefusalKind(code: string): DeviceRefusalKind | null {
@@ -55,12 +146,14 @@ export class DeviceAuth {
     (typeof location === 'undefined' ? null : consumePairingFragment()) ?? getInitialDevicePairing()
   private record?: DeviceCredential
   private hostId?: string
+  private lastPayloadUsedCredential = false
 
   async payload(
     challenge: DeviceChallenge,
     token: string | null,
     alternate = false
   ): Promise<Record<string, unknown>> {
+    this.lastPayloadUsedCredential = false
     if (deviceSecurityState() === 'secureContextRequired') {
       if (alternate) throw new Error('secureContextRequired')
       return { ...buildAuthenticatePayload(token) }
@@ -82,6 +175,8 @@ export class DeviceAuth {
     }
     const secret = this.record.credential ?? this.pairing?.code ?? (alternate ? null : token)
     if (!secret) throw new Error('Device credential required')
+    const signature = await signDeviceChallenge(this.record, challenge, secret)
+    this.lastPayloadUsedCredential = Boolean(this.record.credential)
     return {
       ...buildAuthenticatePayload(
         undefined,
@@ -89,13 +184,17 @@ export class DeviceAuth {
       ),
       version: 2,
       publicSpki: this.record.publicSpki,
-      signature: await signDeviceChallenge(this.record, challenge, secret),
+      signature,
       ...(this.record.credential
         ? { credential: secret }
         : this.pairing
           ? { pairingCode: secret }
           : { token: secret })
     }
+  }
+
+  get lastHandshakeUsedCredential(): boolean {
+    return this.lastPayloadUsedCredential
   }
 
   async restore(hostId: string): Promise<boolean> {
@@ -145,6 +244,7 @@ export class DeviceAuth {
       this.record.credential = reply.credential
       this.pairing = null
       clearInitialDevicePairing()
+      bumpAuthRecoveryGeneration()
       changed = true
     }
     if (changed) await saveDeviceCredential(this.hostId, this.record)

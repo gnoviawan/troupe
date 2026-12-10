@@ -1,11 +1,12 @@
 import type { ShellInfo } from '@shared/types/ipc.types'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CanvasMountLayer } from '@/components/canvas/CanvasMountLayer'
 import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { OfflineHostScreen } from '@/components/OfflineHostScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
+import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { ShellFrame } from '@/components/shell/ShellFrame'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
@@ -38,6 +39,10 @@ import { WorkspaceModals } from '@/layouts/workspace-layout/WorkspaceModals'
 import { startCanvasGateway } from '@/lib/canvas-gateway'
 import { getActiveHostId } from '@/lib/host-context'
 import { LOCAL_HOST_ID } from '@/lib/host-management'
+import {
+  getPendingOfflineCachedChat,
+  subscribePendingOfflineCachedChat
+} from '@/lib/push-deep-link'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useWebAuthGate } from '@/lib/web-auth-gate'
 import { isWorkspaceRoutePath } from '@/lib/workspace-route'
@@ -216,6 +221,14 @@ export default function WorkspaceLayout(): React.JSX.Element {
   })
 
   const activeHostId = getActiveHostId()
+  const pendingOfflineChat = useSyncExternalStore(
+    subscribePendingOfflineCachedChat,
+    getPendingOfflineCachedChat,
+    getPendingOfflineCachedChat
+  )
+  const [latchedOfflineFallbackHostId, setLatchedOfflineFallbackHostId] = useState<string | null>(
+    null
+  )
   const hostUnreachable =
     !isTauriContext() &&
     activeHostId !== LOCAL_HOST_ID &&
@@ -229,13 +242,20 @@ export default function WorkspaceLayout(): React.JSX.Element {
   useEffect(() => {
     if (isLoaded) {
       setOfflineScreenLatched(false)
-    } else if (hostUnreachable) {
-      setOfflineScreenLatched(true)
+      setLatchedOfflineFallbackHostId(null)
+    } else {
+      if (hostUnreachable) setOfflineScreenLatched(true)
+      if (!isTauriContext() && pendingOfflineChat && pendingOfflineChat.hostId !== LOCAL_HOST_ID) {
+        setLatchedOfflineFallbackHostId(pendingOfflineChat.hostId)
+      }
     }
-  }, [isLoaded, hostUnreachable])
+  }, [isLoaded, hostUnreachable, pendingOfflineChat])
 
   // Show loading state while projects are loading.
   if (!isLoaded) {
+    if (webAuthGate.status === 'policy-off') {
+      return <RemotePolicyOffScreen />
+    }
     if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
       return <DevicePendingScreen />
     }
@@ -245,11 +265,17 @@ export default function WorkspaceLayout(): React.JSX.Element {
     if (webAuthGate.status === 'unauthorized') {
       return <WebTokenGateScreen />
     }
+    const offlineFallbackHostId = !isTauriContext()
+      ? pendingOfflineChat && pendingOfflineChat.hostId !== LOCAL_HOST_ID
+        ? pendingOfflineChat.hostId
+        : latchedOfflineFallbackHostId
+      : null
     if (
       hostUnreachable ||
-      (offlineScreenLatched && !isTauriContext() && activeHostId !== LOCAL_HOST_ID)
+      (offlineScreenLatched && !isTauriContext() && activeHostId !== LOCAL_HOST_ID) ||
+      offlineFallbackHostId
     ) {
-      return <OfflineHostScreen hostId={activeHostId} />
+      return <OfflineHostScreen hostId={offlineFallbackHostId ?? activeHostId} />
     }
     return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
   }
@@ -317,11 +343,18 @@ export default function WorkspaceLayout(): React.JSX.Element {
   if (
     webAuthGate.status === 'unauthorized' ||
     webAuthGate.status === 'waiting' ||
-    webAuthGate.status === 'rejected'
+    webAuthGate.status === 'rejected' ||
+    webAuthGate.status === 'policy-off'
   ) {
     return (
       <>
-        {webAuthGate.status === 'unauthorized' ? <WebTokenGateScreen /> : <DevicePendingScreen />}
+        {webAuthGate.status === 'unauthorized' ? (
+          <WebTokenGateScreen />
+        ) : webAuthGate.status === 'policy-off' ? (
+          <RemotePolicyOffScreen />
+        ) : (
+          <DevicePendingScreen />
+        )}
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )

@@ -24,15 +24,16 @@ import {
   resolveDevDbPath,
   shouldAllowEphemeralEncryptionKey
 } from './dev-server'
-import { listUserGithubRepos, mintEphemeralRepoCloneToken } from './github'
+import { listUserGithubRepos, mintEphemeralRepoCloneToken, RepoAccessDeniedError } from './github'
+import { isAllowedOAuthRedirect } from './oauth'
 import { HostRelayRoom, RelayRoomHub, type RelaySocketLike } from './relay-room'
-import { type RunningConnectServer, startConnectServer } from './server'
+import { type RunningConnectServer, startConnectServer, wrapBunRelaySocket } from './server'
 import { SqliteConnectStore } from './store'
 import {
   CloudflareApiTunnelProvider,
   RelayOnlyTunnelProvider,
   reapIdleTunnels,
-  type TunnelDeprovisionError,
+  TunnelDeprovisionError,
   type TunnelProvider
 } from './tunnels'
 import {
@@ -1360,7 +1361,13 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
           expect(new Headers(init?.headers).get('Authorization')).toBe(
             `Bearer ${realUser.githubAccessToken}`
           )
-          return Response.json({ id: 1, full_name: 'gnoviawan/troupe' })
+          return Response.json({ id: 1, full_name: 'gnoviawan/troupe', size: 120 })
+        }
+        if (u === 'https://api.github.com/repos/gnoviawan/troupe/contents') {
+          expect(new Headers(init?.headers).get('Authorization')).toBe(
+            `Bearer ${realUser.githubAccessToken}`
+          )
+          return Response.json([{ name: 'README.md', type: 'file' }])
         }
         if (u === 'https://api.github.com/repos/gnoviawan/troupe/installation') {
           capturedInstallJwt = new Headers(init?.headers).get('Authorization') ?? ''
@@ -1743,5 +1750,942 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
     } finally {
       store.close()
     }
+  })
+
+  test('cleans up provisioned tunnels and rolls back relink hostLinkToken when saveManagedTunnel throws or returns false (Finding 1)', async () => {
+    const fakeTunnels = new FakeTunnelProvider()
+    const s = await boot(fakeTunnels)
+    const auth = await loginDev(s)
+
+    const origSave = s.runtime.store.saveManagedTunnel.bind(s.runtime.store)
+
+    // 1. New-link: saveManagedTunnel throws -> deprovisions newly created tunnel, removes new host row, returns 502
+    s.runtime.store.saveManagedTunnel = () => {
+      throw new Error('disk I/O failure')
+    }
+    const newThrow = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'f1-new-throw',
+      'New Throw'
+    )
+    expect(newThrow.res.status).toBe(502)
+    expect(s.runtime.store.getHost('f1-new-throw')).toBeNull()
+    expect(fakeTunnels.deprovisioned).toContain('tun_f1-new-throw_1')
+
+    // 2. New-link: saveManagedTunnel returns false & deprovision also throws -> enqueues orphan tunnel and removes new host row
+    s.runtime.store.saveManagedTunnel = () => false
+    fakeTunnels.onDeprovision = () => {
+      throw new Error('deprovision outage')
+    }
+    const newFalse = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'f1-new-false',
+      'New False'
+    )
+    expect(newFalse.res.status).toBe(502)
+    expect(s.runtime.store.getHost('f1-new-false')).toBeNull()
+    expect(s.runtime.store.listOrphanTunnels()).toContainEqual({
+      tunnelId: 'tun_f1-new-false_2',
+      dnsRecordId: 'dns_f1-new-false_2'
+    })
+    fakeTunnels.onDeprovision = undefined
+    s.runtime.store.saveManagedTunnel = origSave
+
+    // 3. Relink (e2eeOnly: true -> false): saveManagedTunnel returns false -> cleans up allocation AND preserves prior hostLinkToken + e2eeOnly: true!
+    const linkedE2ee = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'f1-relink',
+      'Relink Box',
+      { e2eeOnly: true }
+    )
+    expect(linkedE2ee.res.status).toBe(200)
+    const { hostLinkToken: priorToken } = (await linkedE2ee.res.json()) as {
+      hostLinkToken: string
+    }
+
+    s.runtime.store.saveManagedTunnel = () => false
+    const relinkFalse = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'f1-relink',
+      'Relink Box Cloud',
+      { keys: linkedE2ee.hostKeys, e2eeOnly: false }
+    )
+    expect(relinkFalse.res.status).toBe(502)
+    expect(fakeTunnels.deprovisioned).toContain('tun_f1-relink_3')
+    expect(s.runtime.store.getHost('f1-relink')?.e2eeOnly).toBe(true)
+    expect(s.runtime.store.getHost('f1-relink')?.displayName).toBe('Relink Box')
+
+    // Prior hostLinkToken MUST still authenticate heartbeat!
+    s.runtime.store.saveManagedTunnel = origSave
+    const hbWithPrior = await fetch(`${s.url}/v1/hosts/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${priorToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ hostId: 'f1-relink' })
+    })
+    expect(hbWithPrior.status).toBe(200)
+
+    // 4. Heartbeat (switching e2eeOnly: false): saveManagedTunnel throws -> cleans up allocation and returns 502
+    s.runtime.store.saveManagedTunnel = () => {
+      throw new Error('hb save failed')
+    }
+    const hbFailSave = await fetch(`${s.url}/v1/hosts/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${priorToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ hostId: 'f1-relink', e2eeOnly: false })
+    })
+    expect(hbFailSave.status).toBe(502)
+    expect(fakeTunnels.deprovisioned).toContain('tun_f1-relink_4')
+    s.runtime.store.saveManagedTunnel = origSave
+  })
+
+  test('serializes concurrent /v1/host-requests behind hostLocks during approval tunnel teardown (Finding 2)', async () => {
+    const fakeTunnels = new FakeTunnelProvider()
+    const s = await boot(fakeTunnels)
+    const auth = await loginDev(s)
+
+    const initial = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'f2-host',
+      'Initial Cloud Host',
+      { e2eeOnly: false }
+    )
+    expect(initial.res.status).toBe(200)
+
+    const req1 = (await (
+      await fetch(`${s.url}/v1/host-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetGithubLogin: 'gnoviawan',
+          hostId: 'f2-host',
+          displayName: 'Headless E2EE Relink',
+          publicSpki: initial.hostKeys.publicSpki
+        })
+      })
+    ).json()) as { requestId: string; code: string }
+
+    let notifyEnteredDeprovision!: () => void
+    const enteredDeprovision = new Promise<void>((r) => {
+      notifyEnteredDeprovision = r
+    })
+    let releaseDeprovision!: () => void
+    const deprovisionGate = new Promise<void>((r) => {
+      releaseDeprovision = r
+    })
+    fakeTunnels.onDeprovision = async () => {
+      notifyEnteredDeprovision()
+      await deprovisionGate
+    }
+
+    const approvePromise = fetch(`${s.url}/v1/host-requests/${req1.requestId}/approve`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${auth.sessionToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ code: req1.code, e2eeOnly: true })
+    })
+
+    await enteredDeprovision
+
+    // Concurrent POST /v1/host-requests for same hostId MUST wait on hostLocks and not clobber req1 mid-approval!
+    let create2Resolved = false
+    const create2Promise = fetch(`${s.url}/v1/host-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetGithubLogin: 'gnoviawan',
+        hostId: 'f2-host',
+        displayName: 'Concurrent Request 2',
+        publicSpki: initial.hostKeys.publicSpki
+      })
+    }).then((res) => {
+      create2Resolved = true
+      return res
+    })
+
+    await new Promise((r) => setTimeout(r, 25))
+    expect(create2Resolved).toBe(false)
+
+    releaseDeprovision()
+    const [approveRes, create2Res] = await Promise.all([approvePromise, create2Promise])
+    expect(approveRes.status).toBe(200)
+    expect(create2Res.status).toBe(200)
+    expect(s.runtime.store.getHostRequest(req1.requestId)?.status).toBe('approved')
+    expect(s.runtime.store.getHost('f2-host')?.e2eeOnly).toBe(true)
+    expect(s.runtime.store.getHost('f2-host')?.managedTunnelId).toBeNull()
+  })
+
+  test('validates configured and stored issuer P-256 keypairs as a matched pair at startup (Finding 3)', async () => {
+    const pairA = await generateP256KeyPair()
+    const pairB = await generateP256KeyPair()
+    const baseCfg: ConnectConfig = {
+      connectPublicUrl: 'https://connect.usetroupe.dev',
+      appPublicUrl: 'https://app.usetroupe.dev',
+      defaultMaxHosts: 3,
+      proMaxHosts: 15,
+      teamMaxHosts: 50,
+      tokenEncryptionSecret: 'test-secret'
+    }
+
+    const makeStore = () => new SqliteConnectStore(':memory:')
+
+    // 1. Half-configured issuer keys (only private or only public) MUST throw
+    const s1 = makeStore()
+    try {
+      await expect(
+        createConnectRuntime({
+          store: s1,
+          tunnels: new RelayOnlyTunnelProvider(),
+          relayHub: new RelayRoomHub(),
+          config: { ...baseCfg, issuerPrivateKeyPkcs8: pairA.privatePkcs8 }
+        })
+      ).rejects.toThrow(/must both be configured together/)
+
+      await expect(
+        createConnectRuntime({
+          store: s1,
+          tunnels: new RelayOnlyTunnelProvider(),
+          relayHub: new RelayRoomHub(),
+          config: { ...baseCfg, issuerPublicKeySpki: pairA.publicSpki }
+        })
+      ).rejects.toThrow(/must both be configured together/)
+    } finally {
+      s1.close()
+    }
+
+    // 2. Mismatched configured P-256 keypair MUST throw
+    const s2 = makeStore()
+    try {
+      await expect(
+        createConnectRuntime({
+          store: s2,
+          tunnels: new RelayOnlyTunnelProvider(),
+          relayHub: new RelayRoomHub(),
+          config: {
+            ...baseCfg,
+            issuerPrivateKeyPkcs8: pairA.privatePkcs8,
+            issuerPublicKeySpki: pairB.publicSpki
+          }
+        })
+      ).rejects.toThrow(/matching P-256 keypair/)
+    } finally {
+      s2.close()
+    }
+
+    // 3. Matching configured P-256 keypair succeeds
+    const s3 = makeStore()
+    try {
+      const rt = await createConnectRuntime({
+        store: s3,
+        tunnels: new RelayOnlyTunnelProvider(),
+        relayHub: new RelayRoomHub(),
+        config: {
+          ...baseCfg,
+          issuerPrivateKeyPkcs8: pairA.privatePkcs8,
+          issuerPublicKeySpki: pairA.publicSpki
+        }
+      })
+      expect(rt.issuerPrivatePkcs8).toBe(pairA.privatePkcs8)
+      expect(rt.issuerPublicSpki).toBe(pairA.publicSpki)
+    } finally {
+      s3.close()
+    }
+
+    // 4. Mismatched kv_meta keys when config keys are omitted triggers fresh matched regeneration
+    const s4 = makeStore()
+    try {
+      s4.setMeta('issuer_private_pkcs8', pairA.privatePkcs8)
+      s4.setMeta('issuer_public_spki', pairB.publicSpki)
+      const rt = await createConnectRuntime({
+        store: s4,
+        tunnels: new RelayOnlyTunnelProvider(),
+        relayHub: new RelayRoomHub(),
+        config: baseCfg
+      })
+      expect(rt.issuerPublicSpki).not.toBe(pairB.publicSpki)
+      expect(s4.getMeta('issuer_private_pkcs8')).toBe(rt.issuerPrivatePkcs8)
+      expect(s4.getMeta('issuer_public_spki')).toBe(rt.issuerPublicSpki)
+    } finally {
+      s4.close()
+    }
+  })
+
+  test('enforces authentication, ownership, and !e2eeOnly on relayed /health while keeping top-level Connect /health public (Finding 4)', async () => {
+    const s = await boot()
+    const owner = await loginDev(s, 'owner', 501)
+    const stranger = await loginDev(s, 'stranger', 502)
+
+    // Top-level Connect /health and /v1/health remain public
+    for (const topHealth of ['/health', '/v1/health']) {
+      const res = await fetch(`${s.url}${topHealth}`)
+      expect(res.status).toBe(200)
+      expect(((await res.json()) as { ok: boolean }).ok).toBe(true)
+    }
+
+    await linkHost(s, owner.sessionToken, owner.user.githubUserId, 'h-cloud', 'Cloud', {
+      e2eeOnly: false
+    })
+    await linkHost(s, owner.sessionToken, owner.user.githubUserId, 'h-e2ee', 'E2EE', {
+      e2eeOnly: true
+    })
+
+    // Unauthenticated relayed /health MUST fail with 401
+    const unauthRelayHealth = await fetch(`${s.url}/v1/relay/h-cloud/health`)
+    expect(unauthRelayHealth.status).toBe(401)
+    expect(((await unauthRelayHealth.json()) as { code: string }).code).toBe('UNAUTHORIZED')
+
+    // Wrong-owner relayed /health MUST fail with 403 FORBIDDEN
+    const wrongOwnerHealth = await fetch(`${s.url}/v1/relay/h-cloud/health`, {
+      headers: { 'X-Troupe-Connect-Authorization': `Bearer ${stranger.sessionToken}` }
+    })
+    expect(wrongOwnerHealth.status).toBe(403)
+    expect(((await wrongOwnerHealth.json()) as { code: string }).code).toBe('FORBIDDEN')
+
+    // E2EE-only host relayed /health MUST fail with 403 E2EE_ONLY even for owner!
+    const e2eeHealth = await fetch(`${s.url}/v1/relay/h-e2ee/health`, {
+      headers: { 'X-Troupe-Connect-Authorization': `Bearer ${owner.sessionToken}` }
+    })
+    expect(e2eeHealth.status).toBe(403)
+    expect(((await e2eeHealth.json()) as { code: string }).code).toBe('E2EE_ONLY')
+  })
+
+  test('verifies repository Contents read permission (including empty-repo 404 allowance) before minting GitHub App clone tokens (Finding 5)', async () => {
+    const rsa = await generateTestRsaKeys()
+    const realUser: ConnectUser = {
+      githubUserId: 88,
+      githubLogin: 'octodev',
+      avatarUrl: null,
+      githubAccessToken: 'ghu_fine_grained_token',
+      githubInstallationId: null,
+      createdAtMs: 0,
+      updatedAtMs: 0
+    }
+    const cfg: ConnectConfig = {
+      connectPublicUrl: 'https://connect.usetroupe.dev',
+      appPublicUrl: 'https://app.usetroupe.dev',
+      defaultMaxHosts: 3,
+      proMaxHosts: 15,
+      teamMaxHosts: 50,
+      githubAppId: '98765',
+      githubAppPrivateKeyPem: rsa.pkcs8Pem
+    }
+
+    // 1. Metadata 200 but /contents returns 403 (or non-empty 404) -> rejects with RepoAccessDeniedError (REPO_ACCESS_DENIED)
+    for (const deniedStatus of [401, 403, 404]) {
+      let installationCalled = false
+      await expect(
+        mintEphemeralRepoCloneToken(
+          realUser,
+          'octodev/secret-repo',
+          cfg,
+          1_800_000_000_000,
+          (async (input: RequestInfo | URL) => {
+            const u = String(input)
+            if (u === 'https://api.github.com/repos/octodev/secret-repo') {
+              return Response.json({ id: 9, full_name: 'octodev/secret-repo', size: 42 })
+            }
+            if (u === 'https://api.github.com/repos/octodev/secret-repo/contents') {
+              return Response.json(
+                { message: 'Resource not accessible by personal access token' },
+                { status: deniedStatus }
+              )
+            }
+            installationCalled = true
+            return Response.json({ id: 1 })
+          }) as unknown as typeof fetch
+        )
+      ).rejects.toBeInstanceOf(RepoAccessDeniedError)
+      expect(installationCalled).toBe(false)
+    }
+
+    // 2. HTTP endpoint surfaces 403 REPO_ACCESS_DENIED when /contents returns 403
+    const s = await boot(
+      undefined,
+      {
+        githubAppId: '98765',
+        githubAppPrivateKeyPem: rsa.pkcs8Pem
+      },
+      (async (input: RequestInfo | URL) => {
+        const u = String(input)
+        if (u === 'https://api.github.com/user') {
+          return Response.json({ id: 88, login: 'octodev' })
+        }
+        if (u === 'https://api.github.com/repos/octodev/no-contents') {
+          return Response.json({ id: 10, full_name: 'octodev/no-contents', size: 12 })
+        }
+        if (u === 'https://api.github.com/repos/octodev/no-contents/contents') {
+          return Response.json({ message: 'Forbidden' }, { status: 403 })
+        }
+        return new Response('unexpected', { status: 500 })
+      }) as unknown as typeof fetch
+    )
+    const loginRes = await fetch(`${s.url}/v1/auth/token-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ githubToken: 'ghu_metadata_only' })
+    })
+    const { sessionToken } = (await loginRes.json()) as { sessionToken: string }
+    const deniedHttp = await fetch(`${s.url}/v1/github/repo-token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ repoFullName: 'octodev/no-contents' })
+    })
+    expect(deniedHttp.status).toBe(403)
+    expect(((await deniedHttp.json()) as { code: string }).code).toBe('REPO_ACCESS_DENIED')
+
+    // 3. Empty repo (404 on /contents with repoMeta.size === 0 OR message containing 'empty') succeeds!
+    for (const emptyCase of [
+      { size: 0, msg: 'Not Found' },
+      { size: 5, msg: 'This repository is empty.' }
+    ]) {
+      const mintedEmpty = await mintEphemeralRepoCloneToken(
+        realUser,
+        'octodev/empty-repo',
+        cfg,
+        1_800_000_000_000,
+        (async (input: RequestInfo | URL) => {
+          const u = String(input)
+          if (u === 'https://api.github.com/repos/octodev/empty-repo') {
+            return Response.json({ id: 11, full_name: 'octodev/empty-repo', size: emptyCase.size })
+          }
+          if (u === 'https://api.github.com/repos/octodev/empty-repo/contents') {
+            return Response.json({ message: emptyCase.msg }, { status: 404 })
+          }
+          if (u === 'https://api.github.com/repos/octodev/empty-repo/installation') {
+            return Response.json({ id: 7788 })
+          }
+          if (u === 'https://api.github.com/app/installations/7788/access_tokens') {
+            return Response.json({
+              token: 'ghs_empty_repo_ok',
+              expires_at: '2027-02-01T00:00:00Z'
+            })
+          }
+          return new Response('unexpected', { status: 500 })
+        }) as unknown as typeof fetch
+      )
+      expect(mintedEmpty.token).toBe('ghs_empty_repo_ok')
+    }
+  })
+
+  test('restricts OAuth bearer redirects to configured appPublicUrl in production and allows loopback only when enableDevAuth or loopback appPublicUrl (Finding 6)', async () => {
+    const prodApp = 'https://app.usetroupe.dev'
+
+    // Production (enableDevAuth = false): only exact appPublicUrl origin with safe path is allowed
+    expect(isAllowedOAuthRedirect('https://app.usetroupe.dev/', prodApp, false)).toBe(true)
+    expect(isAllowedOAuthRedirect('https://app.usetroupe.dev/projects/1', prodApp, false)).toBe(
+      true
+    )
+    expect(isAllowedOAuthRedirect('https://app.usetroupe.dev//evil.com', prodApp, false)).toBe(
+      false
+    )
+    expect(isAllowedOAuthRedirect('https://app.usetroupe.dev/\\evil.com', prodApp, false)).toBe(
+      false
+    )
+    expect(
+      isAllowedOAuthRedirect('https://attacker@app.usetroupe.dev/projects', prodApp, false)
+    ).toBe(false)
+    expect(isAllowedOAuthRedirect('https://tunnel.host.usetroupe.dev/', prodApp, false)).toBe(false)
+    expect(isAllowedOAuthRedirect('https://other.gnoviawan.workers.dev/', prodApp, false)).toBe(
+      false
+    )
+    expect(isAllowedOAuthRedirect('http://127.0.0.1:9999/steal', prodApp, false)).toBe(false)
+    expect(isAllowedOAuthRedirect('http://localhost:5173/', prodApp, false)).toBe(false)
+    expect(isAllowedOAuthRedirect('http://[::1]:5173/', prodApp, false)).toBe(false)
+
+    // Dev auth enabled (enableDevAuth = true): loopback HTTP ports are allowed, external origins still blocked
+    expect(isAllowedOAuthRedirect('http://127.0.0.1:4123/cb', prodApp, true)).toBe(true)
+    expect(isAllowedOAuthRedirect('http://localhost:5173/cb', prodApp, true)).toBe(true)
+    expect(isAllowedOAuthRedirect('http://[::1]:8080/cb', prodApp, true)).toBe(true)
+    expect(isAllowedOAuthRedirect('https://evil.example.com/cb', prodApp, true)).toBe(false)
+
+    // Loopback appPublicUrl with enableDevAuth = false also permits loopback origins
+    expect(isAllowedOAuthRedirect('http://127.0.0.1:4123/cb', 'http://localhost:5173', false)).toBe(
+      true
+    )
+  })
+
+  test('binds relay sockets to host publicSpki, disconnects host socket on unlink, handles dropped Bun sends, and enforces single-use host relay upgrade proofs (Findings 7, 8, 9, 10)', async () => {
+    // 1. wrapBunRelaySocket throws on res === 0 for non-empty frames, allows -1 backpressure and empty frames, and preserves identity
+    let nextSendResult = 10
+    const rawBunWs = {
+      send: (_data: string | Uint8Array) => nextSendResult,
+      close: () => {}
+    }
+    const wrapped1 = wrapBunRelaySocket(rawBunWs)
+    const wrapped2 = wrapBunRelaySocket(rawBunWs)
+    expect(wrapped1).toBe(wrapped2)
+
+    nextSendResult = -1
+    expect(() => wrapped1.send('backpressure-queued')).not.toThrow()
+    nextSendResult = 0
+    expect(() => wrapped1.send('')).not.toThrow()
+    expect(() => wrapped1.send(new Uint8Array(0))).not.toThrow()
+    expect(() => wrapped1.send('dropped-payload')).toThrow(/WebSocket send dropped by transport/)
+    expect(() => wrapped1.send(new Uint8Array([1, 2, 3]))).toThrow(
+      /WebSocket send dropped by transport/
+    )
+
+    // 2. HostRelayRoom rejects forwardHttp (503 HOST_OFFLINE) and attachClient (1013) when connected socket's publicSpki mismatches expectedPublicSpki
+    const spkiRoom = new HostRelayRoom('spki-host')
+    const staleHostClosed: Array<{ code?: number; reason?: string }> = []
+    const staleSock: RelaySocketLike = {
+      send: () => {},
+      close: (code, reason) => staleHostClosed.push({ code, reason })
+    }
+    spkiRoom.attachHost(staleSock, 'spki_old_registration')
+
+    const mismatchHttp = await spkiRoom.forwardHttp(
+      new Request('http://localhost/projects'),
+      '/projects',
+      'spki_new_registration'
+    )
+    expect(mismatchHttp.status).toBe(503)
+    expect(((await mismatchHttp.json()) as { code: string }).code).toBe('HOST_OFFLINE')
+
+    const clientClosed: Array<{ code?: number; reason?: string }> = []
+    const rejectedChannel = spkiRoom.attachClient(
+      { send: () => {}, close: (code, reason) => clientClosed.push({ code, reason }) },
+      '/ws',
+      'spki_new_registration'
+    )
+    expect(rejectedChannel).toBeNull()
+    expect(clientClosed).toEqual([{ code: 1013, reason: 'host offline' }])
+
+    // Matching expectedPublicSpki succeeds, and disconnectHost closes host socket with 1000 'host_unlinked'
+    const acceptedChannel = spkiRoom.attachClient(
+      { send: () => {}, close: () => {} },
+      '/ws',
+      'spki_old_registration'
+    )
+    expect(acceptedChannel).toBeTruthy()
+    spkiRoom.disconnectHost()
+    expect(staleHostClosed).toEqual([{ code: 1000, reason: 'host_unlinked' }])
+    expect(spkiRoom.isHostConnected()).toBe(false)
+
+    // 3. Live Bun server: single-use host relay upgrade proof rejects replay with 401, and DELETE /v1/hosts/:id closes live host WS with 1000 'host_unlinked'
+    const s = await boot()
+    const auth = await loginDev(s, 'relay-owner', 601)
+    const linked = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'live-relay-host',
+      'Live Relay Host',
+      { e2eeOnly: true }
+    )
+    expect(linked.res.status).toBe(200)
+
+    const wsBase = s.url.replace('http://', 'ws://')
+    const ts = currentNow
+    const sig = await signP256Transcript(
+      linked.hostKeys.privatePkcs8,
+      hostRelayAuthTranscript('live-relay-host', ts)
+    )
+    const signedUpgradePath = `/v1/relay/live-relay-host/host?ts=${ts}&sig=${encodeURIComponent(sig)}`
+
+    const hostWs = new WebSocket(`${wsBase}${signedUpgradePath}`)
+    const hostClosedPromise = new Promise<{ code: number; reason: string }>((resolveClose) => {
+      hostWs.onclose = (ev) => resolveClose({ code: ev.code, reason: ev.reason })
+    })
+    await new Promise<void>((resolveOpen, rejectOpen) => {
+      hostWs.onopen = () => resolveOpen()
+      hostWs.onerror = () => rejectOpen(new Error('hostWs open failed'))
+    })
+    expect(s.runtime.relayHub.isHostConnected('live-relay-host', linked.hostKeys.publicSpki)).toBe(
+      true
+    )
+
+    // Replaying the exact same signed upgrade URL MUST be rejected with 401!
+    const replayUpgradeRes = await fetch(`${s.url}${signedUpgradePath}`, {
+      headers: {
+        Upgrade: 'websocket',
+        Connection: 'Upgrade',
+        'Sec-WebSocket-Key': btoa('0123456789abcdef'),
+        'Sec-WebSocket-Version': '13'
+      }
+    })
+    expect(replayUpgradeRes.status).toBe(401)
+
+    // Unlinking host via DELETE /v1/hosts/live-relay-host immediately disconnects live host socket with 1000 'host_unlinked'
+    const delRes = await fetch(`${s.url}/v1/hosts/live-relay-host`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${auth.sessionToken}` }
+    })
+    expect(delRes.status).toBe(200)
+    const closedEvent = await hostClosedPromise
+    expect(closedEvent.code).toBe(1000)
+    expect(closedEvent.reason).toBe('host_unlinked')
+    expect(s.runtime.relayHub.isHostConnected('live-relay-host')).toBe(false)
+
+    // 4. Worker edge: single-use relay proof consumption, x-troupe-expected-host-spki mismatch -> 503 HOST_OFFLINE, and DELETE /v1/hosts/:id -> /__internal/disconnect
+    const doSqlite = new Database(':memory:')
+    const workerHostKeysA = await generateP256KeyPair()
+    const workerHostKeysB = await generateP256KeyPair()
+    let disconnectCalls = 0
+    const relayDo = new RelayHostRoom({
+      id: { toString: () => 'w-relay' },
+      storage: {
+        sql: { exec: () => ({ toArray: () => [] }) },
+        transactionSync: (fn) => fn()
+      }
+    })
+    let cpRoom!: ControlPlaneRoom
+    const workerEnv: WorkerEnv = {
+      TOKEN_ENCRYPTION_SECRET: 'worker_secret_key_material',
+      ENABLE_DEV_AUTH: 'true',
+      CONTROL_PLANE: {
+        idFromName: (n) => n,
+        get: () => ({ fetch: (req) => cpRoom.fetch(req) })
+      },
+      RELAY_ROOMS: {
+        idFromName: (n) => n,
+        get: () => ({
+          fetch: async (req) => {
+            if (new URL(req.url).pathname === '/__internal/disconnect') {
+              disconnectCalls++
+            }
+            return relayDo.fetch(req)
+          }
+        })
+      }
+    }
+    cpRoom = new ControlPlaneRoom(
+      {
+        id: { toString: () => 'global' },
+        storage: {
+          sql: {
+            exec: (q: string, ...bindings: unknown[]) => {
+              const stmt = doSqlite.query(q)
+              const upper = q.trimStart().toUpperCase()
+              if (upper.startsWith('SELECT') || upper.startsWith('PRAGMA')) {
+                const rows = stmt.all(...(bindings as never[])) as Record<string, unknown>[]
+                return { toArray: () => rows }
+              }
+              const res = stmt.run(...(bindings as never[]))
+              return { rowsWritten: res.changes, toArray: () => [] }
+            }
+          },
+          transactionSync: <T>(fn: () => T) =>
+            doSqlite.inTransaction
+              ? doSqlite.transaction(fn)()
+              : doSqlite.transaction(fn).immediate()
+        }
+      },
+      workerEnv
+    )
+
+    try {
+      const wLogin = await workerEntry.fetch(
+        new Request('https://connect.usetroupe.dev/v1/auth/token-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ devLogin: 'wuser', devUserId: 707 })
+        }),
+        workerEnv
+      )
+      const { sessionToken: wSession } = (await wLogin.json()) as { sessionToken: string }
+
+      const wNow = Date.now()
+      const wLinkSigA = await signP256Transcript(
+        workerHostKeysA.privatePkcs8,
+        hostAttestationTranscript('w-relay', 707, wNow)
+      )
+      const wLinkRes = await workerEntry.fetch(
+        new Request('https://connect.usetroupe.dev/v1/hosts/link', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${wSession}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            hostId: 'w-relay',
+            displayName: 'Worker Relay Box',
+            publicSpki: workerHostKeysA.publicSpki,
+            timestampMs: wNow,
+            signature: wLinkSigA
+          })
+        }),
+        workerEnv
+      )
+      expect(wLinkRes.status).toBe(200)
+
+      // Attach host socket under workerHostKeysA via workerEntry, then verify second replay fails with 401
+      const prevWsPair = (globalThis as Record<string, unknown>).WebSocketPair
+      const workerHostCloses: Array<{ code?: number; reason?: string }> = []
+      ;(globalThis as Record<string, unknown>).WebSocketPair = class {
+        0 = {}
+        1 = {
+          accept: () => {},
+          send: () => {},
+          close: (code?: number, reason?: string) => workerHostCloses.push({ code, reason }),
+          addEventListener: () => {}
+        }
+      }
+      try {
+        const wRelaySig = await signP256Transcript(
+          workerHostKeysA.privatePkcs8,
+          hostRelayAuthTranscript('w-relay', wNow)
+        )
+        const upgradeUrl = `https://connect.usetroupe.dev/v1/relay/w-relay/host?ts=${wNow}&sig=${encodeURIComponent(wRelaySig)}`
+        // First upgrade consumes proof (Bun throws on status 101 construction AFTER proof consumption + attachHost)
+        await workerEntry
+          .fetch(new Request(upgradeUrl, { headers: { Upgrade: 'websocket' } }), workerEnv)
+          .catch(() => null)
+
+        // Second upgrade with identical proof MUST return 401 before touching WebSocketPair!
+        const workerReplay = await workerEntry.fetch(
+          new Request(upgradeUrl, { headers: { Upgrade: 'websocket' } }),
+          workerEnv
+        )
+        expect(workerReplay.status).toBe(401)
+
+        // Simulate DB host row re-registered with workerHostKeysB while stale socket A is still in RelayHostRoom:
+        // relayed HTTP MUST return 503 HOST_OFFLINE rather than forwarding to socket A!
+        doSqlite
+          .query('UPDATE hosts SET public_spki = ? WHERE host_id = ?')
+          .run(workerHostKeysB.publicSpki, 'w-relay')
+        const staleRelayHttp = await workerEntry.fetch(
+          new Request('https://connect.usetroupe.dev/v1/relay/w-relay/projects', {
+            headers: { 'X-Troupe-Connect-Authorization': `Bearer ${wSession}` }
+          }),
+          workerEnv
+        )
+        expect(staleRelayHttp.status).toBe(503)
+        expect(((await staleRelayHttp.json()) as { code: string }).code).toBe('HOST_OFFLINE')
+
+        // DELETE /v1/hosts/w-relay through workerEntry sends /__internal/disconnect and closes live socket with 1000 'host_unlinked'
+        const wDel = await workerEntry.fetch(
+          new Request('https://connect.usetroupe.dev/v1/hosts/w-relay', {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${wSession}` }
+          }),
+          workerEnv
+        )
+        expect(wDel.status).toBe(200)
+        expect(disconnectCalls).toBe(1)
+        expect(workerHostCloses).toEqual([{ code: 1000, reason: 'host_unlinked' }])
+      } finally {
+        ;(globalThis as Record<string, unknown>).WebSocketPair = prevWsPair
+      }
+    } finally {
+      doSqlite.close()
+    }
+  })
+
+  test('preserves cleanup IDs in RelayOnlyTunnelProvider, reconciles lost Cloudflare POST creates, bounds Cloudflare API timeouts, and recovers partially reaped idle tunnels on heartbeat (Findings 11, 12, 13, 14)', async () => {
+    // 1. Finding 11: RelayOnlyTunnelProvider.deprovision throws instead of silently wiping tunnel/DNS IDs
+    const relayOnly = new RelayOnlyTunnelProvider()
+    await expect(
+      relayOnly.deprovision({ tunnelId: 'tun_keep', dnsRecordId: 'dns_keep' })
+    ).rejects.toThrow(/requires Cloudflare credentials/)
+
+    // 2. Finding 12: Lost POST responses during tunnel creation or DNS creation are reconciled via GET lookup and deprovisioned/orphaned
+    const reconciledDeletes: string[] = []
+    let createdTunnelName = ''
+    const lostTunnelPostProvider = new CloudflareApiTunnelProvider({
+      apiToken: 'cf_tok',
+      accountId: 'acc_1',
+      zoneId: 'zone_1',
+      tunnelDomain: 'host.usetroupe.dev',
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input)
+        const method = init?.method ?? 'GET'
+        if (method === 'POST' && u.endsWith('/cfd_tunnel')) {
+          createdTunnelName = (JSON.parse(String(init?.body)) as { name: string }).name
+          throw new Error('socket reset after Cloudflare created tunnel')
+        }
+        if (method === 'GET' && u.includes('/cfd_tunnel?name=')) {
+          expect(u).toContain(`name=${encodeURIComponent(createdTunnelName)}&is_deleted=false`)
+          return Response.json({
+            success: true,
+            result: [{ id: 'tun_recovered_1', name: createdTunnelName }]
+          })
+        }
+        if (method === 'DELETE') {
+          reconciledDeletes.push(u)
+          return Response.json({ success: true })
+        }
+        return new Response('unexpected', { status: 500 })
+      }) as unknown as typeof fetch
+    })
+    await expect(
+      lostTunnelPostProvider.provision({ githubUserId: 1, hostId: 'lost-tun' })
+    ).rejects.toThrow(/socket reset/)
+    expect(reconciledDeletes.some((u) => u.includes('/cfd_tunnel/tun_recovered_1'))).toBe(true)
+
+    const reconciledDnsDeletes: string[] = []
+    let createdDnsHostname = ''
+    const lostDnsPostProvider = new CloudflareApiTunnelProvider({
+      apiToken: 'cf_tok',
+      accountId: 'acc_1',
+      zoneId: 'zone_1',
+      tunnelDomain: 'host.usetroupe.dev',
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input)
+        const method = init?.method ?? 'GET'
+        if (method === 'POST' && u.endsWith('/cfd_tunnel')) {
+          return Response.json({ success: true, result: { id: 'tun_recovered_2', token: 'tok' } })
+        }
+        if (method === 'PUT' && u.endsWith('/configurations')) {
+          return Response.json({ success: true })
+        }
+        if (method === 'POST' && u.endsWith('/dns_records')) {
+          createdDnsHostname = (JSON.parse(String(init?.body)) as { name: string }).name
+          throw new Error('socket reset after Cloudflare created DNS CNAME')
+        }
+        if (method === 'GET' && u.includes('/dns_records?type=CNAME&name=')) {
+          expect(u).toContain(`name=${encodeURIComponent(createdDnsHostname)}`)
+          return Response.json({
+            success: true,
+            result: [{ id: 'dns_recovered_2', name: createdDnsHostname }]
+          })
+        }
+        if (method === 'DELETE') {
+          reconciledDnsDeletes.push(u)
+          return Response.json({ success: true })
+        }
+        return new Response('unexpected', { status: 500 })
+      }) as unknown as typeof fetch
+    })
+    await expect(
+      lostDnsPostProvider.provision({ githubUserId: 1, hostId: 'lost-dns' })
+    ).rejects.toThrow(/socket reset/)
+    expect(reconciledDnsDeletes.some((u) => u.includes('/dns_records/dns_recovered_2'))).toBe(true)
+    expect(reconciledDnsDeletes.some((u) => u.includes('/cfd_tunnel/tun_recovered_2'))).toBe(true)
+
+    // 3. Finding 13: Hung Cloudflare API fetch / response body stream times out and preserves remaining IDs
+    let abortedBySignal = false
+    const timeoutProvider = new CloudflareApiTunnelProvider({
+      apiToken: 'cf_tok',
+      accountId: 'acc_1',
+      zoneId: 'zone_1',
+      tunnelDomain: 'host.usetroupe.dev',
+      requestTimeoutMs: 30,
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input)
+        if (u.includes('/dns_records/')) {
+          return Response.json({ success: true })
+        }
+        init?.signal?.addEventListener('abort', () => {
+          abortedBySignal = true
+        })
+        return new Promise<Response>(() => {})
+      }) as unknown as typeof fetch
+    })
+    await expect(
+      timeoutProvider.deprovision({ tunnelId: 'tun_hung', dnsRecordId: 'dns_ok' })
+    ).rejects.toMatchObject({ dnsDeleted: true } satisfies Partial<TunnelDeprovisionError>)
+    expect(abortedBySignal).toBe(true)
+
+    // 4. Finding 14 (and Finding 11 reaper interaction):
+    //    - If RelayOnlyTunnelProvider fails BEFORE deleting DNS, host's managed tunnel row stays intact!
+    //    - If DNS WAS deleted and tunnel delete failed, reaper enqueues remaining tunnelId into orphan_tunnels AND clears host's managed tunnel so heartbeat provisions a fresh tunnel + DNS!
+    const fakeTunnels = new FakeTunnelProvider()
+    const s = await boot(fakeTunnels)
+    const auth = await loginDev(s, 'reap-owner', 808)
+    const linked = await linkHost(
+      s,
+      auth.sessionToken,
+      auth.user.githubUserId,
+      'idle-recover-host',
+      'Idle Recover Host',
+      { e2eeOnly: false }
+    )
+    expect(linked.res.status).toBe(200)
+    const { hostLinkToken } = (await linked.res.json()) as { hostLinkToken: string }
+    const origHostRow = s.runtime.store.getHost('idle-recover-host')!
+    expect(origHostRow.managedTunnelId).toBe('tun_idle-recover-host_1')
+    expect(origHostRow.managedDnsRecordId).toBe('dns_idle-recover-host_1')
+
+    currentNow += IDLE_TUNNEL_REAP_MS + 5_000
+
+    // Missing Cloudflare credentials (RelayOnlyTunnelProvider) during reap MUST keep host's tunnel & DNS IDs intact!
+    await reapIdleTunnels(
+      s.runtime.store,
+      relayOnly,
+      currentNow,
+      IDLE_TUNNEL_REAP_MS,
+      s.runtime.hostLocks
+    )
+    const afterRelayOnlyReap = s.runtime.store.getHost('idle-recover-host')!
+    expect(afterRelayOnlyReap.managedTunnelId).toBe('tun_idle-recover-host_1')
+    expect(afterRelayOnlyReap.managedDnsRecordId).toBe('dns_idle-recover-host_1')
+    expect(s.runtime.store.listOrphanTunnels()).toHaveLength(0)
+
+    // Partial deletion (DNS deleted, tunnel delete fails): moves remaining tunnelId to orphan_tunnels and clears host's managed tunnel!
+    fakeTunnels.onDeprovision = () => {
+      throw new TunnelDeprovisionError('Cloudflare tunnel deletion 502 after DNS deleted', true)
+    }
+    await reapIdleTunnels(
+      s.runtime.store,
+      fakeTunnels,
+      currentNow,
+      IDLE_TUNNEL_REAP_MS,
+      s.runtime.hostLocks
+    )
+    const afterPartialReap = s.runtime.store.getHost('idle-recover-host')!
+    expect(afterPartialReap.managedTunnelId).toBeNull()
+    expect(afterPartialReap.managedDnsRecordId).toBeNull()
+    expect(afterPartialReap.managedTunnelToken).toBeNull()
+    expect(s.runtime.store.listOrphanTunnels()).toEqual([
+      { tunnelId: 'tun_idle-recover-host_1', dnsRecordId: null }
+    ])
+
+    // When the host returns with a heartbeat, it gets a brand-new tunnel + DNS allocation instead of a dead DNS-less hostname!
+    const hbRes = await fetch(`${s.url}/v1/hosts/heartbeat`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${hostLinkToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ hostId: 'idle-recover-host' })
+    })
+    expect(hbRes.status).toBe(200)
+    const hbJson = (await hbRes.json()) as {
+      managedHostname: string | null
+      managedTunnelToken: string | null
+    }
+    expect(hbJson.managedHostname).toBe('idle-recover-host.host.usetroupe.dev')
+    expect(hbJson.managedTunnelToken).toBe('cf_tok_idle-recover-host_2')
+    expect(s.runtime.store.getHost('idle-recover-host')?.managedTunnelId).toBe(
+      'tun_idle-recover-host_2'
+    )
+    expect(s.runtime.store.getHost('idle-recover-host')?.managedDnsRecordId).toBe(
+      'dns_idle-recover-host_2'
+    )
+
+    // Next reaper pass finishes deleting the orphaned old tunnel without touching the host's fresh active tunnel!
+    fakeTunnels.onDeprovision = undefined
+    const reapedOrphans = await reapIdleTunnels(
+      s.runtime.store,
+      fakeTunnels,
+      currentNow,
+      IDLE_TUNNEL_REAP_MS,
+      s.runtime.hostLocks
+    )
+    expect(reapedOrphans).toBe(1)
+    expect(fakeTunnels.deprovisioned).toContain('tun_idle-recover-host_1')
+    expect(fakeTunnels.deprovisioned).not.toContain('tun_idle-recover-host_2')
+    expect(s.runtime.store.listOrphanTunnels()).toHaveLength(0)
   })
 })

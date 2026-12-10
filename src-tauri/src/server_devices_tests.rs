@@ -39,6 +39,7 @@ fn fixture_device() -> Device {
         revoked: false,
         approval_code_hash: Some(APPROVAL_HASH_SECRET.into()),
         origin: DeviceOrigin::Paired,
+        legacy_device_id: None,
     }
 }
 

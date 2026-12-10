@@ -81,6 +81,7 @@ import { usePersistenceErrorToasts } from './hooks/use-persistence-error-toasts'
 import { usePreventFileDropNavigation } from './hooks/use-prevent-file-drop-navigation'
 import { usePreventNativeContextMenu } from './hooks/use-prevent-native-context-menu'
 import { useProjectRegistry } from './hooks/use-project-registry'
+import { usePushDeepLink } from './hooks/use-push-deep-link'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
@@ -203,6 +204,7 @@ function AppEffects(): null {
   // waiting), gated on the user not already watching the chat. Mounted on
   // both renderer roots for parity.
   useChatNotifications()
+  usePushDeepLink()
   // A Claude chat at its account's limit continues on another account, even
   // off screen. Mounted on both renderer roots for parity.
   useClaudeLimitActions()

@@ -10,7 +10,7 @@ import {
   handleConnectHttp,
   stripConnectRelayHeaders
 } from './app'
-import { hostRelayAuthTranscript, verifyP256Transcript } from './crypto'
+import { hostRelayAuthTranscript, sha256B64Url, verifyP256Transcript } from './crypto'
 import { HostRelayRoom, NULL_BODY_STATUSES, RelayRoomHub } from './relay-room'
 import { ConnectStore, type SqlDriver, type SqlParam } from './store-core'
 import { createTunnelProvider, reapIdleTunnels } from './tunnels'
@@ -20,6 +20,9 @@ import {
   IDLE_TUNNEL_REAP_MS,
   RELAY_CONNECT_AUTH_HEADER
 } from './types'
+
+const INTERNAL_HOST_SPKI_HEADER = 'x-troupe-host-spki'
+const INTERNAL_EXPECTED_SPKI_HEADER = 'x-troupe-expected-host-spki'
 
 interface DoSqlCursor {
   readonly rowsWritten?: number
@@ -152,10 +155,14 @@ export class ControlPlaneRoom {
         store: this.store,
         tunnels,
         relayHub,
-        isHostRelayOnline: async (hostId: string) => {
+        isHostRelayOnline: async (hostId: string, expectedPublicSpki?: string) => {
           try {
             const stub = this.env.RELAY_ROOMS.get(this.env.RELAY_ROOMS.idFromName(hostId))
-            const res = await stub.fetch(new Request('https://relay.internal/__internal/status'))
+            const statusUrl = new URL('https://relay.internal/__internal/status')
+            if (expectedPublicSpki) {
+              statusUrl.searchParams.set('spki', expectedPublicSpki)
+            }
+            const res = await stub.fetch(new Request(statusUrl.toString()))
             if (!res.ok) return false
             const data = (await res.json()) as { connected?: boolean }
             return Boolean(data.connected)
@@ -180,6 +187,24 @@ export class ControlPlaneRoom {
     if (request.method === 'POST' && url.pathname.startsWith('/__internal/host-touch/')) {
       const hostId = decodeURIComponent(url.pathname.slice('/__internal/host-touch/'.length))
       this.store.touchHostLastSeen(hostId, Date.now())
+      return Response.json({ ok: true })
+    }
+
+    if (request.method === 'POST' && url.pathname === '/__internal/consume-relay-proof') {
+      const body = (await request.json().catch(() => ({}))) as {
+        hostId?: string
+        replayKey?: string
+        nowMs?: number
+      }
+      if (!body.hostId || !body.replayKey) {
+        return Response.json({ ok: false }, { status: 400 })
+      }
+      const nowMs =
+        typeof body.nowMs === 'number' && Number.isFinite(body.nowMs) ? body.nowMs : Date.now()
+      if (!this.store.consumeDpopJti(body.replayKey, nowMs, DPOP_SKEW_MS * 2)) {
+        return Response.json({ ok: false, code: 'REPLAYED_PROOF' }, { status: 401 })
+      }
+      this.store.touchHostLastSeen(body.hostId, nowMs)
       return Response.json({ ok: true })
     }
 
@@ -237,7 +262,13 @@ export class RelayHostRoom {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname === '/__internal/status') {
-      return Response.json({ connected: this.inner.isHostConnected() })
+      const expectedSpki = url.searchParams.get('spki') ?? undefined
+      return Response.json({ connected: this.inner.isHostConnected(expectedSpki) })
+    }
+
+    if (request.method === 'POST' && url.pathname === '/__internal/disconnect') {
+      this.inner.disconnectHost()
+      return Response.json({ ok: true })
     }
 
     if (request.method === 'OPTIONS') {
@@ -247,8 +278,9 @@ export class RelayHostRoom {
     const upgrade = request.headers.get('Upgrade')?.toLowerCase()
     if (upgrade === 'websocket') {
       const isHost = url.pathname.endsWith('/host')
-      if (!isHost && !this.inner.isHostConnected()) {
-        return new Response('Host relay tunnel offline', { status: 502 })
+      const expectedSpki = request.headers.get(INTERNAL_EXPECTED_SPKI_HEADER)?.trim() || undefined
+      if (!isHost && !this.inner.isHostConnected(expectedSpki)) {
+        return new Response('Host relay tunnel offline', { status: 503 })
       }
 
       const WebSocketPairCtor = (
@@ -262,7 +294,8 @@ export class RelayHostRoom {
       ;(serverSide as unknown as { accept(): void }).accept()
 
       if (isHost) {
-        this.inner.attachHost(serverSide)
+        const hostSpki = request.headers.get(INTERNAL_HOST_SPKI_HEADER)?.trim() || null
+        this.inner.attachHost(serverSide, hostSpki)
         serverSide.addEventListener('message', (ev) => {
           this.inner.onHostMessage(
             typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data as ArrayBuffer)
@@ -275,7 +308,7 @@ export class RelayHostRoom {
         serverSide.addEventListener('error', () => this.inner.detachHost(serverSide))
       } else {
         const target = url.pathname.endsWith('/terminal/ws') ? '/terminal/ws' : '/ws'
-        const channelId = this.inner.attachClient(serverSide, target)
+        const channelId = this.inner.attachClient(serverSide, target, expectedSpki)
         if (channelId) {
           serverSide.addEventListener('message', (ev) => {
             this.inner.onClientMessage(
@@ -296,13 +329,19 @@ export class RelayHostRoom {
       } as unknown as ResponseInit)
     }
 
+    const expectedSpki = request.headers.get(INTERNAL_EXPECTED_SPKI_HEADER)?.trim() || undefined
+    const cleanHeaders = new Headers(request.headers)
+    cleanHeaders.delete(INTERNAL_HOST_SPKI_HEADER)
+    cleanHeaders.delete(INTERNAL_EXPECTED_SPKI_HEADER)
+    const cleanReq = new Request(request, { headers: cleanHeaders })
+
     // Strip `/v1/relay/<hostId>` prefix before forwarding HTTP over the host relay room
     const rest = url.pathname.startsWith('/v1/relay/')
       ? url.pathname.slice('/v1/relay/'.length)
       : url.pathname
     const slash = rest.indexOf('/')
     const subpath = (slash === -1 ? '/' : rest.slice(slash)) + url.search
-    const res = await this.inner.forwardHttp(request, subpath)
+    const res = await this.inner.forwardHttp(cleanReq, subpath, expectedSpki)
     const mergedHeaders = new Headers(res.headers)
     for (const [k, v] of Object.entries(connectCorsHeaders(request))) mergedHeaders.set(k, v)
     const body = NULL_BODY_STATUSES.has(res.status) ? null : res.body
@@ -336,14 +375,18 @@ export default {
       const upgrade = request.headers.get('Upgrade')?.toLowerCase()
 
       if (upgrade === 'websocket') {
+        const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))
+        const roomHeaders = new Headers(request.headers)
+        roomHeaders.delete(INTERNAL_HOST_SPKI_HEADER)
+        roomHeaders.delete(INTERNAL_EXPECTED_SPKI_HEADER)
+
         if (suffix === '/host') {
           const ts = Number(url.searchParams.get('ts') ?? '0')
           const sig = url.searchParams.get('sig') ?? ''
           const nowMs = Date.now()
-          if (!ts || !sig || Math.abs(nowMs - ts) > DPOP_SKEW_MS) {
+          if (!Number.isFinite(ts) || !ts || !sig || Math.abs(nowMs - ts) > DPOP_SKEW_MS) {
             return new Response('Unauthorized host relay auth', { status: 401 })
           }
-          const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))
           const keyRes = await cpStub.fetch(
             new Request(`https://cp.internal/__internal/host-key/${encodeURIComponent(hostId)}`)
           )
@@ -359,16 +402,32 @@ export default {
           if (!valid) {
             return new Response('Invalid host relay signature', { status: 401 })
           }
-          await cpStub.fetch(
-            new Request(`https://cp.internal/__internal/host-touch/${encodeURIComponent(hostId)}`, {
-              method: 'POST'
+          const replayKey = `rha:${await sha256B64Url(`relay-host-auth:${hostId}:${ts}:${sig}`)}`
+          const consumeRes = await cpStub.fetch(
+            new Request('https://cp.internal/__internal/consume-relay-proof', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ hostId, replayKey, nowMs })
             })
           )
-        } else if (suffix !== '/ws' && suffix !== '/terminal/ws') {
+          if (!consumeRes.ok) {
+            return new Response('Replayed host relay signature', { status: 401 })
+          }
+          roomHeaders.set(INTERNAL_HOST_SPKI_HEADER, publicSpki)
+        } else if (suffix === '/ws' || suffix === '/terminal/ws') {
+          const keyRes = await cpStub.fetch(
+            new Request(`https://cp.internal/__internal/host-key/${encodeURIComponent(hostId)}`)
+          )
+          if (!keyRes.ok) {
+            return new Response('Host relay tunnel offline', { status: 503 })
+          }
+          const { publicSpki } = (await keyRes.json()) as { publicSpki: string }
+          roomHeaders.set(INTERNAL_EXPECTED_SPKI_HEADER, publicSpki)
+        } else {
           return new Response('Invalid relay websocket target', { status: 404 })
         }
         const roomStub = env.RELAY_ROOMS.get(env.RELAY_ROOMS.idFromName(hostId))
-        return roomStub.fetch(request)
+        return roomStub.fetch(new Request(request, { headers: roomHeaders }))
       }
 
       // Non-WebSocket relayed HTTP: verify account ownership & E2EE policy at edge before touching RelayHostRoom
@@ -405,14 +464,31 @@ export default {
           }
         )
       }
+      const authVerdict = (await authRes.json().catch(() => ({}))) as {
+        hostPublicSpki?: string
+      }
 
       const sanitized = stripConnectRelayHeaders(request)
+      const roomHeaders = new Headers(sanitized.headers)
+      if (authVerdict.hostPublicSpki) {
+        roomHeaders.set(INTERNAL_EXPECTED_SPKI_HEADER, authVerdict.hostPublicSpki)
+      }
       const roomStub = env.RELAY_ROOMS.get(env.RELAY_ROOMS.idFromName(hostId))
-      return roomStub.fetch(sanitized)
+      return roomStub.fetch(new Request(sanitized, { headers: roomHeaders }))
     }
 
     const cpStub = env.CONTROL_PLANE.get(env.CONTROL_PLANE.idFromName('global'))
-    return cpStub.fetch(request)
+    const res = await cpStub.fetch(request)
+    if (request.method === 'DELETE' && url.pathname.startsWith('/v1/hosts/') && res.ok) {
+      const hostId = decodeURIComponent(url.pathname.slice('/v1/hosts/'.length))
+      if (hostId) {
+        const roomStub = env.RELAY_ROOMS.get(env.RELAY_ROOMS.idFromName(hostId))
+        await roomStub
+          .fetch(new Request('https://relay.internal/__internal/disconnect', { method: 'POST' }))
+          .catch(() => null)
+      }
+    }
+    return res
   },
 
   async scheduled(_event: unknown, env: WorkerEnv): Promise<void> {

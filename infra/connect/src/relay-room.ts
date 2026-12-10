@@ -44,13 +44,18 @@ export class RelayRoomHub {
     return r
   }
 
-  isHostConnected(hostId: string): boolean {
-    return this.rooms.get(hostId)?.isHostConnected() ?? false
+  isHostConnected(hostId: string, expectedPublicSpki?: string): boolean {
+    return this.rooms.get(hostId)?.isHostConnected(expectedPublicSpki) ?? false
+  }
+
+  disconnectHost(hostId: string): void {
+    this.rooms.get(hostId)?.disconnectHost()
   }
 }
 
 export class HostRelayRoom {
   private hostSocket: RelaySocketLike | null = null
+  private hostPublicSpki: string | null = null
   private readonly channels = new Map<string, RelaySocketLike>()
   private readonly pendingHttp = new Map<string, PendingHttp>()
   /** Optional wire tap used only in E2EE verification tests to prove zero plaintext crosses the relay. */
@@ -58,11 +63,19 @@ export class HostRelayRoom {
 
   constructor(readonly hostId: string) {}
 
-  isHostConnected(): boolean {
-    return this.hostSocket !== null
+  isHostConnected(expectedPublicSpki?: string): boolean {
+    if (this.hostSocket === null) return false
+    if (expectedPublicSpki !== undefined && this.hostPublicSpki !== expectedPublicSpki) {
+      return false
+    }
+    return true
   }
 
-  attachHost(ws: RelaySocketLike): void {
+  getHostPublicSpki(): string | null {
+    return this.hostPublicSpki
+  }
+
+  attachHost(ws: RelaySocketLike, publicSpki: string | null = null): void {
     if (this.hostSocket && this.hostSocket !== ws) {
       const prev = this.hostSocket
       this.detachHost(prev)
@@ -73,11 +86,24 @@ export class HostRelayRoom {
       }
     }
     this.hostSocket = ws
+    this.hostPublicSpki = publicSpki
+  }
+
+  disconnectHost(): void {
+    const sock = this.hostSocket
+    if (!sock) return
+    this.detachHost(sock)
+    try {
+      sock.close(1000, 'host_unlinked')
+    } catch {
+      // ignore
+    }
   }
 
   detachHost(ws: RelaySocketLike): void {
     if (this.hostSocket !== ws) return
     this.hostSocket = null
+    this.hostPublicSpki = null
     for (const [, client] of this.channels) {
       try {
         client.close(1012, 'host relay disconnected')
@@ -172,8 +198,12 @@ export class HostRelayRoom {
     }
   }
 
-  attachClient(ws: RelaySocketLike, target: '/ws' | '/terminal/ws'): string | null {
-    if (!this.hostSocket) {
+  attachClient(
+    ws: RelaySocketLike,
+    target: '/ws' | '/terminal/ws',
+    expectedPublicSpki?: string
+  ): string | null {
+    if (!this.isHostConnected(expectedPublicSpki)) {
       ws.close(1013, 'host offline')
       return null
     }
@@ -202,11 +232,15 @@ export class HostRelayRoom {
     this.sendToHost({ type: 'ws_close', channelId })
   }
 
-  async forwardHttp(request: Request, subpathAndSearch: string): Promise<Response> {
-    if (!this.hostSocket) {
+  async forwardHttp(
+    request: Request,
+    subpathAndSearch: string,
+    expectedPublicSpki?: string
+  ): Promise<Response> {
+    if (!this.isHostConnected(expectedPublicSpki)) {
       return new Response(
         JSON.stringify({ success: false, error: 'Host tunnel offline', code: 'HOST_OFFLINE' }),
-        { status: 502, headers: { 'Content-Type': 'application/json' } }
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
       )
     }
     const reqId = randomToken(12)

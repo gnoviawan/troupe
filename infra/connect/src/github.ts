@@ -17,6 +17,11 @@ export interface MintedRepoCloneToken {
   cloneBaseUrl?: string
 }
 
+export class RepoAccessDeniedError extends Error {
+  readonly code = 'REPO_ACCESS_DENIED'
+  readonly status = 403
+}
+
 const DEFAULT_DEV_REPOS: DevRepoSeed[] = [
   {
     fullName: 'gnoviawan/troupe',
@@ -132,20 +137,44 @@ export async function mintEphemeralRepoCloneToken(
   const encodedRepo = encodeURIComponent(repoName)
   const oneHourMs = 60 * 60 * 1000
 
-  // Real GitHub user token: verify user repo access, then mint a single-repo read-only GitHub App installation token.
+  // Real GitHub user token: verify user repo + contents read access, then mint a single-repo read-only GitHub App installation token.
   if (user.githubAccessToken && !user.githubAccessToken.startsWith('dev_tok_')) {
-    const checkRes = await fetchImpl(
-      `https://api.github.com/repos/${encodedOwner}/${encodedRepo}`,
-      {
-        headers: {
-          Authorization: `Bearer ${user.githubAccessToken}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'Troupe-Connect/0.1'
+    const apiBase = 'https://api.github.com'
+    const userHeaders = {
+      Authorization: `Bearer ${user.githubAccessToken}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Troupe-Connect/0.1'
+    }
+    const checkRes = await fetchImpl(`${apiBase}/repos/${encodedOwner}/${encodedRepo}`, {
+      headers: userHeaders
+    })
+    if (!checkRes.ok) {
+      throw new RepoAccessDeniedError(
+        `Repository '${trimmed}' is not accessible (${checkRes.status})`
+      )
+    }
+    const repoMeta = (await checkRes.json().catch(() => null)) as { size?: unknown } | null
+
+    const contentsRes = await fetchImpl(
+      `${apiBase}/repos/${encodedOwner}/${encodedRepo}/contents`,
+      { headers: userHeaders }
+    )
+    if (contentsRes.status !== 200) {
+      let isEmptyRepo404 = false
+      if (contentsRes.status === 404) {
+        const errBody = (await contentsRes.json().catch(() => null)) as {
+          message?: unknown
+        } | null
+        const errMsg = typeof errBody?.message === 'string' ? errBody.message.toLowerCase() : ''
+        if (repoMeta?.size === 0 || errMsg.includes('empty')) {
+          isEmptyRepo404 = true
         }
       }
-    )
-    if (!checkRes.ok) {
-      throw new Error(`Repository '${trimmed}' is not accessible (${checkRes.status})`)
+      if (!isEmptyRepo404) {
+        throw new RepoAccessDeniedError(
+          `Repository '${trimmed}' contents read access denied (${contentsRes.status})`
+        )
+      }
     }
 
     const appId = config.githubAppId?.trim()

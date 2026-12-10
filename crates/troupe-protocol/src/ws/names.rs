@@ -142,6 +142,7 @@ wire_enum! {
         StoreRead = "store_read",
         StoreWrite = "store_write",
         StoreDelete = "store_delete",
+        StoreMigrateLegacyDevice = "store_migrate_legacy_device",
         // Project registry commands (one host command service shared with the HTTP
         // routes `POST /projects`, `PUT /projects/{id}`, `DELETE /projects/{id}`).
         // They persist to the host's durable registry, then publish the new state to

@@ -13,32 +13,62 @@ const OAUTH_TX_TTL_MS = 10 * 60 * 1000
 const OAUTH_NONCE_COOKIE = '__troupe_oauth_nonce'
 const POLL_CONFIRM_COOKIE = '__troupe_poll_confirm'
 
-export function isAllowedOAuthRedirect(candidate: string, appPublicUrl: string): boolean {
+function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase()
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]'
+}
+
+function hasSafeRedirectPath(rawCandidate: string, parsed: URL): boolean {
+  if (rawCandidate.includes('\\')) return false
+  if (parsed.username || parsed.password) return false
+  if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return false
+  return true
+}
+
+export function isAllowedOAuthRedirect(
+  candidate: string,
+  appPublicUrl: string,
+  enableDevAuth = false
+): boolean {
   try {
     const parsed = new URL(candidate)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    if (parsed.origin === 'null') return false
+    if (!hasSafeRedirectPath(candidate, parsed)) return false
+
+    let appIsLoopback = false
     if (appPublicUrl) {
       try {
         const expected = new URL(appPublicUrl)
-        if (parsed.origin === expected.origin) return true
+        if (
+          (expected.protocol === 'http:' || expected.protocol === 'https:') &&
+          expected.origin !== 'null'
+        ) {
+          appIsLoopback = isLoopbackHostname(expected.hostname)
+          if (parsed.origin === expected.origin) {
+            const basePath = expected.pathname.replace(/\/+$/, '')
+            if (
+              !basePath ||
+              parsed.pathname === basePath ||
+              parsed.pathname.startsWith(`${basePath}/`)
+            ) {
+              return true
+            }
+          }
+        }
       } catch {
         // ignore invalid appPublicUrl
       }
     }
-    const host = parsed.hostname.toLowerCase()
+
     if (
-      (parsed.protocol === 'https:' &&
-        (host === 'usetroupe.dev' ||
-          host.endsWith('.usetroupe.dev') ||
-          host.endsWith('.gnoviawan.workers.dev'))) ||
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === 'tauri.localhost'
+      (enableDevAuth || appIsLoopback) &&
+      parsed.protocol === 'http:' &&
+      isLoopbackHostname(parsed.hostname)
     ) {
       return true
     }
-    if (parsed.protocol === 'tauri:' && host === 'localhost') {
-      return true
-    }
+
     return false
   } catch {
     return false
@@ -256,7 +286,11 @@ export async function handleGithubOAuthStart(
   }
 
   const rawRedirect = url.searchParams.get('redirect_uri') || rt.config.appPublicUrl
-  const redirectBack = isAllowedOAuthRedirect(rawRedirect, rt.config.appPublicUrl)
+  const redirectBack = isAllowedOAuthRedirect(
+    rawRedirect,
+    rt.config.appPublicUrl,
+    Boolean(rt.config.enableDevAuth)
+  )
     ? rawRedirect
     : rt.config.appPublicUrl
 
@@ -444,7 +478,11 @@ export async function handleGithubOAuthCallback(
     })
   }
 
-  const safeRedirect = isAllowedOAuthRedirect(tx.redirectBack, rt.config.appPublicUrl)
+  const safeRedirect = isAllowedOAuthRedirect(
+    tx.redirectBack,
+    rt.config.appPublicUrl,
+    Boolean(rt.config.enableDevAuth)
+  )
     ? tx.redirectBack
     : rt.config.appPublicUrl
   const dest = new URL(safeRedirect)

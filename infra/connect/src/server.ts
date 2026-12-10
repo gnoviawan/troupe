@@ -1,13 +1,44 @@
 import { type ConnectRuntime, createConnectRuntime, handleConnectHttp } from './app'
-import { hostRelayAuthTranscript, verifyP256Transcript } from './crypto'
-import { RelayRoomHub } from './relay-room'
+import { hostRelayAuthTranscript, sha256B64Url, verifyP256Transcript } from './crypto'
+import { RelayRoomHub, type RelaySocketLike } from './relay-room'
 import { SqliteConnectStore } from './store'
 import { createTunnelProvider, reapIdleTunnels, type TunnelProvider } from './tunnels'
 import { type ConnectConfig, DPOP_SKEW_MS, IDLE_TUNNEL_REAP_MS } from './types'
 
 export type RelayWsData =
-  | { role: 'host'; hostId: string }
-  | { role: 'client'; hostId: string; target: '/ws' | '/terminal/ws'; channelId?: string }
+  | { role: 'host'; hostId: string; publicSpki: string }
+  | {
+      role: 'client'
+      hostId: string
+      target: '/ws' | '/terminal/ws'
+      expectedPublicSpki: string
+      channelId?: string
+    }
+
+const wrappedBunSockets = new WeakMap<object, RelaySocketLike>()
+
+export function wrapBunRelaySocket(ws: {
+  send(data: string | Uint8Array): number
+  close(code?: number, reason?: string): void
+}): RelaySocketLike {
+  let wrapped = wrappedBunSockets.get(ws)
+  if (!wrapped) {
+    wrapped = {
+      send(data: string | Uint8Array<ArrayBuffer>) {
+        const res = ws.send(data)
+        const nonEmpty = typeof data === 'string' ? data.length > 0 : data.byteLength > 0
+        if (nonEmpty && res === 0) {
+          throw new Error('WebSocket send dropped by transport')
+        }
+      },
+      close(code?: number, reason?: string) {
+        ws.close(code, reason)
+      }
+    }
+    wrappedBunSockets.set(ws, wrapped)
+  }
+  return wrapped
+}
 
 export interface RunningConnectServer {
   port: number
@@ -66,6 +97,7 @@ export async function startConnectServer(input: {
   const server = Bun.serve<RelayWsData>({
     port: input.port ?? 0,
     hostname: input.hostname ?? '127.0.0.1',
+    idleTimeout: 35,
     async fetch(request, srv) {
       const url = new URL(request.url)
       const upgrade = request.headers.get('Upgrade')?.toLowerCase()
@@ -80,7 +112,13 @@ export async function startConnectServer(input: {
             const ts = Number(url.searchParams.get('ts') ?? '0')
             const sig = url.searchParams.get('sig') ?? ''
             const nowMs = runtime.now ? runtime.now() : Date.now()
-            if (!host || !ts || !sig || Math.abs(nowMs - ts) > DPOP_SKEW_MS) {
+            if (
+              !host ||
+              !Number.isFinite(ts) ||
+              !ts ||
+              !sig ||
+              Math.abs(nowMs - ts) > DPOP_SKEW_MS
+            ) {
               return new Response('Unauthorized host relay auth', { status: 401 })
             }
             const ok = await verifyP256Transcript(
@@ -91,17 +129,29 @@ export async function startConnectServer(input: {
             if (!ok) {
               return new Response('Invalid host relay signature', { status: 401 })
             }
+            const replayKey = `rha:${await sha256B64Url(`relay-host-auth:${hostId}:${ts}:${sig}`)}`
+            if (!store.consumeDpopJti(replayKey, nowMs, DPOP_SKEW_MS * 2)) {
+              return new Response('Replayed host relay signature', { status: 401 })
+            }
             store.touchHostLastSeen(hostId, nowMs)
-            const upgraded = srv.upgrade(request, { data: { role: 'host', hostId } })
+            const upgraded = srv.upgrade(request, {
+              data: { role: 'host', hostId, publicSpki: host.publicSpki }
+            })
             if (upgraded) return undefined
             return new Response('WebSocket upgrade failed', { status: 500 })
           }
           if (suffix === '/ws' || suffix === '/terminal/ws') {
-            if (!relayHub.isHostConnected(hostId)) {
-              return new Response('Host relay tunnel offline', { status: 502 })
+            const host = store.getHost(hostId)
+            if (!host || !relayHub.isHostConnected(hostId, host.publicSpki)) {
+              return new Response('Host relay tunnel offline', { status: 503 })
             }
             const upgraded = srv.upgrade(request, {
-              data: { role: 'client', hostId, target: suffix }
+              data: {
+                role: 'client',
+                hostId,
+                target: suffix,
+                expectedPublicSpki: host.publicSpki
+              }
             })
             if (upgraded) return undefined
             return new Response('WebSocket upgrade failed', { status: 500 })
@@ -112,10 +162,13 @@ export async function startConnectServer(input: {
     },
     websocket: {
       open(ws) {
+        const sock = wrapBunRelaySocket(ws)
         if (ws.data.role === 'host') {
-          relayHub.room(ws.data.hostId).attachHost(ws)
+          relayHub.room(ws.data.hostId).attachHost(sock, ws.data.publicSpki)
         } else {
-          const channelId = relayHub.room(ws.data.hostId).attachClient(ws, ws.data.target)
+          const channelId = relayHub
+            .room(ws.data.hostId)
+            .attachClient(sock, ws.data.target, ws.data.expectedPublicSpki)
           if (channelId) ws.data.channelId = channelId
         }
       },
@@ -132,7 +185,7 @@ export async function startConnectServer(input: {
       },
       close(ws) {
         if (ws.data.role === 'host') {
-          relayHub.room(ws.data.hostId).detachHost(ws)
+          relayHub.room(ws.data.hostId).detachHost(wrapBunRelaySocket(ws))
         } else if (ws.data.channelId) {
           relayHub.room(ws.data.hostId).detachClient(ws.data.channelId)
         }

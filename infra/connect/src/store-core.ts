@@ -500,6 +500,13 @@ export class ConnectStore {
     )
   }
 
+  enqueueOrphanTunnel(
+    orphan: { tunnelId: string; dnsRecordId: string | null },
+    nowMs = Date.now()
+  ): void {
+    this.recordOrphanTunnel(orphan.tunnelId, orphan.dnsRecordId, nowMs)
+  }
+
   listOrphanTunnels(): Array<{ tunnelId: string; dnsRecordId: string | null }> {
     return this.sql.all('SELECT tunnel_id, dns_record_id FROM orphan_tunnels').map((r) => ({
       tunnelId: String(r.tunnel_id),
@@ -617,6 +624,10 @@ export class ConnectStore {
   getHostLinkRequest(requestId: string): HostLinkRequestRecord | null {
     const row = this.sql.get('SELECT * FROM host_link_requests WHERE request_id = ?', [requestId])
     return row ? this.mapRequest(row) : null
+  }
+
+  getHostRequest(requestId: string): HostLinkRequestRecord | null {
+    return this.getHostLinkRequest(requestId)
   }
 
   approveHostLinkRequestWithCapacity(input: {

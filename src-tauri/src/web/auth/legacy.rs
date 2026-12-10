@@ -56,13 +56,18 @@ fn persist_replacement(
 
 impl RemoteAuth {
     /// Enroll a signed holder of the legacy bearer token, or reuse the device
-    /// already bound to exactly this key. A claimed device id is deliberately
-    /// ignored here: the key proof is the only reuse authority.
+    /// already bound to exactly this key. Key proof is the only reuse
+    /// authority: an existing device's `legacy_device_id` is never mutated on
+    /// key reuse, while a newly enrolled device binds the validated legacy
+    /// browser `deviceId` presented at enrollment so store partition migration
+    /// only ever copies that device's own legacy partition.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn enroll_legacy_device(
         &self,
         public_spki: &str,
         name: Option<&str>,
         platform: Option<&str>,
+        legacy_device_id: Option<&str>,
         access: Access,
         now: u64,
         policy: RemotePolicy,
@@ -73,6 +78,10 @@ impl RemoteAuth {
         let access = if policy.forces_view_only() { Access::ViewOnly } else { access };
         let name = optional_device_field(name, 80, "Legacy device")?;
         let platform = optional_device_field(platform, 40, "unknown")?;
+        let recorded_legacy_id = legacy_device_id
+            .filter(|id| *id != "pending-signed-device")
+            .filter(|id| crate::web::store::is_valid_legacy_device_id(id))
+            .map(str::to_string);
         let mut registry = self.registry.write();
         if let Some(index) = registry
             .devices
@@ -113,6 +122,7 @@ impl RemoteAuth {
             revoked: false,
             approval_code_hash: None,
             origin: DeviceOrigin::LegacyEnrolled,
+            legacy_device_id: recorded_legacy_id,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
@@ -173,6 +183,7 @@ impl RemoteAuth {
             revoked: false,
             approval_code_hash: None,
             origin: DeviceOrigin::Compat,
+            legacy_device_id: None,
         };
         let mut next = registry.clone();
         next.devices.push(device);

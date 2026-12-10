@@ -134,8 +134,19 @@ async function cleanupUnattachedAllocation(
     await rt.tunnels.deprovision({ tunnelId: alloc.tunnelId, dnsRecordId: alloc.dnsRecordId })
   } catch (err) {
     const remainingDns = (err as { dnsDeleted?: boolean })?.dnsDeleted ? null : alloc.dnsRecordId
-    rt.store.recordOrphanTunnel(alloc.tunnelId, remainingDns, nowMs)
+    rt.store.enqueueOrphanTunnel({ tunnelId: alloc.tunnelId, dnsRecordId: remainingDns }, nowMs)
   }
+}
+
+async function encryptTunnelAllocation(
+  rt: ConnectRuntime,
+  alloc: ManagedTunnelAllocation
+): Promise<ManagedTunnelAllocation> {
+  const encryptedToken = await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))
+  if (!encryptedToken) {
+    throw new Error('Failed to encrypt managed tunnel token')
+  }
+  return { ...alloc, tunnelToken: encryptedToken }
 }
 
 async function deprovisionHostTunnel(
@@ -281,33 +292,45 @@ export async function handleHostLink(
           })
         }
 
-        const encryptedAlloc = newAlloc
-          ? {
-              ...newAlloc,
-              tunnelToken:
-                (await encryptSecretAtRest(newAlloc.tunnelToken, atRestSecretMaterial(rt))) ??
-                newAlloc.tunnelToken
+        let host: HostRecord
+        try {
+          const encryptedAlloc = newAlloc ? await encryptTunnelAllocation(rt, newAlloc) : null
+          host = rt.store.transaction(() => {
+            const updatedHost = rt.store.linkHostWithCapacity({
+              hostId,
+              githubUserId: user.githubUserId,
+              displayName,
+              publicSpki,
+              hostLinkTokenHash,
+              e2eeOnly,
+              routes: parsedRoutes.value ?? [],
+              repos: parsedRepos.value ?? [],
+              nowMs,
+              defaultMaxHosts: rt.config.defaultMaxHosts
+            })
+            if (
+              encryptedAlloc &&
+              !rt.store.saveManagedTunnel(hostId, encryptedAlloc, hostLinkTokenHash)
+            ) {
+              throw new Error('Failed to attach managed tunnel during relink')
             }
-          : null
-
-        const host = rt.store.transaction(() => {
-          const updatedHost = rt.store.linkHostWithCapacity({
-            hostId,
-            githubUserId: user.githubUserId,
-            displayName,
-            publicSpki,
-            hostLinkTokenHash,
-            e2eeOnly,
-            routes: parsedRoutes.value ?? [],
-            repos: parsedRepos.value ?? [],
-            nowMs,
-            defaultMaxHosts: rt.config.defaultMaxHosts
+            return rt.store.getHost(updatedHost.hostId)!
           })
-          if (encryptedAlloc) {
-            rt.store.saveManagedTunnel(hostId, encryptedAlloc, hostLinkTokenHash)
+        } catch (err) {
+          if (newAlloc) await cleanupUnattachedAllocation(rt, newAlloc, nowMs)
+          const mapped = mapHostConflictError(request, err)
+          if (mapped) return mapped
+          if (!rt.store.getHost(hostId)) {
+            return jsonResponse(request, 409, {
+              error: 'Host was unlinked during relink',
+              code: 'HOST_UNLINKED'
+            })
           }
-          return rt.store.getHost(updatedHost.hostId)!
-        })
+          return jsonResponse(request, 502, {
+            error: err instanceof Error ? err.message : 'Failed to persist managed tunnel',
+            code: 'TUNNEL_PROVISION_FAILED'
+          })
+        }
 
         if (!e2eeOnly) {
           managedHostname = newAlloc ? newAlloc.hostname : host.managedHostname
@@ -344,16 +367,26 @@ export async function handleHostLink(
           }
 
           if (alloc) {
-            const encryptedTunnelToken =
-              (await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))) ??
-              alloc.tunnelToken
-            const saved = rt.store.saveManagedTunnel(
-              host.hostId,
-              { ...alloc, tunnelToken: encryptedTunnelToken },
-              hostLinkTokenHash
-            )
+            let saved = false
+            try {
+              const encryptedAlloc = await encryptTunnelAllocation(rt, alloc)
+              saved = rt.store.saveManagedTunnel(host.hostId, encryptedAlloc, hostLinkTokenHash)
+            } catch (err) {
+              await cleanupUnattachedAllocation(rt, alloc, nowMs)
+              rt.store.removeHostIfTokenHash(host.hostId, hostLinkTokenHash)
+              return jsonResponse(request, 502, {
+                error: err instanceof Error ? err.message : 'Failed to persist managed tunnel',
+                code: 'TUNNEL_PROVISION_FAILED'
+              })
+            }
             if (!saved) {
               await cleanupUnattachedAllocation(rt, alloc, nowMs)
+              if (rt.store.removeHostIfTokenHash(host.hostId, hostLinkTokenHash)) {
+                return jsonResponse(request, 502, {
+                  error: 'Failed to persist managed tunnel',
+                  code: 'TUNNEL_PROVISION_FAILED'
+                })
+              }
               return jsonResponse(request, 409, {
                 error: 'Host was unlinked during tunnel provisioning',
                 code: 'HOST_UNLINKED'
@@ -480,16 +513,26 @@ export async function handleHostHeartbeat(
         })
       }
       if (alloc) {
-        const encryptedTunnelToken =
-          (await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))) ??
-          alloc.tunnelToken
-        const saved = rt.store.saveManagedTunnel(
-          updated.hostId,
-          { ...alloc, tunnelToken: encryptedTunnelToken },
-          tokenHash
-        )
+        let saved = false
+        try {
+          const encryptedAlloc = await encryptTunnelAllocation(rt, alloc)
+          saved = rt.store.saveManagedTunnel(updated.hostId, encryptedAlloc, tokenHash)
+        } catch (err) {
+          await cleanupUnattachedAllocation(rt, alloc, nowMs)
+          return jsonResponse(request, 502, {
+            error: err instanceof Error ? err.message : 'Failed to persist managed tunnel',
+            code: 'TUNNEL_PROVISION_FAILED'
+          })
+        }
         if (!saved) {
           await cleanupUnattachedAllocation(rt, alloc, nowMs)
+          const latest = rt.store.getHost(updated.hostId)
+          if (latest && latest.hostLinkTokenHash === tokenHash) {
+            return jsonResponse(request, 502, {
+              error: 'Failed to persist managed tunnel',
+              code: 'TUNNEL_PROVISION_FAILED'
+            })
+          }
           return jsonResponse(request, 409, {
             error: 'Host registration changed during tunnel provisioning',
             code: 'HOST_REGISTRATION_CHANGED'
@@ -532,6 +575,7 @@ export async function handleHostDelete(
     if (deprovErr) return deprovErr
 
     rt.store.removeHost(hostId)
+    rt.relayHub.disconnectHost(hostId)
     return jsonResponse(request, 200, { ok: true, removedHostId: hostId })
   })
 }
@@ -542,37 +586,49 @@ export async function handleCreateHostRequest(
   nowMs: number
 ): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as {
-    targetGithubLogin?: string
-    hostId?: string
-    displayName?: string
-    publicSpki?: string
+    targetGithubLogin?: unknown
+    hostId?: unknown
+    displayName?: unknown
+    publicSpki?: unknown
   }
   if (
-    !body.targetGithubLogin ||
-    !body.hostId ||
-    !body.displayName ||
-    !body.publicSpki ||
+    typeof body.targetGithubLogin !== 'string' ||
+    typeof body.hostId !== 'string' ||
+    typeof body.displayName !== 'string' ||
+    typeof body.publicSpki !== 'string' ||
+    !body.hostId.trim() ||
+    !body.displayName.trim() ||
     !isValidP256Spki(body.publicSpki)
   ) {
     return jsonResponse(request, 400, { error: 'Invalid host request', code: 'INVALID_REQUEST' })
   }
-  const reqRecord = rt.store.createHostLinkRequest({
-    requestId: `hlr_${randomToken(16)}`,
-    code: randomSixDigitCode(),
-    targetGithubLogin: body.targetGithubLogin.replace(/^@/, '').trim(),
-    hostId: body.hostId,
-    displayName: body.displayName,
-    publicSpki: body.publicSpki,
-    status: 'pending',
-    approvedGithubUserId: null,
-    hostLinkToken: null,
-    expiresAtMs: nowMs + HOST_REQUEST_TTL_MS,
-    createdAtMs: nowMs
-  })
-  return jsonResponse(request, 200, {
-    requestId: reqRecord.requestId,
-    code: reqRecord.code,
-    expiresAtMs: reqRecord.expiresAtMs
+  const targetGithubLogin = body.targetGithubLogin.replace(/^@/, '').trim()
+  if (!targetGithubLogin) {
+    return jsonResponse(request, 400, { error: 'Invalid host request', code: 'INVALID_REQUEST' })
+  }
+  const hostId = body.hostId
+  const displayName = body.displayName
+  const publicSpki = body.publicSpki
+
+  return rt.hostLocks.run(hostId, async () => {
+    const reqRecord = rt.store.createHostLinkRequest({
+      requestId: `hlr_${randomToken(16)}`,
+      code: randomSixDigitCode(),
+      targetGithubLogin,
+      hostId,
+      displayName,
+      publicSpki,
+      status: 'pending',
+      approvedGithubUserId: null,
+      hostLinkToken: null,
+      expiresAtMs: nowMs + HOST_REQUEST_TTL_MS,
+      createdAtMs: nowMs
+    })
+    return jsonResponse(request, 200, {
+      requestId: reqRecord.requestId,
+      code: reqRecord.code,
+      expiresAtMs: reqRecord.expiresAtMs
+    })
   })
 }
 
@@ -592,7 +648,7 @@ export async function handleApproveHostRequest(
   const code = body.code
   const requestedE2eeOnly = typeof body.e2eeOnly === 'boolean' ? body.e2eeOnly : undefined
 
-  const initialReq = rt.store.getHostLinkRequest(requestId)
+  const initialReq = rt.store.getHostRequest(requestId)
   if (!initialReq || initialReq.targetGithubLogin !== user.githubLogin.toLowerCase()) {
     return jsonResponse(request, 404, { error: 'Request not found', code: 'NOT_FOUND' })
   }
@@ -604,10 +660,13 @@ export async function handleApproveHostRequest(
 
   return rt.hostLocks.run(initialReq.hostId, async () => {
     if (requestedE2eeOnly === true) {
-      const freshReq = rt.store.getHostLinkRequest(requestId)
+      const freshReq = rt.store.getHostRequest(requestId)
       const existingHost = rt.store.getHost(initialReq.hostId)
       if (
-        freshReq?.status === 'pending' &&
+        freshReq?.requestId === requestId &&
+        freshReq.hostId === initialReq.hostId &&
+        freshReq.targetGithubLogin === user.githubLogin.toLowerCase() &&
+        freshReq.status === 'pending' &&
         freshReq.expiresAtMs >= nowMs &&
         (freshReq.failedAttempts ?? 0) < MAX_HOST_REQUEST_ATTEMPTS &&
         freshReq.code === code.trim() &&
@@ -616,8 +675,12 @@ export async function handleApproveHostRequest(
         existingHost.publicSpki === freshReq.publicSpki &&
         existingHost.managedTunnelId
       ) {
-        const deprovErr = await deprovisionHostTunnel(rt, request, existingHost, nowMs, true)
+        const deprovErr = await deprovisionHostTunnel(rt, request, existingHost, nowMs, false)
         if (deprovErr) return deprovErr
+        const stillPending = rt.store.getHostRequest(requestId)
+        if (stillPending?.requestId === requestId && stillPending.status === 'pending') {
+          rt.store.clearManagedTunnel(existingHost.hostId, nowMs, existingHost.managedTunnelId)
+        }
       }
     }
 

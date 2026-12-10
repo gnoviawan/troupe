@@ -432,7 +432,9 @@ impl State {
                     _ => log::info!("[{source}] {message}"),
                 },
                 Effect::EndTurn(end) => self.chat.deferred.push(Event::TurnEnd(end)),
-                Effect::PersistSession { .. } => {}
+                Effect::PersistSession { session_id } => {
+                    self.persist_offline_cached_chat(&session_id);
+                }
                 Effect::DispatchPrompt { agent_id, session_id, turn_id, blocks, display_blocks } => {
                     self.follow_oneshot_session(&session_id);
                     if let Some(notice) = self.composer.limits.notice_send.as_mut() {

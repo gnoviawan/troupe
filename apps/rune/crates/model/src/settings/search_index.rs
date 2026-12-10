@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 58] = [
+pub const APP: [Entry; 60] = [
     // Troupe MCP
     e(
         "troupe-mcp",
@@ -72,6 +72,26 @@ pub const APP: [Entry; 58] = [
     e("preferences", "Notify when a terminal agent finishes", "Notify when a long-running terminal tab goes quiet.", &["notification", "terminal", "idle", "agent"], Some("notify-terminal-idle")),
     e("preferences", "Notify when an agent chat turn finishes", "Notify when an agent chat turn ends and nothing is queued.", &["notification", "chat", "finished", "agent"], Some("notify-turn-finished")),
     e("preferences", "Notify when an agent chat needs you", "Notify when an agent waits for your approval or an answer.", &["notification", "approval", "permission", "question"], Some("notify-needs-you")),
+    on(
+        e(
+            "preferences",
+            "Push notifications on this device",
+            "Receive Web Push alerts on this browser or installed PWA.",
+            &["push", "notification", "web push", "phone", "locked", "background", "alerts"],
+            None,
+        ),
+        Runtime::Web,
+    ),
+    on(
+        e(
+            "preferences",
+            "Hide message content",
+            "Show generic push alerts without chat titles or prompt text.",
+            &["push", "privacy", "hide", "notification", "content"],
+            None,
+        ),
+        Runtime::Any,
+    ),
     on(
         e(
             "preferences",
