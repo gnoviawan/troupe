@@ -68,10 +68,24 @@ impl Sessions {
         ring::hmac::verify(&self.secret, &bytes[..24], &bytes[24..]).map_err(|_| "AUTH_INVALID_SIGNATURE")?;
         let expires = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
         if now() >= expires { return Err("AUTH_EXPIRED"); }
+        if self.used.lock().get(nonce).is_some_and(|exp| *exp > now()) {
+            return Err("AUTH_REPLAY");
+        }
         let dir = self.dir.lock().clone().ok_or("AUTH_UNAVAILABLE")?;
         let mut challenge = Challenge::http(dir, nonce.to_owned(), expires, write_peer, write_flags, policy)
             .map_err(|e| e.code())?;
         payload["deviceId"].as_str().filter(|id| !id.is_empty()).ok_or("AUTH_INVALID_REQUEST")?;
+        if payload.get("pairingCode").is_some()
+            || payload.get("token").is_some()
+            || payload.get("connectGrant").is_some()
+        {
+            return Err("AUTH_INVALID_SECRET");
+        }
+        match payload.get("credential") {
+            None => return Err("AUTH_INVALID_SECRET"),
+            Some(v) if v.as_str().is_none_or(str::is_empty) => return Err("AUTH_INVALID_REQUEST"),
+            Some(_) => {}
+        }
         let (device, _) = challenge.authenticate(payload).map_err(|e| match e {
             super::challenge::Error::Revoked => "DEVICE_REVOKED",
             super::challenge::Error::NotApproved => "DEVICE_REJECTED",

@@ -14,6 +14,7 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     getSessionPayloadTail: Mock
     getSessionPayloadBefore?: Mock
     deleteSession?: Mock
+    deleteEmptySession?: Mock
   } = {
     connect: vi.fn(),
     historyMode: vi.fn(() => 'tauri_store' as const),
@@ -22,7 +23,8 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     getSessionPayload: vi.fn(),
     getSessionPayloadTail: vi.fn(),
     getSessionPayloadBefore: vi.fn(),
-    deleteSession: vi.fn()
+    deleteSession: vi.fn(),
+    deleteEmptySession: vi.fn()
   }
   const mockHistoryApi = {
     list: vi.fn(),
@@ -33,6 +35,7 @@ const { mockTransport, mockHistoryApi } = vi.hoisted(() => {
     getLegacy: vi.fn(),
     save: vi.fn(),
     delete: vi.fn(),
+    deleteIfEmpty: vi.fn(),
     flush: vi.fn(),
     markLegacyImportComplete: vi.fn()
   }
@@ -61,6 +64,7 @@ import type { AgentSwitchRecord } from './acp-history-persistence'
 import {
   _clearPayloadCacheForTesting,
   _resetPendingIndexWriteTrackerForTesting,
+  deleteEmptySessionPayload,
   deleteSessionPayload,
   deriveTitle,
   flushSessionHistory,
@@ -832,6 +836,35 @@ describe('provider routing', () => {
     expect((await loadSessionPayload('server'))?.messages[0].id).toBe('m-one')
     expect((await loadSessionPayload('server'))?.messages[0].id).toBe('m-two')
     expect(mockTransport.getSessionPayload).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('deleteEmptySessionPayload (#2529)', () => {
+  it('asks the server to delete only an empty chat, and reports a kept one', async () => {
+    mockTransport.historyMode.mockReturnValue('server')
+    mockTransport.deleteEmptySession?.mockResolvedValueOnce('kept')
+    await expect(deleteEmptySessionPayload('sess-1')).resolves.toBe('kept')
+    expect(mockTransport.deleteEmptySession).toHaveBeenCalledWith('sess-1')
+    expect(mockTransport.deleteSession).not.toHaveBeenCalled()
+  })
+
+  it('treats a not_found server answer as absent', async () => {
+    mockTransport.historyMode.mockReturnValue('server')
+    mockTransport.deleteEmptySession?.mockRejectedValueOnce(
+      Object.assign(new Error('gone'), { code: 'not_found' })
+    )
+    await expect(deleteEmptySessionPayload('sess-2')).resolves.toBe('absent')
+  })
+
+  it('asks the desktop host the same, and skips live-only hosts', async () => {
+    mockTransport.historyMode.mockReturnValue('tauri_store')
+    mockHistoryApi.deleteIfEmpty.mockResolvedValueOnce('deleted')
+    await expect(deleteEmptySessionPayload('sess-3')).resolves.toBe('deleted')
+    expect(mockHistoryApi.deleteIfEmpty).toHaveBeenCalledWith('sess-3')
+
+    mockTransport.historyMode.mockReturnValue('live_only')
+    await expect(deleteEmptySessionPayload('sess-4')).resolves.toBe('absent')
+    expect(mockHistoryApi.deleteIfEmpty).toHaveBeenCalledTimes(1)
   })
 })
 

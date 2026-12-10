@@ -111,7 +111,7 @@ fn download_button<S: 'static>(t: &'static Tokens, size: IconActionSize, drawn: 
         title: "Save table".to_owned(),
         error: "Failed to download table".to_owned(),
     };
-    button.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+    button.on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
 }
 
 /// The table's card: `my-1 rounded-md border border-border/40`, the toolbar band, then the

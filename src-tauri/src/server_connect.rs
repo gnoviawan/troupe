@@ -6,9 +6,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::remote::connect_service::{
-    current_status, link_host, poll_headless_link_once, start_headless_link_request, unlink_host,
-    LinkHostInput,
+    current_status, link_host, now_ms, poll_headless_link_once, start_headless_link_request,
+    unlink_host, LinkHostInput,
 };
+use crate::web::auth::connect_grant::{ConnectConfigFile, PendingHeadlessRequest};
+
+const TRANSIENT_BACKOFF_SECS: &[u64] = &[2, 4, 8, 15];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConnectCli {
@@ -33,6 +36,7 @@ pub(crate) enum ConnectCommand {
         name: Option<String>,
         no_wait: bool,
     },
+    Wait,
     Unlink,
 }
 
@@ -43,7 +47,7 @@ pub(crate) enum ConnectCliParseError {
 }
 
 pub fn usage() -> &'static str {
-    "USAGE:\n    troupe-server connect status [--json] [--state-dir <path>]\n    troupe-server connect link --token <tcs_token> [--url <connect_url>] [--name <label>] [--e2ee-only] [--state-dir <path>]\n    troupe-server connect request --for <github_login> [--url <connect_url>] [--name <label>] [--no-wait] [--state-dir <path>]\n    troupe-server connect unlink [--state-dir <path>]"
+    "USAGE:\n    troupe-server connect status [--json] [--state-dir <path>]\n    troupe-server connect link --token <tcs_token> [--url <connect_url>] [--name <label>] [--e2ee-only] [--state-dir <path>]\n    troupe-server connect request --for <github_login> [--url <connect_url>] [--name <label>] [--no-wait] [--state-dir <path>]\n    troupe-server connect wait [--state-dir <path>]\n    troupe-server connect unlink [--state-dir <path>]"
 }
 
 pub(crate) fn parse_connect_args(args: &[String]) -> Result<ConnectCli, ConnectCliParseError> {
@@ -134,10 +138,11 @@ pub(crate) fn parse_connect_args(args: &[String]) -> Result<ConnectCli, ConnectC
                 no_wait,
             }
         }
+        "wait" => ConnectCommand::Wait,
         "unlink" => ConnectCommand::Unlink,
         other => {
             return Err(ConnectCliParseError::Message(format!(
-                "unknown connect subcommand '{other}' (expected status, link, request, or unlink)"
+                "unknown connect subcommand '{other}' (expected status, link, request, wait, or unlink)"
             )));
         }
     };
@@ -152,6 +157,60 @@ fn resolve_state_dir(explicit: Option<&Path>) -> PathBuf {
     crate::onboard::OnboardAnswers::defaults()
         .to_server_config()
         .service_account_state_dir()
+}
+
+pub(crate) async fn wait_for_pending_approval(
+    state_dir: &Path,
+    connect_url: &str,
+    request_id: &str,
+    target_login: &str,
+    display_name: Option<&str>,
+    expires_at_ms: u64,
+) -> ExitCode {
+    let mut transient_streak: usize = 0;
+    while now_ms() < expires_at_ms {
+        let delay_secs = if transient_streak == 0 {
+            2
+        } else {
+            TRANSIENT_BACKOFF_SECS
+                [(transient_streak - 1).min(TRANSIENT_BACKOFF_SECS.len() - 1)]
+        };
+        let remaining_ms = expires_at_ms.saturating_sub(now_ms()).max(1);
+        tokio::time::sleep(Duration::from_secs(delay_secs).min(Duration::from_millis(remaining_ms)))
+            .await;
+        if ConnectConfigFile::load_or_default(state_dir).linked
+            && PendingHeadlessRequest::load(state_dir).is_none()
+        {
+            let st = current_status(state_dir);
+            println!(
+                "Approved! Linked '{}' to @{}",
+                st.display_name,
+                st.github_login.as_deref().unwrap_or(target_login)
+            );
+            return ExitCode::SUCCESS;
+        }
+        match poll_headless_link_once(state_dir, connect_url, request_id, display_name).await {
+            Ok(Some(st)) => {
+                println!(
+                    "Approved! Linked '{}' to @{}",
+                    st.display_name,
+                    st.github_login.as_deref().unwrap_or(target_login)
+                );
+                return ExitCode::SUCCESS;
+            }
+            Ok(None) => transient_streak = 0,
+            Err((code, _)) if code == "CONNECT_TRANSIENT" => {
+                transient_streak = transient_streak.saturating_add(1);
+            }
+            Err((code, msg)) => {
+                eprintln!("troupe-server connect request ended ({code}): {msg}");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    PendingHeadlessRequest::clear(state_dir);
+    eprintln!("troupe-server connect request timed out waiting for approval");
+    ExitCode::from(1)
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -260,35 +319,58 @@ pub fn run(args: &[String]) -> ExitCode {
                     ticket.code
                 );
                 if no_wait {
+                    println!(
+                        "Request ID: {}\nRun `troupe-server connect wait` to finish linking (or leave `troupe-server` running to complete automatically once approved).",
+                        ticket.request_id
+                    );
                     return ExitCode::SUCCESS;
                 }
-                for _ in 0..300 {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    match poll_headless_link_once(
+                wait_for_pending_approval(
+                    &state_dir,
+                    &resolved_url,
+                    &ticket.request_id,
+                    &github_login,
+                    name.as_deref(),
+                    ticket.expires_at_ms,
+                )
+                .await
+            }
+            ConnectCommand::Wait => {
+                if let Some(pending) = PendingHeadlessRequest::load(&state_dir) {
+                    if now_ms() >= pending.expires_at_ms {
+                        PendingHeadlessRequest::clear(&state_dir);
+                        eprintln!("troupe-server connect wait: pending link request has expired");
+                        return ExitCode::from(1);
+                    }
+                    println!(
+                        "Waiting for approval of request {} (code: {}) for @{}...",
+                        pending.request_id, pending.code, pending.target_github_login
+                    );
+                    wait_for_pending_approval(
                         &state_dir,
-                        &resolved_url,
-                        &ticket.request_id,
-                        name.as_deref(),
+                        &pending.connect_url,
+                        &pending.request_id,
+                        &pending.target_github_login,
+                        pending.display_name.as_deref(),
+                        pending.expires_at_ms,
                     )
                     .await
-                    {
-                        Ok(Some(st)) => {
-                            println!(
-                                "Approved! Linked '{}' to @{}",
-                                st.display_name,
-                                st.github_login.as_deref().unwrap_or(&github_login)
-                            );
-                            return ExitCode::SUCCESS;
-                        }
-                        Ok(None) => continue,
-                        Err((code, msg)) => {
-                            eprintln!("troupe-server connect request ended ({code}): {msg}");
-                            return ExitCode::from(1);
-                        }
+                } else {
+                    let st = current_status(&state_dir);
+                    if st.linked {
+                        println!(
+                            "Already linked '{}' to @{}",
+                            st.display_name,
+                            st.github_login.as_deref().unwrap_or("github")
+                        );
+                        ExitCode::SUCCESS
+                    } else {
+                        eprintln!(
+                            "troupe-server connect wait: no pending link request found (run `troupe-server connect request --for <github_login>` first)"
+                        );
+                        ExitCode::from(1)
                     }
                 }
-                eprintln!("troupe-server connect request timed out waiting for approval");
-                ExitCode::from(1)
             }
             ConnectCommand::Unlink => match unlink_host(&state_dir).await {
                 Ok(_) => {

@@ -685,7 +685,7 @@ fn link_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .size(ButtonSize::Sm)
         .build(t)
         .key("link-confirm-open")
-        .on_press_tx(|s: &mut State, tx: &mut rune::Tx| s.settle_link(true, Some(tx)));
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.settle_link(true, Some(tx)));
     let address = col()
         .key("link-confirm-url")
         .w_full()

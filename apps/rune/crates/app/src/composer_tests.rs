@@ -146,6 +146,9 @@ fn a_second_command_is_refused() {
 fn return_in_the_launcher_starts_a_chat() {
     use rune::{Key, KeyEvent, Mods};
     let mut s = crate::tests::showing_alpha();
+    // The field stays disabled, and so unfocusable, until a host is set. A quiet host starts no
+    // socket thread.
+    s.host = Some(crate::host::Host::quiet());
     s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));

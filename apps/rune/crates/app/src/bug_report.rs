@@ -5,6 +5,7 @@
 //! the title, the body or the diagnostics. Screenshots stay on this device. Draft with AI
 //! uses the model's one-shot run and never logs the draft.
 
+use ui::overlay::FieldMenu as _;
 use std::path::Path;
 
 use client::http::{HttpError, HttpRequest, Method};
@@ -606,10 +607,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .h(36.0)
         .autofocus()
         .on_input_paste(|s: &mut State, content, _| s.paste_bug_shot(content))
-        .on_edit(|s: &mut State| {
-            s.bug.field_error = None;
-            &mut s.bug.title
-        });
+        .on_edit_menu(|s: &mut State| &mut s.bug.title)
+        // A change clears the error; Copy or Select All from the menu does not.
+        .on_input_change(|s: &mut State, _| s.bug.field_error = None);
     let description = field(
         &b.description,
         "What happened?",
@@ -619,7 +619,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     .h(96.0)
     .py(8.0)
     .on_input_paste(|s: &mut State, content, _| s.paste_bug_shot(content))
-    .on_edit(|s: &mut State| &mut s.bug.description);
+    .on_edit_menu(|s: &mut State| &mut s.bug.description);
     let chevron = if b.preview_open {
         "ChevronUp"
     } else {

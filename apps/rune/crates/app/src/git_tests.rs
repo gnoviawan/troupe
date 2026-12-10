@@ -564,3 +564,45 @@ fn a_commit_from_a_slash_spelled_panel_folder_is_not_taken_as_stale() {
     assert!(s.git.unsent.iter().any(|(_, r)| r.path == "/git/commit"), "the panel's draft commits");
     assert_eq!(s.git.summary.text, "fix");
 }
+
+/// The Changes and Git tab filters key their input itself, so a right-click on it opens the
+/// text field menu (a wrapper's key would leave the picked input unkeyed and open none).
+#[test]
+fn a_right_click_on_the_changes_filters_opens_the_text_field_menu() {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, host);
+    rt.state.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
+    rt.invalidate();
+    rt.frame(0.05);
+    rt.frame(0.066);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    let tab = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|l| l.tabs.iter())
+        .find_map(|t| match t {
+            model::workspace::Tab::Git { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("a Git tab");
+    for (i, key) in ["git-filter".to_owned(), format!("git-tab-{tab}-filter")].iter().map(String::as_str).enumerate() {
+        ui::overlay::text_menu::close();
+        rt.invalidate();
+        rt.frame(0.1 + i as f64);
+        let (_, y) = rt.find(key).unwrap_or_else(|| panic!("{key} on screen"));
+        let left = rt.presented(key).expect("drawn").0[0];
+        // Over the search icon on the field's left inset: the press still lands on the field.
+        let x = left + 16.0;
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.2 + i as f64);
+        rt.frame(0.3 + i as f64);
+        assert!(crate::tests::present(&rt, &menu), "{key} opens the menu");
+    }
+    ui::overlay::text_menu::close();
+}

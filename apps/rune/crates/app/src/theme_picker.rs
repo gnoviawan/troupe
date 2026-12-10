@@ -3,6 +3,7 @@
 //! window; Return or a press applies it to `settings/app` (`colorTheme`, `appearanceMode`);
 //! Escape, the ✕ or a press outside put the saved theme back.
 
+use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
@@ -160,7 +161,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             s.picker_key(step);
             true
         })
-        .on_edit(|s: &mut State| &mut s.picker.query);
+        .on_edit_menu(|s: &mut State| &mut s.picker.query);
     let search_band = col()
         .key("picker-search-band")
         .w_full()

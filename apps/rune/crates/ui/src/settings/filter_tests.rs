@@ -43,7 +43,7 @@ fn rect(rt: &Runtime<S>, suffix: &str) -> [f32; 4] {
 fn the_search_glyph_is_centred_in_the_field() {
     for coarse in [false, true] {
         let rt = run(coarse);
-        let (f, g) = (rect(&rt, "input"), rect(&rt, "search-icon"));
+        let (f, g) = (rect(&rt, "flt-input"), rect(&rt, "search-icon"));
         let (fc, gc) = (f[1] + f[3] / 2.0, g[1] + g[3] / 2.0);
         assert!((fc - gc).abs() < 0.6, "coarse {coarse}: field {f:?}, glyph {g:?}");
         assert_eq!(g[0] - f[0], 10.0, "left-2.5: {f:?} {g:?}");
@@ -66,14 +66,19 @@ fn a_focused_filter_shows_its_focus_edge_after_a_click() {
     let t = theme::tokens("termul", true);
     let ring = t.colors.focus_ring;
     let mut rt = run(false);
-    let f = rect(&rt, "input");
+    let f = rect(&rt, "flt-input");
     let probe = |rt: &Runtime<S>| {
         let (px, w) = paint(rt);
         let (x, y) = (f[0] as u32, (f[1] + f[3] / 2.0) as u32);
         let i = ((y * w + x) * 4) as usize;
         [px[i], px[i + 1], px[i + 2]]
     };
-    let target = [ring.r, ring.g, ring.b].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as i32);
+    // The CPU canvas writes sRGB-encoded bytes; the token is linear.
+    let encode = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+    };
+    let target = [ring.r, ring.g, ring.b].map(|v| (encode(v) * 255.0).round() as i32);
     let near = |p: [u8; 3]| p.iter().zip(target).all(|(a, b)| (*a as i32 - b).abs() <= 24);
     assert!(!near(probe(&rt)), "at rest the left edge is no focus edge: {:?}", probe(&rt));
     let key = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.ends_with("input")).expect("the field");

@@ -305,7 +305,8 @@ pub fn filter(
     let font = if coarse { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) };
     let field = text_input(edit, font)
         .single_line()
-        .key("input")
+        // Unique per filter, so the text field menu refocuses this field and not another.
+        .key(format!("{key}-input"))
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)

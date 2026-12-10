@@ -3,6 +3,7 @@
 //! and the explorer's dialogs: the delete and replace confirms, the name dialog and the remote
 //! file editor (`SSHFileEditor`).
 
+use ui::overlay::FieldMenu as _;
 use model::ssh::HostKeyPrompt;
 use model::ssh::messages;
 use model::ssh::sftp::Entry;
@@ -117,7 +118,7 @@ pub fn explorer(s: &State, t: &'static Tokens, conn: &str, host: &str) -> El {
         .child(tool("RefreshCw", "Refresh", "sftp-refresh").on_press(move |s: &mut State| s.sftp_refresh(&refresh)))
         .child(tool("FolderPlus", "New folder", "sftp-new-folder").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::Folder, &folder, None)))
         .child(tool("FilePlus", "New file", "sftp-new-file").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::File, &file, None)))
-        .child(tool("Upload", "Upload files (or drop them here)", "sftp-upload").on_press_tx(move |s: &mut State, tx: &mut Tx| s.sftp_pick_upload(&upload, tx)));
+        .child(tool("Upload", "Upload files (or drop them here)", "sftp-upload").on_press(move |s: &mut State, tx: &mut Tx| s.sftp_pick_upload(&upload, tx)));
     let breadcrumb = sftp_breadcrumb(t, conn, &state.cwd);
     let mut rows = col().key("sftp-entries").w_full().role("list").label("Remote files");
     if let Some(error) = &state.error {
@@ -179,7 +180,7 @@ fn entry_row(t: &'static Tokens, conn: &str, entry: &Entry) -> El {
     if !entry.is_dir() {
         line = line
             .child(text(size_label(entry.size)).font(sans(11.0, 400.0, 16.0)).color(c.muted_foreground))
-            .child(act("Download", "Download", "download").on_press_tx(move |s: &mut State, tx: &mut Tx| s.sftp_pick_download(&down.0, &down.1, tx)));
+            .child(act("Download", "Download", "download").on_press(move |s: &mut State, tx: &mut Tx| s.sftp_pick_download(&down.0, &down.1, tx)));
     }
     line.child(act("Edit", "Rename", "rename").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::Rename, &rename.0, Some(rename.1.clone()))))
         .child(act("Trash2", "Delete", "delete").on_press(move |s: &mut State| s.sftp_request_delete(&delete.0, &delete.1)))
@@ -337,7 +338,7 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.ssh.name)
+        .on_edit_menu(|s: &mut State| &mut s.ssh.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.sftp_submit_name());
     let footer = row()
         .w_full()
@@ -373,7 +374,7 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.ssh.file_text)
+        .on_edit_menu(|s: &mut State| &mut s.ssh.file_text)
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
             if is_save_chord(key) {
                 s.sftp_save_file();

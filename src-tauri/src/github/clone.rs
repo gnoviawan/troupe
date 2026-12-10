@@ -2,9 +2,10 @@
 //! Troupe Connect (`#2386`).
 //!
 //! Ephemeral 1-hour single-repo clone tokens arrive in memory only and ride
-//! `git -c http.extraHeader=Authorization: Basic <b64>` with
-//! `GIT_TERMINAL_PROMPT=0`. Neither `.git/config` nor logs ever contain token
-//! bytes.
+//! `GIT_CONFIG_COUNT=1` / `GIT_CONFIG_KEY_0=http.extraHeader` /
+//! `GIT_CONFIG_VALUE_0=Authorization: Basic <b64>` with
+//! `GIT_TERMINAL_PROMPT=0`. Neither `git` argv, `.git/config`, nor logs ever
+//! contain token bytes.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use std::time::Duration;
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use parking_lot::Mutex;
 use serde::Deserialize;
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use troupe_protocol::ws::{
     EnsureGithubRepoReply, EnsureGithubRepoRequest, GithubAccessibleRepo, GithubReposReply,
@@ -24,7 +26,20 @@ use crate::worktree::WorktreeManager;
 
 const PROJECT_COLORS: &[&str] = &["blue", "cyan", "green", "amber", "purple", "rose"];
 const CLONE_TIMEOUT: Duration = Duration::from_secs(180);
+const VERIFY_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(5);
 const GH_LIST_TIMEOUT: Duration = Duration::from_secs(4);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoIdentity {
+    pub host: String,
+    pub slug: String,
+}
+
+impl RepoIdentity {
+    pub fn matches(&self, other: &Self) -> bool {
+        self.host == other.host && self.slug.eq_ignore_ascii_case(&other.slug)
+    }
+}
 
 static INFLIGHT_CLONES: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     OnceLock::new();
@@ -42,13 +57,14 @@ fn valid_slug_part(part: &str) -> bool {
         && part.len() <= 100
         && part != "."
         && part != ".."
+        && !part.eq_ignore_ascii_case(".git")
         && part
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 pub fn validate_repo_slug(raw: &str) -> Result<(String, String), (String, String)> {
-    let trimmed = raw.trim().trim_end_matches(".git");
+    let trimmed = raw.trim();
     let mut parts = trimmed.split('/');
     let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
         return Err((
@@ -75,70 +91,126 @@ fn valid_branch_ref(branch: &str) -> bool {
             .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
 }
 
-fn validate_clone_base_url(raw: &str) -> Result<String, (String, String)> {
+pub(crate) fn validate_clone_base_url(raw: &str) -> Result<String, (String, String)> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.starts_with("https://") {
-        let parsed = reqwest::Url::parse(trimmed).map_err(|_| {
-            (
-                "INVALID_CLONE_URL".to_string(),
-                "Invalid HTTPS Git base URL.".to_string(),
-            )
-        })?;
-        if parsed.host_str().is_none() || !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err((
-                "INVALID_CLONE_URL".to_string(),
-                "Clone base URL must not contain credentials.".to_string(),
-            ));
-        }
-        return Ok(trimmed.to_string());
-    }
-    if trimmed.starts_with("http://127.0.0.1") || trimmed.starts_with("http://localhost") {
-        return Ok(trimmed.to_string());
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| {
+        (
+            "INVALID_CLONE_URL".to_string(),
+            "Invalid Git clone base URL.".to_string(),
+        )
+    })?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err((
+            "INVALID_CLONE_URL".to_string(),
+            "Clone base URL must not contain credentials, query parameters, or fragments."
+                .to_string(),
+        ));
     }
     #[cfg(test)]
-    if trimmed.starts_with("file://") {
+    if parsed.scheme() == "file" {
         return Ok(trimmed.to_string());
     }
-    Err((
-        "INVALID_CLONE_URL".to_string(),
-        "Clone base URL must use HTTPS (or loopback HTTP for local development).".to_string(),
-    ))
+    match (parsed.scheme(), parsed.host_str()) {
+        ("https", Some(h)) if !h.is_empty() => Ok(trimmed.to_string()),
+        ("http", Some("127.0.0.1" | "localhost" | "[::1]")) => Ok(trimmed.to_string()),
+        _ => Err((
+            "INVALID_CLONE_URL".to_string(),
+            "Clone base URL must use HTTPS (or loopback HTTP for local development).".to_string(),
+        )),
+    }
 }
 
-/// Extract `owner/repo` from common Git remote URLs (`https://github.com/o/r.git`,
-/// `git@github.com:o/r.git`, `ssh://git@github.com/o/r`, or local HTTP remotes
-/// ending in `/<owner>/<repo>(.git)`).
-pub fn extract_slug_from_remote_url(remote_url: &str) -> Option<String> {
-    let trimmed = remote_url.trim().trim_end_matches('/').trim_end_matches(".git");
-    if let Some(rest) = trimmed
-        .strip_prefix("git@")
-        .and_then(|s| s.split_once(':'))
-        .map(|(_, path)| path)
-    {
-        let (owner, repo) = validate_repo_slug(rest).ok()?;
-        return Some(format!("{owner}/{repo}"));
-    }
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("ssh://")
-        || trimmed.starts_with("file://")
-    {
-        let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
-        if segments.len() >= 3 {
-            let owner = segments[segments.len() - 2];
-            let repo = segments[segments.len() - 1];
-            if valid_slug_part(owner) && valid_slug_part(repo) {
-                return Some(format!("{owner}/{repo}"));
+/// Extract normalized `(host, owner/repo)` from Git remote URLs, stripping at
+/// most one trailing `.git` transport suffix so repositories named `foo.git`
+/// retain their `.git` suffix.
+pub fn extract_repo_identity_from_remote_url(remote_url: &str) -> Option<RepoIdentity> {
+    let trimmed = remote_url.trim().trim_end_matches('/');
+    let without_git = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+
+    if let Some(after_at) = without_git.strip_prefix("git@") {
+        if !after_at.contains("://") {
+            let (raw_host, path) = after_at.split_once(':')?;
+            let host = raw_host.trim().trim_end_matches('.').to_ascii_lowercase();
+            if host.is_empty() || host.contains(['/', '@', ' ', '[', ']']) {
+                return None;
             }
+            let clean_path = path.trim_start_matches('/');
+            let (owner, repo) = validate_repo_slug(clean_path).ok()?;
+            return Some(RepoIdentity {
+                host,
+                slug: format!("{owner}/{repo}"),
+            });
         }
     }
-    None
+
+    let parsed = reqwest::Url::parse(without_git).ok()?;
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return None;
+    }
+    let segments: Vec<&str> = parsed.path().split('/').filter(|s| !s.is_empty()).collect();
+    if segments.len() < 2 {
+        return None;
+    }
+    let owner = segments[segments.len() - 2];
+    let repo = segments[segments.len() - 1];
+    if !valid_slug_part(owner) || !valid_slug_part(repo) {
+        return None;
+    }
+
+    let host = match parsed.scheme() {
+        "https" | "http" | "ssh" => {
+            let raw_host = parsed.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+            if raw_host.is_empty() {
+                return None;
+            }
+            match parsed
+                .port()
+                .filter(|&p| !(parsed.scheme() == "ssh" && p == 22))
+            {
+                Some(port) => format!("{raw_host}:{port}"),
+                None => raw_host,
+            }
+        }
+        #[cfg(test)]
+        "file" => {
+            let parent_segments = &segments[..segments.len() - 2];
+            format!("file:/{}", parent_segments.join("/"))
+        }
+        _ => return None,
+    };
+
+    Some(RepoIdentity {
+        host,
+        slug: format!("{owner}/{repo}"),
+    })
 }
 
-fn read_origin_url_from_git_dir(project_dir: &Path) -> Option<String> {
+pub fn extract_slug_from_remote_url(remote_url: &str) -> Option<String> {
+    extract_repo_identity_from_remote_url(remote_url).map(|id| id.slug)
+}
+
+fn expected_repo_identity(
+    resolved_base_url: &str,
+    owner: &str,
+    repo: &str,
+) -> Result<RepoIdentity, (String, String)> {
+    let candidate = format!("{}/{owner}/{repo}.git", resolved_base_url.trim_end_matches('/'));
+    extract_repo_identity_from_remote_url(&candidate).ok_or_else(|| {
+        (
+            "INVALID_CLONE_URL".to_string(),
+            "Cannot derive repository identity from clone base URL.".to_string(),
+        )
+    })
+}
+
+fn resolve_git_dir(project_dir: &Path) -> Option<PathBuf> {
     let dot_git = project_dir.join(".git");
-    let config_path = if dot_git.is_dir() {
-        dot_git.join("config")
+    if dot_git.is_dir() {
+        Some(dot_git)
     } else if dot_git.is_file() {
         let pointer = std::fs::read_to_string(&dot_git).ok()?;
         let rel = pointer.trim().strip_prefix("gitdir:")?.trim();
@@ -147,13 +219,18 @@ fn read_origin_url_from_git_dir(project_dir: &Path) -> Option<String> {
         } else {
             project_dir.join(rel)
         };
-        if resolved.join("config").is_file() {
-            resolved.join("config")
-        } else {
-            resolved.parent()?.parent()?.join("config")
-        }
+        resolved.is_dir().then_some(resolved)
     } else {
-        return None;
+        None
+    }
+}
+
+fn read_origin_url_from_git_dir(project_dir: &Path) -> Option<String> {
+    let resolved = resolve_git_dir(project_dir)?;
+    let config_path = if resolved.join("config").is_file() {
+        resolved.join("config")
+    } else {
+        resolved.parent()?.parent()?.join("config")
     };
     let text = std::fs::read_to_string(config_path).ok()?;
     let mut in_origin = false;
@@ -173,6 +250,59 @@ fn read_origin_url_from_git_dir(project_dir: &Path) -> Option<String> {
         }
     }
     None
+}
+
+async fn run_git_probe(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+    let mut cmd = Command::new("git");
+    cmd.kill_on_drop(true);
+    cmd.arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    crate::process_util::background_command_hygiene(&mut cmd);
+    tokio::time::timeout(VERIFY_CHECKOUT_TIMEOUT, cmd.output())
+        .await
+        .ok()?
+        .ok()
+}
+
+pub(crate) async fn verify_usable_checkout(dir: &Path, expected: &RepoIdentity) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let Some(git_dir) = resolve_git_dir(dir) else {
+        return false;
+    };
+    if git_dir.join("index.lock").exists() || git_dir.join("shallow.lock").exists() {
+        return false;
+    }
+    let Some(origin_url) = read_origin_url_from_git_dir(dir) else {
+        return false;
+    };
+    let Some(actual) = extract_repo_identity_from_remote_url(&origin_url) else {
+        return false;
+    };
+    if !actual.matches(expected) {
+        return false;
+    }
+    let Some(inside) = run_git_probe(dir, &["rev-parse", "--is-inside-work-tree"]).await else {
+        return false;
+    };
+    if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
+        return false;
+    }
+    let head_ok = run_git_probe(dir, &["rev-parse", "--verify", "HEAD"])
+        .await
+        .is_some_and(|o| o.status.success());
+    if head_ok {
+        return true;
+    }
+    run_git_probe(dir, &["symbolic-ref", "-q", "HEAD"])
+        .await
+        .is_some_and(|o| o.status.success())
 }
 
 /// Map `owner/repo` (lowercased) -> `(slug_cased, ProjectSummary)` for every
@@ -376,6 +506,17 @@ pub async fn ensure_github_repo(
     fallback_git_base_url: &str,
     host: ProjectHost<'_>,
 ) -> Result<EnsureGithubRepoReply, (String, String)> {
+    ensure_github_repo_with_timeout(req, workspace_root, fallback_git_base_url, host, CLONE_TIMEOUT)
+        .await
+}
+
+pub(crate) async fn ensure_github_repo_with_timeout(
+    req: EnsureGithubRepoRequest,
+    workspace_root: &Path,
+    fallback_git_base_url: &str,
+    host: ProjectHost<'_>,
+    clone_timeout: Duration,
+) -> Result<EnsureGithubRepoReply, (String, String)> {
     let (owner, repo) = validate_repo_slug(&req.repo_full_name)?;
     if let Some(branch) = req.base_branch.as_deref() {
         if !valid_branch_ref(branch) {
@@ -389,6 +530,7 @@ pub async fn ensure_github_repo(
         Some(custom) if !custom.trim().is_empty() => validate_clone_base_url(custom)?,
         _ => validate_clone_base_url(fallback_git_base_url)?,
     };
+    let expected = expected_repo_identity(&resolved_base_url, &owner, &repo)?;
 
     let slug = format!("{owner}/{repo}");
     let slug_lower = slug.to_ascii_lowercase();
@@ -396,41 +538,73 @@ pub async fn ensure_github_repo(
     let _guard = lock.lock().await;
 
     let target_dir = workspace_root.join(&owner).join(&repo);
-    let existing_by_slug = registered_repo_projects(host.registry)
-        .remove(&slug_lower)
-        .map(|(_, summary)| summary);
+    let mut existing_match = None;
+    for candidate in host.registry.snapshot().projects {
+        if candidate.is_archived {
+            continue;
+        }
+        let Some(path) = candidate.path.as_deref() else {
+            continue;
+        };
+        if verify_usable_checkout(Path::new(path), &expected).await {
+            existing_match = Some(candidate);
+            break;
+        }
+    }
 
-    let existing_by_path = if existing_by_slug.is_none() && target_dir.exists() {
-        let canonical_target = std::fs::canonicalize(&target_dir).ok();
-        host.registry
-            .snapshot()
-            .projects
-            .into_iter()
-            .find(|p| {
-                !p.is_archived
-                    && p.path
-                        .as_deref()
-                        .and_then(|s| std::fs::canonicalize(s).ok())
-                        .is_some_and(|cp| Some(cp) == canonical_target)
-            })
-    } else {
-        None
-    };
-
-    let (project, cloned) = if let Some(found) = existing_by_slug.or(existing_by_path) {
+    let (project, cloned) = if let Some(found) = existing_match {
         (found, false)
     } else {
         ensure_git_installed().await?;
-        let already_on_disk = target_dir.join(".git").exists();
-        if !already_on_disk {
-            if let Some(parent) = target_dir.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    (
-                        "CLONE_IO_ERROR".to_string(),
-                        format!("Cannot create workspace folder {}: {e}", parent.display()),
-                    )
-                })?;
+        let target_exists = std::fs::symlink_metadata(&target_dir).is_ok();
+        let already_on_disk = if target_exists {
+            if verify_usable_checkout(&target_dir, &expected).await {
+                true
+            } else {
+                let is_empty_dir = target_dir.is_dir()
+                    && std::fs::read_dir(&target_dir)
+                        .ok()
+                        .is_some_and(|mut it| it.next().is_none());
+                let canonical_target = std::fs::canonicalize(&target_dir).ok();
+                let claimed_by_other = host.registry.snapshot().projects.into_iter().any(|p| {
+                    !p.is_archived
+                        && p.path
+                            .as_deref()
+                            .and_then(|s| std::fs::canonicalize(s).ok())
+                            .is_some_and(|cp| Some(cp) == canonical_target)
+                });
+                if is_empty_dir && !claimed_by_other {
+                    let _ = std::fs::remove_dir(&target_dir);
+                    false
+                } else {
+                    return Err((
+                        "CLONE_TARGET_CONFLICT".to_string(),
+                        format!(
+                            "Target folder {} already exists and is not a usable checkout of {slug}.",
+                            target_dir.display()
+                        ),
+                    ));
+                }
             }
+        } else {
+            false
+        };
+
+        if !already_on_disk {
+            let parent = target_dir.parent().ok_or_else(|| {
+                (
+                    "CLONE_IO_ERROR".to_string(),
+                    format!("Invalid target folder {}", target_dir.display()),
+                )
+            })?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                (
+                    "CLONE_IO_ERROR".to_string(),
+                    format!("Cannot create workspace folder {}: {e}", parent.display()),
+                )
+            })?;
+            let staging_dir =
+                parent.join(format!(".{repo}.cloning-{}", uuid::Uuid::new_v4().simple()));
             let remote_url = format!("{resolved_base_url}/{owner}/{repo}.git");
             let token_str = req
                 .ephemeral_clone_token
@@ -439,41 +613,70 @@ pub async fn ensure_github_repo(
                 .filter(|s| !s.is_empty());
 
             let mut cmd = Command::new("git");
+            cmd.kill_on_drop(true);
             if let Some(tok) = token_str {
                 let auth_b64 = B64_STD.encode(format!("x-access-token:{tok}"));
-                cmd.arg("-c")
-                    .arg(format!("http.extraHeader=Authorization: Basic {auth_b64}"));
+                cmd.env("GIT_CONFIG_COUNT", "1")
+                    .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+                    .env("GIT_CONFIG_VALUE_0", format!("Authorization: Basic {auth_b64}"));
             }
             cmd.arg("clone");
             if let Some(branch) = req.base_branch.as_deref() {
                 cmd.arg("--branch").arg(branch);
             }
-            cmd.arg(&remote_url)
-                .arg(&target_dir)
+            cmd.arg("--")
+                .arg(&remote_url)
+                .arg(&staging_dir)
                 .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env("GCM_INTERACTIVE", "never");
             crate::process_util::background_command_hygiene(&mut cmd);
 
-            let output = tokio::time::timeout(CLONE_TIMEOUT, cmd.output())
-                .await
-                .map_err(|_| {
-                    (
+            let mut child = cmd.spawn().map_err(|e| {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                (
+                    "CLONE_FAILED".to_string(),
+                    format!("Failed to start Git clone for {slug}: {e}"),
+                )
+            })?;
+            let mut stderr_pipe = child.stderr.take();
+            let mut stderr_buf = Vec::new();
+            let wait_outcome = tokio::time::timeout(clone_timeout, async {
+                let drain = async {
+                    if let Some(pipe) = stderr_pipe.as_mut() {
+                        let _ = pipe.take(16_384).read_to_end(&mut stderr_buf).await;
+                    }
+                };
+                let (_, status) = tokio::join!(drain, child.wait());
+                status
+            })
+            .await;
+
+            let status = match wait_outcome {
+                Ok(Ok(status)) => status,
+                Ok(Err(e)) => {
+                    let _ = std::fs::remove_dir_all(&staging_dir);
+                    return Err((
+                        "CLONE_FAILED".to_string(),
+                        format!("Failed waiting for Git clone of {slug}: {e}"),
+                    ));
+                }
+                Err(_) => {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    let _ = std::fs::remove_dir_all(&staging_dir);
+                    return Err((
                         "CLONE_TIMEOUT".to_string(),
                         format!("Downloading {slug} timed out after 3 minutes."),
-                    )
-                })?
-                .map_err(|e| {
-                    (
-                        "CLONE_FAILED".to_string(),
-                        format!("Failed to start Git clone for {slug}: {e}"),
-                    )
-                })?;
+                    ));
+                }
+            };
 
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
+            if !status.success() {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                let stderr = String::from_utf8_lossy(&stderr_buf);
                 let safe_err = scrub_secret(stderr.trim(), token_str);
                 log::warn!("Troupe Connect repo clone failed for {slug}");
                 return Err((
@@ -485,6 +688,13 @@ pub async fn ensure_github_repo(
                     },
                 ));
             }
+            std::fs::rename(&staging_dir, &target_dir).map_err(|e| {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                (
+                    "CLONE_IO_ERROR".to_string(),
+                    format!("Cannot finalize cloned folder {}: {e}", target_dir.display()),
+                )
+            })?;
             log::info!("Troupe Connect cloned repository {slug}");
         }
 

@@ -46,6 +46,36 @@ pub(super) async fn handle_delete_session(
             "persisted history is unavailable",
         );
     };
+    if parsed.only_if_empty {
+        // #2529: the empty-chat discard. A chat another client has sent to
+        // stays; the reply says so and nothing else changes.
+        match acp
+            .delete_persisted_session_if_empty(&persistence, &parsed.session_id)
+            .await
+        {
+            Ok(crate::acp::manager::EmptyChatDiscard::Kept) => {
+                info!("[ws] delete_session kept a chat that has messages");
+                return WsReply::ok(id, Some(json!({ "deleted": false, "kept": true })));
+            }
+            Ok(crate::acp::manager::EmptyChatDiscard::Deleted) => {
+                relay.forget_session(&parsed.session_id).await;
+                crate::web::watch::publish_chat_history(relay, &[parsed.session_id.as_str()]);
+                return WsReply::ok(id, Some(json!({ "deleted": true })));
+            }
+            Err(crate::acp::session_persistence::SessionPersistenceError::SessionNotFound) => {
+                relay.forget_session(&parsed.session_id).await;
+                return WsReply::ok(id, Some(json!({ "deleted": false })));
+            }
+            Err(error) => {
+                warn!("[ws] delete_session (only if empty) failed: {error}");
+                return WsReply::err_with_code(
+                    id,
+                    "SESSION_DELETE_FAILED",
+                    "failed to delete persisted session",
+                );
+            }
+        }
+    }
     match acp
         .delete_persisted_session(&persistence, &parsed.session_id)
         .await

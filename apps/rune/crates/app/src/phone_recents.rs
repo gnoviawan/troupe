@@ -3,6 +3,7 @@
 //! row's actions sheet (`MobileRecentsActionsSheet`): Rename for a quick chat, Copy chat
 //! reference, Close chat for an open chat, and Delete chat.
 
+use ui::overlay::FieldMenu as _;
 use model::chats::Chat;
 use model::phone_shell::{self, Group};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, text_input};
@@ -74,7 +75,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
         .radius(22.0)
         .child(crate::rail_live_view::chat_icon(s, t, chat, c.background, 14.0, true))
         .child(
-            text(chat.label().to_owned())
+            focus_on_open(text(chat.label().to_owned()), on_screen)
                 .font(sans(16.0, 400.0, 24.0))
                 .color(c.foreground)
                 .single_line()
@@ -120,13 +121,13 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
                 let current = chat.label().to_owned();
                 mobile::sheet_row(t, glyph("Edit"), "Rename chat", false)
                     .key("recents-rename")
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| s.recents_start_rename(&current, tx))
+                    .on_press(move |s: &mut State, tx: &mut Tx| s.recents_start_rename(&current, tx))
             }
         });
     }
     let reference = rail_menus::chat_reference(s, &id);
     let copied = id.clone();
-    rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press_tx(
+    rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press(
         move |s: &mut State, tx: &mut Tx| {
             tx.copy(reference.clone());
             s.close(RECENTS);
@@ -167,7 +168,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
-            .on_edit(|s: &mut State| s.phone.chat_rename.get_or_insert_with(TextEdit::default))
+            .on_edit_menu(|s: &mut State| s.phone.chat_rename.get_or_insert_with(TextEdit::default))
             .on_submit(|s: &mut State, _tx: &mut Tx| {
                 if s.recents_end_rename(true) {
                     s.close(RECENTS);
@@ -294,3 +295,9 @@ impl State {
 #[cfg(test)]
 #[path = "phone_recents_tests.rs"]
 mod tests;
+
+/// `onOpenAutoFocus` of the drawer: the open drawer lands on the row on screen
+/// (`aria-current`), never on the chat search, so the phone keeps its keyboard down (#2525).
+pub(crate) fn focus_on_open(e: El, current: bool) -> El {
+    if current { e.focusable(true).autofocus() } else { e }
+}

@@ -166,6 +166,7 @@ function seedAlphaRepo(dir: string): string {
     'export function greet(name: string): string {\n  return `Hello, ${name}!`\n}\n'
   )
   write(dir, 'docs/guide.md', GUIDE_MD)
+  write(dir, 'docs/meta.md', '---\ntitle: Doc\nstatus: sketch\n---\n\n# Meta\n')
   git(dir, 'init', '-q', '-b', 'main')
   git(dir, 'add', '.')
   git(dir, 'commit', '-q', '-m', 'initial commit')

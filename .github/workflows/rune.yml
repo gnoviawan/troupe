@@ -7,7 +7,7 @@ name: Rune
 # scene of the design-system gallery. A wasm job builds hello and the gallery for
 # wasm32-unknown-unknown, and the Troupe shell (troupe-dev natively, troupe-web
 # as a web bundle).
-# check-pin keeps the `rune` dependency and the six [patch.crates-io] revs in
+# check-pin keeps the `rune` dependency and the nine [patch.crates-io] revs in
 # apps/rune/Cargo.toml equal to apps/rune/rune.pin. Linux draws through Mesa's
 # lavapipe Vulkan driver, Windows through WARP and macOS through a virtual
 # Metal adapter — the runners have no GPU.
@@ -381,12 +381,15 @@ jobs:
 
       # Waits for the window, clicks the button, reads "Pressed 1" back from the
       # element tree and saves a frame through the driver's `snap`.
+      # RUNE_CPU_FIRST=off: on lavapipe Rune keeps a software-GPU window on its
+      # CPU renderer, and under Xvfb that path never presents a frame, so the
+      # driver times out on an empty tree. Forcing the GPU path draws it.
       - name: Drive hello (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
             bash ../../scripts/rune/drive-hello.sh ./target/release/hello hello-drive-Linux.png
 
       # `cargo test` built the example; renders Troupe dark's token swatches.
@@ -537,10 +540,6 @@ jobs:
             // crates/rune/Cargo.toml -> the checkout's root.
             console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
           ")
-          log=$(node ../../scripts/rune/apply-patches.mjs --in-place "$rune_root" --only 0004-web-a11y-text-field-name.patch)
-          printf '%s\n' "$log"
-          # A git dependency is fingerprinted by its commit. Clean so this dirty patch is compiled.
-          if [[ $log == *'applied '* ]]; then cargo clean -p rune --target wasm32-unknown-unknown --profile release; fi
           bash "$rune_root/scripts/web-build.sh" hello --out target/web
           bash "$rune_root/scripts/web-build.sh" gallery --out target/web-gallery
           bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
@@ -858,7 +857,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security default-keychain -s "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -t 3600 -u "$keychain"
+          # No auto-lock. A 3600 s timeout locked the keychain while macos-x64
+          # was still compiling, and codesign then hung on an unlock prompt.
+          security set-keychain-settings "$keychain"
           security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
           for bin in part/troupe-rune part/troupe-server; do
@@ -1048,13 +1049,14 @@ jobs:
           done
           grep -c 'source=Notarized Developer ID' spctl.txt | grep -qx 2
 
+      # RUNE_CPU_FIRST=off for the same reason as "Drive hello (Linux)".
       - name: Run the app (Linux)
         if: runner.os == 'Linux'
         env:
           TARGET: ${{ matrix.target }}
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          VK_ICD_FILENAMES="$icd" xvfb-run -a -s '-screen 0 1280x800x24' \
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
             bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
 
       - name: Run the app (macOS)

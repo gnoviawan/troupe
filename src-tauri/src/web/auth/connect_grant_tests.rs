@@ -166,4 +166,135 @@ fn connect_grant_enrolls_device_honors_require_approval_and_blocks_revoked_keys(
         .unwrap();
     assert_eq!(reply3.device.approval, DeviceApproval::Pending);
     assert_eq!(reply3.approval_code.as_deref().map(str::len), Some(6));
+
+    // HTTP carrier must refuse connectGrant before touching the device registry
+    let mut http_ch = Challenge::new(dir.path().to_path_buf(), "http").unwrap();
+    let http_nonce = http_ch.payload()["nonce"].as_str().unwrap().to_string();
+    let (client3_pair, client3_spki) = generate_test_p256();
+    let claims4 = AccountEnrollmentGrantClaims {
+        device_public_spki: client3_spki.clone(),
+        ..claims3.clone()
+    };
+    let grant4 = mint_grant(&issuer_pair, &claims4);
+    let http_sig = sign_fixed(
+        &client3_pair,
+        &transcript(&host_id, "http", &http_nonce, &grant4, &client3_spki),
+    );
+    assert_eq!(
+        http_ch
+            .authenticate_with_legacy_token(
+                &json!({
+                    "version": 2,
+                    "protocolVersion": 1,
+                    "clientInstanceId": "http-1",
+                    "connectGrant": grant4,
+                    "publicSpki": client3_spki,
+                    "signature": http_sig
+                }),
+                None,
+                Access::FullControl,
+            )
+            .unwrap_err(),
+        ChallengeError::InvalidSecret
+    );
+
+    // Approved FullControl device re-presenting connectGrant under ViewOnly ceiling preserves durable FullControl
+    remote_auth
+        .approve(&reply3.device.id, Access::FullControl)
+        .unwrap();
+    let mut ch4 = Challenge::new(dir.path().to_path_buf(), "ws").unwrap();
+    let nonce4 = ch4.payload()["nonce"].as_str().unwrap().to_string();
+    let grant5 = mint_grant(&issuer_pair, &claims3);
+    let sig5 = sign_fixed(
+        &client2_pair,
+        &transcript(&host_id, "ws", &nonce4, &grant5, &client2_spki),
+    );
+    let (re_device, _) = ch4
+        .authenticate_with_legacy_token(
+            &json!({
+                "version": 2,
+                "protocolVersion": 1,
+                "clientInstanceId": "tab-4",
+                "connectGrant": grant5,
+                "publicSpki": client2_spki,
+                "signature": sig5
+            }),
+            None,
+            Access::ViewOnly,
+        )
+        .unwrap();
+    assert_eq!(re_device.access, Access::FullControl);
+}
+
+#[test]
+fn fallible_load_pending_request_and_workspace_root_validation_enforce_boundaries() {
+    use super::{default_workspace_root, validate_workspace_root, PendingHeadlessRequest};
+
+    let dir = tempfile::tempdir().unwrap();
+    assert!(ConnectConfigFile::load(dir.path()).unwrap().is_none());
+
+    // Corrupt connect.json must return Err from ConnectConfigFile::load (fail-closed)
+    let cfg = ConnectConfigFile::default();
+    cfg.save(dir.path()).unwrap();
+    assert!(ConnectConfigFile::load(dir.path()).unwrap().is_some());
+    std::fs::write(dir.path().join("remote/connect.json"), b"{corrupt").unwrap();
+    assert!(ConnectConfigFile::load(dir.path()).is_err());
+
+    // PendingHeadlessRequest round-trips and clears cleanly
+    let dir2 = tempfile::tempdir().unwrap();
+    let pending = PendingHeadlessRequest {
+        version: 1,
+        connect_url: "https://connect.usetroupe.dev".into(),
+        request_id: "req-99".into(),
+        code: "123456".into(),
+        target_github_login: "gnoviawan".into(),
+        display_name: Some("VPS".into()),
+        expires_at_ms: 9_999_999_999_999,
+    };
+    pending.save(dir2.path()).unwrap();
+    assert_eq!(PendingHeadlessRequest::load(dir2.path()), Some(pending));
+    PendingHeadlessRequest::clear(dir2.path());
+    assert!(PendingHeadlessRequest::load(dir2.path()).is_none());
+
+    // validate_workspace_root accepts safe subdirectories and rejects dangerous roots
+    assert!(validate_workspace_root(&default_workspace_root(), dir2.path()).is_ok());
+    let valid_ws = dir2.path().parent().unwrap().join("troupe-test-ws/projects");
+    assert!(validate_workspace_root(&valid_ws.to_string_lossy(), dir2.path()).is_ok());
+
+    for bad in [
+        "",
+        "relative/workspace",
+        "/",
+        "/etc",
+        "/etc/troupe",
+        "/var/log",
+        "/usr/local",
+        "/root",
+        "/root/projects",
+        "/home",
+        "/Users",
+    ] {
+        assert!(
+            validate_workspace_root(bad, dir2.path()).is_err(),
+            "workspace_root {bad:?} must be rejected"
+        );
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            assert!(validate_workspace_root(&home, dir2.path()).is_err());
+            assert!(
+                validate_workspace_root(&format!("{}/.ssh/repos", home.trim_end_matches('/')), dir2.path())
+                    .is_err()
+            );
+        }
+    }
+    // Overlapping state_dir must be rejected
+    assert!(validate_workspace_root(&dir2.path().to_string_lossy(), dir2.path()).is_err());
+    assert!(
+        validate_workspace_root(
+            &dir2.path().join("workspace").to_string_lossy(),
+            dir2.path()
+        )
+        .is_err()
+    );
 }

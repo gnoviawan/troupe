@@ -4,6 +4,7 @@
 //! (`MobileHeaderMoreSheet`, the project sheet, `MobileRecentsActionsSheet`). Each sheet and the
 //! drawer is one key on the back stack, so system back closes one per press.
 
+use ui::overlay::FieldMenu as _;
 use model::chats::Chat;
 use model::phone_shell::{self, Isolation};
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
@@ -334,6 +335,12 @@ fn git_history_button(t: &'static Tokens, path: Option<&str>) -> El {
     }
 }
 
+/// Whether the toasts draw inside the drawer: it is open and on top. A sheet over it keeps
+/// them in the overlay layer, above the sheet.
+pub(crate) fn toasts_in_drawer(s: &State) -> bool {
+    s.overlays.top() == Some(DRAWER)
+}
+
 /// The full-screen drawer.
 fn drawer(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
@@ -344,6 +351,21 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     let badge = project.map_or_else(el, |p| crate::project_icons::view(s, t, p, 20.0));
     // `DrawerProjectRow`: the isolation detail, none for a non-git project.
     let detail = project.and_then(|_| place(s, true).isolation.detail());
+    // `onOpenAutoFocus`: the drawer lands on the row on screen. With none listed it lands on
+    // Close (React: the title), so the chat search never takes focus and raises the keyboard
+    // (#2525). A search left from an earlier open can filter the row out: then it is not on
+    // screen either.
+    let shown = {
+        let query = s.phone.query.text.trim().to_lowercase();
+        move |chat: &Chat| query.is_empty() || chat.label().to_lowercase().contains(&query)
+    };
+    let row_on_screen = match s.phone.section {
+        Section::Chats => header_chat(s).is_some_and(|id| {
+            project.is_some_and(|p| s.chats.of_project(&p.id).any(|c| c.session_id == id && shown(c)))
+                || s.chats.quick().any(|c| c.session_id == id && shown(c))
+        }),
+        _ => true,
+    };
     let head = row()
         .key("drawer-head")
         .w_full()
@@ -379,7 +401,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .on_press(|s: &mut State| s.overlays.open(PROJECTS)),
         )
         .child(
-            mobile::icon_button(t, glyph("X"), "Close navigation")
+            crate::phone_recents::focus_on_open(mobile::icon_button(t, glyph("X"), "Close navigation"), !row_on_screen)
                 .key("drawer-close")
                 .on_press(|s: &mut State| s.close(DRAWER)),
         );
@@ -453,9 +475,10 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .min_w(0.0)
         .child(
             text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
+                .key("phone-chat-search")
                 .single_line()
                 .label("Search chats")
-                .placeholder("Search chats...".to_owned(), c.muted_foreground)
+                .placeholder("Search chats…".to_owned(), c.muted_foreground)
                 .color(c.foreground)
                 .w_full()
                 .py(10.0)
@@ -463,7 +486,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .pr(12.0)
                 .radius(22.0)
                 .fill(c.secondary)
-                .on_edit(|s: &mut State| &mut s.phone.query),
+                .on_edit_menu(|s: &mut State| &mut s.phone.query),
         )
         .child(
             el().absolute(12.0, 15.0)
@@ -678,6 +701,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 }),
         )
         .child(footer)
+        .children(toasts_in_drawer(s).then(|| crate::view::toaster_el(s, t)))
         .modal_surface(true, |s: &mut State| s.close(DRAWER))
 }
 

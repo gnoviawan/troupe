@@ -34,7 +34,7 @@ mod imp {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
+    use rune::native_surface::{ByteFrame, ColorGamut, ColorInfo, Format, Matrix, Transfer};
     use rune::{El, NativeSurface, SurfaceFit, Waker};
 
     use super::Meta;
@@ -132,7 +132,7 @@ mod imp {
             width: meta.width,
             height: meta.height,
             format: Format::Nv12Video,
-            color: ColorInfo { matrix: Matrix::Bt709, transfer: Transfer::Bt709 },
+            color: ColorInfo { matrix: Matrix::Bt709, transfer: Transfer::Bt709, gamut: ColorGamut::Srgb },
             planes: [planes, uv],
         }
     }

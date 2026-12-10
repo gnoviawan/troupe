@@ -69,6 +69,7 @@ mod gates;
 mod activity;
 pub(crate) use activity::{ParentActivity, ParentActivitySource};
 mod close;
+mod discard_empty;
 mod exit;
 pub(crate) use gates::{
     gate_mcp_servers, ApiKey, AuthCredential, ConfigOptionValue, GatewayAuthInput,
@@ -84,6 +85,7 @@ mod project_binding;
 mod reopen;
 mod reopen_gate;
 pub use reopen_gate::HostMove;
+pub use discard_empty::EmptyChatDiscard;
 mod sign_in;
 mod spawn_error;
 pub(crate) mod stderr_ring;

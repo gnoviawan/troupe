@@ -85,7 +85,13 @@ export const CHROME: Surface[] = [
       ),
       step(
         'c-confirm',
-        [click(css('a[href^="https://reactrouter.com"]'))],
+        [
+          click({
+            css: 'a[href^="https://reactrouter.com"]',
+            // Rune mirrors the paragraph as one text run, and the diagram above holds the word too.
+            mirror: { text: 'The router docs cover the hash variant', part: 'createHashRouter' }
+          })
+        ],
         see('Open external link?')
       )
     ]
@@ -106,6 +112,22 @@ export const CHROME: Surface[] = [
     reference: 'tauri',
     blocked:
       'the shared-live host is desktop only; the web client shows its connection status in that slot',
+    steps: []
+  },
+  {
+    id: 'remote.host-switcher',
+    area: 'remote',
+    title: 'Saved host switcher popover',
+    source: { overlay: ['components/HostSwitcher.tsx'] },
+    steps: [DASHBOARD, step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host'))]
+  },
+  {
+    id: 'remote.host-remove',
+    area: 'remote',
+    title: 'Remove saved host confirmation',
+    source: { overlay: ['components/HostSwitcher.tsx'] },
+    blocked:
+      'opens only when removing a saved remote host; the seeded world starts with no saved hosts (Rune: r6)',
     steps: []
   }
 ]
