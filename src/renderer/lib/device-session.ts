@@ -29,7 +29,7 @@ import {
 import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
-import { flagDeviceTrustRefusal, getWebAuthGateState } from './web-auth-gate'
+import { flagDeviceTrustRefusal } from './web-auth-gate'
 import { authHeader, hasLegacyWebAuthToken, setSharedTokenMigrated } from './web-auth-token'
 import { getDeviceId } from './web-client-identity'
 
@@ -727,13 +727,13 @@ async function fetchWithDeviceSession(
     throw err
   }
   if (!binding) {
-    const gate = getWebAuthGateState()
-    if (gate.status === 'policy-off') {
-      return errorJsonResponse('REMOTE_POLICY_OFF', 'Turned off by your administrator')
-    }
-    if (gate.status === 'unauthorized' && gate.reason) {
-      return errorJsonResponse('DEVICE_REVOKED', 'Device authorization revoked')
-    }
+    // No enrolled credential for this host: use the legacy shared-token path.
+    // Never synthesize an authorization verdict from the current gate state
+    // here. User-driven recovery (`retryWebAuthGate`, `submitWebAuthToken`)
+    // runs through this same path, so a fabricated `REMOTE_POLICY_OFF` /
+    // `DEVICE_REVOKED` from a stale gate would stop "Try again" and legacy
+    // token submission from ever reaching a restored host, and the gate could
+    // never clear. Only the server's real verdict updates the gate.
     const res = await fetch(url, buildInit(authHeader(requestOrigin)))
     if (res.status === 403) {
       const { code } = await readErrorBody(res)

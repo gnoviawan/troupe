@@ -36,7 +36,13 @@ import {
 } from './device-session'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 import { getJson, postJsonOnce } from './ipc/http'
-import { _resetWebAuthGateForTesting, getWebAuthGateState } from './web-auth-gate'
+import {
+  _resetWebAuthGateForTesting,
+  checkWebAuthGate,
+  getWebAuthGateState,
+  retryWebAuthGate,
+  submitWebAuthToken
+} from './web-auth-gate'
 import { clearWebAuthToken, setWebAuthToken } from './web-auth-token'
 
 function b64urlToBytes(value: string): Uint8Array {
@@ -684,5 +690,87 @@ describe('device-session', () => {
     } finally {
       __resetActiveHostRouteForTesting()
     }
+  })
+
+  // WebCrypto-capable browser (crypto.subtle + indexedDB stubbed above, as on a
+  // secure context) with NO enrolled credential. Recovery probes must reach the
+  // real host and take their gate verdict from the server, never from the
+  // current gate state (d5c review finding: a synthetic `REMOTE_POLICY_OFF` /
+  // `DEVICE_REVOKED` short-circuit left the gate unrecoverable).
+  describe('web-auth gate recovery without an enrolled credential', () => {
+    const projectsPayload = { success: true, data: { projects: [] } }
+    const policyOffBody = {
+      success: false,
+      code: 'REMOTE_POLICY_OFF',
+      error: 'Turned off by your administrator'
+    }
+
+    it('leaves policy-off when "Try again" reaches a host that restored remote access', async () => {
+      setActiveHostId('host-a')
+      expect(credentialRecords.size).toBe(0)
+
+      // Boot probe: administrator policy is off, so the host answers 403.
+      fetchMock.mockResolvedValueOnce(jsonResponse(policyOffBody, 403))
+      checkWebAuthGate()
+      await vi.waitFor(() => expect(getWebAuthGateState().status).toBe('policy-off'))
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // Administrator restores remote access: "Try again" must reach the host.
+      fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
+      expect(await retryWebAuthGate()).toBe('ok')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
+      expect(url).toBe(`${window.location.origin}/projects`)
+      expect(init).toMatchObject({ method: 'GET' })
+      expect(init.headers).toBeUndefined()
+      expect(getWebAuthGateState()).toMatchObject({ status: 'ok', submitting: false })
+    })
+
+    it('stays policy-off from the host 403 when remote access is still off', async () => {
+      setActiveHostId('host-a')
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(policyOffBody, 403))
+      checkWebAuthGate()
+      await vi.waitFor(() => expect(getWebAuthGateState().status).toBe('policy-off'))
+      const callsBefore = fetchMock.mock.calls.length
+      expect(callsBefore).toBe(1)
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(policyOffBody, 403))
+      expect(await retryWebAuthGate()).toBe('policy-off')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit]
+      expect(url).toBe(`${window.location.origin}/projects`)
+      expect(init).toMatchObject({ method: 'GET' })
+      expect(init.headers).toBeUndefined()
+      expect(getWebAuthGateState()).toMatchObject({ status: 'policy-off', reason: 'policy-off' })
+    })
+
+    it('opens the gate when a valid legacy token is submitted after DEVICE_REVOKED cleared the credential', async () => {
+      await seedCredential('host-a', 'dev-1', 'cred-1')
+      setActiveHostId('host-a')
+
+      // The host revokes this device; the stored credential is cleared.
+      await handleDeviceSessionRefusal('host-a', 'DEVICE_REVOKED', 'test')
+      expect(credentialRecords.has('host-a')).toBe(false)
+      expect(getWebAuthGateState()).toMatchObject({ status: 'unauthorized', reason: 'revoked' })
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      // The operator submits a valid shared (legacy) token: the real fetch
+      // carries it and the host's 200 opens the gate.
+      fetchMock.mockResolvedValueOnce(jsonResponse(projectsPayload))
+      expect(await submitWebAuthToken('legacy-shared-token')).toBe('ok')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe(`${window.location.origin}/projects`)
+      expect(init).toMatchObject({
+        method: 'GET',
+        headers: { Authorization: 'Bearer legacy-shared-token' }
+      })
+      expect(getWebAuthGateState()).toMatchObject({
+        status: 'ok',
+        submitting: false,
+        reason: undefined
+      })
+    })
   })
 })
