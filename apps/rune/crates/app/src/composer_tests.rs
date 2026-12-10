@@ -816,7 +816,7 @@ fn a_running_turn_lights_the_flush_card_too() {
 }
 
 /// `chat-1` on screen with a transcript long enough to scroll.
-fn long_chat() -> rune::Runtime<crate::State> {
+fn long_chat(clock: &mut f64) -> rune::Runtime<crate::State> {
     let mut rt = crate::composer_accounts_tests::claude_chat();
     rt.update_if(|s, _| {
         let messages = (0..40)
@@ -833,28 +833,30 @@ fn long_chat() -> rune::Runtime<crate::State> {
         s.chat.loaded.insert("chat-1".into());
         true
     });
-    for _ in 0..20 {
-        let now = rt.state.now + 1.0 / 60.0;
-        rt.frame(now);
-    }
+    run(&mut rt, clock, 1.5);
     rt
+}
+
+/// Frames 50 ms apart for `seconds` of the frame clock.
+fn run(rt: &mut rune::Runtime<crate::State>, clock: &mut f64, seconds: f64) {
+    for _ in 0..(seconds / 0.05).ceil() as usize {
+        *clock += 0.05;
+        rt.frame(*clock);
+    }
 }
 
 #[test]
 fn a_send_while_scrolled_up_jumps_to_the_newest_message() {
-    let mut rt = long_chat();
+    let mut clock = 1.0;
+    let mut rt = long_chat(&mut clock);
     let scroll = ui::chat::scroll_key("chat-1");
     assert_eq!(rt.scroll_at_bottom(&scroll), Some(true), "the chat opens at its end");
     let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(scroll.as_str())).expect("the transcript").rect;
     for _ in 0..6 {
         rt.wheel(x + w / 2.0, y + h / 2.0, 300.0);
-        let now = rt.state.now + 1.0 / 60.0;
-        rt.frame(now);
+        run(&mut rt, &mut clock, 0.05);
     }
-    for _ in 0..20 {
-        let now = rt.state.now + 1.0 / 60.0;
-        rt.frame(now);
-    }
+    run(&mut rt, &mut clock, 1.5);
     assert_eq!(rt.scroll_at_bottom(&scroll), Some(false), "the reader scrolled up");
     assert!(rt.state.chat.reader.is_away("chat-1"));
     let host = Host::Chat("chat-1".into());
@@ -865,10 +867,7 @@ fn a_send_while_scrolled_up_jumps_to_the_newest_message() {
     });
     // The app's poll runs the chat tick each frame.
     rt.update_if(|s, tx| s.chat_tick(tx));
-    for _ in 0..20 {
-        let now = rt.state.now + 1.0 / 60.0;
-        rt.frame(now);
-    }
+    run(&mut rt, &mut clock, 1.5);
     assert_eq!(rt.scroll_at_bottom(&scroll), Some(true), "the send brings the newest message into view");
     assert!(!rt.state.chat.reader.is_away("chat-1"), "no Scroll to latest is left showing");
 }
