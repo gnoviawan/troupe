@@ -812,4 +812,63 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
       }
     })
   })
+
+  test('offlineChatsBridge put rejects paginated history slices and preserves cached full transcripts', async () => {
+    const idb = makeFakeIndexedDb()
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+
+    const fullPayload = {
+      version: 2,
+      metadata: {
+        id: 'chat-paged',
+        title: 'Long Session',
+        messageCount: 4,
+        lastSeq: 4,
+        lastActivityAt: 1_700_000_004_000
+      },
+      messages: [
+        { id: 'm1', seq: 1, role: 'user', content: 'Turn 1 question' },
+        { id: 'm2', seq: 2, role: 'assistant', content: 'Turn 1 answer' },
+        { id: 'm3', seq: 3, role: 'user', content: 'Turn 2 question' },
+        { id: 'm4', seq: 4, role: 'assistant', content: 'Turn 2 answer' }
+      ]
+    }
+    expect(bridge.put('host-alpha', 'chat-paged', JSON.stringify(fullPayload))).toBe(true)
+    await bridge.flush()
+
+    // Page 2 from get_session_payload_before carries only the older slice and `exhausted: false`.
+    const page2Payload = {
+      version: 2,
+      metadata: {
+        id: 'chat-paged',
+        title: 'Long Session',
+        messageCount: 2,
+        lastSeq: 2,
+        lastActivityAt: 1_700_000_002_000
+      },
+      messages: [
+        { id: 'm1', seq: 1, role: 'user', content: 'Turn 1 question' },
+        { id: 'm2', seq: 2, role: 'assistant', content: 'Turn 1 answer' }
+      ],
+      exhausted: false
+    }
+    expect(bridge.put('host-alpha', 'chat-paged', JSON.stringify(page2Payload))).toBe(false)
+    expect(bridge.put('host-alpha', 'chat-unseen', JSON.stringify(page2Payload))).toBe(false)
+    await bridge.flush()
+
+    expect(idb.stores.get('chats')?.size).toBe(1)
+    const storedRow = idb.stores
+      .get('chats')
+      ?.get(JSON.stringify(['host-alpha', 'chat-paged'])) as {
+      json: string
+    }
+    expect(JSON.parse(storedRow.json)).toEqual(fullPayload)
+    const snapshot = JSON.parse(bridge.snapshotJson()) as Array<{
+      hostId: string
+      chatId: string
+      json: string
+    }>
+    expect(snapshot).toHaveLength(1)
+    expect(JSON.parse(snapshot[0].json)).toEqual(fullPayload)
+  })
 })

@@ -745,6 +745,14 @@ async function installOfflineChatsBridge(options = {}) {
             if (!hostId || hostId === 'local' || !chatId || typeof payloadJson !== 'string') {
                 return false;
             }
+            try {
+                const parsed = JSON.parse(payloadJson);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.exhausted === 'boolean') {
+                    return false;
+                }
+            } catch {
+                // Non-JSON payloads still obey the byte budget below.
+            }
             const bytes = new TextEncoder().encode(payloadJson).byteLength;
             if (bytes > budget) return false;
             clock = Math.max(Date.now(), clock + 1);

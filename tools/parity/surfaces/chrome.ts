@@ -126,8 +126,19 @@ export const CHROME: Surface[] = [
     area: 'remote',
     title: 'Remove saved host confirmation',
     source: { overlay: ['components/HostSwitcher.tsx'] },
-    blocked:
-      'opens only when removing a saved remote host; the seeded world starts with no saved hosts',
-    steps: []
+    steps: [
+      DASHBOARD,
+      step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host')),
+      step(
+        'c-confirm',
+        [click(label('Remove Troupe'))],
+        see(
+          'Remove host',
+          'Remove "Troupe" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.',
+          'Cancel',
+          'Remove'
+        )
+      )
+    ]
   }
 ]

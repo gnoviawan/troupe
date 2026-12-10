@@ -798,8 +798,13 @@ impl State {
         }
     }
 
-    /// Cache one loaded session payload under the active remote host for offline reading.
+    /// Cache one complete loaded session payload under the active remote host for offline reading.
+    /// Paginated history slices (`exhausted` present) are never full session snapshots and must
+    /// not overwrite or shrink a cached full transcript.
     pub(crate) fn cache_session_payload(&mut self, session_id: &str, payload: &serde_json::Value) {
+        if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some() {
+            return;
+        }
         let Some(host_id) = self.remote_host.as_ref().map(|host| host.id.clone()) else {
             return;
         };
