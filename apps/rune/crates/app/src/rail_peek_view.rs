@@ -95,7 +95,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
     if let Some(dot) = shell::chat_status_dot(t, facts.state, still) {
         boxed = boxed.child(dot);
     }
-    let (hover_id, open_id, menu_id) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone());
+    let (hover_id, open_id, menu_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone());
     let icon_row = square(t)
         .key(format!("rail-chat-{}", chat.session_id))
         .label(crate::rail_live_view::chat_label(chat, &facts))
@@ -114,7 +114,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
             // A chat opened from the collapsed rail closes its peek, as the peek's rows do.
             s.rail.peek.close();
         })
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_id, at));
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_row, at));
     let icon_row = if open { ui::paint::shadows(icon_row, &t.shadows.rail_keycap_shadow) } else { icon_row };
     crate::rail_drag::draggable(s, chat, false, icon_row)
 }

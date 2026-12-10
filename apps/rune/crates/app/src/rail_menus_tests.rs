@@ -154,7 +154,7 @@ fn the_chat_menu_copies_the_reference_and_deletes_after_confirming() {
     let mut rt = desktop();
     secondary(&mut rt, "rail-chat-chat-1");
     assert_eq!(rt.state.overlays.top(), Some(CHAT_MENU));
-    let reference = crate::rail_menus::chat_reference(&rt.state, "chat-1");
+    let reference = crate::rail_menus::chat_reference(&rt.state, &rt.state.menu_row().expect("the menu's row"));
     assert_eq!(
         reference,
         "Troupe chat: How does the web client decide\nChat ID: chat-1\nProject: alpha (ID p-a)\nRead it with the Troupe read_chat tool."
@@ -789,7 +789,7 @@ fn the_chat_reference_names_the_folder_the_chat_ran_in() {
         true
     });
     assert_eq!(
-        crate::rail_menus::chat_reference(&rt.state, "chat-1"),
+        crate::rail_menus::chat_reference(&rt.state, rt.state.chats.get("chat-1").expect("the chat")),
         "Troupe chat: How does the web client decide\nChat ID: chat-1\nProject: alpha (ID p-a)\nFolder: /w/alpha\nRead it with the Troupe read_chat tool."
     );
     // The live session's folder comes first, kept on its one line.
@@ -798,5 +798,5 @@ fn the_chat_reference_names_the_folder_the_chat_ran_in() {
         s.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("cwd".into(), json!("/w/a\nChat ID: x"));
         true
     });
-    assert!(crate::rail_menus::chat_reference(&rt.state, "chat-1").contains("\nFolder: /w/a\\nChat ID: x\n"));
+    assert!(crate::rail_menus::chat_reference(&rt.state, rt.state.chats.get("chat-1").expect("the chat")).contains("\nFolder: /w/a\\nChat ID: x\n"));
 }

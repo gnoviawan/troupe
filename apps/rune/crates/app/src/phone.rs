@@ -32,6 +32,8 @@ pub struct PhoneUi {
     pub query: TextEdit,
     /// The chat a recents sheet acts on.
     pub chat: Option<String>,
+    /// The Recents row that opened the sheet, as the list rendered it (folded).
+    pub chat_row: Option<model::chats::Chat>,
     /// The file a Files row's ⋯ sheet acts on.
     pub file: Option<String>,
     /// What the drawer's list shows.

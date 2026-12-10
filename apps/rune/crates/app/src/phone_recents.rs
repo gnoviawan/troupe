@@ -8,6 +8,7 @@ use model::chats::Chat;
 use model::phone_shell::{self, Group};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text, text_input};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use theme::Tokens;
 use troupe_protocol::ws::WsRequestType;
 use ui::mobile::{self, TOUCH};
@@ -56,7 +57,7 @@ pub(crate) fn project_groups(s: &State, t: &'static Tokens, chats: Vec<&Chat>) -
 /// the created time, and ⋯. The chat on screen is a filled pill.
 pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -> El {
     let c = &t.colors;
-    let id = chat.session_id.clone();
+    let sheet_row = chat.clone();
     let target = chat.session_id.clone();
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let now = ids::now_ms();
@@ -99,7 +100,8 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
             .key("actions")
             .on_press(move |s: &mut State| {
                 s.recents_end_rename(true);
-                s.phone.chat = Some(id.clone());
+                s.phone.chat = Some(sheet_row.session_id.clone());
+                s.phone.chat_row = Some(sheet_row.clone());
                 s.overlays.open(RECENTS);
             }),
     )
@@ -107,7 +109,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
 
 /// The row actions sheet.
 pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(chat) = s.phone.chat.as_ref().and_then(|id| s.row_chat(id)) else {
+    let Some(chat) = s.recents_row() else {
         return;
     };
     let c = &t.colors;
@@ -125,7 +127,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             }
         });
     }
-    let reference = rail_menus::chat_reference(s, &id);
+    let reference = rail_menus::chat_reference(s, &chat);
     let copied = id.clone();
     rows.push(mobile::sheet_row(t, glyph("Copy"), "Copy chat reference", false).key("recents-copy").on_press(
         move |s: &mut State, tx: &mut Tx| {
@@ -140,13 +142,14 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             s.recents_close_chat(&tab);
         }));
     }
-    let delete_id = id.clone();
+    let (delete_id, delete_row) = (id.clone(), chat.clone().into_owned());
     sheet(RECENTS, chat.label().to_owned(), s)
         .child(col().w_full().gap(0.0).items_stretch().children(rows))
         .child(el().w_full().h(0.5).fill(c.border).my(4.0))
         .child(mobile::sheet_row(t, glyph("Trash2"), "Delete chat", true).key("recents-delete").on_press(move |s: &mut State| {
             s.close(RECENTS);
             s.rail.chat = Some(delete_id.clone());
+            s.rail.chat_row = Some(delete_row.clone());
             s.overlays.open(rail::DELETE_CHAT);
             s.rail.delete_from_recents = true;
         }))
@@ -186,6 +189,11 @@ fn rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
 }
 
 impl State {
+    /// The Recents sheet's row.
+    pub(crate) fn recents_row(&self) -> Option<Cow<'_, Chat>> {
+        self.listed_row(self.phone.chat.as_deref()?, self.phone.chat_row.as_ref())
+    }
+
     /// A row's press: an open chat's tab shows, any other chat opens; the drawer closes.
     pub(crate) fn recents_open(&mut self, session_id: &str, open: bool) {
         self.close(DRAWER);
@@ -225,23 +233,23 @@ impl State {
     /// sheet closing commits too, as React's field does on blur.
     pub(crate) fn recents_end_rename(&mut self, commit: bool) -> bool {
         let Some(edit) = self.phone.chat_rename.take() else { return false };
-        let Some(id) = self.phone.chat.clone() else { return false };
-        commit && self.rename_quick_chat(&id, &edit.text)
+        let Some(row) = self.recents_row().map(Cow::into_owned) else { return false };
+        commit && self.rename_quick_chat(&row.session_id, &edit.text, &row.title)
     }
 
     /// `renameQuickChat`: the new title shows at once and goes to the host (`rename_session`,
     /// the quick chat's local alias). A blank or unchanged title does nothing.
-    pub(crate) fn rename_quick_chat(&mut self, session_id: &str, next: &str) -> bool {
+    /// `previous` is the title the row showed, as React's `previous`.
+    pub(crate) fn rename_quick_chat(&mut self, session_id: &str, next: &str, previous: &str) -> bool {
         // `String.trim`, so a title of U+FEFF alone is blank and U+0085 is kept.
         let title = model::js_trim(next);
-        let Some(previous) = self.chats.get(session_id).map(|c| c.title.clone()) else { return false };
-        if title.is_empty() || title == previous {
+        if self.chats.get(session_id).is_none() || title.is_empty() || title == previous {
             return false;
         }
         self.phone.rename_seq += 1;
         let seq = self.phone.rename_seq;
         // Only the first request in a run remembers the title the host last stored.
-        let confirmed = self.phone.renaming.get(session_id).map_or(previous, |(_, c)| c.clone());
+        let confirmed = self.phone.renaming.get(session_id).map_or_else(|| previous.to_owned(), |(_, c)| c.clone());
         self.phone.renaming.insert(session_id.to_owned(), (seq, confirmed));
         self.set_chat_title(session_id, title);
         log::info!("[phone] renaming a quick chat");

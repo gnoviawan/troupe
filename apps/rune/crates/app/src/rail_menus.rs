@@ -5,6 +5,7 @@
 //! `ProjectSidebar`'s `ConfirmDialog`s, `ChatDeleteConfirmDialog`).
 
 use ui::overlay::ModalSurface;
+use model::chats::Chat;
 use model::prefs::ClientFields;
 use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
@@ -334,13 +335,13 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a
 /// secondary press (at the pointer).
 fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
-    let Some(chat) = s.rail.chat.as_ref().and_then(|id| s.row_chat(id)) else {
+    let Some(chat) = s.menu_row() else {
         return;
     };
     if !s.overlays.is_open(CHAT_MENU) {
         return;
     }
-    let reference = chat_reference(s, &chat.session_id);
+    let reference = chat_reference(s, &chat);
     let cwd = chat.cwd.clone().filter(|c| !c.is_empty());
     // A quick or older chat has no project pane: no split, no terminal there.
     let project = chat.project().map(str::to_owned);
@@ -463,20 +464,19 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .icon(glyph("Trash2"))
                 .destructive()
                 .on_select(|s: &mut State| {
-                    let chat = s.rail.chat.clone();
+                    let (chat, row) = (s.rail.chat.clone(), s.rail.chat_row.clone());
                     s.open_from_menu(CHAT_MENU, DELETE_CHAT);
-                    s.rail.chat = chat;
+                    (s.rail.chat, s.rail.chat_row) = (chat, row);
                 }),
         )
         .on_close(|s: &mut State| s.close(CHAT_MENU));
     let _ = menu.build(t, layer, el());
 }
 
-/// `formatChatReference`: a labeled plain-text block another agent can read the chat from.
-pub fn chat_reference(s: &State, session_id: &str) -> String {
-    let Some(chat) = s.row_chat(session_id) else {
-        return session_id.to_owned();
-    };
+/// `formatChatReference`: a labeled plain-text block another agent can read the chat from;
+/// `chat` is the row the user chose, as its list shows it.
+pub fn chat_reference(s: &State, chat: &Chat) -> String {
+    let session_id = chat.session_id.as_str();
     let title = chat
         .label()
         .split_whitespace()
@@ -642,7 +642,7 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             })
             .build(t, layer);
     }
-    let chat = s.rail.chat.as_ref().and_then(|id| s.row_chat(id));
+    let chat = s.menu_row();
     if let Some(chat) = chat.as_deref().filter(|_| s.overlays.is_open(DELETE_CHAT)) {
         let id = chat.session_id.clone();
         let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
@@ -750,16 +750,19 @@ impl State {
         self.overlays.open(GROUP_MENU);
     }
 
-    /// Opens a chat row's menu under its "More actions" button.
-    pub fn open_chat_dropdown(&mut self, id: &str) {
-        self.rail.chat = Some(id.to_owned());
+    /// Opens a chat row's menu under its "More actions" button; `row` is the row as its list
+    /// rendered it.
+    pub fn open_chat_dropdown(&mut self, row: &Chat) {
+        self.rail.chat = Some(row.session_id.clone());
+        self.rail.chat_row = Some(row.clone());
         self.rail.at = None;
         self.overlays.open(CHAT_MENU);
     }
 
     /// Opens a chat row's menu at a secondary press.
-    pub fn open_chat_menu(&mut self, id: &str, at: rune::PointerPress) {
-        self.rail.chat = Some(id.to_owned());
+    pub fn open_chat_menu(&mut self, row: &Chat, at: rune::PointerPress) {
+        self.rail.chat = Some(row.session_id.clone());
+        self.rail.chat_row = Some(row.clone());
         self.rail.at = Some(at);
         self.overlays.open(CHAT_MENU);
     }

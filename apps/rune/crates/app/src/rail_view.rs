@@ -657,12 +657,8 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
     }
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
-    let (hover_id, menu_id, more_id, open_id) = (
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-    );
+    // The menu acts on this row as the list rendered it (folded or not).
+    let (hover_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
         && s.rail.chat.as_deref() == Some(&chat.session_id);
     // The "More actions" button is always there for keyboards and screen readers; it shows,
@@ -681,7 +677,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .hover(c.row_hover)
         .opacity(if hovered { 1.0 } else { 0.0 })
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
-        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_id));
+        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let trailing = if hovered {
         let mut actions = row().key("rail-chat-actions").gap(4.0).items_center();
@@ -761,7 +757,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
             }
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
-            s.open_chat_menu(&menu_id, at)
+            s.open_chat_menu(&menu_row, at)
         });
     let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     let e = crate::rail_drag::draggable(s, chat, peek, e);

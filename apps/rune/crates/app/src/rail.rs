@@ -62,6 +62,8 @@ pub struct RailUi {
     pub group: Option<(String, bool)>,
     /// The chat a chat menu or the chat delete confirm acts on.
     pub chat: Option<String>,
+    /// The row that opened it, as its list rendered it (folded or not).
+    pub chat_row: Option<model::chats::Chat>,
     /// Where the secondary press opened the context menu; the colour picker opens there too.
     pub at: Option<PointerPress>,
     pub paint: Option<Paint>,
@@ -209,6 +211,7 @@ impl State {
             }
             CHAT_MENU | DELETE_CHAT => {
                 r.chat = None;
+                r.chat_row = None;
                 r.delete_from_recents = false;
             }
             crate::chat_select::MESSAGE_SHEET => self.chat.selection.sheet = None,
@@ -258,6 +261,7 @@ impl State {
                     // Its rename field ends as a blur would: a real new title is kept.
                     self.recents_end_rename(true);
                     self.phone.chat = None;
+                    self.phone.chat_row = None;
                 }
             }
             _ => {}

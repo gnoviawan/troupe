@@ -236,6 +236,12 @@ fn with_rows(chats: Vec<serde_json::Value>) -> Runtime<State> {
     runtime_with(s, (1280.0, 800.0))
 }
 
+/// Project p-a's row for `session_id`, as the rail lists it.
+fn project_row(rt: &Runtime<State>, session_id: &str) -> model::chats::Chat {
+    let project = rt.state.projects.store.projects.iter().find(|p| p.id == "p-a").expect("project p-a");
+    rt.state.rail_project_chats(project).into_iter().find(|c| c.session_id == session_id).expect("the row").into_owned()
+}
+
 #[test]
 fn a_chat_continued_after_an_agent_switch_is_one_row() {
     let rt = with_listed(&[("chat-1", "after switch", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0), ("chat-2", "Other", None, 5.0)]);
@@ -269,7 +275,7 @@ fn a_live_switch_folds_before_the_host_list_has_the_edge() {
 #[test]
 fn a_folded_rows_chat_reference_names_the_rows_title() {
     let rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
-    let reference = crate::rail_menus::chat_reference(&rt.state, "chat-1");
+    let reference = crate::rail_menus::chat_reference(&rt.state, &project_row(&rt, "chat-1"));
     assert!(reference.starts_with("Troupe chat: switch test\nChat ID: chat-1\n"), "{reference}");
 }
 
@@ -299,7 +305,7 @@ fn a_folded_row_of_chats_never_opened_here_stacks_each_members_agents() {
         json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "agents": ["second"], "createdAt": 20.0, "lastActivityAt": 20.0 }),
         json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "agents": ["first"], "createdAt": 10.0, "lastActivityAt": 10.0 }),
     ]);
-    let row = rt.state.row_chat("chat-1").expect("the folded row");
+    let row = project_row(&rt, "chat-1");
     assert_eq!(rt.state.row_agents(&row), ["first", "second"]);
 }
 
@@ -310,6 +316,6 @@ fn a_folded_row_keeps_the_conversations_started_by() {
         json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "startedBy": "chat-p", "createdAt": 10.0, "lastActivityAt": 10.0 }),
         json!({ "sessionId": "chat-p", "projectId": "p-a", "title": "Parent", "createdAt": 5.0, "lastActivityAt": 5.0 }),
     ]);
-    let row = rt.state.row_chat("chat-1").expect("the folded row");
+    let row = project_row(&rt, "chat-1");
     assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
 }

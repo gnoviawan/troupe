@@ -207,12 +207,19 @@ impl State {
         })
     }
 
-    /// The rail row that stands for `session_id`: a switched conversation's folded row, whose
-    /// title is the chain's (React's `entry.title`), else the chat itself.
-    pub(crate) fn row_chat(&self, session_id: &str) -> Option<Cow<'_, Chat>> {
-        let chat = self.chats.get(session_id)?;
-        let peers = self.chats.list.iter().filter(|c| c.project_id == chat.project_id).collect();
-        self.fold_switched(peers).into_iter().find(|c| c.shows(session_id))
+    /// The row a menu or sheet acts on: the row its list rendered (React's `entry`), so a
+    /// folded list's row reads the chain and an unfolded list's row reads its own session;
+    /// without one, the chat itself.
+    pub(crate) fn listed_row<'a>(&'a self, session_id: &str, row: Option<&'a Chat>) -> Option<Cow<'a, Chat>> {
+        match row.filter(|r| r.session_id == session_id) {
+            Some(row) => Some(Cow::Borrowed(row)),
+            None => self.chats.get(session_id).map(Cow::Borrowed),
+        }
+    }
+
+    /// The desktop chat menu's (and chat delete confirm's) row.
+    pub(crate) fn menu_row(&self) -> Option<Cow<'_, Chat>> {
+        self.listed_row(self.rail.chat.as_deref()?, self.rail.chat_row.as_ref())
     }
 
     /// A chat's index row; React's index holds the host's listed chats too, so a chat never
