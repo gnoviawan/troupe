@@ -483,6 +483,15 @@ export class WsAcpTransport implements AcpTransport {
   private hostOffline = false
   private hasAuthenticatedOnce = false
   private firstUnreachableAt: number | null = null
+  /**
+   * Reconnect retries armed since the host last answered (authenticate reply
+   * or a stable connection). Unlike {@link reconnectAttempt} — the backoff
+   * ladder position, which only `RECONNECT_STABLE_MS` resets — this counts
+   * the unreachable streak the `host-offline` budget gates on. A flapping
+   * link that connects, authenticates and drops again inside 20 s resets
+   * here on every authenticate, so a reachable host never trips the budget.
+   */
+  private unreachableAttempts = 0
   private offlineTargetHost: SavedHost | null = null
   private currentDirectSocketUrl: string | null = null
   private readonly explicitUrl: boolean
@@ -595,6 +604,7 @@ export class WsAcpTransport implements AcpTransport {
     this.reconnecting = false
     this.emitResyncing()
     this.reconnectAttempt = 0
+    this.unreachableAttempts = 0
     this.onReconnectStateChange?.(false, false)
     this.emitConnectionState('disconnected')
     flagWebAuthUnauthorized(source)
@@ -2702,6 +2712,7 @@ export class WsAcpTransport implements AcpTransport {
           }
           this.reconnecting = false
           this.reconnectAttempt = 0
+          this.unreachableAttempts = 0
           this.onReconnectStateChange?.(false, false)
           this.emitConnectionState('disconnected')
           if (
@@ -3168,9 +3179,13 @@ export class WsAcpTransport implements AcpTransport {
     // The unreachable budget binds every remote connection, not just a first
     // boot: when the host dies mid-session the same 10s / 2-attempt window
     // must surface 'host-offline' instead of retrying forever (#2380 v1a).
+    // The attempts leg counts only retries since the host last answered —
+    // `reconnectAttempt` must not be reused here: it deliberately survives
+    // short-lived connections so a flapping link keeps climbing the backoff
+    // ladder, and would convict a host that answers every retry.
     const exhaustedBootBudget =
       zeroUsableRoutes ||
-      this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
+      this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS ||
       elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
     if (exhaustedBootBudget) {
       this.enterHostOffline('selected saved host is unreachable; probing routes slowly')
@@ -3245,7 +3260,7 @@ export class WsAcpTransport implements AcpTransport {
       this.firstUnreachableAt ??= Date.now()
       const elapsed = Date.now() - this.firstUnreachableAt
       if (
-        this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
+        this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS ||
         elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
       ) {
         this.enterHostOffline('selected host stayed unreachable during boot; probing slowly')
@@ -3256,6 +3271,7 @@ export class WsAcpTransport implements AcpTransport {
     // by `stableTimer` (`RECONNECT_STABLE_MS` of stable connection), never merely on connect.
     const delay = jitteredBackoffMs(this.reconnectAttempt)
     this.reconnectAttempt += 1
+    this.unreachableAttempts += 1
     // Story 5.3 (AC3): fire the reconnect listener BEFORE setting the timer so
     // the store can flip `transportReconnecting` immediately — the UI overlay
     // should appear as soon as the WS drop is detected, not after the backoff
@@ -3846,6 +3862,7 @@ export class WsAcpTransport implements AcpTransport {
     this.authed = true
     this.hasAuthenticatedOnce = true
     this.firstUnreachableAt = null
+    this.unreachableAttempts = 0
     this.offlineTargetHost = null
     // Issue #907 (F3): the handshake succeeded — any prior token-class
     // halt is over; normal reconnect semantics resume from here.
@@ -4043,6 +4060,7 @@ export class WsAcpTransport implements AcpTransport {
           this.reconnecting = false
           this.emitResyncing()
           this.reconnectAttempt = 0
+          this.unreachableAttempts = 0
           this.onReconnectStateChange?.(false)
           this.emitConnectionState('disconnected')
           try {

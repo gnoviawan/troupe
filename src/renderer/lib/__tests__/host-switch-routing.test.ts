@@ -574,6 +574,108 @@ describe('saved-host transport routing after switchHost reload', () => {
     transport.dispose()
   })
 
+  it('a flapping link that re-authenticates every drop never trips the mid-session host-offline gate (#2380 v1a)', async () => {
+    vi.useFakeTimers()
+    stubOrigin('http://127.0.0.1:8188/')
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-flap', displayName: 'Flap', publicSpki: 'spki-flap', generation: 1 },
+      []
+    )
+    setActiveHostId('host-flap')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED')
+      })
+    )
+
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+
+    // Drive one socket through open → auth_required → authChallenge → ok so
+    // the transport fully authenticates on it.
+    const authenticateInstance = async (ws: RecordingWebSocket): Promise<void> => {
+      ws.onopen?.()
+      ws.onmessage?.({
+        data: JSON.stringify({ sid: null, seq: 0, type: 'auth_required', payload: {} })
+      })
+      ws.onmessage?.({
+        data: JSON.stringify({
+          sid: null,
+          seq: 0,
+          type: 'authChallenge',
+          payload: {
+            version: 2,
+            hostId: 'host-flap',
+            publicSpki: 'spki-flap',
+            carrier: 'ws',
+            nonce: 'server-nonce',
+            expiresAt: Date.now() + 30_000
+          }
+        })
+      })
+      await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+      const authFrame = JSON.parse(ws.sent[0]) as { id: string }
+      ws.onmessage?.({
+        data: JSON.stringify({
+          id: authFrame.id,
+          ok: true,
+          payload: { host: { id: 'host-flap' } }
+        })
+      })
+      // The ok reply resolves the async `authenticate` request handler; let its
+      // microtask chain reach the auth-success reset before the next drop.
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    const connectPromise = transport.connect()
+    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await authenticateInstance(RecordingWebSocket.instances[0])
+    await connectPromise
+    expect(transport.getConnectionState()).toBe('connected')
+
+    // The link flaps: every drop is followed by a reconnect that answers the
+    // challenge again, all inside the 20s stability window so the backoff
+    // ladder's attempt counter keeps climbing past INITIAL_UNREACHABLE_ATTEMPTS.
+    // The host-offline gate must count only retries the host never answered —
+    // a reachable host may not be convicted by the ladder position.
+    // Poll in small steps so each retry socket authenticates the moment it
+    // appears — an un-authed socket past the 10s handshake budget is itself
+    // counted as an unanswered retry.
+    const nextSocket = async (before: number): Promise<RecordingWebSocket[]> => {
+      for (let step = 0; step < 48 && RecordingWebSocket.instances.length === before; step += 1) {
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      return RecordingWebSocket.instances.slice(before)
+    }
+
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      const dropped = RecordingWebSocket.instances[RecordingWebSocket.instances.length - 1]
+      dropped.onclose?.({ code: 1006 })
+      const fresh = await nextSocket(RecordingWebSocket.instances.length)
+      expect(fresh.length).toBeGreaterThan(0)
+      for (const inst of fresh) {
+        await authenticateInstance(inst)
+      }
+      expect(transport.getConnectionState()).not.toBe('host-offline')
+    }
+
+    // When the host then genuinely dies (every retry closes unanswered) the
+    // same budget still convicts it.
+    const deadDrop = RecordingWebSocket.instances[RecordingWebSocket.instances.length - 1]
+    deadDrop.onclose?.({ code: 1006 })
+    for (let i = 0; i < 8 && transport.getConnectionState() !== 'host-offline'; i += 1) {
+      const fresh = await nextSocket(RecordingWebSocket.instances.length)
+      for (const inst of fresh) {
+        inst.onclose?.({ code: 1006 })
+      }
+    }
+    expect(transport.getConnectionState()).toBe('host-offline')
+    transport.dispose()
+  })
+
   it('desktop /health probe never records a route win for a reply naming a different host (#2380 v1a)', async () => {
     const hostsStore = createSavedHostStore()
     const host: SavedHost = await hostsStore.upsertHost(
