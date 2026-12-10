@@ -25,6 +25,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str, phone: boo
     let font = if phone { sans(16.0, 400.0, 24.0) } else { sans(14.0, 400.0, 20.0) };
     let e = text_input(edit, font)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)

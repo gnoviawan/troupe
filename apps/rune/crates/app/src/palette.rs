@@ -397,6 +397,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     };
     let field = text_input(&s.palette.query, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("palette-input")
         .role("combobox")
         .label("Search commands")

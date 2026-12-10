@@ -122,9 +122,16 @@ pub(super) async fn handle_connect_settings(
 }
 
 pub(super) async fn handle_connect_github_repos(id: String, env: &HandlerEnv) -> WsReply {
-    let linked_login = env
-        .remote_auth()
-        .and_then(|auth| ConnectConfigFile::load_or_default(&auth.storage_dir).github_login);
+    let linked_login = if env.web_auth.is_none() && env.principal.get().is_none() {
+        env.remote_auth()
+            .and_then(|auth| ConnectConfigFile::load_or_default(&auth.storage_dir).github_login)
+    } else {
+        let dir = match ensure_connect_manager(&id, env) {
+            Ok(dir) => dir,
+            Err(reply) => return *reply,
+        };
+        ConnectConfigFile::load_or_default(&dir).github_login
+    };
     let reply = list_accessible_repos(&env.registry, linked_login).await;
     ok_with_payload(id, &reply)
 }

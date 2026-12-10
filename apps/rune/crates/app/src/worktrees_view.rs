@@ -45,6 +45,7 @@ fn field(t: &Tokens, m: Metrics, edit: &TextEdit, placeholder: &str, label: &str
     let size = m.text();
     text_input(edit, sans(size, 400.0, size + 6.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -189,6 +190,7 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
     }
     let search = text_input(&d.search, sans(if m.phone { 15.0 } else { 12.0 }, 400.0, 16.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label("Search branches")
         .placeholder("Search branches...", c.muted_foreground)
         .color(c.foreground)
@@ -298,6 +300,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let project_name = TextEdit::new(&project.name);
     let read_only = text_input(&project_name, sans(m.text(), 400.0, m.text() + 6.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label("Project")
         .color(c.muted_foreground)
         .key("project")

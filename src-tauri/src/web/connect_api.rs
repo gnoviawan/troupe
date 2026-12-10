@@ -322,9 +322,38 @@ pub async fn post_ensure_repo(
     Json(body)
 }
 
-pub async fn post_github_repos(State(state): State<AppState>) -> Json<IpcBody<GithubReposReply>> {
-    let linked_login = state_dir_from_app(&state)
-        .and_then(|dir| ConnectConfigFile::load_or_default(&dir).github_login);
+pub async fn post_github_repos(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    principal: Option<Extension<DevicePrincipal>>,
+) -> Json<IpcBody<GithubReposReply>> {
+    let linked_login = if state.web_auth.is_none() && state_dir_from_app(&state).is_none() {
+        let host_local = host_local_http_proof(peer, &headers, &state);
+        if let Some(refused) = check_local_only_with_policy_and_proof::<GithubReposReply>(
+            peer,
+            state.allow_remote_writes,
+            state.shared_live_writes_denied,
+            crate::web::host_policy::current(),
+            host_local,
+            "/github/repos",
+        ) {
+            return Json(refused);
+        }
+        None
+    } else {
+        let dir = match ensure_http_connect_manager(
+            &state,
+            peer,
+            &headers,
+            principal.as_ref().map(|Extension(p)| p),
+            "/github/repos",
+        ) {
+            Ok(dir) => dir,
+            Err(refused) => return refused,
+        };
+        ConnectConfigFile::load_or_default(&dir).github_login
+    };
     let reply = list_accessible_repos(&state.registry, linked_login).await;
     Json(IpcBody::ok(reply))
 }

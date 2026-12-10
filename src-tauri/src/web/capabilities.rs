@@ -430,7 +430,6 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "connect.link"
         | "connect.unlink"
         | "connect.settings"
-        | "connect.github_repos"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store

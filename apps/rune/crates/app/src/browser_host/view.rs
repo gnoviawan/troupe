@@ -414,6 +414,7 @@ impl State {
             {
                 let input = text_input(&url_edit, sans(12.0, 400.0, 18.0))
                     .single_line()
+                    .align_y(rune::Align::Center)
                     .key(format!("browser-url-input-{id}"))
                     .role("textbox")
                     .label("Address bar")

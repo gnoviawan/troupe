@@ -135,35 +135,24 @@ pub fn focus_band(t: &Tokens, key: &str, h: f32, px: f32, content: Vec<El>) -> E
     rune::el().key(format!("{key}-clip")).w_full().h(h).clip_rounded(0.0).child(band)
 }
 
-/// Vertical padding that centres a [`panel_field`]'s line: 8 above and below the 16 px line
-/// makes a 32 px field (`h-8`), 10 around the 24 px coarse line a 44 px one (`h-11`).
-const PANEL_FIELD_PY: f32 = 8.0;
-const PANEL_FIELD_PY_COARSE: f32 = 10.0;
-
 /// The panel text field: the field surface at 12 px (16 px on a coarse pointer), 32 px tall
 /// (44 px on a coarse pointer) with its line centred.
 ///
-/// A Rune text field draws its line at the top of its box; it does not centre it as a web
-/// `<input>` does. The padding centres it at the 32 and 44 px heights most callers use; a field
-/// of another height is [`panel_field_h`]. The engine fix is
-/// `apps/rune/patches/0003-text-input-centres-a-single-line.patch`.
+/// The line is centred by `align_y(Align::Center)`, as a web `<input>` centres it, not by
+/// padding, so a caller that gives the field another height (`panel_field(..).h(28.0)`) keeps
+/// it centred too.
 pub fn panel_field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool) -> El {
-    panel_field_padded(t, edit, placeholder, coarse, if coarse { PANEL_FIELD_PY_COARSE } else { PANEL_FIELD_PY })
+    panel_field_h(t, edit, placeholder, coarse, if coarse { 44.0 } else { 32.0 })
 }
 
-/// [`panel_field`] `h` px tall, its line centred at that height: a 28 px filter pads 6 above
-/// and below its 16 px line, where `panel_field(..).h(28.0)` would sit it 2 px low.
+/// [`panel_field`] `h` px tall, its line centred at that height.
 pub fn panel_field_h(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, h: f32) -> El {
-    let line = if coarse { 24.0 } else { 16.0 };
-    panel_field_padded(t, edit, placeholder, coarse, ((h - line) / 2.0).max(0.0)).h(h)
-}
-
-fn panel_field_padded(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, py: f32) -> El {
     let c = &t.colors;
     let font = if coarse { sans(16.0, 400.0, 24.0) } else { sans(12.0, 400.0, 16.0) };
     text_input(edit, font)
         .single_line()
-        .py(py)
+        .align_y(rune::Align::Center)
+        .h(h)
         .label(placeholder.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)

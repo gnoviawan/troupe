@@ -75,16 +75,8 @@ impl Sessions {
         let mut challenge = Challenge::http(dir, nonce.to_owned(), expires, write_peer, write_flags, policy)
             .map_err(|e| e.code())?;
         payload["deviceId"].as_str().filter(|id| !id.is_empty()).ok_or("AUTH_INVALID_REQUEST")?;
-        if payload.get("pairingCode").is_some()
-            || payload.get("token").is_some()
-            || payload.get("connectGrant").is_some()
-        {
+        if payload.get("connectGrant").is_some() {
             return Err("AUTH_INVALID_SECRET");
-        }
-        match payload.get("credential") {
-            None => return Err("AUTH_INVALID_SECRET"),
-            Some(v) if v.as_str().is_none_or(str::is_empty) => return Err("AUTH_INVALID_REQUEST"),
-            Some(_) => {}
         }
         let (device, _) = challenge.authenticate(payload).map_err(|e| match e {
             super::challenge::Error::Revoked => "DEVICE_REVOKED",

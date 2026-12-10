@@ -470,6 +470,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
             let dev_id_change = device.id.clone();
             text_input(edit, mono(12.0, 400.0, 16.0))
                 .single_line()
+                .align_y(rune::Align::Center)
                 .key(format!("device-manual-code-{}", device.id))
                 .label(format!("Approval code for {}", device.name))
                 .placeholder("6-digit code".to_owned(), c.muted_foreground)

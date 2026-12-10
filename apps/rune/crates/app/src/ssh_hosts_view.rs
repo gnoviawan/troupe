@@ -128,6 +128,7 @@ fn search_bar(s: &State, t: &'static Tokens) -> El {
     let query = s.ssh.query.text.clone();
     let input = text_input(&s.ssh.query, sans(13.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("ssh-host-search")
         .role("searchbox")
         .label("Search hosts")

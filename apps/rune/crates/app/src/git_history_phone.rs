@@ -46,6 +46,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     let filter = text_input(&s.history_filters(cwd).query, sans(16.0, 400.0, 24.0))
         .key("phone-history-filter")
         .single_line()
+        .align_y(rune::Align::Center)
         .label("Filter commits")
         .placeholder("Filter commits...".to_owned(), c.muted_foreground)
         .color(c.foreground)

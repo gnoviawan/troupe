@@ -305,6 +305,7 @@ pub fn filter(
     let font = if coarse { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) };
     let field = text_input(edit, font)
         .single_line()
+        .align_y(rune::Align::Center)
         // Unique per filter, so the text field menu refocuses this field and not another.
         .key(format!("{key}-input"))
         .label(label.to_owned())
@@ -312,8 +313,6 @@ pub fn filter(
         .color(c.foreground)
         .w_full()
         .h(if coarse { 44.0 } else { 32.0 })
-        // A Rune field draws its line at the top of its box; this centres it as `<input>` does.
-        .py(if coarse { 10.0 } else { 8.0 })
         .pl(32.0)
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)

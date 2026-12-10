@@ -284,6 +284,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         title = title.child(
             text_input(&s.snapshots.rename, sans(16.0, 400.0, 24.0))
                 .single_line()
+                .align_y(rune::Align::Center)
                 .key("snapshot-rename")
                 .label("Rename snapshot")
                 .color(c.foreground)
@@ -396,6 +397,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let field_font = sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0);
     let name = text_input(&ui.name, field_font)
         .single_line()
+        .align_y(rune::Align::Center)
         .key("snapshot-name")
         .label("Snapshot Name")
         .placeholder("Pre-deployment state".to_owned(), c.muted_foreground)

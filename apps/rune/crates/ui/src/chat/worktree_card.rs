@@ -34,7 +34,9 @@ fn step(t: &Tokens, key: String, label: &str, detail: Option<&str>, state: Step)
         .gap(8.0)
         .items_center()
         .child(mark)
-        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(ink))
+        .min_w(0.0)
+        // A long branch or path wraps inside the card rather than running past it.
+        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(ink).wrap_anywhere().shrink().min_w(0.0))
 }
 
 /// The card for `card` with its log `lines`; `open` shows the detail, `toggle` flips it.
@@ -97,7 +99,8 @@ pub fn card<S: 'static>(
     }
     let mut detail = col()
         .key(format!("{key}-detail"))
-        .w_full()
+        // Stretches to what the inset leaves: `w_full` plus the margin ran 16 pt past the column.
+        .min_w(0.0)
         .ml(16.0)
         .gap(6.0)
         .px(8.0)
