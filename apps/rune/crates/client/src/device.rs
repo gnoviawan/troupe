@@ -88,6 +88,17 @@ pub trait DeviceCredentialStore: Send + Sync {
         Ok(())
     }
 
+    /// Durable clear that surfaces persistence errors so callers can keep the
+    /// saved-host row for retry instead of leaving orphaned credential material.
+    fn try_clear(&self, host_id: &str) -> Result<(), String> {
+        self.clear(host_id);
+        Ok(())
+    }
+
+    /// Clear only the store's in-memory cache after an asynchronous durable delete
+    /// has already committed (used by `BrowserDeviceStore` after `clear_async`).
+    fn clear_memory(&self, _host_id: &str) {}
+
     /// Whether records carry a non-extractable platform key rather than PKCS#8.
     fn external_signing(&self) -> bool {
         false
@@ -503,6 +514,13 @@ impl DeviceAuth {
         }
     }
 
+    /// Clear trust for one host id from both memory and the backing store,
+    /// leaving every other host's credential untouched.
+    pub fn clear(&self, host_id: &str) {
+        self.inner.store.clear(host_id);
+        self.records().remove(host_id);
+    }
+
     /// Clear trust when the host proves the credential can never authenticate again.
     pub fn refused(&self, host_id: &str, code: &str) {
         if !matches!(device_refusal_kind(code), Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)) {
@@ -530,6 +548,21 @@ impl DeviceAuth {
     /// Forget the stored credential and any in-memory pairing secret for `host_id`.
     pub fn clear_host(&self, host_id: &str) {
         self.inner.store.clear(host_id);
+        self.clear_host_memory(host_id);
+    }
+
+    /// Durably forget the stored credential for `host_id`, surfacing store failures
+    /// without clearing in-memory state so callers can keep the host row for retry.
+    pub fn try_clear_host(&self, host_id: &str) -> Result<(), String> {
+        self.inner.store.try_clear(host_id)?;
+        self.clear_host_memory(host_id);
+        Ok(())
+    }
+
+    /// Drop only the in-memory credential cache and matching pairing secret for `host_id`
+    /// after a durable asynchronous delete (e.g. IndexedDB `clearAsync`) has committed.
+    pub fn clear_host_memory(&self, host_id: &str) {
+        self.inner.store.clear_memory(host_id);
         self.records().remove(host_id);
         let mut pairing = self
             .inner

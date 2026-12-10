@@ -100,6 +100,7 @@ impl SignedTestDevice {
                     revoked: false,
                     approval_code_hash: None,
                     origin: crate::web::auth::registry::DeviceOrigin::Paired,
+                    legacy_device_id: None,
                 },
             )
             .unwrap();

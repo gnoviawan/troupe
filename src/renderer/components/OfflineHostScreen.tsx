@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { HostSwitcher } from '@/components/HostSwitcher'
 import { OfflineHostChats } from '@/components/OfflineHostChats'
 import { loadOfflineHostChats, type OfflineCachedChatSummary } from '@/lib/host-management'
 import { logFrontendError } from '@/lib/log-api'
 import { offlineChatCache } from '@/lib/offline-chat-cache'
+import {
+  clearPendingOfflineCachedChat,
+  getPendingOfflineCachedChat,
+  subscribePendingOfflineCachedChat
+} from '@/lib/push-deep-link'
 import { type SavedHost, type SavedHostsStore, savedHostsStore } from '@/lib/saved-hosts'
 import { checkWebAuthGate } from '@/lib/web-auth-gate'
 import { retryHostOffline, useShownConnectionStore } from '@/stores/connection-status-store'
@@ -65,6 +70,16 @@ export function OfflineHostScreen({
   useEffect(() => {
     void loadData()
   }, [loadData])
+
+  const pendingOfflineChat = useSyncExternalStore(
+    subscribePendingOfflineCachedChat,
+    getPendingOfflineCachedChat,
+    getPendingOfflineCachedChat
+  )
+  const requestedChatId = pendingOfflineChat?.hostId === hostId ? pendingOfflineChat.chatId : null
+  const handleRequestedChatConsumed = useCallback(() => {
+    if (requestedChatId) clearPendingOfflineCachedChat(hostId, requestedChatId)
+  }, [hostId, requestedChatId])
 
   const hostName = host?.displayName ?? hostId
 
@@ -140,6 +155,8 @@ export function OfflineHostScreen({
           archived={host?.archived}
           onReconnect={handleReconnect}
           onToggleArchive={host ? () => void handleToggleArchive() : undefined}
+          requestedChatId={requestedChatId}
+          onRequestedChatConsumed={handleRequestedChatConsumed}
           now={now}
         />
       </div>

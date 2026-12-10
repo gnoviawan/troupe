@@ -109,7 +109,7 @@ pub struct FirstRun {
     pending_token: Option<String>,
     pub(crate) config: Option<Config>,
     /// The config the startup link was opened with, so a policy retry does not replace it.
-    connected_config: Option<Config>,
+    pub(crate) connected_config: Option<Config>,
     /// Startup timed out and opened the shell; later health replies are recovery probes.
     recovering: bool,
     waker: Option<Waker>,
@@ -154,6 +154,9 @@ impl State {
         f.waker = Some(wake);
         f.gate = Gate::Checking;
         f.auth = AuthGate::Checking;
+        f.probes = 0;
+        f.retry_at = None;
+        f.recovering = false;
         self.first_run_send(Ask::Health, HttpRequest::get("/health"));
     }
 
@@ -392,6 +395,7 @@ impl State {
             _ => {
                 if verdict == AuthGate::NetworkError {
                     log::info!("[first-run] the boot probe failed; connecting anyway");
+                    self.host_switcher.offline_reconnecting = false;
                 }
                 self.first_run_connect();
             }
@@ -409,7 +413,7 @@ impl State {
     }
 
     /// Starts the link with the token the gates settled on.
-    fn first_run_connect(&mut self) {
+    pub(crate) fn first_run_connect(&mut self) {
         let (Some(config), Some(wake)) = (self.first_run.config.clone(), self.first_run.waker.clone()) else {
             return;
         };

@@ -151,6 +151,9 @@ mod device_trust_gate_view;
 #[cfg(test)]
 mod device_trust_tests;
 mod device_trust_view;
+mod editor_autosave;
+#[cfg(test)]
+mod editor_autosave_tests;
 mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
@@ -163,6 +166,12 @@ mod explorer_host_tests;
 mod file_link;
 #[cfg(test)]
 mod file_link_tests;
+mod host_switcher;
+#[cfg(test)]
+mod host_switcher_tests;
+mod host_switcher_view;
+mod offline_host_view;
+pub use remote_hosts::{WebBaseUrlResolution, resolve_web_launch_route};
 mod first_run;
 #[cfg(test)]
 mod first_run_tests;
@@ -243,6 +252,18 @@ mod notes_view;
 mod notify;
 #[cfg(test)]
 mod notify_tests;
+mod offline_chat_cache;
+mod push;
+mod push_deep_link;
+mod push_move;
+mod push_platform;
+mod push_state;
+mod push_storage;
+mod push_view;
+#[cfg(test)]
+mod push_tests;
+#[cfg(test)]
+mod push_resilience_tests;
 mod palette;
 mod palette_launch;
 mod phone;
@@ -392,6 +413,7 @@ pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_
 pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
+pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use updater::{UpdaterHooks, set_updater, updater_available};
 pub use view::view;
@@ -442,6 +464,8 @@ pub struct Launch {
     pub device_security: client::device::DeviceSecurityState,
     /// The page's URL hash, for the web client's `#/c/<id>` chat route.
     pub hash: String,
+    /// The page's URL query string, for push notification deep links (`?host=...&chat=...`).
+    pub search: String,
 }
 
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
@@ -544,6 +568,8 @@ pub struct State {
     /// The browser-auth paste-back and device-code prompts.
     pub agent_auth: agent_auth::AgentAuthUi,
     pub(crate) remote_hosts: model::remote::SavedHosts,
+    pub(crate) offline_chats: model::remote_cache::OfflineChatCache,
+    pub host_switcher: host_switcher::HostSwitcherUi,
     pub device_security: client::device::DeviceSecurityState,
     pub device_trust: device_trust::DeviceTrustUi,
     pub(crate) remote_host: Option<model::remote::SavedHost>,
@@ -576,6 +602,8 @@ pub struct State {
     pub busy: project_busy::BusyUi,
     /// System notifications: what was seen, the timers and the clicks.
     pub notify: notify::NotifyUi,
+    /// Web Push subscription state, notification privacy preference, and launch deep link.
+    pub push: push::PushUi,
     /// The chat's agent-control strips and automation suggestion cards.
     pub(crate) strips: chat_strips::StripsUi,
     /// The web client's `#/c/<id>` chat route.
@@ -600,8 +628,28 @@ pub enum Edge {
 impl Default for State {
     fn default() -> Self {
         let launch = LAUNCH.get().cloned().unwrap_or_default();
+        let remote_hosts = remote_hosts::load();
+        let mut host_switcher = host_switcher::HostSwitcherUi::default();
+        host_switcher.device_auth = launch.config.as_ref().and_then(|c| c.device.clone());
+        host_switcher.is_local_supervised = launch.config.as_ref().is_some_and(|c| c.host_local.is_some());
+        if launch.config.is_none() && host_switcher.active_host_id != model::remote_cache::LOCAL_HOST_ID {
+            let now = crate::ids::now_ms() as u64;
+            if let remote_hosts::WebBaseUrlResolution::BlockedMixedContent { reason, .. } =
+                remote_hosts::resolve_web_base_url(
+                    "",
+                    &host_switcher.active_host_id,
+                    &remote_hosts,
+                    remote_hosts::page_protocol().as_deref(),
+                    now,
+                )
+            {
+                host_switcher.blocked_route_reason = Some(reason.to_owned());
+            }
+        }
         let mut state = State {
-            remote_hosts: remote_hosts::load(),
+            remote_hosts,
+            offline_chats: remote_hosts::load_offline_chats(),
+            host_switcher,
             device_security: launch.device_security,
             device_trust: device_trust::DeviceTrustUi::default(),
             remote_host: None,
@@ -690,6 +738,7 @@ impl Default for State {
             worktrees: worktrees::WorktreesUi::default(),
             busy: project_busy::BusyUi::default(),
             notify: notify::NotifyUi::default(),
+            push: push::PushUi::default(),
             strips: chat_strips::StripsUi::default(),
             chat_route: chat_route::ChatRouteUi::default(),
             import_ui: import_chats::ImportChatsUi::default(),
@@ -819,12 +868,42 @@ pub fn reload(state: &mut State) {
     setup(state, wake);
 }
 
+/// Drops every connection and all view state without killing host PTYs, then connects to the
+/// target host config (Rune's native equivalent of React's reload-on-switch `switchHost`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn reload_for_host(
+    state: &mut State,
+    wake: Waker,
+    active_host_id: String,
+    is_local_supervised: bool,
+    config: Option<Config>,
+) {
+    log::info!("[app] reload for host {active_host_id}");
+    let desktop = state.host_switcher.is_desktop;
+    *state = State::default();
+    state.host_switcher.is_desktop = desktop;
+    state.host_switcher.active_host_id = active_host_id;
+    state.host_switcher.is_local_supervised = is_local_supervised;
+    state.host_switcher.device_auth = config.as_ref().and_then(|c| c.device.clone());
+    if let Some(config) = &config {
+        state.server = config.base_url.clone();
+        state.device_id = config.device_id.clone();
+    }
+    setup_with_config(state, wake, config);
+}
+
 fn setup(state: &mut State, wake: Waker) {
+    let config = LAUNCH.get().and_then(|l| l.config.clone());
+    setup_with_config(state, wake, config);
+}
+
+fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.waker = Some(wake.clone());
     let launch_hash = LAUNCH.get().map_or("", |l| l.hash.as_str());
     let cleaned_hash = state.troupe_connect_boot(launch_hash);
-    if LAUNCH.get().is_some() {
+    if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&cleaned_hash);
+        state.push_start(&launch.search);
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
@@ -843,7 +922,7 @@ fn setup(state: &mut State, wake: Waker) {
     state.viewers.waker = Some(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
-    if let Some(config) = LAUNCH.get().and_then(|l| l.config.clone()) {
+    if let Some(config) = config {
         // The web client asks `/health` first: a server in setup mode or one that refuses its
         // token shows a first-run screen before the link starts.
         if cfg!(target_arch = "wasm32") {
@@ -865,6 +944,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.close_top();
     }
     changed |= state.pump(now);
+    changed |= state.host_switcher_tick();
     changed |= state.worktree_autoname();
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
@@ -917,6 +997,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.prune_thumbs();
     let (notified, next_notify) = state.notify_tick(now, tx.window_visible());
     changed |= notified;
+    let (push_changed, next_push) = state.push_tick(now);
+    changed |= push_changed;
+    if let Some(at) = next_push {
+        tx.wake_at(at);
+    }
     let (lifecycle, next_lifecycle) = state.lifecycle_tick(now);
     changed |= lifecycle;
     let (retried, next_retry) = state.fire_retries(now);
@@ -932,6 +1017,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
+    state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
@@ -1011,6 +1097,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.next_blink(),
         state.next_find_refresh(),
         state.next_draft_sync(),
+        state.next_auto_save(),
         next_git,
         next_changes,
         next_explorer,

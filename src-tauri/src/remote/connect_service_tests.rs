@@ -234,6 +234,11 @@ async fn headless_request_persists_pending_file_retries_transient_errors_and_cac
     let poll_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls_for_route = Arc::clone(&poll_calls);
 
+    let issuer_dir = TempDir::new().unwrap();
+    let issuer_spki = crate::web::auth::identity::HostIdentity::load_or_create(issuer_dir.path(), "issuer")
+        .expect("issuer identity")
+        .public_spki;
+
     let app = Router::new()
         .route(
             "/v1/meta",
@@ -257,6 +262,7 @@ async fn headless_request_persists_pending_file_retries_transient_errors_and_cac
             "/v1/host-requests/{id}",
             get(move || {
                 let n = calls_for_route.fetch_add(1, Ordering::SeqCst);
+                let spki = issuer_spki.clone();
                 async move {
                     match n {
                         0 => (
@@ -267,12 +273,22 @@ async fn headless_request_persists_pending_file_retries_transient_errors_and_cac
                             StatusCode::SERVICE_UNAVAILABLE,
                             Json(json!({ "error": "deploying" })),
                         ),
+                        2 => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "status": "approved",
+                                "hostLinkToken": "",
+                                "issuerPublicSpki": "spki_test",
+                                "githubUserId": 77,
+                                "githubLogin": "gnoviawan"
+                            })),
+                        ),
                         _ => (
                             StatusCode::OK,
                             Json(json!({
                                 "status": "approved",
                                 "hostLinkToken": "thl_headless_ok",
-                                "issuerPublicSpki": "spki_test",
+                                "issuerPublicSpki": spki,
                                 "githubUserId": 77,
                                 "githubLogin": "gnoviawan"
                             })),
@@ -314,6 +330,15 @@ async fn headless_request_persists_pending_file_retries_transient_errors_and_cac
         .expect_err("503 is transient");
     assert_eq!(err2, "CONNECT_TRANSIENT");
     assert!(PendingHeadlessRequest::load(dir.path()).is_some());
+
+    // An "approved" reply missing the link token or with an invalid issuer SPKI must not link
+    // the host and must keep the pending ticket for the next poll.
+    let (err3, _) = poll_headless_link_once(dir.path(), &resolved_url, &ticket.request_id, None)
+        .await
+        .expect_err("incomplete approval rejected");
+    assert_eq!(err3, "CONNECT_PROTOCOL_ERROR");
+    assert!(PendingHeadlessRequest::load(dir.path()).is_some());
+    assert!(!ConnectConfigFile::load_or_default(dir.path()).linked);
 
     // Subsequent approval completes linking, clears pending file, and caches /v1/meta appPublicUrl
     let approved = poll_headless_link_once(
@@ -504,4 +529,27 @@ async fn connect_api_blocks_legacy_bearer_management_and_excludes_archived_scaff
         ),
         "archived project inside workspace_root must not be exempted"
     );
+}
+
+#[test]
+fn superseded_headless_request_is_not_cleared_by_a_stale_poll() {
+    let dir = TempDir::new().unwrap();
+    PendingHeadlessRequest {
+        version: 1,
+        connect_url: "https://connect.usetroupe.dev".into(),
+        request_id: "req-b".into(),
+        code: "123456".into(),
+        target_github_login: "gnoviawan".into(),
+        display_name: None,
+        expires_at_ms: now_ms() + 60_000,
+    }
+    .save(dir.path())
+    .unwrap();
+    assert!(!clear_pending_headless_if_matching(dir.path(), "req-a"));
+    assert_eq!(
+        PendingHeadlessRequest::load(dir.path()).map(|p| p.request_id),
+        Some("req-b".to_string())
+    );
+    assert!(clear_pending_headless_if_matching(dir.path(), "req-b"));
+    assert!(PendingHeadlessRequest::load(dir.path()).is_none());
 }

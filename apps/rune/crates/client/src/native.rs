@@ -18,6 +18,7 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::Value;
 use tungstenite::client::IntoClientRequest;
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
@@ -32,6 +33,8 @@ const READ_SLICE: Duration = Duration::from_millis(5);
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How long one write may block on a peer that stopped reading.
 const WRITE_BUDGET: Duration = Duration::from_secs(10);
+/// The largest frame or message the host may send.
+const MAX_MESSAGE: usize = 1 << 30;
 
 enum Outgoing {
     Text(String),
@@ -209,7 +212,14 @@ fn connect(url: &str, budget: Duration) -> Result<WebSocket<MaybeTlsStream<TcpSt
     } else {
         MaybeTlsStream::Plain(tcp)
     };
-    let (ws, _) = tungstenite::client(request, stream).map_err(|e| e.to_string())?;
+    // tungstenite caps a frame at 16 MiB by default, and the host sends a
+    // large chat's history as one bigger frame. The cap stays finite so a bad
+    // length header fails the socket instead of one huge allocation.
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_MESSAGE))
+        .max_message_size(Some(MAX_MESSAGE));
+    let (ws, _) = tungstenite::client::client_with_config(request, stream, Some(config))
+        .map_err(|e| e.to_string())?;
     let tcp = match ws.get_ref() {
         MaybeTlsStream::Plain(tcp) => tcp,
         MaybeTlsStream::Rustls(tls) => tls.get_ref(),

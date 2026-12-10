@@ -135,7 +135,7 @@ impl TunnelMode {
     pub fn load(state: &Path) -> ConfigResult<Self> {
         let path = routes_path(state);
         let Some(file) = open_routes_file(state)? else {
-            return Ok(Self::Quick);
+            return Ok(connect_managed_tunnel(state).unwrap_or(Self::Quick));
         };
         validate_open_routes_file(&path, &file)?;
         let bytes = std::io::read_to_string(file).map_err(|error| TunnelConfigError::Io {
@@ -158,6 +158,11 @@ impl TunnelMode {
         tunnel
             .public_url()
             .map_err(|reason| TunnelConfigError::Invalid { reason })?;
+        if matches!(tunnel, Self::Quick) {
+            if let Some(managed) = connect_managed_tunnel(state) {
+                return Ok(managed);
+            }
+        }
         Ok(tunnel)
     }
 
@@ -326,6 +331,29 @@ fn open_routes_file(state: &Path) -> ConfigResult<Option<std::fs::File>> {
     }
 }
 
+fn connect_managed_tunnel(state: &Path) -> Option<TunnelMode> {
+    let cfg = crate::web::auth::connect_grant::ConnectConfigFile::load(state)
+        .ok()
+        .flatten()?;
+    if !cfg.linked || cfg.e2ee_only {
+        return None;
+    }
+    let tunnel_token = cfg
+        .managed_tunnel_token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())?;
+    let hostname = cfg
+        .managed_hostname
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())?;
+    let mode = TunnelMode::Managed {
+        tunnel_token,
+        hostname,
+    };
+    mode.public_url().ok()??;
+    Some(mode)
+}
+
 #[cfg(unix)]
 fn write_routes_file(state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()> {
     let dir = secure_remote_dir(state, true)?.expect("remote directory created");
@@ -337,8 +365,56 @@ fn write_routes_file(state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()
 }
 
 #[cfg(not(unix))]
-fn write_routes_file(_state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()> {
-    crate::acp::atomic_file::replace_private(path, bytes).map_err(|error| TunnelConfigError::Io {
+fn write_routes_file(state: &Path, path: &Path, bytes: &[u8]) -> ConfigResult<()> {
+    use std::io::Write as _;
+
+    std::fs::create_dir_all(state).map_err(|error| TunnelConfigError::Io {
+        operation: "create",
+        path: state.to_path_buf(),
+        message: error.to_string(),
+    })?;
+    let remote_dir = crate::web::auth::persistence::remote(state).map_err(|err| match err {
+        crate::web::auth::persistence::Error::UnsafePath => TunnelConfigError::Unsafe {
+            path: state.join("remote"),
+            reason: "remote config directory must be a real directory, not a symlink or reparse point".into(),
+        },
+        crate::web::auth::persistence::Error::Io(error) => TunnelConfigError::Io {
+            operation: "create",
+            path: state.join("remote"),
+            message: error.to_string(),
+        },
+        other => TunnelConfigError::Io {
+            operation: "create",
+            path: state.join("remote"),
+            message: format!("{other:?}"),
+        },
+    })?;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(TunnelConfigError::Unsafe {
+                path: path.to_path_buf(),
+                reason: "not a regular file (symlinks are refused)".into(),
+            });
+        }
+    }
+    let tmp = remote_dir.join(format!(
+        ".routes.json.tmp-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = crate::web::auth::persistence::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_result.map_err(|error| TunnelConfigError::Io {
         operation: "write",
         path: path.to_path_buf(),
         message: error.to_string(),

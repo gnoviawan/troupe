@@ -46,8 +46,9 @@ import {
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
 import { runCommand } from '../command-engine'
-import { getActiveHostId } from '../host-context'
+import { deviceFetch } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
+import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 import { authHeader } from '../web-auth-token'
 
 /**
@@ -67,21 +68,20 @@ export function serverBase(): string {
 
 let inFlightDeviceSession: Promise<boolean> | null = null
 
+/**
+ * Mint a memory-only device session for the active remote route (a Troupe
+ * Connect relay endpoint or a raced direct route to a saved host). The page
+ * origin and same-origin saved hosts use `deviceFetch` from `device-session`
+ * instead; this path exists because relayed requests also carry the Connect
+ * edge header and target the relay endpoint base, not the page origin.
+ */
 async function mintActiveRemoteDeviceSession(): Promise<boolean> {
   if (inFlightDeviceSession) return inFlightDeviceSession
   const remote = getActiveRemoteRoute()
-  const sameOriginHostId =
-    !remote && !isTauriContext() && getActiveHostId() !== 'local' && !authHeader()?.Authorization
-      ? getActiveHostId()
-      : null
-  if (!remote && !sameOriginHostId) return false
-
-  const targetHostId = remote?.hostId ?? sameOriginHostId
-  if (!targetHostId) return false
-  const endpointBase =
-    remote?.endpointBase ??
-    (typeof window !== 'undefined' && window.location ? window.location.origin : '')
-  if (!endpointBase) return false
+  if (!remote) return false
+  const targetHostId = remote.hostId
+  const endpointBase = remote.endpointBase
+  if (!targetHostId || !endpointBase) return false
 
   inFlightDeviceSession = (async () => {
     try {
@@ -91,8 +91,8 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
       ])
       const record = await loadDeviceCredential(targetHostId)
       if (!record?.credential || !record.deviceId) return false
-      const hostPublicSpki = remote?.hostPublicSpki ?? record.hostPublicSpki ?? ''
-      const relayHeaders = remote ? getActiveRemoteAuthHeaders() : {}
+      const hostPublicSpki = remote.hostPublicSpki ?? record.hostPublicSpki ?? ''
+      const relayHeaders = getActiveRemoteAuthHeaders()
       const challengeRes = await fetch(`${endpointBase}/api/auth/session/challenge`, {
         method: 'POST',
         headers: relayHeaders
@@ -153,15 +153,13 @@ export function currentHttpAuthHeaders(): Record<string, string> | undefined {
     const headers = getActiveRemoteAuthHeaders()
     return Object.keys(headers).length > 0 ? headers : undefined
   }
-  const legacy = authHeader()
-  if (legacy?.Authorization) return legacy
-  if (!isTauriContext() && getActiveHostId() !== 'local') {
-    const headers = getActiveRemoteAuthHeaders(Date.now(), getActiveHostId())
-    return Object.keys(headers).length > 0 ? headers : undefined
-  }
-  return legacy
+  return authHeader()
 }
 
+/**
+ * Like {@link currentHttpAuthHeaders}, but mints a remote device session first
+ * when `ensureDeviceSession` is set and the active remote route has none yet.
+ */
 export async function resolveRemoteOrLocalAuthHeaders(
   ensureDeviceSession = false
 ): Promise<Record<string, string> | undefined> {
@@ -173,31 +171,27 @@ export async function resolveRemoteOrLocalAuthHeaders(
     }
     return Object.keys(headers).length > 0 ? headers : undefined
   }
-  const legacy = authHeader()
-  if (legacy?.Authorization) return legacy
-  if (!isTauriContext() && getActiveHostId() !== 'local') {
-    const activeHostId = getActiveHostId()
-    let headers = getActiveRemoteAuthHeaders(Date.now(), activeHostId)
-    if (ensureDeviceSession && !headers.Authorization) {
-      await mintActiveRemoteDeviceSession()
-      headers = getActiveRemoteAuthHeaders(Date.now(), activeHostId)
-    }
-    return Object.keys(headers).length > 0 ? headers : undefined
-  }
-  return legacy
+  return authHeader()
 }
 
-async function fetchServerWithAuth(
+/**
+ * Fetch `path` on `serverBase()`. An active remote route (Connect relay or a
+ * raced direct route) uses its own device session plus the Connect edge
+ * header and refreshes once on 401; every other target goes through
+ * `deviceFetch`, which prefers the page host's device session and falls back
+ * to the legacy shared token.
+ */
+export async function fetchServerWithAuth(
   path: string,
-  buildInit: (headers: Record<string, string> | undefined) => RequestInit
+  buildInit: (headers: Record<string, string> | undefined) => RequestInit,
+  signal?: AbortSignal | null
 ): Promise<Response> {
   const base = serverBase()
-  const initialHeaders = currentHttpAuthHeaders()
-  let res = await fetch(`${base}${path}`, buildInit(initialHeaders))
-  const canRefreshDeviceSession =
-    Boolean(getActiveRemoteRoute()) ||
-    (!isTauriContext() && getActiveHostId() !== 'local' && !authHeader()?.Authorization)
-  if (res.status === 401 && canRefreshDeviceSession) {
+  if (!getActiveRemoteRoute()) {
+    return deviceFetch(`${base}${path}`, buildInit, signal)
+  }
+  let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
+  if (res.status === 401) {
     clearActiveRemoteDeviceSession()
     if (await mintActiveRemoteDeviceSession()) {
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
@@ -255,7 +249,10 @@ export function networkError(detail: string): IpcResult<never> {
  * NETWORK_ERROR remains the fallback for absent/invalid bodies (and for any
  * transport throw).
  */
-export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
+export async function parseBody<T>(
+  res: Response,
+  opts?: { suppressPolicyFlag?: boolean }
+): Promise<IpcResult<T>> {
   let body: unknown
   try {
     body = await res.json()
@@ -265,7 +262,12 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
   }
   const result = bodyToResult<T>(body)
   // A failure body keeps its server-provided code/message on any status.
-  if (result && !result.success) return result
+  if (result && !result.success) {
+    if (result.code === 'REMOTE_POLICY_OFF' && !opts?.suppressPolicyFlag) {
+      flagRemotePolicyOff('http')
+    }
+    return result
+  }
   if (!res.ok) {
     return networkError(`HTTP ${res.status} ${res.statusText}`)
   }
@@ -275,11 +277,15 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
 /** GET and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<IpcResult<T>> {
   try {
-    const res = await fetchServerWithAuth(path, (headers) => ({
-      method: 'GET',
-      headers,
+    const res = await fetchServerWithAuth(
+      path,
+      (headers) => ({
+        method: 'GET',
+        headers,
+        signal
+      }),
       signal
-    }))
+    )
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -293,18 +299,30 @@ export async function postJsonOnce<T>(
   signal?: AbortSignal,
   commandId?: string
 ): Promise<IpcResult<T>> {
+  const isFrontendLog = path === '/log/frontend-error'
+  if (isFrontendLog && getWebAuthGateState().status === 'policy-off') {
+    return {
+      success: false,
+      error: 'Turned off by your administrator',
+      code: 'REMOTE_POLICY_OFF'
+    }
+  }
   try {
-    const res = await fetchServerWithAuth(path, (headers) => ({
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...headers,
-        ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
-      },
-      body: JSON.stringify(body),
+    const res = await fetchServerWithAuth(
+      path,
+      (headers) => ({
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...headers,
+          ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
+        },
+        body: JSON.stringify(body),
+        signal
+      }),
       signal
-    }))
-    return await parseBody<T>(res)
+    )
+    return await parseBody<T>(res, { suppressPolicyFlag: isFrontendLog })
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
   }

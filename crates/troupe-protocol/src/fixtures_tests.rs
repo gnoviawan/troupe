@@ -92,6 +92,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::StoreRead => drop(round_trip::<StoreReadPayload>(&label, body)),
             WsRequestType::StoreWrite => drop(round_trip::<StoreWritePayload>(&label, body)),
             WsRequestType::StoreDelete => drop(round_trip::<StoreDeletePayload>(&label, body)),
+            WsRequestType::StoreMigrateLegacyDevice => {
+                drop(round_trip::<StoreMigrateLegacyDevicePayload>(&label, body));
+            }
             WsRequestType::AddProject => drop(round_trip::<AddProjectPayload>(&label, body)),
             WsRequestType::UpdateProject => drop(round_trip::<UpdateProjectPayload>(&label, body)),
             WsRequestType::RemoveProject => drop(round_trip::<RemoveProjectPayload>(&label, body)),
@@ -146,6 +149,9 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "store_read" => drop(round_trip::<StoreReadReply>(label, body)),
         "store_write" => drop(round_trip::<StoreDeviceWriteReply>(label, body)),
         "store_delete" => drop(round_trip::<StoreDeleteReply>(label, body)),
+        "store_migrate_legacy_device" => {
+            let _ = round_trip::<StoreMigrateLegacyDeviceReply>(label, body);
+        }
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),

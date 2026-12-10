@@ -245,6 +245,7 @@ impl Challenge {
             key,
             p["name"].as_str(),
             p["platform"].as_str(),
+            p["deviceId"].as_str(),
             access,
             time,
             self.policy,

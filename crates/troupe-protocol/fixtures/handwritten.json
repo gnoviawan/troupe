@@ -1655,6 +1655,35 @@
   },
   {
     "file": "ws-request.json",
+    "name": "store_migrate_legacy_device",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/payloads.rs",
+    "frame": {
+      "id": "store-migrate-fixture",
+      "type": "store_migrate_legacy_device",
+      "payload": {
+        "legacyToken": "legacy-token-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "store_migrate_legacy_device",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/payloads.rs",
+    "frame": {
+      "id": "store-migrate-fixture",
+      "ok": true,
+      "payload": {
+        "done": true,
+        "alreadyDone": false,
+        "copied": 3,
+        "skipped": 1
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "connect.status",
     "_handwritten": true,
     "source": "crates/troupe-protocol/src/ws/connect.rs",

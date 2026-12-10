@@ -46,6 +46,7 @@ fn main() {
         config: config(),
         route: Route::from_hash(&hash),
         hash,
+        search: String::new(),
         device_security: Default::default(),
     };
     automation::install_with(troupe_app::app(launch), troupe_app::shell_compositor()).run();

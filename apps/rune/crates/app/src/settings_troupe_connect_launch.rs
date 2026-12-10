@@ -192,7 +192,11 @@ impl State {
         self.troupe_connect
             .model
             .sync_fleet_into_saved_hosts(&mut self.remote_hosts, now_ms);
-        crate::remote_hosts::save(&self.remote_hosts);
+        // Fleet sync only upserts, so persisting each host covers native (whole file)
+        // and web (per-host IndexedDB rows).
+        for host in self.remote_hosts.hosts() {
+            crate::remote_hosts::save_host(&self.remote_hosts, &host);
+        }
 
         if self.troupe_connect.orig_local_config.is_none()
             && self

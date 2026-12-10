@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowLeft, RefreshCw, WifiOff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -15,6 +15,9 @@ export interface OfflineHostChatsProps {
   onReconnect?: () => void
   onToggleArchive?: () => void
   onSelectChat?: (chat: OfflineCachedChatSummary) => void
+  /** Pre-select a cached chat (for example from a cold push deep link) once it loads. */
+  requestedChatId?: string | null
+  onRequestedChatConsumed?: () => void
   now?: number
   className?: string
 }
@@ -32,13 +35,29 @@ export function OfflineHostChats({
   onReconnect,
   onToggleArchive,
   onSelectChat,
+  requestedChatId,
+  onRequestedChatConsumed,
   now,
   className
 }: OfflineHostChatsProps): React.JSX.Element {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null)
-  const selectedChat = selectedChatId
-    ? (chats.find((chat) => chat.chatId === selectedChatId) ?? null)
+  const matchingRequestedChatId =
+    requestedChatId && chats.some((chat) => chat.chatId === requestedChatId)
+      ? requestedChatId
+      : null
+  const activeChatId = selectedChatId ?? matchingRequestedChatId
+  const selectedChat = activeChatId
+    ? (chats.find((chat) => chat.chatId === activeChatId) ?? null)
     : null
+
+  useEffect(() => {
+    if (!matchingRequestedChatId) return
+    if (selectedChatId !== matchingRequestedChatId) {
+      setSelectedChatId(matchingRequestedChatId)
+      return
+    }
+    onRequestedChatConsumed?.()
+  }, [matchingRequestedChatId, selectedChatId, onRequestedChatConsumed])
 
   return (
     <section

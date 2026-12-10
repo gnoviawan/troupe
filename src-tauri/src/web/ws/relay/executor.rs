@@ -74,6 +74,9 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     {
         return Some(format!("store:{key}"));
     }
+    if request.type_ == "store_migrate_legacy_device" {
+        return Some("store-migrate".to_string());
+    }
     // `watch`/`unwatch` of one (watch, scope) run in arrival order, so an
     // `unwatch` never overtakes the `watch` it follows.
     if matches!(request.type_.as_str(), "watch" | "unwatch") {

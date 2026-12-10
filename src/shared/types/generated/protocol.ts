@@ -858,6 +858,19 @@ export type StoreDeviceWriteReply = {
   revision: number
 }
 
+/** `store_migrate_legacy_device` request payload. */
+export type StoreMigrateLegacyDevicePayload = {
+  legacyToken: string
+}
+
+/** `store_migrate_legacy_device` reply. */
+export type StoreMigrateLegacyDeviceReply = {
+  alreadyDone: boolean
+  copied: number
+  done: boolean
+  skipped: number
+}
+
 /** `store_read` request payload. */
 export type StoreReadPayload = {
   key: string
@@ -1602,6 +1615,7 @@ export type WsRequestType =
   | 'store_read'
   | 'store_write'
   | 'store_delete'
+  | 'store_migrate_legacy_device'
   | 'add_project'
   | 'update_project'
   | 'remove_project'
@@ -1749,6 +1763,7 @@ export const WsRequestTypeValues = [
   'store_read',
   'store_write',
   'store_delete',
+  'store_migrate_legacy_device',
   'add_project',
   'update_project',
   'remove_project',

@@ -473,7 +473,11 @@ impl State {
                             self.troupe_connect
                                 .model
                                 .apply_fleet(fleet, &mut self.remote_hosts, now_ms);
-                            crate::remote_hosts::save(&self.remote_hosts);
+                            // Fleet sync only upserts, so persisting each host covers native (whole file)
+                            // and web (per-host IndexedDB rows).
+                            for host in self.remote_hosts.hosts() {
+                                crate::remote_hosts::save_host(&self.remote_hosts, &host);
+                            }
                             if let Some(session) = &self.troupe_connect.model.session {
                                 save_persisted_session(session);
                             }
