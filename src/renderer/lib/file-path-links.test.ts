@@ -135,6 +135,11 @@ describe('file-path-links parsing', () => {
     expect(findFilePathMatches('a 1/2 ratio and 2.5/3.0 upgrade')).toEqual([])
   })
 
+  it('rejects a lone slash between words', () => {
+    expect(findFilePathMatches('| Page / board | pdf |')).toEqual([])
+    expect(findFilePathMatches('Design System / FileField and ~/ alone')).toEqual([])
+  })
+
   it('emits no terminal Ctrl+Click links for prose slash-pairs', () => {
     const links = buildTerminalPathLinks('read/write mode', 1, vi.fn())
 
