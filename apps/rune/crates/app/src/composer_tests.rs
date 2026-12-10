@@ -628,10 +628,10 @@ fn a_composer_foot_names_its_project_branch_only_when_read() {
     use ui::composer::view::Foot;
     let (mut s, host) = chat();
     let launcher = Host::Launcher("p-a".into());
-    assert_eq!(s.foot(&host), Foot::Chat { branch: None });
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: None, branch: None });
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("feature/login".into());
-    assert_eq!(s.foot(&host), Foot::Chat { branch: Some("feature/login".into()) });
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: None, branch: Some("feature/login".into()) });
     assert_eq!(s.foot(&launcher), Foot::Launcher { branch: Some("feature/login".into()), workspace: None }, "not a git repo: no strip");
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
@@ -813,4 +813,22 @@ fn a_running_turn_lights_the_flush_card_too() {
     let (card, _) = rt.presented(card_key).expect("the card");
     assert_eq!(beam, card, "the card's beam spans the card");
     assert!(keys.iter().any(|k| k.ends_with("-beam") && !k.ends_with("-card-beam")), "the tray keeps its beam for the foot row: {keys:?}");
+}
+
+/// `ComposerWorktreeLabel`: a worktree chat names its worktree folder and branch, never the
+/// project's checkout.
+#[test]
+fn a_worktree_chat_foot_names_its_worktree_and_branch() {
+    use ui::composer::view::Foot;
+    let (mut s, host) = chat();
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.git_branch = Some("main".into());
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+    session.rest.insert("projectId".into(), json!("p-a"));
+    session.rest.insert("worktreePath".into(), json!("/w/alpha/.termul/worktrees/3c913d1e"));
+    session.rest.insert("worktreeBranch".into(), json!("chat/3c913d1e"));
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "renamed", "path": "/w/alpha/.termul/worktrees/3c913d1e", "createdAt": "" })).unwrap()]);
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("renamed".into()) }, "the listed worktree's branch wins");
 }

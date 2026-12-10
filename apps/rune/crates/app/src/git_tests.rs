@@ -606,3 +606,97 @@ fn a_right_click_on_the_changes_filters_opens_the_text_field_menu() {
     }
     ui::overlay::text_menu::close();
 }
+
+/// `unstageFiles` awaits each path before the next and refreshes once after: no read lands
+/// between the writes, where a `git diff` would race the next write for `.git/index.lock`.
+#[test]
+fn unstage_all_sends_no_read_between_its_writes() {
+    let staged = |path: &str| match path {
+        "/git/status" => json!([{ "path": "src/a.rs", "status": "modified", "staged": true }, { "path": "b.md", "status": "added", "staged": true }]),
+        p => host(p),
+    };
+    let mut s = on_alpha();
+    answer_all(&mut s, staged);
+    s.git_open_diff("src/a.rs".into(), true);
+    s.git_tick();
+    answer_all(&mut s, |p| if p == "/git/diff" { json!("diff --git a/src/a.rs b/src/a.rs\n") } else { staged(p) });
+    s.git_index(false, "/w/alpha".into(), vec!["src/a.rs".into(), "b.md".into()], None);
+    let mut order = Vec::new();
+    while let Some((task, route)) = (!s.git.unsent.is_empty()).then(|| s.git.unsent.remove(0)) {
+        order.push(route.path.clone());
+        s.git_replied(task, Ok(staged(&route.path)));
+        // A frame between replies, with the poll due as well.
+        s.now += 31.0;
+        s.git_tick();
+        if order.iter().filter(|p| *p == "/git/unstage").count() == 2 {
+            break;
+        }
+    }
+    assert_eq!(order, ["/git/unstage", "/git/unstage"], "nothing between the writes");
+    let rest = answer_all(&mut s, staged);
+    assert_eq!(rest.first().map(String::as_str), Some("/git/status"), "{rest:?}");
+    assert!(!s.git.mutating);
+    s.git_tick();
+    assert!(s.git.unsent.iter().any(|(_, r)| r.path == "/git/diff"), "the open diff reads again once the batch settles");
+}
+
+/// `StashMenu`'s `DropdownMenuSub`: the stash row opens Apply / Pop / Drop beside it.
+#[test]
+fn a_stash_row_opens_its_apply_pop_and_drop_submenu() {
+    let stashed = |path: &str| match path {
+        p if p.starts_with("/git/stash-list") => json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first" }, { "index": 1, "name": "stash@{1}", "message": "WIP on main: second" }]),
+        p => host(p),
+    };
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, stashed);
+    rt.invalidate();
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    crate::tests::tap(&mut rt, "git-stash-button");
+    assert!(rt.state.overlays.is_open(STASH_MENU));
+    // Stash changes, the separator, the label, then stash@{0} and stash@{1}.
+    crate::tests::tap(&mut rt, "git-stash-menu-item3");
+    assert!(crate::tests::present(&rt, "git-stash-menu-0-menu"), "stash@{{0}}'s actions open");
+    crate::tests::tap(&mut rt, "git-stash-menu-item4");
+    assert!(crate::tests::present(&rt, "git-stash-menu-1-menu"), "stash@{{1}}'s actions open");
+    assert!(!crate::tests::present(&rt, "git-stash-menu-0-menu"), "one stash's actions at a time");
+    // Apply, Pop, the separator, Drop.
+    crate::tests::tap(&mut rt, "git-stash-menu-1-item3");
+    assert!(!rt.state.overlays.is_open(STASH_MENU), "an action closes the menu");
+    let (_, route) = rt.state.git.unsent.first().cloned().expect("a stash write");
+    assert_eq!(route.path, "/git/stash-drop");
+    assert_eq!(route.body.unwrap()["index"], 1);
+}
+
+/// `useColumnWorkingCopy`: the Changes panel reads the switcher's worktree pick, while the
+/// project keeps its own folder's branch (`useProjectGitBranch`).
+#[test]
+fn picking_a_worktree_moves_the_changes_panel_to_it() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.git_tick();
+    assert_eq!(s.active_project().unwrap().client.git_branch.as_deref(), Some("feature/login"));
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "chat/3c913d1e", "path": WT, "createdAt": "2026-12-10T00:00:00Z" })).unwrap()]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), WT.into());
+    assert_eq!(s.git_cwd().as_deref(), Some(WT));
+    s.git_tick();
+    let bodies: Vec<String> = s.git.unsent.iter().filter(|(_, r)| r.path == "/git/status").map(|(_, r)| format!("{:?}", r.body)).collect();
+    assert!(bodies.iter().any(|b| b.contains(WT)), "the worktree's status is read: {bodies:?}");
+    while !s.git.unsent.is_empty() {
+        for (task, route) in std::mem::take(&mut s.git.unsent) {
+            let in_worktree = format!("{:?}", route.body).contains(WT);
+            let reply = if route.path == "/git/commit-context" && in_worktree { context("chat/3c913d1e", 0) } else { host(&route.path) };
+            s.git_replied(task, Ok(reply));
+        }
+    }
+    s.git_tick();
+    assert_eq!(s.git.cache.commit_context(WT).and_then(|c| c.branch.clone()).as_deref(), Some("chat/3c913d1e"), "the panel commits to the worktree's branch");
+    assert_eq!(s.active_project().unwrap().client.git_branch.as_deref(), Some("feature/login"), "the project keeps its folder's branch");
+}

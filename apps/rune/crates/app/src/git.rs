@@ -238,9 +238,14 @@ fn to_http(route: git::Route, command_id: Option<String>) -> HttpRequest {
 }
 
 impl State {
-    /// The active project's folder: the working copy the panel shows.
+    /// `useColumnWorkingCopy`: the working copy the panel shows, the switcher's listed worktree
+    /// pick, else the active project's folder.
     pub fn git_cwd(&self) -> Option<String> {
-        self.active_project()?.path.clone().filter(|p| !p.is_empty())
+        let project = self.active_project()?;
+        if let Some(worktree) = model::worktrees::active_worktree(project, self.worktree_pick(&project.id)) {
+            return Some(worktree.path.clone());
+        }
+        project.path.clone().filter(|p| !p.is_empty())
     }
 
     /// Whether `cwd`'s commit box is the panel's (`summary`, `description`, `amend`).
@@ -525,6 +530,11 @@ impl State {
         if self.status != client::link::Status::Live {
             return None;
         }
+        // `unstageFiles` awaits each path's write before the next: a read sent between them
+        // holds `.git/index.lock` and fails the next write, so reads wait for the batch.
+        if self.git.mutating {
+            return None;
+        }
         let now_ms = self.now * 1000.0;
         let due: Vec<String> = {
             let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.git.due).into_iter().partition(|(_, at)| *at <= now_ms);
@@ -535,6 +545,8 @@ impl State {
             self.git_step(Event::DiffStatDue(cwd));
         }
         let cwd = self.git_cwd()?;
+        // The project takes its own folder's branch even while the panel shows a worktree.
+        let folder = self.active_project().and_then(|p| p.path.clone()).filter(|p| !p.is_empty());
         let fresh = matches!(&self.git.read, Some((read, at)) if *read == cwd && self.now - at < POLL_SECS);
         if !fresh {
             let first = self.git.read.as_ref().is_none_or(|(read, _)| *read != cwd);
@@ -544,12 +556,17 @@ impl State {
                 self.git_step(Event::WatchDiffStat(cwd.clone()));
                 self.git_step(Event::FetchStashes(cwd.clone()));
                 self.git_step(Event::FetchBranches(cwd.clone()));
+                if let Some(folder) = folder.as_ref().filter(|f| normalize_path(f) != normalize_path(&cwd)) {
+                    self.git_step(Event::FetchCommitContext(folder.clone()));
+                }
             }
             self.git_step(Event::RefreshWorkingCopy(cwd.clone()));
         }
         let tab_next = self.refresh_tab_cwds(&cwd);
         self.read_open_diffs();
-        self.copy_branch(&cwd);
+        if let Some(folder) = folder {
+            self.copy_branch(&folder);
+        }
         let next = self.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min);
         let trailing = self.git.due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
         [next, trailing].into_iter().flatten().reduce(f64::min)
