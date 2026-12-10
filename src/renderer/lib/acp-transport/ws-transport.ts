@@ -3165,11 +3165,13 @@ export class WsAcpTransport implements AcpTransport {
     this.offlineTargetHost = targetHost
     this.firstUnreachableAt ??= Date.now()
     const elapsed = Date.now() - this.firstUnreachableAt
+    // The unreachable budget binds every remote connection, not just a first
+    // boot: when the host dies mid-session the same 10s / 2-attempt window
+    // must surface 'host-offline' instead of retrying forever (#2380 v1a).
     const exhaustedBootBudget =
-      !this.hasAuthenticatedOnce &&
-      (zeroUsableRoutes ||
-        this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
-        elapsed >= INITIAL_UNREACHABLE_BUDGET_MS)
+      zeroUsableRoutes ||
+      this.reconnectAttempt >= INITIAL_UNREACHABLE_ATTEMPTS ||
+      elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
     if (exhaustedBootBudget) {
       this.enterHostOffline('selected saved host is unreachable; probing routes slowly')
     } else {
@@ -3239,7 +3241,7 @@ export class WsAcpTransport implements AcpTransport {
     // authenticate, after which normal reconnect behavior resumes.
     if (this.tokenHalted || this.protocolHalted || this.hostOffline) return
     if (this.disposed || this.reconnectTimer) return
-    if (!this.hasAuthenticatedOnce && getActiveHostId() !== 'local') {
+    if (getActiveHostId() !== 'local') {
       this.firstUnreachableAt ??= Date.now()
       const elapsed = Date.now() - this.firstUnreachableAt
       if (

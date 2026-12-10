@@ -18,11 +18,21 @@ interface FakeClient {
   navigate: ReturnType<typeof vi.fn>
 }
 
-function loadPushWorker(windowClients: FakeClient[] = []) {
+function loadPushWorker(windowClients: FakeClient[] = [], preferredClient?: 'rune' | 'react') {
   const handlers = new Map<string, SwHandler[]>()
   const showNotification = vi.fn(async () => undefined)
   const matchAll = vi.fn(async () => windowClients)
   const openWindow = vi.fn(async () => null)
+  const cacheStub = {
+    match: vi.fn(async (key: string) =>
+      key === '/__troupe_preferred_client' && preferredClient ? new Response(preferredClient) : null
+    ),
+    put: vi.fn(async () => undefined),
+    keys: vi.fn(async () => []),
+    delete: vi.fn(async () => true),
+    add: vi.fn(async () => undefined),
+    addAll: vi.fn(async () => undefined)
+  }
 
   const selfStub = {
     addEventListener: (type: string, handler: SwHandler) => {
@@ -43,7 +53,7 @@ function loadPushWorker(windowClients: FakeClient[] = []) {
   runInNewContext(SW_SOURCE, {
     self: selfStub,
     caches: {
-      open: vi.fn(),
+      open: vi.fn(async () => cacheStub),
       keys: vi.fn(async () => []),
       delete: vi.fn(async () => true)
     },
@@ -329,6 +339,64 @@ describe('public/sw.js Web Push handlers', () => {
     expect(close).toHaveBeenCalledTimes(1)
     expect(worker.openWindow).toHaveBeenCalledTimes(1)
     expect(worker.openWindow).toHaveBeenCalledWith('/?host=host-1&chat=chat-9')
+  })
+
+  it('notificationclick reuses a React window with a / deep link even when Rune was the last loaded client (#2380 v1a)', async () => {
+    const reactClient = makeClient(`${ORIGIN}/`, {
+      visibilityState: 'visible',
+      postMessage: vi.fn((_msg: unknown, transfer?: MessagePort[]) => {
+        const port = transfer?.[0]
+        if (port) {
+          port.postMessage({ type: 'troupe:push-navigate-ack' })
+          port.close()
+        }
+      })
+    })
+    // The Rune client announced itself last, so preferredClient is 'rune' —
+    // but the REUSED window is React, so its deep link must target `/`.
+    const worker = loadPushWorker([reactClient], 'rune')
+
+    await worker.fireNotificationClick({ hostId: 'host-1', chatId: 'chat-9' })
+
+    expect(reactClient.postMessage).toHaveBeenCalledWith(
+      {
+        type: 'troupe:push-navigate',
+        hostId: 'host-1',
+        chatId: 'chat-9',
+        url: '/?host=host-1&chat=chat-9'
+      },
+      [expect.anything()]
+    )
+    expect(reactClient.navigate).not.toHaveBeenCalled()
+    expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('notificationclick reuses a Rune window with a /rune/ deep link even when React was the last loaded client (#2380 v1a)', async () => {
+    const runeClient = makeClient(`${ORIGIN}/rune/`, {
+      visibilityState: 'visible',
+      postMessage: vi.fn((_msg: unknown, transfer?: MessagePort[]) => {
+        const port = transfer?.[0]
+        if (port) {
+          port.postMessage({ type: 'troupe:push-navigate-ack' })
+          port.close()
+        }
+      })
+    })
+    const worker = loadPushWorker([runeClient], 'react')
+
+    await worker.fireNotificationClick({ hostId: 'host-1', chatId: 'chat-9' })
+
+    expect(runeClient.postMessage).toHaveBeenCalledWith(
+      {
+        type: 'troupe:push-navigate',
+        hostId: 'host-1',
+        chatId: 'chat-9',
+        url: '/rune/?host=host-1&chat=chat-9'
+      },
+      [expect.anything()]
+    )
+    expect(runeClient.navigate).not.toHaveBeenCalled()
+    expect(worker.openWindow).not.toHaveBeenCalled()
   })
 
   it('notificationclick never trusts data.url and falls back to / for backslash, protocol-relative, and external URLs', async () => {

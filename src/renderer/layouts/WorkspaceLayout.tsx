@@ -360,6 +360,20 @@ export default function WorkspaceLayout(): React.JSX.Element {
     )
   }
 
+  // The same `hostUnreachable` flag that gates the loading branch fires
+  // mid-session: once the transport's unreachable budget is exhausted the
+  // offline screen (cached chats + reconnect + host switch) takes over the
+  // shell, with the canvas mount layer kept alive behind it like the gate
+  // screens above (#2380 v1a).
+  if (hostUnreachable) {
+    return (
+      <>
+        <OfflineHostScreen hostId={activeHostId} />
+        <CanvasMountLayer key="canvas-mount-layer" />
+      </>
+    )
+  }
+
   // First run replaces the shell on every surface, after the token screen and
   // before the phone branch. It mounts no canvas layer: with no projects
   // there is no canvas to keep alive.

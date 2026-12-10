@@ -415,11 +415,22 @@ async function subscribeToPushUnlocked(options?: {
         currentHostName,
         pendingMove.oldEndpoint
       )
-      clearPushMoveInProgress(resolved.storage)
+      if (superseded.writeFailed) {
+        // The move completed on the host but the supersede bookkeeping did
+        // not persist: keep the marker so the next boot's recovery retries
+        // it instead of leaving the old record active forever.
+        void logFrontendError({
+          level: 'warn',
+          source: 'push',
+          message: `Moved Web Push subscription to host ${hostId} but could not persist the superseded records; keeping the in-progress marker for next-boot recovery`
+        })
+      } else {
+        clearPushMoveInProgress(resolved.storage)
+      }
       void logFrontendError({
         level: 'info',
         source: 'push',
-        message: `Moved Web Push subscription to host ${hostId}; superseded ${superseded.length} prior host record(s)`
+        message: `Moved Web Push subscription to host ${hostId}; superseded ${superseded.supersededHostIds.length} prior host record(s)`
       })
     }
     void logFrontendError({

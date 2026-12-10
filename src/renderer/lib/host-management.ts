@@ -311,7 +311,7 @@ function currentDesktopEpoch(): number {
 async function probeRouteHealth(
   route: SavedHostRoute,
   signal: AbortSignal,
-  host: Pick<SavedHost, 'id' | 'publicSpki'>
+  _host: Pick<SavedHost, 'id' | 'publicSpki'>
 ): Promise<{ hostId: string; connection: string }> {
   if (typeof fetch !== 'function') throw new Error('fetch unavailable')
   const res = await fetch(`${route.url}/health`, {
@@ -320,7 +320,12 @@ async function probeRouteHealth(
     signal
   })
   if (!res.ok) throw new Error(`route health returned ${res.status}`)
-  return { hostId: host.id, connection: route.url }
+  // The route wins only when the host itself reports the pinned id: a 200
+  // from a DIFFERENT troupe-server (stale DNS, repurposed port forward) must
+  // never open in the browser as if it were the saved host (#2380 v1a).
+  const body = (await res.json().catch(() => null)) as { hostId?: unknown } | null
+  const hostId = typeof body?.hostId === 'string' ? body.hostId : ''
+  return { hostId, connection: route.url }
 }
 
 /**

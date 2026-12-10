@@ -732,9 +732,12 @@ self.addEventListener('notificationclick', (event) => {
               // Ignore focus failures on detached/backgrounded clients.
             }
           }
+          // The deep link targets the shell the REUSED window is actually
+          // running: a Rune tab gets a /rune/ link, a React tab a / link —
+          // `preferredClient` only applies to a cold openWindow below.
           const target = resolveClickDeepLink(
             data,
-            isRuneWindowClient(existing) ? 'rune' : preferredClient
+            isRuneWindowClient(existing) ? 'rune' : 'react'
           )
           const acked = await sendPushNavigateWithAck(existing, {
             type: 'troupe:push-navigate',
