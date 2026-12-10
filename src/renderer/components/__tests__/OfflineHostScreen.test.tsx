@@ -261,13 +261,14 @@ describe('OfflineHostScreen', () => {
       </TooltipProvider>
     )
 
-    expect(await screen.findByText('Deploy finished cleanly.')).toBeInTheDocument()
+    const backButton = await screen.findByRole('button', { name: 'Back' })
+    expect(screen.getByText('Deploy finished cleanly.')).toBeInTheDocument()
     expect(screen.getByText('Cached deploy check')).toBeInTheDocument()
     await waitFor(() => {
       expect(getPendingOfflineCachedChat()).toBeNull()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.click(backButton)
     expect(await screen.findByRole('list', { name: 'Cached chats' })).toBeInTheDocument()
   })
 })

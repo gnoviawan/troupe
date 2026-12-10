@@ -41,17 +41,20 @@ export function OfflineHostChats({
   className
 }: OfflineHostChatsProps): React.JSX.Element {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null)
-  const selectedChat = selectedChatId
-    ? (chats.find((chat) => chat.chatId === selectedChatId) ?? null)
+  const matchingRequestedChatId =
+    requestedChatId && chats.some((chat) => chat.chatId === requestedChatId)
+      ? requestedChatId
+      : null
+  const activeChatId = selectedChatId ?? matchingRequestedChatId
+  const selectedChat = activeChatId
+    ? (chats.find((chat) => chat.chatId === activeChatId) ?? null)
     : null
 
   useEffect(() => {
-    if (!requestedChatId) return
-    if (chats.some((chat) => chat.chatId === requestedChatId)) {
-      setSelectedChatId(requestedChatId)
-      onRequestedChatConsumed?.()
-    }
-  }, [chats, requestedChatId, onRequestedChatConsumed])
+    if (!matchingRequestedChatId) return
+    setSelectedChatId(matchingRequestedChatId)
+    onRequestedChatConsumed?.()
+  }, [matchingRequestedChatId, onRequestedChatConsumed])
 
   return (
     <section
