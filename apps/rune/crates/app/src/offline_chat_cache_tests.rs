@@ -38,6 +38,7 @@ fn put_and_entry_path_refuse_a_dotdot_host_or_chat() {
     let base = root.join("chat-cache");
     let cache = NativeChatCacheStore::for_dir(base.clone());
     let sibling = root.join("client.json");
+    std::fs::create_dir_all(&root).unwrap();
     std::fs::write(&sibling, b"{}").unwrap();
 
     assert!(cache.put_json("..", "client", "evil").is_err());
@@ -47,9 +48,8 @@ fn put_and_entry_path_refuse_a_dotdot_host_or_chat() {
     assert!(cache.get_json("..", "client").is_none());
 
     // Nothing was written through the traversal: the sibling at remote/
-    // survives and no entry landed under the cache base either.
+    // survives and no cache dir or entry landed under the base either.
     assert_eq!(std::fs::read_to_string(&sibling).as_deref().ok(), Some("{}"));
-    assert!(!base.join("..").exists());
-    assert!(!base.join("client.json").exists());
+    assert!(!base.exists(), "no cache dir created through the traversal");
     let _ = std::fs::remove_dir_all(&root);
 }
