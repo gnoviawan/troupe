@@ -157,6 +157,7 @@ fn fan_out_and_pairing_publish_to_registered_listener() {
         revoked: false,
         approval_code_hash: None,
         origin: DeviceOrigin::Paired,
+        legacy_device_id: None,
     };
     auth.registry.write().upsert(dir.path(), device.clone()).unwrap();
     auth.emit_device_paired(&device, Some("123456".to_string()), false);

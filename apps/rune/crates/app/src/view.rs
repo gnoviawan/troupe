@@ -258,7 +258,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
             .key("toaster-layer")
             .paint_order(1)
             .pin(None, None, Some(16.0), Some(16.0))
-            .child(s.toasts.build_with_action(
+            .child(s.toasts.build_with_actions(
                 t,
                 |id| {
                     Box::new(move |s: &mut State| {
@@ -276,6 +276,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
                         s.popout_toast_action(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
+                |id| Some(Box::new(move |s: &mut State| s.fs_watch_cancel(id)) as Box<dyn Fn(&mut State)>),
             ))
 }
 

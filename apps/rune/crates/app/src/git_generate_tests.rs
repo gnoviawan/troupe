@@ -264,3 +264,19 @@ fn a_sent_generation_keeps_no_staged_diff() {
     assert!(!calls(&s, WsRequestType::CreateSession).is_empty(), "the diff went to the agent");
     assert!(!kept(&s), "the prompt holds its own copy; the cache does not");
 }
+
+#[test]
+fn the_launchers_agent_is_the_selected_one_generate_message_uses() {
+    let mut s = on_alpha(false);
+    s.agents_loaded(Some(json!([{ "id": "codex", "name": "Codex" }, { "id": "gemini", "name": "Gemini" }])));
+    s.last_agent_loaded(Some(json!({ "agentId": "gemini", "mode": "acp" })));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("gemini"), "the saved pick is restored");
+    assert!(s.git_has_usable_agent());
+    let launcher = crate::composer::Host::Launcher("p-a".into());
+    s.composer_pick_agent(&launcher, "codex", &mut rune::Tx::default());
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("codex"), "a launcher pick selects its agent");
+    s.agents_loaded(Some(json!([])));
+    assert!(!s.git_has_usable_agent(), "with no agent configured, none is selected");
+    s.git_generate_message();
+    assert!(titles(&s).contains(&"Configure and select an ACP agent before generating a commit message".to_owned()));
+}

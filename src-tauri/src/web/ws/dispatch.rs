@@ -323,6 +323,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "store_delete" => {
             handle_store_delete(id, &req.payload, store, identity, env.carrier, relay).await
         }
+        "store_migrate_legacy_device" => {
+            handle_store_migrate_legacy_device(id, &req.payload, env).await
+        }
         "kill_agent" => handle_kill_agent(id, &req.payload, acp).await,
         "list_agents" => handle_list_agents(id, acp).await,
         // CAP: ACP agent `authenticate` method (agent-advertised auth, e.g.

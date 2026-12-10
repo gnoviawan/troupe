@@ -554,6 +554,7 @@ fn a_pick_made_while_the_saved_agent_read_is_out_stays() {
     s.composer_pick_agent(&host, "cfg-b", &mut rune::Tx::default());
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     assert_eq!(s.agent_label(&host).as_deref(), Some("B"));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is the selected agent");
     assert!(s.composer.picked_read, "the launch may start");
 }
 

@@ -99,6 +99,7 @@ mod page {
         let storage = window.local_storage().ok().flatten();
         let location = window.location();
         let origin = location.origin().unwrap_or_default();
+        let search = location.search().unwrap_or_default();
         let hash = location.hash().unwrap_or_default();
         let session = window.session_storage().ok().flatten();
         let from_fragment = super::host_local_token(&hash);
@@ -121,7 +122,6 @@ mod page {
         } else if route_hash != hash {
             // Drop hostLocalToken from the address bar. The value stays in this tab only.
             let path = location.pathname().unwrap_or_default();
-            let search = location.search().unwrap_or_default();
             let url = format!("{path}{search}{route_hash}");
             if let Ok(history) = window.history() {
                 let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
@@ -174,6 +174,7 @@ mod page {
                 client::device::DeviceSecurityState::SecureContextRequired
             },
             hash: route_hash,
+            search,
         }
     }
 }

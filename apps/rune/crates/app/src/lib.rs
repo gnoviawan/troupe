@@ -151,6 +151,9 @@ mod device_trust_gate_view;
 #[cfg(test)]
 mod device_trust_tests;
 mod device_trust_view;
+mod editor_autosave;
+#[cfg(test)]
+mod editor_autosave_tests;
 mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
@@ -249,6 +252,18 @@ mod notes_view;
 mod notify;
 #[cfg(test)]
 mod notify_tests;
+mod offline_chat_cache;
+mod push;
+mod push_deep_link;
+mod push_move;
+mod push_platform;
+mod push_state;
+mod push_storage;
+mod push_view;
+#[cfg(test)]
+mod push_tests;
+#[cfg(test)]
+mod push_resilience_tests;
 mod palette;
 mod palette_launch;
 mod phone;
@@ -392,6 +407,7 @@ pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_
 pub use host::Host;
 pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
+pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use updater::{UpdaterHooks, set_updater, updater_available};
 pub use view::view;
@@ -437,6 +453,8 @@ pub struct Launch {
     pub device_security: client::device::DeviceSecurityState,
     /// The page's URL hash, for the web client's `#/c/<id>` chat route.
     pub hash: String,
+    /// The page's URL query string, for push notification deep links (`?host=...&chat=...`).
+    pub search: String,
 }
 
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
@@ -571,6 +589,8 @@ pub struct State {
     pub busy: project_busy::BusyUi,
     /// System notifications: what was seen, the timers and the clicks.
     pub notify: notify::NotifyUi,
+    /// Web Push subscription state, notification privacy preference, and launch deep link.
+    pub push: push::PushUi,
     /// The chat's agent-control strips and automation suggestion cards.
     pub(crate) strips: chat_strips::StripsUi,
     /// The web client's `#/c/<id>` chat route.
@@ -704,6 +724,7 @@ impl Default for State {
             worktrees: worktrees::WorktreesUi::default(),
             busy: project_busy::BusyUi::default(),
             notify: notify::NotifyUi::default(),
+            push: push::PushUi::default(),
             strips: chat_strips::StripsUi::default(),
             chat_route: chat_route::ChatRouteUi::default(),
             import_ui: import_chats::ImportChatsUi::default(),
@@ -866,6 +887,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.waker = Some(wake.clone());
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&launch.hash);
+        state.push_start(&launch.search);
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
@@ -959,6 +981,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.prune_thumbs();
     let (notified, next_notify) = state.notify_tick(now, tx.window_visible());
     changed |= notified;
+    let (push_changed, next_push) = state.push_tick(now);
+    changed |= push_changed;
+    if let Some(at) = next_push {
+        tx.wake_at(at);
+    }
     let (lifecycle, next_lifecycle) = state.lifecycle_tick(now);
     changed |= lifecycle;
     let (retried, next_retry) = state.fire_retries(now);
@@ -974,6 +1001,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
+    state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
     state.sync_editors();
@@ -1051,6 +1079,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.next_blink(),
         state.next_find_refresh(),
         state.next_draft_sync(),
+        state.next_auto_save(),
         next_git,
         next_changes,
         next_explorer,

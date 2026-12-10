@@ -267,6 +267,10 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("store_read", CommandClass::read()),
     ("store_write", CommandClass::idempotent()),
     ("store_delete", CommandClass::idempotent()),
+    // Write operation (Requirement::Write in capabilities.rs); naturally
+    // idempotent via the host's single-claim marker, and kept out of the ledger
+    // because the payload carries `legacyToken`.
+    ("store_migrate_legacy_device", CommandClass::idempotent()),
     ("add_project", CommandClass::idempotent()),
     ("update_project", CommandClass::idempotent()),
     ("remove_project", CommandClass::idempotent()),

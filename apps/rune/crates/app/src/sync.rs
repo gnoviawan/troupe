@@ -203,6 +203,12 @@ pub(crate) enum Pending {
     LimitResume(Box<crate::limits::ResumeCall>),
     /// A project's GitHub chat links read or write.
     GithubLinks(crate::github_handoff::LinksCall),
+    /// Web Push VAPID configuration read (`push.config`).
+    PushConfig(u64),
+    /// Web Push subscription registration (`push.subscribe`).
+    PushSubscribe(u64),
+    /// Web Push subscription removal (`push.unsubscribe`).
+    PushUnsubscribe(u64),
     /// A device-trust administration call (`pairing.create`, `devices.*`).
     DeviceTrust(crate::device_trust::DeviceTrustCall),
 }
@@ -813,8 +819,12 @@ impl State {
                 self.adopt_host_device_id(&reply);
                 self.device_trust_authenticated(&reply);
                 self.remote_authenticated(&reply);
+                self.push_authenticated(&reply);
             }
-            Output::DeviceWaiting { approval_code } => self.device_trust_waiting(approval_code),
+            Output::DeviceWaiting { approval_code } => {
+                self.device_trust_waiting(approval_code);
+                self.push_device_waiting();
+            }
             Output::Reply { call, result } => self.reply(call, result),
             Output::Event(event) => {
                 self.remote_routes_changed(&event);
@@ -1059,6 +1069,11 @@ impl State {
             Pending::AccountChip(call) => self.account_chip_answered(*call, result),
             Pending::LimitResume(call) => self.limit_resume_answered(*call, result),
             Pending::GithubLinks(call) => self.github_links_replied(call, result),
+            Pending::PushConfig(generation) => self.push_config_replied(generation, result),
+            Pending::PushSubscribe(generation) => self.push_subscribe_replied(generation, result),
+            Pending::PushUnsubscribe(generation) => {
+                self.push_unsubscribe_replied(generation, result)
+            }
             Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
@@ -1266,7 +1281,8 @@ impl State {
             return;
         }
         // The leaving project's drafts reach its record before it is saved and parked; the
-        // debounce would let the buffers close first.
+        // debounce would let the buffers close first. Pending auto saves write now too.
+        self.flush_auto_saves();
         self.flush_drafts();
         self.persist_workspace();
         if self.workspace.has_tree(&project_id) {

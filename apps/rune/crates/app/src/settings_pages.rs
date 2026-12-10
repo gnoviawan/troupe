@@ -175,42 +175,43 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
         vec![],
         vec![card(t, "appearance-card", appearance_rows)],
     );
+    let (mut push_rows, push_notices) = crate::push_view::controls(s, t);
+    let mut notification_rows = vec![
+        toggle(
+            s,
+            t,
+            "notify-needs-you",
+            "Notify when an agent chat needs you",
+            "An agent waits for your approval or an answer.",
+            "notifyOnAgentChatNeedsYou",
+        ),
+        toggle(
+            s,
+            t,
+            "notify-turn-finished",
+            "Notify when an agent chat turn finishes",
+            "A chat turn ends and nothing is queued.",
+            "notifyOnAgentChatTurnFinished",
+        ),
+        toggle(
+            s,
+            t,
+            "notify-terminal-idle",
+            "Notify when a terminal agent finishes",
+            "A long-running terminal tab goes quiet.",
+            "notifyOnTerminalIdle",
+        ),
+    ];
+    notification_rows.append(&mut push_rows);
+    let mut notification_items = vec![card(t, "notifications-card", notification_rows)];
+    notification_items.extend(push_notices);
     let notifications = described(
         t,
         "notifications",
         "Notifications",
         "Choose when Troupe alerts you in the background.",
         vec![],
-        vec![card(
-            t,
-            "notifications-card",
-            vec![
-                toggle(
-                    s,
-                    t,
-                    "notify-needs-you",
-                    "Notify when an agent chat needs you",
-                    "An agent waits for your approval or an answer.",
-                    "notifyOnAgentChatNeedsYou",
-                ),
-                toggle(
-                    s,
-                    t,
-                    "notify-turn-finished",
-                    "Notify when an agent chat turn finishes",
-                    "A chat turn ends and nothing is queued.",
-                    "notifyOnAgentChatTurnFinished",
-                ),
-                toggle(
-                    s,
-                    t,
-                    "notify-terminal-idle",
-                    "Notify when a terminal agent finishes",
-                    "A long-running terminal tab goes quiet.",
-                    "notifyOnTerminalIdle",
-                ),
-            ],
-        )],
+        notification_items,
     );
     const DELAYS: [u64; 4] = [500, 1000, 2000, 5000];
     let delay = number(s, "editorAutoSaveDelayMs")

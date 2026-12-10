@@ -8,7 +8,14 @@ import type { Project } from '@/types/project'
 const mocks = vi.hoisted(() => ({
   logFrontendError: vi.fn(),
   gate: {
-    status: 'ok' as 'ok' | 'unauthorized' | 'checking' | 'network-error' | 'waiting' | 'rejected'
+    status: 'ok' as
+      | 'ok'
+      | 'unauthorized'
+      | 'checking'
+      | 'network-error'
+      | 'waiting'
+      | 'rejected'
+      | 'policy-off'
   }
 }))
 
@@ -16,6 +23,9 @@ vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.logFrontendError }))
 vi.mock('@/lib/web-auth-gate', () => ({ useWebAuthGate: () => mocks.gate }))
 vi.mock('@/components/DevicePendingScreen', () => ({
   DevicePendingScreen: () => <div data-testid="device-pending" />
+}))
+vi.mock('@/components/RemotePolicyOffScreen', () => ({
+  RemotePolicyOffScreen: () => <div data-testid="policy-off" />
 }))
 vi.mock('@/components/WebTokenGateScreen', () => ({
   WebTokenGateScreen: () => <div data-testid="token-gate" />
@@ -184,6 +194,14 @@ describe('ThreadWindowView', () => {
     seed({ live: true })
     render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
     expect(screen.getByTestId('device-pending')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
+  })
+
+  it('shows the administrator policy-off screen when remote access is disabled', () => {
+    mocks.gate.status = 'policy-off'
+    seed({ live: true })
+    render(<ThreadWindowView sessionId="s1" historyIndex="ok" />)
+    expect(screen.getByTestId('policy-off')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-chat-panel')).not.toBeInTheDocument()
   })
 

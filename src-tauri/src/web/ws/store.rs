@@ -3,10 +3,18 @@
 //! `Option<Arc<WebStore>>`, acting for the connection's authenticated
 //! identity (the store enforces the key scopes against its `deviceId`).
 
-use troupe_protocol::ws::{StoreDeletePayload, StoreReadPayload, StoreWritePayload};
+use troupe_protocol::ws::{
+    StoreDeletePayload, StoreMigrateLegacyDevicePayload, StoreMigrateLegacyDeviceReply,
+    StoreReadPayload, StoreWritePayload,
+};
 
 use super::*;
-use crate::web::store::{unix_ms, Precondition, StoreError, WriteOutcome, STORE_VALUE_MAX_BYTES};
+use crate::web::auth::principal::{DEVICE_PENDING_CODE, DEVICE_PENDING_MESSAGE};
+use crate::web::auth::registry::{Access, Approval, DeviceOrigin};
+use crate::web::store::{
+    is_valid_legacy_device_id, unix_ms, Precondition, StoreError, WriteOutcome,
+    STORE_VALUE_MAX_BYTES,
+};
 use crate::web::watch::publish_store;
 
 // --- Issue #613: server-side generic key-value store -------------------------
@@ -74,6 +82,7 @@ fn store_error_reply(id: String, error: StoreError, io_code: &str) -> WsReply {
         StoreError::CasFailed(_) => "STORE_CAS_FAILED",
         StoreError::PartitionFull { .. } => "STORE_PARTITION_FULL",
         StoreError::Invalid(_) => "VALIDATION_ERROR",
+        StoreError::AlreadyClaimed(_) => "STORE_LEGACY_ALREADY_CLAIMED",
         StoreError::Io(io) => {
             tracing::warn!("store operation failed ({io_code}): {io}");
             return WsReply::err_with_code(id, io_code, format!("store operation failed: {error}"));
@@ -258,5 +267,146 @@ pub(super) async fn handle_store_delete(
         }
         Ok(Err(error)) => store_error_reply(id, error, "STORE_DELETE_FAILED"),
         Err(join_err) => task_failed(id, "STORE_DELETE_FAILED", join_err),
+    }
+}
+
+/// `store_migrate_legacy_device` → `WebStore::migrate_legacy_device`.
+///
+/// Accepted ONLY on an approved full-control signed v2 device socket that also
+/// presents the host's still-valid legacy shared auth token and has a
+/// server-recorded `legacy_device_id` bound at legacy-token enrollment. Copies
+/// every key under `device/<recordedLegacyDeviceId>/` into
+/// `device/<v2DeviceId>/` without overwriting existing v2 keys and records a
+/// durable single-claim marker keyed by `recordedLegacyDeviceId` in one atomic
+/// write.
+pub(super) async fn handle_store_migrate_legacy_device(
+    id: String,
+    payload: &Value,
+    env: &HandlerEnv,
+) -> WsReply {
+    let parsed: StoreMigrateLegacyDevicePayload = match serde_json::from_value(payload.clone()) {
+        Ok(p) => p,
+        Err(e) => return malformed(id, "store_migrate_legacy_device", "legacyToken", e),
+    };
+    let (store, identity) = match store_and_identity(&id, env.store.as_ref(), env.identity.get()) {
+        Ok(pair) => pair,
+        Err(reply) => return *reply,
+    };
+    let Some((signed_device_id, access, approval)) =
+        env.principal.get().and_then(|principal| principal.signed_device())
+    else {
+        return WsReply::err_with_code(
+            id,
+            "AUTH_NOT_A_DEVICE",
+            "legacy device store migration requires an approved signed device connection",
+        );
+    };
+    if !matches!(approval, Approval::Approved) {
+        return WsReply::err_with_code(id, DEVICE_PENDING_CODE, DEVICE_PENDING_MESSAGE);
+    }
+    if !matches!(access, Access::FullControl) {
+        return WsReply::err(
+            id,
+            WsErrorCode::Forbidden,
+            "legacy device store migration requires full-control device access",
+        );
+    }
+    if signed_device_id != identity.device_id {
+        return WsReply::err(
+            id,
+            WsErrorCode::Forbidden,
+            "authenticated device identity mismatch",
+        );
+    }
+    let Some(gate) = env.web_auth.as_deref() else {
+        return WsReply::err(
+            id,
+            WsErrorCode::Unauthorized,
+            "legacy shared auth token is not active on this host",
+        );
+    };
+    if !gate.accepts(&parsed.legacy_token) {
+        // Boundary log: never log the presented token.
+        warn!(
+            target: "termul::web::ws",
+            request_id = %id,
+            device_id = %ClientIdentity::log_label(&identity.device_id),
+            "store_migrate_legacy_device refused: invalid or missing legacy auth token"
+        );
+        return WsReply::err(
+            id,
+            WsErrorCode::Unauthorized,
+            "invalid or missing legacy auth token",
+        );
+    }
+    let Some(remote_auth) = env.remote_auth() else {
+        return WsReply::err_with_code(
+            id,
+            "AUTH_UNAVAILABLE",
+            "device registry is unavailable",
+        );
+    };
+    let Some(device) = remote_auth.device(&identity.device_id) else {
+        return WsReply::err_with_code(
+            id,
+            "AUTH_NOT_A_DEVICE",
+            "authenticated device was not found in the registry",
+        );
+    };
+    let Some(legacy_device_id) = device.legacy_device_id.filter(|legacy| {
+        device.origin == DeviceOrigin::LegacyEnrolled && is_valid_legacy_device_id(legacy)
+    }) else {
+        warn!(
+            target: "termul::web::ws",
+            request_id = %id,
+            device_id = %ClientIdentity::log_label(&identity.device_id),
+            "store_migrate_legacy_device refused: device has no recorded legacy store partition"
+        );
+        return WsReply::err_with_code(
+            id,
+            "STORE_NO_LEGACY_DEVICE",
+            "this device has no recorded legacy store partition",
+        );
+    };
+
+    let carrier = env.carrier;
+    let legacy_label = ClientIdentity::log_label(&legacy_device_id);
+    let target_label = ClientIdentity::log_label(&identity.device_id);
+    let store_for_watch = Arc::clone(&store);
+    let identity_for_watch = identity.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        let now_ms = unix_ms();
+        claim_for_desktop(&store, &identity, carrier, now_ms)?;
+        store.migrate_legacy_device(&legacy_device_id, &identity, now_ms)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(outcome)) => {
+            for key in &outcome.copied_keys {
+                publish_store(&env.relay, &store_for_watch, key, &identity_for_watch);
+            }
+            info!(
+                target: "termul::web::store",
+                from_device_id = %legacy_label,
+                to_device_id = %target_label,
+                already_done = outcome.already_done,
+                copied = outcome.copied,
+                skipped = outcome.skipped,
+                "legacy device store partition migration completed"
+            );
+            ok_with_payload(
+                id,
+                &StoreMigrateLegacyDeviceReply {
+                    done: true,
+                    already_done: outcome.already_done,
+                    copied: outcome.copied,
+                    skipped: outcome.skipped,
+                },
+            )
+        }
+        Ok(Err(error)) => store_error_reply(id, error, "STORE_WRITE_FAILED"),
+        Err(join_err) => task_failed(id, "STORE_WRITE_FAILED", join_err),
     }
 }

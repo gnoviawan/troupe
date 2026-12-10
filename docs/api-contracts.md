@@ -649,6 +649,7 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `store_read` | read | Reads a key of the host store. See "Store keys by surface". |
 | `store_write` | idempotent | Writes a key of the host store. |
 | `store_delete` | idempotent | Deletes a key of the host store. |
+| `store_migrate_legacy_device` | idempotent | Write operation (`Requirement::Write` / approved full-control signed v2 device only). Takes `{legacyToken}` (no client-supplied legacy device id) and atomically copies every key under the server-recorded `device/<legacyDeviceId>/` bound at legacy-token enrollment into the authenticated v2 device's partition without overwriting existing v2 keys, recording a durable single-claim host marker keyed by `legacyDeviceId`. Refuses devices with no recorded legacy id (`STORE_NO_LEGACY_DEVICE`), a second v2 device claiming the same legacy id (`STORE_LEGACY_ALREADY_CLAIMED`), or view-only connections (`forbidden`). |
 | `watch` | read | Subscribes to a state watch and queues its full state. See "State watches". |
 | `unwatch` | read | Drops a state watch. Idempotent. |
 | `canvas_mount` | idempotent | Tells the host this connection runs a project's canvas mount (`{projectId, mountSeq}`). Replies `{attached: true}`, or `{attached: false, heldElsewhere}` when the host holds no such mount for this renderer. The host then forwards agent canvas calls to the connection as `canvas_call` frames. |
