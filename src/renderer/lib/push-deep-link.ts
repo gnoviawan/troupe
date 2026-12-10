@@ -1,14 +1,11 @@
 import { getAcpTransport } from './acp-transport'
+import { isSamePageOrigin, resolveSelectedSavedHost } from './active-host-route'
 import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { openAgentChatInOwnProject } from './open-agent-chat'
+import { planRouteRace } from './route-racer'
 import { navigateToChatSession, navigateToWorkspaceRoot } from './router-navigate'
-import {
-  normalizeRouteUrl,
-  type SavedHost,
-  type SavedHostRoute,
-  savedHostsStore
-} from './saved-hosts'
+import { normalizeRouteUrl, type SavedHost, savedHostsStore } from './saved-hosts'
 
 export const LAST_HOST_ID_STORAGE_KEY = 'troupe.lastHostId'
 /**
@@ -126,9 +123,9 @@ export function stripPushDeepLinkParamsFromUrl(): void {
 }
 
 /**
- * Pick the best navigable route origin for `host` that differs from `excludeOrigin`.
- * Prefers HTTPS routes, then the most recent successful network hint, then direct
- * (`tailnet`/`lan`) routes, then the most recently seen route.
+ * Pick the best navigable route origin for `host` that differs from `excludeOrigin`,
+ * delegating route ordering to `planRouteRace` (preferring HTTPS routes, then the
+ * most recent successful network hint, then direct `tailnet`/`lan` routes).
  */
 export function pickSavedHostRouteUrl(
   host: SavedHost | null,
@@ -136,41 +133,31 @@ export function pickSavedHostRouteUrl(
 ): string | null {
   if (!host || host.archived) return null
   const excluded = normalizeRouteUrl(excludeOrigin)
-  const seen = new Set<string>()
-  const candidates: SavedHostRoute[] = []
-  for (const route of host.routes) {
+  const distinctRoutes = host.routes.filter((route) => {
     const normalized = normalizeRouteUrl(route.url)
-    if (!normalized || normalized === excluded || seen.has(normalized)) continue
-    seen.add(normalized)
-    candidates.push({ ...route, url: normalized })
-  }
-  if (candidates.length === 0) return null
-
-  const hintRank = new Map<string, number>()
-  for (const hint of host.networkHints ?? []) {
-    const normalized = normalizeRouteUrl(hint.routeUrl)
-    if (normalized && !hintRank.has(normalized)) {
-      hintRank.set(normalized, hintRank.size)
-    }
-  }
-
-  candidates.sort((a, b) => {
-    const aHttps = a.url.startsWith('https:') ? 0 : 1
-    const bHttps = b.url.startsWith('https:') ? 0 : 1
-    if (aHttps !== bHttps) return aHttps - bHttps
-
-    const aHint = hintRank.get(a.url) ?? Number.POSITIVE_INFINITY
-    const bHint = hintRank.get(b.url) ?? Number.POSITIVE_INFINITY
-    if (aHint !== bHint) return aHint - bHint
-
-    const aDirect = a.kind === 'tailnet' || a.kind === 'lan' ? 0 : 1
-    const bDirect = b.kind === 'tailnet' || b.kind === 'lan' ? 0 : 1
-    if (aDirect !== bDirect) return aDirect - bDirect
-
-    return b.lastSeenAt - a.lastSeenAt
+    return normalized !== null && normalized !== excluded
   })
+  if (distinctRoutes.length === 0) return null
 
-  return candidates[0]?.url ?? null
+  const lastSuccessfulUrl =
+    host.networkHints?.find((hint) => {
+      const normalized = normalizeRouteUrl(hint.routeUrl)
+      return normalized !== null && normalized !== excluded
+    })?.routeUrl ?? null
+
+  const httpsPlan = planRouteRace(distinctRoutes, {
+    pageProtocol: 'https:',
+    lastSuccessfulUrl
+  })
+  if (httpsPlan.candidates.length > 0) {
+    return httpsPlan.candidates[0].route.url
+  }
+
+  const anyPlan = planRouteRace(distinctRoutes, {
+    pageProtocol: 'http:',
+    lastSuccessfulUrl
+  })
+  return anyPlan.candidates[0]?.route.url ?? null
 }
 
 /** Build a validated deep-link URL on a saved host's normalized route origin. */
@@ -344,9 +331,14 @@ export function createBrowserPushDeepLinkDeps(
     findSavedHostIdForOrigin: async (origin: string) => {
       const normalized = normalizeRouteUrl(origin)
       if (!normalized) return null
+      if (isSamePageOrigin(normalized)) {
+        const selected = await resolveSelectedSavedHost()
+        return selected && !selected.archived ? selected.id : null
+      }
       const hosts = await savedHostsStore().listHosts()
       const matched = hosts.find(
-        (host) => !host.archived && host.routes.some((route) => route.url === normalized)
+        (host) =>
+          !host.archived && host.routes.some((route) => normalizeRouteUrl(route.url) === normalized)
       )
       return matched?.id ?? null
     },
