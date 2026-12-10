@@ -74,6 +74,59 @@ fn extract_offline_chat_reads_title_timestamp_and_messages() {
 }
 
 #[test]
+fn extract_offline_chat_keeps_resource_link_names_and_embedded_resource_text() {
+    // Same fixture shape as React's `makeRealSessionPayload` in host-management.test.ts:
+    // `blocks` ContentBlock[] messages, a skipped thought turn, a skipped
+    // handoffBoundary marker, and agent blocks mixing text/resource_link/resource.
+    let payload = json!({
+        "metadata": { "title": "Fix tests", "lastActivityAt": 5_000.0 },
+        "messages": [
+            {
+                "role": "user",
+                "blocks": [{ "type": "text", "text": "Run vitest on the host switcher" }]
+            },
+            {
+                "role": "thought",
+                "blocks": [{ "type": "text", "text": "Internal reasoning should stay hidden" }]
+            },
+            {
+                "role": "user",
+                "handoffBoundary": true,
+                "blocks": [{ "type": "text", "text": "Handoff summary" }]
+            },
+            {
+                "role": "agent",
+                "blocks": [
+                    { "type": "text", "text": "All 12 tests passed." },
+                    { "type": "resource_link", "name": "HostSwitcher.test.tsx" },
+                    { "type": "resource", "resource": { "uri": "file:///tmp/log", "text": "embedded log body" } }
+                ]
+            },
+            {
+                "role": "assistant",
+                "content": [
+                    { "type": "resource_link", "name": "legacy-link.rs" },
+                    { "type": "resource", "resource": { "text": " " } }
+                ]
+            }
+        ]
+    });
+    let chat = extract_offline_chat("chat-9", &payload, 1_000);
+    assert_eq!(chat.title, "Fix tests");
+    assert_eq!(chat.messages.len(), 3);
+    assert_eq!(chat.messages[0].role, CachedMessageRole::User);
+    assert_eq!(chat.messages[0].content, "Run vitest on the host switcher");
+    assert_eq!(chat.messages[1].role, CachedMessageRole::Assistant);
+    assert_eq!(
+        chat.messages[1].content,
+        "All 12 tests passed.\nHostSwitcher.test.tsx\nembedded log body"
+    );
+    assert_eq!(chat.messages[2].role, CachedMessageRole::Assistant);
+    assert_eq!(chat.messages[2].content, "legacy-link.rs");
+    assert_eq!(chat.preview, "legacy-link.rs");
+}
+
+#[test]
 fn parse_connect_host_url_accepts_http_https_and_rejects_credentials_or_other_schemes() {
     assert_eq!(
         parse_connect_host_url(" https://host.example.com/#pair=abc&host=h1&key=fp "),

@@ -333,7 +333,7 @@ fn offline_chat_reader(t: &Tokens, chat: &OfflineCachedChat) -> El {
                     .radius(6.0)
                     .fill(if is_user { c.foreground.alpha(0.06) } else { c.background })
                     .child(
-                        text(if is_user { "You" } else { "Assistant" })
+                        text(if is_user { "You" } else { "Agent" })
                             .font(sans(11.0, 500.0, 14.0))
                             .color(c.muted_foreground),
                     )

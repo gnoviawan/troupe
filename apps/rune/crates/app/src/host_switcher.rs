@@ -16,6 +16,9 @@ use model::remote_cache::{
 use model::setup::AuthGate;
 use rune::TextEdit;
 
+use crate::host_switcher_writes::HostWriteKind;
+#[cfg(target_arch = "wasm32")]
+use crate::host_switcher_writes::HostWriteOutcome;
 use crate::{State, remote_hosts};
 
 /// Overlay key for the host switcher popover.
@@ -75,6 +78,8 @@ pub struct HostSwitcherUi {
     pub renaming_id: Option<String>,
     pub rename_input: TextEdit,
     pub rename_error: Option<String>,
+    /// Popover-level action alert (React's `actionError`), e.g. archive failures.
+    pub action_error: Option<String>,
     pub pending_remove: Option<SavedHost>,
     pub remove_error: Option<String>,
     pub removing: bool,
@@ -89,6 +94,9 @@ pub struct HostSwitcherUi {
     #[cfg(target_arch = "wasm32")]
     pub(crate) removal_inbox:
         std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<Result<String, String>>>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) write_inbox:
+        std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<HostWriteOutcome>>>,
     #[cfg(test)]
     pub(crate) switched_hosts: Vec<String>,
     #[cfg(test)]
@@ -108,6 +116,7 @@ impl Default for HostSwitcherUi {
             renaming_id: None,
             rename_input: TextEdit::default(),
             rename_error: None,
+            action_error: None,
             pending_remove: None,
             remove_error: None,
             removing: false,
@@ -121,6 +130,10 @@ impl Default for HostSwitcherUi {
             now_override: None,
             #[cfg(target_arch = "wasm32")]
             removal_inbox: std::rc::Rc::new(std::cell::RefCell::new(
+                std::collections::VecDeque::new(),
+            )),
+            #[cfg(target_arch = "wasm32")]
+            write_inbox: std::rc::Rc::new(std::cell::RefCell::new(
                 std::collections::VecDeque::new(),
             )),
             #[cfg(test)]
@@ -312,6 +325,7 @@ impl State {
     pub(crate) fn host_switcher_closed(&mut self) {
         self.host_switcher.renaming_id = None;
         self.host_switcher.rename_error = None;
+        self.host_switcher.action_error = None;
         self.host_switcher.add_open = false;
         self.host_switcher.connect_error = None;
         self.host_switcher.selected_offline_chat = None;
@@ -418,6 +432,7 @@ impl State {
         self.host_switcher.renaming_id = Some(host.id);
         self.host_switcher.rename_input = TextEdit::new(&host.display_name);
         self.host_switcher.rename_error = None;
+        self.host_switcher.action_error = None;
     }
 
     pub fn cancel_rename_host(&mut self) {
@@ -435,17 +450,14 @@ impl State {
             return;
         }
         let now = self.host_switcher_now_ms();
-        let Some(updated) = self.remote_hosts.rename_host(&host_id, &trimmed, now) else {
+        // Prepare the record on a snapshot so a durable failure leaves the saved
+        // name untouched; React awaits `backend.put` before adopting a rename.
+        let mut pending = self.remote_hosts.clone();
+        let Some(updated) = pending.rename_host(&host_id, &trimmed, now) else {
             self.host_switcher.rename_error = Some("Could not rename this host.".to_owned());
             return;
         };
-        if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
-            self.remote_host = Some(updated.clone());
-        }
-        remote_hosts::save_host(&self.remote_hosts, &updated);
-        log::info!("[host-switcher] renamed saved host {host_id}");
-        self.host_switcher.renaming_id = None;
-        self.host_switcher.rename_error = None;
+        self.persist_host_write(HostWriteKind::Rename, host_id, pending, updated);
     }
 
     pub fn toggle_archive_host(&mut self, host_id: &str) {
@@ -456,16 +468,11 @@ impl State {
         let Some(existing) = self.remote_hosts.get(host_id, now) else {
             return;
         };
-        if let Some(updated) = self.remote_hosts.set_archived(host_id, !existing.archived, now) {
-            if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
-                self.remote_host = Some(updated.clone());
-            }
-            remote_hosts::save_host(&self.remote_hosts, &updated);
-            log::info!(
-                "[host-switcher] {} host {host_id} (local only)",
-                if existing.archived { "unarchived" } else { "archived" }
-            );
-        }
+        let mut pending = self.remote_hosts.clone();
+        let Some(updated) = pending.set_archived(host_id, !existing.archived, now) else {
+            return;
+        };
+        self.persist_host_write(HostWriteKind::Archive, host_id.to_owned(), pending, updated);
     }
 
     pub fn request_remove_host(&mut self, host_id: &str) {
@@ -489,8 +496,9 @@ impl State {
         self.close(REMOVE_CONFIRM);
     }
 
-    /// Delete only the pending host's cached chats, device credential, namespaced storage,
-    /// and finally its saved-host record (record LAST, matching React's `removeSavedHostData`).
+    /// Delete only the pending host's cached chats (summaries and payload files),
+    /// device credential, namespaced storage and push prefs, and finally its
+    /// saved-host record (record LAST, matching React's `removeSavedHostData`).
     /// Never closes as success or switches away until every durable delete commits.
     pub fn confirm_remove_host(&mut self) {
         if self.host_switcher.removing {
@@ -510,6 +518,17 @@ impl State {
         {
             if let Err(err) = remote_hosts::try_delete_offline_host(&target.id) {
                 log::warn!("[host-switcher] failed to delete cached chats for {}: {err}", target.id);
+                self.host_switcher.remove_error = Some(
+                    "Could not remove cached chats for this host. The host was kept so you can try again."
+                        .to_owned(),
+                );
+                return;
+            }
+            if let Err(err) = self.push.chat_cache.delete_host(&target.id) {
+                log::warn!(
+                    "[host-switcher] failed to delete cached chat payloads for {}: {err}",
+                    target.id
+                );
                 self.host_switcher.remove_error = Some(
                     "Could not remove cached chats for this host. The host was kept so you can try again."
                         .to_owned(),
@@ -541,6 +560,19 @@ impl State {
                 );
                 return;
             }
+            if let Err(err) =
+                crate::push_storage::clear_host_push_prefs(&*self.push.store, &target.id)
+            {
+                log::warn!(
+                    "[host-switcher] failed to clear push preferences for {}: {err}",
+                    target.id
+                );
+                self.host_switcher.remove_error = Some(
+                    "Could not clear local data for this host. The host was kept so you can try again."
+                        .to_owned(),
+                );
+                return;
+            }
 
             let mut next_hosts = self.remote_hosts.clone();
             next_hosts.remove_host(&target.id);
@@ -565,6 +597,7 @@ impl State {
             let host_id = target.id;
             let inbox = self.host_switcher.removal_inbox.clone();
             let waker = self.waker.clone();
+            let push_store = std::sync::Arc::clone(&self.push.store);
             wasm_bindgen_futures::spawn_local(async move {
                 let outcome = async {
                     remote_hosts::delete_offline_host_async(&host_id).await.map_err(|err| {
@@ -579,6 +612,11 @@ impl State {
                     })?;
                     remote_hosts::clear_host_namespaced_storage_strict(&host_id).map_err(|err| {
                         log::warn!("[host-switcher] failed to clear browser storage for {host_id}: {err}");
+                        "Could not clear local browser storage for this host. The host was kept so you can try again."
+                            .to_owned()
+                    })?;
+                    crate::push_storage::clear_host_push_prefs(&*push_store, &host_id).map_err(|err| {
+                        log::warn!("[host-switcher] failed to clear push preferences for {host_id}: {err}");
                         "Could not clear local browser storage for this host. The host was kept so you can try again."
                             .to_owned()
                     })?;
@@ -597,13 +635,16 @@ impl State {
         }
     }
 
-    /// Drain asynchronous browser host-removal completions after all durable deletes commit.
+    /// Drain asynchronous browser host-removal completions after all durable
+    /// deletes commit, plus durable saved-host writes (rename/archive) that
+    /// landed in `write_inbox`.
     pub(crate) fn host_switcher_tick(&mut self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
             let outcomes: Vec<Result<String, String>> =
                 self.host_switcher.removal_inbox.borrow_mut().drain(..).collect();
-            if outcomes.is_empty() {
+            let wrote = self.drain_host_writes();
+            if outcomes.is_empty() && !wrote {
                 return false;
             }
             for outcome in outcomes {

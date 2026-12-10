@@ -58,6 +58,12 @@ pub trait ChatCacheStore: Send + Sync {
     fn get_json(&self, host_id: &str, chat_id: &str) -> Option<String>;
     fn put_json(&self, host_id: &str, chat_id: &str, payload_json: &str) -> Result<(), String>;
     fn remove(&self, host_id: &str, chat_id: &str) -> Result<(), String>;
+    /// Remove every cached chat for `host_id` (saved-host removal). The wasm
+    /// removal flow awaits `TROUPE_OFFLINE_CHATS.deleteHost` directly so the
+    /// bridge write is durable, so the default here is a no-op.
+    fn delete_host(&self, _host_id: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -176,6 +182,28 @@ impl ChatCacheStore for NativeChatCacheStore {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(err.to_string()),
+        }
+    }
+
+    fn delete_host(&self, host_id: &str) -> Result<(), String> {
+        if host_id.is_empty() {
+            return Ok(());
+        }
+        let Some(base) = self
+            .override_dir
+            .clone()
+            .or_else(crate::remote_hosts::chat_cache_dir)
+        else {
+            return Ok(());
+        };
+        let dir = base.join(crate::push_storage::encode_uri_component(host_id));
+        match std::fs::symlink_metadata(&dir) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err.to_string()),
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+                std::fs::remove_dir_all(&dir).map_err(|err| err.to_string())
+            }
+            Ok(_) => std::fs::remove_file(&dir).map_err(|err| err.to_string()),
         }
     }
 }

@@ -399,9 +399,13 @@ function makeFakeIndexedDb(
         }
       }
       queueMicrotask(() => {
-        if (requestedVersion && requestedVersion < version) {
+        // Real IndexedDB: `open(name)` with no version is treated as the current
+        // version (1 for a brand-new database), so it never throws VersionError
+        // and still runs onupgradeneeded on first creation.
+        const effectiveVersion = requestedVersion ?? Math.max(version, 1)
+        if (effectiveVersion < version) {
           const err = new Error(
-            `The requested version (${requestedVersion}) is less than the existing version (${version}).`
+            `The requested version (${effectiveVersion}) is less than the existing version (${version}).`
           )
           err.name = 'VersionError'
           req.error = err
@@ -409,8 +413,8 @@ function makeFakeIndexedDb(
           return
         }
         req.result = db
-        if (requestedVersion && requestedVersion > version) {
-          version = requestedVersion
+        if (effectiveVersion > version) {
+          version = effectiveVersion
           ;(req.onupgradeneeded as (() => void) | undefined)?.()
         }
         ;(req.onsuccess as (() => void) | undefined)?.()
@@ -431,6 +435,7 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
     }) => Promise<{
       snapshotJson: () => string
       put: (hostJson: string) => boolean
+      putAsync: (hostJson: string) => Promise<boolean>
       deleteAsync: (hostId: string) => Promise<boolean>
       flush: () => Promise<void>
       isMemoryOnly: () => boolean
@@ -617,6 +622,62 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
         deviceId: 'dev-a'
       })
     })
+  })
+
+  // The bridges open `troupe-remote-v1` without pinning a version, so a schema bump
+  // React ships later (here: one above the classic client's) cannot fail Rune's open
+  // with VersionError. A pinned `idb.open(name, 3)` throws once existingVersion > 3.
+  test('savedHostsBridge installs against a database newer than the classic schema version', async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: classicDbVersion + 1 })
+    idb.stores.set('hosts', new Map())
+    idb.stores.set('keys', new Map())
+    idb.stores.set('chats', new Map())
+    const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
+    try {
+      const bridge = await bridges.installSavedHostsBridge({
+        indexedDB: idb,
+        localStorage: { getItem: () => null, removeItem: () => {} }
+      })
+      expect(bridge.isMemoryOnly()).toBe(false)
+    } finally {
+      ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
+    }
+  })
+
+  test('offlineChatsBridge installs against a database newer than the classic schema version', async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: classicDbVersion + 1 })
+    idb.stores.set('hosts', new Map())
+    idb.stores.set('keys', new Map())
+    idb.stores.set('chats', new Map())
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+    expect(bridge.isMemoryOnly()).toBe(false)
+  })
+
+  test('offlineChatsBridge serves a cold read from IndexedDB rows written before install', async () => {
+    // Notification deep-link on a fresh page: rows persisted by an earlier
+    // session must hydrate `getJson`/`snapshotJson` at install time.
+    const idb = makeFakeIndexedDb()
+    const payload = JSON.stringify({
+      metadata: { title: 'Notification chat' },
+      messages: [{ role: 'agent', blocks: [{ type: 'text', text: 'body' }] }]
+    })
+    idb.stores.set('hosts', new Map())
+    idb.stores.set('keys', new Map())
+    idb.stores.set(
+      'chats',
+      new Map([
+        [
+          JSON.stringify(['host-alpha', 'chat-1']),
+          { hostId: 'host-alpha', chatId: 'chat-1', json: payload, accessed: 10 }
+        ]
+      ])
+    )
+
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+    expect(bridge.getJson('host-alpha', 'chat-1')).toBe(payload)
+    expect(JSON.parse(bridge.snapshotJson())).toEqual([
+      { hostId: 'host-alpha', chatId: 'chat-1', json: payload, accessed: 10 }
+    ])
   })
 
   test('savedHostsBridge shares troupe-remote-v1 hosts store with React shape, migrates localStorage once without overwrite, and deletes durably', async () => {
@@ -820,6 +881,55 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
         }
       })
       expect(fakeLocal.has('troupe.remoteHosts.v1')).toBe(true)
+    } finally {
+      ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
+    }
+  })
+
+  test('savedHostsBridge putAsync commits durably before updating memory and propagates write failures', async () => {
+    const idb = makeFakeIndexedDb()
+    const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
+    const NOW = 1_700_000_000_000
+    const host = {
+      id: 'host-alpha',
+      displayName: 'Studio',
+      publicSpki: 'spki-alpha',
+      routes: [
+        {
+          url: 'https://alpha.example.com',
+          kind: 'tunnel',
+          source: 'advertised',
+          firstSeenAt: NOW,
+          lastSeenAt: NOW
+        }
+      ],
+      archived: false
+    }
+    try {
+      const bridge = await bridges.installSavedHostsBridge({
+        indexedDB: idb,
+        localStorage: { getItem: () => null, removeItem: () => {} }
+      })
+      await expect(bridge.putAsync(JSON.stringify(host))).resolves.toBe(true)
+      // Memory reflects the record only after the IndexedDB commit resolved.
+      const snap = JSON.parse(bridge.snapshotJson()) as {
+        hosts: Record<string, Record<string, unknown>>
+      }
+      expect(snap.hosts['host-alpha']).toEqual(host)
+      expect(idb.stores.get('hosts')?.get('"host-alpha"')).toEqual(host)
+
+      // A failed durable write rejects and leaves memory and IDB at the old record.
+      idb.setFailWrite(new Error('quota'))
+      await expect(
+        bridge.putAsync(JSON.stringify({ ...host, displayName: 'Renamed' }))
+      ).rejects.toThrow('quota')
+      const after = JSON.parse(bridge.snapshotJson()) as {
+        hosts: Record<string, Record<string, unknown>>
+      }
+      expect(after.hosts['host-alpha']?.displayName).toBe('Studio')
+      expect(
+        (idb.stores.get('hosts')?.get('"host-alpha"') as { displayName: string }).displayName
+      ).toBe('Studio')
     } finally {
       ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
     }

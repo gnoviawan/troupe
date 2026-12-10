@@ -167,6 +167,7 @@ mod host_switcher;
 #[cfg(test)]
 mod host_switcher_tests;
 mod host_switcher_view;
+mod host_switcher_writes;
 mod offline_host_view;
 pub use remote_hosts::{WebBaseUrlResolution, resolve_web_launch_route};
 mod first_run;

@@ -625,3 +625,185 @@ fn mixed_content_blocked_host_shows_secure_address_guidance_and_cached_chats() {
         HostReachability::Offline
     );
 }
+
+#[test]
+fn offline_reader_labels_user_and_agent_turns() {
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.projects.store.is_loaded = false;
+    s.status = Status::Stopped;
+    s.host_switcher
+        .host_statuses
+        .insert("host-alpha".into(), HostReachability::Offline);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, "offline-chat-chat-1");
+    let painted = texts(&rt);
+    assert!(
+        painted.iter().any(|t| t == "You"),
+        "expected user label in {painted:?}"
+    );
+    assert!(
+        painted.iter().any(|t| t == "Agent"),
+        "expected agent label in {painted:?}"
+    );
+    assert!(
+        !painted.iter().any(|t| t == "Assistant"),
+        "offline reader must match React's 'Agent' label, got {painted:?}"
+    );
+}
+
+#[test]
+fn rename_and_archive_fail_closed_when_the_saved_host_write_fails() {
+    // Unreadable client.json -> every `try_save` fails, like an IndexedDB
+    // quota write failure on web. The action must surface its React error
+    // string and leave the stored record untouched.
+    let root = std::env::temp_dir().join(format!("troupe-v1b-write-fail-{}", std::process::id()));
+    let remote_dir = root.join("remote");
+    std::fs::create_dir_all(&remote_dir).unwrap();
+    let file = remote_dir.join("client.json");
+    std::fs::write(&file, b"not json").unwrap();
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (s, _store) = seeded_state(false, "host-alpha");
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-archive-host-beta");
+    assert_eq!(
+        rt.state.host_switcher.action_error.as_deref(),
+        Some("Could not update archive state for this host.")
+    );
+    assert!(
+        !rt.state
+            .remote_hosts
+            .get("host-beta", NOW)
+            .unwrap()
+            .archived,
+        "failed archive write must not adopt the flag"
+    );
+    assert!(
+        texts(&rt)
+            .iter()
+            .any(|t| t == "Could not update archive state for this host.")
+    );
+
+    tap(&mut rt, "host-rename-host-alpha");
+    rt.update_if(|s, _| {
+        s.host_switcher.rename_input = rune::TextEdit::new("Studio Rack");
+        true
+    });
+    rt.frame(0.016);
+    tap(&mut rt, "host-rename-save");
+    assert_eq!(
+        rt.state.host_switcher.rename_error.as_deref(),
+        Some("Could not rename this host.")
+    );
+    assert_eq!(
+        rt.state.host_switcher.renaming_id.as_deref(),
+        Some("host-alpha"),
+        "failed rename keeps the input open for retry like React"
+    );
+    assert_eq!(
+        rt.state
+            .remote_hosts
+            .get("host-alpha", NOW)
+            .unwrap()
+            .display_name,
+        "Home Studio",
+        "failed rename write must not adopt the new name"
+    );
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remove_deletes_chat_payload_dir_and_push_prefs_before_the_saved_host_record() {
+    let root = std::env::temp_dir().join(format!("troupe-v1b-remove-cache-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+    let cache_root = root.join("chat-cache");
+
+    let (mut s, store) = seeded_state(false, "host-alpha");
+    s.push.chat_cache = Arc::new(crate::offline_chat_cache::NativeChatCacheStore::for_dir(
+        cache_root.clone(),
+    ));
+    let memory = Arc::new(crate::push_tests::MemoryStore::default());
+    s.push.store = memory.clone();
+
+    // Seed push prefs for both hosts plus payload files for the removal target.
+    for host_id in ["host-alpha", "host-beta"] {
+        crate::push_storage::write_subscription(
+            &*memory,
+            &crate::push_storage::StoredPushSubscription {
+                host_id: host_id.into(),
+                id: format!("sub-{host_id}"),
+                endpoint: format!("https://push.example.com/{host_id}"),
+                hide_content: false,
+                public_key: None,
+                host_name: None,
+                superseded_by_host_id: None,
+                superseded_by_host_name: None,
+            },
+        )
+        .unwrap();
+        crate::push_storage::save_hide_content_for_host(&*memory, Some(host_id), true).unwrap();
+        s.push.chat_cache.put_json(host_id, "chat-9", "{}").unwrap();
+    }
+    crate::push_storage::save_last_host_id(&*memory, "host-beta").unwrap();
+    let enc = |id: &str| crate::push_storage::encode_uri_component(id);
+    assert!(cache_root.join(enc("host-beta")).is_dir());
+    assert!(cache_root.join(enc("host-alpha")).is_dir());
+
+    crate::remote_hosts::save(&s.remote_hosts);
+    crate::remote_hosts::save_offline_chats(&s.offline_chats);
+    client::device::native_file::save_credential(
+        &file,
+        "host-alpha",
+        &store.load("host-alpha").unwrap(),
+    );
+    client::device::native_file::save_credential(
+        &file,
+        "host-beta",
+        &store.load("host-beta").unwrap(),
+    );
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-beta");
+    tap(&mut rt, "confirm");
+
+    assert!(rt.state.remote_hosts.get("host-beta", NOW).is_none());
+    assert!(!present(&rt, "host-remove-dialog"));
+    assert!(
+        !cache_root.join(enc("host-beta")).exists(),
+        "remote/chat-cache/<host>/ payload dir must be deleted on removal"
+    );
+    assert!(
+        cache_root.join(enc("host-alpha")).is_dir(),
+        "another host's payload dir is untouched"
+    );
+    assert!(
+        crate::push_storage::read_subscription_for_host(&*memory, "host-beta").is_none(),
+        "push subscription entry for the removed host must be cleared"
+    );
+    assert!(crate::push_storage::read_subscription_for_host(&*memory, "host-alpha").is_some());
+    let beta_hide = crate::push_storage::hide_content_storage_key(Some("host-beta"));
+    let alpha_hide = crate::push_storage::hide_content_storage_key(Some("host-alpha"));
+    assert_eq!(
+        memory.get_raw(&beta_hide),
+        None,
+        "host-scoped hide-content pref cleared"
+    );
+    assert_eq!(memory.get_raw(&alpha_hide).as_deref(), Some("true"));
+    assert_eq!(
+        memory.get_raw(crate::push_storage::LAST_HOST_ID_STORAGE_KEY),
+        None,
+        "lastHostId pointing at the removed host must be cleared"
+    );
+    assert!(crate::remote_hosts::load().get("host-beta", NOW).is_none());
+    assert!(crate::remote_hosts::load().get("host-alpha", NOW).is_some());
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}

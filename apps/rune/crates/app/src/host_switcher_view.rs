@@ -220,7 +220,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         );
     }
 
-    let body = col()
+    let mut body = col()
         .w_full()
         .gap(8.0)
         .child(header)
@@ -231,8 +231,22 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .max_h(360.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(scroll_content),
-        )
-        .child(add_host_section(s, t));
+        );
+
+    // React renders the host-action failure at popover level (`role="alert"`).
+    if let Some(err) = &s.host_switcher.action_error {
+        body = body.child(
+            text(err.clone())
+                .key("host-action-error")
+                .role("alert")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.destructive)
+                .wrap()
+                .px(6.0),
+        );
+    }
+
+    let body = body.child(add_host_section(s, t));
 
     let width = if phone { 304.0 } else { 320.0 };
     let anchor_key = s.host_switcher.anchor.as_str();
