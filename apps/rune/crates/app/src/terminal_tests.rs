@@ -664,3 +664,32 @@ fn a_terminal_that_is_no_longer_the_active_tab_does_not_take_focus() {
     rt.frame(0.05);
     assert_ne!(focused_key(&mut rt).as_deref(), Some("terminal-surface-pty-gone"));
 }
+
+/// At the project's terminal cap the host refuses the spawn; New terminal shows the host's
+/// words as the toast's title, bottom right, as `handleCreateTerminalInPane` does (#2700).
+#[test]
+fn a_new_terminal_refused_at_the_cap_toasts_the_hosts_limit_message() {
+    let mut s = crate::tests::showing_alpha();
+    s.terms.sent.clear();
+    s.new_terminal(None);
+    let call = s
+        .terms
+        .sent
+        .iter()
+        .find_map(|c| match c {
+            client::terminal::Command::Call { call, kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("a spawn");
+    let limit = "Terminal limit reached (10 per project, 30 total): this project is at its limit";
+    s.terminal_output(client::terminal::Output::Reply {
+        call,
+        result: Err(client::terminal::TermError { code: "TERMINAL_LIMIT".into(), message: limit.into() }),
+    });
+    let toasts: Vec<(String, Option<String>)> = s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect();
+    assert_eq!(toasts, [(limit.to_owned(), None)]);
+    let rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toaster") && !e.exiting).expect("the toaster").rect;
+    assert!(x + w > 1280.0 - 40.0 && y + h > 800.0 - 40.0, "bottom right: {:?}", [x, y, w, h]);
+    assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some(limit)), "the message is drawn");
+}

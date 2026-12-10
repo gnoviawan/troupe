@@ -83,3 +83,17 @@ fn an_editor_paste_answered_after_the_command_started_does_not_reach_the_running
     assert!(writes(&rt).is_empty(), "the late editor paste is dropped, not typed into the running command");
 }
 
+/// On the web the editor's drawn caret turns the page's input method on, so Ctrl+V reaches
+/// Rune as the browser's paste event, with no field focused, not as a key (#2700).
+#[test]
+fn a_browser_paste_while_the_editor_has_focus_lands_in_the_draft() {
+    let mut rt = at_prompt();
+    assert_eq!(rt.presented_focus_key(), Some("command-editor-pty-1"));
+    rt.paste("echo ctrlv-qa");
+    rt.frame(0.06);
+    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo ctrlv-qa");
+    rt.paste("echo ctrlv-qa");
+    rt.frame(0.08);
+    assert_eq!(rt.state.terms.editor.lines["pty-1"].text(), "echo ctrlv-qaecho ctrlv-qa", "a second paste doubles it");
+    assert!(writes(&rt).is_empty(), "the paste stays in the draft");
+}
