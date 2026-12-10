@@ -288,7 +288,7 @@ fn fallible_load_pending_request_and_workspace_root_validation_enforce_boundarie
             );
         }
     }
-    // Overlapping state_dir must be rejected
+    // Overlapping state_dir must be rejected (both absolute and relative --state-dir)
     assert!(validate_workspace_root(&dir2.path().to_string_lossy(), dir2.path()).is_err());
     assert!(
         validate_workspace_root(
@@ -296,5 +296,115 @@ fn fallible_load_pending_request_and_workspace_root_validation_enforce_boundarie
             dir2.path()
         )
         .is_err()
+    );
+    let cwd = std::env::current_dir().unwrap();
+    let rel_state = std::path::Path::new("rel-troupe-state-overlap-test");
+    assert!(
+        validate_workspace_root(
+            &cwd.join("rel-troupe-state-overlap-test").to_string_lossy(),
+            rel_state
+        )
+        .is_err(),
+        "relative state_dir exact match must be rejected"
+    );
+    assert!(
+        validate_workspace_root(
+            &cwd.join("rel-troupe-state-overlap-test/projects").to_string_lossy(),
+            rel_state
+        )
+        .is_err(),
+        "workspace_root nested under relative state_dir must be rejected"
+    );
+
+    // PendingRemoteUnlink redacts host_link_token in Debug output
+    let cfg_with_unlink = ConnectConfigFile {
+        pending_unlink: Some(super::PendingRemoteUnlink {
+            connect_url: "https://connect.usetroupe.dev".into(),
+            host_id: "host-1".into(),
+            host_link_token: "thl_pending_secret_999".into(),
+        }),
+        ..Default::default()
+    };
+    assert!(!format!("{cfg_with_unlink:?}").contains("thl_pending_secret_999"));
+}
+
+#[test]
+fn enroll_connect_device_replays_retry_credentials_within_window() {
+    use crate::web::auth::devices::approval_code_hash;
+    use crate::web::auth::principal::RemoteAuth;
+    use crate::web::auth::registry::Credential;
+    use crate::web::host_policy::RemotePolicy;
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let mut reg = DeviceRegistry::load(dir.path()).unwrap();
+    reg.require_approval = true;
+    reg.save(dir.path()).unwrap();
+    auth.refresh().unwrap();
+
+    let (_pair, device_spki) = generate_test_p256();
+    let t0 = 1_700_000_000_000;
+    let first = auth
+        .enroll_connect_device(
+            &device_spki,
+            Some("MacBook Web"),
+            Some("macos"),
+            Access::FullControl,
+            t0,
+            RemotePolicy::Unrestricted,
+        )
+        .expect("initial enrollment succeeds");
+    assert!(first.created);
+    let code1 = first.approval_code.clone().expect("pending 6-digit code");
+
+    // Concurrent / retried enrollment within the 30s retry window returns the exact same credential and code.
+    let retry = auth
+        .enroll_connect_device(
+            &device_spki,
+            Some("MacBook Web"),
+            Some("macos"),
+            Access::FullControl,
+            t0 + 5_000,
+            RemotePolicy::Unrestricted,
+        )
+        .expect("retry within window succeeds");
+    assert!(!retry.created);
+    assert_eq!(retry.device.id, first.device.id);
+    assert_eq!(retry.credential, first.credential);
+    assert_eq!(retry.approval_code.as_deref(), Some(code1.as_str()));
+
+    // After the retry window, a sequential re-enrollment of a still-Pending device (e.g. a reloaded
+    // client) gets a fresh credential and approval code, and retries of that call replay it.
+    let later = auth
+        .enroll_connect_device(
+            &device_spki,
+            Some("MacBook Web"),
+            Some("macos"),
+            Access::FullControl,
+            t0 + 35_000,
+            RemotePolicy::Unrestricted,
+        )
+        .expect("sequential re-enrollment outside retry window succeeds");
+    assert!(!later.created);
+    assert_ne!(later.credential, first.credential);
+    let code2 = later.approval_code.clone().expect("fresh pending code");
+    let later_retry = auth
+        .enroll_connect_device(
+            &device_spki,
+            Some("MacBook Web"),
+            Some("macos"),
+            Access::FullControl,
+            t0 + 36_000,
+            RemotePolicy::Unrestricted,
+        )
+        .expect("retry of the later enrollment succeeds");
+    assert_eq!(later_retry.credential, later.credential);
+    assert_eq!(later_retry.approval_code.as_deref(), Some(code2.as_str()));
+
+    let stored = auth.device(&first.device.id).expect("stored device intact");
+    assert!(Credential::verify(&later.credential, &stored.credential_hash));
+    assert_eq!(
+        stored.approval_code_hash.as_deref(),
+        Some(approval_code_hash(&code2).as_str())
     );
 }

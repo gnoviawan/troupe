@@ -218,6 +218,7 @@ async fn proxied_view_only_paired_device_is_refused_trust_administration() {
                 revoked: false,
                 approval_code_hash: Some(approval_code_hash("123456")),
                 origin: DeviceOrigin::Paired,
+                legacy_device_id: None,
             },
         )
         .unwrap();

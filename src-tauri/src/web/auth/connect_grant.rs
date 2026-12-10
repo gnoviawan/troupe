@@ -109,6 +109,24 @@ pub fn sign_relay_host_auth(host: &HostIdentity, timestamp_ms: u64) -> Result<St
     sign_host_transcript(host, &transcript)
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRemoteUnlink {
+    pub connect_url: String,
+    pub host_id: String,
+    pub host_link_token: String,
+}
+
+impl fmt::Debug for PendingRemoteUnlink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingRemoteUnlink")
+            .field("connect_url", &self.connect_url)
+            .field("host_id", &self.host_id)
+            .field("host_link_token", &"<redacted>")
+            .finish()
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectConfigFile {
@@ -141,6 +159,8 @@ pub struct ConnectConfigFile {
     pub max_hosts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_hosts: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_unlink: Option<PendingRemoteUnlink>,
 }
 
 impl fmt::Debug for ConnectConfigFile {
@@ -160,6 +180,7 @@ impl fmt::Debug for ConnectConfigFile {
                 "managed_tunnel_token",
                 &self.managed_tunnel_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("pending_unlink", &self.pending_unlink)
             .finish()
     }
 }
@@ -339,8 +360,8 @@ pub fn resolve_workspace_root_canonical(
     }
 
     if !state_dir.as_os_str().is_empty() {
-        let state_canon = canonicalize_allowing_missing_tail(state_dir)
-            .unwrap_or_else(|_| state_dir.to_path_buf());
+        let abs_state = normalize_lexical_absolute(state_dir)?;
+        let state_canon = canonicalize_allowing_missing_tail(&abs_state)?;
         if resolved.starts_with(&state_canon) || state_canon.starts_with(&resolved) {
             return Err((
                 "INVALID_WORKSPACE_ROOT".to_string(),
@@ -357,6 +378,33 @@ pub fn resolve_workspace_root_canonical(
     }
 
     Ok(resolved)
+}
+
+fn normalize_lexical_absolute(path: &Path) -> Result<std::path::PathBuf, (String, String)> {
+    use std::path::Component;
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|_| {
+                (
+                    "INVALID_WORKSPACE_ROOT".to_string(),
+                    "Failed to resolve host working directory.".to_string(),
+                )
+            })?
+            .join(path)
+    };
+    let mut out = std::path::PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    Ok(out)
 }
 
 pub fn validate_workspace_root(raw: &str, state_dir: &Path) -> Result<String, (String, String)> {
@@ -386,8 +434,40 @@ impl Default for ConnectConfigFile {
             plan: None,
             max_hosts: None,
             active_hosts: None,
+            pending_unlink: None,
         }
     }
+}
+
+pub(crate) fn acquire_connect_file_lock(dir: &Path) -> persistence::Result<std::fs::File> {
+    if let Err(e) = std::fs::symlink_metadata(dir) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt as _;
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)?;
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::create_dir_all(dir)?;
+            }
+        }
+    }
+    let remote_dir = persistence::remote(dir)?;
+    let lock_path = remote_dir.join("connect.lock");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(&lock_path)?;
+    file.lock()?;
+    Ok(file)
 }
 
 impl ConnectConfigFile {
@@ -454,6 +534,29 @@ impl PendingHeadlessRequest {
             let _ = std::fs::remove_file(remote_dir.join("connect_pending_request.json"));
         }
     }
+}
+
+const CONNECT_RETRY_TTL_MS: u64 = 30_000;
+
+#[derive(Clone)]
+struct CachedConnectEnrollment {
+    device_id: String,
+    credential: String,
+    credential_hash: String,
+    approval_code: Option<String>,
+    approval_code_hash: Option<String>,
+    issued_at_ms: u64,
+}
+
+fn connect_retry_cache() -> &'static parking_lot::Mutex<
+    std::collections::HashMap<(std::path::PathBuf, String), CachedConnectEnrollment>,
+> {
+    static CACHE: std::sync::OnceLock<
+        parking_lot::Mutex<
+            std::collections::HashMap<(std::path::PathBuf, String), CachedConnectEnrollment>,
+        >,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(parking_lot::Mutex::default)
 }
 
 pub(crate) struct ConnectEnrollment {
@@ -547,7 +650,14 @@ impl RemoteAuth {
             None => "web".to_string(),
         };
 
+        let dir_key = super::principal::normalized_state_dir(&self.storage_dir);
+        let cache_key = (dir_key.clone(), public_spki.to_string());
         let mut registry = self.registry.write();
+        let mut cache = connect_retry_cache().lock();
+        cache.retain(|k, v| {
+            k.0 != dir_key || now.saturating_sub(v.issued_at_ms) <= CONNECT_RETRY_TTL_MS
+        });
+
         if let Some(index) = registry
             .devices
             .iter()
@@ -559,11 +669,40 @@ impl RemoteAuth {
             if matches!(registry.devices[index].approval, Approval::Rejected) {
                 return Err(PairingError::NotApproved);
             }
+            let existing_row = &registry.devices[index];
+            if let Some(cached) = cache.get(&cache_key).cloned() {
+                let fresh = now >= cached.issued_at_ms
+                    && now.saturating_sub(cached.issued_at_ms) <= CONNECT_RETRY_TTL_MS;
+                let cred_matches = cached.device_id == existing_row.id
+                    && cached.credential_hash == existing_row.credential_hash;
+                let code_matches = match existing_row.approval {
+                    Approval::Pending => {
+                        cached.approval_code.is_some()
+                            && existing_row.approval_code_hash == cached.approval_code_hash
+                    }
+                    Approval::Approved => true,
+                    Approval::Rejected => false,
+                };
+                if fresh && cred_matches && code_matches {
+                    let approval_code = if matches!(existing_row.approval, Approval::Pending) {
+                        cached.approval_code
+                    } else {
+                        None
+                    };
+                    return Ok(ConnectEnrollment {
+                        device: existing_row.clone(),
+                        credential: cached.credential,
+                        approval_code,
+                        created: false,
+                    });
+                }
+            }
             let credential = Credential::generate().map_err(|_| PairingError::Unavailable)?;
+            let cred_hash = credential.hash();
             let mut next = registry.clone();
             let existing = &mut next.devices[index];
             existing.last_seen = now;
-            existing.credential_hash = credential.hash();
+            existing.credential_hash = cred_hash.clone();
             let approval_code = if matches!(existing.approval, Approval::Pending) {
                 let code = random_approval_code()?;
                 existing.approval_code_hash = Some(approval_code_hash(&code));
@@ -579,15 +718,28 @@ impl RemoteAuth {
                 return Err(PairingError::Unavailable);
             }
             *registry = next;
+            let cred_plain = credential.expose().to_string();
+            cache.insert(
+                cache_key,
+                CachedConnectEnrollment {
+                    device_id: updated.id.clone(),
+                    credential: cred_plain.clone(),
+                    credential_hash: cred_hash,
+                    approval_code: approval_code.clone(),
+                    approval_code_hash: updated.approval_code_hash.clone(),
+                    issued_at_ms: now,
+                },
+            );
             return Ok(ConnectEnrollment {
                 device: updated,
-                credential: credential.expose().to_string(),
+                credential: cred_plain,
                 approval_code,
                 created: false,
             });
         }
 
         let credential = Credential::generate().map_err(|_| PairingError::Unavailable)?;
+        let cred_hash = credential.hash();
         let (approval, approval_code, code_hash) = if registry.require_approval {
             let code = random_approval_code()?;
             let hash = approval_code_hash(&code);
@@ -604,10 +756,11 @@ impl RemoteAuth {
             access,
             approval,
             public_spki: public_spki.to_string(),
-            credential_hash: credential.hash(),
+            credential_hash: cred_hash.clone(),
             revoked: false,
-            approval_code_hash: code_hash,
+            approval_code_hash: code_hash.clone(),
             origin: DeviceOrigin::Connect,
+            legacy_device_id: None,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
@@ -618,10 +771,22 @@ impl RemoteAuth {
             return Err(PairingError::Unavailable);
         }
         *registry = next;
+        let cred_plain = credential.expose().to_string();
+        cache.insert(
+            cache_key,
+            CachedConnectEnrollment {
+                device_id: device.id.clone(),
+                credential: cred_plain.clone(),
+                credential_hash: cred_hash,
+                approval_code: approval_code.clone(),
+                approval_code_hash: code_hash,
+                issued_at_ms: now,
+            },
+        );
         log::info!("Troupe Connect account device enrolled");
         Ok(ConnectEnrollment {
             device,
-            credential: credential.expose().to_string(),
+            credential: cred_plain,
             approval_code,
             created: true,
         })

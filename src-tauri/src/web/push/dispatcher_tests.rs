@@ -98,6 +98,7 @@ fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
                 revoked: false,
                 approval_code_hash: None,
                 origin: DeviceOrigin::Paired,
+                legacy_device_id: None,
             },
         )
         .unwrap();

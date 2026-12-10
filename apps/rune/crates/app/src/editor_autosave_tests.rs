@@ -1,0 +1,153 @@
+use client::http::HttpError;
+use model::editor::{Event, Read, sha256_hex};
+use rune::{Key, KeyEvent, Mods};
+use serde_json::{Value, json};
+
+use crate::State;
+use crate::host::Fetch;
+
+const PATH: &str = "/w/alpha/src/main.rs";
+
+fn typed(s: &mut State, text: &str) {
+    s.editors.key(PATH, &KeyEvent { key: Key::End, mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
+    s.editors.key(PATH, &KeyEvent { key: Key::Text(text.into()), mods: Mods::default() });
+}
+
+/// `main.rs` loaded as "a", with auto save set to `delay_ms` (`None`: off).
+fn opened(delay_ms: Option<u64>) -> State {
+    let mut s = State::default();
+    if let Some(delay) = delay_ms {
+        s.set_setting("editorAutoSaveDelayMs", json!(delay));
+        s.set_setting("editorAutoSave", json!(true));
+    }
+    s.editors.open(PATH, None);
+    let read = Read { content: "a".into(), modified_at: 1.0, content_hash: Some(sha256_hex("a")) };
+    s.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    s.editors.effects.clear();
+    s
+}
+
+fn tick(s: &mut State, now: f64) {
+    s.now = now;
+    s.auto_save_tick(now);
+}
+
+fn writing(s: &State) -> Option<&str> {
+    s.editors.docs.docs[PATH].saving.as_deref()
+}
+
+fn answered(s: &mut State, content: &str, result: Result<Value, HttpError>) {
+    s.editor_fetched(Fetch::FileWrite { path: PATH.into(), content: content.into() }, result);
+}
+
+fn refused(code: &str) -> Result<Value, HttpError> {
+    Err(HttpError::Refused { status: 409, code: code.into(), message: "refused".into() })
+}
+
+fn titles(s: &State) -> Vec<String> {
+    s.toasts.visible().iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn a_dirty_file_saves_silently_once_its_buffer_rests_for_the_delay() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 10.9);
+    assert_eq!(writing(&s), None, "the delay has not passed");
+    tick(&mut s, 11.0);
+    assert_eq!(writing(&s), Some("ab"));
+    answered(&mut s, "ab", Ok(Value::Null));
+    assert!(!s.editors.docs.docs[PATH].is_dirty());
+    assert!(titles(&s).is_empty(), "auto save writes without a toast: {:?}", titles(&s));
+}
+
+#[test]
+fn every_edit_restarts_the_wait() {
+    let mut s = opened(Some(500));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    typed(&mut s, "c");
+    tick(&mut s, 10.4);
+    tick(&mut s, 10.6);
+    assert_eq!(writing(&s), None, "the second edit pushed the timer to 10.9");
+    tick(&mut s, 10.9);
+    assert_eq!(writing(&s), Some("abc"));
+}
+
+#[test]
+fn auto_save_off_never_writes() {
+    let mut s = opened(None);
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 100.0);
+    assert_eq!(writing(&s), None);
+    assert_eq!(s.next_auto_save(), None);
+}
+
+#[test]
+fn turning_auto_save_on_saves_buffers_already_dirty_after_the_delay() {
+    let mut s = opened(None);
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    s.set_setting("editorAutoSaveDelayMs", json!(2000));
+    s.set_setting("editorAutoSave", json!(true));
+    tick(&mut s, 50.0);
+    assert_eq!(writing(&s), None);
+    assert_eq!(s.next_auto_save(), Some(52.0));
+    tick(&mut s, 52.0);
+    assert_eq!(writing(&s), Some("ab"));
+}
+
+#[test]
+fn a_save_refused_because_the_disk_changed_waits_for_reload_or_overwrite() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    answered(&mut s, "ab", refused("PRECONDITION_FAILED"));
+    assert!(s.editors.docs.docs[PATH].external_conflict);
+    assert_eq!(titles(&s), ["File changed externally"], "no failure toast, only the conflict notice");
+    tick(&mut s, 12.0);
+    tick(&mut s, 20.0);
+    assert_eq!(writing(&s), None, "auto save does not retry a refused save");
+}
+
+#[test]
+fn a_failed_auto_save_toasts_once_and_retries_after_the_delay() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    answered(&mut s, "ab", refused("WRITE_FAILED"));
+    assert_eq!(titles(&s), ["Auto save failed"]);
+    assert_eq!(s.toasts.visible()[0].description.as_deref(), Some("main.rs"));
+    tick(&mut s, 11.5);
+    assert_eq!(writing(&s), None);
+    tick(&mut s, 12.0);
+    assert_eq!(writing(&s), Some("ab"), "the retry");
+    answered(&mut s, "ab", refused("WRITE_FAILED"));
+    assert_eq!(titles(&s), ["Auto save failed"], "one toast per failure episode");
+}
+
+#[test]
+fn a_file_mid_write_waits_another_window() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    s.editors.save(PATH);
+    s.run_editor_effects();
+    typed(&mut s, "c");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    assert_eq!(writing(&s), Some("ab"), "the manual write is still in flight");
+    assert_eq!(s.next_auto_save(), Some(12.0));
+}
+
+#[test]
+fn pending_auto_saves_write_before_the_project_is_left() {
+    let mut s = opened(Some(5000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    s.flush_auto_saves();
+    assert_eq!(writing(&s), Some("ab"));
+}

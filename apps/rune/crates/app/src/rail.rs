@@ -221,6 +221,8 @@ impl State {
                 }
             }
             crate::theme_picker::KEY => self.picker_closed(),
+            crate::host_switcher::KEY => self.host_switcher_closed(),
+            crate::host_switcher::REMOVE_CONFIRM => self.host_remove_closed(),
             crate::keys::MENU => self.keys.recording = None,
             // Every way Settings closes (Escape, Back, the generic overlay close) unmounts the
             // pairing panel, so a hidden QR never re-mints on expiry.

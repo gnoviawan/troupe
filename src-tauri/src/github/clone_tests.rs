@@ -362,3 +362,49 @@ async fn ensure_repo_timeout_kills_clone_and_cleans_staging_dir() {
         "staging directories must be cleaned on timeout, found {leftovers:?}"
     );
 }
+
+#[test]
+fn gh_api_and_repo_list_parsers_include_org_and_collaborator_repos() {
+    let api_json = br#"[
+        {
+            "full_name": "acme-org/platform",
+            "owner": { "login": "acme-org", "type": "Organization" },
+            "default_branch": "dev",
+            "private": true,
+            "description": "Org monorepo",
+            "updated_at": "2026-10-01T12:00:00Z"
+        },
+        {
+            "full_name": "gnoviawan/troupe",
+            "owner": { "login": "gnoviawan", "type": "User" },
+            "default_branch": "main",
+            "private": false,
+            "description": "  ",
+            "updated_at": "2026-10-02T12:00:00Z"
+        }
+    ]"#;
+    let parsed_api = parse_gh_api_repos(api_json).expect("valid gh api user/repos response");
+    assert_eq!(parsed_api.len(), 2);
+    assert_eq!(parsed_api[0].full_name, "acme-org/platform");
+    assert_eq!(parsed_api[0].owner, "acme-org");
+    assert_eq!(parsed_api[0].name, "platform");
+    assert_eq!(parsed_api[0].default_branch, "dev");
+    assert!(parsed_api[0].is_private);
+    assert_eq!(parsed_api[0].description.as_deref(), Some("Org monorepo"));
+    assert!(!parsed_api[0].user_owned);
+    assert!(parsed_api[1].user_owned);
+    assert_eq!(parsed_api[1].description, None);
+
+    let fallback_json = br#"[{
+        "nameWithOwner": "gnoviawan/troupe",
+        "name": "troupe",
+        "owner": { "login": "gnoviawan" },
+        "defaultBranchRef": { "name": "dev" },
+        "isPrivate": false,
+        "description": "Agentic workspace"
+    }]"#;
+    let parsed_list = parse_gh_list_repos(fallback_json).expect("valid gh repo list fallback");
+    assert_eq!(parsed_list.len(), 1);
+    assert_eq!(parsed_list[0].full_name, "gnoviawan/troupe");
+    assert_eq!(parsed_list[0].default_branch, "dev");
+}

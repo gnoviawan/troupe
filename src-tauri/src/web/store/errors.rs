@@ -57,6 +57,8 @@ pub enum StoreError {
     PartitionFull { used: usize, budget: u64 },
     /// A precondition the scope requires is missing or malformed.
     Invalid(String),
+    /// A legacy device partition was already claimed by a different v2 device.
+    AlreadyClaimed(String),
     /// The file could not be written (including the 10 MiB file cap).
     Io(io::Error),
 }
@@ -65,7 +67,10 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable => write!(f, "server store is unavailable"),
-            Self::Scope(message) | Self::CasFailed(message) | Self::Invalid(message) => {
+            Self::Scope(message)
+            | Self::CasFailed(message)
+            | Self::Invalid(message)
+            | Self::AlreadyClaimed(message) => {
                 write!(f, "{message}")
             }
             Self::BaseRequired => write!(

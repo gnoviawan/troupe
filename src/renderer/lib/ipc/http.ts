@@ -39,9 +39,9 @@ import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
 import { getActiveHostBaseUrl } from '../active-host-base'
 import { runCommand } from '../command-engine'
-
+import { deviceFetch } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
-import { authHeader } from '../web-auth-token'
+import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 
 /**
  * Base URL for the web server. In web/remote mode returns the active saved
@@ -106,7 +106,10 @@ export function networkError(detail: string): IpcResult<never> {
  * NETWORK_ERROR remains the fallback for absent/invalid bodies (and for any
  * transport throw).
  */
-export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
+export async function parseBody<T>(
+  res: Response,
+  opts?: { suppressPolicyFlag?: boolean }
+): Promise<IpcResult<T>> {
   let body: unknown
   try {
     body = await res.json()
@@ -116,7 +119,12 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
   }
   const result = bodyToResult<T>(body)
   // A failure body keeps its server-provided code/message on any status.
-  if (result && !result.success) return result
+  if (result && !result.success) {
+    if (result.code === 'REMOTE_POLICY_OFF' && !opts?.suppressPolicyFlag) {
+      flagRemotePolicyOff('http')
+    }
+    return result
+  }
   if (!res.ok) {
     return networkError(`HTTP ${res.status} ${res.statusText}`)
   }
@@ -126,11 +134,15 @@ export async function parseBody<T>(res: Response): Promise<IpcResult<T>> {
 /** GET and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
-      method: 'GET',
-      headers: authHeader(),
+    const res = await deviceFetch(
+      `${serverBase()}${path}`,
+      (auth) => ({
+        method: 'GET',
+        headers: auth,
+        signal
+      }),
       signal
-    })
+    )
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -144,18 +156,30 @@ export async function postJsonOnce<T>(
   signal?: AbortSignal,
   commandId?: string
 ): Promise<IpcResult<T>> {
+  const isFrontendLog = path === '/log/frontend-error'
+  if (isFrontendLog && getWebAuthGateState().status === 'policy-off') {
+    return {
+      success: false,
+      error: 'Turned off by your administrator',
+      code: 'REMOTE_POLICY_OFF'
+    }
+  }
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...authHeader(),
-        ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
-      },
-      body: JSON.stringify(body),
+    const res = await deviceFetch(
+      `${serverBase()}${path}`,
+      (auth) => ({
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...auth,
+          ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
+        },
+        body: JSON.stringify(body),
+        signal
+      }),
       signal
-    })
-    return await parseBody<T>(res)
+    )
+    return await parseBody<T>(res, { suppressPolicyFlag: isFrontendLog })
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
   }
@@ -164,11 +188,11 @@ export async function postJsonOnce<T>(
 /** PUT JSON and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function putJson<T>(path: string, body: unknown): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'PUT',
-      headers: { 'content-type': 'application/json', ...authHeader() },
+      headers: { 'content-type': 'application/json', ...auth },
       body: JSON.stringify(body)
-    })
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))
@@ -178,7 +202,10 @@ export async function putJson<T>(path: string, body: unknown): Promise<IpcResult
 /** DELETE and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function deleteJson<T>(path: string): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, { method: 'DELETE', headers: authHeader() })
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
+      method: 'DELETE',
+      headers: auth
+    }))
     return await parseBody<T>(res)
   } catch (err) {
     return networkError(err instanceof Error ? err.message : String(err))

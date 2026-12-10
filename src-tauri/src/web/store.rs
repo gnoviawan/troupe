@@ -73,6 +73,7 @@ use crate::web::config::{
 use crate::web::ws::ClientIdentity;
 
 mod desktop_import;
+mod device_migration;
 mod errors;
 mod gc;
 mod host_write;
@@ -83,6 +84,7 @@ mod records;
 mod scope;
 
 pub use desktop_import::{desktop_legacy_file, DESKTOP_LEGACY_FILE};
+pub use device_migration::{is_valid_legacy_device_id, DeviceMigrationOutcome};
 pub use errors::{StoreError, WebStoreError};
 pub use gc::spawn_gc_task;
 pub use records::{Record, STORE_SCHEMA_VERSION};
@@ -754,6 +756,8 @@ fn check_expected(current: Option<&Record>, expected: &Value) -> Result<(), Stor
 
 #[cfg(test)]
 mod desktop_import_tests;
+#[cfg(test)]
+mod device_migration_tests;
 #[cfg(test)]
 mod gc_tests;
 #[cfg(test)]

@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 145 request types including chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, and Troupe Connect', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(145)
+  it('exports exactly 146 request types including chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(146)
     const expected = [
       'connect.status',
       'connect.link',
@@ -176,6 +176,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'store_read',
       'store_write',
       'store_delete',
+      'store_migrate_legacy_device',
       // Option B: project-list mutations.
       'add_project',
       'update_project',

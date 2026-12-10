@@ -15,8 +15,11 @@ use tokio::sync::watch;
 use troupe_protocol::ws::{ConnectLinkStatus, Route};
 
 use crate::github::clone::registered_repo_slugs;
+use crate::web::auth::challenge::valid_spki;
 pub(crate) use crate::web::auth::connect_grant::{allowed_app_origins_for_config, sign_relay_host_auth};
-use crate::web::auth::connect_grant::{sign_host_link_attestation, validate_connect_url};
+use crate::web::auth::connect_grant::{
+    acquire_connect_file_lock, sign_host_link_attestation, validate_connect_url, PendingRemoteUnlink,
+};
 use crate::web::auth::{
     connect_grant::{
         default_workspace_root, validate_workspace_root, ConnectConfigFile, PendingHeadlessRequest,
@@ -87,18 +90,14 @@ pub fn notify_config_changed(dir: &Path) {
 #[allow(dead_code)]
 pub(crate) fn is_linked_connect_app_origin(origin: &str) -> bool {
     let trimmed = origin.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if trimmed
-        .split_once("://")
-        .is_none_or(|(_, rest)| rest.is_empty() || rest.contains('/'))
+    if trimmed.is_empty()
+        || trimmed
+            .split_once("://")
+            .is_none_or(|(_, rest)| rest.is_empty() || rest.contains('/'))
     {
         return false;
     }
-    let Ok(parsed) = reqwest::Url::parse(trimmed) else {
-        return false;
-    };
+    let Ok(parsed) = reqwest::Url::parse(trimmed) else { return false };
     if !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.query().is_some()
@@ -110,19 +109,15 @@ pub(crate) fn is_linked_connect_app_origin(origin: &str) -> bool {
     if canonical == "null" {
         return false;
     }
-    let Some(map) = DAEMON_STATES.get() else {
-        return false;
-    };
-    map.lock()
-        .values()
-        .any(|rt| rt.linked_app_origins.lock().iter().any(|a| a == &canonical))
+    DAEMON_STATES.get().is_some_and(|map| {
+        map.lock()
+            .values()
+            .any(|rt| rt.linked_app_origins.lock().iter().any(|a| a == &canonical))
+    })
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 pub fn default_host_display_name() -> String {
@@ -154,9 +149,7 @@ fn http_client() -> Result<reqwest::Client, (String, String)> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MeUser {
-    github_user_id: u64,
-}
+struct MeUser { github_user_id: u64 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,16 +197,11 @@ struct HostLinkResponseWire {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectErrorWire {
-    error: Option<String>,
-    code: Option<String>,
-}
+struct ConnectErrorWire { error: Option<String>, code: Option<String> }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectMetaWire {
-    app_public_url: Option<String>,
-}
+struct ConnectMetaWire { app_public_url: Option<String> }
 
 async fn fetch_app_public_url(client: &reqwest::Client, connect_url: &str) -> Option<String> {
     let resp = client
@@ -235,6 +223,31 @@ fn save_err(ctx: &str, e: impl std::fmt::Debug) -> (String, String) {
     ("CONNECT_SAVE_ERROR".into(), format!("Cannot save Troupe Connect {ctx}: {e:?}"))
 }
 
+fn with_connect_state_lock<T>(
+    state_dir: &Path,
+    f: impl FnOnce() -> Result<T, (String, String)>,
+) -> Result<T, (String, String)> {
+    let rt = runtime_for_dir(state_dir);
+    let _mem = rt.config_lock.lock();
+    let _file = acquire_connect_file_lock(state_dir).map_err(|e| save_err("state lock", e))?;
+    f()
+}
+
+pub(crate) fn clear_pending_headless_if_matching(state_dir: &Path, request_id: &str) -> bool {
+    let rt = runtime_for_dir(state_dir);
+    let _mem = rt.config_lock.lock();
+    let _file = acquire_connect_file_lock(state_dir).ok();
+    if PendingHeadlessRequest::load(state_dir)
+        .as_ref()
+        .is_some_and(|p| p.request_id == request_id)
+    {
+        PendingHeadlessRequest::clear(state_dir);
+        true
+    } else {
+        false
+    }
+}
+
 fn resolve_valid_workspace(
     explicit: Option<&str>,
     existing: &str,
@@ -249,6 +262,13 @@ fn resolve_valid_workspace(
         }
     }
     validate_workspace_root(&default_workspace_root(), state_dir)
+}
+
+async fn decode_connect_err(resp: reqwest::Response, fallback_code: &str, fallback_msg: &str) -> (String, String) {
+    let body = resp.json::<ConnectErrorWire>().await.ok();
+    let code = body.as_ref().and_then(|b| b.code.clone()).unwrap_or_else(|| fallback_code.into());
+    let msg = body.and_then(|b| b.error).unwrap_or_else(|| fallback_msg.into());
+    (code, msg)
 }
 
 pub struct LinkHostInput {
@@ -267,14 +287,9 @@ pub async fn link_host(
     let initial = ConnectConfigFile::load_or_default(state_dir);
     let url = match input.connect_url.as_deref() {
         Some(u) if !u.trim().is_empty() => validate_connect_url(u)?,
-        _ => validate_connect_url(&initial.connect_url)
-            .unwrap_or_else(|_| DEFAULT_CONNECT_URL.to_string()),
+        _ => validate_connect_url(&initial.connect_url).unwrap_or_else(|_| DEFAULT_CONNECT_URL.into()),
     };
-    let validated_ws = resolve_valid_workspace(
-        input.workspace_root.as_deref(),
-        &initial.workspace_root,
-        state_dir,
-    )?;
+    let validated_ws = resolve_valid_workspace(input.workspace_root.as_deref(), &initial.workspace_root, state_dir)?;
     let token = input.session_token.trim();
     if token.is_empty() {
         return Err(("AUTH_REQUIRED".into(), "Sign in to Troupe Connect first.".into()));
@@ -289,30 +304,14 @@ pub async fn link_host(
         .bearer_auth(token)
         .send()
         .await
-        .map_err(|e| {
-            (
-                "CONNECT_UNREACHABLE".to_string(),
-                format!("Could not reach Troupe Connect at {url}: {e}"),
-            )
-        })?;
+        .map_err(|e| ("CONNECT_UNREACHABLE".into(), format!("Could not reach Troupe Connect at {url}: {e}")))?;
     if !me_resp.status().is_success() {
-        let err_body = me_resp.json::<ConnectErrorWire>().await.ok();
-        return Err((
-            err_body
-                .as_ref()
-                .and_then(|b| b.code.clone())
-                .unwrap_or_else(|| "UNAUTHORIZED".to_string()),
-            err_body
-                .and_then(|b| b.error)
-                .unwrap_or_else(|| "Troupe Connect session expired. Sign in again.".to_string()),
-        ));
+        return Err(decode_connect_err(me_resp, "UNAUTHORIZED", "Troupe Connect session expired. Sign in again.").await);
     }
-    let me: MeResponse = me_resp.json().await.map_err(|e| {
-        (
-            "CONNECT_PROTOCOL_ERROR".to_string(),
-            format!("Unexpected Troupe Connect /v1/me response: {e}"),
-        )
-    })?;
+    let me: MeResponse = me_resp
+        .json()
+        .await
+        .map_err(|e| ("CONNECT_PROTOCOL_ERROR".into(), format!("Unexpected Troupe Connect /v1/me response: {e}")))?;
 
     let display_name = input
         .display_name
@@ -349,37 +348,21 @@ pub async fn link_host(
         })
         .send()
         .await
-        .map_err(|e| {
-            (
-                "CONNECT_UNREACHABLE".to_string(),
-                format!("Failed to link computer to Troupe Connect: {e}"),
-            )
-        })?;
-
+        .map_err(|e| ("CONNECT_UNREACHABLE".into(), format!("Failed to link computer to Troupe Connect: {e}")))?;
     if !link_resp.status().is_success() {
-        let err_body = link_resp.json::<ConnectErrorWire>().await.ok();
-        let code = err_body
-            .as_ref()
-            .and_then(|b| b.code.clone())
-            .unwrap_or_else(|| "LINK_FAILED".to_string());
-        let message = err_body
-            .and_then(|b| b.error)
-            .unwrap_or_else(|| "Troupe Connect refused to link this computer.".to_string());
-        return Err((code, message));
+        return Err(decode_connect_err(link_resp, "LINK_FAILED", "Troupe Connect refused to link this computer.").await);
     }
 
-    let linked: HostLinkResponseWire = link_resp.json().await.map_err(|e| {
-        (
-            "CONNECT_PROTOCOL_ERROR".to_string(),
-            format!("Unexpected Troupe Connect link reply: {e}"),
-        )
-    })?;
+    let linked: HostLinkResponseWire = link_resp
+        .json()
+        .await
+        .map_err(|e| ("CONNECT_PROTOCOL_ERROR".into(), format!("Unexpected Troupe Connect link reply: {e}")))?;
     let app_public_url = fetch_app_public_url(&client, &url).await;
 
-    {
-        let _guard = rt.config_lock.lock();
+    with_connect_state_lock(state_dir, || {
         let mut cfg = ConnectConfigFile::load_or_default(state_dir);
         cfg.linked = true;
+        cfg.pending_unlink = None;
         cfg.connect_url = url;
         cfg.app_public_url = app_public_url;
         cfg.workspace_root = validated_ws;
@@ -400,7 +383,8 @@ pub async fn link_host(
         cfg.active_hosts = Some(linked.entitlement.active_hosts.unwrap_or(me.active_hosts.max(1)));
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         PendingHeadlessRequest::clear(state_dir);
-    }
+        Ok(())
+    })?;
 
     *rt.last_error.lock() = None;
     notify_config_changed(state_dir);
@@ -408,29 +392,61 @@ pub async fn link_host(
     Ok(current_status(state_dir))
 }
 
-pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String, String)> {
-    let initial = ConnectConfigFile::load_or_default(state_dir);
-    if let (true, Some(token), Ok(host)) = (
-        initial.linked,
-        initial.host_link_token.clone(),
-        HostIdentity::load_or_create(state_dir, &default_host_display_name()),
-    ) {
-        if let Ok(client) = http_client() {
-            let _ = client
-                .delete(format!(
-                    "{}/v1/hosts/{}",
-                    initial.connect_url.trim_end_matches('/'),
-                    host.id
-                ))
-                .bearer_auth(token)
-                .send()
-                .await;
+async fn perform_remote_unlink_http(target: &PendingRemoteUnlink) -> bool {
+    let Ok(client) = http_client() else { return false };
+    let url = format!("{}/v1/hosts/{}", target.connect_url.trim_end_matches('/'), target.host_id);
+    match client.delete(url).bearer_auth(&target.host_link_token).send().await {
+        Ok(resp) => {
+            resp.status().is_success()
+                || matches!(resp.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE)
+        }
+        Err(err) => {
+            log::warn!("Troupe Connect remote unlink request failed: {err}");
+            false
         }
     }
+}
+
+pub(crate) async fn retry_pending_unlink(state_dir: &Path) -> bool {
+    let Some(cfg) = ConnectConfigFile::load(state_dir).ok().flatten() else { return true };
+    if cfg.linked {
+        return true;
+    }
+    let Some(pending) = cfg.pending_unlink else { return true };
+    if !perform_remote_unlink_http(&pending).await {
+        return false;
+    }
+    let _ = with_connect_state_lock(state_dir, || {
+        let mut latest = ConnectConfigFile::load_or_default(state_dir);
+        if !latest.linked && latest.pending_unlink.as_ref() == Some(&pending) {
+            latest.pending_unlink = None;
+            latest.save(state_dir).map_err(|e| save_err("configuration", e))?;
+        }
+        Ok(())
+    });
+    log::info!("Troupe Connect deferred remote unlink completed");
+    true
+}
+
+pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String, String)> {
     let rt = runtime_for_dir(state_dir);
-    {
-        let _guard = rt.config_lock.lock();
+    let target_unlink = with_connect_state_lock(state_dir, || {
         let mut cfg = ConnectConfigFile::load_or_default(state_dir);
+        let pending = if cfg.linked {
+            if let Some(tok) = cfg.host_link_token.take().filter(|t| !t.trim().is_empty()) {
+                let host = HostIdentity::load_or_create(state_dir, &default_host_display_name())
+                    .map_err(|e| ("HOST_IDENTITY_ERROR".into(), format!("Cannot load host identity: {e:?}")))?;
+                Some(PendingRemoteUnlink {
+                    connect_url: cfg.connect_url.clone(),
+                    host_id: host.id,
+                    host_link_token: tok,
+                })
+            } else {
+                cfg.pending_unlink.take()
+            }
+        } else {
+            cfg.pending_unlink.take()
+        };
         cfg.linked = false;
         cfg.app_public_url = None;
         cfg.host_link_token = None;
@@ -439,13 +455,32 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
         cfg.github_user_id = None;
         cfg.github_login = None;
         cfg.active_hosts = None;
+        cfg.pending_unlink = pending.clone();
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         PendingHeadlessRequest::clear(state_dir);
-    }
+        Ok(pending)
+    })?;
 
     rt.relay_connected.store(false, Ordering::Relaxed);
     *rt.last_error.lock() = None;
     notify_config_changed(state_dir);
+
+    if let Some(pending) = target_unlink {
+        if !perform_remote_unlink_http(&pending).await {
+            return Err((
+                "CONNECT_REMOTE_UNLINK_INCOMPLETE".into(),
+                "Disconnected locally, but remote removal failed; run unlink again to retry.".into(),
+            ));
+        }
+        with_connect_state_lock(state_dir, || {
+            let mut cfg = ConnectConfigFile::load_or_default(state_dir);
+            if !cfg.linked && cfg.pending_unlink.as_ref() == Some(&pending) {
+                cfg.pending_unlink = None;
+                cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
+            }
+            Ok(())
+        })?;
+    }
     log::info!("Computer unlinked from Troupe Connect");
     Ok(current_status(state_dir))
 }
@@ -472,11 +507,19 @@ pub async fn update_settings(
         Some(ws) => Some(validate_workspace_root(ws, state_dir)?),
         None => None,
     };
-    let rt = runtime_for_dir(state_dir);
-    let is_linked = {
-        let _guard = rt.config_lock.lock();
+    let is_linked = with_connect_state_lock(state_dir, || {
         let mut cfg = ConnectConfigFile::load_or_default(state_dir);
         if let Some(url) = validated_url {
+            if cfg.linked {
+                let current_origin = validate_connect_url(&cfg.connect_url)
+                    .unwrap_or_else(|_| cfg.connect_url.trim().trim_end_matches('/').to_string());
+                if url != current_origin {
+                    return Err((
+                        "CONNECT_RELINK_REQUIRED".into(),
+                        "Unlink or relink this host before changing the Troupe Connect URL.".into(),
+                    ));
+                }
+            }
             cfg.connect_url = url;
         }
         if let Some(name) = input.display_name {
@@ -496,8 +539,8 @@ pub async fn update_settings(
             cfg.workspace_root = ws;
         }
         cfg.save(state_dir).map_err(|e| save_err("settings", e))?;
-        cfg.linked
-    };
+        Ok(cfg.linked)
+    })?;
     notify_config_changed(state_dir);
     if is_linked {
         let _ = send_heartbeat(state_dir, registry).await;
@@ -530,9 +573,7 @@ pub async fn send_heartbeat(
     state_dir: &Path,
     registry: Option<&ProjectRegistry>,
 ) -> Result<(), String> {
-    let Some(cfg) = ConnectConfigFile::load(state_dir).ok().flatten() else {
-        return Ok(());
-    };
+    let Some(cfg) = ConnectConfigFile::load(state_dir).ok().flatten() else { return Ok(()) };
     if !cfg.linked {
         return Ok(());
     }
@@ -546,10 +587,7 @@ pub async fn send_heartbeat(
     let port = rt.local_port.load(Ordering::Relaxed);
     let routes = advertised_routes::current(state_dir);
     let repos = registry.map(registered_repo_slugs).unwrap_or_default();
-    let display_name = cfg
-        .display_name
-        .clone()
-        .unwrap_or_else(default_host_display_name);
+    let display_name = cfg.display_name.clone().unwrap_or_else(default_host_display_name);
 
     let client = http_client().map_err(|(_, m)| m)?;
     let resp = client
@@ -571,34 +609,36 @@ pub async fn send_heartbeat(
         return Err(format!("heartbeat returned HTTP {}", resp.status()));
     }
     if let Ok(reply) = resp.json::<HeartbeatReplyWire>().await {
-        let _guard = rt.config_lock.lock();
-        if let Ok(Some(mut latest)) = ConnectConfigFile::load(state_dir) {
-            if latest.linked
-                && latest.host_link_token.as_deref() == Some(sent_token.as_str())
-                && latest.connect_url == sent_url
-            {
-                let (next_host, next_tok) = if latest.e2ee_only {
-                    (None, None)
-                } else {
-                    (reply.managed_hostname, reply.managed_tunnel_token)
-                };
-                let next_app_url = reply
-                    .app_public_url
-                    .as_deref()
-                    .and_then(|u| validate_connect_url(u).ok())
-                    .or_else(|| latest.app_public_url.clone());
-                if next_host != latest.managed_hostname
-                    || next_tok != latest.managed_tunnel_token
-                    || next_app_url != latest.app_public_url
+        let _ = with_connect_state_lock(state_dir, || {
+            if let Ok(Some(mut latest)) = ConnectConfigFile::load(state_dir) {
+                if latest.linked
+                    && latest.host_link_token.as_deref() == Some(sent_token.as_str())
+                    && latest.connect_url == sent_url
                 {
-                    latest.managed_hostname = next_host;
-                    latest.managed_tunnel_token = next_tok;
-                    latest.app_public_url = next_app_url;
-                    let _ = latest.save(state_dir);
-                    *rt.linked_app_origins.lock() = allowed_app_origins_for_config(&latest);
+                    let (next_host, next_tok) = if latest.e2ee_only {
+                        (None, None)
+                    } else {
+                        (reply.managed_hostname, reply.managed_tunnel_token)
+                    };
+                    let next_app_url = reply
+                        .app_public_url
+                        .as_deref()
+                        .and_then(|u| validate_connect_url(u).ok())
+                        .or_else(|| latest.app_public_url.clone());
+                    if next_host != latest.managed_hostname
+                        || next_tok != latest.managed_tunnel_token
+                        || next_app_url != latest.app_public_url
+                    {
+                        latest.managed_hostname = next_host;
+                        latest.managed_tunnel_token = next_tok;
+                        latest.app_public_url = next_app_url;
+                        let _ = latest.save(state_dir);
+                        *rt.linked_app_origins.lock() = allowed_app_origins_for_config(&latest);
+                    }
                 }
             }
-        }
+            Ok(())
+        });
     }
     Ok(())
 }
@@ -619,6 +659,10 @@ struct PollHeadlessWire {
     issuer_public_spki: Option<String>,
     github_user_id: Option<u64>,
     github_login: Option<String>,
+    #[serde(default)]
+    managed_hostname: Option<String>,
+    #[serde(default)]
+    managed_tunnel_token: Option<String>,
 }
 
 pub async fn start_headless_link_request(
@@ -630,8 +674,7 @@ pub async fn start_headless_link_request(
     let cfg = ConnectConfigFile::load_or_default(state_dir);
     let url = match connect_url {
         Some(u) if !u.trim().is_empty() => validate_connect_url(u)?,
-        _ => validate_connect_url(&cfg.connect_url)
-            .unwrap_or_else(|_| DEFAULT_CONNECT_URL.to_string()),
+        _ => validate_connect_url(&cfg.connect_url).unwrap_or_else(|_| DEFAULT_CONNECT_URL.into()),
     };
     let login = target_github_login.trim().trim_start_matches('@');
     if login.is_empty() {
@@ -659,26 +702,29 @@ pub async fn start_headless_link_request(
         .await
         .map_err(|e| ("CONNECT_UNREACHABLE".to_string(), e.to_string()))?;
     if !resp.status().is_success() {
-        return Err((
-            "REQUEST_FAILED".to_string(),
-            format!("Troupe Connect returned HTTP {}", resp.status()),
-        ));
+        return Err(("REQUEST_FAILED".into(), format!("Troupe Connect returned HTTP {}", resp.status())));
     }
     let ticket: HeadlessHostRequestTicket = resp
         .json()
         .await
         .map_err(|e| ("CONNECT_PROTOCOL_ERROR".to_string(), e.to_string()))?;
-    PendingHeadlessRequest {
-        version: 1,
-        connect_url: url.clone(),
-        request_id: ticket.request_id.clone(),
-        code: ticket.code.clone(),
-        target_github_login: login.to_string(),
-        display_name: Some(name),
-        expires_at_ms: ticket.expires_at_ms,
-    }
-    .save(state_dir)
-    .map_err(|e| save_err("pending link request", e))?;
+    let url_for_pending = url.clone();
+    let req_id_for_pending = ticket.request_id.clone();
+    let code_for_pending = ticket.code.clone();
+    let expires_for_pending = ticket.expires_at_ms;
+    with_connect_state_lock(state_dir, || {
+        PendingHeadlessRequest {
+            version: 1,
+            connect_url: url_for_pending,
+            request_id: req_id_for_pending,
+            code: code_for_pending,
+            target_github_login: login.to_string(),
+            display_name: Some(name),
+            expires_at_ms: expires_for_pending,
+        }
+        .save(state_dir)
+        .map_err(|e| save_err("pending link request", e))
+    })?;
     notify_config_changed(state_dir);
     Ok((url, ticket))
 }
@@ -694,27 +740,23 @@ pub async fn poll_headless_link_once(
 ) -> Result<Option<ConnectLinkStatus>, (String, String)> {
     let client = http_client()?;
     let resp = client
-        .get(format!(
-            "{}/v1/host-requests/{}",
-            connect_url.trim_end_matches('/'),
-            request_id
-        ))
+        .get(format!("{}/v1/host-requests/{}", connect_url.trim_end_matches('/'), request_id))
         .send()
         .await
         .map_err(|e| ("CONNECT_TRANSIENT".to_string(), e.to_string()))?;
     let http_status = resp.status();
     if http_status == reqwest::StatusCode::TOO_MANY_REQUESTS || http_status.is_server_error() {
         return Err((
-            "CONNECT_TRANSIENT".to_string(),
+            "CONNECT_TRANSIENT".into(),
             format!("Troupe Connect temporarily unavailable (HTTP {http_status})."),
         ));
     }
     if !http_status.is_success() {
-        PendingHeadlessRequest::clear(state_dir);
-        return Err((
-            "REQUEST_EXPIRED".to_string(),
-            "Link request expired or was not found.".to_string(),
-        ));
+        return if clear_pending_headless_if_matching(state_dir, request_id) {
+            Err(("REQUEST_EXPIRED".into(), "Link request expired or was not found.".into()))
+        } else {
+            Err(("CONNECT_REQUEST_SUPERSEDED".into(), "Link request was superseded or cancelled.".into()))
+        };
     }
     let body: PollHeadlessWire = resp
         .json()
@@ -723,18 +765,47 @@ pub async fn poll_headless_link_once(
     match body.status.as_str() {
         "pending" => Ok(None),
         "approved" => {
+            let token = body.host_link_token.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let spki = body.issuer_public_spki.as_deref().map(str::trim).filter(|s| valid_spki(s).is_ok()).map(str::to_string);
+            let login = body.github_login.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            let (Some(token), Some(spki), Some(uid), Some(login)) = (token, spki, body.github_user_id, login) else {
+                log::warn!("Troupe Connect headless approval rejected: incomplete or invalid credentials");
+                return Err((
+                    "CONNECT_PROTOCOL_ERROR".into(),
+                    "Troupe Connect returned an incomplete or invalid approval payload.".into(),
+                ));
+            };
             let app_public_url = fetch_app_public_url(&client, connect_url).await;
-            let rt = runtime_for_dir(state_dir);
-            {
-                let _guard = rt.config_lock.lock();
+            with_connect_state_lock(state_dir, || {
+                if !PendingHeadlessRequest::load(state_dir)
+                    .as_ref()
+                    .is_some_and(|p| p.request_id == request_id)
+                {
+                    return Err((
+                        "CONNECT_REQUEST_SUPERSEDED".into(),
+                        "Link request was superseded or cancelled.".into(),
+                    ));
+                }
                 let mut cfg = ConnectConfigFile::load_or_default(state_dir);
                 cfg.linked = true;
+                cfg.pending_unlink = None;
                 cfg.connect_url = connect_url.to_string();
                 cfg.app_public_url = app_public_url;
-                cfg.issuer_public_spki = body.issuer_public_spki.unwrap_or_default();
-                cfg.host_link_token = body.host_link_token;
-                cfg.github_user_id = body.github_user_id;
-                cfg.github_login = body.github_login;
+                cfg.issuer_public_spki = spki;
+                cfg.host_link_token = Some(token);
+                cfg.github_user_id = Some(uid);
+                cfg.github_login = Some(login);
+                if cfg.e2ee_only {
+                    cfg.managed_hostname = None;
+                    cfg.managed_tunnel_token = None;
+                } else {
+                    if body.managed_hostname.is_some() {
+                        cfg.managed_hostname = body.managed_hostname;
+                    }
+                    if body.managed_tunnel_token.is_some() {
+                        cfg.managed_tunnel_token = body.managed_tunnel_token;
+                    }
+                }
                 if let Ok(valid_ws) = resolve_valid_workspace(None, &cfg.workspace_root, state_dir) {
                     cfg.workspace_root = valid_ws;
                 }
@@ -745,16 +816,17 @@ pub async fn poll_headless_link_once(
                 }
                 cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
                 PendingHeadlessRequest::clear(state_dir);
-            }
+                Ok(())
+            })?;
             notify_config_changed(state_dir);
             Ok(Some(current_status(state_dir)))
         }
         other => {
-            PendingHeadlessRequest::clear(state_dir);
-            Err((
-                "REQUEST_EXPIRED".to_string(),
-                format!("Link request ended with status '{other}'."),
-            ))
+            if clear_pending_headless_if_matching(state_dir, request_id) {
+                Err(("REQUEST_EXPIRED".into(), format!("Link request ended with status '{other}'.")))
+            } else {
+                Err(("CONNECT_REQUEST_SUPERSEDED".into(), "Link request was superseded or cancelled.".into()))
+            }
         }
     }
 }

@@ -427,9 +427,6 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.approve"
         | "devices.reject"
         | "connect.status"
-        | "connect.link"
-        | "connect.unlink"
-        | "connect.settings"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store
@@ -463,6 +460,9 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
+        // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
+        // host migration metadata; it requires write / full-control access.
+        "store_migrate_legacy_device" => Requirement::Write,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
             || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
         {

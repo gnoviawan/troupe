@@ -539,6 +539,7 @@ impl RemoteAuth {
             revoked: false,
             approval_code_hash,
             origin: super::registry::DeviceOrigin::Paired,
+            legacy_device_id: None,
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());

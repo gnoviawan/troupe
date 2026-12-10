@@ -29,3 +29,8 @@ export async function saveDeviceCredential(
 export async function clearDeviceCredential(hostId: string): Promise<void> {
   await transact('readwrite', (store) => store.delete(hostId))
 }
+
+export async function listDeviceCredentialHostIds(): Promise<string[]> {
+  const keys = await transact('readonly', (store) => store.getAllKeys())
+  return keys.filter((key): key is string => typeof key === 'string' && key.length > 0)
+}
