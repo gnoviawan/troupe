@@ -872,6 +872,7 @@ fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_foun
     s.push_existing_discovered(Ok(Some(ActiveSubscription {
         subscription: sample_subscription(),
         origin: "https://troupe.example".into(),
+        application_server_key: None,
     })));
     assert_eq!(s.sync.sent.len(), 1);
     let reconcile_call = match &s.sync.sent[0] {
@@ -980,6 +981,7 @@ fn privacy_change_reverts_and_reports_error_when_existing_discovery_exhausts_ret
     s.push_existing_discovered(Ok(Some(ActiveSubscription {
         subscription: sample_subscription(),
         origin: "https://troupe.example".into(),
+        application_server_key: None,
     })));
     assert_eq!(s.sync.sent.len(), 1);
     let retry_call = match &s.sync.sent[0] {
@@ -1104,6 +1106,7 @@ fn pending_privacy_update_shows_pending_description_in_settings() {
     s.push.active_subscription = Some(ActiveSubscription {
         subscription: sample_subscription(),
         origin: "https://troupe.example".into(),
+        application_server_key: None,
     });
     s.push.hide_content = false;
     s.push.confirmed_hide_content = Some(false);

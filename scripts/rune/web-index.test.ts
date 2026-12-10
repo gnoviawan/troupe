@@ -262,7 +262,7 @@ describe('Rune web push bridge', () => {
     detectJson: () => string
     requestPermission: () => Promise<string>
     existingSubscriptionJson: () => Promise<string | null>
-    subscribe: (vapidPublicKey: string) => Promise<string>
+    subscribe: (vapidPublicKey: string, replaceExisting?: boolean) => Promise<string>
     unsubscribe: (expectedEndpoint?: string) => Promise<string>
     onNavigate: (cb: (payloadJson: string) => void) => void
     navigateTo: (url: string) => boolean
@@ -506,7 +506,19 @@ describe('Rune web push bridge', () => {
       },
       location: { origin: 'https://troupe.example' }
     })
-    const replaced = JSON.parse(await mismatchBridge.subscribe(newKeyB64))
+    // 1a. Mismatched key WITHOUT replaceExisting returns key_mismatch without unsubscribing.
+    const blocked = JSON.parse(await mismatchBridge.subscribe(newKeyB64))
+    expect(unsubscribed).toBe(0)
+    expect(subscribeCalls).toBe(0)
+    expect(blocked).toEqual({
+      ok: false,
+      code: 'key_mismatch',
+      endpoint: 'https://push.example/old',
+      message: 'Another subscription exists with a different application server key'
+    })
+
+    // 1b. Mismatched key WITH replaceExisting=true replaces the subscription cleanly.
+    const replaced = JSON.parse(await mismatchBridge.subscribe(newKeyB64, true))
     expect(unsubscribed).toBe(1)
     expect(subscribeCalls).toBe(1)
     expect(replaced.ok).toBe(true)
@@ -620,13 +632,14 @@ describe('Rune web push bridge', () => {
     expect(assigned).toEqual(['https://host-b.example/rune/?host=host-b&chat=s1'])
   })
 
-  test('unsubscribe preserves the live browser subscription when its endpoint does not match', async () => {
+  test('unsubscribe distinguishes skipped endpoint mismatch, false failure, and true success', async () => {
     let unsubCalls = 0
-    const liveSub = {
+    let unsubResult = true
+    let liveSub: { endpoint: string; unsubscribe: () => Promise<boolean> } | null = {
       endpoint: 'https://push.example/ep-2',
       unsubscribe: async () => {
         unsubCalls += 1
-        return true
+        return unsubResult
       }
     }
     const bridge = installPushBridge({
@@ -642,12 +655,100 @@ describe('Rune web push bridge', () => {
       location: { origin: 'https://troupe.example' }
     })
 
+    // Endpoint mismatch preserves the live subscription with skipped: true.
     const mismatch = JSON.parse(await bridge.unsubscribe('https://push.example/ep-1'))
-    expect(mismatch).toEqual({ ok: true, unsubscribed: false })
+    expect(mismatch).toEqual({ ok: true, unsubscribed: false, skipped: true })
     expect(unsubCalls).toBe(0)
 
-    const matched = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
-    expect(matched).toEqual({ ok: true, unsubscribed: true })
+    // Matching endpoint where browser unsubscribe() returns false surfaces ok: false.
+    unsubResult = false
+    const refused = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(refused).toEqual({
+      ok: false,
+      unsubscribed: false,
+      skipped: false,
+      message: 'Browser refused to remove the push subscription.'
+    })
     expect(unsubCalls).toBe(1)
+
+    // Matching endpoint where browser unsubscribe() returns true succeeds.
+    unsubResult = true
+    const matched = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(matched).toEqual({ ok: true, unsubscribed: true, skipped: false })
+    expect(unsubCalls).toBe(2)
+
+    // Already-absent browser subscription succeeds cleanly.
+    liveSub = null
+    const absent = JSON.parse(await bridge.unsubscribe('https://push.example/ep-2'))
+    expect(absent).toEqual({ ok: true, unsubscribed: true, skipped: false })
+  })
+
+  test('chatCacheBridge preloads troupe-remote-v1 chats store and persists updates', async () => {
+    const installChatCacheBridge = new Function(
+      `${block('chatCacheBridge')}\nreturn installChatCacheBridge`
+    )() as (global: Record<string, unknown>) => Promise<{
+      getJson: (hostId: string, chatId: string) => string | null
+      put: (hostId: string, chatId: string, payloadJson: string) => boolean
+      remove: (hostId: string, chatId: string) => void
+    }>
+
+    const stored = new Map<string, Record<string, unknown>>([
+      [
+        'host-1::s1',
+        {
+          hostId: 'host-1',
+          chatId: 's1',
+          json: '{"metadata":{"sessionId":"s1","title":"Cached"}}',
+          bytes: 49,
+          accessed: 100
+        }
+      ]
+    ])
+    const fakeIdb = {
+      open: (_name: string, version: number) => {
+        expect(version).toBe(3)
+        const req: Record<string, unknown> = {}
+        queueMicrotask(() => {
+          const db = {
+            objectStoreNames: { contains: () => true },
+            close: () => {},
+            transaction: () => {
+              const tx: Record<string, unknown> = {
+                objectStore: () => ({
+                  getAll: () => {
+                    const r: Record<string, unknown> = {}
+                    queueMicrotask(() => {
+                      r.result = [...stored.values()]
+                      ;(r.onsuccess as (() => void) | undefined)?.()
+                    })
+                    return r
+                  },
+                  put: (row: Record<string, unknown>) => {
+                    stored.set(`${row.hostId}::${row.chatId}`, row)
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.())
+                  },
+                  delete: ([h, c]: [string, string]) => {
+                    stored.delete(`${h}::${c}`)
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.())
+                  }
+                })
+              }
+              return tx
+            }
+          }
+          req.result = db
+          ;(req.onsuccess as (() => void) | undefined)?.()
+        })
+        return req
+      }
+    }
+
+    const fakeGlobal: Record<string, unknown> = { indexedDB: fakeIdb }
+    const cache = await installChatCacheBridge(fakeGlobal)
+    expect(cache.getJson('host-1', 's1')).toBe('{"metadata":{"sessionId":"s1","title":"Cached"}}')
+    expect(cache.getJson('host-2', 's1')).toBeNull()
+
+    expect(cache.put('host-1', 's2', '{"metadata":{"sessionId":"s2","title":"New"}}')).toBe(true)
+    expect(cache.getJson('host-1', 's2')).toBe('{"metadata":{"sessionId":"s2","title":"New"}}')
   })
 })

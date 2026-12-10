@@ -190,25 +190,24 @@ pub(crate) mod bridge {
     }
 
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct ExistingWire {
         ok: bool,
         subscription: Option<PushSubscription>,
         origin: Option<String>,
+        application_server_key: Option<String>,
         message: Option<String>,
     }
 
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct SubscribeWire {
         ok: bool,
         subscription: Option<PushSubscription>,
         origin: Option<String>,
+        application_server_key: Option<String>,
         code: Option<String>,
-        message: Option<String>,
-    }
-
-    #[derive(Deserialize)]
-    struct UnsubscribeWire {
-        ok: bool,
+        endpoint: Option<String>,
         message: Option<String>,
     }
 
@@ -241,6 +240,15 @@ pub(crate) mod bridge {
             .dyn_into::<js_sys::Function>()
             .ok()?;
         func.call1(&bridge, arg).ok()
+    }
+
+    fn call2(name: &str, arg1: &JsValue, arg2: &JsValue) -> Option<JsValue> {
+        let bridge = obj()?;
+        let func = js_sys::Reflect::get(&bridge, &JsValue::from_str(name))
+            .ok()?
+            .dyn_into::<js_sys::Function>()
+            .ok()?;
+        func.call2(&bridge, arg1, arg2).ok()
     }
 
     fn push_event(inbox: &Inbox, wake: &Option<Waker>, event: BridgeEvent) {
@@ -318,9 +326,13 @@ pub(crate) mod bridge {
                 Ok(value) => match value.as_string() {
                     Some(text) => match serde_json::from_str::<ExistingWire>(&text) {
                         Ok(wire) if wire.ok => match (wire.subscription, wire.origin) {
-                            (Some(subscription), Some(origin)) => {
-                                Ok(Some(ActiveSubscription { subscription, origin }))
-                            }
+                            (Some(subscription), Some(origin)) => Ok(Some(ActiveSubscription {
+                                subscription,
+                                origin,
+                                application_server_key: wire
+                                    .application_server_key
+                                    .filter(|k| !k.is_empty()),
+                            })),
                             (None, _) => Ok(None),
                             (Some(_), None) => {
                                 Err("Missing origin for existing push subscription".into())
@@ -339,10 +351,18 @@ pub(crate) mod bridge {
         });
     }
 
-    pub fn subscribe(vapid_public_key: &str, inbox: Inbox, wake: Option<Waker>) -> bool {
-        let Some(promise) = call1("subscribe", &JsValue::from_str(vapid_public_key))
-            .and_then(|v| v.dyn_into::<js_sys::Promise>().ok())
-        else {
+    pub fn subscribe(
+        vapid_public_key: &str,
+        replace_existing: bool,
+        inbox: Inbox,
+        wake: Option<Waker>,
+    ) -> bool {
+        let Some(promise) = call2(
+            "subscribe",
+            &JsValue::from_str(vapid_public_key),
+            &JsValue::from_bool(replace_existing),
+        )
+        .and_then(|v| v.dyn_into::<js_sys::Promise>().ok()) else {
             return false;
         };
         wasm_bindgen_futures::spawn_local(async move {
@@ -352,17 +372,24 @@ pub(crate) mod bridge {
                 .and_then(|v| v.as_string())
                 .and_then(|text| serde_json::from_str::<SubscribeWire>(&text).ok())
                 .map_or_else(
-                    || Err(("failed".into(), "Could not subscribe to Web Push".into())),
+                    || Err(("failed".into(), "Could not subscribe to Web Push".into(), None)),
                     |wire| {
                         if wire.ok
                             && let (Some(subscription), Some(origin)) =
                                 (wire.subscription, wire.origin)
                         {
-                            Ok(ActiveSubscription { subscription, origin })
+                            Ok(ActiveSubscription {
+                                subscription,
+                                origin,
+                                application_server_key: wire
+                                    .application_server_key
+                                    .filter(|k| !k.is_empty()),
+                            })
                         } else {
                             Err((
                                 wire.code.unwrap_or_else(|| "failed".into()),
                                 wire.message.unwrap_or_else(|| "Push subscribe failed".into()),
+                                wire.endpoint.filter(|e| !e.is_empty()),
                             ))
                         }
                     },
@@ -388,16 +415,9 @@ pub(crate) mod bridge {
                 .await
                 .ok()
                 .and_then(|v| v.as_string())
-                .and_then(|text| serde_json::from_str::<UnsubscribeWire>(&text).ok())
                 .map_or_else(
                     || Err("Could not clean up browser push subscription".into()),
-                    |wire| {
-                        if wire.ok {
-                            Ok(())
-                        } else {
-                            Err(wire.message.unwrap_or_else(|| "Push unsubscribe failed".into()))
-                        }
-                    },
+                    |text| super::parse_unsubscribe_wire(&text),
                 );
             push_event(&inbox, &wake, BridgeEvent::Unsubscribed(outcome));
         });
@@ -444,6 +464,35 @@ pub(crate) mod bridge {
     }
 }
 
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[derive(serde::Deserialize)]
+struct UnsubscribeWire {
+    ok: bool,
+    #[serde(default)]
+    unsubscribed: Option<bool>,
+    #[serde(default)]
+    skipped: Option<bool>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// Decode `TROUPE_PUSH.unsubscribe(expectedEndpoint)` JSON:
+/// succeeds silently only when `skipped: true` (endpoint mismatch) or `unsubscribed: true`;
+/// surfaces a cleanup error when an endpoint-matching browser unsubscribe returns `false`.
+#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+pub(crate) fn parse_unsubscribe_wire(text: &str) -> Result<(), String> {
+    let wire: UnsubscribeWire = serde_json::from_str(text)
+        .map_err(|_| "Could not clean up browser push subscription".to_owned())?;
+    if wire.ok && (wire.skipped == Some(true) || wire.unsubscribed == Some(true)) {
+        Ok(())
+    } else {
+        Err(wire
+            .message
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "Browser refused to remove the push subscription.".to_owned()))
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod bridge {
     #[cfg(test)]
@@ -457,6 +506,7 @@ pub(crate) mod bridge {
     #[cfg(test)]
     thread_local! {
         static TEST_SUBSCRIBE_FAILS: Cell<bool> = const { Cell::new(false) };
+        static TEST_LAST_SUBSCRIBE_REPLACE: Cell<Option<bool>> = const { Cell::new(None) };
         static TEST_BROWSER_UNSUBSCRIBES: Cell<usize> = const { Cell::new(0) };
         static TEST_CLEAR_QUERY_CALLS: Cell<usize> = const { Cell::new(0) };
     }
@@ -469,8 +519,14 @@ pub(crate) mod bridge {
     #[cfg(test)]
     pub fn reset_test_counters() {
         TEST_SUBSCRIBE_FAILS.with(|slot| slot.set(false));
+        TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| slot.set(None));
         TEST_BROWSER_UNSUBSCRIBES.with(|slot| slot.set(0));
         TEST_CLEAR_QUERY_CALLS.with(|slot| slot.set(0));
+    }
+
+    #[cfg(test)]
+    pub fn last_subscribe_replace() -> Option<bool> {
+        TEST_LAST_SUBSCRIBE_REPLACE.with(Cell::get)
     }
 
     #[cfg(test)]
@@ -495,9 +551,15 @@ pub(crate) mod bridge {
 
     pub fn check_existing(_inbox: Inbox, _wake: Option<Waker>) {}
 
-    pub fn subscribe(_vapid_public_key: &str, _inbox: Inbox, _wake: Option<Waker>) -> bool {
+    pub fn subscribe(
+        _vapid_public_key: &str,
+        _replace_existing: bool,
+        _inbox: Inbox,
+        _wake: Option<Waker>,
+    ) -> bool {
         #[cfg(test)]
         {
+            TEST_LAST_SUBSCRIBE_REPLACE.with(|slot| slot.set(Some(_replace_existing)));
             !TEST_SUBSCRIBE_FAILS.with(Cell::get)
         }
         #[cfg(not(test))]

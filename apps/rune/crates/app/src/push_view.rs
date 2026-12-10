@@ -5,11 +5,15 @@
 use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::git::checkbox;
+use ui::overlay::ConfirmDialog;
 use ui::settings::{Tone, switch_row_with, toned_notice};
 use ui::type_::sans;
 
 use crate::State;
-use crate::push::{DESCRIPTION_HIDE_CONTENT, LABEL_HIDE_CONTENT, LABEL_TOGGLE, PushStatus};
+use crate::push::{
+    DESCRIPTION_HIDE_CONTENT, LABEL_HIDE_CONTENT, LABEL_TOGGLE, PUSH_MOVE_CONFIRM, PushBusy,
+    PushStatus, move_push_confirm_message, other_host_push_message, superseded_push_message,
+};
 
 /// Extra rows for `notifications-card` and any status/error notices shown beneath it.
 pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
@@ -42,6 +46,22 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
                 _ => Tone::Info,
             };
             notices.push(toned_notice(t, "push-status-notice", tone, reason));
+        } else if status == PushStatus::Off {
+            if let Some(by) = s.push.superseded_by.as_ref() {
+                notices.push(toned_notice(
+                    t,
+                    "push-superseded-notice",
+                    Tone::Info,
+                    superseded_push_message(&by.host_name),
+                ));
+            } else if let Some(other) = s.push.active_other_host.as_ref() {
+                notices.push(toned_notice(
+                    t,
+                    "push-other-host-notice",
+                    Tone::Info,
+                    other_host_push_message(&other.host_name),
+                ));
+            }
         }
         if let Some(error) = s.push.error.as_deref()
             && status.disabled_reason(s.push.approval).is_none()
@@ -138,4 +158,24 @@ fn hide_content_row(
             .on_press(move |s: &mut State| s.push_set_hide_content(next_value));
     }
     r
+}
+
+/// Confirmation dialog when another host with a different VAPID key owns this browser's
+/// single PushManager subscription (Standing Order 34; mirrors React `push-notifications-card.tsx`).
+pub(crate) fn move_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(confirm) = s.push.pending_move_confirm.as_ref() else {
+        return;
+    };
+    ConfirmDialog::new(
+        PUSH_MOVE_CONFIRM,
+        "Move push notifications here?",
+        move_push_confirm_message(&confirm.other_host.host_name),
+    )
+    .confirm_label("Move push here")
+    .cancel_label("Cancel")
+    .loading(s.push.busy != PushBusy::Idle)
+    .open(s.overlays.is_open(PUSH_MOVE_CONFIRM))
+    .on_cancel(|s: &mut State| s.push_cancel_move())
+    .on_confirm(|s: &mut State| s.push_confirm_move())
+    .build(t, layer);
 }

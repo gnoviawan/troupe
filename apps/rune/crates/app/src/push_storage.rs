@@ -1,8 +1,8 @@
 //! Host-scoped Web Push persistence (mirroring React `src/renderer/lib/push-storage.ts`)
-//! plus native notification privacy file storage and last-authenticated-host tracking.
+//! plus atomic owner-only native notification privacy file storage and last-host tracking.
 //!
 //! Web records are keyed by `hostId` under `troupe.push.subscriptions` so two hosts sharing
-//! a browser profile or origin never overwrite or unsubscribe each other's subscriptions.
+//! a browser profile or origin never silently overwrite or unsubscribe each other's subscriptions.
 
 use std::collections::BTreeMap;
 
@@ -22,10 +22,26 @@ pub struct StoredPushSubscription {
     pub endpoint: String,
     #[serde(default = "default_hide_content")]
     pub hide_content: bool,
+    /// Normalized URL-safe base64 VAPID public key bound to this subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_key: Option<String>,
+    /// Cached display name for this host when subscribed (fallback if saved-hosts lookup misses).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
+    /// Set when another host on this browser origin replaced the PushManager subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by_host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by_host_name: Option<String>,
 }
 
 fn default_hide_content() -> bool {
     true
+}
+
+/// Normalize base64/base64url strings to unpadded URL-safe base64 for VAPID key comparisons.
+pub fn normalize_b64url(raw: &str) -> String {
+    raw.replace('+', "-").replace('/', "_").replace('=', "")
 }
 
 #[derive(Deserialize)]
@@ -44,8 +60,8 @@ pub trait KeyValueStore: Send + Sync {
     fn remove_item(&self, key: &str) -> Result<(), String>;
 }
 
-/// Percent-encode a host id identically to `encodeURIComponent` in React's `hostKey()`.
-fn encode_uri_component(input: &str) -> String {
+/// Percent-encode a key component identically to `encodeURIComponent` in React's `hostKey()`.
+pub(crate) fn encode_uri_component(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
         if byte.is_ascii_alphanumeric()
@@ -78,6 +94,10 @@ fn read_legacy_record(store: &dyn KeyValueStore) -> Option<(Option<String>, Stri
     Some((host_id, id, endpoint, hide_content))
 }
 
+fn clean_opt(value: Option<String>) -> Option<String> {
+    value.filter(|s| !s.is_empty())
+}
+
 pub fn read_subscription_map(store: &dyn KeyValueStore) -> BTreeMap<String, StoredPushSubscription> {
     let mut result = BTreeMap::new();
     if let Some(raw) = store.get_item(PUSH_SUBSCRIPTIONS_STORAGE_KEY)
@@ -88,6 +108,10 @@ pub fn read_subscription_map(store: &dyn KeyValueStore) -> BTreeMap<String, Stor
                 if entry.host_id.is_empty() {
                     entry.host_id = key.clone();
                 }
+                entry.public_key = clean_opt(entry.public_key);
+                entry.host_name = clean_opt(entry.host_name);
+                entry.superseded_by_host_id = clean_opt(entry.superseded_by_host_id);
+                entry.superseded_by_host_name = clean_opt(entry.superseded_by_host_name);
                 if entry.host_id == key && !entry.id.is_empty() && !entry.endpoint.is_empty() {
                     result.insert(key, entry);
                 }
@@ -100,6 +124,10 @@ pub fn read_subscription_map(store: &dyn KeyValueStore) -> BTreeMap<String, Stor
             id,
             endpoint,
             hide_content,
+            public_key: None,
+            host_name: None,
+            superseded_by_host_id: None,
+            superseded_by_host_name: None,
         });
     }
     result
@@ -157,28 +185,83 @@ pub fn clear_subscription_for_host(
     Ok(())
 }
 
-/// True if another host record (or an unattributed legacy record on this origin) still owns
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OtherEndpointOwners {
+    pub owners: Vec<StoredPushSubscription>,
+    pub has_unattributed_legacy: bool,
+}
+
+/// Active records owned by other hosts (or an unattributed legacy record) on `endpoint`.
+pub fn find_other_active_endpoint_owners(
+    store: &dyn KeyValueStore,
+    exclude_host_id: &str,
+    endpoint: &str,
+) -> OtherEndpointOwners {
+    if endpoint.is_empty() {
+        return OtherEndpointOwners::default();
+    }
+    let map = read_subscription_map(store);
+    let owners = map
+        .into_values()
+        .filter(|entry| {
+            entry.host_id != exclude_host_id
+                && entry.superseded_by_host_id.is_none()
+                && entry.endpoint == endpoint
+        })
+        .collect();
+    let has_unattributed_legacy = matches!(
+        read_legacy_record(store),
+        Some((None, _, legacy_endpoint, _)) if legacy_endpoint == endpoint
+    );
+    OtherEndpointOwners { owners, has_unattributed_legacy }
+}
+
+/// True if another active host record (or an unattributed legacy record on this origin) still owns
 /// `endpoint`, so disabling `exclude_host_id` must NOT destroy the shared browser subscription.
 pub fn has_other_endpoint_owner(
     store: &dyn KeyValueStore,
     exclude_host_id: &str,
     endpoint: &str,
 ) -> bool {
-    if endpoint.is_empty() {
-        return false;
+    let found = find_other_active_endpoint_owners(store, exclude_host_id, endpoint);
+    !found.owners.is_empty() || found.has_unattributed_legacy
+}
+
+/// Mark active local records on `old_endpoint` owned by other hosts as superseded by `new_host_id`,
+/// and remove any unattributed legacy record for that dead endpoint. Their remote hosts prune on 410.
+pub fn mark_endpoint_owners_superseded(
+    store: &dyn KeyValueStore,
+    new_host_id: &str,
+    new_host_name: &str,
+    old_endpoint: &str,
+) -> Result<Vec<String>, String> {
+    if new_host_id.is_empty() || old_endpoint.is_empty() {
+        return Ok(Vec::new());
     }
-    let map = read_subscription_map(store);
-    for entry in map.values() {
-        if entry.host_id != exclude_host_id && entry.endpoint == endpoint {
-            return true;
+    let mut map = read_subscription_map(store);
+    let mut superseded = Vec::new();
+    let mut changed = false;
+    for entry in map.values_mut() {
+        if entry.host_id != new_host_id
+            && entry.superseded_by_host_id.is_none()
+            && entry.endpoint == old_endpoint
+        {
+            entry.superseded_by_host_id = Some(new_host_id.to_owned());
+            entry.superseded_by_host_name = Some(new_host_name.to_owned());
+            superseded.push(entry.host_id.clone());
+            changed = true;
         }
     }
-    if let Some((None, _, legacy_endpoint, _)) = read_legacy_record(store)
-        && legacy_endpoint == endpoint
-    {
-        return true;
+    if changed {
+        let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
+        store.set_item(PUSH_SUBSCRIPTIONS_STORAGE_KEY, &json)?;
     }
-    false
+    if let Some((None, _, legacy_endpoint, _)) = read_legacy_record(store)
+        && legacy_endpoint == old_endpoint
+    {
+        let _ = store.remove_item(PUSH_SUBSCRIPTION_STORAGE_KEY);
+    }
+    Ok(superseded)
 }
 
 pub fn load_hide_content_for_host(store: &dyn KeyValueStore, host_id: Option<&str>) -> Option<bool> {
@@ -246,13 +329,81 @@ impl KeyValueStore for BrowserLocalStore {
     }
 }
 
+/// Atomic, owner-only file writer mirroring `client::device::native_file::write_root`:
+/// creates parent dir (`0700`), refuses symlinks, writes temp sibling (`0600`), syncs, and renames.
 #[cfg(not(target_arch = "wasm32"))]
-pub struct NativeFileStore;
+pub(crate) fn write_atomic_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let dir = path.parent().ok_or_else(|| "Target file has no parent directory".to_owned())?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        ".push-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut created = false;
+    let write = (|| -> std::io::Result<()> {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(std::io::Error::other("push preference target is a symlink"));
+        }
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut out = options.open(&tmp)?;
+        created = true;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        drop(out);
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(std::io::Error::other("push preference target is a symlink"));
+        }
+        fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if write.is_err() && created {
+        let _ = fs::remove_file(&tmp);
+    }
+    write.map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub struct NativeFileStore {
+    override_path: Option<std::path::PathBuf>,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl NativeFileStore {
+    pub fn default_path() -> Self {
+        Self { override_path: None }
+    }
+
+    #[cfg(test)]
+    pub fn for_path(path: std::path::PathBuf) -> Self {
+        Self { override_path: Some(path) }
+    }
+
+    fn resolved_path(&self) -> Option<std::path::PathBuf> {
+        self.override_path.clone().or_else(crate::remote_hosts::push_prefs_file)
+    }
+
     fn read_map(&self) -> BTreeMap<String, String> {
-        let Some(path) = crate::remote_hosts::push_prefs_file() else {
+        let Some(path) = self.resolved_path() else {
             return BTreeMap::new();
         };
         let Ok(text) = std::fs::read_to_string(path) else {
@@ -278,15 +429,12 @@ impl NativeFileStore {
     }
 
     fn write_map(&self, map: &BTreeMap<String, String>) -> Result<(), String> {
-        let Some(path) = crate::remote_hosts::push_prefs_file() else {
+        let Some(path) = self.resolved_path() else {
             // Headless / test runs without a configured data dir keep in-memory state only.
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let text = serde_json::to_string(map).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| e.to_string())
+        let bytes = serde_json::to_vec(map).map_err(|e| e.to_string())?;
+        write_atomic_private(&path, &bytes)
     }
 }
 
@@ -316,6 +464,6 @@ pub fn default_store() -> std::sync::Arc<dyn KeyValueStore> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::sync::Arc::new(NativeFileStore)
+        std::sync::Arc::new(NativeFileStore::default_path())
     }
 }

@@ -107,11 +107,12 @@ async function installDeviceBridge() {
     const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
         .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
     const openKeys = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open('troupe-remote-v1', 2);
+        const req = indexedDB.open('troupe-remote-v1', 3);
         req.onupgradeneeded = () => {
             const db = req.result;
             if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
             if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
         };
         req.onerror = () => reject(req.error);
         req.onsuccess = () => resolve(req.result);
@@ -230,6 +231,136 @@ async function installDeviceBridge() {
 }
 // END deviceBridge
 
+// Offline per-host chat cache backed by the shared `troupe-remote-v1` IndexedDB `chats` store.
+// Preloads cached chats before wasm boots so cold offline notification deep links open
+// persisted chats synchronously without waiting for a live host connection.
+// BEGIN chatCacheBridge
+async function installChatCacheBridge(global = globalThis) {
+    const OFFLINE_CHAT_BYTE_BUDGET = 50 * 1024 * 1024;
+    const rows = new Map();
+    const keyOf = (hostId, chatId) => JSON.stringify([String(hostId), String(chatId)]);
+    const utf8Bytes = (text) => new TextEncoder().encode(text).byteLength;
+    const idb = global.indexedDB;
+
+    const openDb = () => new Promise((resolve, reject) => {
+        if (!idb) {
+            reject(new Error('IndexedDB unavailable'));
+            return;
+        }
+        const req = idb.open('troupe-remote-v1', 3);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        };
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve(req.result);
+    });
+
+    if (idb) {
+        try {
+            const db = await openDb();
+            try {
+                const loaded = await new Promise((resolve, reject) => {
+                    const req = db.transaction('chats', 'readonly').objectStore('chats').getAll();
+                    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                    req.onerror = () => reject(req.error);
+                });
+                for (const row of loaded) {
+                    if (
+                        row
+                        && typeof row.hostId === 'string' && row.hostId
+                        && typeof row.chatId === 'string' && row.chatId
+                        && typeof row.json === 'string'
+                    ) {
+                        rows.set(keyOf(row.hostId, row.chatId), row);
+                    }
+                }
+            } finally {
+                db.close();
+            }
+        } catch (error) {
+            console.warn('troupe: offline chat cache preload unavailable', error);
+        }
+    }
+
+    const writeBudgeted = async (row) => {
+        if (!idb || row.bytes > OFFLINE_CHAT_BYTE_BUDGET) return;
+        const db = await openDb();
+        try {
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('chats', 'readwrite');
+                tx.oncomplete = () => resolve();
+                tx.onerror = tx.onabort = () => reject(tx.error);
+                const store = tx.objectStore('chats');
+                const read = store.getAll();
+                read.onsuccess = () => {
+                    const existing = (Array.isArray(read.result) ? read.result : [])
+                        .filter((r) => r.hostId !== row.hostId || r.chatId !== row.chatId)
+                        .sort((a, b) => (a.accessed || 0) - (b.accessed || 0));
+                    let total = existing.reduce((sum, r) => sum + (r.bytes || 0), row.bytes);
+                    for (const victim of existing) {
+                        if (total <= OFFLINE_CHAT_BYTE_BUDGET) break;
+                        store.delete([victim.hostId, victim.chatId]);
+                        rows.delete(keyOf(victim.hostId, victim.chatId));
+                        total -= victim.bytes || 0;
+                    }
+                    store.put(row);
+                };
+            });
+        } finally {
+            db.close();
+        }
+    };
+
+    const bridge = {
+        getJson(hostId, chatId) {
+            if (typeof hostId !== 'string' || !hostId || typeof chatId !== 'string' || !chatId) {
+                return null;
+            }
+            const row = rows.get(keyOf(hostId, chatId));
+            return row && typeof row.json === 'string' ? row.json : null;
+        },
+        put(hostId, chatId, payloadJson) {
+            if (
+                typeof hostId !== 'string' || !hostId
+                || typeof chatId !== 'string' || !chatId
+                || typeof payloadJson !== 'string' || !payloadJson
+            ) {
+                return false;
+            }
+            const bytes = utf8Bytes(payloadJson);
+            if (bytes > OFFLINE_CHAT_BYTE_BUDGET) return false;
+            const row = { hostId, chatId, json: payloadJson, bytes, accessed: Date.now() };
+            rows.set(keyOf(hostId, chatId), row);
+            if (idb) {
+                void writeBudgeted(row).catch((error) => {
+                    console.warn('troupe: could not persist offline chat cache entry', error);
+                });
+            }
+            return true;
+        },
+        remove(hostId, chatId) {
+            if (typeof hostId !== 'string' || !hostId || typeof chatId !== 'string' || !chatId) {
+                return;
+            }
+            rows.delete(keyOf(hostId, chatId));
+            if (idb) {
+                void openDb().then((db) => new Promise((resolve, reject) => {
+                    const tx = db.transaction('chats', 'readwrite');
+                    tx.oncomplete = () => { db.close(); resolve(); };
+                    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+                    tx.objectStore('chats').delete([hostId, chatId]);
+                })).catch(() => {});
+            }
+        },
+    };
+    global.TROUPE_CHAT_CACHE = bridge;
+    return bridge;
+}
+// END chatCacheBridge
+
 // Web Push bridge: reuses the React client's root service worker (/sw.js, scope /) so Rune
 // never registers a second worker. Passive detection never prompts; permission and PushManager
 // subscription run only on explicit user gesture from Settings -> Preferences -> Notifications.
@@ -290,6 +421,18 @@ function installPushBridge(global = globalThis) {
             : null;
         return { endpoint: sub.endpoint, expirationTime: exp, keys: { p256dh, auth } };
     };
+    const extractApplicationServerKey = (sub) => {
+        const rawKey = sub?.options?.applicationServerKey;
+        if (!rawKey) return null;
+        try {
+            const bytes = ArrayBuffer.isView(rawKey)
+                ? new Uint8Array(rawKey.buffer, rawKey.byteOffset, rawKey.byteLength)
+                : new Uint8Array(rawKey);
+            return bytes.length > 0 ? b64urlEncode(bytes) : null;
+        } catch {
+            return null;
+        }
+    };
     const getRegistration = async () => {
         const sw = global.navigator?.serviceWorker;
         if (!sw || typeof sw.getRegistration !== 'function') return null;
@@ -344,7 +487,12 @@ function installPushBridge(global = globalThis) {
                 if (!parsed) {
                     return JSON.stringify({ ok: false, message: 'Incomplete push subscription' });
                 }
-                return JSON.stringify({ ok: true, subscription: parsed, origin });
+                return JSON.stringify({
+                    ok: true,
+                    subscription: parsed,
+                    origin,
+                    applicationServerKey: extractApplicationServerKey(sub),
+                });
             } catch (error) {
                 return JSON.stringify({
                     ok: false,
@@ -352,7 +500,7 @@ function installPushBridge(global = globalThis) {
                 });
             }
         },
-        async subscribe(vapidPublicKey) {
+        async subscribe(vapidPublicKey, replaceExisting = false) {
             try {
                 const env = detect();
                 if (!env.secureContext) {
@@ -387,9 +535,19 @@ function installPushBridge(global = globalThis) {
                         : new Uint8Array(rawKey);
                     const sameKey = existingKey.length === appServerKey.length
                         && existingKey.every((byte, idx) => byte === appServerKey[idx]);
-                    if (!sameKey && typeof sub.unsubscribe === 'function') {
-                        await sub.unsubscribe();
-                        sub = null;
+                    if (!sameKey) {
+                        if (!replaceExisting) {
+                            return JSON.stringify({
+                                ok: false,
+                                code: 'key_mismatch',
+                                endpoint: sub.endpoint,
+                                message: 'Another subscription exists with a different application server key',
+                            });
+                        }
+                        if (typeof sub.unsubscribe === 'function') {
+                            await sub.unsubscribe();
+                            sub = null;
+                        }
                     }
                 }
                 if (!sub) {
@@ -402,7 +560,12 @@ function installPushBridge(global = globalThis) {
                 if (!parsed) {
                     return JSON.stringify({ ok: false, code: 'invalid', message: 'Incomplete push subscription' });
                 }
-                return JSON.stringify({ ok: true, subscription: parsed, origin: env.origin });
+                return JSON.stringify({
+                    ok: true,
+                    subscription: parsed,
+                    origin: env.origin,
+                    applicationServerKey: extractApplicationServerKey(sub) || b64urlNormalize(vapidPublicKey),
+                });
             } catch (error) {
                 return JSON.stringify({ ok: false, code: 'failed', message: String(error?.message || error || 'Subscribe failed') });
             }
@@ -413,18 +576,33 @@ function installPushBridge(global = globalThis) {
                 const sub = reg?.pushManager && typeof reg.pushManager.getSubscription === 'function'
                     ? await reg.pushManager.getSubscription()
                     : null;
+                if (!sub) {
+                    return JSON.stringify({ ok: true, unsubscribed: true, skipped: false });
+                }
                 if (
-                    sub
-                    && typeof expectedEndpoint === 'string'
+                    typeof expectedEndpoint === 'string'
                     && expectedEndpoint
                     && sub.endpoint !== expectedEndpoint
                 ) {
-                    return JSON.stringify({ ok: true, unsubscribed: false });
+                    return JSON.stringify({ ok: true, unsubscribed: false, skipped: true });
                 }
-                const unsubscribed = sub && typeof sub.unsubscribe === 'function' ? await sub.unsubscribe() : false;
-                return JSON.stringify({ ok: true, unsubscribed: Boolean(unsubscribed) });
+                const unsubscribed = typeof sub.unsubscribe === 'function' ? Boolean(await sub.unsubscribe()) : false;
+                if (!unsubscribed) {
+                    return JSON.stringify({
+                        ok: false,
+                        unsubscribed: false,
+                        skipped: false,
+                        message: 'Browser refused to remove the push subscription.',
+                    });
+                }
+                return JSON.stringify({ ok: true, unsubscribed: true, skipped: false });
             } catch (error) {
-                return JSON.stringify({ ok: false, message: String(error?.message || error || 'Unsubscribe failed') });
+                return JSON.stringify({
+                    ok: false,
+                    unsubscribed: false,
+                    skipped: false,
+                    message: String(error?.message || error || 'Unsubscribe failed'),
+                });
             }
         },
         onNavigate(cb) {
@@ -488,6 +666,16 @@ function installPushBridge(global = globalThis) {
             }
         });
     }
+    if (swContainer) {
+        const announceRune = (worker) => {
+            try { worker?.postMessage?.({ type: 'troupe:client-ready', client: 'rune' }); } catch {}
+        };
+        if (swContainer.controller) {
+            announceRune(swContainer.controller);
+        } else if (swContainer.ready && typeof swContainer.ready.then === 'function') {
+            void swContainer.ready.then((reg) => announceRune(reg?.active)).catch(() => {});
+        }
+    }
 
     global.TROUPE_PUSH = bridge;
     return bridge;
@@ -499,6 +687,11 @@ try {
         await installDeviceBridge();
     } catch (error) {
         console.warn('troupe: device credential storage is unavailable', error);
+    }
+    try {
+        await installChatCacheBridge(globalThis);
+    } catch (error) {
+        console.warn('troupe: offline chat cache bridge is unavailable', error);
     }
     try {
         installPushBridge(globalThis);

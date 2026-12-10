@@ -8,9 +8,12 @@ use troupe_protocol::ws::PushSubscription;
 use model::notify::chat::{self, Event as ChatEvent};
 use model::notify::{Notice, Target};
 
+use crate::offline_chat_cache::{self, ChatCacheStore};
 use crate::push_deep_link::PendingDeepLink;
 use crate::push_platform::{DeepLink, Inbox};
 use crate::push_storage::{self, KeyValueStore};
+
+pub const PUSH_MOVE_CONFIRM: &str = "push-move-confirm";
 
 pub const LABEL_TOGGLE: &str = "Push notifications on this device";
 pub const LABEL_HIDE_CONTENT: &str = "Hide message content";
@@ -31,6 +34,37 @@ pub const MSG_DENIED: &str =
 pub const HIDDEN_TITLE: &str = "Troupe";
 pub const HIDDEN_BODY_NEEDS_YOU: &str = "An agent needs you";
 pub const HIDDEN_BODY_FINISHED: &str = "An agent finished";
+
+pub fn other_host_push_message(host_name: &str) -> String {
+    format!(
+        "Push notifications are on for {host_name} in this browser. Turn on to move push notifications here."
+    )
+}
+
+pub fn move_push_confirm_message(host_name: &str) -> String {
+    format!(
+        "Push notifications are on for {host_name} in this browser. Move push notifications here? This turns off push notifications for {host_name} on this browser."
+    )
+}
+
+pub fn superseded_push_message(host_name: &str) -> String {
+    format!(
+        "Push notifications are off here because push was moved to {host_name} in this browser."
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushHostRef {
+    pub host_id: String,
+    pub host_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushMoveConfirm {
+    pub other_host: PushHostRef,
+    pub vapid_key: String,
+    pub old_endpoint: String,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -146,6 +180,7 @@ impl PushStatus {
 pub struct ActiveSubscription {
     pub subscription: PushSubscription,
     pub origin: String,
+    pub application_server_key: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,13 +195,14 @@ pub(crate) struct SubscribeOp {
     pub generation: u64,
     pub sent_hide_content: bool,
     pub sent_endpoint: String,
+    pub sent_public_key: Option<String>,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) enum BridgeEvent {
     Permission(PermissionState),
     Existing(Result<Option<ActiveSubscription>, String>),
-    Subscribed(Result<ActiveSubscription, (String, String)>),
+    Subscribed(Result<ActiveSubscription, (String, String, Option<String>)>),
     Unsubscribed(Result<(), String>),
     DeepLink(DeepLink),
 }
@@ -183,13 +219,19 @@ pub struct PushUi {
     pub subscription_id: Option<String>,
     pub subscription_endpoint: Option<String>,
     pub active_subscription: Option<ActiveSubscription>,
+    pub active_other_host: Option<PushHostRef>,
+    pub superseded_by: Option<PushHostRef>,
+    pub pending_move_confirm: Option<PushMoveConfirm>,
     pub error: Option<String>,
     pub pending_deep_link: Option<PendingDeepLink>,
     pub last_navigation: Option<String>,
     pub(crate) store: Arc<dyn KeyValueStore>,
+    pub(crate) chat_cache: Arc<dyn ChatCacheStore>,
     pub(crate) last_synced_host_id: Option<String>,
     pub(crate) permission_pending: bool,
     pub(crate) pending_vapid_key: Option<String>,
+    pub(crate) pending_public_key: Option<String>,
+    pub(crate) replace_other_host_endpoint: Option<String>,
     pub(crate) generation: u64,
     pub(crate) hide_content_sync_needed: bool,
     pub(crate) existing_lookup_failed: bool,
@@ -210,13 +252,19 @@ impl Default for PushUi {
             subscription_id: None,
             subscription_endpoint: None,
             active_subscription: None,
+            active_other_host: None,
+            superseded_by: None,
+            pending_move_confirm: None,
             error: None,
             pending_deep_link: None,
             last_navigation: None,
             store: push_storage::default_store(),
+            chat_cache: offline_chat_cache::default_chat_cache(),
             last_synced_host_id: None,
             permission_pending: false,
             pending_vapid_key: None,
+            pending_public_key: None,
+            replace_other_host_endpoint: None,
             generation: 0,
             hide_content_sync_needed: false,
             existing_lookup_failed: false,
@@ -291,7 +339,10 @@ impl PushUi {
         }
         self.confirmed_hide_content != Some(self.hide_content)
             || self.hide_content_sync_needed
-            || self.subscribe_in_flight.as_ref().is_some_and(|op| op.kind == SubscribeKind::PrivacyUpdate)
+            || self
+                .subscribe_in_flight
+                .as_ref()
+                .is_some_and(|op| op.kind == SubscribeKind::PrivacyUpdate)
     }
 }
 
@@ -329,7 +380,9 @@ pub(crate) fn device_approval_from_error(code: &str) -> Option<DeviceApproval> {
 }
 
 /// True only for host rejections guaranteed to happen BEFORE `push.json` is written.
-/// Storage/transport/unknown errors are ambiguous because the host may have applied the write.
+/// Validation errors (`PUSH_INVALID_*`, `PUSH_TOO_LARGE`) and rate/policy/auth rejections happen
+/// pre-write in `src-tauri/src/web/push/subscriptions.rs`; storage/transport/unknown errors stay
+/// ambiguous because the host may have applied the write.
 pub(crate) fn is_definite_prewrite_rejection(code: &str) -> bool {
     matches!(
         code,
@@ -345,6 +398,13 @@ pub(crate) fn is_definite_prewrite_rejection(code: &str) -> bool {
             | "PUSH_RATE_LIMITED"
             | "INVALID_PARAMS"
             | "INVALID_PAYLOAD"
+            | "PUSH_INVALID"
+            | "PUSH_TOO_LARGE"
+            | "PUSH_INVALID_ENDPOINT"
+            | "PUSH_INVALID_P256DH"
+            | "PUSH_INVALID_AUTH"
+            | "PUSH_INVALID_ORIGIN"
+            | "PUSH_INVALID_EXPIRATION"
             | "PUSH_LIMIT"
             | "POLICY_DISABLED"
             | "AUTH_HOST_UNKNOWN"

@@ -14,16 +14,19 @@ use serde_json::json;
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsError, WsRequestType};
 
 use crate::State;
+use crate::new_chat::QuickView;
+use crate::offline_chat_cache::NativeChatCacheStore;
 use crate::push::{
     ActiveSubscription, DEEP_LINK_FALLBACK_TIMEOUT_SECS, DeepLink, DeepLinkOutcome, DeviceApproval,
-    PermissionState, PushBusy, PushStatus, build_deep_link, build_saved_host_deep_link_url,
-    pick_saved_host_route_url,
+    PUSH_MOVE_CONFIRM, PermissionState, PushBusy, PushHostRef, PushStatus, build_deep_link,
+    build_saved_host_deep_link_url, pick_saved_host_route_url,
 };
-use crate::push_platform::bridge;
+use crate::push_platform::{bridge, parse_unsubscribe_wire};
 use crate::push_storage::{
-    LAST_HOST_ID_STORAGE_KEY, PUSH_SUBSCRIPTIONS_STORAGE_KEY, PUSH_SUBSCRIPTION_STORAGE_KEY,
-    StoredPushSubscription, has_other_endpoint_owner, hide_content_storage_key,
-    load_hide_content_for_host, read_subscription_for_host, write_subscription,
+    KeyValueStore, LAST_HOST_ID_STORAGE_KEY, NativeFileStore, PUSH_SUBSCRIPTIONS_STORAGE_KEY,
+    PUSH_SUBSCRIPTION_STORAGE_KEY, StoredPushSubscription, has_other_endpoint_owner,
+    hide_content_storage_key, load_hide_content_for_host, read_subscription_for_host,
+    write_subscription,
 };
 use crate::push_tests::{
     MemoryStore, open_preferences, sample_subscription, saved_host, shows, web_env, web_state,
@@ -190,6 +193,10 @@ fn unattributed_legacy_record_protects_shared_endpoint_and_mismatch_is_not_activ
             id: "sub-a".into(),
             endpoint: "https://push.example/host-a".into(),
             hide_content: true,
+            public_key: None,
+            host_name: None,
+            superseded_by_host_id: None,
+            superseded_by_host_name: None,
         },
     )
     .expect("write host-a record");
@@ -204,6 +211,7 @@ fn unattributed_legacy_record_protects_shared_endpoint_and_mismatch_is_not_activ
     s.push_existing_discovered(Ok(Some(ActiveSubscription {
         subscription: other_sub,
         origin: "https://troupe.example".into(),
+        application_server_key: None,
     })));
     assert_eq!(s.push_status(), PushStatus::Off);
     assert_eq!(s.push.subscription_id, None);
@@ -432,6 +440,10 @@ fn reloaded_web_subscription_shows_unconfirmed_false_until_host_confirms() {
             id: "sub-42".into(),
             endpoint: "https://push.example/sub/abc".into(),
             hide_content: true,
+            public_key: None,
+            host_name: None,
+            superseded_by_host_id: None,
+            superseded_by_host_name: None,
         },
     )
     .expect("persist record");
@@ -457,6 +469,7 @@ fn reloaded_web_subscription_shows_unconfirmed_false_until_host_confirms() {
     s.push_existing_discovered(Ok(Some(ActiveSubscription {
         subscription: sample_subscription(),
         origin: "https://troupe.example".into(),
+        application_server_key: None,
     })));
     assert_eq!(s.sync.sent.len(), sent_before, "reload never auto-writes stale storage to host");
 
@@ -564,8 +577,11 @@ fn push_rate_limited_keeps_confirmation_reconnect_preserves_in_flight_and_reply_
     };
     let mut rotated = sample_subscription();
     rotated.endpoint = "https://push.example/ep-rotated".into();
-    s.push.active_subscription =
-        Some(ActiveSubscription { subscription: rotated, origin: "https://troupe.example".into() });
+    s.push.active_subscription = Some(ActiveSubscription {
+        subscription: rotated,
+        origin: "https://troupe.example".into(),
+        application_server_key: None,
+    });
     s.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(auth_host("host-1", "Studio")),
         ..Default::default()
@@ -640,4 +656,416 @@ fn failed_browser_subscribe_kickoff_resets_busy_and_allows_retry() {
     assert_eq!(s.push_status(), PushStatus::Subscribing);
     assert_eq!(s.push.error, None);
     assert_eq!(s.sync.sent.len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Round 2 Findings 3, 4, 5, 6 and Standing Order 34
+// ---------------------------------------------------------------------------
+
+fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "troupe-rune-push-{label}-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
+    let dir = unique_temp_dir("cold-cache");
+    let cache = Arc::new(NativeChatCacheStore::for_dir(dir.clone()));
+    let store = Arc::new(MemoryStore::default());
+
+    // 1. Online session on host-1 persists chat s1 to the durable cache, then exits.
+    {
+        let mut online = web_state();
+        online.push.store = store.clone();
+        online.push.chat_cache = cache.clone();
+        online.apply(Output::Authenticated(AuthenticatedReply {
+            host: Some(auth_host("host-1", "Studio")),
+            ..Default::default()
+        }));
+        let session = json!({
+            "id": "s1",
+            "agentId": "claude",
+            "status": "active",
+            "title": "Release train",
+            "activeTurn": false,
+            "openTurnId": null,
+            "projectId": "p-a"
+        });
+        online
+            .chat
+            .acp
+            .sessions
+            .insert("s1".into(), serde_json::from_value(session).expect("valid session"));
+        let msg = json!({
+            "id": "m1",
+            "role": "assistant",
+            "blocks": [{ "type": "text", "text": "Deployed cleanly" }],
+            "streaming": false,
+            "timestamp": 1700000001000.0
+        });
+        online.chat.acp.messages.insert(
+            "s1".into(),
+            vec![serde_json::from_value(msg).expect("valid message")],
+        );
+        online.persist_offline_cached_chat("s1");
+    }
+
+    // 2. Brand-new cold offline State (empty sessions, chats.is_loaded == false, workspace unready).
+    let mut cold = State::default();
+    cold.push.env = web_env();
+    cold.push.store = store;
+    cold.push.chat_cache = cache;
+    cold.remote_host = None;
+    cold.status = Status::HostOffline;
+    cold.now = 10.0;
+    assert!(cold.chat.acp.sessions.is_empty());
+    assert!(!cold.chats.is_loaded);
+    assert!(!cold.workspace.ready);
+
+    // Cold deep link hydrates s1 from the persistent cache and opens it directly.
+    cold.push_deep_link_start("?host=host-1&chat=s1");
+    assert!(cold.chats.is_loaded);
+    assert_eq!(
+        cold.chat.acp.sessions.get("s1").and_then(|s| s.title.as_deref()),
+        Some("Release train")
+    );
+    assert_eq!(cold.chat.acp.messages.get("s1").map(Vec::len), Some(1));
+    assert_eq!(cold.new_chat.quick, Some(QuickView::Chat("s1".into())));
+
+    // An uncached chat stays PendingHost without fabricating a session.
+    cold.new_chat.quick = None;
+    cold.push_deep_link_start("?host=host-1&chat=s-missing");
+    assert_eq!(cold.new_chat.quick, None);
+    assert!(!cold.chat.acp.sessions.contains_key("s-missing"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn browser_unsubscribe_wire_distinguishes_skipped_from_false_failure() {
+    assert_eq!(parse_unsubscribe_wire(r#"{"ok":true,"unsubscribed":false,"skipped":true}"#), Ok(()));
+    assert_eq!(parse_unsubscribe_wire(r#"{"ok":true,"unsubscribed":true,"skipped":false}"#), Ok(()));
+    assert_eq!(
+        parse_unsubscribe_wire(r#"{"ok":true,"unsubscribed":false,"skipped":false}"#),
+        Err("Browser refused to remove the push subscription.".into())
+    );
+    assert_eq!(
+        parse_unsubscribe_wire(
+            r#"{"ok":false,"unsubscribed":false,"skipped":false,"message":"Browser refused to remove the push subscription."}"#
+        ),
+        Err("Browser refused to remove the push subscription.".into())
+    );
+    assert_eq!(
+        parse_unsubscribe_wire("not-json"),
+        Err("Could not clean up browser push subscription".into())
+    );
+}
+
+#[test]
+fn native_file_store_writes_atomically_with_owner_only_permissions_and_rejects_symlinks() {
+    let dir = unique_temp_dir("native-prefs");
+    let path = dir.join("remote").join("push-prefs.json");
+    let store = NativeFileStore::for_path(path.clone());
+
+    store.set_item("troupe.push.hideContent", "false").expect("initial atomic write");
+    assert_eq!(store.get_item("troupe.push.hideContent").as_deref(), Some("false"));
+    store.set_item("troupe.push.hideContent", "true").expect("atomic overwrite");
+    assert_eq!(store.get_item("troupe.push.hideContent").as_deref(), Some("true"));
+
+    // No leftover temp files remain beside the target.
+    let parent = path.parent().expect("parent dir");
+    let leftovers: Vec<String> = std::fs::read_dir(parent)
+        .expect("read parent")
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert_eq!(leftovers, Vec::<String>::new());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file_mode = std::fs::metadata(&path).expect("file meta").permissions().mode() & 0o777;
+        let dir_mode = std::fs::metadata(parent).expect("dir meta").permissions().mode() & 0o777;
+        assert_eq!(file_mode, 0o600);
+        assert_eq!(dir_mode, 0o700);
+
+        // Refuses to write through a symlink target.
+        let link = parent.join("symlink-prefs.json");
+        std::os::unix::fs::symlink(&path, &link).expect("create symlink");
+        let symlink_store = NativeFileStore::for_path(link);
+        let err = symlink_store.set_item("k", "v").expect_err("must reject symlink target");
+        assert!(err.contains("symlink"), "unexpected error: {err}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn host_validation_errors_are_definite_prewrite_rejections_while_storage_stays_ambiguous() {
+    let mut s = web_state();
+    s.push.env.permission = PermissionState::Granted;
+    subscribe_current_host(&mut s, "sub-42", "https://push.example/ep-1");
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
+
+    for code in [
+        "PUSH_INVALID",
+        "PUSH_TOO_LARGE",
+        "PUSH_INVALID_ENDPOINT",
+        "PUSH_INVALID_P256DH",
+        "PUSH_INVALID_AUTH",
+        "PUSH_INVALID_ORIGIN",
+        "PUSH_INVALID_EXPIRATION",
+    ] {
+        let before = s.sync.sent.len();
+        s.push_set_hide_content(false);
+        let call = match &s.sync.sent[before] {
+            Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
+            other => panic!("expected push.subscribe for {code}, got {other:?}"),
+        };
+        s.apply(Output::Reply {
+            call,
+            result: Err(WsError {
+                code: code.into(),
+                message: format!("Rejected {code}"),
+                details: None,
+            }),
+        });
+        assert_eq!(s.push.confirmed_hide_content, Some(true), "{code} must keep confirmed true");
+        assert!(s.push.hide_content, "{code} must revert desired to confirmed true");
+        assert!(s.push.displayed_hide_content(), "{code} must keep UI checked");
+    }
+
+    // PUSH_STORAGE remains ambiguous and clears confirmation.
+    let before = s.sync.sent.len();
+    s.push_set_hide_content(false);
+    let call = match &s.sync.sent[before] {
+        Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
+        other => panic!("expected push.subscribe for PUSH_STORAGE, got {other:?}"),
+    };
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError {
+            code: "PUSH_STORAGE".into(),
+            message: "disk write failed".into(),
+            details: None,
+        }),
+    });
+    assert_eq!(s.push.confirmed_hide_content, None);
+    assert!(!s.push.displayed_hide_content());
+}
+
+#[test]
+fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_on_confirm() {
+    bridge::reset_test_counters();
+    let store = Arc::new(MemoryStore::default());
+
+    // Host A ("Alpha") owns the browser endpoint with VAPID key `vapid-key-a`.
+    write_subscription(
+        store.as_ref(),
+        &StoredPushSubscription {
+            host_id: "host-a".into(),
+            id: "sub-a".into(),
+            endpoint: "https://push.example/ep-a".into(),
+            hide_content: true,
+            public_key: Some("vapid-key-a".into()),
+            host_name: Some("Alpha".into()),
+            superseded_by_host_id: None,
+            superseded_by_host_name: None,
+        },
+    )
+    .expect("seed host-a record");
+
+    // Host B ("Beta") loads in the same browser with Alpha's subscription active.
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.env.permission = PermissionState::Granted;
+    s.push.approval = DeviceApproval::Approved;
+    s.push.store = store.clone();
+    s.remote_host = Some(SavedHost {
+        id: "host-b".into(),
+        display_name: "Beta".into(),
+        ..saved_host("host-b", "https://troupe.example")
+    });
+    s.first_run.remote_policy = Some("unrestricted".into());
+
+    let mut sub_a = sample_subscription();
+    sub_a.endpoint = "https://push.example/ep-a".into();
+    s.push_existing_discovered(Ok(Some(ActiveSubscription {
+        subscription: sub_a,
+        origin: "https://troupe.example".into(),
+        application_server_key: Some("vapid-key-a".into()),
+    })));
+    assert_eq!(s.push_status(), PushStatus::Off);
+    assert_eq!(
+        s.push.active_other_host,
+        Some(PushHostRef { host_id: "host-a".into(), host_name: "Alpha".into() })
+    );
+
+    // Open Preferences -> Notifications first (real user flow): shows Alpha info notice.
+    let mut rt = open_preferences(s);
+    assert!(shows(
+        &rt,
+        "Push notifications are on for Alpha in this browser. Turn on to move push notifications here."
+    ));
+
+    // User toggles On on Host B; host replies with DIFFERENT VAPID key `vapid-key-b`.
+    let before = rt.state.sync.sent.len();
+    rt.update_if(|s, _| {
+        s.push_toggle();
+        true
+    });
+    let config_call = match &rt.state.sync.sent[before] {
+        Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
+        other => panic!("expected push.config, got {other:?}"),
+    };
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply {
+            call: config_call,
+            result: Ok(Some(json!({ "publicKey": "vapid-key-b", "supported": true }))),
+        });
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+
+    // Must open explicit move confirmation dialog and NOT replace browser sub yet.
+    assert_eq!(rt.state.push_status(), PushStatus::Off);
+    assert!(rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
+    assert_eq!(bridge::last_subscribe_replace(), None);
+    assert!(shows(&rt, "Move push notifications here?"));
+    assert!(shows(
+        &rt,
+        "Push notifications are on for Alpha in this browser. Move push notifications here? This turns off push notifications for Alpha on this browser."
+    ));
+    assert!(shows(&rt, "Move push here"));
+
+    // Cancelling leaves Host B Off and Alpha unsuperseded.
+    rt.update_if(|s, _| {
+        s.push_cancel_move();
+        true
+    });
+    assert!(!rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
+    assert_eq!(rt.state.push_status(), PushStatus::Off);
+    assert_eq!(
+        read_subscription_for_host(store.as_ref(), "host-a")
+            .and_then(|r| r.superseded_by_host_id),
+        None
+    );
+
+    // Toggling again opens the confirm dialog; confirming "Move push here" replaces the sub
+    // (`replace_existing == true`) and supersedes Alpha's stored record.
+    let before_again = rt.state.sync.sent.len();
+    rt.update_if(|s, _| {
+        s.push_toggle();
+        true
+    });
+    let config_call_2 = match &rt.state.sync.sent[before_again] {
+        Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
+        other => panic!("expected second push.config, got {other:?}"),
+    };
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply {
+            call: config_call_2,
+            result: Ok(Some(json!({ "publicKey": "vapid-key-b", "supported": true }))),
+        });
+        true
+    });
+    assert!(rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
+
+    rt.update_if(|s, _| {
+        s.push_confirm_move();
+        true
+    });
+    assert!(!rt.state.overlays.is_open(PUSH_MOVE_CONFIRM));
+    assert_eq!(rt.state.push_status(), PushStatus::Subscribing);
+    assert_eq!(bridge::last_subscribe_replace(), Some(true));
+
+    let mut sub_b = sample_subscription();
+    sub_b.endpoint = "https://push.example/ep-b".into();
+    let before_sub = rt.state.sync.sent.len();
+    rt.state.push_browser_subscribed(sub_b, "https://troupe.example".into());
+    let sub_call = match &rt.state.sync.sent[before_sub] {
+        Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
+        other => panic!("expected push.subscribe, got {other:?}"),
+    };
+    rt.state.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-b" }))) });
+    assert_eq!(rt.state.push_status(), PushStatus::On);
+
+    // Alpha's record is marked superseded by Beta, and re-authenticating Alpha shows Off + superseded copy.
+    let alpha_record = read_subscription_for_host(store.as_ref(), "host-a").expect("alpha record");
+    assert_eq!(alpha_record.superseded_by_host_id.as_deref(), Some("host-b"));
+    assert_eq!(alpha_record.superseded_by_host_name.as_deref(), Some("Beta"));
+
+    let mut host_a = web_state();
+    host_a.push.store = store;
+    host_a.remote_host = None;
+    host_a.apply(Output::Authenticated(AuthenticatedReply {
+        host: Some(auth_host("host-a", "Alpha")),
+        ..Default::default()
+    }));
+    assert_eq!(host_a.push_status(), PushStatus::Off);
+    assert_eq!(
+        host_a.push.superseded_by,
+        Some(PushHostRef { host_id: "host-b".into(), host_name: "Beta".into() })
+    );
+}
+
+#[test]
+fn same_vapid_key_hosts_share_browser_subscription_without_move_confirm() {
+    bridge::reset_test_counters();
+    let store = Arc::new(MemoryStore::default());
+
+    write_subscription(
+        store.as_ref(),
+        &StoredPushSubscription {
+            host_id: "host-a".into(),
+            id: "sub-a".into(),
+            endpoint: "https://push.example/ep-shared".into(),
+            hide_content: true,
+            public_key: Some("vapid-shared".into()),
+            host_name: Some("Alpha".into()),
+            superseded_by_host_id: None,
+            superseded_by_host_name: None,
+        },
+    )
+    .expect("seed host-a");
+
+    let mut host_b = web_state();
+    host_b.push.store = store.clone();
+    host_b.push.env.permission = PermissionState::Granted;
+    host_b.remote_host = Some(saved_host("host-b", "https://troupe.example"));
+    let mut shared = sample_subscription();
+    shared.endpoint = "https://push.example/ep-shared".into();
+    host_b.push_existing_discovered(Ok(Some(ActiveSubscription {
+        subscription: shared,
+        origin: "https://troupe.example".into(),
+        application_server_key: Some("vapid-shared".into()),
+    })));
+
+    // Same VAPID key proceeds directly without move confirmation and without replacing the sub.
+    host_b.push_toggle();
+    let config_call = match &host_b.sync.sent[0] {
+        Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
+        other => panic!("expected push.config, got {other:?}"),
+    };
+    host_b.apply(Output::Reply {
+        call: config_call,
+        result: Ok(Some(json!({ "publicKey": "vapid-shared", "supported": true }))),
+    });
+    assert!(!host_b.overlays.is_open(PUSH_MOVE_CONFIRM));
+    assert_eq!(host_b.push.pending_move_confirm, None);
+    assert_eq!(host_b.push_status(), PushStatus::Subscribing);
+    assert_eq!(bridge::last_subscribe_replace(), Some(false));
+    assert_eq!(
+        read_subscription_for_host(store.as_ref(), "host-a")
+            .and_then(|r| r.superseded_by_host_id),
+        None
+    );
 }

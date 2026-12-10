@@ -39,6 +39,10 @@ mod store {
         DIR.get().map(|dir| dir.join("remote").join("push-prefs.json"))
     }
 
+    pub(crate) fn chat_cache_dir() -> Option<PathBuf> {
+        DIR.get().map(|dir| dir.join("remote").join("chat-cache"))
+    }
+
     fn file() -> Option<PathBuf> {
         #[cfg(test)]
         if let Some(file) = TEST_FILE.with(|slot| slot.borrow().clone()) {
@@ -96,7 +100,7 @@ mod store {
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::install_dir;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use store::push_prefs_file;
+pub(crate) use store::{chat_cache_dir, push_prefs_file};
 
 pub fn load() -> SavedHosts {
     store::load()

@@ -27,8 +27,9 @@ pub use crate::push_state::{
     ActiveSubscription, DESCRIPTION_HIDE_CONTENT, DeviceApproval, HIDDEN_BODY_FINISHED,
     HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE, LABEL_HIDE_CONTENT, LABEL_TOGGLE, MSG_DENIED,
     MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF, MSG_REJECTED,
-    MSG_REVOKED, MSG_UNSUPPORTED, PermissionState, PushBusy, PushEnvironment, PushStatus, PushUi,
-    chat_notice,
+    MSG_REVOKED, MSG_UNSUPPORTED, PUSH_MOVE_CONFIRM, PermissionState, PushBusy, PushEnvironment,
+    PushHostRef, PushMoveConfirm, PushStatus, PushUi, chat_notice, move_push_confirm_message,
+    other_host_push_message, superseded_push_message,
 };
 pub(crate) use crate::push_state::{
     BridgeEvent, SubscribeKind, SubscribeOp, device_approval_from_error,
@@ -37,8 +38,6 @@ pub(crate) use crate::push_state::{
 use crate::push_storage::{self, StoredPushSubscription};
 use crate::sync::Pending;
 use crate::State;
-
-const MAX_EXISTING_LOOKUP_RETRIES: u8 = 1;
 
 impl State {
     pub fn push_status(&self) -> PushStatus {
@@ -137,50 +136,6 @@ impl State {
         self.resolve_deep_link();
     }
 
-    /// Load ONLY `host_id`'s stored push record and desired privacy preference.
-    /// Restored web preferences are never marked host-confirmed and are NEVER automatically
-    /// replayed over the host, preventing stale localStorage data from downgrading host privacy.
-    fn sync_push_state_for_host(&mut self, host_id: &str) {
-        self.push.last_synced_host_id = Some(host_id.to_owned());
-        let desired =
-            push_storage::load_hide_content_for_host(self.push.store.as_ref(), Some(host_id))
-                .unwrap_or(true);
-        let stored = push_storage::read_subscription_for_host(self.push.store.as_ref(), host_id);
-        self.push.hide_content = desired;
-        match stored {
-            Some(record) => {
-                let endpoint_mismatch = self
-                    .push
-                    .active_subscription
-                    .as_ref()
-                    .is_some_and(|active| active.subscription.endpoint != record.endpoint);
-                if endpoint_mismatch {
-                    self.push.subscription_id = None;
-                    self.push.subscription_endpoint = None;
-                    self.push.confirmed_hide_content = None;
-                    self.push.hide_content_sync_needed = false;
-                } else {
-                    let same_sub = self.push.subscription_id.as_deref()
-                        == Some(record.id.as_str())
-                        && self.push.subscription_endpoint.as_deref()
-                            == Some(record.endpoint.as_str());
-                    self.push.subscription_id = Some(record.id);
-                    self.push.subscription_endpoint = Some(record.endpoint);
-                    if !same_sub || self.push.confirmed_hide_content != Some(desired) {
-                        self.push.confirmed_hide_content = None;
-                        self.push.hide_content_sync_needed = false;
-                    }
-                }
-            }
-            None => {
-                self.push.subscription_id = None;
-                self.push.subscription_endpoint = None;
-                self.push.confirmed_hide_content = None;
-                self.push.hide_content_sync_needed = false;
-            }
-        }
-    }
-
     /// User-gesture handler for the "Push notifications on this device" toggle.
     pub fn push_toggle(&mut self) {
         match self.push_status() {
@@ -266,7 +221,7 @@ impl State {
         self.maybe_start_browser_subscribe();
     }
 
-    fn maybe_start_browser_subscribe(&mut self) {
+    pub(crate) fn maybe_start_browser_subscribe(&mut self) {
         if self.push.busy != PushBusy::Subscribing || self.push.permission_pending {
             return;
         }
@@ -278,10 +233,22 @@ impl State {
         let Some(vapid_key) = self.push.pending_vapid_key.clone() else {
             return;
         };
+        let normalized_key = push_storage::normalize_b64url(&vapid_key);
+        self.push.pending_public_key = Some(normalized_key);
+        if self.maybe_prompt_move_push(&vapid_key) {
+            return;
+        }
+        let replace_existing = self.push.replace_other_host_endpoint.is_some();
         self.push.pending_vapid_key = None;
-        if !bridge::subscribe(&vapid_key, self.push.inbox.clone(), self.waker.clone()) {
+        if !bridge::subscribe(
+            &vapid_key,
+            replace_existing,
+            self.push.inbox.clone(),
+            self.waker.clone(),
+        ) {
             log::warn!("[push] browser push subscribe kickoff failed; bridge unavailable");
             self.push.busy = PushBusy::Idle;
+            self.push.replace_other_host_endpoint = None;
             self.push.error = Some(
                 "Could not start browser push subscription. Reload the page and try again.".into(),
             );
@@ -290,23 +257,44 @@ impl State {
 
     /// Complete the browser-subscription step and register the subscription with the host.
     pub fn push_browser_subscribed(&mut self, subscription: PushSubscription, origin: String) {
+        let key = self.push.pending_public_key.clone();
+        self.push_browser_subscribed_with_key(subscription, origin, key);
+    }
+
+    fn push_browser_subscribed_with_key(
+        &mut self,
+        subscription: PushSubscription,
+        origin: String,
+        application_server_key: Option<String>,
+    ) {
         if self.push.busy == PushBusy::Unsubscribing {
             return;
         }
-        self.push.active_subscription =
-            Some(ActiveSubscription { subscription: subscription.clone(), origin: origin.clone() });
+        if let Some(old_endpoint) = self.push.replace_other_host_endpoint.take() {
+            self.mark_moved_push_superseded(&old_endpoint);
+        }
+        let normalized_key = application_server_key
+            .or_else(|| self.push.pending_public_key.clone())
+            .map(|k| push_storage::normalize_b64url(&k))
+            .filter(|k| !k.is_empty());
+        self.push.active_subscription = Some(ActiveSubscription {
+            subscription: subscription.clone(),
+            origin: origin.clone(),
+            application_server_key: normalized_key.clone(),
+        });
         let kind = if self.push.busy == PushBusy::Subscribing {
             SubscribeKind::Initial
         } else {
             SubscribeKind::PrivacyUpdate
         };
-        self.send_push_subscribe(subscription, origin, kind);
+        self.send_push_subscribe(subscription, origin, normalized_key, kind);
     }
 
     fn send_push_subscribe(
         &mut self,
         subscription: PushSubscription,
         origin: String,
+        sent_public_key: Option<String>,
         kind: SubscribeKind,
     ) {
         if kind == SubscribeKind::PrivacyUpdate {
@@ -320,6 +308,7 @@ impl State {
             generation,
             sent_hide_content: hide_content,
             sent_endpoint,
+            sent_public_key,
         });
         self.push.hide_content_sync_needed = false;
         let payload =
@@ -381,16 +370,35 @@ impl State {
                     self.push.subscription_endpoint =
                         (!endpoint.is_empty()).then_some(endpoint.clone());
                     self.push.confirmed_hide_content = Some(op.sent_hide_content);
+                    self.push.superseded_by = None;
+                    self.push.active_other_host = None;
+                    self.push.pending_move_confirm = None;
                     self.push.busy = PushBusy::Idle;
                     self.push.error = None;
 
                     let mut persist_err = None;
                     if !endpoint.is_empty() {
+                        let existing_record = push_storage::read_subscription_for_host(
+                            self.push.store.as_ref(),
+                            &host_id,
+                        );
+                        let public_key = op
+                            .sent_public_key
+                            .clone()
+                            .or_else(|| existing_record.as_ref().and_then(|r| r.public_key.clone()));
+                        let host_name = Some(self.resolve_host_display_name(
+                            &host_id,
+                            existing_record.as_ref().and_then(|r| r.host_name.as_deref()),
+                        ));
                         let record = StoredPushSubscription {
                             host_id: host_id.clone(),
                             id: reply.id.clone(),
                             endpoint,
                             hide_content: op.sent_hide_content,
+                            public_key,
+                            host_name,
+                            superseded_by_host_id: None,
+                            superseded_by_host_name: None,
                         };
                         if let Err(err) =
                             push_storage::write_subscription(self.push.store.as_ref(), &record)
@@ -610,7 +618,7 @@ impl State {
         }
     }
 
-    fn revert_unapplied_hide_content(&mut self, message: String) {
+    pub(crate) fn revert_unapplied_hide_content(&mut self, message: String) {
         if let Some(confirmed) = self.push.confirmed_hide_content {
             self.push.hide_content = confirmed;
             self.persist_hide_content_best_effort(confirmed);
@@ -619,7 +627,7 @@ impl State {
         self.push.error = Some(message);
     }
 
-    fn maybe_flush_hide_content_sync(&mut self) {
+    pub(crate) fn maybe_flush_hide_content_sync(&mut self) {
         if self.push_status() != PushStatus::On || self.push.subscribe_in_flight.is_some() {
             return;
         }
@@ -640,6 +648,7 @@ impl State {
                 self.send_push_subscribe(
                     active.subscription,
                     active.origin,
+                    active.application_server_key,
                     SubscribeKind::PrivacyUpdate,
                 );
             }
@@ -652,68 +661,6 @@ impl State {
             self.push.existing_lookup_failed = false;
             self.push.existing_lookup_retries = 0;
             bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
-        }
-    }
-
-    pub(crate) fn push_existing_discovered(
-        &mut self,
-        result: Result<Option<ActiveSubscription>, String>,
-    ) {
-        match result {
-            Ok(Some(active)) => {
-                self.push.existing_lookup_failed = false;
-                self.push.existing_lookup_retries = 0;
-                if self.push.busy == PushBusy::Unsubscribing {
-                    return;
-                }
-                let endpoint_mismatch = self
-                    .push
-                    .subscription_endpoint
-                    .as_deref()
-                    .is_some_and(|ep| ep != active.subscription.endpoint);
-                self.push.active_subscription = Some(active);
-                if endpoint_mismatch {
-                    // The browser endpoint belongs to another subscription/host; do not treat
-                    // this host's stale record as active or delete any other host's record.
-                    self.push.subscription_id = None;
-                    self.push.subscription_endpoint = None;
-                    self.push.confirmed_hide_content = None;
-                    self.push.hide_content_sync_needed = false;
-                } else {
-                    self.maybe_flush_hide_content_sync();
-                }
-            }
-            Ok(None) => {
-                self.push.existing_lookup_failed = false;
-                self.push.existing_lookup_retries = 0;
-                if self.push.busy == PushBusy::Idle && self.push.subscribe_in_flight.is_none() {
-                    self.push.active_subscription = None;
-                    self.push.subscription_id = None;
-                    self.push.subscription_endpoint = None;
-                    self.push.confirmed_hide_content = None;
-                    self.push.hide_content_sync_needed = false;
-                    if let Some(host_id) = self.current_host_id() {
-                        let _ = push_storage::clear_subscription_for_host(
-                            self.push.store.as_ref(),
-                            &host_id,
-                        );
-                    }
-                }
-            }
-            Err(message) => {
-                log::warn!("[push] existing subscription lookup failed: {message}");
-                self.push.existing_lookup_failed = true;
-                if self.push.existing_lookup_retries < MAX_EXISTING_LOOKUP_RETRIES
-                    && self.push.env.permission == PermissionState::Granted
-                {
-                    self.push.existing_lookup_retries += 1;
-                    bridge::check_existing(self.push.inbox.clone(), self.waker.clone());
-                } else if self.push.hide_content_sync_needed {
-                    self.revert_unapplied_hide_content(format!(
-                        "Could not update notification privacy on the host: {message}"
-                    ));
-                }
-            }
         }
     }
 
@@ -740,11 +687,30 @@ impl State {
                     BridgeEvent::Subscribed(Ok(active)) => {
                         self.push.env.permission = PermissionState::Granted;
                         if self.push.busy == PushBusy::Subscribing {
-                            self.push_browser_subscribed(active.subscription, active.origin);
+                            self.push_browser_subscribed_with_key(
+                                active.subscription,
+                                active.origin,
+                                active.application_server_key,
+                            );
                         }
                     }
-                    BridgeEvent::Subscribed(Err((code, message))) => {
+                    BridgeEvent::Subscribed(Err((code, message, endpoint))) => {
                         if self.push.busy != PushBusy::Subscribing {
+                            continue;
+                        }
+                        if code == "key_mismatch"
+                            && self.push.replace_other_host_endpoint.is_none()
+                            && let Some(vapid_key) = self.push.pending_public_key.clone()
+                        {
+                            let old_endpoint = endpoint.unwrap_or_default();
+                            let other_host = self
+                                .current_host_id()
+                                .and_then(|id| self.resolve_other_active_host_ref(&id, &old_endpoint))
+                                .unwrap_or_else(|| PushHostRef {
+                                    host_id: String::new(),
+                                    host_name: "another host".into(),
+                                });
+                            self.open_move_push_confirm(other_host, vapid_key, old_endpoint);
                             continue;
                         }
                         log::warn!("[push] browser push subscribe failed ({code}): {message}");
@@ -755,6 +721,7 @@ impl State {
                         }
                         self.push.busy = PushBusy::Idle;
                         self.push.pending_vapid_key = None;
+                        self.push.replace_other_host_endpoint = None;
                     }
                     BridgeEvent::Unsubscribed(result) => {
                         if let Err(message) = result {

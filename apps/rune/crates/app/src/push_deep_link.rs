@@ -117,7 +117,7 @@ impl State {
         self.server.clone()
     }
 
-    fn has_cached_chat(&self, chat_id: &str) -> bool {
+    fn has_in_memory_chat(&self, chat_id: &str) -> bool {
         if !self.chats.is_loaded {
             return false;
         }
@@ -268,9 +268,6 @@ impl State {
         let Some(chat_id) = chat_id.filter(|id| !id.is_empty()) else {
             return DeepLinkOutcome::PendingHost;
         };
-        if !self.has_cached_chat(chat_id) {
-            return DeepLinkOutcome::PendingHost;
-        }
         let Some(stored_host) = self.stored_host_id_for_current_origin() else {
             return DeepLinkOutcome::PendingHost;
         };
@@ -280,12 +277,24 @@ impl State {
             );
             return DeepLinkOutcome::PendingHost;
         }
+        let available = self.has_in_memory_chat(chat_id)
+            || self.hydrate_offline_cached_chat(target_host, chat_id);
+        if !available {
+            return DeepLinkOutcome::PendingHost;
+        }
         if let Some(slot) = self.push.pending_deep_link.as_mut() {
             slot.offline_fallback_applied = true;
         }
         self.route = Route::Workspace;
-        self.chat_route.pending = Some(chat_id.to_owned());
-        log::info!("[push] host unreachable; opening cached chat from stored host identity");
+        if self.workspace.ready {
+            self.chat_route.pending = Some(chat_id.to_owned());
+        } else {
+            // Cold offline boot without a live workspace: open the hydrated cached chat directly
+            // in the quick-chat view so the user can read it immediately.
+            self.chat_route.pending = None;
+            self.new_chat.quick = Some(crate::new_chat::QuickView::Chat(chat_id.to_owned()));
+        }
+        log::info!("[push] host unreachable; opening cached chat from persistent offline cache");
         DeepLinkOutcome::OpenedCached
     }
 

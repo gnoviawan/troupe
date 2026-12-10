@@ -241,8 +241,10 @@ mod notes_view;
 mod notify;
 #[cfg(test)]
 mod notify_tests;
+mod offline_chat_cache;
 mod push;
 mod push_deep_link;
+mod push_move;
 mod push_platform;
 mod push_state;
 mod push_storage;
