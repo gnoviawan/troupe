@@ -311,6 +311,9 @@ function installPushBridge(global = globalThis) {
         };
     };
 
+    let navigateListener = null;
+    const pendingNavigations = [];
+
     const bridge = {
         detectJson() {
             return JSON.stringify(detect());
@@ -416,7 +419,68 @@ function installPushBridge(global = globalThis) {
                 return JSON.stringify({ ok: false, message: String(error?.message || error || 'Unsubscribe failed') });
             }
         },
+        onNavigate(cb) {
+            if (typeof cb !== 'function') return;
+            navigateListener = cb;
+            while (pendingNavigations.length > 0) {
+                const next = pendingNavigations.shift();
+                try { cb(JSON.stringify(next)); } catch {}
+            }
+        },
+        navigateTo(url) {
+            if (typeof url !== 'string' || !url) return false;
+            try {
+                const base = global.location?.origin || 'https://troupe.invalid';
+                const parsed = new URL(url, base);
+                if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+                if (typeof global.location?.assign === 'function') {
+                    global.location.assign(parsed.href);
+                    return true;
+                }
+            } catch {}
+            return false;
+        },
     };
+
+    const parseNavigateMessage = (data) => {
+        if (!data || typeof data !== 'object' || data.type !== 'troupe:push-navigate') return null;
+        let hostId = typeof data.hostId === 'string' && data.hostId.trim() ? data.hostId.trim() : null;
+        let chatId = typeof data.chatId === 'string' && data.chatId.trim() ? data.chatId.trim() : null;
+        if ((!hostId || !chatId) && typeof data.url === 'string') {
+            const raw = data.url;
+            if (raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\')) {
+                try {
+                    const base = global.location?.origin || 'https://troupe.invalid';
+                    const resolved = new URL(raw, base);
+                    if (resolved.origin === base && resolved.search) {
+                        const params = new URLSearchParams(resolved.search);
+                        if (!hostId) hostId = params.get('host')?.trim() || null;
+                        if (!chatId) chatId = params.get('chat')?.trim() || null;
+                    }
+                } catch {}
+            }
+        }
+        if (!hostId && !chatId) return null;
+        return { hostId, chatId };
+    };
+
+    const swContainer = global.navigator?.serviceWorker;
+    if (swContainer && typeof swContainer.addEventListener === 'function') {
+        swContainer.addEventListener('message', (event) => {
+            const target = parseNavigateMessage(event?.data);
+            if (!target) return;
+            const replyPort = event?.ports?.[0];
+            if (replyPort && typeof replyPort.postMessage === 'function') {
+                try { replyPort.postMessage({ type: 'troupe:push-navigate-ack' }); } catch {}
+            }
+            if (navigateListener) {
+                try { navigateListener(JSON.stringify(target)); } catch {}
+            } else {
+                pendingNavigations.push(target);
+            }
+        });
+    }
+
     global.TROUPE_PUSH = bridge;
     return bridge;
 }

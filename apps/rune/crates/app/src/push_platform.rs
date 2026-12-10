@@ -1,5 +1,4 @@
-//! Platform storage, payload/deep-link codec, and browser JS interop (`globalThis.TROUPE_PUSH`)
-//! for `push.rs`.
+//! Payload/deep-link codec and browser JS interop (`globalThis.TROUPE_PUSH`) for `push.rs`.
 
 use serde_json::Value;
 
@@ -21,12 +20,15 @@ pub(crate) fn drain_inbox(inbox: &Inbox) -> Vec<BridgeEvent> {
 }
 
 const PAYLOAD_VERSION: u32 = 1;
+/// Rune web bundle mount path so notification clicks load Rune directly without a `/` → `/rune/`
+/// redirect stripping `?host=...&chat=...`.
+pub const RUNE_DEEP_LINK_PATH: &str = "/rune/";
 
-/// A parsed launch deep link (`?host=<hostId>&chat=<chatId>` or `?chat=<chatId>`).
+/// A parsed push deep link (`?host=<hostId>&chat=<chatId>`, `?host=<hostId>`, or `?chat=<chatId>`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeepLink {
     pub host_id: Option<String>,
-    pub chat_id: String,
+    pub chat_id: Option<String>,
 }
 
 /// A validated v1 Web Push payload. `deep_link` is always constructed from `host_id` and
@@ -43,19 +45,23 @@ pub struct ValidatedPush {
     pub deep_link: String,
 }
 
-/// Build a same-origin relative deep link strictly from validated `host_id` and `chat_id`.
+/// Build a same-origin Rune deep link strictly from validated `host_id` and `chat_id`.
+/// Targets `/rune/?host=...` so the server serves Rune directly and keeps query params intact.
 pub fn build_deep_link(host_id: &str, chat_id: Option<&str>) -> String {
     let encoded_host = percent_encode_query_value(host_id);
     match chat_id.filter(|id| !id.is_empty()) {
         Some(chat_id) => {
-            format!("/?host={encoded_host}&chat={}", percent_encode_query_value(chat_id))
+            format!(
+                "{RUNE_DEEP_LINK_PATH}?host={encoded_host}&chat={}",
+                percent_encode_query_value(chat_id)
+            )
         }
-        None => format!("/?host={encoded_host}"),
+        None => format!("{RUNE_DEEP_LINK_PATH}?host={encoded_host}"),
     }
 }
 
-/// Validate a v1 push payload JSON string and construct a safe same-origin deep link from its
-/// `hostId` and `chatId`. Any `url` field in the payload is ignored.
+/// Validate a v1 push payload JSON string and construct a safe same-origin Rune deep link from
+/// its `hostId` and `chatId`. Any `url` field in the payload is ignored.
 pub fn parse_push_payload(raw: &str) -> Option<ValidatedPush> {
     let value: Value = serde_json::from_str(raw).ok()?;
     let obj = value.as_object()?;
@@ -87,7 +93,7 @@ pub fn parse_push_payload(raw: &str) -> Option<ValidatedPush> {
     Some(ValidatedPush { event_id, host_id, chat_id, kind, title, body, tag, deep_link })
 }
 
-/// Parse launch query parameters (`?host=<hostId>&chat=<chatId>` or `?chat=<chatId>`).
+/// Parse launch query parameters (`?host=<hostId>&chat=<chatId>`, `?host=<hostId>`, or `?chat=<chatId>`).
 pub fn parse_deep_link(search: &str) -> Option<DeepLink> {
     let query = search.strip_prefix('?').unwrap_or(search);
     if query.is_empty() {
@@ -100,16 +106,20 @@ pub fn parse_deep_link(search: &str) -> Option<DeepLink> {
             continue;
         };
         let decoded = percent_decode_query_value(value);
-        if decoded.is_empty() {
+        let trimmed = decoded.trim();
+        if trimmed.is_empty() {
             continue;
         }
         match key {
-            "host" if host_id.is_none() => host_id = Some(decoded),
-            "chat" if chat_id.is_none() => chat_id = Some(decoded),
+            "host" if host_id.is_none() => host_id = Some(trimmed.to_owned()),
+            "chat" if chat_id.is_none() => chat_id = Some(trimmed.to_owned()),
             _ => {}
         }
     }
-    Some(DeepLink { host_id, chat_id: chat_id? })
+    if host_id.is_none() && chat_id.is_none() {
+        return None;
+    }
+    Some(DeepLink { host_id, chat_id })
 }
 
 fn percent_encode_query_value(input: &str) -> String {
@@ -155,95 +165,16 @@ fn percent_decode_query_value(input: &str) -> String {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) mod storage {
-    const HIDE_KEY: &str = "troupe.push.hideContent";
-    const SUB_ID_KEY: &str = "troupe.push.subscriptionId";
-
-    fn store() -> Option<web_sys::Storage> {
-        web_sys::window()?.local_storage().ok().flatten()
-    }
-
-    pub fn load_hide_content() -> Option<bool> {
-        match store()?.get_item(HIDE_KEY).ok().flatten()?.as_str() {
-            "true" => Some(true),
-            "false" => Some(false),
-            _ => None,
-        }
-    }
-
-    pub fn save_hide_content(hide: bool) {
-        if let Some(store) = store()
-            && store.set_item(HIDE_KEY, if hide { "true" } else { "false" }).is_err()
-        {
-            log::warn!("[push] could not save notification privacy preference to localStorage");
-        }
-    }
-
-    pub fn load_subscription_id() -> Option<String> {
-        store()?.get_item(SUB_ID_KEY).ok().flatten().filter(|id| !id.is_empty())
-    }
-
-    pub fn save_subscription_id(id: Option<&str>) {
-        if let Some(store) = store() {
-            match id {
-                Some(id) => {
-                    let _ = store.set_item(SUB_ID_KEY, id);
-                }
-                None => {
-                    let _ = store.remove_item(SUB_ID_KEY);
-                }
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod storage {
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Prefs {
-        hide_content: bool,
-    }
-
-    pub fn load_hide_content() -> Option<bool> {
-        let path = crate::remote_hosts::push_prefs_file()?;
-        let text = std::fs::read_to_string(path).ok()?;
-        serde_json::from_str::<Prefs>(&text).ok().map(|p| p.hide_content)
-    }
-
-    pub fn save_hide_content(hide: bool) {
-        let Some(path) = crate::remote_hosts::push_prefs_file() else {
-            return;
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(text) = serde_json::to_string(&Prefs { hide_content: hide })
-            && let Err(error) = std::fs::write(&path, text)
-        {
-            log::warn!("[push] could not save notification privacy preference: {error}");
-        }
-    }
-
-    pub fn load_subscription_id() -> Option<String> {
-        None
-    }
-
-    pub fn save_subscription_id(_id: Option<&str>) {}
-}
-
-#[cfg(target_arch = "wasm32")]
 pub(crate) mod bridge {
     use rune::Waker;
     use serde::Deserialize;
     use troupe_protocol::ws::PushSubscription;
     use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::JsValue;
 
     use crate::push::{ActiveSubscription, BridgeEvent, PermissionState, PushEnvironment};
-    use crate::push_platform::Inbox;
+    use crate::push_platform::{DeepLink, Inbox};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -281,6 +212,13 @@ pub(crate) mod bridge {
         message: Option<String>,
     }
 
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct NavigateWire {
+        host_id: Option<String>,
+        chat_id: Option<String>,
+    }
+
     fn obj() -> Option<JsValue> {
         js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("TROUPE_PUSH"))
             .ok()
@@ -296,13 +234,13 @@ pub(crate) mod bridge {
         func.call0(&bridge).ok()
     }
 
-    fn call1(name: &str, arg: &str) -> Option<JsValue> {
+    fn call1(name: &str, arg: &JsValue) -> Option<JsValue> {
         let bridge = obj()?;
         let func = js_sys::Reflect::get(&bridge, &JsValue::from_str(name))
             .ok()?
             .dyn_into::<js_sys::Function>()
             .ok()?;
-        func.call1(&bridge, &JsValue::from_str(arg)).ok()
+        func.call1(&bridge, arg).ok()
     }
 
     fn push_event(inbox: &Inbox, wake: &Option<Waker>, event: BridgeEvent) {
@@ -326,6 +264,25 @@ pub(crate) mod bridge {
             permission: PermissionState::from_str(&wire.permission),
             origin: wire.origin,
         })
+    }
+
+    /// Subscribe to in-place `troupe:push-navigate` messages forwarded by `TROUPE_PUSH`.
+    pub fn subscribe_navigate(inbox: Inbox, wake: Option<Waker>) {
+        let cb = Closure::<dyn FnMut(String)>::new(move |text: String| {
+            let Ok(wire) = serde_json::from_str::<NavigateWire>(&text) else {
+                return;
+            };
+            let host_id = wire.host_id.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+            let chat_id = wire.chat_id.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+            if host_id.is_none() && chat_id.is_none() {
+                return;
+            }
+            push_event(&inbox, &wake, BridgeEvent::DeepLink(DeepLink { host_id, chat_id }));
+        });
+        if call1("onNavigate", cb.as_ref()).is_some() {
+            // Kept for the SPA lifetime, matching `chat_route.rs` and `notify.rs`.
+            cb.forget();
+        }
     }
 
     pub fn request_permission(inbox: Inbox, wake: Option<Waker>) -> bool {
@@ -383,7 +340,7 @@ pub(crate) mod bridge {
     }
 
     pub fn subscribe(vapid_public_key: &str, inbox: Inbox, wake: Option<Waker>) -> bool {
-        let Some(promise) = call1("subscribe", vapid_public_key)
+        let Some(promise) = call1("subscribe", &JsValue::from_str(vapid_public_key))
             .and_then(|v| v.dyn_into::<js_sys::Promise>().ok())
         else {
             return false;
@@ -438,6 +395,16 @@ pub(crate) mod bridge {
         true
     }
 
+    /// Navigate to a validated saved-host Rune deep-link URL (reloads into target host).
+    pub fn navigate_to(url: &str) {
+        if call1("navigateTo", &JsValue::from_str(url)).is_some() {
+            return;
+        }
+        if let Some(window) = web_sys::window() {
+            let _ = window.location().assign(url);
+        }
+    }
+
     /// Remove consumed `host`/`chat` deep-link params from the address bar so a later reload
     /// does not replay the notification target.
     pub fn clear_deep_link_query() {
@@ -457,7 +424,7 @@ pub(crate) mod bridge {
                 !key.is_empty() && key != "host" && key != "chat"
             })
             .collect();
-        let path = location.pathname().unwrap_or_else(|_| "/".into());
+        let path = location.pathname().unwrap_or_else(|_| "/rune/".into());
         let hash = location.hash().unwrap_or_default();
         let next = if kept.is_empty() {
             format!("{path}{hash}")
@@ -470,14 +437,48 @@ pub(crate) mod bridge {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod bridge {
+    #[cfg(test)]
+    use std::cell::Cell;
+
     use rune::Waker;
 
     use crate::push::PushEnvironment;
     use crate::push_platform::Inbox;
 
+    #[cfg(test)]
+    thread_local! {
+        static TEST_SUBSCRIBE_FAILS: Cell<bool> = const { Cell::new(false) };
+        static TEST_BROWSER_UNSUBSCRIBES: Cell<usize> = const { Cell::new(0) };
+        static TEST_CLEAR_QUERY_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[cfg(test)]
+    pub fn set_subscribe_kickoff_fails(fails: bool) {
+        TEST_SUBSCRIBE_FAILS.with(|slot| slot.set(fails));
+    }
+
+    #[cfg(test)]
+    pub fn reset_test_counters() {
+        TEST_SUBSCRIBE_FAILS.with(|slot| slot.set(false));
+        TEST_BROWSER_UNSUBSCRIBES.with(|slot| slot.set(0));
+        TEST_CLEAR_QUERY_CALLS.with(|slot| slot.set(0));
+    }
+
+    #[cfg(test)]
+    pub fn browser_unsubscribe_calls() -> usize {
+        TEST_BROWSER_UNSUBSCRIBES.with(Cell::get)
+    }
+
+    #[cfg(test)]
+    pub fn clear_query_calls() -> usize {
+        TEST_CLEAR_QUERY_CALLS.with(Cell::get)
+    }
+
     pub fn detect() -> Option<PushEnvironment> {
         None
     }
+
+    pub fn subscribe_navigate(_inbox: Inbox, _wake: Option<Waker>) {}
 
     pub fn request_permission(_inbox: Inbox, _wake: Option<Waker>) -> bool {
         false
@@ -486,12 +487,30 @@ pub(crate) mod bridge {
     pub fn check_existing(_inbox: Inbox, _wake: Option<Waker>) {}
 
     pub fn subscribe(_vapid_public_key: &str, _inbox: Inbox, _wake: Option<Waker>) -> bool {
-        false
+        #[cfg(test)]
+        {
+            !TEST_SUBSCRIBE_FAILS.with(Cell::get)
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
     }
 
     pub fn unsubscribe(_inbox: Inbox, _wake: Option<Waker>) -> bool {
+        #[cfg(test)]
+        {
+            TEST_BROWSER_UNSUBSCRIBES.with(|c| c.set(c.get() + 1));
+        }
         false
     }
 
-    pub fn clear_deep_link_query() {}
+    pub fn navigate_to(_url: &str) {}
+
+    pub fn clear_deep_link_query() {
+        #[cfg(test)]
+        {
+            TEST_CLEAR_QUERY_CALLS.with(|c| c.set(c.get() + 1));
+        }
+    }
 }

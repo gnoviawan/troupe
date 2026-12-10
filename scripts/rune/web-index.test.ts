@@ -264,6 +264,8 @@ describe('Rune web push bridge', () => {
     existingSubscriptionJson: () => Promise<string | null>
     subscribe: (vapidPublicKey: string) => Promise<string>
     unsubscribe: () => Promise<string>
+    onNavigate: (cb: (payloadJson: string) => void) => void
+    navigateTo: (url: string) => boolean
   }
 
   test('detectJson reports secure context, iOS standalone, SW, PushManager and permission without prompting', () => {
@@ -547,5 +549,74 @@ describe('Rune web push bridge', () => {
     expect(reusedSubscribe).toBe(0)
     expect(kept.ok).toBe(true)
     expect(kept.subscription.endpoint).toBe('https://push.example/keep')
+  })
+
+  test('push-navigate messages ack via MessageChannel, buffer pre-boot, and ignore untrusted URLs', () => {
+    let messageHandler: ((event: unknown) => void) | undefined
+    const assigned: string[] = []
+    const bridge = installPushBridge({
+      navigator: {
+        serviceWorker: {
+          addEventListener: (event: string, fn: (event: unknown) => void) => {
+            if (event === 'message') messageHandler = fn
+          }
+        }
+      },
+      location: {
+        origin: 'https://troupe.example',
+        assign: (url: string) => {
+          assigned.push(url)
+        }
+      }
+    })
+    expect(messageHandler).toBeDefined()
+
+    // 1. Message before WASM registers onNavigate is acked immediately and buffered.
+    const preBootAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', hostId: 'host-1', chatId: 'chat-7' },
+      ports: [{ postMessage: (msg: unknown) => preBootAcks.push(msg) }]
+    })
+    expect(preBootAcks).toEqual([{ type: 'troupe:push-navigate-ack' }])
+
+    // 2. Same-origin /rune/?host=...&chat=... url fallback parses params; untrusted URL is ignored.
+    const urlAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', url: '/rune/?host=host-2&chat=chat%2F9' },
+      ports: [{ postMessage: (msg: unknown) => urlAcks.push(msg) }]
+    })
+    expect(urlAcks).toEqual([{ type: 'troupe:push-navigate-ack' }])
+
+    const evilAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', url: 'https://evil.example/?host=host-3&chat=bad' },
+      ports: [{ postMessage: (msg: unknown) => evilAcks.push(msg) }]
+    })
+    expect(evilAcks).toEqual([])
+
+    // 3. Registering onNavigate flushes buffered targets in order, then delivers live messages.
+    const delivered: Array<{ hostId: string | null; chatId: string | null }> = []
+    bridge.onNavigate((json) => delivered.push(JSON.parse(json)))
+    expect(delivered).toEqual([
+      { hostId: 'host-1', chatId: 'chat-7' },
+      { hostId: 'host-2', chatId: 'chat/9' }
+    ])
+
+    const liveAcks: unknown[] = []
+    messageHandler?.({
+      data: { type: 'troupe:push-navigate', hostId: 'host-4', chatId: 'chat-10' },
+      ports: [{ postMessage: (msg: unknown) => liveAcks.push(msg) }]
+    })
+    expect(liveAcks).toEqual([{ type: 'troupe:push-navigate-ack' }])
+    expect(delivered).toEqual([
+      { hostId: 'host-1', chatId: 'chat-7' },
+      { hostId: 'host-2', chatId: 'chat/9' },
+      { hostId: 'host-4', chatId: 'chat-10' }
+    ])
+
+    // 4. navigateTo accepts https URLs and rejects javascript: URLs.
+    expect(bridge.navigateTo('https://host-b.example/rune/?host=host-b&chat=s1')).toBe(true)
+    expect(bridge.navigateTo('javascript:alert(1)')).toBe(false)
+    expect(assigned).toEqual(['https://host-b.example/rune/?host=host-b&chat=s1'])
   })
 })

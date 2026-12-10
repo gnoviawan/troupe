@@ -1,5 +1,6 @@
 //! Notifications settings controls for Web Push (web) and notification content privacy
 //! (web + native desktop). Native desktop never renders browser `PushManager` controls.
+//! While subscribed on web, the checkbox reflects only the host-confirmed privacy value.
 
 use rune::{El, col, row, text};
 use theme::Tokens;
@@ -8,9 +9,7 @@ use ui::settings::{Tone, switch_row_with, toned_notice};
 use ui::type_::sans;
 
 use crate::State;
-use crate::push::{
-    DESCRIPTION_HIDE_CONTENT, LABEL_HIDE_CONTENT, LABEL_TOGGLE, PushStatus, SubscribeKind,
-};
+use crate::push::{DESCRIPTION_HIDE_CONTENT, LABEL_HIDE_CONTENT, LABEL_TOGGLE, PushStatus};
 
 /// Extra rows for `notifications-card` and any status/error notices shown beneath it.
 pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
@@ -49,6 +48,8 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
         {
             notices.push(toned_notice(t, "push-error-notice", Tone::Danger, error));
         }
+    } else if let Some(error) = s.push.error.as_deref() {
+        notices.push(toned_notice(t, "push-error-notice", Tone::Danger, error));
     }
 
     let hide_disabled = matches!(
@@ -61,19 +62,20 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
             | PushStatus::Subscribing
             | PushStatus::Unsubscribing
     ) || (status == PushStatus::Denied && s.push.subscription_id.is_some());
-    let hide_pending = s.push.env.is_web
-        && (s.push.hide_content != s.push.confirmed_hide_content
-            || s.push.hide_content_sync_needed
-            || matches!(
-                s.push.subscribe_in_flight,
-                Some(op) if op.kind == SubscribeKind::PrivacyUpdate
-            ));
-    let hide_description = if hide_pending {
-        "Updating notification privacy on the host…"
+
+    let displayed_checked = s.push.displayed_hide_content();
+    let hide_description = if s.push.env.is_web && s.push.subscription_id.is_some() {
+        if s.push.subscribe_in_flight.is_some() || s.push.hide_content_sync_needed {
+            "Updating notification privacy on the host…"
+        } else if s.push.confirmed_hide_content.is_none() {
+            "Notification privacy is not yet confirmed by the host. Select to retry."
+        } else {
+            DESCRIPTION_HIDE_CONTENT
+        }
     } else {
         DESCRIPTION_HIDE_CONTENT
     };
-    rows.push(hide_content_row(t, s.push.hide_content, hide_description, hide_disabled));
+    rows.push(hide_content_row(t, displayed_checked, hide_description, hide_disabled));
 
     (rows, notices)
 }

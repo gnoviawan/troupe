@@ -1,23 +1,91 @@
 //! Tests for Rune Web Push state machine, protocol wiring, privacy-safe native notifications,
 //! settings UI, and deep-link handling.
 
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use client::ws::{AuthenticatedReply, Command, Output};
 use model::notify::{Notice, Target};
+use model::remote::{SavedHost, SavedHostRoute, SavedRouteSource};
 use model::workspace::Tab;
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{AuthHost, PushKeys, PushSubscription, WsError, WsRequestType};
+use troupe_protocol::ws::{
+    AuthHost, PushKeys, PushSubscription, RouteKind, WsError, WsRequestType,
+};
 
 use crate::State;
-use crate::tests::{loaded, present, read_reply, runtime_with, showing_alpha, tap};
 use crate::push::{
     ActiveSubscription, DeviceApproval, HIDDEN_BODY_FINISHED, HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE,
     MSG_DENIED, MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF,
     MSG_REJECTED, MSG_REVOKED, MSG_UNSUPPORTED, PermissionState, PushEnvironment, PushStatus,
     build_deep_link, parse_deep_link, parse_push_payload,
 };
+use crate::push_storage::KeyValueStore;
+use crate::tests::{loaded, present, read_reply, runtime_with, showing_alpha, tap};
 
-fn web_env() -> PushEnvironment {
+#[derive(Default)]
+pub(crate) struct MemoryStore {
+    map: Mutex<BTreeMap<String, String>>,
+    fail_writes: AtomicBool,
+}
+
+impl MemoryStore {
+    pub(crate) fn set_fail_writes(&self, fail: bool) {
+        self.fail_writes.store(fail, Ordering::Relaxed);
+    }
+
+    pub(crate) fn insert_raw(&self, key: &str, value: &str) {
+        self.map.lock().unwrap().insert(key.to_owned(), value.to_owned());
+    }
+
+    pub(crate) fn get_raw(&self, key: &str) -> Option<String> {
+        self.map.lock().unwrap().get(key).cloned()
+    }
+}
+
+impl KeyValueStore for MemoryStore {
+    fn get_item(&self, key: &str) -> Option<String> {
+        self.map.lock().unwrap().get(key).cloned()
+    }
+
+    fn set_item(&self, key: &str, value: &str) -> Result<(), String> {
+        if self.fail_writes.load(Ordering::Relaxed) {
+            return Err("QuotaExceededError".into());
+        }
+        self.map.lock().unwrap().insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn remove_item(&self, key: &str) -> Result<(), String> {
+        if self.fail_writes.load(Ordering::Relaxed) {
+            return Err("QuotaExceededError".into());
+        }
+        self.map.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+pub(crate) fn saved_host(id: &str, url: &str) -> SavedHost {
+    SavedHost {
+        id: id.into(),
+        display_name: format!("Host {id}"),
+        public_spki: format!("spki-{id}"),
+        routes: vec![SavedHostRoute {
+            url: url.into(),
+            kind: RouteKind::Tunnel,
+            source: SavedRouteSource::Advertised,
+            first_seen_at: 1_000,
+            last_seen_at: 2_000,
+        }],
+        archived: false,
+        credentials: None,
+        network_hints: Vec::new(),
+    }
+}
+
+pub(crate) fn web_env() -> PushEnvironment {
     PushEnvironment {
         is_web: true,
         secure_context: true,
@@ -31,7 +99,7 @@ fn web_env() -> PushEnvironment {
     }
 }
 
-fn sample_subscription() -> PushSubscription {
+pub(crate) fn sample_subscription() -> PushSubscription {
     PushSubscription {
         endpoint: "https://push.example/sub/abc".into(),
         keys: PushKeys { p256dh: "p256dh-key".into(), auth: "auth-secret".into() },
@@ -39,10 +107,12 @@ fn sample_subscription() -> PushSubscription {
     }
 }
 
-fn web_state() -> State {
+pub(crate) fn web_state() -> State {
     let mut s = State::default();
     s.push.env = web_env();
     s.push.approval = DeviceApproval::Approved;
+    s.push.store = Arc::new(MemoryStore::default());
+    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     s.first_run.remote_policy = Some("unrestricted".into());
     s
 }
@@ -156,7 +226,8 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
         call: config_call,
         result: Ok(Some(json!({ "publicKey": "vapid-pub-1", "supported": true }))),
     });
-    assert_eq!(s.push.pending_vapid_key.as_deref(), Some("vapid-pub-1"));
+    assert_eq!(s.push.pending_vapid_key, None);
+    assert_eq!(s.push_status(), PushStatus::Subscribing);
 
     s.push_browser_subscribed(sample_subscription(), "https://troupe.example".into());
     assert_eq!(s.sync.sent.len(), 2);
@@ -177,6 +248,8 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
     s.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert_eq!(s.push_status(), PushStatus::On);
     assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
+    assert!(s.push.displayed_hide_content());
 
     // Updating hideContent while On re-subscribes with hideContent: false.
     s.push_set_hide_content(false);
@@ -191,7 +264,8 @@ fn subscribe_sends_push_config_then_push_subscribe_with_hide_content_true() {
     };
     s.apply(Output::Reply { call: privacy_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
+    assert!(!s.push.displayed_hide_content());
 
     // Unsubscribing sends push.unsubscribe with the stored subscription id.
     s.push_toggle();
@@ -254,8 +328,8 @@ fn push_payload_validates_version_builds_deep_link_and_ignores_payload_url() {
     assert_eq!(parsed.tag, "evt-99");
     assert_eq!(parsed.host_id, "host-abc");
     assert_eq!(parsed.chat_id.as_deref(), Some("chat/42"));
-    assert_eq!(parsed.deep_link, "/?host=host-abc&chat=chat%2F42");
-    assert_eq!(build_deep_link("host-abc", None), "/?host=host-abc");
+    assert_eq!(parsed.deep_link, "/rune/?host=host-abc&chat=chat%2F42");
+    assert_eq!(build_deep_link("host-abc", None), "/rune/?host=host-abc");
     assert_ne!(parsed.deep_link, "https://evil.example/phish?steal=1");
 
     // Non-v1 payload is rejected.
@@ -276,13 +350,17 @@ fn push_payload_validates_version_builds_deep_link_and_ignores_payload_url() {
 fn deep_link_parse_handles_host_and_chat_and_ignores_invalid() {
     let link = parse_deep_link("?host=host-1&chat=chat%2F42").expect("valid link");
     assert_eq!(link.host_id.as_deref(), Some("host-1"));
-    assert_eq!(link.chat_id, "chat/42");
+    assert_eq!(link.chat_id.as_deref(), Some("chat/42"));
 
     let hostless = parse_deep_link("?chat=s-7").expect("hostless link");
     assert_eq!(hostless.host_id, None);
-    assert_eq!(hostless.chat_id, "s-7");
+    assert_eq!(hostless.chat_id.as_deref(), Some("s-7"));
 
-    assert_eq!(parse_deep_link("?host=host-1"), None);
+    let host_only = parse_deep_link("?host=host-1").expect("host-only link");
+    assert_eq!(host_only.host_id.as_deref(), Some("host-1"));
+    assert_eq!(host_only.chat_id, None);
+
+    assert_eq!(parse_deep_link("?host=&chat="), None);
     assert_eq!(parse_deep_link(""), None);
 }
 
@@ -435,7 +513,7 @@ fn native_notifications_show_details_when_hide_content_is_off() {
     );
 }
 
-fn open_preferences(s: State) -> Box<Runtime<State>> {
+pub(crate) fn open_preferences(s: State) -> Box<Runtime<State>> {
     let mut rt = Box::new(runtime_with(s, (1280.0, 2000.0)));
     rt.update_if(|s, _| {
         s.open_settings(Some("preferences"));
@@ -446,7 +524,7 @@ fn open_preferences(s: State) -> Box<Runtime<State>> {
     rt
 }
 
-fn shows(rt: &Runtime<State>, words: &str) -> bool {
+pub(crate) fn shows(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements()
         .into_iter()
         .filter(|e| !e.exiting)
@@ -454,7 +532,7 @@ fn shows(rt: &Runtime<State>, words: &str) -> bool {
         .any(|t| t.contains(words))
 }
 
-fn element_by_key(rt: &Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
+pub(crate) fn element_by_key(rt: &Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
     rt.elements()
         .into_iter()
         .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
@@ -704,7 +782,7 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
     s.push.env.permission = PermissionState::Granted;
     s.push_set_hide_content(false);
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, None);
 
     // Subscribe with hideContent: false confirmed by the host.
     s.push_toggle();
@@ -722,12 +800,14 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
         other => panic!("expected push.subscribe, got {other:?}"),
     };
     s.apply(Output::Reply { call: sub_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     s.sync.sent.clear();
 
     // User turns hideContent on, but the host rate-limits the update.
     s.push_set_hide_content(true);
     assert!(s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
+    assert!(!s.push.displayed_hide_content(), "UI shows only confirmed false while pending");
     let update_call = match &s.sync.sent[0] {
         Command::Call { call, kind, payload, .. } => {
             assert_eq!(*kind, WsRequestType::PushSubscribe);
@@ -749,7 +829,8 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
     assert_eq!(s.push_status(), PushStatus::On);
     assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
+    assert!(!s.push.displayed_hide_content());
     assert_eq!(s.push.error.as_deref(), Some("Too many push updates"));
 
     // Retrying succeeds and confirms hideContent: true.
@@ -764,7 +845,8 @@ fn rejected_privacy_update_reverts_hide_content_to_last_confirmed_value() {
     };
     s.apply(Output::Reply { call: retry_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert!(s.push.hide_content);
-    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
+    assert!(s.push.displayed_hide_content());
     assert_eq!(s.push.error, None);
 }
 
@@ -774,6 +856,7 @@ fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_foun
     s.push.env.permission = PermissionState::Granted;
     s.push_set_hide_content(false);
     s.push.subscription_id = Some("sub-42".into());
+    s.push.confirmed_hide_content = Some(false);
     assert_eq!(s.push_status(), PushStatus::On);
     assert!(s.push.active_subscription.is_none());
 
@@ -781,7 +864,8 @@ fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_foun
     s.push_set_hide_content(true);
     assert!(s.sync.sent.is_empty(), "waits for browser subscription discovery");
     assert!(s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
+    assert!(!s.push.displayed_hide_content());
     assert!(s.push.hide_content_sync_needed);
 
     // Once discovery finishes, Rune immediately sends the deferred privacy update.
@@ -802,7 +886,8 @@ fn privacy_change_before_existing_discovery_reconciles_once_subscription_is_foun
 
     s.apply(Output::Reply { call: reconcile_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert!(s.push.hide_content);
-    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
+    assert!(s.push.displayed_hide_content());
     assert!(!s.push.hide_content_sync_needed);
 }
 
@@ -823,11 +908,11 @@ fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
         other => panic!("expected first push.subscribe, got {other:?}"),
     };
     assert!(s.push.hide_content);
-    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
 
     // After the first write replies, Rune immediately dispatches the newer choice (true).
     s.apply(Output::Reply { call: first_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert_eq!(s.sync.sent.len(), 2);
     let second_call = match &s.sync.sent[1] {
         Command::Call { call, kind, payload, .. } => {
@@ -840,7 +925,7 @@ fn rapid_privacy_toggles_serialize_push_subscribe_writes_in_order() {
 
     s.apply(Output::Reply { call: second_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert!(s.push.hide_content);
-    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
     assert!(s.push.subscribe_in_flight.is_none());
     assert_eq!(s.sync.sent.len(), 2);
 }
@@ -852,13 +937,14 @@ fn privacy_change_reverts_and_reports_error_when_existing_discovery_exhausts_ret
     s.push.env.permission = PermissionState::Granted;
     s.push_set_hide_content(false);
     s.push.subscription_id = Some("sub-42".into());
+    s.push.confirmed_hide_content = Some(false);
     assert_eq!(s.push_status(), PushStatus::On);
     assert!(s.push.active_subscription.is_none());
 
     // User turns hideContent on before discovery resolves.
     s.push_set_hide_content(true);
     assert!(s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert!(s.push.hide_content_sync_needed);
 
     // First lookup failure schedules an automatic retry without reverting yet.
@@ -875,7 +961,7 @@ fn privacy_change_reverts_and_reports_error_when_existing_discovery_exhausts_ret
     assert_eq!(s.push_status(), PushStatus::On);
     assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert!(!s.push.hide_content_sync_needed);
     assert!(s.push.existing_lookup_failed);
     assert_eq!(
@@ -906,7 +992,7 @@ fn privacy_change_reverts_and_reports_error_when_existing_discovery_exhausts_ret
     };
     s.apply(Output::Reply { call: retry_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
     assert!(s.push.hide_content);
-    assert!(s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(true));
     assert!(!s.push.hide_content_sync_needed);
     assert_eq!(s.push.error, None);
 }
@@ -917,11 +1003,12 @@ fn privacy_change_reverts_when_permission_not_granted_and_no_active_subscription
     s.push.env.permission = PermissionState::Default;
     s.push_set_hide_content(false);
     s.push.subscription_id = Some("sub-42".into());
+    s.push.confirmed_hide_content = Some(false);
     assert_eq!(s.push_status(), PushStatus::On);
 
     s.push_set_hide_content(true);
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert!(!s.push.hide_content_sync_needed);
     assert_eq!(
         s.push.error.as_deref(),
@@ -936,13 +1023,14 @@ fn privacy_change_reverts_when_permission_denied_with_stored_subscription() {
     let mut s = web_state();
     s.push_set_hide_content(false);
     s.push.subscription_id = Some("sub-42".into());
+    s.push.confirmed_hide_content = Some(false);
     s.push.env.permission = PermissionState::Denied;
     assert_eq!(s.push_status(), PushStatus::Denied);
 
     // Must not confirm hideContent=true locally while a stored host subscription exists.
     s.push_set_hide_content(true);
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     assert!(!s.push.hide_content_sync_needed);
     assert_eq!(s.push.subscription_id.as_deref(), Some("sub-42"));
     assert_eq!(
@@ -954,10 +1042,11 @@ fn privacy_change_reverts_when_permission_denied_with_stored_subscription() {
 
     // Without a stored subscription, Denied still allows updating the local default.
     s.push.subscription_id = None;
+    s.push.confirmed_hide_content = None;
     s.push.error = None;
     s.push_set_hide_content(true);
     assert!(s.push.hide_content);
-    assert!(s.push.confirmed_hide_content);
+    assert!(s.push.displayed_hide_content());
     assert_eq!(s.push.error, None);
 }
 
@@ -977,7 +1066,7 @@ fn failed_unsubscribe_restores_last_confirmed_hide_content() {
 
     // First privacy update settles with hideContent=false, then unsubscribe starts and fails.
     s.apply(Output::Reply { call: first_call, result: Ok(Some(json!({ "id": "sub-42" }))) });
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
     let unsub_call = match &s.sync.sent[1] {
         Command::Call { call, kind, .. } => {
             assert_eq!(*kind, WsRequestType::PushUnsubscribe);
@@ -997,7 +1086,8 @@ fn failed_unsubscribe_restores_last_confirmed_hide_content() {
     // Returning to On must restore the host-confirmed false value rather than showing checked.
     assert_eq!(s.push_status(), PushStatus::On);
     assert!(!s.push.hide_content);
-    assert!(!s.push.confirmed_hide_content);
+    assert_eq!(s.push.confirmed_hide_content, Some(false));
+    assert!(!s.push.displayed_hide_content());
     assert_eq!(s.push.error.as_deref(), Some("storage busy"));
 }
 
@@ -1007,6 +1097,8 @@ fn pending_privacy_update_shows_pending_description_in_settings() {
     s.push.env = web_env();
     s.push.env.permission = PermissionState::Granted;
     s.push.approval = DeviceApproval::Approved;
+    s.push.store = Arc::new(MemoryStore::default());
+    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     s.first_run.remote_policy = Some("unrestricted".into());
     s.push.subscription_id = Some("sub-42".into());
     s.push.active_subscription = Some(ActiveSubscription {
@@ -1014,8 +1106,9 @@ fn pending_privacy_update_shows_pending_description_in_settings() {
         origin: "https://troupe.example".into(),
     });
     s.push.hide_content = false;
-    s.push.confirmed_hide_content = false;
+    s.push.confirmed_hide_content = Some(false);
     s.push_set_hide_content(true);
+    assert!(!s.push.displayed_hide_content());
     let rt = open_preferences(s);
     assert!(shows(&rt, "Updating notification privacy on the host…"));
 }

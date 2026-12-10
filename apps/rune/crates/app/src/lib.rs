@@ -242,10 +242,15 @@ mod notify;
 #[cfg(test)]
 mod notify_tests;
 mod push;
+mod push_deep_link;
 mod push_platform;
+mod push_state;
+mod push_storage;
 mod push_view;
 #[cfg(test)]
 mod push_tests;
+#[cfg(test)]
+mod push_resilience_tests;
 mod palette;
 mod palette_launch;
 mod phone;
@@ -911,7 +916,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.prune_thumbs();
     let (notified, next_notify) = state.notify_tick(now, tx.window_visible());
     changed |= notified;
-    changed |= state.push_tick();
+    let (push_changed, next_push) = state.push_tick(now);
+    changed |= push_changed;
+    if let Some(at) = next_push {
+        tx.wake_at(at);
+    }
     let (lifecycle, next_lifecycle) = state.lifecycle_tick(now);
     changed |= lifecycle;
     let (retried, next_retry) = state.fire_retries(now);
