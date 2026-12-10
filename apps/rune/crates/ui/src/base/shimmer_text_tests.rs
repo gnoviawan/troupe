@@ -85,3 +85,20 @@ fn the_bright_copy_shows_while_motion_runs() {
     let (_, lit) = texts(&rt);
     assert!(lit.opacity > 0.99, "the bright copy draws ({})", lit.opacity);
 }
+
+/// A label wider than its box cuts with "…" inside it, and the bright copy cuts at the same
+/// width, so a long running command never pushes past its row.
+#[test]
+fn a_long_label_truncates_inside_a_narrow_row() {
+    fn narrow(_: &S, cx: &mut Cx<S>) -> El {
+        sync_reduced_motion(cx.is_reduced_motion());
+        let t = theme::tokens("termul", true);
+        col().px(40.0).py(40.0).child(rune::row().w(80.0).child(rune::row().grow(1.0).min_w(0.0).child(shimmer_text(t, LABEL, crate::type_::TEXT_SM, false))))
+    }
+    let mut rt = Runtime::new(S::default(), narrow, (600.0, 200.0), Env::new(true, 1.0));
+    rt.frame(1.0 / 60.0);
+    let (base, lit) = texts(&rt);
+    assert!(base.rect[2] <= 80.5, "the label cuts inside its 80 pt row ({:?})", base.rect);
+    assert!((lit.rect[2] - base.rect[2]).abs() < 0.5, "the copy {:?} cuts where the label {:?} does", lit.rect, base.rect);
+    assert!((band(&rt).rect[2] - base.rect[2] * BAND).abs() < 0.5, "the band spans four fifths of the box");
+}

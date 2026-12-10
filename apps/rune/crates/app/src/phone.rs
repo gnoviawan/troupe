@@ -477,6 +477,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
             text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
                 .key("phone-chat-search")
                 .single_line()
+                .align_y(rune::Align::Center)
                 .label("Search chats")
                 .placeholder("Search chats…".to_owned(), c.muted_foreground)
                 .color(c.foreground)
@@ -677,6 +678,11 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 }),
         )
         .child(new_chat);
+    let host_row = el()
+        .w_full()
+        .px(8.0)
+        .pb(4.0)
+        .child(crate::host_switcher_view::row_trigger(s, t, crate::host_switcher::DRAWER_TRIGGER_KEY));
     col()
         .key(DRAWER)
         .role("dialog")
@@ -684,6 +690,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(c.background)
         .child(head)
+        .child(host_row)
         .child(tabs)
         .child(if section == Section::Chats {
             search

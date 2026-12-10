@@ -571,6 +571,40 @@ fn settings_notifications_ready_state_renders_and_handles_gestures() {
 }
 
 #[test]
+fn unconfirmed_privacy_checkbox_retries_the_desired_value_not_its_inverse() {
+    let mut s = loaded();
+    s.push.env = web_env();
+    s.push.env.permission = PermissionState::Granted;
+    s.push.approval = DeviceApproval::Approved;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    // Reload with the host's stored subscription but no confirmation yet. The user's desired
+    // (and stored) privacy value is false, so the unconfirmed checkbox renders unchecked.
+    s.push.subscription_id = Some("sub-42".into());
+    s.push.confirmed_hide_content = None;
+    s.push.hide_content = false;
+    s.push.error = None;
+    s.sync.sent.clear();
+    let mut rt = open_preferences(s);
+    assert!(!rt.state.push.displayed_hide_content(), "unconfirmed subscription shows unchecked");
+    assert!(shows(
+        &rt,
+        "Notification privacy is not yet confirmed by the host. Select to retry."
+    ));
+
+    // One click on the unchecked box must submit the desired false, never its inverse true.
+    tap(&mut rt, "push-hide-content");
+    assert!(!rt.state.push.hide_content);
+    match &rt.state.sync.sent[0] {
+        Command::Call { kind, payload, .. } => {
+            assert_eq!(*kind, WsRequestType::PushSubscribe);
+            assert_eq!(payload["hideContent"], json!(false));
+        }
+        other => panic!("expected retry push.subscribe, got {other:?}"),
+    }
+}
+
+#[test]
 fn settings_notifications_insecure_state_renders_exact_wording() {
     let mut s = loaded();
     s.push.env = web_env();

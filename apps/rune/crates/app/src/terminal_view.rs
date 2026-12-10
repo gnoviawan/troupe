@@ -132,6 +132,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
     let field = text_input(&find.edit, mono(13.0, 400.0, 18.0))
         .key(find_field_key(id))
         .single_line()
+        .align_y(rune::Align::Center)
         .label("Find in terminal".to_owned())
         .placeholder("Find".to_owned(), c.muted_foreground)
         .color(c.foreground)

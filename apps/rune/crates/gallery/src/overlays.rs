@@ -432,6 +432,7 @@ pub fn floating(c: &Ctx) -> El {
                 .placeholder("Search branches", t.colors.muted_foreground)
                 .color(t.colors.foreground)
                 .single_line()
+                .align_y(rune::Align::Center)
                 .grow(1.0)
                 .no_focus_ring()
                 .autofocus()

@@ -1,7 +1,7 @@
 //! Persistent per-host offline chat cache for Rune (Finding 3).
 //!
 //! - On web (`wasm32`), reads and writes the shared `troupe-remote-v1` IndexedDB `chats` store
-//!   via `globalThis.TROUPE_CHAT_CACHE`, using the same `SessionPayload` JSON shape as React's
+//!   via `globalThis.TROUPE_OFFLINE_CHATS`, using the same `SessionPayload` JSON shape as React's
 //!   `src/renderer/lib/offline-chat-cache.ts` so either client can hydrate chats cached by the other.
 //! - On native desktop, stores per-host snapshots atomically with owner-only (`0600`/`0700`) files
 //!   under `<data_dir>/remote/chat-cache/`.
@@ -66,7 +66,7 @@ pub struct BrowserChatCacheStore;
 #[cfg(target_arch = "wasm32")]
 impl BrowserChatCacheStore {
     fn bridge_obj() -> Option<wasm_bindgen::JsValue> {
-        js_sys::Reflect::get(&js_sys::global(), &wasm_bindgen::JsValue::from_str("TROUPE_CHAT_CACHE"))
+        js_sys::Reflect::get(&js_sys::global(), &wasm_bindgen::JsValue::from_str("TROUPE_OFFLINE_CHATS"))
             .ok()
             .filter(|v| !v.is_undefined() && !v.is_null())
     }
@@ -94,7 +94,7 @@ impl ChatCacheStore for BrowserChatCacheStore {
         let func = js_sys::Reflect::get(&obj, &JsValue::from_str("put"))
             .ok()
             .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
-            .ok_or_else(|| "TROUPE_CHAT_CACHE.put is unavailable".to_owned())?;
+            .ok_or_else(|| "TROUPE_OFFLINE_CHATS.put is unavailable".to_owned())?;
         let accepted = func
             .call3(
                 &obj,
@@ -102,11 +102,11 @@ impl ChatCacheStore for BrowserChatCacheStore {
                 &JsValue::from_str(chat_id),
                 &JsValue::from_str(payload_json),
             )
-            .map_err(|_| "TROUPE_CHAT_CACHE.put failed".to_owned())?
+            .map_err(|_| "TROUPE_OFFLINE_CHATS.put failed".to_owned())?
             .as_bool()
             .unwrap_or(false);
         if !accepted {
-            return Err("TROUPE_CHAT_CACHE.put rejected snapshot (over byte budget)".to_owned());
+            return Err("TROUPE_OFFLINE_CHATS.put rejected snapshot (over byte budget)".to_owned());
         }
         Ok(())
     }
@@ -119,9 +119,9 @@ impl ChatCacheStore for BrowserChatCacheStore {
         let func = js_sys::Reflect::get(&obj, &JsValue::from_str("remove"))
             .ok()
             .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
-            .ok_or_else(|| "TROUPE_CHAT_CACHE.remove is unavailable".to_owned())?;
+            .ok_or_else(|| "TROUPE_OFFLINE_CHATS.remove is unavailable".to_owned())?;
         func.call2(&obj, &JsValue::from_str(host_id), &JsValue::from_str(chat_id))
-            .map_err(|_| "TROUPE_CHAT_CACHE.remove failed".to_owned())?;
+            .map_err(|_| "TROUPE_OFFLINE_CHATS.remove failed".to_owned())?;
         Ok(())
     }
 }

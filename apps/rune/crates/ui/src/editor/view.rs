@@ -768,6 +768,7 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, e
     text_input(edit, sans(12.0, 400.0, 16.0))
         .key(field_key(path, which))
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(label.to_owned(), c.muted_foreground)
         .color(c.foreground)

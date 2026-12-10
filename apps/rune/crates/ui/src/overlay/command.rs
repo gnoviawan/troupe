@@ -110,6 +110,7 @@ impl<'a> Command<'a> {
             .placeholder(self.placeholder.clone(), c.muted_foreground)
             .color(c.foreground)
             .single_line()
+            .align_y(rune::Align::Center)
             .grow(1.0)
             .no_focus_ring();
         if let Some(h) = self.edit_handler {

@@ -68,3 +68,13 @@ fn a_long_colon_separated_run_scans_in_linear_time() {
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
 }
+
+/// A slash between words in prose ("Page / board" in a table header) is no path: it linked as
+/// `/` and opening it toasted "Path is a directory, not a file: /".
+#[test]
+fn a_lone_slash_in_prose_is_not_a_path() {
+    assert_eq!(found("Page / board"), Vec::<&str>::new());
+    assert_eq!(found("Design System / FileField and ~/ or \\ alone"), Vec::<&str>::new());
+    assert_eq!(found("see /usr/bin/env and ~/x.rs"), ["/usr/bin/env", "~/x.rs"], "a rooted path with segments still links");
+    assert_eq!(link_file_paths("| Page / board | pdf |"), "| Page / board | pdf |");
+}

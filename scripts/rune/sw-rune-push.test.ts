@@ -315,4 +315,32 @@ describe('public/sw.js Rune offline shell and push deep links', () => {
       }
     ])
   })
+
+  it('broadcasts push-received eventId only to same-origin window clients for dedupe', async () => {
+    const worker = loadWorker()
+    const sameOrigin = { url: `${ORIGIN}/rune/`, postMessage: vi.fn() }
+    const foreign = { url: 'https://other.example/', postMessage: vi.fn() }
+    worker.setWindowClients([foreign, sameOrigin])
+
+    await worker.fire('push', {
+      data: {
+        json: () => ({
+          v: 1,
+          eventId: 'turn-77',
+          hostId: 'host-1',
+          chatId: 'chat-1',
+          kind: 'turn-finished',
+          title: 'Troupe',
+          body: 'An agent finished'
+        })
+      }
+    })
+
+    expect(sameOrigin.postMessage).toHaveBeenCalledWith({
+      type: 'troupe:push-received',
+      eventId: 'turn-77'
+    })
+    expect(foreign.postMessage).not.toHaveBeenCalled()
+    expect(worker.shownNotifications).toHaveLength(1)
+  })
 })

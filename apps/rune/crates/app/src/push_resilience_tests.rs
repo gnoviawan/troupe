@@ -816,6 +816,82 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
 }
 
 #[test]
+fn cold_online_deep_link_waits_for_connect_and_opens_live_chat() {
+    let dir = unique_temp_dir("cold-online");
+    let cache = Arc::new(NativeChatCacheStore::for_dir(dir.clone()));
+    let store = Arc::new(MemoryStore::default());
+    cache
+        .put_json(
+            "host-1",
+            "s1",
+            &json!({
+                "metadata": {
+                    "id": "s1",
+                    "agentId": "claude",
+                    "title": "Release train",
+                    "projectId": "p-a",
+                    "createdAt": 1700000000000.0,
+                    "lastActivityAt": 1700000001000.0,
+                    "messageCount": 1,
+                    "status": "closed"
+                },
+                "messages": [{
+                    "id": "m1",
+                    "role": "agent",
+                    "blocks": [{ "type": "text", "text": "Deployed cleanly" }],
+                    "streaming": false,
+                    "timestamp": 1700000001000.0
+                }]
+            })
+            .to_string(),
+        )
+        .expect("seed cached snapshot");
+
+    // A cold launch parses the link before `connect`, so the link state is the boot `Stopped`.
+    let mut cold = State::default();
+    cold.push.env = web_env();
+    cold.push.store = store;
+    cold.push.chat_cache = cache.clone();
+    cold.remote_host = None;
+    cold.status = Status::Stopped;
+    cold.now = 10.0;
+    assert_eq!(cold.status, Status::Stopped, "State::default() is pre-connect");
+
+    // The cached chat exists, but the pre-connect state must not be treated as offline: the link
+    // stays pending, nothing hydrates, and the offline quick view is never applied.
+    cold.push_deep_link_start("?host=host-1&chat=s1");
+    assert!(cold.new_chat.quick.is_none(), "must not open the cached quick view before connect");
+    assert!(!cold.chat.acp.sessions.contains_key("s1"), "must not hydrate before connect");
+    assert!(!cold.chats.is_loaded);
+    let pending = cold.push.pending_deep_link.as_ref().expect("link waits for connect");
+    assert!(!pending.offline_fallback_applied);
+
+    // The bounded tick also leaves a pre-connect link pending.
+    let (changed, _) = cold.deep_link_tick(10.0);
+    assert!(!changed);
+    assert!(cold.new_chat.quick.is_none());
+
+    // The connect attempt succeeds: the same link now resolves to the live workspace chat.
+    cold.apply(Output::Authenticated(AuthenticatedReply {
+        host: Some(auth_host("host-1", "Studio")),
+        ..Default::default()
+    }));
+    assert!(cold.remote_host.is_some(), "the connect attempt authenticated the host");
+    assert_eq!(cold.chat_route.pending.as_deref(), Some("s1"));
+    assert_eq!(cold.route, crate::Route::Workspace);
+    assert!(cold.new_chat.quick.is_none(), "live open must not use the cached quick view");
+    assert!(
+        cold.push
+            .pending_deep_link
+            .as_ref()
+            .is_none_or(|pending| !pending.offline_fallback_applied),
+        "offline_fallback_applied stays false on the live open path"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn browser_unsubscribe_wire_distinguishes_skipped_from_false_failure() {
     assert_eq!(parse_unsubscribe_wire(r#"{"ok":true,"unsubscribed":false,"skipped":true}"#), Ok(()));
     assert_eq!(parse_unsubscribe_wire(r#"{"ok":true,"unsubscribed":true,"skipped":false}"#), Ok(()));
@@ -890,6 +966,7 @@ fn host_validation_errors_are_definite_prewrite_rejections_while_storage_stays_a
         "PUSH_INVALID_AUTH",
         "PUSH_INVALID_ORIGIN",
         "PUSH_INVALID_EXPIRATION",
+        "AUTH_UNAVAILABLE",
     ] {
         let before = s.sync.sent.len();
         s.push_set_hide_content(false);

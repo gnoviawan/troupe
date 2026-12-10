@@ -125,6 +125,15 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
+        // Paginated `get_session_payload_before` replies carry only an older slice (never
+        // a full session snapshot); cache only full `get_session_payload` replies so a
+        // page never shrinks or overwrites a cached full transcript.
+        if !page
+            && let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
+                (&effect, &outcome)
+        {
+            self.cache_session_payload(session_id, payload);
+        }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
         if let Some(session_id) = opened.filter(|_| found) {
             self.follow_history(&session_id);

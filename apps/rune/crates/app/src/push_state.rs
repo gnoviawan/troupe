@@ -408,5 +408,6 @@ pub(crate) fn is_definite_prewrite_rejection(code: &str) -> bool {
             | "PUSH_LIMIT"
             | "POLICY_DISABLED"
             | "AUTH_HOST_UNKNOWN"
+            | "AUTH_UNAVAILABLE"
     )
 }

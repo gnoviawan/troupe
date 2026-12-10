@@ -282,6 +282,9 @@ impl State {
         self.chat.selection.drop_held();
         self.chat.selection.hover = false;
         tx.clear_text_selection();
+        // The Notes panel follows the active pane's chat, so the saved chat's pane becomes the
+        // active one and the panel shows the new note.
+        self.focus_chat_pane(&held.session);
         self.confirm_note_saved(&held.session);
         Saved::Written
     }

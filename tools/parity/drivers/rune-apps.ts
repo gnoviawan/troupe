@@ -146,6 +146,8 @@ export const RUNE_SHELL_SURFACES: ReadonlySet<string> = new Set([
   'snapshots.delete',
   'snapshots.restore',
   'dialogs.report-bug',
+  'remote.host-switcher',
+  'remote.host-remove',
   'automations.inspector-fields',
   'automations.template-suggestions',
   'explorer.inline-name',

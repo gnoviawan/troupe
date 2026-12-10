@@ -615,16 +615,41 @@ self.addEventListener('push', (event) => {
     return
   }
   event.waitUntil(
-    self.registration.showNotification(parsed.title, {
-      body: parsed.body,
-      tag: parsed.tag,
-      data: {
-        eventId: parsed.eventId,
-        hostId: parsed.hostId,
-        chatId: parsed.chatId,
-        kind: parsed.kind
+    (async () => {
+      // Tell open same-origin windows which eventId arrived via push so local chat
+      // notifications can dedupe against it in addition to OS tag matching. This is the
+      // React p3 contract; keeping it additive here means a React client open online is not
+      // notified twice for the same event.
+      if (self.clients && typeof self.clients.matchAll === 'function') {
+        try {
+          const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+          for (const client of list) {
+            try {
+              if (
+                new URL(client.url).origin === self.location.origin &&
+                typeof client.postMessage === 'function'
+              ) {
+                client.postMessage({ type: 'troupe:push-received', eventId: parsed.eventId })
+              }
+            } catch {
+              // Ignore detached clients or unparseable URLs.
+            }
+          }
+        } catch {
+          // Dedupe broadcast is best-effort; still show the notification.
+        }
       }
-    })
+      await self.registration.showNotification(parsed.title, {
+        body: parsed.body,
+        tag: parsed.tag,
+        data: {
+          eventId: parsed.eventId,
+          hostId: parsed.hostId,
+          chatId: parsed.chatId,
+          kind: parsed.kind
+        }
+      })
+    })()
   )
 })
 

@@ -106,7 +106,10 @@ pub fn build_saved_host_deep_link_url(
 }
 
 fn is_host_unreachable(status: &Status) -> bool {
-    matches!(status, Status::HostOffline | Status::Halted { .. } | Status::Stopped)
+    // `Stopped` is the pre-connect boot state (`connection::Channel::from_link` maps it to
+    // "connecting"), so a cold launch must wait for the connect attempt or its bounded
+    // budget before treating a deep link as offline. Only a real failure counts here.
+    matches!(status, Status::HostOffline | Status::Halted { .. })
 }
 
 impl State {

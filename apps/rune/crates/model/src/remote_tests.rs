@@ -325,3 +325,38 @@ fn failure_bypasses_the_dwell() {
 
     assert!(policy.should_switch(&tunnel, &lan, true, 2_001));
 }
+
+#[test]
+fn rename_host_persists_across_reconnect_and_remove_leaves_other_host_untouched() {
+    let mut store = SavedHosts::default();
+    let alpha = AuthHost {
+        id: "host-alpha".into(),
+        display_name: "Home Studio".into(),
+        public_spki: "spki-alpha".into(),
+        generation: 1,
+    };
+    let beta = AuthHost {
+        id: "host-beta".into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "spki-beta".into(),
+        generation: 1,
+    };
+    store.upsert_host(&alpha, &[route("https://alpha.example.com", RouteKind::Tunnel)], 1_000).unwrap();
+    store.upsert_host(&beta, &[route("https://beta.example.com", RouteKind::Tunnel)], 2_000).unwrap();
+
+    let renamed = store.rename_host("host-alpha", "  Studio Mac  ", 3_000).expect("renamed");
+    assert_eq!(renamed.display_name, "Studio Mac");
+    assert!(renamed.custom_display_name);
+    assert!(store.rename_host("host-alpha", "   ", 3_000).is_none());
+
+    let after_reconnect = store
+        .upsert_host(&alpha, &[route("https://alpha.example.com", RouteKind::Tunnel)], 4_000)
+        .unwrap();
+    assert_eq!(after_reconnect.display_name, "Studio Mac");
+    assert_eq!(saved_host_last_seen_at(&after_reconnect), Some(4_000));
+
+    assert!(store.remove_host("host-alpha"));
+    assert!(store.get("host-alpha", 4_000).is_none());
+    let beta_saved = store.get("host-beta", 4_000).expect("beta untouched");
+    assert_eq!(beta_saved.display_name, "Cloud Box");
+}
