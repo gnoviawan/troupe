@@ -207,6 +207,7 @@ impl State {
     /// `rememberNewChatAgent`: the launcher starts new chats on the pick.
     fn onboarding_remember(&mut self, id: String) {
         self.composer.picked = Some(id.clone());
+        self.sync_selected_agent();
         let key = "agents/last-selected";
         self.write(key, json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
     }
