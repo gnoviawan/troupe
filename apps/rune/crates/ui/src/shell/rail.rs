@@ -216,15 +216,29 @@ pub fn rail_button(
         )
 }
 
+/// The room the macOS traffic lights leave the Troupe mark (`TrafficLightClearance`): the
+/// lights' trailing edge (`ChromeInsets::leading`), then a 4 px gap.
+pub const TRAFFIC_LIGHT_GAP: f32 = 4.0;
+/// The mark's box after the traffic lights (`ShellBrandMark`, `size-7`).
+const MARK_BOX: f32 = 28.0;
+
 /// The rail's part of the top row: the Troupe mark centred on the icon column, drag space,
-/// then the collapse toggle 16 px from the edge (expanded only).
-pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>) -> El {
-    let mark = row().w(COLLAPSED_RAIL).h_full().center().child(
+/// then the collapse toggle 16 px from the edge (expanded only). `lights` is how far the macOS
+/// traffic lights reach from the window's left edge (0 elsewhere, in full screen, and while
+/// they are hidden): the expanded header then opens with drag space clear of them, and the
+/// mark follows in its own 28 px box, as React's `RailHeader` does.
+pub fn rail_header(t: &Tokens, collapsed: bool, toggle: Option<El>, lights: f32) -> El {
+    let clear = !collapsed && lights > 0.0;
+    let mark = row().w(if clear { MARK_BOX } else { COLLAPSED_RAIL }).h_full().center().child(
         icon(&TROUPE_MARK, 18.0)
             .color(t.colors.foreground)
             .label("Troupe"),
     );
-    let header = row().w_full().h(TOP_ROW).items_center().child(mark);
+    let mut header = row().key("rail-header").w_full().h(TOP_ROW).items_center();
+    if clear {
+        header = header.child(el().key("rail-traffic-lights").w(lights + TRAFFIC_LIGHT_GAP).h_full().window_drag());
+    }
+    let header = header.child(mark.key("rail-header-mark"));
     match (collapsed, toggle) {
         (false, Some(toggle)) => header
             .child(el().grow(1.0).h_full().window_drag())

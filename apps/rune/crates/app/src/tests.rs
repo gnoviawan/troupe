@@ -374,6 +374,16 @@ fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() 
 
 
 #[test]
+fn a_divider_line_separates_the_rail_from_the_main_area() {
+    let rt = runtime();
+    let rail = rect(&rt, "shell-rail");
+    let row = rect(&rt, "shell-row");
+    let main = rect(&rt, "shell-main");
+    assert_eq!(row[0], rail[0] + rail[2], "the shell row starts at the rail's edge");
+    assert_eq!(main[0], row[0] + 1.0, "the main area leaves the 1 pt divider uncovered");
+}
+
+#[test]
 fn a_chat_tab_reads_host_activity_and_local_unrecoverable_close_as_status() {
     use model::acp::types::SessionStatus;
     use ui::workspace::ChatTabStatus;

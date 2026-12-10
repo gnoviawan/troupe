@@ -28,6 +28,18 @@ pub const TOP_ROW: f32 = 44.0;
 pub const TOOL_STRIP: f32 = 44.0;
 /// Width of the collapsed rail (`w-14`): the icon column sits at x = 28 in both densities.
 pub const COLLAPSED_RAIL: f32 = 56.0;
+/// macOS: where the close button sits (`trafficLightPosition`), in points from the window's
+/// top-left. Rune takes `y` as the button's top, so 15 centres AppKit's 14 pt buttons on the
+/// 44 pt top row (y = 22), the line of the Troupe mark and the rail toggle. x = 22 mirrors the
+/// toggle's 23 pt from the rail's right edge.
+pub const TRAFFIC_LIGHTS: (f32, f32) = (22.0, (TOP_ROW - 14.0) / 2.0);
+
+/// The titlebar the macOS window draws: the shell's top row, with the traffic lights at
+/// [`TRAFFIC_LIGHTS`]. The view sets it with `controls(false)` to hide them.
+pub fn mac_titlebar() -> rune::Titlebar {
+    rune::Titlebar::new(TOP_ROW).traffic_lights(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1)
+}
+
 /// Below this window width the web client shows its phone shell (`MOBILE_WEB_SHELL_MAX_PX`).
 pub const PHONE_MAX_WIDTH: f32 = 767.0;
 
