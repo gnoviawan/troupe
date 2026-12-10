@@ -309,6 +309,8 @@ impl State {
                 worktree_path: None,
                 worktree_branch: None,
                 started_by: None,
+                continued_from: None,
+                absorbed: Vec::new(),
             });
         }
         self.chats.is_loaded = true;
