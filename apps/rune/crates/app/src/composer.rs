@@ -357,13 +357,17 @@ impl State {
                 let chats: Vec<ChatRef> = self
                     .project_of(host)
                     .map(|p| {
-                        self.chats
-                            .of_project(&p)
-                            .filter(|c| c.session_id != skip)
+                        // `projectConversations`: a switched conversation is offered once, and
+                        // not at all from a composer open on any of its sessions.
+                        let now = crate::ids::now_ms().max(0.0) as u64;
+                        self.fold_switched(self.chats.of_project(&p).collect())
+                            .iter()
+                            .filter(|c| !c.shows(skip))
                             .map(|c| ChatRef {
                                 title: c.label().to_owned(),
                                 session_id: c.session_id.clone(),
-                                agent: None,
+                                agent: self.mention_agent_name(&c.session_id),
+                                age: model::remote_cache::format_relative_time_ms(c.last_activity_at.max(0.0) as u64, now),
                             })
                             .collect()
                     })
@@ -947,6 +951,7 @@ impl State {
             draft.history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
+            self.chat.to_end.insert(session.clone());
         }
     }
 

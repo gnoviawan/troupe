@@ -42,7 +42,7 @@ fn square(t: &'static Tokens) -> El {
 /// then "···" when some do not fit. Resting on the list opens the chat peek.
 pub(crate) fn collapsed_chats(s: &State, t: &'static Tokens, project: &Project, chats: &[&Chat], still: bool) -> El {
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(&project.id);
     let hidden = hidden_count(chats.len(), pinned);
     let pid = project.id.clone();
@@ -196,7 +196,8 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     match dragged_from.as_ref().or(s.rail.peek.shown()) {
         Some(Target::Chats(id)) => {
             let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
-            let chats = s.rail_project_chats(project);
+            let folded = s.rail_project_chats(project);
+            let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
             let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
             if chats.is_empty() || hidden {
                 return;

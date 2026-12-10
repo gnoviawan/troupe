@@ -134,7 +134,7 @@ pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
 pub use oneshot::BugReportInput;
-pub use chain::index_entry_from_summary;
+pub use chain::{fold_rows, index_entry_from_summary};
 pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};

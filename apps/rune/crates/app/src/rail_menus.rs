@@ -487,13 +487,27 @@ pub fn chat_reference(s: &State, session_id: &str) -> String {
         format!("Chat ID: {session_id}"),
     ];
     if let Some(pid) = chat.project() {
-        match s.projects.store.projects.iter().find(|p| p.id == pid) {
-            Some(p) => lines.push(format!("Project: {} (ID {pid})", p.name)),
-            None => lines.push(format!("Project: ID {pid}")),
+        let name = s.projects.store.projects.iter().find(|p| p.id == pid).map(|p| p.name.split_whitespace().collect::<Vec<_>>().join(" "));
+        let id = one_line(pid);
+        match name.filter(|n| !n.is_empty()) {
+            Some(name) => lines.push(format!("Project: {name} (ID {id})")),
+            None => lines.push(format!("Project: ID {id}")),
         }
+    }
+    // `resolveChatReference`: the live session's folder, then the index's.
+    let live = s.chat.acp.sessions.get(session_id).and_then(|l| l.rest.get("cwd")).and_then(serde_json::Value::as_str);
+    let indexed = s.chat.acp.session_index.iter().find(|e| e.get("id").and_then(serde_json::Value::as_str) == Some(session_id)).and_then(|e| e.get("cwd")).and_then(serde_json::Value::as_str);
+    if let Some(cwd) = [live, indexed, chat.cwd.as_deref()].into_iter().flatten().find(|c| !c.is_empty()) {
+        lines.push(format!("Folder: {}", one_line(cwd)));
     }
     lines.push("Read it with the Troupe read_chat tool.".to_owned());
     lines.join("\n")
+}
+
+/// `oneLine`: a line break in a folder or id stays on its line, so it never starts a line
+/// such as a second `Chat ID:` an agent follows.
+fn one_line(value: &str) -> String {
+    value.replace('\r', "\\r").replace('\n', "\\n")
 }
 
 /// `ColorPickerPopover`: "Select Color" over nine 24 px swatches on a `card` panel, at the

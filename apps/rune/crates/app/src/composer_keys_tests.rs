@@ -224,7 +224,7 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
     let chat = ui::composer::menu::Item {
         label: "Other".into(),
         description: None,
-        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None }),
+        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }),
     };
     let mut tx = rune::Tx::default();
     rt.state.composer_pick(&host(), &chat, &mut tx);

@@ -160,7 +160,19 @@ impl State {
             if transcript.as_ref().is_some_and(|t| t.partial) {
                 log::warn!("[mention] a mentioned chat's chain is partly unreadable; its context is partial");
             }
-            (transcript, mention_transcript::agent_name_of(acp, id))
+            (transcript, self.mention_agent_name(id))
+        })
+    }
+
+    /// `agentNameOf`: the name of the agent config a chat's index row names. React's index
+    /// holds the host's listed chats too, so a chat never opened here reads its listed row.
+    pub(crate) fn mention_agent_name(&self, session_id: &str) -> Option<String> {
+        let acp = &self.chat.acp;
+        mention_transcript::agent_name_of(acp, session_id).or_else(|| {
+            let row = self.rail.listed.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(session_id))?;
+            let config = row.get("agentConfigId").and_then(Value::as_str).filter(|c| !c.is_empty())?;
+            let named = acp.agent_configs.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(config))?;
+            named.get("name").and_then(Value::as_str).map(str::to_owned)
         })
     }
 }

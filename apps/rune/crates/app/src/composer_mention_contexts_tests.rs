@@ -199,3 +199,18 @@ fn a_second_send_with_new_attachments_supersedes_the_first_and_sends_them() {
     assert!(sent[0].to_string().contains("a.txt"), "with the current attachments: {}", sent[0]);
     assert!(context_text(&sent[0]).contains("User: Fix the build"));
 }
+
+#[test]
+fn the_context_names_the_agent_of_a_chat_never_opened_here() {
+    let (mut s, host) = mentioning();
+    s.chats_listed(Ok(Some(json!([{ "sessionId": "chat-2", "projectId": "p-a", "title": "Build fix", "stableAgentNamespace": "config:scenario", "lastActivityAt": 1.0 }]))));
+    s.chat.acp.agent_configs = vec![json!({ "id": "scenario", "name": "Chat Scenario Agent", "command": "x" }).as_object().cloned().expect("a config")];
+    s.composer_send(&host);
+    let call = tail_reads(&s)[0].0;
+    s.apply(Output::Reply { call, result: Ok(Some(payload())) });
+    let text = context_text(&prompts(&s)[0]);
+    assert!(
+        text.contains("Transcript of the Troupe chat \"Build fix\" with Chat Scenario Agent, attached by the user as context."),
+        "{text}"
+    );
+}

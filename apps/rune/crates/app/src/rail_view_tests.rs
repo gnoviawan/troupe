@@ -215,3 +215,48 @@ fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_dr
     assert!(!chats_chevron(&rt).moving(), "and it lands");
     assert_eq!(listed(&rt), 0);
 }
+
+/// Alpha's chats as the host lists them: (id, title, continues, last activity).
+fn with_listed(rows: &[(&str, &str, Option<&str>, f64)]) -> Runtime<State> {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(projects_frame());
+    let chats: Vec<_> = rows
+        .iter()
+        .map(|(id, title, from, at)| json!({ "sessionId": id, "projectId": "p-a", "title": title, "continuedFrom": from, "createdAt": at, "lastActivityAt": at }))
+        .collect();
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
+    runtime_with(s, (1280.0, 800.0))
+}
+
+#[test]
+fn a_chat_continued_after_an_agent_switch_is_one_row() {
+    let rt = with_listed(&[("chat-1", "after switch", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0), ("chat-2", "Other", None, 5.0)]);
+    assert!(!present(&rt, "rail-chat-chat-0"), "the switched-from session folds into its continuer");
+    assert!(present(&rt, "rail-chat-chat-1"));
+    assert!(present(&rt, "rail-chat-chat-2"));
+    assert_eq!(listed(&rt), 2);
+}
+
+#[test]
+fn a_folded_row_takes_the_newest_real_title_of_its_chain() {
+    let rt = with_listed(&[("chat-1", "Untitled Chat 2", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    assert_eq!(listed(&rt), 1);
+    assert!(label(&rt, "rail-chat-chat-1").is_some_and(|l| l.starts_with("switch test")), "{:?}", label(&rt, "rail-chat-chat-1"));
+}
+
+#[test]
+fn a_live_switch_folds_before_the_host_list_has_the_edge() {
+    let mut rt = with_listed(&[("chat-1", "after switch", None, 20.0), ("chat-0", "switch test", None, 10.0)]);
+    assert_eq!(listed(&rt), 2);
+    rt.update_if(|s, _| {
+        let serde_json::Value::Object(row) = json!({ "id": "chat-1", "projectId": "p-a", "continuedFrom": "chat-0" }) else { unreachable!() };
+        s.chat.acp.session_index.push(row);
+        true
+    });
+    rt.frame(0.016);
+    assert!(!present(&rt, "rail-chat-chat-0"));
+    assert_eq!(listed(&rt), 1);
+}

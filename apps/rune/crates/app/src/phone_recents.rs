@@ -36,7 +36,7 @@ pub(crate) fn open_chat_tabs(s: &State) -> Vec<(String, String)> {
 pub(crate) fn project_groups(s: &State, t: &'static Tokens, chats: Vec<&Chat>) -> Vec<El> {
     let open = open_chat_tabs(s);
     let items: Vec<(&Chat, f64)> = chats.into_iter().map(|c| (c, c.created_at)).collect();
-    let is_open = |c: &&Chat| open.iter().any(|(_, id)| *id == c.session_id);
+    let is_open = |c: &&Chat| open.iter().any(|(_, id)| c.shows(id));
     let now = ids::now_ms();
     let days = ids::days(now);
     let mut out = Vec::new();

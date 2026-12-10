@@ -814,3 +814,61 @@ fn a_running_turn_lights_the_flush_card_too() {
     assert_eq!(beam, card, "the card's beam spans the card");
     assert!(keys.iter().any(|k| k.ends_with("-beam") && !k.ends_with("-card-beam")), "the tray keeps its beam for the foot row: {keys:?}");
 }
+
+/// `chat-1` on screen with a transcript long enough to scroll.
+fn long_chat() -> rune::Runtime<crate::State> {
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    rt.update_if(|s, _| {
+        let messages = (0..60)
+            .map(|n| {
+                let role = if n % 2 == 0 { "user" } else { "agent" };
+                serde_json::from_value(serde_json::json!({
+                    "id": format!("m{n}"), "role": role, "streaming": false, "timestamp": n as f64 * 1000.0, "seq": n as f64,
+                    "blocks": [{ "type": "text", "text": format!("Message {n}, a line of prose long enough to read.") }],
+                }))
+                .expect("a message")
+            })
+            .collect();
+        s.chat.acp.messages.insert("chat-1".into(), messages);
+        s.chat.loaded.insert("chat-1".into());
+        true
+    });
+    for _ in 0..60 {
+        let now = rt.state.now + 1.0 / 60.0;
+        rt.frame(now);
+    }
+    rt
+}
+
+#[test]
+fn a_send_while_scrolled_up_jumps_to_the_newest_message() {
+    let mut rt = long_chat();
+    let scroll = ui::chat::scroll_key("chat-1");
+    assert_eq!(rt.scroll_at_bottom(&scroll), Some(true), "the chat opens at its end");
+    let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(scroll.as_str())).expect("the transcript").rect;
+    for _ in 0..8 {
+        rt.wheel(x + w / 2.0, y + h / 2.0, 300.0);
+        let now = rt.state.now + 1.0 / 60.0;
+        rt.frame(now);
+    }
+    for _ in 0..60 {
+        let now = rt.state.now + 1.0 / 60.0;
+        rt.frame(now);
+    }
+    assert_eq!(rt.scroll_at_bottom(&scroll), Some(false), "the reader scrolled up");
+    assert!(rt.state.chat.reader.is_away("chat-1"));
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|s, _| {
+        s.draft_mut(&host).edit.insert("one more thing");
+        s.composer_send(&host);
+        true
+    });
+    // The app's poll runs the chat tick each frame.
+    rt.update_if(|s, tx| s.chat_tick(tx));
+    for _ in 0..60 {
+        let now = rt.state.now + 1.0 / 60.0;
+        rt.frame(now);
+    }
+    assert_eq!(rt.scroll_at_bottom(&scroll), Some(true), "the send brings the newest message into view");
+    assert!(!rt.state.chat.reader.is_away("chat-1"), "no Scroll to latest is left showing");
+}

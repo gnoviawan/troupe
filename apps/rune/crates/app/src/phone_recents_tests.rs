@@ -724,3 +724,15 @@ fn a_leftover_search_that_hides_the_current_chat_lands_the_drawer_on_close() {
     assert_eq!(drawer_focus("Title c2"), (true, false), "the row is filtered out: Close takes focus");
     assert_eq!(drawer_focus(""), (false, false), "the row is listed: it takes focus, not the search");
 }
+
+#[test]
+fn the_drawer_lists_a_switched_chat_once() {
+    let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
+    let mut list = s.chats.list.clone();
+    list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
+    s.chats.replace(list);
+    let mut rt = runtime_with(s, PHONE);
+    open_drawer(&mut rt);
+    assert!(present(&rt, "recent-c1"));
+    assert!(!present(&rt, "recent-c0"), "the switched-from session folds into its continuer");
+}

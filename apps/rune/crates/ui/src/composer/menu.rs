@@ -36,6 +36,8 @@ pub struct ChatRef {
     pub title: String,
     pub session_id: String,
     pub agent: Option<String>,
+    /// `formatRelativeTimeFromMs` of the chat's last activity.
+    pub age: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -75,7 +75,7 @@ pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune
 
 /// [`chat_icon`]; `collapsed` (the collapsed rail) drops a big stack's "+N".
 pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune::Color, size: f32, phone: bool, collapsed: bool) -> El {
-    let agents = s.chat_agents(&chat.session_id);
+    let agents = s.row_agents(chat);
     if agents.len() < 2 {
         let data = crate::agent_icons::chat_data(s, &chat.session_id);
         return row().size(14.0, 14.0).shrink().center().child(crate::agent_icons::view(s, t, &data, size));
@@ -98,7 +98,7 @@ pub(crate) fn chat_facts(s: &State, chat: &Chat) -> ChatFacts {
     ChatFacts {
         state: s.chat_live_state(&chat.session_id),
         started_by: s.chat_started_by(&chat.session_id),
-        agents: s.chat_agents(&chat.session_id).len(),
+        agents: s.row_agents(chat).len(),
         age: ids::age(ids::now_ms(), chat.last_activity_at),
     }
 }
