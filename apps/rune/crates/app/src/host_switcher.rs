@@ -461,6 +461,9 @@ impl State {
     }
 
     pub fn toggle_archive_host(&mut self, host_id: &str) {
+        // React clears `actionError` when an archive starts (`handleToggleArchive`),
+        // so a stale failure never stays visible while the new write is pending.
+        self.host_switcher.action_error = None;
         if host_id == LOCAL_HOST_ID {
             return;
         }

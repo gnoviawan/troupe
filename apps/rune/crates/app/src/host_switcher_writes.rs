@@ -100,7 +100,12 @@ impl State {
     /// Re-apply a durably persisted mutation to live state, mirror it onto the
     /// active host record, and clear the action's error state. Re-applying by
     /// value keeps concurrent rename/archive writes from clobbering each other.
-    fn adopt_host_write(&mut self, kind: HostWriteKind, host_id: &str, persisted: &SavedHost) {
+    pub(crate) fn adopt_host_write(
+        &mut self,
+        kind: HostWriteKind,
+        host_id: &str,
+        persisted: &SavedHost,
+    ) {
         let now = self.host_switcher_now_ms();
         match kind {
             HostWriteKind::Rename => {
@@ -128,6 +133,16 @@ impl State {
         }
         if self.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
             self.remote_host = self.remote_hosts.get(host_id, now);
+        }
+        // A concurrent save of the pre-mutation record (a route merge or a
+        // reconnect upsert) can still be queued behind this durable write on
+        // web, where the bridge serializes puts; when adoption left the live
+        // record ahead of the saved one, persist it again so the newest record
+        // lands last. On desktop the whole-map `try_save` already covered it.
+        if let Some(live) = self.remote_hosts.get(host_id, now)
+            && live != *persisted
+        {
+            remote_hosts::save_host(&self.remote_hosts, &live);
         }
     }
 

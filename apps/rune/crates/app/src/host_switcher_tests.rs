@@ -12,6 +12,7 @@ use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsRequestType
 
 use crate::State;
 use crate::host_switcher::{HostReachability, TRIGGER_KEY};
+use crate::host_switcher_writes::HostWriteKind;
 use crate::tests::{loaded, present, runtime_with, tap};
 
 const NOW: u64 = 1_700_000_000_000;
@@ -31,6 +32,14 @@ fn tunnel_route(url: &str) -> Route {
         kind: RouteKind::Tunnel,
         source: RouteSource::Advertised,
     }
+}
+
+fn rect_y(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .rect[1]
 }
 
 fn seeded_state(desktop: bool, active_host_id: &str) -> (State, Arc<MemoryDeviceStore>) {
@@ -803,6 +812,171 @@ fn remove_deletes_chat_payload_dir_and_push_prefs_before_the_saved_host_record()
     );
     assert!(crate::remote_hosts::load().get("host-beta", NOW).is_none());
     assert!(crate::remote_hosts::load().get("host-alpha", NOW).is_some());
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remove_keeps_the_saved_host_when_the_chat_payload_dir_delete_fails() {
+    struct FailingChatCache;
+    impl crate::offline_chat_cache::ChatCacheStore for FailingChatCache {
+        fn get_json(&self, _host_id: &str, _chat_id: &str) -> Option<String> {
+            None
+        }
+        fn put_json(&self, _host_id: &str, _chat_id: &str, _payload_json: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn remove(&self, _host_id: &str, _chat_id: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete_host(&self, _host_id: &str) -> Result<(), String> {
+            Err("chat cache dir locked".into())
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("troupe-v1b-remove-cache-fail-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.push.chat_cache = Arc::new(FailingChatCache);
+    crate::remote_hosts::save(&s.remote_hosts);
+    crate::remote_hosts::save_offline_chats(&s.offline_chats);
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-beta");
+    tap(&mut rt, "confirm");
+
+    // The payload-dir delete fails before the saved record is touched, so the
+    // host survives for retry and the exact React error string is shown.
+    assert!(present(&rt, "host-remove-dialog"));
+    assert_eq!(
+        rt.state.host_switcher.remove_error.as_deref(),
+        Some("Could not remove cached chats for this host. The host was kept so you can try again.")
+    );
+    assert!(rt.state.remote_hosts.get("host-beta", NOW).is_some());
+    assert!(crate::remote_hosts::load().get("host-beta", NOW).is_some());
+    assert!(rt.state.host_switcher.switched_hosts.is_empty());
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remove_keeps_the_saved_host_when_push_prefs_clear_fails() {
+    let root = std::env::temp_dir().join(format!("troupe-v1b-remove-push-fail-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+    let cache_root = root.join("chat-cache");
+
+    let (mut s, store) = seeded_state(false, "host-alpha");
+    s.push.chat_cache = Arc::new(crate::offline_chat_cache::NativeChatCacheStore::for_dir(
+        cache_root.clone(),
+    ));
+    let memory = Arc::new(crate::push_tests::MemoryStore::default());
+    s.push.store = memory.clone();
+
+    // Seed the push prefs removal must clear, plus a payload dir that deletes
+    // successfully first, so the failure lands exactly on the prefs step.
+    crate::push_storage::write_subscription(
+        &*memory,
+        &crate::push_storage::StoredPushSubscription {
+            host_id: "host-beta".into(),
+            id: "sub-host-beta".into(),
+            endpoint: "https://push.example.com/host-beta".into(),
+            hide_content: false,
+            public_key: None,
+            host_name: None,
+            superseded_by_host_id: None,
+            superseded_by_host_name: None,
+        },
+    )
+    .unwrap();
+    s.push.chat_cache.put_json("host-beta", "chat-9", "{}").unwrap();
+    crate::remote_hosts::save(&s.remote_hosts);
+    crate::remote_hosts::save_offline_chats(&s.offline_chats);
+    client::device::native_file::save_credential(&file, "host-beta", &store.load("host-beta").unwrap());
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    memory.set_fail_writes(true);
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remove-host-beta");
+    tap(&mut rt, "confirm");
+
+    assert!(present(&rt, "host-remove-dialog"));
+    assert_eq!(
+        rt.state.host_switcher.remove_error.as_deref(),
+        Some("Could not clear local data for this host. The host was kept so you can try again.")
+    );
+    assert!(rt.state.remote_hosts.get("host-beta", NOW).is_some());
+    assert!(crate::remote_hosts::load().get("host-beta", NOW).is_some());
+    assert!(rt.state.host_switcher.switched_hosts.is_empty());
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn adopted_host_write_is_saved_again_when_the_live_record_moved_on() {
+    let root = std::env::temp_dir().join(format!("troupe-v1b-adopt-resave-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    crate::remote_hosts::save(&s.remote_hosts);
+
+    // The durable write saved the renamed record; while it was in flight the
+    // live record moved on (a concurrent archive toggle on the same host), so
+    // adoption must persist again or a queued stale save wins on web.
+    let mut pending = s.remote_hosts.clone();
+    let persisted = pending.rename_host("host-alpha", "Studio Rack", NOW).unwrap();
+    let _ = s.remote_hosts.set_archived("host-alpha", true, NOW);
+
+    s.adopt_host_write(HostWriteKind::Rename, "host-alpha", &persisted);
+
+    let live = s.remote_hosts.get("host-alpha", NOW).unwrap();
+    assert_eq!(live.display_name, "Studio Rack");
+    assert!(live.archived);
+    assert_eq!(
+        crate::remote_hosts::load().get("host-alpha", NOW).as_ref(),
+        Some(&live),
+        "the diverged live record must be persisted again so a stale queued save cannot win"
+    );
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn archive_error_renders_above_the_host_list_and_clears_when_an_archive_starts() {
+    let root = std::env::temp_dir().join(format!("troupe-v1b-archive-err-{}", std::process::id()));
+    let file = root.join("remote").join("client.json");
+    crate::remote_hosts::store::override_file(Some(file.clone()));
+
+    let (s, _store) = seeded_state(false, "host-alpha");
+    crate::remote_hosts::save(&s.remote_hosts);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    rt.update_if(|s, _| {
+        s.host_switcher.action_error = Some("Could not update archive state for this host.".into());
+        true
+    });
+    rt.frame(0.016);
+    tap(&mut rt, TRIGGER_KEY);
+
+    assert!(present(&rt, "host-action-error"));
+    assert!(
+        rect_y(&rt, "host-action-error") < rect_y(&rt, "host-switcher-list"),
+        "the action error must render above the saved-host list like React"
+    );
+
+    // Starting an archive clears the stale alert (React's handleToggleArchive
+    // clears actionError first), so it never lingers over a pending write.
+    tap(&mut rt, "host-archive-host-beta");
+    assert_eq!(rt.state.host_switcher.action_error, None);
+    assert!(!present(&rt, "host-action-error"));
 
     crate::remote_hosts::store::override_file(None);
     let _ = std::fs::remove_dir_all(root);

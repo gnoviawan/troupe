@@ -251,6 +251,8 @@ mod notify;
 #[cfg(test)]
 mod notify_tests;
 mod offline_chat_cache;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod offline_chat_cache_tests;
 mod push;
 mod push_deep_link;
 mod push_move;

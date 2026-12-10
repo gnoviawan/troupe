@@ -287,6 +287,7 @@ function makeFakeIndexedDb(
     open(_name: string, requestedVersion?: number) {
       const req: Record<string, unknown> = {}
       const db = {
+        version: 0,
         objectStoreNames: {
           contains: (name: string) => stores.has(name)
         },
@@ -295,8 +296,17 @@ function makeFakeIndexedDb(
         },
         close: () => {},
         transaction: (storeName: string, mode: string) => {
-          const map = stores.get(storeName) ?? new Map<string, unknown>()
-          stores.set(storeName, map)
+          const map = stores.get(storeName)
+          // Real IndexedDB throws NotFoundError synchronously for a store the
+          // database does not have; auto-creating one here would hide missing
+          // stores that a skipped upgrade left behind.
+          if (!map) {
+            const err = new Error(
+              `Failed to execute 'transaction' on 'IDBDatabase': One of the specified object stores was not found.`
+            )
+            err.name = 'NotFoundError'
+            throw err
+          }
           const staged = new Map(map)
           const tx: Record<string, unknown> = {}
           let aborted = false
@@ -413,6 +423,7 @@ function makeFakeIndexedDb(
           return
         }
         req.result = db
+        db.version = effectiveVersion
         if (effectiveVersion > version) {
           version = effectiveVersion
           ;(req.onupgradeneeded as (() => void) | undefined)?.()
@@ -651,6 +662,37 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
     idb.stores.set('chats', new Map())
     const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
     expect(bridge.isMemoryOnly()).toBe(false)
+  })
+
+  // v0.7.0 React created `troupe-remote-v1` at version 1 with only `hosts`; an
+  // unversioned open then skips onupgradeneeded, so the bridges must close and
+  // reopen with an explicit upgrade that creates the missing stores, or
+  // transaction('keys') throws NotFoundError and the device bridge never installs.
+  test('deviceBridge upgrades a v1 database that only has hosts so the device bridge installs', async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: 1 })
+    idb.stores.set('hosts', new Map())
+    await withDeviceBridge(idb, (dev) => {
+      expect(dev).toBeDefined()
+    })
+    expect([...idb.stores.keys()].sort()).toEqual(['chats', 'hosts', 'keys'])
+  })
+
+  test('offlineChatsBridge and savedHostsBridge create the missing stores on a v1 database', async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: 1 })
+    idb.stores.set('hosts', new Map())
+    const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
+    try {
+      const chatsBridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+      expect(chatsBridge.isMemoryOnly()).toBe(false)
+      const hostsBridge = await bridges.installSavedHostsBridge({
+        indexedDB: idb,
+        localStorage: { getItem: () => null, removeItem: () => {} }
+      })
+      expect(hostsBridge.isMemoryOnly()).toBe(false)
+      expect([...idb.stores.keys()].sort()).toEqual(['chats', 'hosts', 'keys'])
+    } finally {
+      ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
+    }
   })
 
   test('offlineChatsBridge serves a cold read from IndexedDB rows written before install', async () => {

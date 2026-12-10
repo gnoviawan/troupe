@@ -148,34 +148,44 @@ impl NativeChatCacheStore {
         Self { override_dir: Some(dir) }
     }
 
-    fn entry_path(&self, host_id: &str, chat_id: &str) -> Option<std::path::PathBuf> {
-        if host_id.is_empty() || chat_id.is_empty() {
-            return None;
+    /// Percent-encoded path component for `id`, refusing ids that would escape
+    /// or land on the cache base dir itself: `encode_uri_component` leaves `.`
+    /// unescaped, so `.`/`..` (and the empty component) must be rejected before
+    /// any join or removal.
+    fn path_component(id: &str) -> Result<String, String> {
+        let encoded = crate::push_storage::encode_uri_component(id);
+        if encoded.is_empty() || encoded == "." || encoded == ".." {
+            return Err(format!("refusing unsafe chat cache path component for id {id:?}"));
         }
-        let base = self.override_dir.clone().or_else(crate::remote_hosts::chat_cache_dir)?;
-        Some(
-            base.join(crate::push_storage::encode_uri_component(host_id))
-                .join(format!("{}.json", crate::push_storage::encode_uri_component(chat_id))),
-        )
+        Ok(encoded)
+    }
+
+    fn entry_path(&self, host_id: &str, chat_id: &str) -> Result<Option<std::path::PathBuf>, String> {
+        let host = Self::path_component(host_id)?;
+        let chat = Self::path_component(chat_id)?;
+        let Some(base) = self.override_dir.clone().or_else(crate::remote_hosts::chat_cache_dir) else {
+            return Ok(None);
+        };
+        Ok(Some(base.join(host).join(format!("{chat}.json"))))
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ChatCacheStore for NativeChatCacheStore {
     fn get_json(&self, host_id: &str, chat_id: &str) -> Option<String> {
-        let path = self.entry_path(host_id, chat_id)?;
+        let path = self.entry_path(host_id, chat_id).ok()??;
         std::fs::read_to_string(path).ok()
     }
 
     fn put_json(&self, host_id: &str, chat_id: &str, payload_json: &str) -> Result<(), String> {
-        let Some(path) = self.entry_path(host_id, chat_id) else {
+        let Some(path) = self.entry_path(host_id, chat_id)? else {
             return Ok(());
         };
         crate::push_storage::write_atomic_private(&path, payload_json.as_bytes())
     }
 
     fn remove(&self, host_id: &str, chat_id: &str) -> Result<(), String> {
-        let Some(path) = self.entry_path(host_id, chat_id) else {
+        let Some(path) = self.entry_path(host_id, chat_id)? else {
             return Ok(());
         };
         match std::fs::remove_file(&path) {
@@ -186,9 +196,7 @@ impl ChatCacheStore for NativeChatCacheStore {
     }
 
     fn delete_host(&self, host_id: &str) -> Result<(), String> {
-        if host_id.is_empty() {
-            return Ok(());
-        }
+        let encoded = Self::path_component(host_id)?;
         let Some(base) = self
             .override_dir
             .clone()
@@ -196,7 +204,14 @@ impl ChatCacheStore for NativeChatCacheStore {
         else {
             return Ok(());
         };
-        let dir = base.join(crate::push_storage::encode_uri_component(host_id));
+        let dir = base.join(encoded);
+        // Remove only a direct child of the cache base dir, never the base or a
+        // sibling of it.
+        if dir.parent() != Some(base.as_path()) {
+            return Err(format!(
+                "refusing to delete outside the chat cache dir for id {host_id:?}"
+            ));
+        }
         match std::fs::symlink_metadata(&dir) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(err.to_string()),
