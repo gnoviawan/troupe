@@ -37,19 +37,22 @@ import {
 } from '@shared/types/ipc.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
+import { getActiveHostBaseUrl } from '../active-host-base'
 import { runCommand } from '../command-engine'
 
 import { isTauriContext } from '../tauri-runtime'
 import { authHeader } from '../web-auth-token'
 
 /**
- * Same-origin base for the embedded server. In web/remote mode the browser is
- * served by `termul-server` itself, so `window.location.origin` is the
- * server. Returns the empty string under Tauri (desktop build) so a
- * misconfigured call fails fast rather than hitting a phantom origin.
+ * Base URL for the web server. In web/remote mode returns the active saved
+ * host's winning route when switched away from the page origin, else
+ * `window.location.origin`. Returns the empty string under Tauri (desktop
+ * build) so a misconfigured call fails fast rather than hitting a phantom origin.
  */
 export function serverBase(): string {
   if (isTauriContext()) return ''
+  const activeRoute = getActiveHostBaseUrl()
+  if (activeRoute) return activeRoute
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
 }

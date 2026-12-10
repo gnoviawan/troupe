@@ -515,9 +515,10 @@ impl PairingModel {
 
     /// Advance the expiry countdown at `mono_ms` on this device's monotonic clock. Returns
     /// `true` when the active pairing code reached zero and the caller should regenerate a
-    /// fresh code.
+    /// fresh code. It keeps counting while a New code request is in flight: the host rejects
+    /// the old code at its expiry whether or not the new one has arrived.
     pub fn tick(&mut self, mono_ms: u64) -> bool {
-        if self.status != PairingStatus::Ready || self.regenerating {
+        if self.status != PairingStatus::Ready {
             return false;
         }
         let Some(received) = self.received_mono_ms else {
