@@ -693,3 +693,29 @@ fn a_new_terminal_refused_at_the_cap_toasts_the_hosts_limit_message() {
     assert!(x + w > 1280.0 - 40.0 && y + h > 800.0 - 40.0, "bottom right: {:?}", [x, y, w, h]);
     assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some(limit)), "the message is drawn");
 }
+
+/// Any refused New terminal is titled by the host's error, or "Failed to create terminal"
+/// without one (`toast.error(result.error || 'Failed to create terminal')`).
+#[test]
+fn a_refused_new_terminal_titles_its_toast_with_the_error_or_the_fallback() {
+    for (message, title) in [("pty exhausted", "pty exhausted"), ("", "Failed to create terminal")] {
+        let mut s = crate::tests::showing_alpha();
+        s.terms.sent.clear();
+        s.new_terminal(None);
+        let call = s
+            .terms
+            .sent
+            .iter()
+            .find_map(|c| match c {
+                client::terminal::Command::Call { call, kind: troupe_protocol::terminal::WebTerminalRequestType::Spawn, .. } => Some(*call),
+                _ => None,
+            })
+            .expect("a spawn");
+        s.terminal_output(client::terminal::Output::Reply {
+            call,
+            result: Err(client::terminal::TermError { code: "SPAWN_FAILED".into(), message: message.into() }),
+        });
+        let toasts: Vec<(String, Option<String>)> = s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect();
+        assert_eq!(toasts, [(title.to_owned(), None)], "{message:?}");
+    }
+}
