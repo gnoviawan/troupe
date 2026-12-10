@@ -162,7 +162,13 @@ import {
 import { CanvasGatewayClient } from './canvas-gateway-client'
 import { judgeEvent, SyncGate } from './cursor'
 import { toWsEventType } from './event-names'
-import { HOST_GOING_AWAY_CLOSE_CODE, HostOfflineMonitor, probeHostHealth } from './host-offline'
+import {
+  HOST_GOING_AWAY_CLOSE_CODE,
+  HOST_OFFLINE_FAST_PROBE_INTERVAL_MS,
+  HOST_OFFLINE_PROBE_INTERVAL_MS,
+  HostOfflineMonitor,
+  probeHostHealth
+} from './host-offline'
 import { HOST_SILENCE_LIMIT_MS, HostLiveness } from './liveness'
 import {
   PendingPromptCoverage,
@@ -496,11 +502,20 @@ export class WsAcpTransport implements AcpTransport {
   /** The saved host the last `openSocket` resolved — kept past authenticate so a
    * mid-session death can still probe every saved route. */
   private selectedSavedHost: SavedHost | null = null
+  /**
+   * When the current host-unreachable episode began (epoch ms), or null while
+   * the host is reachable. Mirrors `firstUnreachableAt` for the remote-host
+   * window; entries straight into `host-offline` (a 1001 before the first
+   * authenticate, a local/explicit socket) start it at entry. Drives the
+   * `/health` probe cadence: fast while the episode is younger than
+   * `INITIAL_UNREACHABLE_BUDGET_MS`, slow after.
+   */
+  private offlineSince: number | null = null
   private currentDirectSocketUrl: string | null = null
   private readonly explicitUrl: boolean
   private readonly hostProbe = new HostOfflineMonitor(
     () => this.onHostAnswered(),
-    undefined,
+    () => this.hostProbeIntervalMs(),
     () => this.probeOfflineTargetHealth()
   )
   private readonly savedHostProvider: SavedHostProvider
@@ -2614,7 +2629,15 @@ export class WsAcpTransport implements AcpTransport {
       if (!this.disposed) {
         if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) {
           this.offlineTargetHost = this.activeSavedHost
-          this.enterHostOffline()
+          // Mid-session: a routine restart must not surface the offline
+          // screen. Ride the quiet unreachable window — reconnect banner +
+          // fast `/health` probes — and let the elapsed budget gate
+          // 'host-offline' like any other drop.
+          if (this.hasAuthenticatedOnce) {
+            this.scheduleReconnect()
+          } else {
+            this.enterHostOffline()
+          }
         } else {
           this.scheduleReconnect()
         }
@@ -2845,7 +2868,15 @@ export class WsAcpTransport implements AcpTransport {
         if (!this.disposed) {
           if (ev?.code === HOST_GOING_AWAY_CLOSE_CODE) {
             if (directTargetHost) this.offlineTargetHost = directTargetHost
-            this.enterHostOffline()
+            // Mid-session on a saved remote host: same quiet window as the
+            // raced socket — a routine restart shows the reconnect banner,
+            // not the offline screen. Local/explicit sockets keep the
+            // announced-stop `host-offline` state (no overlay exists there).
+            if (directTargetHost && this.hasAuthenticatedOnce) {
+              this.scheduleReconnect()
+            } else {
+              this.enterHostOffline()
+            }
           } else if (directTargetHost && !this.hasAuthenticatedOnce) {
             this.handleUnreachableBootOrReconnect(directTargetHost, false)
           } else {
@@ -3020,6 +3051,9 @@ export class WsAcpTransport implements AcpTransport {
       this.hostProbe.probeNow()
       return
     }
+    // Inside the quiet unreachable window the same signal asks `/health` at
+    // once — a fast probe answer cuts the pending backoff short.
+    if (this.hostProbe.active) this.hostProbe.probeNow()
     // A pending backoff is cut short by any wake signal (attempt counter kept).
     if (this.expediteReconnect()) return
     // Handshake in flight: bounded by HANDSHAKE_TIMEOUT_MS, nothing to probe.
@@ -3183,19 +3217,23 @@ export class WsAcpTransport implements AcpTransport {
     this.firstUnreachableAt ??= Date.now()
     const elapsed = Date.now() - this.firstUnreachableAt
     // The unreachable budget binds every remote connection, not just a first
-    // boot: when the host dies mid-session the same 10s / 2-attempt window
-    // must surface 'host-offline' instead of retrying forever (#2380 v1a).
-    // The attempts leg counts only retries since the host last answered —
-    // `reconnectAttempt` must not be reused here: it deliberately survives
-    // short-lived connections so a flapping link keeps climbing the backoff
-    // ladder, and would convict a host that answers every retry.
+    // boot: when the host dies mid-session the same 10s window must surface
+    // 'host-offline' instead of retrying forever (#2380 v1a). The attempts
+    // leg applies only before the first authenticate — a session that already
+    // proved the host answers must not be convicted by a routine restart's
+    // refused retries; only the elapsed budget gates it. The attempts count
+    // only retries since the host last answered — `reconnectAttempt` must not
+    // be reused here: it deliberately survives short-lived connections so a
+    // flapping link keeps climbing the backoff ladder, and would convict a
+    // host that answers every retry.
     const exhaustedBootBudget =
       zeroUsableRoutes ||
-      this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS ||
+      (!this.hasAuthenticatedOnce && this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS) ||
       elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
     if (exhaustedBootBudget) {
       this.enterHostOffline('selected saved host is unreachable; probing routes slowly')
     } else {
+      if (this.hasAuthenticatedOnce) this.startOfflineProbing()
       this.scheduleReconnect()
     }
   }
@@ -3207,6 +3245,9 @@ export class WsAcpTransport implements AcpTransport {
       pageProtocol: typeof window === 'undefined' ? undefined : window.location.protocol,
       lastSuccessfulUrl: lastSuccessfulRouteUrl(target, this.connectivityEpoch.current)
     })
+    // A saved host with no routes was reached over the page origin: probe it
+    // there rather than declaring it dead forever.
+    if (target.routes.length === 0) return probeHostHealth()
     if (plan.candidates.length === 0) return false
     for (let i = 0; i < plan.candidates.length; i += ROUTE_MAX_CONCURRENT_PROBES) {
       const batch = plan.candidates.slice(i, i + ROUTE_MAX_CONCURRENT_PROBES)
@@ -3219,6 +3260,31 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   /**
+   * `/health` probe cadence: fast (1-2 s) while the current outage is younger
+   * than `INITIAL_UNREACHABLE_BUDGET_MS`, slow (15 s) after. The fast window
+   * catches a routine restart the moment `/health` answers; once the budget
+   * has already run out there is nothing to be fast for.
+   */
+  private hostProbeIntervalMs(): number {
+    const since = this.offlineSince
+    return since !== null && Date.now() - since < INITIAL_UNREACHABLE_BUDGET_MS
+      ? HOST_OFFLINE_FAST_PROBE_INTERVAL_MS
+      : HOST_OFFLINE_PROBE_INTERVAL_MS
+  }
+
+  /**
+   * The remote host is unreachable but the elapsed budget has not run out:
+   * keep quiet (the UI sees `reconnecting`, never `host-offline`) and probe
+   * `/health` at the fast cadence so a routine restart reconnects at the
+   * first answer instead of the next backoff slot.
+   */
+  private startOfflineProbing(): void {
+    this.offlineSince ??= this.firstUnreachableAt ?? Date.now()
+    this.offlineTargetHost ??= this.selectedSavedHost
+    this.hostProbe.start()
+  }
+
+  /**
    * The host closed the socket with `1001`: it stopped on purpose, so a backoff
    * loop would only churn. Hold the reconnect cycle open (chat keeps its
    * "waiting" state and held prompts), report `host-offline`, and ask `/health`
@@ -3228,6 +3294,7 @@ export class WsAcpTransport implements AcpTransport {
     reason = 'host closed the WebSocket with 1001 (host stopping); probing /health slowly'
   ): void {
     this.hostOffline = true
+    this.offlineSince ??= this.firstUnreachableAt ?? Date.now()
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -3246,10 +3313,22 @@ export class WsAcpTransport implements AcpTransport {
     this.hostProbe.start()
   }
 
-  /** `/health` answered: leave `host-offline` and reconnect once. */
+  /**
+   * `/health` answered. In `host-offline`: leave it and reconnect once. Inside
+   * the quiet unreachable window (a mid-session drop or 1001 whose budget has
+   * not run out): cut the pending backoff short and reconnect at once.
+   */
   private onHostAnswered(): void {
-    if (this.disposed || !this.hostOffline) return
+    if (this.disposed) return
+    if (!this.hostOffline) {
+      if (this.offlineSince !== null) {
+        this.offlineSince = null
+        this.expediteReconnect()
+      }
+      return
+    }
     this.hostOffline = false
+    this.offlineSince = null
     this.lastReconnectAttemptAt = Date.now()
     this.emitConnectionState('reconnecting')
     void this.reconnect()
@@ -3266,16 +3345,21 @@ export class WsAcpTransport implements AcpTransport {
       this.firstUnreachableAt ??= Date.now()
       const elapsed = Date.now() - this.firstUnreachableAt
       if (
-        this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS ||
+        (!this.hasAuthenticatedOnce && this.unreachableAttempts >= INITIAL_UNREACHABLE_ATTEMPTS) ||
         elapsed >= INITIAL_UNREACHABLE_BUDGET_MS
       ) {
         // Authenticate cleared `offlineTargetHost`: restore it from the
         // selected saved host so the slow probes and manual Reconnect cover
         // every saved route, not just the last-answered URL.
         this.offlineTargetHost = this.selectedSavedHost
-        this.enterHostOffline('selected host stayed unreachable during boot; probing slowly')
+        this.enterHostOffline('selected host stayed unreachable; probing slowly')
         return
       }
+      // Once the socket has authenticated, a routine restart must not surface
+      // the offline screen inside the 10 s window: keep the reconnect banner
+      // and probe `/health` fast so the channel reconnects at the first
+      // answer instead of the next backoff slot.
+      if (this.hasAuthenticatedOnce) this.startOfflineProbing()
     }
     // Exponential backoff with ±25 % jitter. The attempt counter is reset only
     // by `stableTimer` (`RECONNECT_STABLE_MS` of stable connection), never merely on connect.
@@ -3874,6 +3958,8 @@ export class WsAcpTransport implements AcpTransport {
     this.firstUnreachableAt = null
     this.unreachableAttempts = 0
     this.offlineTargetHost = null
+    this.offlineSince = null
+    this.hostProbe.stop()
     // Issue #907 (F3): the handshake succeeded — any prior token-class
     // halt is over; normal reconnect semantics resume from here.
     this.tokenHalted = false

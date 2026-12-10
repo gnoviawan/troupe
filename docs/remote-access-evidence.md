@@ -27,7 +27,9 @@ Merged work (React client, Rune client, host):
 - #2527 approve, reject and revoke devices from the app
 - #2532 device sessions for web requests and terminals
 
-Proven end to end in `remote-access.spec.ts` (Playwright e2e job):
+Proven end to end in `remote-access.spec.ts` (Playwright e2e job); the device
+scenarios drive the host through a Node `ws` protocol client (`WsClient`), not
+a browser, so they prove the signed-device wire contract itself:
 
 - `two paired devices: revoking one disconnects only it` — two devices pair
   through `pairing.create` + the signed challenge; `devices.revoke` closes
@@ -35,9 +37,10 @@ Proven end to end in `remote-access.spec.ts` (Playwright e2e job):
   the `device.revoked` event, and A's key is refused `AUTH_REVOKED` forever.
 - `a pending device gets no host data until the operator approves` — with
   `requireApproval`, a redeemed device authenticates `pending`, every
-  project/chat request is refused `DEVICE_PENDING` until `devices.approve` and
-  a credential re-authenticate; then `watch projects` and
-  `list_persisted_sessions` answer.
+  project/chat request is refused `DEVICE_PENDING`, and no pushed watch or
+  session frame reaches the socket; after `devices.approve` and a credential
+  re-authenticate, `watch projects` delivers the seeded project by name and
+  id and `list_persisted_sessions` answers.
 - `a paired device re-authenticates with its device key across three host
   restarts` — after three SIGTERM restarts the same `credential` signature
   re-authenticates as `approved` with no pairing code and no bearer token.
@@ -128,7 +131,6 @@ Merged work:
 - #2434 admin policy to turn remote access off or view-only
   (`TROUPE_REMOTE_POLICY` env / `policy.toml`, process-wide at startup)
 - #2441 the policy states in Rune
-- #2528 policy enforcement on Rune device management
 
 Proven end to end in `remote-access.spec.ts` (Playwright e2e job), once per
 enabled mode (`allow` and `view-only`):

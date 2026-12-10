@@ -107,6 +107,11 @@ class WsClient {
     this.frames.push(frame)
   }
 
+  /** Every buffered frame no waiter claimed — used to prove a socket saw no pushed data. */
+  drainFrames(): Frame[] {
+    return this.frames.splice(0, this.frames.length)
+  }
+
   /** First buffered-or-future frame matching `pred` (a frame goes to one waiter). */
   waitFrame(pred: (frame: Frame) => boolean, timeoutMs = 15_000): Promise<Frame> {
     const index = this.frames.findIndex(pred)
@@ -571,7 +576,11 @@ test('two paired devices: revoking one disconnects only it', async () => {
 })
 
 test('a pending device gets no host data until the operator approves', async () => {
-  const server = await RemoteHost.start({ policy: 'allow', requireApproval: true })
+  const server = await RemoteHost.start({
+    policy: 'allow',
+    requireApproval: true,
+    projects: [{ id: 'e2e-pending', name: 'proj-remote-pending', path: '/tmp', color: 'blue' }]
+  })
   let operator: WsClient | null = null
   try {
     operator = await operatorSocket(server)
@@ -593,6 +602,15 @@ test('a pending device gets no host data until the operator approves', async () 
     expect((pendingChats as Error & { code?: string }).code).toBe('DEVICE_PENDING')
     const status = await socket.request('get_auth_status', {})
     expect(status?.approval).toBe('pending')
+
+    // And nothing is pushed to a pending socket either: after a settle window
+    // the buffer must hold no watch state and no session-scoped event (a
+    // session event carries a string `sid`; auth-protocol frames do not).
+    await sleep(250)
+    const leaked = socket
+      .drainFrames()
+      .filter((frame) => frame.type === 'watch' || typeof frame.sid === 'string')
+    expect(leaked).toEqual([])
 
     // Operator approves with the six-digit code the pairing reply carried.
     await operator.request('devices.approve', {
@@ -619,7 +637,11 @@ test('a pending device gets no host data until the operator approves', async () 
       (frame) => frame.type === 'watch' && frame.watch === 'projects',
       10_000
     )
+    expect(reset.reset).toBe(true)
     expect(reset.revision?.n).toBeGreaterThan(0)
+    expect(reset.state?.projects).toContainEqual(
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending' })
+    )
     await socket2.request('list_persisted_sessions', {})
     socket2.close()
   } finally {
@@ -693,6 +715,11 @@ test('a paired device re-authenticates with its device key across three host res
     const pairing = await createPairingCode(operator)
     const { device, socket } = await pairDevice(server, pairing, 'e2e-device-restart')
     expect(device.authReply?.device?.approval).toBe('approved')
+    // The authenticate reply carries the addresses the host advertises to a
+    // paired device — the external tunnel URL `createPairingCode` configured.
+    expect(device.authReply?.routes).toContainEqual(
+      expect.objectContaining({ url: 'https://remote-access.e2e.test' })
+    )
     expect(device.credential).toBeTruthy()
     const hostId = device.authReply?.host?.id as string
     socket.terminate()

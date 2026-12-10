@@ -676,6 +676,186 @@ describe('saved-host transport routing after switchHost reload', () => {
     transport.dispose()
   })
 
+  it('a mid-session 1001 restart rides the reconnect banner and recovers without the offline screen (#2380 v1a)', async () => {
+    vi.useFakeTimers()
+    stubOrigin('http://127.0.0.1:8188/')
+    const store = savedHostsStore()
+    await store.upsertHost(
+      {
+        id: 'host-restart',
+        displayName: 'Restart',
+        publicSpki: 'spki-rs',
+        generation: 1
+      },
+      []
+    )
+    setActiveHostId('host-restart')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED')
+      })
+    )
+
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+    const states: AcpConnectionState[] = []
+    transport.setConnectionStateListener((state) => states.push(state))
+
+    const authenticateInstance = async (ws: RecordingWebSocket): Promise<void> => {
+      ws.onopen?.()
+      ws.onmessage?.({
+        data: JSON.stringify({ sid: null, seq: 0, type: 'auth_required', payload: {} })
+      })
+      ws.onmessage?.({
+        data: JSON.stringify({
+          sid: null,
+          seq: 0,
+          type: 'authChallenge',
+          payload: {
+            version: 2,
+            hostId: 'host-restart',
+            publicSpki: 'spki-rs',
+            carrier: 'ws',
+            nonce: 'server-nonce',
+            expiresAt: Date.now() + 30_000
+          }
+        })
+      })
+      await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+      const authFrame = JSON.parse(ws.sent[0]) as { id: string }
+      ws.onmessage?.({
+        data: JSON.stringify({
+          id: authFrame.id,
+          ok: true,
+          payload: { host: { id: 'host-restart' } }
+        })
+      })
+      // The ok reply resolves the async `authenticate` request handler; let its
+      // microtask chain reach the auth-success reset before the next drop.
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    const connectPromise = transport.connect()
+    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    await authenticateInstance(RecordingWebSocket.instances[0])
+    await connectPromise
+    expect(transport.getConnectionState()).toBe('connected')
+
+    // The host stops on purpose (SIGTERM → Close(1001)). A routine restart
+    // must not flash the offline screen: the transport rides the quiet
+    // unreachable window on 'reconnecting' while fast /health probes and the
+    // socket backoff look for the answer.
+    RecordingWebSocket.instances[0].onclose?.({ code: 1001 })
+    expect(transport.getConnectionState()).toBe('reconnecting')
+
+    // ~2.5s of refused retries (a restart's ECONNREFUSED window): still no
+    // 'host-offline' — the elapsed budget has not run out.
+    for (let step = 0; step < 10; step += 1) {
+      const before = RecordingWebSocket.instances.length
+      await vi.advanceTimersByTimeAsync(250)
+      for (const inst of RecordingWebSocket.instances.slice(before)) {
+        inst.onclose?.({ code: 1006 })
+      }
+    }
+    expect(transport.getConnectionState()).toBe('reconnecting')
+    expect(states).not.toContain('host-offline')
+
+    // The host answers again: the next retry socket authenticates and the
+    // session is back — the offline screen never appeared.
+    let revived: RecordingWebSocket | undefined
+    for (let step = 0; step < 40 && !revived; step += 1) {
+      const before = RecordingWebSocket.instances.length
+      await vi.advanceTimersByTimeAsync(250)
+      revived = RecordingWebSocket.instances.slice(before)[0]
+    }
+    expect(revived).toBeDefined()
+    await authenticateInstance(revived as RecordingWebSocket)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.getConnectionState()).toBe('connected')
+    expect(states).not.toContain('host-offline')
+    transport.dispose()
+  })
+
+  it('a mid-session 1001 whose restart outlives the unreachable budget reaches host-offline (#2380 v1a)', async () => {
+    vi.useFakeTimers()
+    stubOrigin('http://127.0.0.1:8188/')
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-dead', displayName: 'Dead', publicSpki: 'spki-dead', generation: 1 },
+      []
+    )
+    setActiveHostId('host-dead')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED')
+      })
+    )
+
+    const transport = new WsAcpTransport({
+      WebSocketImpl: RecordingWebSocket as unknown as typeof WebSocket
+    })
+    const states: AcpConnectionState[] = []
+    transport.setConnectionStateListener((state) => states.push(state))
+
+    const connectPromise = transport.connect()
+    await vi.waitFor(() => expect(RecordingWebSocket.instances.length).toBe(1))
+    const ws = RecordingWebSocket.instances[0]
+    ws.onopen?.()
+    ws.onmessage?.({
+      data: JSON.stringify({ sid: null, seq: 0, type: 'auth_required', payload: {} })
+    })
+    ws.onmessage?.({
+      data: JSON.stringify({
+        sid: null,
+        seq: 0,
+        type: 'authChallenge',
+        payload: {
+          version: 2,
+          hostId: 'host-dead',
+          publicSpki: 'spki-dead',
+          carrier: 'ws',
+          nonce: 'server-nonce',
+          expiresAt: Date.now() + 30_000
+        }
+      })
+    })
+    await vi.waitFor(() => expect(ws.sent.length).toBeGreaterThan(0))
+    const authFrame = JSON.parse(ws.sent[0]) as { id: string }
+    ws.onmessage?.({
+      data: JSON.stringify({
+        id: authFrame.id,
+        ok: true,
+        payload: { host: { id: 'host-dead' } }
+      })
+    })
+    await connectPromise
+    expect(transport.getConnectionState()).toBe('connected')
+
+    // The host stops on purpose (1001) and does NOT come back inside the
+    // window: refused retries pile up until the elapsed budget convicts it —
+    // and only then may the offline screen appear.
+    ws.onclose?.({ code: 1001 })
+    expect(transport.getConnectionState()).toBe('reconnecting')
+    for (let i = 0; i < 40 && transport.getConnectionState() !== 'host-offline'; i += 1) {
+      const before = RecordingWebSocket.instances.length
+      await vi.advanceTimersByTimeAsync(500)
+      for (const inst of RecordingWebSocket.instances.slice(before)) {
+        inst.onclose?.({ code: 1006 })
+      }
+    }
+    expect(transport.getConnectionState()).toBe('host-offline')
+    // The quiet window ran on 'reconnecting' first: 'host-offline' fired only
+    // after the budget, never on the 1001 itself.
+    const offlineAt = states.indexOf('host-offline')
+    expect(offlineAt).toBeGreaterThan(0)
+    expect(states.slice(0, offlineAt)).toContain('reconnecting')
+    expect(states).not.toContain('disconnected')
+    transport.dispose()
+  })
+
   it('desktop /health probe never records a route win for a reply naming a different host (#2380 v1a)', async () => {
     const hostsStore = createSavedHostStore()
     const host: SavedHost = await hostsStore.upsertHost(
@@ -703,9 +883,19 @@ describe('saved-host transport routing after switchHost reload', () => {
       'http://192.168.1.50:8080'
     )
 
-    // A /health body without a host id fails closed too.
+    // A /health body without a hostId key is a legacy host that predates the
+    // field — accepted like a matching id.
     fetchMock.mockImplementation(
       async () => new Response(JSON.stringify({ status: 'ok' }), { status: 200 })
+    )
+    expect(await selectBestRouteForDesktopBrowser(host, { epoch: 7, hostsStore })).toBe(
+      'http://192.168.1.50:8080'
+    )
+
+    // An explicit `hostId: null` still fails closed — the host answered but
+    // refused to name the pinned id.
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ status: 'ok', hostId: null }), { status: 200 })
     )
     expect(await selectBestRouteForDesktopBrowser(host, { epoch: 7, hostsStore })).toBeNull()
   })

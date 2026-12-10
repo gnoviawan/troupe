@@ -399,6 +399,51 @@ describe('public/sw.js Web Push handlers', () => {
     expect(worker.openWindow).not.toHaveBeenCalled()
   })
 
+  it('notificationclick reuses a non-shell window with the preferred client deep link (#2380 v1a)', async () => {
+    // A /preview/<token> tab is same-origin but is neither the React nor the
+    // Rune shell: it must not inherit 'react' — it follows the preferred
+    // client, like a cold openWindow.
+    const previewClient = makeClient(`${ORIGIN}/preview/tok-123/`, {
+      visibilityState: 'visible',
+      postMessage: vi.fn((_msg: unknown, transfer?: MessagePort[]) => {
+        const port = transfer?.[0]
+        if (port) {
+          port.postMessage({ type: 'troupe:push-navigate-ack' })
+          port.close()
+        }
+      })
+    })
+    const runeWorker = loadPushWorker([previewClient], 'rune')
+
+    await runeWorker.fireNotificationClick({ hostId: 'host-1', chatId: 'chat-9' })
+
+    expect(previewClient.postMessage).toHaveBeenCalledWith(
+      {
+        type: 'troupe:push-navigate',
+        hostId: 'host-1',
+        chatId: 'chat-9',
+        url: '/rune/?host=host-1&chat=chat-9'
+      },
+      [expect.anything()]
+    )
+    expect(runeWorker.openWindow).not.toHaveBeenCalled()
+
+    // The same window with a React preference keeps the React link.
+    const reactWorker = loadPushWorker([previewClient], 'react')
+    previewClient.postMessage.mockClear()
+    await reactWorker.fireNotificationClick({ hostId: 'host-1', chatId: 'chat-9' })
+    expect(previewClient.postMessage).toHaveBeenCalledWith(
+      {
+        type: 'troupe:push-navigate',
+        hostId: 'host-1',
+        chatId: 'chat-9',
+        url: '/?host=host-1&chat=chat-9'
+      },
+      [expect.anything()]
+    )
+    expect(reactWorker.openWindow).not.toHaveBeenCalled()
+  })
+
   it('notificationclick never trusts data.url and falls back to / for backslash, protocol-relative, and external URLs', async () => {
     for (const craftedUrl of [
       '/\\evil.example/x',

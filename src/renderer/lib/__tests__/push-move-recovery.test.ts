@@ -799,4 +799,103 @@ describe('push move reload recovery', () => {
     expect(unregisterSubscriptionForHost).toHaveBeenCalledWith('host-b', 'sub-work-mac-restored')
     expect(order).toEqual(['tombstone', 'revoke'])
   })
+
+  it('keeps the restored-revoked tombstone through rollback bookkeeping so a dead row is never adopted (#2380 v1a)', async () => {
+    const registerSubscriptionForHost = vi.fn(async () => ({ id: 'sub-work-mac-restored-2' }))
+    const unregisterSubscriptionForHost = vi.fn(async () => undefined)
+    const fixture = createFixture({
+      resolveHostName: (hostId) => HOST_NAMES[hostId] ?? null,
+      registerSubscriptionForHost,
+      unregisterSubscriptionForHost
+    })
+
+    // The previous boot tombstoned the restore row 'sub-dead' and revoked it
+    // on Work Mac, then died mid-rollback: the marker is `restored-revoked`
+    // and the browser has since moved to a different endpoint, so nothing is
+    // observed and this recovery owns the rollback. `persistRecoveryPhase`
+    // must keep the tombstone — rewriting it to `restoring` would let the
+    // NEXT boot adopt 'sub-dead' as a live restore.
+    await fixture.pushSubscribeBrowser({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(TEST_VAPID_PUBLIC_KEY_2)
+    })
+    fixture.storage.setItem(
+      PUSH_MOVE_STORAGE_KEY,
+      crashedMarker({
+        phase: 'restored-revoked',
+        oldEndpoint: 'https://push.example/sub/999',
+        restoredSubscriptionId: 'sub-dead',
+        restoredEndpoint: 'https://push.example/sub/998'
+      })
+    )
+
+    const markerWrites: Array<Record<string, unknown>> = []
+    const origSetItem = fixture.storage.setItem
+    fixture.storage.setItem = (key: string, value: string) => {
+      if (key === PUSH_MOVE_STORAGE_KEY) markerWrites.push(JSON.parse(value))
+      origSetItem(key, value)
+    }
+
+    fixture.setActiveHostId('host-a')
+    expect(await recoverInterruptedPushMove(fixture.env)).toEqual({
+      kind: 'restored-old',
+      subscriptionId: 'sub-work-mac-restored-2',
+      endpoint: 'https://push.example/sub/124'
+    })
+
+    // The dead row's tombstone survived the bookkeeping write, and the dead
+    // id was revoked on the old host — it was never rewritten as a live
+    // `restoring` row.
+    expect(markerWrites).toContainEqual(
+      expect.objectContaining({ phase: 'restored-revoked', restoredSubscriptionId: 'sub-dead' })
+    )
+    expect(markerWrites).not.toContainEqual(
+      expect.objectContaining({ phase: 'restoring', restoredSubscriptionId: 'sub-dead' })
+    )
+    expect(unregisterSubscriptionForHost).toHaveBeenCalledWith('host-b', 'sub-dead')
+    expect(fixture.storage.getItem(PUSH_MOVE_STORAGE_KEY)).toBeNull()
+  })
+
+  it('a recoveryDisabled marker never adopts the restored row — it only finishes bookkeeping (#2380 v1a)', async () => {
+    const registerSubscriptionForHost = vi.fn(async () => ({ id: 'sub-must-not-exist' }))
+    const unregisterSubscriptionForHost = vi.fn(async () => undefined)
+    const fixture = createFixture({
+      resolveHostName: (hostId) => HOST_NAMES[hostId] ?? null,
+      registerSubscriptionForHost,
+      unregisterSubscriptionForHost
+    })
+
+    // Same shape as the adopt case — live browser sub on the marker's
+    // `restoredEndpoint` with the old key, `restoring` phase naming a
+    // restored registration — but the user explicitly disabled push, so the
+    // marker is a tombstone: recovery must NOT write a stored record for
+    // Work Mac; it revokes the restored row and finishes the supersede.
+    await fixture.pushSubscribeBrowser({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(TEST_VAPID_PUBLIC_KEY)
+    })
+    fixture.storage.setItem(
+      PUSH_MOVE_STORAGE_KEY,
+      crashedMarker({
+        phase: 'restoring',
+        recoveryDisabled: true,
+        oldEndpoint: 'https://push.example/sub/999',
+        restoredSubscriptionId: 'sub-work-mac-restored',
+        restoredEndpoint: 'https://push.example/sub/123'
+      })
+    )
+
+    fixture.setActiveHostId('host-a')
+    expect(await recoverInterruptedPushMove(fixture.env)).toEqual({ kind: 'disabled' })
+
+    // The disabled move revoked its restored row on Work Mac and never
+    // registered a subscription or wrote an old-host record.
+    expect(unregisterSubscriptionForHost).toHaveBeenCalledWith('host-b', 'sub-work-mac-restored')
+    expect(registerSubscriptionForHost).not.toHaveBeenCalled()
+    expect(fixture.pushSubscribeBrowser).toHaveBeenCalledTimes(1)
+    expect(fixture.storage.getItem(PUSH_MOVE_STORAGE_KEY)).toBeNull()
+
+    fixture.setActiveHostId('host-b')
+    expect((await getPushStatus(fixture.env)).state).toBe('off')
+  })
 })
