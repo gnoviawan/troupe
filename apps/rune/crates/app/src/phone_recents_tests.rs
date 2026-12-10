@@ -748,5 +748,5 @@ fn the_drawer_lands_on_a_folded_row_open_on_its_older_session() {
     tap(&mut rt, "phone-menu");
     rt.frame(0.3);
     let focused: Vec<_> = rt.elements().into_iter().filter(|e| e.focused && !e.exiting).map(|e| (e.key, e.label, e.text)).collect();
-    assert!(!focused.is_empty() && !focused.iter().any(|(k, ..)| k.as_deref() == Some("drawer-close")), "the folded row takes focus: {focused:?}");
+    assert!(focused.iter().any(|(_, _, text)| text.as_deref() == Some("Title c1")), "the folded row takes focus: {focused:?}");
 }
