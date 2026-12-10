@@ -621,18 +621,26 @@ fn unstage_all_sends_no_read_between_its_writes() {
     s.git_tick();
     answer_all(&mut s, |p| if p == "/git/diff" { json!("diff --git a/src/a.rs b/src/a.rs\n") } else { staged(p) });
     s.git_index(false, "/w/alpha".into(), vec!["src/a.rs".into(), "b.md".into()], None);
-    let mut order = Vec::new();
-    while let Some((task, route)) = (!s.git.unsent.is_empty()).then(|| s.git.unsent.remove(0)) {
-        order.push(route.path.clone());
-        s.git_replied(task, Ok(staged(&route.path)));
-        // A frame between replies, with the poll due as well.
-        s.now += 31.0;
-        s.git_tick();
+    // Every route in the order it was sent, up to the second write.
+    let (mut order, mut pending) = (Vec::new(), std::collections::VecDeque::new());
+    loop {
+        for (task, route) in s.git.unsent.drain(..) {
+            order.push(route.path.clone());
+            pending.push_back((task, route.path));
+        }
         if order.iter().filter(|p| *p == "/git/unstage").count() == 2 {
             break;
         }
+        let (task, path) = pending.pop_front().expect("a call in flight");
+        s.git_replied(task, Ok(staged(&path)));
+        // A frame between replies, with the poll due as well.
+        s.now += 31.0;
+        s.git_tick();
     }
     assert_eq!(order, ["/git/unstage", "/git/unstage"], "nothing between the writes");
+    for (task, path) in pending {
+        s.git_replied(task, Ok(staged(&path)));
+    }
     let rest = answer_all(&mut s, staged);
     assert_eq!(rest.first().map(String::as_str), Some("/git/status"), "{rest:?}");
     assert!(!s.git.mutating);
