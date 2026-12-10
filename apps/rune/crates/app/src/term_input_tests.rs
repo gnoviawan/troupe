@@ -77,8 +77,10 @@ fn the_wheel_goes_to_the_program_once_per_event() {
     assert!(s.terminal_wheel_input("pty-1", 0, &wheel(-2.0, 10.0)), "a part line still belongs to the program");
     assert_eq!(writes(&s), ["\x1b[B"], "one arrow for the whole event");
     s.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1000h\x1b[?1006h");
-    assert!(s.terminal_wheel_input("pty-1", 4, &wheel(80.0, 10.0)));
-    assert_eq!(writes(&s)[1..], ["\x1b[<80;1;1M".to_owned()], "one wheel-up report with Ctrl, not four");
+    // Mid first cell, whatever the mono face's advance is.
+    let mid = s.terms.metrics().cell_w / 2.0;
+    assert!(s.terminal_wheel_input("pty-1", 4, &wheel(80.0, mid)));
+    assert_eq!(writes(&s)[1..], ["\x1b[<80;1;1M".to_owned()], "one wheel-up report with Ctrl, not four (cell {mid})");
 }
 
 #[test]

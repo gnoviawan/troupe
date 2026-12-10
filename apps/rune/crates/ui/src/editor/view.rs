@@ -7,6 +7,7 @@
 //! The text is virtualised over 32-line chunks (`docs/rune/decisions.md`, "Code editor"):
 //! a chunk is one virtual row, so typing inside a chunk never changes the row count.
 
+use crate::overlay::FieldMenu as _;
 use std::cell::Cell;
 use std::ops::Range;
 
@@ -678,7 +679,7 @@ pub(crate) fn unavailable<S: 'static>(t: &'static Tokens, path: &str, why: &mode
                 .icon(&theme::icons::COPY)
                 .build(t)
                 .key("editor-copy-path")
-                .on_press_tx(move |_s: &mut S, tx| tx.copy(copied.clone())),
+                .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.copy(copied.clone())),
         )
 }
 
@@ -773,6 +774,6 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, e
         .w(width)
         .px(8.0)
         .py(4.0)
-        .on_edit(move |s: &mut S| lens(s).field(&edited, which))
+        .on_edit_menu(move |s: &mut S| lens(s).field(&edited, which))
         .on_input_key(move |s: &mut S, key, tx| on_field_key(s, lens, &keyed, which, key, tx))
 }

@@ -6,6 +6,7 @@
 //! tab's view state. Its methods are the user's actions; [`Editors::effects`] collects what
 //! needs the server (reads and writes), which the app drains. [`view`] draws one file.
 
+mod frontmatter;
 mod keys;
 mod markdown;
 mod outline;
@@ -15,6 +16,8 @@ mod view_find;
 
 #[cfg(test)]
 mod fold_tests;
+#[cfg(test)]
+mod frontmatter_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -284,6 +287,8 @@ pub struct Editors {
     pub save_shortcut: Option<SaveShortcut>,
     /// A save that landed: the tab shows its check until this epoch millisecond.
     pub saved_until: BTreeMap<String, f64>,
+    /// In-progress front matter fields, by file path (`FrontmatterProperties`).
+    pub fm: BTreeMap<String, frontmatter::File>,
 }
 
 /// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the
@@ -352,6 +357,19 @@ pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 impl Editors {
     pub fn step(&mut self, event: Event) {
         let replaced = buffer_replaced(&self.docs, &event);
+        let touched = match &event {
+            Event::Rename { from, to } => (Some(from.clone()), Some(to.clone())),
+            Event::Open { path, .. }
+            | Event::Loaded { path, .. }
+            | Event::Save { path }
+            | Event::Written { path, .. }
+            | Event::ResolveDraft { path, .. }
+            | Event::Reload { path }
+            | Event::Refreshed { path, .. }
+            | Event::Overwrite { path }
+            | Event::ReadBack { path, .. }
+            | Event::Close { path } => (None, Some(path.clone())),
+        };
         let saving: Vec<String> = self.docs.docs.iter().filter(|(_, doc)| doc.saving.is_some()).map(|(path, _)| path.clone()).collect();
         let fx = store::step(&mut self.docs, event, self.now);
         for effect in &fx {
@@ -362,8 +380,14 @@ impl Editors {
             }
         }
         self.effects.extend(fx);
-        if let Some(path) = replaced {
-            self.drop_folds(&path);
+        if let Some(path) = &replaced {
+            self.drop_folds(path);
+        }
+        if let Some(from) = touched.0 {
+            self.fm.remove(&from);
+        }
+        if let Some(path) = touched.1 {
+            self.sync_frontmatter_path(&path);
         }
         let waiting: Vec<String> = self.lines.keys().cloned().collect();
         for path in waiting {
@@ -511,13 +535,13 @@ impl Editors {
     /// anything changed.
     pub fn apply(&mut self, path: &str, command: Command) -> bool {
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
+        let text_edit = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
         let now = self.now / 1000.0;
         let (changed, fold_touch) = {
             let Some(doc) = self.docs.docs.get_mut(path) else {
                 return false;
             };
-            let edits = !matches!(command, Command::Move { .. } | Command::Select(_) | Command::SelectAll);
-            if edits && doc.read_only() {
+            if text_edit && doc.read_only() {
                 return false;
             }
             let lex = self.panes.get(path).map(|pane| pane.fold_lex()).unwrap_or_else(troupe_editor::fold::Lex::c_like);
@@ -542,6 +566,9 @@ impl Editors {
             if let Some((edit_line, delta, move_line, caret, spans)) = fold_touch {
                 pane.retarget_closed(edit_line, delta, move_line, caret, &spans);
             }
+        }
+        if changed && text_edit {
+            self.sync_frontmatter_path(path);
         }
         changed
     }

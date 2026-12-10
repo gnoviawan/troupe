@@ -85,7 +85,7 @@ fn small(t: &'static Tokens, words: &str, key: &str) -> El {
 /// About's Experimental group (React's `ExperimentalGroup`), on a Rune the classic app opened.
 fn experimental(t: &'static Tokens) -> Option<El> {
     let switch_back = *SWITCH_BACK.get()?;
-    let button = small(t, "Switch back", "switch-back-button").on_press_tx(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
+    let button = small(t, "Switch back", "switch-back-button").on_press(move |s: &mut State, tx: &mut Tx| switch_back(s, tx));
     let row = setting(
         t,
         "switch-back",
@@ -178,7 +178,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
     let desktop = LOG_ACTIONS.get().copied().filter(|_| !web);
     let copy = small(t, "Copy", "copy-log-button")
         .label("Copy log contents")
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| match desktop {
+        .on_press(move |s: &mut State, tx: &mut Tx| match desktop {
             Some(actions) => (actions.copy)(s, tx),
             None => s.copy_server_log(),
         });
@@ -213,7 +213,7 @@ fn logs(s: &State, t: &'static Tokens, web: bool, layer: &mut Vec<El>) -> El {
             .build(t)
             .key("reveal-log-button")
             .label("Show log folder")
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| (actions.reveal)(s, tx));
+            .on_press(move |s: &mut State, tx: &mut Tx| (actions.reveal)(s, tx));
         controls = controls.child(export).child(reveal);
     }
     let description = if web { "Copy the log. It lives on the server host." } else { "Copy the log, save a copy, or open the folder that holds it." };

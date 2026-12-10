@@ -6,6 +6,7 @@
 //! Report a bug; no New terminal, the header ✎ already is one), and Close terminal set apart
 //! below a divider.
 
+use ui::overlay::FieldMenu as _;
 use model::workspace::{Query, Reply, Tab};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, text_input};
 use theme::Tokens;
@@ -70,7 +71,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             let (id, current) = (terminal.clone(), name.clone());
             mobile::sheet_row(t, glyph("Edit"), "Rename terminal", false)
                 .key("terminal-sheet-rename-row")
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_sheet_start_rename(&id, &current, tx))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.terminal_sheet_start_rename(&id, &current, tx))
         }
     });
     let restart = terminal.clone();
@@ -125,7 +126,7 @@ fn rename_field(t: &Tokens, edit: &TextEdit, name: &str) -> El {
             .radius(6.0)
             .fill(c.background)
             .border(1.0, c.input)
-            .on_edit(|s: &mut State| {
+            .on_edit_menu(|s: &mut State| {
                 if s.phone.terminal_rename.is_none() {
                     s.phone.terminal_rename = Some((String::new(), TextEdit::default()));
                 }

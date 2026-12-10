@@ -179,7 +179,7 @@ fn a_phone_gets_the_touch_sized_filter() {
     let field = rt
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.path.contains("shortcut-filter") && e.key.as_deref() == Some("input"))
+        .find(|e| !e.exiting && e.key.as_deref() == Some("shortcut-filter-input"))
         .expect("the filter field");
     assert_eq!(field.rect[3], 44.0, "pointer-coarse:h-11");
 }

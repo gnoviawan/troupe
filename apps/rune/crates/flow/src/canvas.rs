@@ -370,7 +370,7 @@ impl<S: 'static> Canvas<S> {
                 .absolute(mid[0] - WIRE_HIT / 2.0, mid[1] - WIRE_HIT / 2.0)
                 .size(WIRE_HIT, WIRE_HIT)
                 .label(format!("Edge {}", wire.key))
-                .on_press_tx(move |s: &mut S, tx| {
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| {
                     select(s, lens, on, Some(Selection::Wire(id.clone())), tx)
                 });
             if editable {

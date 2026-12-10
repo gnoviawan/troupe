@@ -42,7 +42,7 @@ export const AUTOMATIONS: Surface[] = [
     'secrets',
     'Automation secrets dialog',
     { overlay: ['components/automations/AutomationSecretsDialog.tsx'] },
-    [DETAIL, step('d-dialog', [click(txt('Secrets'))], see('This automation uses no secrets.'))]
+    [DETAIL, step('d-dialog', [click(label('Secrets'))], see('This automation uses no secrets.'))]
   ),
   automation('editor', 'Automation canvas editor with the inspector', { journey: 'starter' }, [
     DETAIL,

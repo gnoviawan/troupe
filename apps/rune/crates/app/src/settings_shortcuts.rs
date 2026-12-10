@@ -1,5 +1,6 @@
 //! The Keyboard shortcuts page of App Preferences.
 
+use ui::overlay::FieldMenu as _;
 use model::shortcuts::{Shortcut, format_key_for_display};
 use rune::{El, col, row, text};
 use theme::Tokens;
@@ -199,7 +200,7 @@ pub fn shortcuts(s: &State, t: &'static Tokens, coarse: bool) -> Vec<El> {
         "Filter shortcuts",
         "Filter shortcuts",
         coarse,
-        |e| e.on_edit(|s: &mut State| &mut s.settings_ui.shortcut_filter),
+        |e| e.on_edit_menu(|s: &mut State| &mut s.settings_ui.shortcut_filter),
         |e| e.on_press(|s: &mut State| s.settings_ui.shortcut_filter = rune::TextEdit::new("")),
     )
     .grow(1.0);

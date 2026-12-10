@@ -1,5 +1,6 @@
 //! View, input/context-menu handling, and lifecycle pumping for server-hosted browser panes.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::browser::{ViewportPreset, resolve_viewport_dimensions};
@@ -432,7 +433,7 @@ impl State {
                             .unwrap_or_default();
                         s.browser_navigate(&id_nav, &raw);
                     })
-                    .on_edit(move |s: &mut State| {
+                    .on_edit_menu(move |s: &mut State| {
                         s.ensure_browser_tab(&id_edit);
                         let rt = s.browser.panes.get_mut(&id_edit).expect("browser pane");
                         rt.url_dirty = true;

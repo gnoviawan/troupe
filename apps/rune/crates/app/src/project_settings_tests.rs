@@ -387,9 +387,16 @@ fn sync_adds_only_the_new_existing_directories() {
         { "dirName": ".venv", "exists": true },
         { "dirName": "dist", "exists": false }
     ]);
+    // A text field menu open on a row: the rebuilt list would move another row under it.
+    let (x, y) = rt.find("dir-path-1").expect("the blank row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    frame(&mut rt);
+    assert!(ui::overlay::text_menu::is_open(), "the right-click opens the menu");
     edit(&mut rt, move |s| s.gitignore_parsed("p-a", super::GitignoreRead::Sync, Ok(reply)));
     let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
     assert_eq!(dirs, ["node_modules", ".venv"], "the blank row goes, as React's merge drops it");
+    assert!(!ui::overlay::text_menu::is_open(), "the rebuilt list closes the menu");
 }
 
 #[test]

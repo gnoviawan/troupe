@@ -100,6 +100,7 @@ impl State {
                 Tab::AgentChat { session_id, .. } => Some(session_id),
                 _ => None,
             })
+            .chain(self.thread_window_session())
             .collect()
     }
 
@@ -142,6 +143,7 @@ impl State {
                 Tab::AgentChat { session_id, .. } => Some(session_id),
                 _ => None,
             })
+            .chain(self.thread_window_session())
             .collect()
     }
 

@@ -2,6 +2,7 @@
 //! `node-forms.tsx`, `AgentForm.tsx`, `McpToolForm.tsx`): a card's name and its kind's fields,
 //! the choices that change a spec at once, Apply, Delete step and Close.
 
+use ui::overlay::FieldMenu as _;
 use model::automations::kinds;
 use model::automations::{
     ConditionOp, HttpMethod, MergeMode, NodeSpec, Schedule, TRIGGER, Trigger,
@@ -41,7 +42,7 @@ fn field(
                 .label(label.to_owned())
                 .build(t)
                 .key(key.to_owned())
-                .on_edit(lens)
+                .on_edit_menu(lens)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields()),
         )
 }
@@ -72,7 +73,7 @@ fn area(
                 .radius(6.0)
                 .border(1.0, c.field_border)
                 .color(c.foreground)
-                .on_edit(lens),
+                .on_edit_menu(lens),
         )
 }
 
@@ -217,7 +218,7 @@ fn named_templates(
             .key(format!("{prefix}-{index}-name"))
             .grow(1.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut State| &mut fields(s).pairs[index].0)
+            .on_edit_menu(move |s: &mut State| &mut fields(s).pairs[index].0)
             .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
         let remove_btn = Button::icon_only(glyph("X"), remove_label, ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
@@ -232,7 +233,7 @@ fn named_templates(
             .label(value_label)
             .build(t)
             .key(format!("{prefix}-{index}-value"))
-            .on_edit(move |s: &mut State| &mut fields(s).pairs[index].1)
+            .on_edit_menu(move |s: &mut State| &mut fields(s).pairs[index].1)
             .on_submit(|s: &mut State, _tx: &mut Tx| s.automation_commit_fields());
         let mut card = col()
             .key(format!("{prefix}-{index}"))

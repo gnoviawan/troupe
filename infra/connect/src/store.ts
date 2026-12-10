@@ -1,13 +1,25 @@
 import { Database } from 'bun:sqlite'
 import {
   ConnectStore,
+  HostKeyConflictError,
   HostLimitExceededError,
+  HostOwnershipConflictError,
+  HostQuotaExceededError,
   type SqlDriver,
   type SqlParam,
   type UpsertHostInput
 } from './store-core'
 
-export { ConnectStore, HostLimitExceededError, type SqlDriver, type SqlParam, type UpsertHostInput }
+export {
+  ConnectStore,
+  HostKeyConflictError,
+  HostLimitExceededError,
+  HostOwnershipConflictError,
+  HostQuotaExceededError,
+  type SqlDriver,
+  type SqlParam,
+  type UpsertHostInput
+}
 
 class BunSqliteDriver implements SqlDriver {
   readonly db: Database
@@ -22,8 +34,9 @@ class BunSqliteDriver implements SqlDriver {
     this.db.exec(sql)
   }
 
-  run(sql: string, params: SqlParam[] = []): void {
-    this.db.query(sql).run(...params)
+  run(sql: string, params: SqlParam[] = []): number {
+    const res = this.db.query(sql).run(...params)
+    return res.changes
   }
 
   get(sql: string, params: SqlParam[] = []): Record<string, unknown> | null {
@@ -35,7 +48,10 @@ class BunSqliteDriver implements SqlDriver {
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)()
+    if (this.db.inTransaction) {
+      return this.db.transaction(fn)()
+    }
+    return this.db.transaction(fn).immediate()
   }
 
   close(): void {

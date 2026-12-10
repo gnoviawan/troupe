@@ -1,4 +1,4 @@
-import { randomToken } from './crypto'
+import { randomToken, signGithubAppJwt } from './crypto'
 import type { ConnectConfig, ConnectUser, DevRepoSeed } from './types'
 
 export interface AccessibleGithubRepoItem {
@@ -38,41 +38,66 @@ const DEFAULT_DEV_REPOS: DevRepoSeed[] = [
   }
 ]
 
+const MAX_GITHUB_REPO_PAGES = 10
+
+function parseGithubNextLink(linkHeader: string | null): string | null {
+  if (!linkHeader) return null
+  for (const part of linkHeader.split(',')) {
+    const match = part.match(/<([^>]+)>;\s*rel="next"/)
+    const candidate = match?.[1]?.trim()
+    if (candidate?.startsWith('https://api.github.com/')) {
+      return candidate
+    }
+  }
+  return null
+}
+
 export async function listUserGithubRepos(
   user: ConnectUser,
   config: ConnectConfig,
   fetchImpl: typeof fetch = fetch
 ): Promise<AccessibleGithubRepoItem[]> {
   if (user.githubAccessToken && !user.githubAccessToken.startsWith('dev_tok_')) {
-    const res = await fetchImpl(
-      'https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member',
-      {
+    const collected: AccessibleGithubRepoItem[] = []
+    const seen = new Set<string>()
+    let nextUrl: string | null =
+      'https://api.github.com/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member'
+
+    for (let page = 0; page < MAX_GITHUB_REPO_PAGES && nextUrl; page++) {
+      const res = await fetchImpl(nextUrl, {
         headers: {
           Authorization: `Bearer ${user.githubAccessToken}`,
           Accept: 'application/vnd.github+json',
           'User-Agent': 'Troupe-Connect/0.1'
         }
+      })
+      if (!res.ok) {
+        throw new Error(`GitHub API /user/repos returned ${res.status}`)
       }
-    )
-    if (!res.ok) {
-      throw new Error(`GitHub API /user/repos returned ${res.status}`)
+      const items = (await res.json()) as Array<{
+        full_name: string
+        name: string
+        owner: { login: string }
+        default_branch: string
+        private: boolean
+        description: string | null
+      }>
+      for (const item of items) {
+        const key = item.full_name.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        collected.push({
+          fullName: item.full_name,
+          owner: item.owner.login,
+          name: item.name,
+          defaultBranch: item.default_branch || 'main',
+          isPrivate: Boolean(item.private),
+          ...(item.description ? { description: item.description } : {})
+        })
+      }
+      nextUrl = parseGithubNextLink(res.headers.get('Link'))
     }
-    const items = (await res.json()) as Array<{
-      full_name: string
-      name: string
-      owner: { login: string }
-      default_branch: string
-      private: boolean
-      description: string | null
-    }>
-    return items.map((item) => ({
-      fullName: item.full_name,
-      owner: item.owner.login,
-      name: item.name,
-      defaultBranch: item.default_branch || 'main',
-      isPrivate: Boolean(item.private),
-      ...(item.description ? { description: item.description } : {})
-    }))
+    return collected
   }
 
   const seeds = config.devRepos ?? DEFAULT_DEV_REPOS
@@ -97,43 +122,112 @@ export async function mintEphemeralRepoCloneToken(
   nowMs: number,
   fetchImpl: typeof fetch = fetch
 ): Promise<MintedRepoCloneToken> {
-  const parts = repoFullName.trim().split('/')
-  if (parts.length !== 2 || !parts[0] || !parts[1] || repoFullName.includes('..')) {
+  const trimmed = repoFullName.trim()
+  const parts = trimmed.split('/')
+  if (parts.length !== 2 || !parts[0] || !parts[1] || trimmed.includes('..')) {
     throw new Error('Invalid repository slug')
   }
-  const [, repoName] = parts
+  const [owner, repoName] = parts as [string, string]
+  const encodedOwner = encodeURIComponent(owner)
+  const encodedRepo = encodeURIComponent(repoName)
   const oneHourMs = 60 * 60 * 1000
 
-  // When signed in with a real GitHub OAuth / GitHub App user token:
-  // If an installation ID + App JWT signer is configured, scope strictly to `repositories: [repoName]`;
-  // otherwise forward the short-lived OAuth user-to-server token with 1h expiry metadata.
+  // Real GitHub user token: verify user repo access, then mint a single-repo read-only GitHub App installation token.
   if (user.githubAccessToken && !user.githubAccessToken.startsWith('dev_tok_')) {
-    // Check user actually has access to this specific repository before minting/returning
-    const checkRes = await fetchImpl(`https://api.github.com/repos/${repoFullName}`, {
-      headers: {
-        Authorization: `Bearer ${user.githubAccessToken}`,
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'Troupe-Connect/0.1'
+    const checkRes = await fetchImpl(
+      `https://api.github.com/repos/${encodedOwner}/${encodedRepo}`,
+      {
+        headers: {
+          Authorization: `Bearer ${user.githubAccessToken}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Troupe-Connect/0.1'
+        }
       }
-    })
+    )
     if (!checkRes.ok) {
-      throw new Error(`Repository '${repoFullName}' is not accessible (${checkRes.status})`)
+      throw new Error(`Repository '${trimmed}' is not accessible (${checkRes.status})`)
     }
+
+    const appId = config.githubAppId?.trim()
+    const appPrivateKeyPem = config.githubAppPrivateKeyPem?.trim()
+    if (!appId || !appPrivateKeyPem) {
+      throw new Error('GitHub App installation token minting is not configured')
+    }
+
+    const appJwt = await signGithubAppJwt(appId, appPrivateKeyPem, nowMs)
+    const instRes = await fetchImpl(
+      `https://api.github.com/repos/${encodedOwner}/${encodedRepo}/installation`,
+      {
+        headers: {
+          Authorization: `Bearer ${appJwt}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Troupe-Connect/0.1'
+        }
+      }
+    )
+    if (!instRes.ok) {
+      throw new Error(`GitHub App is not installed on '${trimmed}' (${instRes.status})`)
+    }
+    const instJson = (await instRes.json().catch(() => null)) as { id?: unknown } | null
+    const installationId =
+      typeof instJson?.id === 'number' && Number.isInteger(instJson.id) && instJson.id > 0
+        ? instJson.id
+        : null
+    if (!installationId) {
+      throw new Error('Invalid GitHub App installation response')
+    }
+
+    const tokRes = await fetchImpl(
+      `https://api.github.com/app/installations/${installationId}/access_tokens`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${appJwt}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Troupe-Connect/0.1'
+        },
+        body: JSON.stringify({
+          repositories: [repoName],
+          permissions: { contents: 'read' }
+        })
+      }
+    )
+    if (!tokRes.ok) {
+      throw new Error(`Failed to mint GitHub App installation token (${tokRes.status})`)
+    }
+    const tokJson = (await tokRes.json().catch(() => null)) as {
+      token?: unknown
+      expires_at?: unknown
+    } | null
+    const mintedToken = typeof tokJson?.token === 'string' ? tokJson.token.trim() : ''
+    const expiresAtMs =
+      typeof tokJson?.expires_at === 'string' ? Date.parse(tokJson.expires_at) : Number.NaN
+    if (!mintedToken || !Number.isFinite(expiresAtMs)) {
+      throw new Error('Invalid GitHub App installation token response')
+    }
+
     return {
-      token: user.githubAccessToken,
-      expiresAtMs: nowMs + oneHourMs
+      token: mintedToken,
+      expiresAtMs
     }
   }
 
-  // Dev / local test mode: verify repo is in the accessible dev catalog and return a 1h scoped token
+  // Dev / local test mode: verify exact full owner/repo match in accessible dev catalog
   const seeds = config.devRepos ?? DEFAULT_DEV_REPOS
-  const matched = seeds.find(
-    (s) =>
-      s.fullName.toLowerCase() === repoFullName.toLowerCase() || s.fullName.endsWith(`/${repoName}`)
-  )
+  const expectedFull = `${owner}/${repoName}`.toLowerCase()
+  const matched = seeds.find((s) => {
+    const normalized = (s.fullName.includes('/') ? s.fullName : `${user.githubLogin}/${s.fullName}`)
+      .trim()
+      .toLowerCase()
+    return normalized === expectedFull
+  })
+  if (!matched) {
+    throw new Error(`Repository '${trimmed}' is not accessible`)
+  }
   return {
     token: `ghs_dev_${repoName}_${randomToken(16)}`,
     expiresAtMs: nowMs + oneHourMs,
-    ...(matched?.cloneBaseUrl ? { cloneBaseUrl: matched.cloneBaseUrl } : {})
+    ...(matched.cloneBaseUrl ? { cloneBaseUrl: matched.cloneBaseUrl } : {})
   }
 }

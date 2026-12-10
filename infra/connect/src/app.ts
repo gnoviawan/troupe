@@ -1,21 +1,32 @@
 import {
+  handleApproveHostRequest,
+  handleCreateHostRequest,
+  handleGetHostRequest,
+  handleHostDelete,
+  handleHostHeartbeat,
+  handleHostLink
+} from './app-hosts'
+import {
   decryptSecretAtRest,
   encryptSecretAtRest,
   generateP256KeyPair,
-  hostAttestationTranscript,
-  isValidP256Spki,
+  KeyedMutex,
   parseAndVerifyDpopHeader,
-  randomSixDigitCode,
   randomToken,
   sha256B64Url,
   signEnrollmentGrant,
-  verifyHmacSha256Hex,
-  verifyP256Transcript
+  verifyHmacSha256Hex
 } from './crypto'
 import { listUserGithubRepos, mintEphemeralRepoCloneToken } from './github'
-import { handleBrowserPollClaim, handleGithubOAuthCallback, handleGithubOAuthStart } from './oauth'
-import type { RelayRoomHub } from './relay-room'
-import { type ConnectStore, HostLimitExceededError } from './store-core'
+import {
+  handleBrowserPollClaim,
+  handleCreateBrowserPoll,
+  handleGithubOAuthCallback,
+  handleGithubOAuthStart,
+  handleGithubPollConfirm
+} from './oauth'
+import { NULL_BODY_STATUSES, type RelayRoomHub } from './relay-room'
+import type { ConnectStore } from './store-core'
 import type { TunnelProvider } from './tunnels'
 import {
   type AdvertisedRouteRecord,
@@ -24,8 +35,6 @@ import {
   DPOP_SKEW_MS,
   ENROLLMENT_GRANT_TTL_MS,
   HOST_ONLINE_WINDOW_MS,
-  HOST_REQUEST_TTL_MS,
-  MAX_HOST_REQUEST_ATTEMPTS,
   type PlanTier,
   RELAY_CONNECT_AUTH_HEADER,
   SESSION_TTL_MS
@@ -38,6 +47,8 @@ export interface ConnectRuntime {
   relayHub: RelayRoomHub
   issuerPrivatePkcs8: string
   issuerPublicSpki: string
+  atRestSecret: string
+  hostLocks: KeyedMutex
   isHostRelayOnline?: (hostId: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
@@ -52,6 +63,18 @@ export async function createConnectRuntime(input: {
   now?: () => number
   fetchImpl?: typeof fetch
 }): Promise<ConnectRuntime> {
+  const configuredSecret = input.config.tokenEncryptionSecret?.trim()
+  let atRestSecret: string
+  if (configuredSecret) {
+    atRestSecret = configuredSecret
+  } else if (input.config.allowEphemeralEncryptionKey) {
+    atRestSecret = randomToken(32)
+  } else {
+    throw new Error(
+      'TOKEN_ENCRYPTION_SECRET must be configured outside the credential database for persistent deployments'
+    )
+  }
+
   let issuerPrivatePkcs8 =
     input.config.issuerPrivateKeyPkcs8 || input.store.getMeta('issuer_private_pkcs8') || undefined
   let issuerPublicSpki =
@@ -66,12 +89,14 @@ export async function createConnectRuntime(input: {
   return {
     ...input,
     issuerPrivatePkcs8,
-    issuerPublicSpki
+    issuerPublicSpki,
+    atRestSecret,
+    hostLocks: new KeyedMutex()
   }
 }
 
 export function atRestSecretMaterial(rt: ConnectRuntime): string {
-  return rt.config.tokenEncryptionSecret || rt.issuerPrivatePkcs8
+  return rt.atRestSecret
 }
 
 export async function sessionTokenStorageId(rawToken: string): Promise<string> {
@@ -83,8 +108,11 @@ export async function resolveSessionUserByToken(
   rawToken: string,
   nowMs: number
 ): Promise<ConnectUser | null> {
+  if (!rawToken || rawToken.startsWith('sha256:')) {
+    return null
+  }
   const hashedId = await sessionTokenStorageId(rawToken)
-  return rt.store.getUserBySession(hashedId, nowMs) ?? rt.store.getUserBySession(rawToken, nowMs)
+  return rt.store.getUserBySession(hashedId, nowMs)
 }
 
 export function connectCorsHeaders(request: Request): Record<string, string> {
@@ -93,11 +121,11 @@ export function connectCorsHeaders(request: Request): Record<string, string> {
     'Access-Control-Allow-Origin': origin || '*',
     ...(origin ? { Vary: 'Origin' } : {}),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': `Content-Type, Authorization, ${RELAY_CONNECT_AUTH_HEADER}, X-Command-Id, X-Troupe-Dpop, X-Billing-Signature, X-Device-Id, X-Device-Timestamp, X-Device-Nonce, X-Device-Signature`
+    'Access-Control-Allow-Headers': `Content-Type, Authorization, ${RELAY_CONNECT_AUTH_HEADER}, X-Troupe-Poll-Secret, X-Command-Id, X-Troupe-Dpop, X-Billing-Signature, X-Device-Id, X-Device-Timestamp, X-Device-Nonce, X-Device-Signature`
   }
 }
 
-function jsonResponse(request: Request, status: number, body: unknown): Response {
+export function jsonResponse(request: Request, status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -107,18 +135,18 @@ function jsonResponse(request: Request, status: number, body: unknown): Response
   })
 }
 
-function extractBearerValue(headerVal: string | null): string | null {
+export function extractBearerValue(headerVal: string | null): string | null {
   if (!headerVal) return null
   const match = headerVal.match(/^Bearer\s+(.+)$/i)
   const tok = match?.[1]?.trim()
   return tok && tok.length > 0 ? tok : null
 }
 
-function bearerToken(request: Request): string | null {
+export function bearerToken(request: Request): string | null {
   return extractBearerValue(request.headers.get('Authorization'))
 }
 
-async function requireSessionUser(
+export async function requireSessionUser(
   rt: ConnectRuntime,
   request: Request,
   nowMs: number
@@ -186,6 +214,7 @@ export async function authorizeRelayHttpAccess(input: {
 export function stripConnectRelayHeaders(request: Request): Request {
   const headers = new Headers(request.headers)
   headers.delete(RELAY_CONNECT_AUTH_HEADER)
+  headers.delete('Origin')
   const auth = extractBearerValue(headers.get('Authorization'))
   if (auth?.startsWith('tcs_')) {
     headers.delete('Authorization')
@@ -242,17 +271,32 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     const res = await rt.relayHub.room(hostId).forwardHttp(sanitized, subpath)
     const mergedHeaders = new Headers(res.headers)
     for (const [k, v] of Object.entries(connectCorsHeaders(request))) mergedHeaders.set(k, v)
-    return new Response(res.body, { status: res.status, headers: mergedHeaders })
+    const body = NULL_BODY_STATUSES.has(res.status) ? null : res.body
+    return new Response(body, { status: res.status, headers: mergedHeaders })
+  }
+
+  // Create server-minted system-browser OAuth poll session
+  if (request.method === 'POST' && path === '/v1/auth/poll') {
+    return handleCreateBrowserPoll(rt, nowMs, (status, body) => jsonResponse(request, status, body))
   }
 
   // GitHub OAuth browser redirect start
   if (request.method === 'GET' && path === '/v1/auth/github/start') {
-    return handleGithubOAuthStart(rt, url, (status, body) => jsonResponse(request, status, body))
+    return handleGithubOAuthStart(rt, request, url, nowMs, (status, body) =>
+      jsonResponse(request, status, body)
+    )
   }
 
   // GitHub OAuth callback
   if (request.method === 'GET' && path === '/v1/auth/github/callback') {
-    return handleGithubOAuthCallback(rt, url, nowMs, (status, body) =>
+    return handleGithubOAuthCallback(rt, request, url, nowMs, (status, body) =>
+      jsonResponse(request, status, body)
+    )
+  }
+
+  // GitHub OAuth browser poll explicit confirmation
+  if (request.method === 'POST' && path === '/v1/auth/github/poll-confirm') {
+    return handleGithubPollConfirm(rt, request, url, nowMs, (status, body) =>
       jsonResponse(request, status, body)
     )
   }
@@ -260,7 +304,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
   // Desktop system-browser OAuth poll claim
   if (request.method === 'GET' && path.startsWith('/v1/auth/poll/')) {
     const pollId = decodeURIComponent(path.slice('/v1/auth/poll/'.length))
-    return handleBrowserPollClaim(rt, pollId, nowMs, (status, body) =>
+    return handleBrowserPollClaim(rt, request, pollId, nowMs, (status, body) =>
       jsonResponse(request, status, body)
     )
   }
@@ -357,9 +401,8 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
 
   if (request.method === 'POST' && path === '/v1/auth/logout') {
     const token = bearerToken(request)
-    if (token) {
+    if (token && !token.startsWith('sha256:')) {
       rt.store.deleteSession(await sessionTokenStorageId(token))
-      rt.store.deleteSession(token)
     }
     return jsonResponse(request, 200, { ok: true })
   }
@@ -428,7 +471,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       })
     )
     const pendingRequests = rt.store
-      .listPendingRequestsForLogin(user.githubLogin, nowMs)
+      .listPendingRequestsForLogin(user.githubLogin, nowMs, user.githubUserId)
       .map((req) => ({
         requestId: req.requestId,
         code: req.code,
@@ -503,349 +546,33 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
     })
   }
 
-  // Link a host directly with user session + HostLinkAttestation P-256 signature
+  // Host registration, heartbeat, unlink, and headless verification flows
   if (request.method === 'POST' && path === '/v1/hosts/link') {
-    const user = await requireSessionUser(rt, request, nowMs)
-    if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
-    const body = (await request.json().catch(() => ({}))) as {
-      hostId?: string
-      displayName?: string
-      publicSpki?: string
-      timestampMs?: number
-      signature?: string
-      e2eeOnly?: boolean
-      originPort?: number
-      routes?: AdvertisedRouteRecord[]
-      repos?: string[]
-    }
-    if (
-      !body.hostId ||
-      !body.displayName ||
-      !body.publicSpki ||
-      typeof body.timestampMs !== 'number' ||
-      !body.signature
-    ) {
-      return jsonResponse(request, 400, {
-        error: 'Missing host link fields',
-        code: 'INVALID_REQUEST'
-      })
-    }
-    if (Math.abs(nowMs - body.timestampMs) > DPOP_SKEW_MS || !isValidP256Spki(body.publicSpki)) {
-      return jsonResponse(request, 401, {
-        error: 'Expired or invalid host key proof',
-        code: 'HOST_PROOF_INVALID'
-      })
-    }
-    const valid = await verifyP256Transcript(
-      body.publicSpki,
-      hostAttestationTranscript(body.hostId, user.githubUserId, body.timestampMs),
-      body.signature
-    )
-    if (!valid) {
-      return jsonResponse(request, 401, {
-        error: 'Host attestation signature invalid',
-        code: 'HOST_SIGNATURE_INVALID'
-      })
-    }
-
-    const hostLinkToken = `thl_${randomToken(32)}`
-    const hostLinkTokenHash = await sha256B64Url(hostLinkToken)
-
-    try {
-      const host = rt.store.linkHostWithCapacity({
-        hostId: body.hostId,
-        githubUserId: user.githubUserId,
-        displayName: body.displayName,
-        publicSpki: body.publicSpki,
-        hostLinkTokenHash,
-        e2eeOnly: Boolean(body.e2eeOnly),
-        routes: body.routes ?? [],
-        repos: body.repos ?? [],
-        nowMs,
-        defaultMaxHosts: rt.config.defaultMaxHosts
-      })
-
-      let managedHostname = host.managedHostname
-      let managedTunnelToken = await decryptSecretAtRest(
-        host.managedTunnelToken,
-        atRestSecretMaterial(rt)
-      )
-      if (!host.e2eeOnly && !managedTunnelToken) {
-        const alloc = await rt.tunnels.provision({
-          githubUserId: user.githubUserId,
-          hostId: host.hostId,
-          originPort: body.originPort
-        })
-        if (alloc) {
-          const encryptedTunnelToken =
-            (await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))) ??
-            alloc.tunnelToken
-          rt.store.saveManagedTunnel(host.hostId, {
-            ...alloc,
-            tunnelToken: encryptedTunnelToken
-          })
-          managedHostname = alloc.hostname
-          managedTunnelToken = alloc.tunnelToken
-        }
-      }
-
-      const entitlement = rt.store.getEntitlement(user.githubUserId, rt.config.defaultMaxHosts)
-      const allHosts = rt.store.listHostsForUser(user.githubUserId)
-      return jsonResponse(request, 200, {
-        hostId: host.hostId,
-        hostLinkToken,
-        issuerPublicSpki: rt.issuerPublicSpki,
-        githubUserId: user.githubUserId,
-        githubLogin: user.githubLogin,
-        managedHostname,
-        managedTunnelToken,
-        entitlement: {
-          plan: entitlement.plan,
-          maxHosts: entitlement.maxHosts,
-          activeHosts: allHosts.length
-        }
-      })
-    } catch (err) {
-      if (err instanceof HostLimitExceededError) {
-        return jsonResponse(request, 403, {
-          error: err.message,
-          code: err.code,
-          details: {
-            plan: err.plan,
-            maxHosts: err.maxHosts,
-            activeHosts: err.activeHosts
-          }
-        })
-      }
-      throw err
-    }
+    return handleHostLink(rt, request, nowMs)
   }
-
-  // Host heartbeat (authenticated by hostLinkToken)
   if (request.method === 'POST' && path === '/v1/hosts/heartbeat') {
-    const token = bearerToken(request)
-    if (!token)
-      return jsonResponse(request, 401, { error: 'Missing host token', code: 'UNAUTHORIZED' })
-    const body = (await request.json().catch(() => ({}))) as {
-      hostId?: string
-      displayName?: string
-      e2eeOnly?: boolean
-      originPort?: number
-      routes?: AdvertisedRouteRecord[]
-      repos?: string[]
-    }
-    if (!body.hostId) {
-      return jsonResponse(request, 400, { error: 'Missing hostId', code: 'INVALID_REQUEST' })
-    }
-    const existing = rt.store.getHost(body.hostId)
-    if (!existing) {
-      return jsonResponse(request, 404, { error: 'Host not linked', code: 'HOST_NOT_LINKED' })
-    }
-    const tokenHash = await sha256B64Url(token)
-    if (tokenHash !== existing.hostLinkTokenHash) {
-      return jsonResponse(request, 401, { error: 'Invalid host token', code: 'HOST_TOKEN_INVALID' })
-    }
-
-    const updated = rt.store.updateHostHeartbeat({
-      hostId: body.hostId,
-      displayName: body.displayName,
-      e2eeOnly: body.e2eeOnly,
-      routes: body.routes,
-      repos: body.repos,
-      nowMs
-    })!
-
-    // Recreate managed tunnel automatically if it was reaped while sleeping
-    let managedHostname = updated.managedHostname
-    let managedTunnelToken = await decryptSecretAtRest(
-      updated.managedTunnelToken,
-      atRestSecretMaterial(rt)
-    )
-    if (!updated.e2eeOnly && !managedTunnelToken) {
-      const alloc = await rt.tunnels.provision({
-        githubUserId: updated.githubUserId,
-        hostId: updated.hostId,
-        originPort: body.originPort
-      })
-      if (alloc) {
-        const encryptedTunnelToken =
-          (await encryptSecretAtRest(alloc.tunnelToken, atRestSecretMaterial(rt))) ??
-          alloc.tunnelToken
-        rt.store.saveManagedTunnel(updated.hostId, {
-          ...alloc,
-          tunnelToken: encryptedTunnelToken
-        })
-        managedHostname = alloc.hostname
-        managedTunnelToken = alloc.tunnelToken
-      }
-    }
-
-    return jsonResponse(request, 200, {
-      ok: true,
-      managedHostname: updated.e2eeOnly ? null : managedHostname,
-      managedTunnelToken: updated.e2eeOnly ? null : managedTunnelToken
-    })
+    return handleHostHeartbeat(rt, request, nowMs)
   }
-
-  // Unlink / remove a host (callable by either the user session or the host's own hostLinkToken)
   if (request.method === 'DELETE' && path.startsWith('/v1/hosts/')) {
     const hostId = decodeURIComponent(path.slice('/v1/hosts/'.length))
-    const existing = rt.store.getHost(hostId)
-    if (!existing) return jsonResponse(request, 200, { ok: true })
-
-    const sessionUser = await requireSessionUser(rt, request, nowMs)
-    const token = bearerToken(request)
-    const tokenHash = token ? await sha256B64Url(token) : null
-    const authorizedByUser = sessionUser?.githubUserId === existing.githubUserId
-    const authorizedByHost = tokenHash !== null && tokenHash === existing.hostLinkTokenHash
-    if (!authorizedByUser && !authorizedByHost) {
-      return jsonResponse(request, 403, { error: 'Forbidden', code: 'FORBIDDEN' })
-    }
-
-    if (existing.managedTunnelId) {
-      await rt.tunnels.deprovision({
-        tunnelId: existing.managedTunnelId,
-        dnsRecordId: existing.managedDnsRecordId
-      })
-    }
-    rt.store.removeHost(hostId)
-    return jsonResponse(request, 200, { ok: true, removedHostId: hostId })
+    return handleHostDelete(rt, request, hostId, nowMs)
   }
-
-  // Headless `troupe-server connect --for <github-login>` request creation
   if (request.method === 'POST' && path === '/v1/host-requests') {
-    const body = (await request.json().catch(() => ({}))) as {
-      targetGithubLogin?: string
-      hostId?: string
-      displayName?: string
-      publicSpki?: string
-    }
-    if (
-      !body.targetGithubLogin ||
-      !body.hostId ||
-      !body.displayName ||
-      !body.publicSpki ||
-      !isValidP256Spki(body.publicSpki)
-    ) {
-      return jsonResponse(request, 400, { error: 'Invalid host request', code: 'INVALID_REQUEST' })
-    }
-    const reqRecord = rt.store.createHostLinkRequest({
-      requestId: `hlr_${randomToken(16)}`,
-      code: randomSixDigitCode(),
-      targetGithubLogin: body.targetGithubLogin.replace(/^@/, '').trim(),
-      hostId: body.hostId,
-      displayName: body.displayName,
-      publicSpki: body.publicSpki,
-      status: 'pending',
-      approvedGithubUserId: null,
-      hostLinkToken: null,
-      expiresAtMs: nowMs + HOST_REQUEST_TTL_MS,
-      createdAtMs: nowMs
-    })
-    return jsonResponse(request, 200, {
-      requestId: reqRecord.requestId,
-      code: reqRecord.code,
-      expiresAtMs: reqRecord.expiresAtMs
-    })
+    return handleCreateHostRequest(rt, request, nowMs)
   }
-
-  // Approve a pending headless host request from a signed-in device
   if (
     request.method === 'POST' &&
     path.endsWith('/approve') &&
     path.startsWith('/v1/host-requests/')
   ) {
-    const user = await requireSessionUser(rt, request, nowMs)
-    if (!user) return jsonResponse(request, 401, { error: 'Unauthorized', code: 'UNAUTHORIZED' })
     const requestId = decodeURIComponent(
       path.slice('/v1/host-requests/'.length, path.length - '/approve'.length)
     )
-    const body = (await request.json().catch(() => ({}))) as { code?: string }
-    if (!body.code) {
-      return jsonResponse(request, 400, { error: 'Missing 6-digit code', code: 'CODE_REQUIRED' })
-    }
-    const reqRecord = rt.store.getHostLinkRequest(requestId)
-    if (!reqRecord || reqRecord.targetGithubLogin !== user.githubLogin.toLowerCase()) {
-      return jsonResponse(request, 404, { error: 'Request not found', code: 'NOT_FOUND' })
-    }
-    if (reqRecord.status !== 'pending' || reqRecord.expiresAtMs < nowMs) {
-      return jsonResponse(request, 410, {
-        error: 'Verification request expired',
-        code: 'REQUEST_EXPIRED'
-      })
-    }
-    if (reqRecord.code !== body.code.trim()) {
-      const attempt = rt.store.recordFailedHostLinkAttempt(requestId, MAX_HOST_REQUEST_ATTEMPTS)
-      if (attempt.invalidated) {
-        return jsonResponse(request, 429, {
-          error: 'Too many invalid verification attempts; request invalidated',
-          code: 'TOO_MANY_ATTEMPTS'
-        })
-      }
-      return jsonResponse(request, 400, { error: 'Code does not match', code: 'CODE_INVALID' })
-    }
-    const hostLinkToken = `thl_${randomToken(32)}`
-    const hostLinkTokenHash = await sha256B64Url(hostLinkToken)
-    const encryptedHostLinkToken =
-      (await encryptSecretAtRest(hostLinkToken, atRestSecretMaterial(rt))) ?? hostLinkToken
-    try {
-      rt.store.linkHostWithCapacity({
-        hostId: reqRecord.hostId,
-        githubUserId: user.githubUserId,
-        displayName: reqRecord.displayName,
-        publicSpki: reqRecord.publicSpki,
-        hostLinkTokenHash,
-        e2eeOnly: false,
-        routes: [],
-        repos: [],
-        nowMs,
-        defaultMaxHosts: rt.config.defaultMaxHosts
-      })
-      rt.store.approveHostLinkRequest(
-        requestId,
-        body.code,
-        user.githubUserId,
-        encryptedHostLinkToken,
-        nowMs
-      )
-      return jsonResponse(request, 200, { ok: true, hostId: reqRecord.hostId })
-    } catch (err) {
-      if (err instanceof HostLimitExceededError) {
-        return jsonResponse(request, 403, {
-          error: err.message,
-          code: err.code,
-          details: { plan: err.plan, maxHosts: err.maxHosts, activeHosts: err.activeHosts }
-        })
-      }
-      throw err
-    }
+    return handleApproveHostRequest(rt, request, requestId, nowMs)
   }
-
-  // Headless host polls its request status and claims its one-time hostLinkToken
   if (request.method === 'GET' && path.startsWith('/v1/host-requests/')) {
     const requestId = decodeURIComponent(path.slice('/v1/host-requests/'.length))
-    const reqRecord = rt.store.getHostLinkRequest(requestId)
-    if (!reqRecord) return jsonResponse(request, 404, { error: 'Not found', code: 'NOT_FOUND' })
-    if (
-      reqRecord.status === 'approved' &&
-      reqRecord.hostLinkToken &&
-      reqRecord.approvedGithubUserId
-    ) {
-      const user = rt.store.getUser(reqRecord.approvedGithubUserId)
-      const token =
-        (await decryptSecretAtRest(reqRecord.hostLinkToken, atRestSecretMaterial(rt))) ??
-        reqRecord.hostLinkToken
-      rt.store.markHostLinkRequestClaimed(requestId)
-      return jsonResponse(request, 200, {
-        status: 'approved',
-        hostId: reqRecord.hostId,
-        hostLinkToken: token,
-        issuerPublicSpki: rt.issuerPublicSpki,
-        githubUserId: reqRecord.approvedGithubUserId,
-        githubLogin: user?.githubLogin ?? reqRecord.targetGithubLogin
-      })
-    }
-    return jsonResponse(request, 200, { status: reqRecord.status })
+    return handleGetHostRequest(rt, request, requestId)
   }
 
   // List accessible GitHub repositories for the signed-in user

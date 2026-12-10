@@ -3,7 +3,7 @@ import { hostRelayAuthTranscript, verifyP256Transcript } from './crypto'
 import { RelayRoomHub } from './relay-room'
 import { SqliteConnectStore } from './store'
 import { createTunnelProvider, reapIdleTunnels, type TunnelProvider } from './tunnels'
-import { type ConnectConfig, DPOP_SKEW_MS } from './types'
+import { type ConnectConfig, DPOP_SKEW_MS, IDLE_TUNNEL_REAP_MS } from './types'
 
 export type RelayWsData =
   | { role: 'host'; hostId: string }
@@ -25,21 +25,42 @@ export async function startConnectServer(input: {
   now?: () => number
   fetchImpl?: typeof fetch
 }): Promise<RunningConnectServer> {
-  const store = new SqliteConnectStore(input.dbPath ?? ':memory:')
+  const effectiveDbPath = input.dbPath ?? ':memory:'
+  const store = new SqliteConnectStore(effectiveDbPath)
   const relayHub = new RelayRoomHub()
-  const tunnels = input.tunnels ?? createTunnelProvider(input.config)
-  const runtime = await createConnectRuntime({
-    config: input.config,
-    store,
-    tunnels,
-    relayHub,
-    now: input.now,
-    fetchImpl: input.fetchImpl
-  })
+  const resolvedConfig: ConnectConfig = {
+    ...input.config,
+    allowEphemeralEncryptionKey:
+      input.config.allowEphemeralEncryptionKey ?? effectiveDbPath === ':memory:'
+  }
+  const tunnels =
+    input.tunnels ??
+    createTunnelProvider(resolvedConfig, {
+      fetchImpl: input.fetchImpl,
+      onOrphanedTunnel: (orphan) => {
+        const nowMs = input.now ? input.now() : Date.now()
+        store.recordOrphanTunnel(orphan.tunnelId, orphan.dnsRecordId, nowMs)
+      }
+    })
+
+  let runtime: ConnectRuntime
+  try {
+    runtime = await createConnectRuntime({
+      config: resolvedConfig,
+      store,
+      tunnels,
+      relayHub,
+      now: input.now,
+      fetchImpl: input.fetchImpl
+    })
+  } catch (err) {
+    store.close()
+    throw err
+  }
 
   const reaperTimer = setInterval(() => {
     const nowMs = runtime.now ? runtime.now() : Date.now()
-    void reapIdleTunnels(store, tunnels, nowMs)
+    void reapIdleTunnels(store, tunnels, nowMs, IDLE_TUNNEL_REAP_MS, runtime.hostLocks)
   }, 60_000)
 
   const server = Bun.serve<RelayWsData>({
@@ -70,6 +91,7 @@ export async function startConnectServer(input: {
             if (!ok) {
               return new Response('Invalid host relay signature', { status: 401 })
             }
+            store.touchHostLastSeen(hostId, nowMs)
             const upgraded = srv.upgrade(request, { data: { role: 'host', hostId } })
             if (upgraded) return undefined
             return new Response('WebSocket upgrade failed', { status: 500 })

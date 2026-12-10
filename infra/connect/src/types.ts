@@ -9,6 +9,7 @@ export interface ConnectConfig {
   issuerPrivateKeyPkcs8?: string
   issuerPublicKeySpki?: string
   tokenEncryptionSecret?: string
+  allowEphemeralEncryptionKey?: boolean
   githubClientId?: string
   githubClientSecret?: string
   githubAppId?: string
@@ -49,11 +50,31 @@ export interface AccountEntitlement {
   updatedAtMs: number
 }
 
+export type AdvertisedRouteKind =
+  | 'lan'
+  | 'tailnet'
+  | 'tunnel'
+  | 'relay'
+  | 'custom'
+  | 'cloudflared'
+  | 'connect_relay'
+
 export interface AdvertisedRouteRecord {
   url: string
-  kind: 'lan' | 'tailnet' | 'tunnel' | 'relay' | 'custom'
+  kind: AdvertisedRouteKind
   source: 'advertised'
 }
+
+export interface HostRepoSummary {
+  fullName?: string
+  repoFullName?: string
+  name?: string
+  path?: string
+  branch?: string
+  defaultBranch?: string
+}
+
+export type HostRepoEntry = string | HostRepoSummary
 
 export interface HostRecord {
   hostId: string
@@ -63,7 +84,7 @@ export interface HostRecord {
   hostLinkTokenHash: string
   e2eeOnly: boolean
   routes: AdvertisedRouteRecord[]
-  repos: string[]
+  repos: HostRepoEntry[]
   managedTunnelId: string | null
   managedHostname: string | null
   managedDnsRecordId: string | null

@@ -163,7 +163,7 @@ fn editor_row(s: &State, t: &'static Tokens, r: &EditorRow, active: bool, dup: b
         select = select.child(el().key(format!("drawer-editor-dirty-{suffix}")).size(6.0, 6.0).radius(3.0).fill(c.primary_fill).a11y_hidden());
     }
     if active {
-        select = select.fill(c.secondary).focus_selected(true);
+        select = select.fill(c.secondary).focus_selected(true).autofocus();
     }
     let close = mobile::icon_button(t, glyph("X"), &format!("Close {name}"))
         .key(format!("drawer-editor-close-{suffix}"))

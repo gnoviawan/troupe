@@ -149,6 +149,8 @@ pub(crate) enum Pending {
     SavedPicks(String),
     /// A subagent's `stop_subagent`, by the record's id.
     StopSubagent(String),
+    /// The empty-chat discard's `delete_session { onlyIfEmpty }`, by the old chat's id.
+    DiscardEmptyChat(String),
     /// A `mark_chat_read` for a chat's turn end, on its `attempt`th resend.
     ChatRead {
         session_id: String,
@@ -215,7 +217,10 @@ enum Read<T> {
 
 #[derive(Default)]
 pub struct Sync {
-    pending: HashMap<CallId, Pending>,
+    pub(crate) pending: HashMap<CallId, Pending>,
+    /// Device-key requests sent since `begin` and before the socket authenticated, kept so
+    /// they can go again under the id a signed authenticate gives (`adopt_host_device_id`).
+    pre_auth_device: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
     next_call: CallId,
     saved_active: Read<Option<String>>,
     prefs: Read<()>,
@@ -263,7 +268,6 @@ impl Ids for Uuid {
 
 impl Sync {
     /// The id the last call went out under.
-    #[cfg(test)]
     pub(crate) fn last_call(&self) -> CallId {
         self.next_call
     }
@@ -334,6 +338,7 @@ impl State {
     /// shared reads (calls 1 to 5) and the chat list (call 6).
     pub(crate) fn begin(&mut self) {
         self.status = Status::Connecting;
+        self.sync.pre_auth_device = Some(Vec::new());
         self.composer.agents_asked = false;
         self.sync.auth_methods_reading = false;
         self.sync.auth_methods_gave_up = false;
@@ -483,6 +488,29 @@ impl State {
         }
     }
 
+    /// A signed socket is scoped to the id the host gave the device, not the one this client
+    /// claimed, and the host refuses a device key under any other id (`STORE_KEY_SCOPE`). An
+    /// unsigned socket keeps the claimed id, so this changes nothing there.
+    /// Device-key requests sent before the reply named the id carried the claimed one: the
+    /// host refuses them, so they go again under the new id and their first replies are
+    /// dropped.
+    pub(crate) fn adopt_host_device_id(&mut self, reply: &client::ws::AuthenticatedReply) {
+        let early = self.sync.pre_auth_device.take().unwrap_or_default();
+        let Some(device) = reply.device.as_ref().filter(|d| !d.id.is_empty() && d.id != self.device_id) else {
+            return;
+        };
+        log::info!("[app] device keys use the id the host gave this device");
+        let old = format!("device/{}/", self.device_id);
+        self.device_id = device.id.clone();
+        for (call, kind, mut payload, ledgered) in early {
+            let Some(pending) = self.sync.pending.remove(&call) else { continue };
+            if let Some(rest) = payload["key"].as_str().and_then(|k| k.strip_prefix(&old)) {
+                payload["key"] = Value::from(self.device_key(rest));
+            }
+            self.request(kind, payload, pending, ledgered);
+        }
+    }
+
     pub(crate) fn device_key(&self, key: &str) -> String {
         format!("device/{}/{key}", self.device_id)
     }
@@ -525,6 +553,11 @@ impl State {
 
     fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
         let call = self.next_ws_call_id(pending);
+        if let Some(early) = &mut self.sync.pre_auth_device
+            && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
+        {
+            early.push((call, kind, payload.clone(), ledgered));
+        }
         self.send(Command::Call {
             call,
             kind,
@@ -549,18 +582,27 @@ impl State {
         }
         match result.map(|r| r.map(parse_chat_list)) {
             Ok(Some(Ok((list, namespaces)))) => {
+                self.chats_list_error = false;
                 for (session_id, namespace) in namespaces {
                     self.composer.namespaces.insert(session_id, namespace);
                 }
                 self.chats.replace(list);
             }
             Ok(Some(Err(e))) => log::warn!("[app] unreadable chat list: {e}"),
-            Ok(None) => self.chats.replace(Vec::new()),
-            Err(e) => log::warn!("[app] listing chats failed: {}: {}", e.code, e.message),
+            Ok(None) => {
+                self.chats_list_error = false;
+                self.chats.replace(Vec::new());
+            }
+            Err(e) => {
+                log::warn!("[app] listing chats failed: {}: {}", e.code, e.message);
+                if !self.chats.is_loaded {
+                    self.chats_list_error = true;
+                }
+            }
         }
     }
 
-    fn list_chats(&mut self) {
+    pub(crate) fn list_chats(&mut self) {
         self.call(
             WsRequestType::ListPersistedSessions,
             json!({}),
@@ -766,6 +808,7 @@ impl State {
                 }
             }
             Output::Authenticated(reply) => {
+                self.adopt_host_device_id(&reply);
                 self.device_trust_authenticated(&reply);
                 self.remote_authenticated(&reply);
             }
@@ -973,6 +1016,7 @@ impl State {
             } => self.prompt_settled(session_id, turn_id, result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
+            Pending::DiscardEmptyChat(id) => self.empty_chat_discard_settled(&id, result),
             Pending::ChatRead {
                 session_id,
                 point,
@@ -981,7 +1025,7 @@ impl State {
             Pending::BrowserConsent(ticket) => self.browser_consent_settled(*ticket, result),
             Pending::ComuConsent(ticket) => self.comu_consent_settled(*ticket, result),
             Pending::BrowserStop(session_id) => self.browser_stop_settled(session_id, result),
-            Pending::Control(effect) => self.control_settled(*effect, result),
+            Pending::Control(effect) => self.control_settled(call, *effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),
             Pending::Agent(effect) => self.agent_command_settled(*effect, result),

@@ -11,12 +11,18 @@ import {
   stripConnectRelayHeaders
 } from './app'
 import { hostRelayAuthTranscript, verifyP256Transcript } from './crypto'
-import { HostRelayRoom, RelayRoomHub } from './relay-room'
+import { HostRelayRoom, NULL_BODY_STATUSES, RelayRoomHub } from './relay-room'
 import { ConnectStore, type SqlDriver, type SqlParam } from './store-core'
 import { createTunnelProvider, reapIdleTunnels } from './tunnels'
-import { type ConnectConfig, DPOP_SKEW_MS, RELAY_CONNECT_AUTH_HEADER } from './types'
+import {
+  type ConnectConfig,
+  DPOP_SKEW_MS,
+  IDLE_TUNNEL_REAP_MS,
+  RELAY_CONNECT_AUTH_HEADER
+} from './types'
 
 interface DoSqlCursor {
+  readonly rowsWritten?: number
   toArray(): Record<string, unknown>[]
 }
 
@@ -49,6 +55,8 @@ export interface WorkerEnv {
   TOKEN_ENCRYPTION_SECRET?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string
+  GITHUB_APP_ID?: string
+  GITHUB_APP_PRIVATE_KEY_PEM?: string
   BILLING_WEBHOOK_SECRET?: string
   CLOUDFLARE_API_TOKEN?: string
   CLOUDFLARE_ACCOUNT_ID?: string
@@ -71,8 +79,13 @@ class CloudflareDoSqlDriver implements SqlDriver {
     }
   }
 
-  run(sql: string, params: SqlParam[] = []): void {
-    this.storage.sql.exec(sql, ...params)
+  run(sql: string, params: SqlParam[] = []): number {
+    const cursor = this.storage.sql.exec(sql, ...params)
+    if (typeof cursor.rowsWritten === 'number') {
+      return cursor.rowsWritten
+    }
+    const row = this.storage.sql.exec('SELECT changes() AS c').toArray()[0]
+    return Number(row?.c ?? 0)
   }
 
   get(sql: string, params: SqlParam[] = []): Record<string, unknown> | null {
@@ -91,7 +104,7 @@ class CloudflareDoSqlDriver implements SqlDriver {
   close(): void {}
 }
 
-function buildConfigFromEnv(env: WorkerEnv, requestOrigin: string): ConnectConfig {
+export function buildConfigFromEnv(env: WorkerEnv, requestOrigin: string): ConnectConfig {
   return {
     connectPublicUrl: (env.CONNECT_PUBLIC_URL || requestOrigin).replace(/\/+$/, ''),
     appPublicUrl: (env.APP_PUBLIC_URL || 'https://app.usetroupe.dev').replace(/\/+$/, ''),
@@ -104,6 +117,8 @@ function buildConfigFromEnv(env: WorkerEnv, requestOrigin: string): ConnectConfi
     tokenEncryptionSecret: env.TOKEN_ENCRYPTION_SECRET,
     githubClientId: env.GITHUB_CLIENT_ID,
     githubClientSecret: env.GITHUB_CLIENT_SECRET,
+    githubAppId: env.GITHUB_APP_ID,
+    githubAppPrivateKeyPem: env.GITHUB_APP_PRIVATE_KEY_PEM,
     billingWebhookSecret: env.BILLING_WEBHOOK_SECRET,
     cloudflareApiToken: env.CLOUDFLARE_API_TOKEN,
     cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID,
@@ -126,7 +141,11 @@ export class ControlPlaneRoom {
   private getRuntime(requestOrigin: string): Promise<ConnectRuntime> {
     if (!this.runtimePromise) {
       const config = buildConfigFromEnv(this.env, requestOrigin)
-      const tunnels = createTunnelProvider(config)
+      const tunnels = createTunnelProvider(config, {
+        onOrphanedTunnel: (orphan) => {
+          this.store.recordOrphanTunnel(orphan.tunnelId, orphan.dnsRecordId, Date.now())
+        }
+      })
       const relayHub = new RelayRoomHub()
       this.runtimePromise = createConnectRuntime({
         config,
@@ -155,8 +174,13 @@ export class ControlPlaneRoom {
       const hostId = decodeURIComponent(url.pathname.slice('/__internal/host-key/'.length))
       const host = this.store.getHost(hostId)
       if (!host) return new Response('Not found', { status: 404 })
-      this.store.updateHostHeartbeat({ hostId, nowMs: Date.now() })
       return Response.json({ hostId: host.hostId, publicSpki: host.publicSpki })
+    }
+
+    if (request.method === 'POST' && url.pathname.startsWith('/__internal/host-touch/')) {
+      const hostId = decodeURIComponent(url.pathname.slice('/__internal/host-touch/'.length))
+      this.store.touchHostLastSeen(hostId, Date.now())
+      return Response.json({ ok: true })
     }
 
     if (request.method === 'POST' && url.pathname === '/__internal/authorize-relay-http') {
@@ -179,12 +203,27 @@ export class ControlPlaneRoom {
 
     if (request.method === 'POST' && url.pathname === '/__internal/reap') {
       const rt = await this.getRuntime(url.origin)
-      const reaped = await reapIdleTunnels(this.store, rt.tunnels, Date.now())
+      const reaped = await reapIdleTunnels(
+        this.store,
+        rt.tunnels,
+        Date.now(),
+        IDLE_TUNNEL_REAP_MS,
+        rt.hostLocks
+      )
       return Response.json({ ok: true, reaped })
     }
 
     const rt = await this.getRuntime(url.origin)
     return handleConnectHttp(rt, request)
+  }
+}
+
+function echoCloseFrame(ws: WebSocket, ev: CloseEvent): void {
+  const code = ev.code === 1000 || (ev.code >= 3000 && ev.code <= 4999) ? ev.code : 1000
+  try {
+    ws.close(code, ev.reason || '')
+  } catch {
+    // ignore
   }
 }
 
@@ -229,7 +268,10 @@ export class RelayHostRoom {
             typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data as ArrayBuffer)
           )
         })
-        serverSide.addEventListener('close', () => this.inner.detachHost(serverSide))
+        serverSide.addEventListener('close', (ev) => {
+          this.inner.detachHost(serverSide)
+          echoCloseFrame(serverSide, ev)
+        })
         serverSide.addEventListener('error', () => this.inner.detachHost(serverSide))
       } else {
         const target = url.pathname.endsWith('/terminal/ws') ? '/terminal/ws' : '/ws'
@@ -241,7 +283,10 @@ export class RelayHostRoom {
               typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data as ArrayBuffer)
             )
           })
-          serverSide.addEventListener('close', () => this.inner.detachClient(channelId))
+          serverSide.addEventListener('close', (ev) => {
+            this.inner.detachClient(channelId)
+            echoCloseFrame(serverSide, ev)
+          })
           serverSide.addEventListener('error', () => this.inner.detachClient(channelId))
         }
       }
@@ -260,7 +305,8 @@ export class RelayHostRoom {
     const res = await this.inner.forwardHttp(request, subpath)
     const mergedHeaders = new Headers(res.headers)
     for (const [k, v] of Object.entries(connectCorsHeaders(request))) mergedHeaders.set(k, v)
-    return new Response(res.body, { status: res.status, headers: mergedHeaders })
+    const body = NULL_BODY_STATUSES.has(res.status) ? null : res.body
+    return new Response(body, { status: res.status, headers: mergedHeaders })
   }
 }
 
@@ -313,6 +359,11 @@ export default {
           if (!valid) {
             return new Response('Invalid host relay signature', { status: 401 })
           }
+          await cpStub.fetch(
+            new Request(`https://cp.internal/__internal/host-touch/${encodeURIComponent(hostId)}`, {
+              method: 'POST'
+            })
+          )
         } else if (suffix !== '/ws' && suffix !== '/terminal/ws') {
           return new Response('Invalid relay websocket target', { status: 404 })
         }

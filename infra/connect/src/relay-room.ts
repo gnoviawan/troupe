@@ -1,5 +1,7 @@
 import { fromBase64Url, randomToken, toBase64Url } from './crypto'
 
+export const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+
 export interface RelaySocketLike {
   send(data: string | Uint8Array<ArrayBuffer>): void
   close(code?: number, reason?: string): void
@@ -62,8 +64,10 @@ export class HostRelayRoom {
 
   attachHost(ws: RelaySocketLike): void {
     if (this.hostSocket && this.hostSocket !== ws) {
+      const prev = this.hostSocket
+      this.detachHost(prev)
       try {
-        this.hostSocket.close(4000, 'superseded')
+        prev.close(4000, 'superseded')
       } catch {
         // ignore
       }
@@ -109,38 +113,62 @@ export class HostRelayRoom {
     if (frame.type === 'ws_frame') {
       const client = this.channels.get(frame.channelId)
       if (!client) return
-      if (frame.binary) {
-        client.send(fromBase64Url(frame.data))
-      } else {
-        client.send(frame.data)
+      try {
+        if (frame.binary) {
+          client.send(fromBase64Url(frame.data))
+        } else {
+          client.send(frame.data)
+        }
+      } catch {
+        this.channels.delete(frame.channelId)
       }
     } else if (frame.type === 'ws_close') {
       const client = this.channels.get(frame.channelId)
       this.channels.delete(frame.channelId)
-      client?.close(1000, 'closed by host')
+      try {
+        client?.close(1000, 'closed by host')
+      } catch {
+        // ignore
+      }
     } else if (frame.type === 'http_res') {
       const pending = this.pendingHttp.get(frame.reqId)
       if (!pending) return
-      this.pendingHttp.delete(frame.reqId)
       clearTimeout(pending.timer)
-      const body = frame.bodyB64 ? fromBase64Url(frame.bodyB64) : new Uint8Array(new ArrayBuffer(0))
-      const cleanHeaders: Record<string, string> = {}
-      for (const [k, v] of Object.entries(frame.headers ?? {})) {
-        const lower = k.toLowerCase()
-        if (
-          lower !== 'content-encoding' &&
-          lower !== 'transfer-encoding' &&
-          lower !== 'content-length'
-        ) {
-          cleanHeaders[k] = v
+      this.pendingHttp.delete(frame.reqId)
+
+      let res: Response
+      try {
+        const isNullBody = NULL_BODY_STATUSES.has(frame.status) || !frame.bodyB64
+        const body = isNullBody ? null : fromBase64Url(frame.bodyB64)
+        const cleanHeaders: Record<string, string> = {}
+        for (const [k, v] of Object.entries(frame.headers ?? {})) {
+          const lower = k.toLowerCase()
+          if (
+            lower !== 'content-encoding' &&
+            lower !== 'transfer-encoding' &&
+            lower !== 'content-length'
+          ) {
+            cleanHeaders[k] = v
+          }
         }
-      }
-      pending.resolve(
-        new Response(body, {
+        res = new Response(body, {
           status: frame.status,
           headers: cleanHeaders
         })
-      )
+      } catch {
+        res = new Response(
+          JSON.stringify({
+            success: false,
+            error: 'Invalid HTTP response from relayed host',
+            code: 'RELAY_BAD_RESPONSE'
+          }),
+          {
+            status: 502,
+            headers: { 'Content-Type': 'application/json' }
+          }
+        )
+      }
+      pending.resolve(res)
     }
   }
 
@@ -152,6 +180,9 @@ export class HostRelayRoom {
     const channelId = randomToken(12)
     this.channels.set(channelId, ws)
     this.sendToHost({ type: 'ws_open', channelId, target })
+    if (!this.channels.has(channelId)) {
+      return null
+    }
     return channelId
   }
 
@@ -219,11 +250,17 @@ export class HostRelayRoom {
   }
 
   private sendToHost(frame: HostControlFrame): void {
-    if (!this.hostSocket) return
+    const sock = this.hostSocket
+    if (!sock) return
     try {
-      this.hostSocket.send(JSON.stringify(frame))
+      sock.send(JSON.stringify(frame))
     } catch {
-      this.hostSocket = null
+      this.detachHost(sock)
+      try {
+        sock.close(1011, 'host send failed')
+      } catch {
+        // ignore
+      }
     }
   }
 }

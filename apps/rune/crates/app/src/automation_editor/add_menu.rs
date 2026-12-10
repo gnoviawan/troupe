@@ -3,6 +3,7 @@
 //! menu at the "+" that asked (above the toolbar's "+"); the phone opens a bottom sheet titled
 //! "Add a step".
 
+use ui::overlay::FieldMenu as _;
 use model::automations::NodeKind;
 use model::automations::kinds::{self, Group};
 use rune::{El, col, el, icon, row, text, text_input};
@@ -112,7 +113,7 @@ fn search(t: &Tokens, ed: &EditorUi) -> El {
             s.automation_close_add();
             true
         })
-        .on_edit(search_lens);
+        .on_edit_menu(search_lens);
     row()
         .w_full()
         .h(BAND_H)

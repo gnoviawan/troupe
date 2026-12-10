@@ -168,7 +168,7 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
     let (copy_glyph, copy_state, copy_ink) = if copied { (glyph("Check"), "copied", t.colors.success) } else { (glyph("Copy"), "copy", t.colors.foreground) };
     let copy_label = if copied { "Copied" } else { "Copy" };
     let copy_icon = icon_swap(copy_glyph, copy_state, 16.0, copy_ink).a11y_hidden();
-    let mut rows = vec![mobile::sheet_row_icon(t, copy_icon, copy_label, false).key("message-sheet-copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    let mut rows = vec![mobile::sheet_row_icon(t, copy_icon, copy_label, false).key("message-sheet-copy").on_press(move |s: &mut State, tx: &mut Tx| {
         if !copy.text.is_empty() {
             tx.copy(copy.text.clone());
         }
@@ -177,14 +177,14 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
         tx.wake_at(close);
     })];
     let select = sheet.clone();
-    rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press_tx(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
+    rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
     if s.keeps_notes(&sheet.session) && !sheet.excerpt.text.is_empty() {
         let save = sheet.clone();
         rows.push(mobile::sheet_row(t, glyph("Note"), "Save to Notes", false).key("message-sheet-save-note").on_press(move |s: &mut State| s.save_sheet_message(&save)));
     }
     if let Some(typed) = sheet.edit.clone() {
         let session = sheet.session.clone();
-        rows.push(mobile::sheet_row(t, glyph("Edit"), "Edit", false).key("message-sheet-edit").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        rows.push(mobile::sheet_row(t, glyph("Edit"), "Edit", false).key("message-sheet-edit").on_press(move |s: &mut State, tx: &mut Tx| {
             s.close(MESSAGE_SHEET);
             (lenses.edit_message)(s, &session, typed.clone(), tx);
         }));

@@ -1,6 +1,7 @@
 //! The SSH host library (`SSHHostsView`, `SSHHostRow`): search, group sections, tags,
 //! the host menu, and "Open another session" when a host already has a session.
 
+use ui::overlay::FieldMenu as _;
 use model::ssh::library::{self, HostSection};
 use model::ssh::{Profile, Status};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx, col, icon, row, text, text_input};
@@ -49,7 +50,7 @@ pub fn hosts_view(s: &State, t: &'static Tokens) -> El {
                         .size(ButtonSize::Sm)
                         .build(t)
                         .key("ssh-show-all-hosts")
-                        .on_press_tx(|s: &mut State, tx| {
+                        .on_press(|s: &mut State, tx: &mut rune::Tx| {
                             s.ssh.query = TextEdit::default();
                             tx.focus("ssh-host-search".to_owned(), false);
                         }),
@@ -138,7 +139,7 @@ fn search_bar(s: &State, t: &'static Tokens) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h(36.0)
-        .on_edit(|s: &mut State| &mut s.ssh.query)
+        .on_edit_menu(|s: &mut State| &mut s.ssh.query)
         .on_input_key(|s: &mut State, key, tx| match key.key {
             Key::Escape if !s.ssh.query.text.is_empty() => {
                 s.ssh.query = TextEdit::default();
@@ -157,7 +158,7 @@ fn search_bar(s: &State, t: &'static Tokens) -> El {
     } else {
         ui::quiet_icon_button(t, glyph("X"), "Clear search", 24.0, 12.0)
             .key("ssh-search-clear")
-            .on_press_tx(|s: &mut State, tx| {
+            .on_press(|s: &mut State, tx: &mut rune::Tx| {
                 s.ssh.query = TextEdit::default();
                 tx.focus("ssh-host-search".to_owned(), false);
             })

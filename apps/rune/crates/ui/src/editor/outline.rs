@@ -205,7 +205,7 @@ fn heading_row<S: 'static>(
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .help(text_value)
-        .on_press_tx(jump(lens, jump_path, line))
+        .on_press(jump(lens, jump_path, line))
         .child(disclosure)
         .child(
             text(item.heading.text)
@@ -455,7 +455,7 @@ pub(super) fn panel<S: 'static>(
                 .focusable(true)
                 .focus_ring(2.0, 0.0, c.focus_ring)
                 .cursor(Cursor::Pointer)
-                .on_press_tx(jump(lens, path.to_owned(), 0))
+                .on_press(jump(lens, path.to_owned(), 0))
                 .child(icon(&theme::icons::ARROW_UP, 12.0).color(c.muted_foreground).a11y_hidden())
                 .child(
                     text("Top")
@@ -520,7 +520,7 @@ pub(super) fn strip<S: 'static>(
                 .justify_end()
                 .center()
                 .focusable(true)
-                .on_press_tx(jump(lens, p, line))
+                .on_press(jump(lens, p, line))
                 .child(el().w(width).h(2.0).radius(1.0).fill(if is_active {
                     c.foreground
                 } else {

@@ -281,3 +281,102 @@ export async function decryptSecretAtRest(
   const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext)
   return new TextDecoder().decode(plainBuf)
 }
+
+export class KeyedMutex {
+  private readonly tails = new Map<string, Promise<void>>()
+
+  async run<T>(key: string, fn: () => Promise<T> | T): Promise<T> {
+    const prev = this.tails.get(key) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const chain = prev.then(() => current)
+    this.tails.set(key, chain)
+    await prev
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (this.tails.get(key) === chain) {
+        this.tails.delete(key)
+      }
+    }
+  }
+}
+
+// ASN.1 DER header for PKCS#8 PrivateKeyInfo version=0 + rsaEncryption OID (1.2.840.113549.1.1.1) + NULL
+const RSA_PKCS8_ALGO_HEADER = new Uint8Array([
+  0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+  0x05, 0x00
+])
+
+function encodeAsn1DerLength(len: number): number[] {
+  if (len < 0x80) return [len]
+  if (len <= 0xff) return [0x81, len]
+  if (len <= 0xffff) return [0x82, (len >> 8) & 0xff, len & 0xff]
+  return [0x83, (len >> 16) & 0xff, (len >> 8) & 0xff, len & 0xff]
+}
+
+function wrapPkcs1RsaInPkcs8(pkcs1Der: Uint8Array): Uint8Array<ArrayBuffer> {
+  const octetLen = encodeAsn1DerLength(pkcs1Der.length)
+  const seqContentLen = RSA_PKCS8_ALGO_HEADER.length + 1 + octetLen.length + pkcs1Der.length
+  const seqLen = encodeAsn1DerLength(seqContentLen)
+  const totalLen = 1 + seqLen.length + seqContentLen
+  const out = new Uint8Array(new ArrayBuffer(totalLen))
+  let offset = 0
+  out[offset++] = 0x30
+  for (const b of seqLen) out[offset++] = b
+  out.set(RSA_PKCS8_ALGO_HEADER, offset)
+  offset += RSA_PKCS8_ALGO_HEADER.length
+  out[offset++] = 0x04
+  for (const b of octetLen) out[offset++] = b
+  out.set(pkcs1Der, offset)
+  return out
+}
+
+function decodePemToPkcs8Der(privateKeyPem: string): Uint8Array<ArrayBuffer> {
+  const normalized = privateKeyPem.replace(/\\n/g, '\n').trim()
+  const isPkcs1 = normalized.includes('BEGIN RSA PRIVATE KEY')
+  const isPkcs8 = normalized.includes('BEGIN PRIVATE KEY')
+  if (!isPkcs1 && !isPkcs8) {
+    throw new Error('Unsupported GitHub App RSA private key PEM format')
+  }
+  const b64 = normalized
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\s+/g, '')
+  const binary = atob(b64)
+  const der = new Uint8Array(new ArrayBuffer(binary.length))
+  for (let i = 0; i < binary.length; i++) der[i] = binary.charCodeAt(i)
+  return isPkcs1 ? wrapPkcs1RsaInPkcs8(der) : der
+}
+
+export async function signGithubAppJwt(
+  appId: string,
+  privateKeyPem: string,
+  nowMs = Date.now()
+): Promise<string> {
+  const pkcs8Der = decodePemToPkcs8Der(privateKeyPem)
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    pkcs8Der,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const nowSec = Math.floor(nowMs / 1000)
+  const header = encodeJsonB64Url({ alg: 'RS256', typ: 'JWT' })
+  const payload = encodeJsonB64Url({
+    iat: nowSec - 60,
+    exp: nowSec + 9 * 60,
+    iss: appId
+  })
+  const signingInput = `${header}.${payload}`
+  const sig = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    key,
+    new TextEncoder().encode(signingInput)
+  )
+  return `${signingInput}.${toBase64Url(new Uint8Array(sig))}`
+}

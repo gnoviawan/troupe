@@ -1,150 +1,65 @@
+import {
+  type ApproveHostRequestResult,
+  type BrowserPollRecord,
+  completeBrowserPollConfirmationSql,
+  consumeBrowserPollStartTicketSql,
+  consumeOAuthTransactionSql,
+  createBrowserPollSql,
+  createOAuthTransactionSql,
+  ensureConnectSchema,
+  type HeartbeatUpdateResult,
+  HostKeyConflictError,
+  HostLimitExceededError,
+  HostOwnershipConflictError,
+  HostQuotaExceededError,
+  INIT_SCHEMA_SQL,
+  type OAuthTransactionRecord,
+  runSqlChanges,
+  type SqlDriver,
+  type SqlParam,
+  type UpsertHostInput
+} from './store-schema'
 import type {
   AccountEntitlement,
   AdvertisedRouteRecord,
   ConnectUser,
   HostLinkRequestRecord,
   HostRecord,
+  HostRepoEntry,
   ManagedTunnelAllocation,
   PlanTier
 } from './types'
 
-export const INIT_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS kv_meta (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS users (
-  github_user_id INTEGER PRIMARY KEY,
-  github_login TEXT NOT NULL,
-  avatar_url TEXT,
-  github_access_token TEXT,
-  github_installation_id INTEGER,
-  created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  session_id TEXT PRIMARY KEY,
-  github_user_id INTEGER NOT NULL,
-  expires_at_ms INTEGER NOT NULL,
-  created_at_ms INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(github_user_id);
-
-CREATE TABLE IF NOT EXISTS oauth_browser_polls (
-  poll_id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL,
-  expires_at_ms INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS account_entitlements (
-  github_user_id INTEGER PRIMARY KEY,
-  plan TEXT NOT NULL DEFAULT 'free',
-  max_hosts INTEGER NOT NULL,
-  override_max_hosts INTEGER,
-  billing_customer_id TEXT,
-  updated_at_ms INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS hosts (
-  host_id TEXT PRIMARY KEY,
-  github_user_id INTEGER NOT NULL,
-  display_name TEXT NOT NULL,
-  public_spki TEXT NOT NULL,
-  host_link_token_hash TEXT NOT NULL,
-  e2ee_only INTEGER NOT NULL DEFAULT 0,
-  routes_json TEXT NOT NULL DEFAULT '[]',
-  repos_json TEXT NOT NULL DEFAULT '[]',
-  managed_tunnel_id TEXT,
-  managed_hostname TEXT,
-  managed_dns_record_id TEXT,
-  managed_tunnel_token TEXT,
-  tunnel_released_at_ms INTEGER,
-  last_seen_at_ms INTEGER NOT NULL,
-  created_at_ms INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_hosts_user ON hosts(github_user_id);
-
-CREATE TABLE IF NOT EXISTS host_link_requests (
-  request_id TEXT PRIMARY KEY,
-  code TEXT NOT NULL,
-  target_github_login TEXT NOT NULL,
-  host_id TEXT NOT NULL,
-  display_name TEXT NOT NULL,
-  public_spki TEXT NOT NULL,
-  status TEXT NOT NULL,
-  approved_github_user_id INTEGER,
-  host_link_token TEXT,
-  failed_attempts INTEGER NOT NULL DEFAULT 0,
-  expires_at_ms INTEGER NOT NULL,
-  created_at_ms INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_host_requests_login ON host_link_requests(target_github_login, status);
-
-CREATE TABLE IF NOT EXISTS dpop_nonces (
-  jti TEXT PRIMARY KEY,
-  expires_at_ms INTEGER NOT NULL
-);
-`
-
-export type SqlParam = string | number | null
-
-export interface SqlDriver {
-  execScript(sql: string): void
-  run(sql: string, params?: SqlParam[]): void
-  get(sql: string, params?: SqlParam[]): Record<string, unknown> | null
-  all(sql: string, params?: SqlParam[]): Record<string, unknown>[]
-  transaction<T>(fn: () => T): T
-  close(): void
-}
-
-export class HostLimitExceededError extends Error {
-  readonly code = 'HOST_LIMIT_EXCEEDED'
-  readonly plan: PlanTier
-  readonly maxHosts: number
-  readonly activeHosts: number
-
-  constructor(plan: PlanTier, maxHosts: number, activeHosts: number) {
-    super(
-      `Your ${plan} plan supports up to ${maxHosts} connected computers (${activeHosts} in use). Remove an unused computer or upgrade your plan.`
-    )
-    this.plan = plan
-    this.maxHosts = maxHosts
-    this.activeHosts = activeHosts
-  }
-}
-
-export interface UpsertHostInput {
-  hostId: string
-  githubUserId: number
-  displayName: string
-  publicSpki: string
-  hostLinkTokenHash: string
-  e2eeOnly: boolean
-  routes: AdvertisedRouteRecord[]
-  repos: string[]
-  nowMs: number
-  defaultMaxHosts: number
+export {
+  type ApproveHostRequestResult,
+  type BrowserPollRecord,
+  type HeartbeatUpdateResult,
+  HostKeyConflictError,
+  HostLimitExceededError,
+  HostOwnershipConflictError,
+  HostQuotaExceededError,
+  INIT_SCHEMA_SQL,
+  type OAuthTransactionRecord,
+  type SqlDriver,
+  type SqlParam,
+  type UpsertHostInput
 }
 
 export class ConnectStore {
   constructor(protected readonly sql: SqlDriver) {
-    this.sql.execScript(INIT_SCHEMA_SQL)
-    try {
-      this.sql.run(
-        'ALTER TABLE host_link_requests ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0'
-      )
-    } catch {
-      // Column already exists on fresh or already-migrated SQLite instances.
-    }
+    ensureConnectSchema(this.sql)
   }
 
   close(): void {
     this.sql.close()
+  }
+
+  private runChanges(query: string, params: SqlParam[] = []): number {
+    return runSqlChanges(this.sql, query, params)
+  }
+
+  transaction<T>(fn: () => T): T {
+    return this.sql.transaction(fn)
   }
 
   getMeta(key: string): string | null {
@@ -159,23 +74,106 @@ export class ConnectStore {
     )
   }
 
-  saveBrowserPollSession(pollId: string, sessionId: string, expiresAtMs: number): void {
-    this.sql.run('DELETE FROM oauth_browser_polls WHERE expires_at_ms < ?', [expiresAtMs - 300_000])
-    this.sql.run(
-      'INSERT INTO oauth_browser_polls (poll_id, session_id, expires_at_ms) VALUES (?, ?, ?) ON CONFLICT(poll_id) DO UPDATE SET session_id = excluded.session_id, expires_at_ms = excluded.expires_at_ms',
-      [pollId, sessionId, expiresAtMs]
+  createBrowserPoll(input: {
+    pollId: string
+    claimSecretHash: string
+    startTicketHash: string
+    expiresAtMs: number
+    nowMs: number
+  }): void {
+    createBrowserPollSql(this.sql, input)
+  }
+
+  consumeBrowserPollStartTicket(startTicketHash: string, nowMs: number): string | null {
+    return consumeBrowserPollStartTicketSql(this.sql, startTicketHash, nowMs)
+  }
+
+  createOAuthTransaction(input: {
+    stateId: string
+    browserNonceHash: string
+    redirectBack: string
+    pollId: string | null
+    expiresAtMs: number
+    nowMs: number
+  }): void {
+    createOAuthTransactionSql(this.sql, input)
+  }
+
+  consumeOAuthTransaction(stateId: string, nowMs: number): OAuthTransactionRecord | null {
+    return consumeOAuthTransactionSql(this.sql, stateId, nowMs)
+  }
+
+  stageBrowserPollConfirmation(input: {
+    pollId: string
+    encryptedSession: string
+    confirmTokenHash: string
+    confirmNonceHash: string
+    nowMs: number
+  }): boolean {
+    return (
+      this.runChanges(
+        `UPDATE oauth_browser_polls SET
+           status = 'awaiting_confirm',
+           session_id = ?,
+           confirm_token_hash = ?,
+           confirm_nonce_hash = ?
+         WHERE poll_id = ? AND status = 'pending' AND expires_at_ms >= ?`,
+        [
+          input.encryptedSession,
+          input.confirmTokenHash,
+          input.confirmNonceHash,
+          input.pollId,
+          input.nowMs
+        ]
+      ) > 0
     )
   }
 
-  claimBrowserPollSession(pollId: string, nowMs: number): string | null {
-    const row = this.sql.get(
-      'SELECT session_id, expires_at_ms FROM oauth_browser_polls WHERE poll_id = ?',
-      [pollId]
-    )
+  completeBrowserPollConfirmation(input: {
+    pollId: string
+    confirmTokenHash: string
+    confirmNonceHash: string
+    approve: boolean
+    nowMs: number
+  }) {
+    return completeBrowserPollConfirmationSql(this.sql, input)
+  }
+
+  getBrowserPoll(pollId: string): BrowserPollRecord | null {
+    const row = this.sql.get('SELECT * FROM oauth_browser_polls WHERE poll_id = ?', [pollId])
     if (!row) return null
+    return {
+      pollId: String(row.poll_id),
+      claimSecretHash: String(row.claim_secret_hash),
+      status: String(row.status) as BrowserPollRecord['status'],
+      sessionId: row.session_id != null ? String(row.session_id) : null,
+      expiresAtMs: Number(row.expires_at_ms)
+    }
+  }
+
+  deleteBrowserPoll(pollId: string): void {
     this.sql.run('DELETE FROM oauth_browser_polls WHERE poll_id = ?', [pollId])
-    if (Number(row.expires_at_ms) < nowMs) return null
-    return String(row.session_id)
+  }
+
+  consumeCompletedBrowserPoll(
+    pollId: string,
+    claimSecretHash: string,
+    nowMs: number
+  ): string | null {
+    return this.sql.transaction(() => {
+      const row = this.sql.get(
+        `SELECT session_id FROM oauth_browser_polls
+         WHERE poll_id = ? AND claim_secret_hash = ? AND status = 'completed' AND expires_at_ms >= ?`,
+        [pollId, claimSecretHash, nowMs]
+      )
+      if (!row || row.session_id == null) return null
+      const changes = this.runChanges(
+        `DELETE FROM oauth_browser_polls
+         WHERE poll_id = ? AND claim_secret_hash = ? AND status = 'completed'`,
+        [pollId, claimSecretHash]
+      )
+      return changes > 0 ? String(row.session_id) : null
+    })
   }
 
   upsertUser(input: {
@@ -206,14 +204,12 @@ export class ConnectStore {
         input.nowMs
       ]
     )
-
     this.sql.run(
       `INSERT INTO account_entitlements (github_user_id, plan, max_hosts, updated_at_ms)
        VALUES (?, 'free', ?, ?)
        ON CONFLICT(github_user_id) DO NOTHING`,
       [input.githubUserId, input.defaultMaxHosts, input.nowMs]
     )
-
     return this.getUser(input.githubUserId)!
   }
 
@@ -311,59 +307,92 @@ export class ConnectStore {
   }
 
   consumeDpopJti(jti: string, nowMs: number, ttlMs: number): boolean {
-    this.sql.run('DELETE FROM dpop_nonces WHERE expires_at_ms < ?', [nowMs])
-    const existing = this.sql.get('SELECT jti FROM dpop_nonces WHERE jti = ?', [jti])
-    if (existing) return false
-    this.sql.run('INSERT INTO dpop_nonces (jti, expires_at_ms) VALUES (?, ?)', [jti, nowMs + ttlMs])
-    return true
+    return this.sql.transaction(() => {
+      this.sql.run('DELETE FROM dpop_nonces WHERE expires_at_ms < ?', [nowMs])
+      if (this.sql.get('SELECT jti FROM dpop_nonces WHERE jti = ?', [jti])) return false
+      this.sql.run('INSERT INTO dpop_nonces (jti, expires_at_ms) VALUES (?, ?)', [
+        jti,
+        nowMs + ttlMs
+      ])
+      return true
+    })
+  }
+
+  assertCanLinkHost(input: {
+    hostId: string
+    githubUserId: number
+    publicSpki: string
+    defaultMaxHosts: number
+  }): HostRecord | null {
+    const existing = this.getHost(input.hostId)
+    if (existing) {
+      if (existing.githubUserId !== input.githubUserId) throw new HostOwnershipConflictError()
+      if (existing.publicSpki !== input.publicSpki) throw new HostKeyConflictError()
+      return existing
+    }
+    const entitlement = this.getEntitlement(input.githubUserId, input.defaultMaxHosts)
+    const countRow = this.sql.get(
+      'SELECT COUNT(*) as cnt FROM hosts WHERE github_user_id = ? AND host_id != ?',
+      [input.githubUserId, input.hostId]
+    )
+    const activeHosts = Number(countRow?.cnt ?? 0)
+    if (activeHosts >= entitlement.maxHosts) {
+      throw new HostLimitExceededError(entitlement.plan, entitlement.maxHosts, activeHosts)
+    }
+    return null
+  }
+
+  private upsertHostInTx(input: UpsertHostInput): HostRecord {
+    this.assertCanLinkHost(input)
+    const changes = this.runChanges(
+      `INSERT INTO hosts (
+         host_id, github_user_id, display_name, public_spki, host_link_token_hash,
+         e2ee_only, routes_json, repos_json, last_seen_at_ms, created_at_ms
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(host_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         host_link_token_hash = excluded.host_link_token_hash,
+         e2ee_only = excluded.e2ee_only,
+         routes_json = excluded.routes_json,
+         repos_json = excluded.repos_json,
+         last_seen_at_ms = excluded.last_seen_at_ms
+       WHERE hosts.github_user_id = excluded.github_user_id
+         AND hosts.public_spki = excluded.public_spki`,
+      [
+        input.hostId,
+        input.githubUserId,
+        input.displayName,
+        input.publicSpki,
+        input.hostLinkTokenHash,
+        input.e2eeOnly ? 1 : 0,
+        JSON.stringify(input.routes),
+        JSON.stringify(input.repos),
+        input.nowMs,
+        input.nowMs
+      ]
+    )
+    if (changes === 0) {
+      const raced = this.getHost(input.hostId)
+      if (raced && raced.githubUserId !== input.githubUserId) {
+        throw new HostOwnershipConflictError()
+      }
+      throw new HostKeyConflictError()
+    }
+    return this.getHost(input.hostId)!
   }
 
   linkHostWithCapacity(input: UpsertHostInput): HostRecord {
-    return this.sql.transaction(() => {
-      const entitlement = this.getEntitlement(input.githubUserId, input.defaultMaxHosts)
-      const existing = this.getHost(input.hostId)
+    return this.sql.transaction(() => this.upsertHostInTx(input))
+  }
 
-      if (!existing || existing.githubUserId !== input.githubUserId) {
-        const countRow = this.sql.get(
-          'SELECT COUNT(*) as cnt FROM hosts WHERE github_user_id = ? AND host_id != ?',
-          [input.githubUserId, input.hostId]
-        )
-        const activeHosts = Number(countRow?.cnt ?? 0)
-        if (activeHosts >= entitlement.maxHosts) {
-          throw new HostLimitExceededError(entitlement.plan, entitlement.maxHosts, activeHosts)
-        }
-      }
-
-      this.sql.run(
-        `INSERT INTO hosts (
-           host_id, github_user_id, display_name, public_spki, host_link_token_hash,
-           e2ee_only, routes_json, repos_json, last_seen_at_ms, created_at_ms
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(host_id) DO UPDATE SET
-           github_user_id = excluded.github_user_id,
-           display_name = excluded.display_name,
-           public_spki = excluded.public_spki,
-           host_link_token_hash = excluded.host_link_token_hash,
-           e2ee_only = excluded.e2ee_only,
-           routes_json = excluded.routes_json,
-           repos_json = excluded.repos_json,
-           last_seen_at_ms = excluded.last_seen_at_ms`,
-        [
-          input.hostId,
-          input.githubUserId,
-          input.displayName,
-          input.publicSpki,
-          input.hostLinkTokenHash,
-          input.e2eeOnly ? 1 : 0,
-          JSON.stringify(input.routes),
-          JSON.stringify(input.repos),
-          input.nowMs,
-          input.nowMs
-        ]
-      )
-      return this.getHost(input.hostId)!
-    })
+  removeHostIfTokenHash(hostId: string, expectedHostLinkTokenHash: string): boolean {
+    return (
+      this.runChanges('DELETE FROM hosts WHERE host_id = ? AND host_link_token_hash = ?', [
+        hostId,
+        expectedHostLinkTokenHash
+      ]) > 0
+    )
   }
 
   updateHostHeartbeat(input: {
@@ -371,20 +400,20 @@ export class ConnectStore {
     displayName?: string
     e2eeOnly?: boolean
     routes?: AdvertisedRouteRecord[]
-    repos?: string[]
+    repos?: HostRepoEntry[]
     nowMs: number
-  }): HostRecord | null {
-    const current = this.getHost(input.hostId)
-    if (!current) return null
-    this.sql.run(
-      `UPDATE hosts SET
-         display_name = ?,
-         e2ee_only = ?,
-         routes_json = ?,
-         repos_json = ?,
-         last_seen_at_ms = ?
-       WHERE host_id = ?`,
-      [
+    expectedHostLinkTokenHash?: string
+  }): HeartbeatUpdateResult {
+    return this.sql.transaction(() => {
+      const current = this.getHost(input.hostId)
+      if (!current) return { status: 'not_found' }
+      if (
+        input.expectedHostLinkTokenHash !== undefined &&
+        current.hostLinkTokenHash !== input.expectedHostLinkTokenHash
+      ) {
+        return { status: 'token_mismatch' }
+      }
+      const baseParams: SqlParam[] = [
         input.displayName ?? current.displayName,
         (input.e2eeOnly ?? current.e2eeOnly) ? 1 : 0,
         JSON.stringify(input.routes ?? current.routes),
@@ -392,40 +421,98 @@ export class ConnectStore {
         input.nowMs,
         input.hostId
       ]
-    )
-    return this.getHost(input.hostId)
+      const sql =
+        input.expectedHostLinkTokenHash !== undefined
+          ? `UPDATE hosts SET display_name = ?, e2ee_only = ?, routes_json = ?, repos_json = ?, last_seen_at_ms = ?
+             WHERE host_id = ? AND host_link_token_hash = ?`
+          : `UPDATE hosts SET display_name = ?, e2ee_only = ?, routes_json = ?, repos_json = ?, last_seen_at_ms = ?
+             WHERE host_id = ?`
+      const params =
+        input.expectedHostLinkTokenHash !== undefined
+          ? [...baseParams, input.expectedHostLinkTokenHash]
+          : baseParams
+      const changes = this.runChanges(sql, params)
+      if (changes === 0) {
+        return this.getHost(input.hostId) ? { status: 'token_mismatch' } : { status: 'not_found' }
+      }
+      return { status: 'updated', host: this.getHost(input.hostId)! }
+    })
   }
 
-  saveManagedTunnel(hostId: string, allocation: ManagedTunnelAllocation): void {
-    this.sql.run(
-      `UPDATE hosts SET
-         managed_tunnel_id = ?,
-         managed_hostname = ?,
-         managed_dns_record_id = ?,
-         managed_tunnel_token = ?,
-         tunnel_released_at_ms = NULL
-       WHERE host_id = ?`,
-      [
-        allocation.tunnelId,
-        allocation.hostname,
-        allocation.dnsRecordId,
-        allocation.tunnelToken,
-        hostId
-      ]
+  touchHostLastSeen(hostId: string, nowMs: number): void {
+    this.sql.run('UPDATE hosts SET last_seen_at_ms = ? WHERE host_id = ?', [nowMs, hostId])
+  }
+
+  saveManagedTunnel(
+    hostId: string,
+    allocation: ManagedTunnelAllocation,
+    expectedHostLinkTokenHash?: string
+  ): boolean {
+    const baseParams: SqlParam[] = [
+      allocation.tunnelId,
+      allocation.hostname,
+      allocation.dnsRecordId,
+      allocation.tunnelToken,
+      hostId
+    ]
+    const sql =
+      expectedHostLinkTokenHash !== undefined
+        ? `UPDATE hosts SET managed_tunnel_id = ?, managed_hostname = ?, managed_dns_record_id = ?, managed_tunnel_token = ?, tunnel_released_at_ms = NULL
+           WHERE host_id = ? AND host_link_token_hash = ?`
+        : `UPDATE hosts SET managed_tunnel_id = ?, managed_hostname = ?, managed_dns_record_id = ?, managed_tunnel_token = ?, tunnel_released_at_ms = NULL
+           WHERE host_id = ?`
+    const params =
+      expectedHostLinkTokenHash !== undefined
+        ? [...baseParams, expectedHostLinkTokenHash]
+        : baseParams
+    return this.runChanges(sql, params) > 0
+  }
+
+  clearManagedTunnel(hostId: string, releasedAtMs: number, expectedTunnelId?: string): boolean {
+    const sql =
+      expectedTunnelId !== undefined
+        ? `UPDATE hosts SET managed_tunnel_id = NULL, managed_hostname = NULL, managed_dns_record_id = NULL, managed_tunnel_token = NULL, tunnel_released_at_ms = ?
+           WHERE host_id = ? AND managed_tunnel_id = ?`
+        : `UPDATE hosts SET managed_tunnel_id = NULL, managed_hostname = NULL, managed_dns_record_id = NULL, managed_tunnel_token = NULL, tunnel_released_at_ms = ?
+           WHERE host_id = ?`
+    const params: SqlParam[] =
+      expectedTunnelId !== undefined
+        ? [releasedAtMs, hostId, expectedTunnelId]
+        : [releasedAtMs, hostId]
+    return this.runChanges(sql, params) > 0
+  }
+
+  clearManagedDnsRecord(hostId: string, expectedTunnelId: string): boolean {
+    return (
+      this.runChanges(
+        'UPDATE hosts SET managed_dns_record_id = NULL WHERE host_id = ? AND managed_tunnel_id = ?',
+        [hostId, expectedTunnelId]
+      ) > 0
     )
   }
 
-  clearManagedTunnel(hostId: string, releasedAtMs: number): void {
+  recordOrphanTunnel(tunnelId: string, dnsRecordId: string | null, nowMs: number): void {
     this.sql.run(
-      `UPDATE hosts SET
-         managed_tunnel_id = NULL,
-         managed_hostname = NULL,
-         managed_dns_record_id = NULL,
-         managed_tunnel_token = NULL,
-         tunnel_released_at_ms = ?
-       WHERE host_id = ?`,
-      [releasedAtMs, hostId]
+      `INSERT INTO orphan_tunnels (tunnel_id, dns_record_id, created_at_ms)
+       VALUES (?, ?, ?)
+       ON CONFLICT(tunnel_id) DO UPDATE SET dns_record_id = excluded.dns_record_id`,
+      [tunnelId, dnsRecordId, nowMs]
     )
+  }
+
+  listOrphanTunnels(): Array<{ tunnelId: string; dnsRecordId: string | null }> {
+    return this.sql.all('SELECT tunnel_id, dns_record_id FROM orphan_tunnels').map((r) => ({
+      tunnelId: String(r.tunnel_id),
+      dnsRecordId: r.dns_record_id != null ? String(r.dns_record_id) : null
+    }))
+  }
+
+  clearOrphanTunnelDns(tunnelId: string): void {
+    this.sql.run('UPDATE orphan_tunnels SET dns_record_id = NULL WHERE tunnel_id = ?', [tunnelId])
+  }
+
+  removeOrphanTunnel(tunnelId: string): void {
+    this.sql.run('DELETE FROM orphan_tunnels WHERE tunnel_id = ?', [tunnelId])
   }
 
   getHost(hostId: string): HostRecord | null {
@@ -434,19 +521,19 @@ export class ConnectStore {
   }
 
   listHostsForUser(githubUserId: number): HostRecord[] {
-    const rows = this.sql.all(
-      'SELECT * FROM hosts WHERE github_user_id = ? ORDER BY last_seen_at_ms DESC',
-      [githubUserId]
-    )
-    return rows.map((r) => this.mapHost(r))
+    return this.sql
+      .all('SELECT * FROM hosts WHERE github_user_id = ? ORDER BY last_seen_at_ms DESC', [
+        githubUserId
+      ])
+      .map((r) => this.mapHost(r))
   }
 
   listIdleTunnelHosts(cutoffMs: number): HostRecord[] {
-    const rows = this.sql.all(
-      'SELECT * FROM hosts WHERE managed_tunnel_id IS NOT NULL AND last_seen_at_ms < ?',
-      [cutoffMs]
-    )
-    return rows.map((r) => this.mapHost(r))
+    return this.sql
+      .all('SELECT * FROM hosts WHERE managed_tunnel_id IS NOT NULL AND last_seen_at_ms < ?', [
+        cutoffMs
+      ])
+      .map((r) => this.mapHost(r))
   }
 
   removeHost(hostId: string, githubUserId?: number): HostRecord | null {
@@ -488,7 +575,11 @@ export class ConnectStore {
     })
   }
 
-  listPendingRequestsForLogin(githubLogin: string, nowMs: number): HostLinkRequestRecord[] {
+  listPendingRequestsForLogin(
+    githubLogin: string,
+    nowMs: number,
+    githubUserId?: number
+  ): HostLinkRequestRecord[] {
     const normalizedLogin = githubLogin.toLowerCase()
     this.sql.run(`DELETE FROM host_link_requests WHERE status = 'pending' AND expires_at_ms < ?`, [
       nowMs
@@ -503,9 +594,19 @@ export class ConnectStore {
     const deduped: HostLinkRequestRecord[] = []
     for (const row of rows) {
       const mapped = this.mapRequest(row)
-      if (seenHosts.has(mapped.hostId) || this.getHost(mapped.hostId) !== null) {
+      if (seenHosts.has(mapped.hostId)) {
         this.sql.run(`DELETE FROM host_link_requests WHERE request_id = ?`, [mapped.requestId])
         continue
+      }
+      const existingHost = this.getHost(mapped.hostId)
+      if (existingHost !== null) {
+        if (githubUserId !== undefined) {
+          if (existingHost.githubUserId !== githubUserId) continue
+        } else {
+          const owner = this.getUser(existingHost.githubUserId)
+          if (owner && owner.githubLogin.toLowerCase() !== normalizedLogin) continue
+        }
+        if (existingHost.publicSpki !== mapped.publicSpki) continue
       }
       seenHosts.add(mapped.hostId)
       deduped.push(mapped)
@@ -518,54 +619,78 @@ export class ConnectStore {
     return row ? this.mapRequest(row) : null
   }
 
-  approveHostLinkRequest(
-    requestId: string,
-    code: string,
-    githubUserId: number,
-    hostLinkToken: string,
+  approveHostLinkRequestWithCapacity(input: {
+    requestId: string
+    code: string
+    githubUserId: number
+    githubLogin: string
+    hostLinkTokenHash: string
+    encryptedHostLinkToken: string
+    e2eeOnly?: boolean
     nowMs: number
-  ): HostLinkRequestRecord | null {
-    const current = this.getHostLinkRequest(requestId)
-    if (current?.status !== 'pending' || current.expiresAtMs < nowMs) return null
-    if (current.code !== code.trim()) return null
-    this.sql.run(
-      `UPDATE host_link_requests SET
-         status = 'approved',
-         approved_github_user_id = ?,
-         host_link_token = ?
-       WHERE request_id = ?`,
-      [githubUserId, hostLinkToken, requestId]
-    )
-    return this.getHostLinkRequest(requestId)
-  }
-
-  recordFailedHostLinkAttempt(
-    requestId: string,
+    defaultMaxHosts: number
     maxAttempts: number
-  ): { attempts: number; invalidated: boolean } {
+  }): ApproveHostRequestResult {
     return this.sql.transaction(() => {
-      const row = this.sql.get(
-        'SELECT failed_attempts FROM host_link_requests WHERE request_id = ?',
-        [requestId]
-      )
-      if (!row) return { attempts: maxAttempts, invalidated: true }
-      const nextAttempts = Number(row.failed_attempts ?? 0) + 1
-      if (nextAttempts >= maxAttempts) {
-        this.sql.run('DELETE FROM host_link_requests WHERE request_id = ?', [requestId])
-        return { attempts: nextAttempts, invalidated: true }
+      const req = this.getHostLinkRequest(input.requestId)
+      if (!req || req.targetGithubLogin !== input.githubLogin.toLowerCase()) {
+        return { outcome: 'not_found' }
       }
-      this.sql.run('UPDATE host_link_requests SET failed_attempts = ? WHERE request_id = ?', [
-        nextAttempts,
-        requestId
-      ])
-      return { attempts: nextAttempts, invalidated: false }
+      if (req.status !== 'pending' || req.expiresAtMs < input.nowMs) {
+        return { outcome: 'expired' }
+      }
+      const currentAttempts = req.failedAttempts ?? 0
+      if (currentAttempts >= input.maxAttempts) {
+        this.sql.run('DELETE FROM host_link_requests WHERE request_id = ?', [input.requestId])
+        return { outcome: 'too_many_attempts' }
+      }
+      if (req.code !== input.code.trim()) {
+        const nextAttempts = currentAttempts + 1
+        if (nextAttempts >= input.maxAttempts) {
+          this.sql.run('DELETE FROM host_link_requests WHERE request_id = ?', [input.requestId])
+          return { outcome: 'too_many_attempts' }
+        }
+        this.sql.run('UPDATE host_link_requests SET failed_attempts = ? WHERE request_id = ?', [
+          nextAttempts,
+          input.requestId
+        ])
+        return { outcome: 'code_invalid', attempts: nextAttempts }
+      }
+
+      const existingHost = this.getHost(req.hostId)
+      this.upsertHostInTx({
+        hostId: req.hostId,
+        githubUserId: input.githubUserId,
+        displayName: req.displayName,
+        publicSpki: req.publicSpki,
+        hostLinkTokenHash: input.hostLinkTokenHash,
+        e2eeOnly: input.e2eeOnly ?? existingHost?.e2eeOnly ?? false,
+        routes: existingHost?.routes ?? [],
+        repos: existingHost?.repos ?? [],
+        nowMs: input.nowMs,
+        defaultMaxHosts: input.defaultMaxHosts
+      })
+
+      const changes = this.runChanges(
+        `UPDATE host_link_requests SET
+           status = 'approved',
+           approved_github_user_id = ?,
+           host_link_token = ?
+         WHERE request_id = ? AND status = 'pending'`,
+        [input.githubUserId, input.encryptedHostLinkToken, input.requestId]
+      )
+      return changes === 0 ? { outcome: 'expired' } : { outcome: 'approved', hostId: req.hostId }
     })
   }
 
-  markHostLinkRequestClaimed(requestId: string): void {
-    this.sql.run(
-      `UPDATE host_link_requests SET status = 'claimed', host_link_token = NULL WHERE request_id = ?`,
-      [requestId]
+  markHostLinkRequestClaimed(requestId: string): boolean {
+    return (
+      this.runChanges(
+        `UPDATE host_link_requests
+         SET status = 'claimed', host_link_token = NULL
+         WHERE request_id = ? AND status = 'approved' AND host_link_token IS NOT NULL`,
+        [requestId]
+      ) > 0
     )
   }
 
@@ -578,7 +703,7 @@ export class ConnectStore {
       hostLinkTokenHash: String(row.host_link_token_hash),
       e2eeOnly: Number(row.e2ee_only) === 1,
       routes: JSON.parse(String(row.routes_json || '[]')) as AdvertisedRouteRecord[],
-      repos: JSON.parse(String(row.repos_json || '[]')) as string[],
+      repos: JSON.parse(String(row.repos_json || '[]')) as HostRepoEntry[],
       managedTunnelId: (row.managed_tunnel_id as string | null) ?? null,
       managedHostname: (row.managed_hostname as string | null) ?? null,
       managedDnsRecordId: (row.managed_dns_record_id as string | null) ?? null,

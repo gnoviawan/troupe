@@ -204,9 +204,6 @@ jobs:
             const path = require('node:path');
             console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
           ")
-          log=$(node ../../scripts/rune/apply-patches.mjs --in-place "$rune_root" --only 0004-web-a11y-text-field-name.patch)
-          printf '%s\n' "$log"
-          if [[ $log == *'applied '* ]]; then cargo clean -p rune --target wasm32-unknown-unknown --profile release; fi
           bash "$rune_root/scripts/web-build.sh" troupe-web --out target/web-troupe --no-html
           cp crates/web/index.html target/web-troupe/
           test -s target/web-troupe/index.html && test -s target/web-troupe/app_bg.wasm
@@ -308,7 +305,9 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security default-keychain -s "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -t 3600 -u "$keychain"
+          # No auto-lock. A 3600 s timeout locked the keychain while macos-x64
+          # was still compiling, and codesign then hung on an unlock prompt.
+          security set-keychain-settings "$keychain"
           security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
           if ! security find-identity -v -p codesigning "$keychain" | grep -F "$APPLE_SIGNING_IDENTITY" >/dev/null; then

@@ -36,7 +36,7 @@ pub fn interrupted<S: 'static>(t: &'static Tokens, id: &str, wide: bool, reconne
         badge.w_full().pb(24.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.5))
     };
     let refresh = theme::icons::named("RefreshCcw").unwrap_or(&theme::icons::X);
-    let button = Button::new(RECONNECT).size(ButtonSize::Sm).icon(refresh).build(t).key(format!("terminal-reconnect-{id}")).on_press_tx(reconnect);
+    let button = Button::new(RECONNECT).size(ButtonSize::Sm).icon(refresh).build(t).key(format!("terminal-reconnect-{id}")).on_press(reconnect);
     let actions = row()
         .items_center()
         .gap(16.0)

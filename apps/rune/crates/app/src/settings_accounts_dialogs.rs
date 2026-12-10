@@ -3,6 +3,7 @@
 //! (`AddAccountFlow.tsx` with the Claude link sign-in of `LinkSignInStep.tsx`). A sign-in code is
 //! a credential: it goes to the host and is never logged or kept after the step ends.
 
+use ui::overlay::FieldMenu as _;
 use model::acp::{Effect, Event, Killer};
 use model::settings::accounts::{self as rules, Provider, Readiness};
 use rune::{El, TextEdit, Tx, col, row, text};
@@ -775,7 +776,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
                 .icon(theme::icons::named("ExternalLink").expect("bundled icon"))
                 .build(t)
                 .key("open-link")
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(&open) {
                         log::warn!("[settings.Accounts] the sign-in page did not open: {e}");
                     }
@@ -788,7 +789,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
                 .icon(theme::icons::named("Copy").expect("bundled icon"))
                 .build(t)
                 .key("copy-link")
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
+                .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
         );
     out.push(actions);
     out.push(
@@ -804,7 +805,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
         .disabled(matches!(link, Link::Submitting { .. }))
         .build(t)
         .key("code")
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             &mut s
                 .accounts_ui
                 .add
@@ -986,7 +987,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
                 .disabled(flow.busy)
                 .build(t)
                 .key("account-name")
-                .on_edit(|s: &mut State| {
+                .on_edit_menu(|s: &mut State| {
                     &mut s
                         .accounts_ui
                         .add
@@ -1159,7 +1160,7 @@ fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .label("Name")
                 .build(t)
                 .key("rename-input")
-                .on_edit(|s: &mut State| &mut s.accounts_ui.rename),
+                .on_edit_menu(|s: &mut State| &mut s.accounts_ui.rename),
         );
     if let Some(e) = &ui.rename_error {
         body = body.child(error_line(t, "rename-error", e));
@@ -1300,7 +1301,7 @@ fn risk_dialog(t: &'static Tokens, p: Provider, layer: &mut Vec<El>) {
                 .size(ButtonSize::Sm)
                 .build(t)
                 .key("read-more")
-                .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(&docs) {
                         log::warn!(
                             "[account-provider-terms] [accounts] could not open {docs}: {e}"
