@@ -663,7 +663,7 @@ test('a pending device gets no host data until the operator approves', async () 
     expect(reset.reset).toBe(true)
     expect(reset.revision?.n).toBeGreaterThan(0)
     expect(reset.state?.projects).toContainEqual(
-      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending' })
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending-renamed' })
     )
     await socket2.request('list_persisted_sessions', {})
     socket2.close()
