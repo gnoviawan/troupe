@@ -52,14 +52,14 @@ pub(crate) fn controls(s: &State, t: &Tokens) -> (Vec<El>, Vec<El>) {
                     t,
                     "push-superseded-notice",
                     Tone::Info,
-                    superseded_push_message(&by.host_name),
+                    &superseded_push_message(&by.host_name),
                 ));
             } else if let Some(other) = s.push.active_other_host.as_ref() {
                 notices.push(toned_notice(
                     t,
                     "push-other-host-notice",
                     Tone::Info,
-                    other_host_push_message(&other.host_name),
+                    &other_host_push_message(&other.host_name),
                 ));
             }
         }

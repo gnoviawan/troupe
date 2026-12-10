@@ -28,7 +28,7 @@ pub use crate::push_state::{
     HIDDEN_BODY_NEEDS_YOU, HIDDEN_TITLE, LABEL_HIDE_CONTENT, LABEL_TOGGLE, MSG_DENIED,
     MSG_INSECURE, MSG_IOS_NOT_INSTALLED, MSG_NOT_APPROVED, MSG_POLICY_OFF, MSG_REJECTED,
     MSG_REVOKED, MSG_UNSUPPORTED, PUSH_MOVE_CONFIRM, PermissionState, PushBusy, PushEnvironment,
-    PushHostRef, PushMoveConfirm, PushStatus, PushUi, chat_notice, move_push_confirm_message,
+    PushHostRef, PushStatus, PushUi, chat_notice, move_push_confirm_message,
     other_host_push_message, superseded_push_message,
 };
 pub(crate) use crate::push_state::{
