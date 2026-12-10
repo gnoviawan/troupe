@@ -256,9 +256,11 @@ describe('Rune web startup ordering', () => {
 })
 
 /** Minimal in-memory IndexedDB fake supporting `troupe-remote-v1` v3 stores and fault injection. */
-function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } = {}) {
+function makeFakeIndexedDb(
+  options: { failWrite?: Error; quotaOnce?: boolean; existingVersion?: number } = {}
+) {
   const stores = new Map<string, Map<string, unknown>>()
-  let version = 0
+  let version = options.existingVersion ?? 0
   let quotaRemaining = options.quotaOnce ? 1 : 0
   let failWrite: Error | undefined = options.failWrite
   const writes: Array<{ store: string; op: string; key?: unknown }> = []
@@ -397,6 +399,15 @@ function makeFakeIndexedDb(options: { failWrite?: Error; quotaOnce?: boolean } =
         }
       }
       queueMicrotask(() => {
+        if (requestedVersion && requestedVersion < version) {
+          const err = new Error(
+            `The requested version (${requestedVersion}) is less than the existing version (${version}).`
+          )
+          err.name = 'VersionError'
+          req.error = err
+          ;(req.onerror as (() => void) | undefined)?.()
+          return
+        }
         req.result = db
         if (requestedVersion && requestedVersion > version) {
           version = requestedVersion
@@ -547,6 +558,63 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
       ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
       ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
     }
+  })
+
+  // React at `/` upgrades the shared database to its version first. A bridge that asks for
+  // an older version gets a VersionError, Rune loses its device key, shows the
+  // secure-connection notice on loopback and falls back to the legacy token, which the host
+  // never lets manage paired devices (#2699).
+  const classicDbVersion = Number(
+    readFileSync(
+      fileURLToPath(new URL('../../src/renderer/lib/remote-db.ts', import.meta.url)),
+      'utf8'
+    ).match(/export const REMOTE_DB_VERSION = (\d+)/)?.[1]
+  )
+  const withDeviceBridge = async (
+    idb: ReturnType<typeof makeFakeIndexedDb>,
+    run: (dev: { snapshotJson: () => string } | undefined) => void
+  ) => {
+    const prevIdb = globalThis.indexedDB
+    const prevDevice = (globalThis as Record<string, unknown>).TROUPE_DEVICE
+    try {
+      ;(globalThis as Record<string, unknown>).indexedDB = idb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = undefined
+      await bridges.installDeviceBridge().catch(() => {})
+      run((globalThis as Record<string, unknown>).TROUPE_DEVICE as { snapshotJson: () => string })
+    } finally {
+      ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
+    }
+  }
+
+  test('deviceBridge installs on a page the classic client already opened, so loopback pairing is offered', async () => {
+    expect(classicDbVersion).toBeGreaterThan(0)
+    await withDeviceBridge(makeFakeIndexedDb({ existingVersion: classicDbVersion }), (dev) => {
+      expect(dev).toBeDefined()
+    })
+  })
+
+  test("deviceBridge keeps the saved device credential after the classic client's upgrade, so paired devices stay manageable", async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: classicDbVersion })
+    idb.stores.set('hosts', new Map())
+    idb.stores.set('chats', new Map())
+    idb.stores.set(
+      'keys',
+      new Map([
+        [
+          '"host-alpha"',
+          { privateKey: {}, publicSpki: 'spki-a', credential: 'cred-a', deviceId: 'dev-a' }
+        ]
+      ])
+    )
+    await withDeviceBridge(idb, (dev) => {
+      const records = JSON.parse(dev?.snapshotJson() ?? '{"records":{}}').records
+      expect(records['host-alpha']).toEqual({
+        publicSpki: 'spki-a',
+        credential: 'cred-a',
+        deviceId: 'dev-a'
+      })
+    })
   })
 
   test('savedHostsBridge shares troupe-remote-v1 hosts store with React shape, migrates localStorage once without overwrite, and deletes durably', async () => {
