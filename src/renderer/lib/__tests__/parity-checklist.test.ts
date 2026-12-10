@@ -1845,8 +1845,9 @@ describe('Parity Checklist Automation', () => {
         readFileSync(join(RENDERER, 'components', 'canvas', 'CanvasMountLayer.tsx'), 'utf-8')
       ).toMatch(/CanvasShell/)
       const layout = readFileSync(join(RENDERER, 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')
-      // Both shells and the mid-session token screen keep the layer.
-      expect(layout.match(/<CanvasMountLayer /g)?.length).toBe(3)
+      // Both shells, the mid-session token screen, and the mid-session
+      // offline-host screen keep the layer.
+      expect(layout.match(/<CanvasMountLayer /g)?.length).toBe(4)
       expect(
         readFileSync(join(RENDERER, 'components', 'canvas', 'CanvasShell.tsx'), 'utf-8')
       ).toMatch(/createCanvasBridge/)
