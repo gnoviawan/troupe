@@ -257,9 +257,11 @@ impl State {
     /// The launcher's `warm`: a quick chat's launcher selects its pick; a project's does once
     /// the project has a folder (`useLauncherPlace`).
     pub(crate) fn launcher_selects(&mut self, host: &Host, id: &str) {
-        match host {
-            Host::Launcher(project) if project == crate::new_chat::QUICK => self.select_agent(Some(id.to_owned())),
-            _ => self.sync_selected_agent(),
+        let Host::Launcher(project) = host else { return };
+        let warms = project == crate::new_chat::QUICK
+            || self.project_by_id(project).and_then(|p| p.path.as_deref()).is_some_and(|p| !p.trim().is_empty());
+        if warms {
+            self.select_agent(Some(id.to_owned()));
         }
     }
 
