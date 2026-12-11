@@ -440,7 +440,11 @@ export function SettingsLayout({
                       type="button"
                       data-category-button
                       aria-current={isActive ? 'page' : undefined}
-                      onClick={() => selectPage(category.id)}
+                      onClick={() => {
+                        cancelJump()
+                        clearMark()
+                        selectPage(category.id)
+                      }}
                       onKeyDown={(e) => handleCategoryKeyDown(e, index)}
                       className={cn(
                         RAIL_ROW_CLASS,
