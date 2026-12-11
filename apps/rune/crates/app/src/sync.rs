@@ -1311,6 +1311,7 @@ impl State {
         // debounce would let the buffers close first. Pending auto saves write now too.
         self.flush_auto_saves();
         self.flush_drafts();
+        self.note_open_folders();
         self.persist_workspace();
         if self.workspace.has_tree(&project_id) {
             self.activate_workspace(&project_id, None);

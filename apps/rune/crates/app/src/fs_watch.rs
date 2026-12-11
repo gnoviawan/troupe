@@ -5,7 +5,8 @@
 //! A delta refreshes expanded folders after 300 ms, reloads a clean editor
 //! buffer, toasts a dirty one with Reload, and refreshes git status after 1 s.
 //! The same chain runs for a media tab. A later state frame means changes were
-//! missed, so the open folders list again.
+//! missed, so the open folders list again. A change to a mounted canvas's
+//! document asks the host what changed after 250 ms (`canvas-disk-watch.ts`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +28,8 @@ const GIT_FLUSH: f64 = 1.0;
 const SELF_SAVE: f64 = 3.0;
 /// A text file touched this recently is left alone (`lastModified`, 2 s).
 const TEXT_QUIET_MS: f64 = 2_000.0;
+/// One save is several notify events; a canvas checks disk once they settle (`SETTLE_MS`).
+const CANVAS_SETTLE: f64 = 0.25;
 /// Re-arm delays after the host ends the watch (`REWATCH_DELAYS_MS`).
 const REARM: [f64; 3] = [2.0, 10.0, 30.0];
 
@@ -46,6 +49,8 @@ pub(crate) struct FsWatch {
     dirs_at: Option<f64>,
     git: bool,
     git_at: Option<f64>,
+    /// Project id to the time its canvas checks disk.
+    canvas: BTreeMap<String, f64>,
     /// Path to the clock time of our write.
     saved: BTreeMap<String, f64>,
     /// Toast id to the dirty file its Reload reads again.
@@ -62,7 +67,8 @@ impl State {
         self.sync_fs_subscription();
         let dirs = self.flush_fs_dirs();
         let git = self.flush_fs_git();
-        [self.fs_watch.rearm_at, dirs, git]
+        let canvas = self.flush_fs_canvas();
+        [self.fs_watch.rearm_at, dirs, git, canvas]
             .into_iter()
             .flatten()
             .reduce(f64::min)
@@ -287,6 +293,7 @@ impl State {
         let parent = slash(explorer::parent_of(path));
         self.schedule_dir(&parent);
         self.schedule_git(path);
+        self.schedule_canvas(path);
         if self.consume_self_save(path) {
             return;
         }
@@ -341,6 +348,30 @@ impl State {
         }
         self.fs_watch.git = true;
         self.fs_watch.git_at = Some(self.now + GIT_FLUSH);
+    }
+
+    /// Our own canvas writes reach here too; the host tells them apart by content hash.
+    fn schedule_canvas(&mut self, path: &str) {
+        let due = self.now + CANVAS_SETTLE;
+        for session in self.canvases.sessions.values() {
+            if ui::canvas::same_doc(&session.doc_path, path) {
+                self.fs_watch.canvas.insert(session.project_id.clone(), due);
+            }
+        }
+    }
+
+    fn flush_fs_canvas(&mut self) -> Option<f64> {
+        let now = self.now;
+        let due: Vec<String> = self.fs_watch.canvas.iter().filter(|(_, at)| now >= **at).map(|(id, _)| id.clone()).collect();
+        for project_id in &due {
+            self.fs_watch.canvas.remove(project_id);
+            log::info!("[fs-watch] a canvas document changed on disk; checking it");
+            self.canvases.check_disk(project_id);
+        }
+        if !due.is_empty() {
+            self.run_canvas_effects();
+        }
+        self.fs_watch.canvas.values().copied().reduce(f64::min)
     }
 
     fn flush_fs_dirs(&mut self) -> Option<f64> {

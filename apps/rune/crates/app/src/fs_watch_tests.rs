@@ -585,3 +585,115 @@ fn overwrite_on_a_clean_buffer_sends_nothing_so_a_change_right_after_reloads() {
         "the next save keeps the external text and is checked against it"
     );
 }
+
+const CANVAS_DOC: &str = "/w/alpha/design.figcraft";
+
+/// Alpha's canvas mounted on `CANVAS_DOC` (mount 1), ready, holding an unsaved edit.
+fn ready_canvas(s: &mut State) {
+    let c = &mut s.canvases;
+    c.facts.in_process = true;
+    c.open("p-a", CANVAS_DOC, false, 0.0);
+    let _ = c.take_effects();
+    c.replied(
+        "p-a",
+        ui::canvas::Then::Open { generation: 1 },
+        Ok(json!({
+            "canvasId": "cv1", "baseUrl": "", "canvasToken": "t", "pinTag": "termul-v0.6.0",
+            "docKey": CANVAS_DOC, "mountSeq": 1, "evicted": [], "fallbackFonts": []
+        })),
+        1.0,
+    );
+    let _ = c.take_effects();
+    c.editor_messages("p-a", &[json!({"method": "event.ready", "params": "{}", "mountSeq": 1})], 2.0);
+    let _ = c.take_effects();
+    c.editor_messages("p-a", &[json!({"id": 1, "ok": true, "result": r#"{"tag":"termul-v0.6.0"}"#, "mountSeq": 1})], 3.0);
+    let _ = c.take_effects();
+    c.replied("p-a", ui::canvas::Then::ReadDocument { mount_seq: 1 }, Ok(json!({"bytes": null})), 4.0);
+    let _ = c.take_effects();
+    c.replied(
+        "p-a",
+        ui::canvas::Then::DocumentLoaded { mount_seq: 1 },
+        Ok(json!({"dirty": true, "contentVersion": "2", "savedVersion": "1", "saveError": null, "conflict": null})),
+        5.0,
+    );
+    let _ = c.take_effects();
+    assert!(matches!(c.session("p-a").unwrap().phase, ui::canvas::Phase::Ready { .. }));
+    s.canvas_host.posts.clear();
+}
+
+fn disk_checks(s: &State) -> Vec<serde_json::Value> {
+    s.canvas_host
+        .posts
+        .iter()
+        .filter(|(route, _)| *route == "/canvas/disk-changed")
+        .map(|(_, body)| body.clone())
+        .collect()
+}
+
+/// #2696: React's `canvas-disk-watch.ts` asks the host what changed 250 ms after the last
+/// watch event for a mounted canvas's document.
+#[test]
+fn a_change_to_the_canvas_document_asks_the_host_once_after_250ms() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    ready_canvas(&mut s);
+    s.now = 10.0;
+    s.apply(delta(&[CANVAS_DOC]));
+    s.now = 10.5;
+    s.apply(delta(&[CANVAS_DOC]));
+    assert_eq!(s.sync_fs_watch(), Some(10.75), "the second event moves the check");
+    assert_eq!(disk_checks(&s), Vec::<serde_json::Value>::new());
+    s.now = 10.75;
+    s.sync_fs_watch();
+    assert_eq!(disk_checks(&s), [json!({ "projectId": "p-a", "mountSeq": 1 })]);
+    s.now = 12.0;
+    s.sync_fs_watch();
+    assert_eq!(disk_checks(&s).len(), 1, "two events, one check");
+}
+
+#[test]
+fn a_change_to_another_file_leaves_the_canvas_alone() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    ready_canvas(&mut s);
+    s.now = 10.0;
+    s.apply(delta(&["/w/alpha/other.figcraft", "/w/alpha/a.rs"]));
+    s.now = 12.0;
+    s.sync_fs_watch();
+    assert_eq!(disk_checks(&s), Vec::<serde_json::Value>::new());
+}
+
+/// The canvas holds an unsaved edit: the host's answer is a conflict the user chooses on, and
+/// a reload the host judged against an older version is refused, never replacing the edit.
+#[test]
+fn a_changed_canvas_with_unsaved_edits_keeps_them_and_asks() {
+    use crate::canvas_host::CanvasFetch;
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    ready_canvas(&mut s);
+    s.now = 10.0;
+    s.apply(delta(&[CANVAS_DOC]));
+    s.now = 11.0;
+    s.sync_fs_watch();
+    assert_eq!(disk_checks(&s).len(), 1);
+    let disk = || CanvasFetch::Post { project_id: "p-a".into(), then: ui::canvas::Then::Disk { mount_seq: 1 } };
+    s.canvas_fetched(
+        disk(),
+        Ok(json!({ "kind": "reload", "bytes": "AAAA", "view": { "dirty": false, "contentVersion": "1", "savedVersion": "1", "saveError": null, "conflict": null } })),
+    );
+    assert_eq!(
+        disk_checks(&s)[1],
+        json!({ "projectId": "p-a", "mountSeq": 1, "reloadFailed": true }),
+        "the edited canvas is not replaced"
+    );
+    s.canvas_fetched(
+        disk(),
+        Ok(json!({ "kind": "conflict", "view": { "dirty": true, "contentVersion": "2", "savedVersion": "1", "saveError": null, "conflict": { "diskHash": "h", "version": "2" } } })),
+    );
+    assert!(s.canvases.session("p-a").unwrap().conflict.is_some(), "the conflict bar shows");
+    let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(titles, ["design.figcraft changed on disk"]);
+}

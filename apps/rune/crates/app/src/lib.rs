@@ -173,6 +173,8 @@ mod elicitation_tests;
 mod explorer_host;
 #[cfg(test)]
 mod explorer_host_tests;
+#[cfg(test)]
+mod workspace_restore_tests;
 mod file_link;
 #[cfg(test)]
 mod file_link_tests;

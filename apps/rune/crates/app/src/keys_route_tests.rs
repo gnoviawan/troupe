@@ -126,3 +126,27 @@ fn terminal_search_with_no_terminal_focused_does_nothing() {
     assert!(press(&mut s, &mod_key(Key::Command('f'), false, false)));
     assert!(toast_titles(&s).is_empty(), "no placeholder toast: {:?}", toast_titles(&s));
 }
+
+/// #2696: on the web Alt+, is Settings (`WEB_DEFAULT_KEY_OVERRIDES`). With the editor focused
+/// React opens Settings and leaves the buffer as it was; Alt alone off macOS never types.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn alt_comma_in_a_focused_editor_opens_settings_and_types_nothing() {
+    let mut s = editing();
+    s.shortcuts.platform = model::shortcuts::Platform { desktop: false, mac: false };
+    s.shortcuts.shortcuts = model::shortcuts::Shortcuts::merged(&serde_json::json!({}), s.shortcuts.platform);
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+    rt.on_key = Some(|s, ev, tx| crate::keys::on_key(s, ev, tx));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt.update(|_, tx| tx.focus(ui::editor::surface_key(PATH), false));
+    rt.frame(0.05);
+    rt.key(KeyEvent { key: Key::Text("c".into()), mods: Mods::default() });
+    rt.frame(0.1);
+    assert_eq!(rt.state.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "the editor has the keyboard");
+    assert!(!rt.state.overlays.is_open(crate::settings_view::APP));
+    rt.key(KeyEvent { key: Key::Text(",".into()), mods: Mods { alt: true, ..Mods::default() } });
+    rt.frame(0.15);
+    assert_eq!(rt.state.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "no comma typed");
+    assert!(rt.state.overlays.is_open(crate::settings_view::APP), "Settings opened");
+}
