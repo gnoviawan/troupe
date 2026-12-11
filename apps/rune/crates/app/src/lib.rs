@@ -341,6 +341,8 @@ mod settings_troupe_connect_restore;
 #[cfg(test)]
 mod settings_troupe_connect_restore_tests;
 #[cfg(test)]
+mod settings_troupe_connect_session_tests;
+#[cfg(test)]
 mod settings_troupe_connect_tests;
 mod settings_troupe_connect_view;
 mod settings_mcp;

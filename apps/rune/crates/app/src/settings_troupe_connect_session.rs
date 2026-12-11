@@ -132,14 +132,45 @@ fn tab_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.session_storage().ok().flatten()
 }
 
-/// Remembers the issuer before the OAuth redirect; false when the browser would not keep it.
+/// The tab-scoped slot the OAuth issuer is kept in across the redirect.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) trait OAuthIssuerSlot {
+    fn read(&self) -> Option<String>;
+    fn write(&self, issuer: &str) -> bool;
+    fn remove(&self) -> bool;
+}
+
 #[cfg(target_arch = "wasm32")]
-pub fn remember_oauth_issuer(issuer: &str) -> bool {
-    let Some(storage) = tab_storage() else {
-        return false;
-    };
-    storage.set_item(OAUTH_ORIGIN_STORAGE_KEY, issuer).is_ok()
-        && storage.get_item(OAUTH_ORIGIN_STORAGE_KEY).ok().flatten().as_deref() == Some(issuer)
+impl OAuthIssuerSlot for web_sys::Storage {
+    fn read(&self) -> Option<String> {
+        self.get_item(OAUTH_ORIGIN_STORAGE_KEY).ok().flatten()
+    }
+
+    fn write(&self, issuer: &str) -> bool {
+        self.set_item(OAUTH_ORIGIN_STORAGE_KEY, issuer).is_ok()
+    }
+
+    fn remove(&self) -> bool {
+        self.remove_item(OAUTH_ORIGIN_STORAGE_KEY).is_ok()
+    }
+}
+
+/// Stores `issuer` for the OAuth callback and returns what the callback will read back
+/// (`buildGithubOAuthStartUrl`). A failed write can leave an older sign-in's issuer behind,
+/// which the callback would trust over this one, so it is dropped.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn remember_oauth_issuer_in(slot: &impl OAuthIssuerSlot, issuer: &str) -> Option<String> {
+    let _ = slot.write(issuer);
+    if slot.read().as_deref() != Some(issuer) && !slot.remove() {
+        log::warn!("[troupe-connect] could not drop a stale pending OAuth issuer");
+    }
+    slot.read()
+}
+
+/// Remembers the issuer before the OAuth redirect; returns the issuer the callback will read.
+#[cfg(target_arch = "wasm32")]
+pub fn remember_oauth_issuer(issuer: &str) -> Option<String> {
+    remember_oauth_issuer_in(&tab_storage()?, issuer)
 }
 
 /// Reads and forgets the issuer remembered before the OAuth redirect.

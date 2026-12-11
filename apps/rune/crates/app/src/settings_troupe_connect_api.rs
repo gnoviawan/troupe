@@ -211,6 +211,16 @@ fn extract_api_error(status: u16, val: &Value) -> ConnectApiError {
 #[path = "settings_troupe_connect_session.rs"]
 mod session_store;
 
+#[cfg(test)]
+pub(crate) use session_store::{OAuthIssuerSlot, remember_oauth_issuer_in};
+
+/// Whether the web OAuth callback will accept a sign-in to `issuer`: it trusts only the
+/// issuer read back from tab storage, else the saved session's, else the default.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn oauth_callback_trusts(issuer: &str, remembered: Option<&str>, saved_url: Option<&str>) -> bool {
+    trusted_oauth_issuer(remembered, saved_url) == issuer
+}
+
 pub(crate) fn load_persisted_session() -> Option<ConnectSession> {
     session_store::load()
 }
@@ -501,26 +511,23 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         {
             let issuer = self.troupe_connect.model.connect_url.clone();
-            if !session_store::remember_oauth_issuer(&issuer) {
-                // The redirect back is trusted only from the remembered issuer, else the saved
-                // session's, else the default (`buildGithubOAuthStartUrl`).
-                let saved_url = self
-                    .troupe_connect
-                    .model
-                    .session
-                    .as_ref()
-                    .map(|s| s.connect_url.clone());
-                if trusted_oauth_issuer(None, saved_url.as_deref()) != issuer {
-                    log::warn!("[troupe-connect] session storage unavailable; OAuth to {issuer} not started");
-                    self.troupe_connect.model.record_failure(
-                        Some("OAUTH_ORIGIN_UNAVAILABLE"),
-                        &format!(
-                            "This browser blocked session storage, so sign-in to {issuer} could not finish. Allow site storage and try again."
-                        ),
-                        None,
-                    );
-                    return;
-                }
+            let remembered = session_store::remember_oauth_issuer(&issuer);
+            let saved_url = self
+                .troupe_connect
+                .model
+                .session
+                .as_ref()
+                .map(|s| s.connect_url.clone());
+            if !oauth_callback_trusts(&issuer, remembered.as_deref(), saved_url.as_deref()) {
+                log::warn!("[troupe-connect] session storage unavailable; OAuth to {issuer} not started");
+                self.troupe_connect.model.record_failure(
+                    Some("OAUTH_ORIGIN_UNAVAILABLE"),
+                    &format!(
+                        "This browser blocked session storage, so sign-in to {issuer} could not finish. Allow site storage and try again."
+                    ),
+                    None,
+                );
+                return;
             }
             if let Some(window) = web_sys::window() {
                 let raw_href = window
