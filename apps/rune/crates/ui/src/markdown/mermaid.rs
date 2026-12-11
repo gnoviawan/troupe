@@ -12,7 +12,7 @@ use rune::{Cursor, Drag, El, Icon, Phase, col, icon, row};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::{Hooks, code_download, copies, markdown_style};
+use super::{Hooks, MermaidDownload, code_download, copies, markdown_style};
 use crate::overlay::Close;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
 
@@ -69,6 +69,21 @@ pub fn fullscreen_fit(t: &Tokens, source: &str, viewport: [f32; 2]) -> f32 {
         return 1.0;
     }
     (viewport[0] / w).min(viewport[1] / h).min(1.0)
+}
+
+
+/// `source` as a static, self-contained SVG document in the chat's diagram style
+/// (`downloadSVG`'s re-render) on its card's surface, or None when it is outside the
+/// supported subset.
+pub fn diagram_svg(t: &Tokens, source: &str) -> Option<String> {
+    // React downloads mermaid's own render of the chart, without the card it sits in. The
+    // chat draws its diagrams in the dark palette (`markdown_style`), so the file keeps the
+    // card's fill: on a viewer's white page the light labels would vanish.
+    let mut svg = rune_kit::mermaid::svg_bare(source, &markdown_style(t))?;
+    let surface = rune_kit::Kit::neutral(true).c.bg_base.hex();
+    let after_root = svg.find(">\n")? + 2;
+    svg.insert_str(after_root, &format!("  <rect width=\"100%\" height=\"100%\" fill=\"{}\"/>\n", &surface[..7]));
+    Some(svg)
 }
 
 /// An inline diagram's stage around rune-kit's `card` and its View fullscreen button. `key`
@@ -196,13 +211,18 @@ pub fn diagram_zoom<S: 'static>(
     let Some(d) = hooks.diagrams.clone() else { return };
     let c = &t.colors;
     let shut = Close::new(close);
-    let download = IconActionButton::new(&i::DOWNLOAD, "Download diagram").build(t);
-    let download = match hooks.on_download.clone() {
-        Some(save) => {
-            let file = code_download("mermaid", zoomed.source.clone());
-            download.key("diagram-zoom-download").on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+    let download = IconActionButton::new(&i::DOWNLOAD, "Download diagram").build(t).key("diagram-zoom-download");
+    let download = if let Some(open_menu) = hooks.on_mermaid_download_menu.clone() {
+        let menu = MermaidDownload { key: "diagram-zoom-download".to_owned(), source: zoomed.source.clone() };
+        download.on_press(move |s: &mut S| open_menu(s, menu.clone()))
+    } else {
+        match hooks.on_download.clone() {
+            Some(save) => {
+                let file = code_download("mermaid", zoomed.source.clone());
+                download.on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+            }
+            None => download,
         }
-        None => download,
     };
     let buttons = vec![
         download,

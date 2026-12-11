@@ -107,6 +107,21 @@ fn a_note_chip_takes_its_notes_colour() {
 }
 
 #[test]
+fn a_new_host_drops_a_cached_index_before_its_ttl() {
+    let mut rt = claude_chat();
+    rt.state.host = Some(crate::host::Host::quiet());
+    rt.state.chat_changes_tick();
+    rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/old/review/SKILL.md" }])));
+    assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(), Some("/old/review/SKILL.md"));
+    rt.state.skill_index_host_replaced();
+    assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review"), None, "the old host's paths never resolve on the new host");
+    rt.state.chat_changes_tick();
+    assert!(loading(&rt), "the drawn chat reads the new host's index at once");
+    rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/new/review/SKILL.md" }])));
+    assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(), Some("/new/review/SKILL.md"));
+}
+
+#[test]
 fn a_read_out_is_never_repeated_until_a_new_host_drops_it() {
     let mut rt = claude_chat();
     rt.state.host = Some(crate::host::Host::quiet());

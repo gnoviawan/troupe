@@ -122,6 +122,7 @@ impl State {
     pub(crate) fn skill_index_host_replaced(&mut self) {
         for entry in self.chat.skill_index.values_mut() {
             entry.loading = false;
+            entry.index = None;
         }
         self.chat.skill_index_shown.clear();
     }

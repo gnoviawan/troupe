@@ -16,6 +16,8 @@ struct S {
     views: HashMap<String, PanZoom>,
     zoomed: Option<ZoomedDiagram>,
     saved: Vec<(String, String)>,
+    menu_hook: bool,
+    menu: Option<super::MermaidDownload>,
 }
 
 fn hooks(s: &S) -> Hooks<S> {
@@ -42,6 +44,7 @@ fn hooks(s: &S) -> Hooks<S> {
             }),
         }),
         on_download: Some(Rc::new(|s: &mut S, file: super::Download, _tx: &mut rune::Tx| s.saved.push((file.filename, file.contents)))),
+        on_mermaid_download_menu: s.menu_hook.then(|| -> super::OnMermaidDownloadMenu<S> { Rc::new(|s: &mut S, menu: super::MermaidDownload| s.menu = Some(menu)) }),
         ..Hooks::default()
     }
 }
@@ -158,3 +161,46 @@ fn without_diagram_hooks_the_card_stays_still() {
     }
     assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("diagram-"))), "no stage and no View fullscreen");
 }
+
+#[test]
+fn the_inline_download_opens_the_format_menu_when_the_app_has_one() {
+    // The hook is on before the first frame: a memoized card keeps the handlers its build
+    // captured, so turning it on later would leave the direct download wired.
+    let mut rt = Runtime::new(S { menu_hook: true, ..S::default() }, view, (760.0, 1200.0), Env::new(true, 1.0));
+    for _ in 0..60 {
+        rt.frame(1.0 / 30.0);
+    }
+    press(&mut rt, "code-download-reply-seg1-0");
+    let menu = rt.state.menu.clone().expect("the download opens its format menu");
+    assert_eq!(menu.key, "code-download-reply-seg1-0");
+    assert!(menu.source.contains("graph TD"), "the menu carries the diagram source");
+    assert!(rt.state.saved.is_empty(), "nothing downloads before a format is picked");
+}
+
+#[test]
+fn the_full_window_download_opens_the_format_menu_when_the_app_has_one() {
+    let mut rt = runtime();
+    rt.state.menu_hook = true;
+    press(&mut rt, "diagram-fullscreen");
+    press(&mut rt, "diagram-zoom-download");
+    let menu = rt.state.menu.clone().expect("the full-window download opens its format menu");
+    assert_eq!(menu.key, "diagram-zoom-download");
+    assert!(rt.state.saved.is_empty(), "nothing downloads before a format is picked");
+}
+
+#[test]
+fn diagram_svg_is_a_self_contained_document() {
+    let t = theme::tokens("termul", true);
+    let svg = super::diagram_svg(t, "graph TD\n  A[Start] --> B[End]\n").expect("a flowchart renders");
+    assert!(svg.starts_with("<svg"), "a document, not a fragment: {}", &svg[..svg.len().min(80)]);
+    assert!(svg.contains("width=\"") && svg.contains("height=\""), "the root declares its drawing size");
+    // The labels are the chat's light-on-dark ink: the file brings its dark card behind them,
+    // painted first, or a white viewer page swallows them.
+    let root_end = svg.find(">\n").expect("the root tag closes") + 2;
+    let backdrop = svg[root_end..].strip_prefix("  <rect width=\"100%\" height=\"100%\" fill=\"#").expect("a full-size backdrop comes first");
+    let channel = |at: usize| u8::from_str_radix(&backdrop[at..at + 2], 16).expect("a hex fill");
+    let fill = [channel(0), channel(2), channel(4)];
+    assert!(fill.iter().all(|c| *c < 0x40), "the backdrop is the dark card, not white: {fill:?}");
+    assert!(super::diagram_svg(t, "this is not a diagram").is_none(), "an unknown diagram type renders nothing");
+}
+

@@ -33,7 +33,7 @@ pub mod write_gate;
 
 pub use accordion::{Accordion, AccordionItem};
 pub use badge::{Badge, BadgeVariant};
-pub use bubble::{Bubble, BubbleAlign, BubbleChip, BubbleLink, BubbleVariant, ChipGlyph, ChipLink, bubble_group, bubble_reactions};
+pub use bubble::{Bubble, BubbleAlign, BubbleChip, BubbleLink, BubbleVariant, ChipGlyph, ChipLink, ChipPaint, bubble_group, bubble_reactions};
 pub use button::{Button, ButtonPin, ButtonSize, ButtonVariant};
 pub use collapsible::Collapsible;
 pub use count_badge::CountBadge;
