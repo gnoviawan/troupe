@@ -41,12 +41,18 @@ Each filter is kept per working copy, so a [worktree](/docs/git/worktrees) can s
 
 ## Read an issue or pull request
 
-Select an item to open it in a tab in the main area. The top of the tab shows the title, the state, and the **Labels** and **Assignees** rows. On a wide pane they move to a sidebar. The tab has these tabs:
+Select an item to open it in a tab in the main area. The top of the tab shows the title, the state, and the **Labels** and **Assignees** rows. On a wide pane they move to a sidebar. The state uses the same colors as github.com: green for open, purple for merged and for an issue closed as completed, red for a pull request closed without merging, and grey for a draft and for an issue closed as not planned.
+
+For a pull request, the line under the title says who wants to merge it into which branch, from which branch, or who merged it. Select the copy button next to the source branch to copy its name.
+
+For github.com repositories, people show with their GitHub profile picture. Select a name to open that account's page on GitHub, or on your GitHub Enterprise host. Troupe shows the address in an **Open external link?** dialog first; select **Open** to continue.
+
+The tab has these tabs:
 
 - For a pull request: **Conversation**, **Checks** and **Threads**.
 - For an issue: **Conversation** and **Linked chats**.
 
-**Conversation** shows the description, the comments and events such as label changes, in one timeline. Comments from bots are folded to one line; select **Show** to read one. **Checks** lists failed, pending and cancelled checks first, and folds the rest behind **Show N passed and skipped**. A failed check has a log button that shows the last lines of its job log.
+**Conversation** shows the description, the comments and events such as label changes, in one timeline. Comments from bots are folded to one line; select that line to read one, and select it again to fold it. **Checks** lists failed, pending and cancelled checks first, and folds the rest behind **Show N passed and skipped**. A failed check has a log button that shows the part of its job log around the last error, or the last lines when no step reported an error.
 
 **Open on GitHub** opens the item in your web browser. To close an open item, select **Close issue** or **Close pull request** in its header. A closed issue has **Reopen issue**.
 
