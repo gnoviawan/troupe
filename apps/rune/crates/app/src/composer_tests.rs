@@ -909,3 +909,16 @@ fn the_onboarding_pick_is_remembered_and_selected_once_saved() {
         if payload["key"].as_str().is_some_and(|k| k.ends_with("/agents/last-selected")) && payload["value"]["data"] == json!({ "agentId": "cfg-b", "mode": "acp" })));
     assert!(saved, "and saved");
 }
+
+/// `useAcpAgents` clears the selection of a folderless project once the configs load, without
+/// reading the saved pick: a quick chat's pick made before that read stays selected.
+#[test]
+fn a_quick_chat_pick_in_a_folderless_project_outlives_the_saved_pick_read() {
+    let mut s = loaded();
+    s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").path = None;
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
+    s.composer_pick_agent(&Host::Launcher(crate::new_chat::QUICK.into()), "cfg-b", &mut rune::Tx::default());
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"));
+    s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the saved pick read keeps the quick chat's pick");
+}

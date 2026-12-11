@@ -216,14 +216,20 @@ impl State {
     /// over an agent the user picked while the read was out.
     pub(crate) fn last_agent_loaded(&mut self, data: Option<Value>) {
         self.composer.picked_read = true;
+        // A folderless project's selection was settled when the configs loaded.
+        let folder = self.active_project_has_folder();
         if self.composer.picked.is_some() {
-            self.sync_selected_agent();
+            if folder {
+                self.sync_selected_agent();
+            }
             return;
         }
         self.composer.picked = data
             .filter(|v| v.get("mode").and_then(Value::as_str) == Some("acp"))
             .and_then(|v| v.get("agentId").and_then(Value::as_str).map(str::to_owned));
-        self.sync_selected_agent();
+        if folder {
+            self.sync_selected_agent();
+        }
         // A launcher already on screen restores for the agent it now shows.
         if self.composer.picked.is_some()
             && self.workspace.launcher_pane().is_some()
@@ -237,13 +243,21 @@ impl State {
     /// agent the launcher starts new chats on, which terminal assist and Generate message use.
     /// Like `useAcpAgents`, nothing is selected until the saved pick has been read.
     pub(crate) fn sync_selected_agent(&mut self) {
+        // A project with no folder selects nothing (`useAcpAgents`' empty cwd), without
+        // waiting for the saved pick.
+        if !self.active_project_has_folder() {
+            self.select_agent(None);
+            return;
+        }
         if !self.composer.picked_read {
             return;
         }
-        // A project with no folder selects nothing (`useAcpAgents`' empty cwd).
-        let folder = self.active_project().and_then(|p| p.path.as_deref()).is_some_and(|p| !p.trim().is_empty());
-        let selected = if folder { self.shown_agent_id(&Host::Launcher(String::new())) } else { None };
+        let selected = self.shown_agent_id(&Host::Launcher(String::new()));
         self.select_agent(selected);
+    }
+
+    fn active_project_has_folder(&self) -> bool {
+        self.active_project().and_then(|p| p.path.as_deref()).is_some_and(|p| !p.trim().is_empty())
     }
 
     /// `setSelectedAgentConfigId`.
