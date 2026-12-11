@@ -342,7 +342,7 @@ async fn run_daemon_loop(
 
         if !cfg.linked || cfg.host_link_token.is_none() {
             rt.relay_connected.store(false, Ordering::Relaxed);
-            if cfg.pending_unlink.is_some() && tokio::time::Instant::now() >= next_unlink_retry_at {
+            if cfg.has_pending_unlink() && tokio::time::Instant::now() >= next_unlink_retry_at {
                 tokio::select! {
                     _ = wait_stopped(&mut stop_rx) => break,
                     done = retry_pending_unlink(&state_dir) => if !done {
