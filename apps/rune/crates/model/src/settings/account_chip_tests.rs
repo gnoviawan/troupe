@@ -141,3 +141,13 @@ fn switch_toasts_say_what_the_choice_did() {
     );
     assert_eq!(chat_switch_toast(ChatSwitch::Lost, None).map(|t| t.0), Some(ToastLevel::Info));
 }
+
+/// #2546: a non-ASCII character in the first 19 bytes is no timestamp, and does not panic
+/// (React's `Date.parse` gives `NaN`, read as no reset time).
+#[test]
+fn a_timestamp_with_a_wide_character_in_its_first_19_bytes_does_not_parse() {
+    assert_eq!(chrono_like_parse("2026-é1-29T12:00:00Z"), None);
+    assert_eq!(chrono_like_parse("2026-11-29T1🚀:00Z"), None);
+    assert_eq!(chrono_like_parse("2026-11-29T12:00:0é"), None);
+    assert_eq!(iso_ms(Some("年026-11-29T12:00:00Z")), None);
+}

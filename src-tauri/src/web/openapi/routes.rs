@@ -31,6 +31,7 @@ use crate::mcp_catalog::{
     McpCatalogSearchRequest, McpCatalogStatus, PlanReply, PlanRequest,
 };
 use crate::link_preview::LinkPreview;
+use crate::mcp_server_icon::{McpServerIconsReply, McpServerIconsRequest};
 use crate::project_icon::ProjectIcon;
 use crate::skills::files::SkillFileEntry;
 use crate::skills::{AgentSkillContent, AgentSkillSummary};
@@ -114,6 +115,9 @@ enum ServerConfigApply {
 const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"];
 /// The distinct content types of [`crate::media_bytes::MEDIA_TYPES`], the only
 /// files `/fs/raw` serves.
+/// Pictures `GET /chat/image` returns.
+const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
+
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -213,6 +217,16 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::delete("/projects/{projectId}", Tag::Projects, "Remove a project")
         .query::<RemoveProjectQuery>()
         .describe("Refused with `PROJECT_BUSY` while sessions or terminals are bound, unless `cascade` is set."),
+    ApiRoute::get("/host/project-secrets", Tag::Host, "Read one project environment secret")
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .ipc::<String>()
+        .describe("The raw value from the OS keychain. The record stores `[REDACTED]` instead. A view-only peer is refused."),
+    ApiRoute::put("/host/project-secrets", Tag::Host, "Store one project environment secret")
+        .json::<crate::web::project_secrets_api::ProjectSecretPut>()
+        .describe("Writes the OS keychain and reads the value back. `KEYRING_ERROR` means the value could not be stored or verified. A failed verification may leave the new value in the keychain."),
+    ApiRoute::delete("/host/project-secrets", Tag::Host, "Delete one project environment secret")
+        .query::<crate::web::project_secrets_api::ProjectSecretQuery>()
+        .describe("The names are query parameters. Deleting a missing entry succeeds."),
     ApiRoute::post("/project/icon", Tag::Projects, "Resolve a project's icon")
         .json::<ProjectIconRequest>()
         .ipc::<Option<ProjectIcon>>(),
@@ -220,6 +234,10 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<LinkPreviewRequest>()
         .ipc::<Option<LinkPreview>>()
         .describe("Fetches only public http(s) addresses. `null` means show the plain link."),
+    ApiRoute::get("/chat/image", Tag::Host, "Fetch a public https chat image")
+        .query::<crate::web::chat_image_api::ImageQuery>()
+        .reply(Reply::Bytes(CHAT_IMAGE))
+        .describe("The web client draws the bytes. Only public https addresses are fetched, so a picture shows when its host sends no CORS headers."),
     // Files
     ApiRoute::post("/fs/mkdir", Tag::Fs, "Create a directory").json::<MkdirRequest>(),
     ApiRoute::post("/fs/write", Tag::Fs, "Write a text file")
@@ -405,6 +423,10 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::post("/mcp-servers/probe", Tag::McpServers, "Connect to an MCP server and list its tools")
         .json::<McpServerConfig>()
         .ipc::<ProbeResult>(),
+    ApiRoute::post("/mcp-servers/icons", Tag::McpServers, "Resolve icons for MCP servers")
+        .json::<McpServerIconsRequest>()
+        .ipc::<McpServerIconsReply>()
+        .describe("Takes each server's type, URL, catalog name and probed `serverInfo`; never its headers or env. Fetches only public https addresses, without credentials. Icons are `data:` URIs; `null` means none was found."),
     ApiRoute::post("/mcp-servers/oauth/start", Tag::McpServers, "Start an MCP OAuth flow")
         .json::<OAuthStartRequest>()
         .ipc::<OAuthStartResponse>(),
@@ -570,6 +592,25 @@ pub static ROUTES: &[ApiRoute] = &[
         .json::<BugReportSubmitRequest>()
         .ipc::<BugReportSubmitResult>(),
     // Server admin
+    ApiRoute::get("/server/devices", Tag::ServerAdmin, "List paired remote devices")
+        .ipc::<Vec<troupe_protocol::ws::DevicePublic>>()
+        .host_local_challenge_or_proof()
+        .describe("Standalone only, direct loopback without proxy headers. Sending only `x-troupe-control-client-nonce` (without `x-troupe-control-client-proof`) issues a single-use challenge `{ serverNonce, serverProof }`; sending `x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, and `x-troupe-control-client-proof` returns the device list. The raw host-local credential is never transmitted and the bearer token alone is refused."),
+    ApiRoute::post("/server/devices/approve", Tag::ServerAdmin, "Approve a pending remote device")
+        .json::<crate::server_devices_control::ServerDeviceApproveBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. No pairing approval code is needed on this owner-only control route; omitted access keeps the access requested while pairing."),
+    ApiRoute::post("/server/devices/reject", Tag::ServerAdmin, "Reject a pending remote device")
+        .json::<crate::server_devices_control::ServerDeviceIdBody>()
+        .ipc::<crate::server_devices_control::ServerDeviceRejectedReply>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted."),
+    ApiRoute::post("/server/devices/revoke", Tag::ServerAdmin, "Revoke a remote device")
+        .json::<crate::server_devices_control::ServerDeviceIdBody>()
+        .ipc::<crate::server_devices_control::ServerDeviceRevokedReply>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Live sockets of the device are closed after the registry mutation commits."),
     ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
         .json::<crate::remote::TunnelMode>()
         .ipc::<crate::web::listeners_api::ListenersStatus>()

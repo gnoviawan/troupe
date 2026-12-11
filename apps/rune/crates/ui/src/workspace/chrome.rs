@@ -1,6 +1,7 @@
 //! `TabChrome` and its context menu: the tab's raised-keycap chrome, inline terminal
 //! rename, and the shared menu every kind opens on a secondary press.
 
+use crate::overlay::FieldMenu as _;
 use std::rc::Rc;
 
 use model::workspace::{Leaf, Tab};
@@ -9,6 +10,7 @@ use theme::icons as i;
 
 use super::dnd::{DropTarget, Side};
 use super::view::{ChatTabStatus, Ctx, tab_key};
+use crate::editor::EditorSlot;
 use super::{Request, TabDrag};
 use crate::overlay::{Menu, MenuItem};
 use crate::paint::shadows;
@@ -196,7 +198,21 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
 
     let lens = ctx.lens;
     let tab_id = tab.id().to_owned();
-    let close_label = "Close tab";
+    let slot = match tab {
+        Tab::Editor { file_path, .. } => (ctx.editor_slot)(file_path),
+        _ => EditorSlot::Idle,
+    };
+    let file_name = match tab {
+        Tab::Editor { file_path, .. } => file_path.rsplit(['/', '\\']).next().unwrap_or(file_path),
+        _ => "",
+    };
+    // `EditorTab`: Saving / Reloading replace the mark, and saved is a check that still closes.
+    let close_label = match slot {
+        EditorSlot::Saving => "Saving file".to_owned(),
+        EditorSlot::Reloading => "Reloading file".to_owned(),
+        EditorSlot::Saved => format!("Close {file_name}"),
+        EditorSlot::Idle => "Close tab".to_owned(),
+    };
     let mut close_slot = row().w(24.0).h(32.0).center();
     if dirty {
         close_slot = close_slot.child(
@@ -209,23 +225,28 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
                 .a11y_hidden(),
         );
     }
-    let close_ink = icon(&i::X, 11.0)
-        .color(c.muted_foreground)
-        .group_color(c.foreground)
-        .a11y_hidden();
+    let close_ink = match slot {
+        EditorSlot::Saving | EditorSlot::Reloading => crate::Spinner::new()
+            .size(12.0)
+            .decorative()
+            .build(c.muted_foreground, ctx.still)
+            .key(format!("tab-busy-{}", tab.id())),
+        EditorSlot::Saved => icon(&i::CHECK, 12.0).color(c.success).key(format!("tab-saved-{}", tab.id())),
+        EditorSlot::Idle => icon(&i::X, 11.0).color(c.muted_foreground).group_color(c.foreground).a11y_hidden(),
+    };
     let close_id = tab_id.clone();
     let close_pane = leaf.id.clone();
     let close = row()
         .key(format!("tab-close-{}", tab.id()))
         .role("button")
-        .label(close_label)
+        .label(close_label.clone())
         .help(close_label)
         .size(16.0, 16.0)
         .radius(6.0)
         .center()
         .focusable(active && !close_guarded)
         .disabled(close_guarded)
-        .group_opacity(if active && !dirty { 1.0 } else { 0.0 }, 1.0)
+        .group_opacity(if matches!(slot, EditorSlot::Saved) || (active && !dirty) { 1.0 } else { 0.0 }, 1.0)
         .child(close_ink)
         .on_press(move |s: &mut S| {
             if close_guarded {
@@ -233,7 +254,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
             }
             let ws = lens(s);
             ws.focus_pane(&close_pane);
-            ws.close(&close_id);
+            ws.close_in_pane(&close_pane, &close_id);
         });
     close_slot = close_slot.child(close);
 
@@ -245,6 +266,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         let key = format!("tab-rename-{}", tab.id());
         text_input(&rename.edit, sans(12.0, 500.0, 12.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(key)
             .label("Terminal name")
             .color(ink)
@@ -252,7 +274,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
             .grow(1.0)
             .h(16.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-            .on_edit(move |s: &mut S| {
+            .on_edit_menu(move |s: &mut S| {
                 let ws = lens(s);
                 if let Some(rename) = &mut ws.rename { &mut rename.edit } else { &mut ws.spare_rename }
             })
@@ -345,7 +367,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
         }
         let ws = lens(s);
         ws.focus_pane(&middle_pane);
-        ws.close(&middle_tab);
+        ws.close_in_pane(&middle_pane, &middle_tab);
     });
     let (menu_pane, menu_tab) = (leaf.id.clone(), tab.id().to_owned());
     chrome = chrome.on_secondary_press(move |s: &mut S, at, _: &mut Tx| {
@@ -435,7 +457,7 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
         let ws = lens(s);
         ws.tab_menu = None;
         ws.focus_pane(&close_pane);
-        ws.close(&close_tab);
+        ws.close_in_pane(&close_pane, &close_tab);
     }));
 
     let closable: Vec<Tab> = leaf.tabs.iter().filter(|candidate| !close_blocked(ctx, candidate)).cloned().collect();
@@ -447,31 +469,35 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
     let plural = plural(tab);
 
     let targets = others_same.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new(format!("Close Other {plural}"))
             .icon(&i::COPY_X)
             .disabled(others_same.is_empty())
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
     let targets = same.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new(format!("Close All {plural}"))
             .icon(&i::XCIRCLE)
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
     menu = menu.separator();
     let targets = other_ids.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new("Close Other Tabs")
             .icon(&i::COPY_X)
             .disabled(all_ids.len().saturating_sub(self_count) == 0)
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
     let targets = all_ids.clone();
+    let bulk_pane = leaf.id.clone();
     menu = menu.item(
         MenuItem::new("Close All Tabs")
             .icon(&i::XCIRCLE)
-            .on_select(move |s: &mut S| lens(s).close_many(targets.clone())),
+            .on_select(move |s: &mut S| lens(s).close_many_in_pane(&bulk_pane, targets.clone())),
     );
 
     let mut extras = false;

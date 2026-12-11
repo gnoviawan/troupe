@@ -34,6 +34,28 @@ function reportRegistrationFailure(err: unknown): void {
   })
 }
 
+/**
+ * Tell the service worker which client shell this page runs, the same
+ * `troupe:client-ready` announce the Rune bridge performs — the worker uses
+ * it to pick the right deep-link shell for cold notification clicks.
+ * Best-effort: the message may legitimately have no worker to reach yet.
+ */
+function announceClientShell(): void {
+  const announce = (worker: ServiceWorker | null | undefined): void => {
+    try {
+      worker?.postMessage({ type: 'troupe:client-ready', client: 'react' })
+    } catch {
+      // A detached/teardown worker can throw on postMessage — never fatal.
+    }
+  }
+  const container = navigator.serviceWorker
+  if (container.controller) {
+    announce(container.controller)
+  } else if (container.ready && typeof container.ready.then === 'function') {
+    void container.ready.then((reg) => announce(reg?.active)).catch(() => {})
+  }
+}
+
 /** Register `/sw.js`, forwarding any failure to the log channels. */
 function doRegister(): void {
   // `register` can THROW synchronously (e.g. a browser policy refuses the
@@ -74,6 +96,10 @@ export function registerServiceWorker(): void {
     console.info(`[${LOG_SOURCE}] service worker skipped: navigator.serviceWorker unsupported`)
     return
   }
+
+  // Announce immediately — independent of the deferred registration — so a
+  // page already controlled by the worker reports its shell on every boot.
+  announceClientShell()
 
   // Defer to window load so the /sw.js request never competes with first
   // paint; if the document already finished loading, register immediately.

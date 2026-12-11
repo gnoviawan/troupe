@@ -359,18 +359,16 @@ pub(crate) fn generate_token() -> Result<WebAuthToken, String> {
         .ok_or_else(|| "generated web auth token was empty (internal error)".to_string())
 }
 
-/// Persist `token` to `path` with owner-only permissions, creating the parent
-/// state dir if needed. Unix: `create_new` with mode 0600. Windows: no
-/// create-time mode bits exist and a new file INHERITS the parent
-/// directory's ACL (often readable by other local principals), so the file
-/// is created via `CreateFileW` with an explicit owner-only
-/// `SECURITY_ATTRIBUTES` — the restrictive DACL exists BEFORE any token
-/// bytes are written (no post-write restriction window). Fails closed: any
-/// I/O or security-descriptor error is surfaced so the caller aborts
-/// startup rather than running a public-bind server with an unpersisted or
-/// world-readable token. `AlreadyExists` is returned verbatim so the caller
-/// can adopt the winner of a first-boot race.
-pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Result<()> {
+/// Write owner-only contents at `path`, creating the parent state dir if
+/// needed. Unix: `create_new` with mode 0600. Windows: no create-time mode
+/// bits exist and a new file INHERITS the parent directory's ACL (often
+/// readable by other local principals), so the file is created via
+/// `CreateFileW` with an explicit owner-only `SECURITY_ATTRIBUTES` — the
+/// restrictive DACL exists BEFORE any bytes are written (no post-write
+/// restriction window). Fails closed: any I/O or security-descriptor error
+/// is surfaced. `AlreadyExists` is returned verbatim so first-boot callers
+/// can adopt the winner of a creation race.
+pub(crate) fn persist_owner_only_file(path: &Path, contents: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         // A failure here is a state-dir problem (permissions / not a
         // directory) — never a first-boot race. Force a non-`AlreadyExists`
@@ -400,9 +398,12 @@ pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Resul
         .write(true)
         .create_new(true)
         .open(path)?;
-    file.write_all(token.as_str().as_bytes())
-        .and_then(|()| file.write_all(b"\n"))?;
+    file.write_all(contents.as_bytes())?;
     Ok(())
+}
+
+pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Result<()> {
+    persist_owner_only_file(path, &format!("{}\n", token.as_str()))
 }
 
 /// Windows: create the token file with an owner-only DACL AT CREATION TIME
@@ -775,6 +776,7 @@ pub mod challenge;
 pub mod identity;
 pub(crate) mod legacy;
 pub mod registry;
+pub mod devices;
 pub mod persistence;
 pub mod pairing;
 pub mod principal;

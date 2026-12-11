@@ -2,10 +2,12 @@
 //! in a scroll viewport as `codemirror-theme.ts` styles it: a card-coloured gutter of line
 //! numbers with the active line's number in the text colour, the active line washed, the
 //! selection a neutral wash, the caret a 2 pt primary bar, find matches in the warning hue.
+//! A bracket next to the caret and the other copies of a selection get their own washes.
 //!
 //! The text is virtualised over 32-line chunks (`docs/rune/decisions.md`, "Code editor"):
 //! a chunk is one virtual row, so typing inside a chunk never changes the row count.
 
+use crate::overlay::FieldMenu as _;
 use std::cell::Cell;
 use std::ops::Range;
 
@@ -113,6 +115,8 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     };
     if pane.markdown {
         body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open));
+    } else if pane.svg {
+        body = body.child(super::markdown::svg_toolbar(t, lens, path, pane.preview, shell));
     } else if pane.html {
         body = body.child(super::markdown::html_toolbar(t, lens, path, pane.html_mode, shell));
     } else {
@@ -124,8 +128,19 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let preview = pane.preview;
     let lines = doc.editor.len_lines();
     let gutter = gutter_width(lines);
+    let fold_gen = pane.fold_gen;
     let (keyed, measured, dragged_path) = (path.to_owned(), path.to_owned(), path.to_owned());
-    let viewport = if preview { super::markdown::preview(s, get, lens, t, path) } else { code_viewport(get, lens, t, path, lines, gutter) };
+    let viewport = if pane.svg && preview {
+        let text = doc.editor.text();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let (w, h) = super::markdown::svg_points(&text);
+        let image = editors.svg.as_ref().map(|raster| raster(&text));
+        super::markdown::svg_preview(t, name, image.as_ref(), w, h)
+    } else if preview {
+        super::markdown::preview(s, get, lens, t, path)
+    } else {
+        code_viewport(get, lens, t, path, lines, gutter, fold_gen)
+    };
     let mut surface = col()
         .key(surface_key(path))
         .role("textbox")
@@ -202,7 +217,7 @@ fn html_pane<S: 'static>(s: &S, t: &'static Tokens, path: &str, host: &PreviewHo
 }
 
 /// The code view's scroll viewport: the text in 32-line virtual rows beside the gutter.
-fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, lines: usize, gutter: f32) -> El {
+fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, lines: usize, gutter: f32, fold_gen: u64) -> El {
     let chunks = lines.div_ceil(CHUNK);
     let rows_path = path.to_owned();
     let text_rows = col()
@@ -211,11 +226,11 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
         .pt(PAD_TOP)
         .pb(PAD_TOP)
         .growth(GrowthSpec::default())
-        .virtual_rows_version(0u8)
+        .virtual_rows_version(fold_gen)
         .virtual_rows(
             chunks,
             CHUNK as f32 * LINE,
-            |_s: &S, i| i.to_string().into(),
+            move |_s: &S, i| format!("{fold_gen}:{i}").into(),
             move |s: &S, i| chunk(s, get, lens, t, &rows_path, i, gutter),
         );
     col()
@@ -315,6 +330,9 @@ pub(super) struct Lines<'a> {
     range: Range<usize>,
     spans: Vec<troupe_editor::highlight::LineSpans>,
     matches: Vec<Range<usize>>,
+    brackets: Vec<(Range<usize>, bool)>,
+    copies: Vec<Range<usize>>,
+    fold_spans: Vec<troupe_editor::fold::Span>,
 }
 
 impl<'a> Lines<'a> {
@@ -325,13 +343,99 @@ impl<'a> Lines<'a> {
         let range = range.start..range.end.min(rope.len_lines());
         let spans = pane.highlights.borrow_mut().chunk(rope, range.clone()).to_vec();
         let matches = pane.find.as_ref().map(|bar| bar.matches(doc).ranges).unwrap_or_default();
-        Some(Self { editors, pane, doc, range, spans, matches })
+        // The grammar name collapses SCSS into CSS. Bracket comments follow the file name.
+        let lang = troupe_editor::highlight::bracket_language(path);
+        let (brackets, copies) = cached_washes(pane, doc, lang, rope, range.clone());
+        let fold_spans = pane.fold_spans(doc);
+        Some(Self { editors, pane, doc, range, spans, matches, brackets, copies, fold_spans })
     }
+}
+
+/// Bracket and copy ranges for one buffer version and one caret. Shared by every chunk
+/// and every Markdown code block, so a large file is scanned once per change.
+pub(super) struct WashCache {
+    revision: (u64, u64),
+    anchor: usize,
+    head: usize,
+    brackets: Vec<(Range<usize>, bool)>,
+    copies: Vec<Range<usize>>,
+}
+
+/// The washes that overlap `lines`, using the pane's cache when the text and caret are unchanged.
+fn cached_washes(
+    pane: &super::Pane,
+    doc: &model::editor::Doc,
+    lang: Option<&str>,
+    rope: &troupe_editor::Rope,
+    lines: Range<usize>,
+) -> (Vec<(Range<usize>, bool)>, Vec<Range<usize>>) {
+    let sel = doc.editor.selection();
+    let revision = doc.version();
+    let cached = pane.washes.borrow().as_ref().and_then(|cache| {
+        (cache.revision == revision && cache.anchor == sel.anchor && cache.head == sel.head)
+            .then(|| (cache.brackets.clone(), cache.copies.clone()))
+    });
+    let (brackets, copies) = if let Some(hit) = cached {
+        hit
+    } else {
+        let brackets = if sel.is_empty() { bracket_washes(rope, sel.head, lang) } else { Vec::new() };
+        let copies = all_copies(rope, sel);
+        *pane.washes.borrow_mut() = Some(WashCache {
+            revision,
+            anchor: sel.anchor,
+            head: sel.head,
+            brackets: brackets.clone(),
+            copies: copies.clone(),
+        });
+        (brackets, copies)
+    };
+    let len = rope.len_chars();
+    let from = rope.line_to_char(lines.start.min(rope.len_lines()));
+    let to = if lines.end >= rope.len_lines() { len } else { rope.line_to_char(lines.end) };
+    let copies = copies.into_iter().filter(|found| found.end > from && found.start < to).collect();
+    (brackets, copies)
+}
+
+/// The bracket next to an empty caret, and its mate, as char offsets into the file.
+fn bracket_washes(rope: &troupe_editor::Rope, head: usize, lang: Option<&str>) -> Vec<(Range<usize>, bool)> {
+    let len = rope.len_chars();
+    if len == 0 {
+        return Vec::new();
+    }
+    let head = head.min(len);
+    // From the start of the file, so a block comment that opened above the scan
+    // window is still a comment. The scan itself stops after 10,000 characters.
+    let end = (head + 10_000).min(len);
+    let window = rope.slice(0..end).to_string();
+    let lex = troupe_editor::matching::Lex::for_language(lang);
+    let Some(hit) = troupe_editor::matching::bracket_with(&window, head, lex) else {
+        return Vec::new();
+    };
+    let mut out = vec![(hit.at, hit.matched)];
+    if let Some(mate) = hit.mate {
+        out.push((mate, hit.matched));
+    }
+    out
+}
+
+/// Every other copy of the selection in the file. More than 100 copies is none.
+fn all_copies(rope: &troupe_editor::Rope, sel: troupe_editor::Selection) -> Vec<Range<usize>> {
+    let range = sel.range();
+    let qlen = range.end.saturating_sub(range.start);
+    if sel.is_empty() || qlen == 0 || qlen > 200 {
+        return Vec::new();
+    }
+    let query = rope.slice(range.clone()).to_string();
+    let full = rope.slice(..).to_string();
+    troupe_editor::matching::copies_in(&full, &query, Some(range))
 }
 
 /// One line's wrapped rows, beside its gutter number when `gutter` is set: the match and
 /// selection washes, the coloured text, the caret and the input method's composition.
 pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tokens, path: &str, line: usize, gutter: Option<f32>) -> El {
+    if gutter.is_some() && troupe_editor::fold::hidden(&lines.fold_spans, &lines.pane.closed, line) {
+        return row().key(caret_key(path, line)).w_full().h(0.0);
+    }
     let (doc, pane) = (lines.doc, lines.pane);
     let rope = doc.editor.rope();
     let sel = doc.editor.selection();
@@ -354,6 +458,13 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
     // Match washes, then the selection, then the text, then the caret.
     let char_range = line_start..line_start + len;
     let mut washes: Vec<(Range<usize>, Color)> = Vec::new();
+    for (range, matched) in &lines.brackets {
+        let colour = if *matched { c.primary.alpha(0.28) } else { c.destructive.alpha(0.28) };
+        washes.push((range.clone(), colour));
+    }
+    for range in &lines.copies {
+        washes.push((range.clone(), c.success.alpha(0.22)));
+    }
     for m in &lines.matches {
         let selected = m.start == sel.range().start && m.end == sel.range().end;
         washes.push((m.clone(), if selected { c.warning.alpha(0.4) } else { c.warning.alpha(0.15) }));
@@ -422,6 +533,25 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
             );
         }
     }
+    if gutter.is_some()
+        && let Some(span) = troupe_editor::fold::opening(&lines.fold_spans, line)
+        && lines.pane.closed.contains(&span.start)
+    {
+        let last = starts.len().saturating_sub(1);
+        let mark = path.to_owned();
+        body = body.child(
+            text("…")
+                .font(FONT)
+                .color(c.muted_foreground)
+                .key(format!("editor-folded-{path}-{line}"))
+                .role("button")
+                .label("folded code")
+                .help("unfold")
+                .cursor(Cursor::Pointer)
+                .absolute(x_of(len, last) + 4.0, last as f32 * LINE)
+                .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
+        );
+    }
     let pressed = path.to_owned();
     let rows = starts.clone();
     body = body.on_drag(move |s: &mut S, d: &mut Drag, _tx| press(s, lens, &pressed, line, &rows, d));
@@ -430,15 +560,35 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
         let number = text((line + 1).to_string())
             .font(FONT)
             .color(if active { c.foreground } else { c.muted_foreground });
-        out = out.child(
-            row()
-                .w(gutter)
-                .h(height)
-                .fill(c.card)
-                .border_sides([0.0, 1.0, 0.0, 0.0], c.border)
-                .items_start()
-                .child(row().w(gutter - 14.0 - 3.0).justify_end().child(number)),
-        );
+        let mut slot = row()
+            .w(gutter)
+            .h(height)
+            .fill(c.card)
+            .border_sides([0.0, 1.0, 0.0, 0.0], c.border)
+            .items_start()
+            .child(row().w(gutter - 14.0 - 3.0).justify_end().child(number));
+        if let Some(span) = troupe_editor::fold::opening(&lines.fold_spans, line) {
+            let closed = lines.pane.closed.contains(&span.start);
+            let phrase = if closed { "Unfold line" } else { "Fold line" };
+            let glyph = if closed { "›" } else { "⌄" };
+            let mark = path.to_owned();
+            slot = slot.child(
+                row()
+                    .key(format!("editor-fold-{path}-{line}"))
+                    .role("button")
+                    .label(glyph)
+                    .help(phrase)
+                    .w(14.0)
+                    .h(LINE)
+                    .center()
+                    .cursor(Cursor::Pointer)
+                    .child(text(glyph).font(FONT).color(c.muted_foreground).label(glyph))
+                    .on_press(move |s: &mut S| lens(s).toggle_fold(&mark, line)),
+            );
+        } else {
+            slot = slot.child(el().w(14.0).h(LINE));
+        }
+        out = out.child(slot);
     }
     out.child(body)
 }
@@ -529,7 +679,7 @@ pub(crate) fn unavailable<S: 'static>(t: &'static Tokens, path: &str, why: &mode
                 .icon(&theme::icons::COPY)
                 .build(t)
                 .key("editor-copy-path")
-                .on_press_tx(move |_s: &mut S, tx| tx.copy(copied.clone())),
+                .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.copy(copied.clone())),
         )
 }
 
@@ -618,12 +768,13 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, e
     text_input(edit, sans(12.0, 400.0, 16.0))
         .key(field_key(path, which))
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(label.to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w(width)
         .px(8.0)
         .py(4.0)
-        .on_edit(move |s: &mut S| lens(s).field(&edited, which))
+        .on_edit_menu(move |s: &mut S| lens(s).field(&edited, which))
         .on_input_key(move |s: &mut S, key, tx| on_field_key(s, lens, &keyed, which, key, tx))
 }

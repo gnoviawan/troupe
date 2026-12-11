@@ -45,18 +45,15 @@ fn host_rejections_are_exact_and_preserve_draft() {
 }
 
 #[test]
-fn stable_share_reply_drives_qr_and_link() {
+fn a_token_share_reply_builds_no_reusable_link() {
     let mut s = loaded();
     s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"tunnelMode":{"mode":"named"}, "tunnel":"https://troupe.example.com#token=secret"})));
-    assert!(s.about.qr.is_some());
-    match s.about.share.as_ref().unwrap() {
-        model::setup::share::Share::Ready { share_url, display_origin, has_token } => {
-            assert_eq!(share_url, "https://troupe.example.com#token=secret");
-            assert_eq!(display_origin, "https://troupe.example.com");
-            assert!(*has_token);
-        }
-        _ => panic!("expected stable share"),
-    }
+    assert!(s.about.qr.is_none());
+    assert!(s.about.share.is_none());
+    s.first_run.config = Some(client::Config { token: Some("secret".into()), ..host_admin().first_run.config.unwrap() });
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelRunning":true, "tunnelMode":{"mode":"external"}, "tunnel":"https://troupe.example.com"})));
+    assert!(s.about.qr.is_none(), "an external address is not turned into a #token= link");
+    assert!(s.about.share.is_none());
 }
 
 #[test]
@@ -74,7 +71,6 @@ fn status_refresh_preserves_failed_draft() {
 fn status_read_never_copies_bare_named_url_as_share() {
     let mut s = loaded();
     s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"named","hostname":"troupe.example.com"}, "tunnel":"https://troupe.example.com"})));
-    assert!(s.about.tunnel.stable_share.is_none());
     assert!(s.about.qr.is_none());
     assert_eq!(s.about.tunnel.hostname.text, "troupe.example.com");
 }
@@ -86,6 +82,7 @@ fn host_admin() -> State {
         base_url: "http://127.0.0.1:1".into(), token: None,
         device_id: "d".into(), client_instance_id: "i".into(), seed: 0,
         host_local: Some(client::HostLocalCredential::new(|| Some("host-proof".into()))),
+        device: None,
     });
     s.about.tunnel.credential_available = true;
     s
@@ -148,13 +145,11 @@ fn health_and_status_request_only_one_share_per_load() {
 }
 
 #[test]
-fn changed_bare_status_clears_stale_share_but_same_url_preserves_it() {
+fn tunnel_status_changes_never_build_a_share_link() {
     let mut s = loaded();
     s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"tunnel":"https://old.example.com#token=old"})));
     s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnel":"https://old.example.com"})));
-    assert!(s.about.tunnel.stable_share.is_none());
     s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnel":"https://new.example.com"})));
-    assert!(s.about.tunnel.stable_share.is_none());
     assert!(s.about.share.is_none());
     assert!(s.about.qr.is_none());
 }
@@ -192,14 +187,31 @@ fn unsafe_urls_send_no_request() {
 
 #[test]
 fn save_invalidates_older_share() {
+    let shares = |s: &State| s.about.sent.iter().filter(|(tag, _)| *tag == AboutFetch::TunnelShare).count();
     let mut s = host_admin();
-    s.request_tunnel_share();
+    // A poll's health and status replies send the share read.
+    s.load_tunnel();
+    s.tunnel_fetched(AboutFetch::TunnelHealth, Ok(json!({"status":"ok", "remotePolicy":"unrestricted"})));
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelRunning":false, "tunnelMode":{"mode":"quick"}})));
+    assert_eq!(shares(&s), 1, "the share read is in flight before the save");
+    assert!(s.about.tunnel.share_pending);
+
     s.about.tunnel.mode = 2;
     s.about.tunnel.url = TextEdit::new("https://saved.example.com");
     s.save_tunnel();
+    assert!(s.about.tunnel.busy, "the save is sent while the share read is in flight");
     s.tunnel_fetched(AboutFetch::TunnelSave, Ok(json!({"tunnelMode":{"mode":"external"}, "tunnel":"https://saved.example.com"})));
-    s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"tunnel":"https://old.example.com#token=old"})));
-    assert_eq!(s.about.tunnel.stable_share.as_deref(), Some("https://saved.example.com"));
+
+    // The read sent before the save replies late: it is not applied, and a fresh read goes out.
+    s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"remoteWrites":true})));
+    assert!(!s.about.host_allows_writes, "a share read from before the save is not applied");
+    assert!(!s.about.tunnel.host_writes_read);
+    assert_eq!(shares(&s), 2, "the setting is read again for the saved address");
+
+    // The fresh read's reply applies.
+    s.tunnel_fetched(AboutFetch::TunnelShare, Ok(json!({"remoteWrites":true})));
+    assert!(s.about.host_allows_writes);
+    assert!(s.about.tunnel.host_writes_read);
 }
 
 #[test]

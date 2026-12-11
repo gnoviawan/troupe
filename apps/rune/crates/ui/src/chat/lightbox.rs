@@ -82,7 +82,7 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .justify_between()
         .items_center()
         .child(shut.press(round(t, "image-lightbox-close", &i::X, "Close image".to_owned())))
-        .child(round(t, "image-lightbox-download", &i::DOWNLOAD, format!("Download {}", media_file_name(current))).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| download(s, tx)));
+        .child(round(t, "image-lightbox-download", &i::DOWNLOAD, format!("Download {}", media_file_name(current))).on_press(move |s: &mut S, tx: &mut rune::Tx| download(s, tx)));
     let backdrop_close = actions.close.clone();
     // A press on the slide beside the image closes the viewer, as React's slide `onClick` does.
     let mut slide = el().key("image-lightbox-slide").absolute(0.0, 0.0).w_full().h_full().on_press(move |s: &mut S| backdrop_close(s)).a11y_hidden();
@@ -137,5 +137,5 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .child(top)
         .child(middle)
         .child(foot);
-    layer.push(shut.modal(body));
+    layer.push(shut.surface(body));
 }

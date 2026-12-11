@@ -1,4 +1,5 @@
 //! Tunnel selection uses the server's host-local administration routes on every client.
+use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use rune::{El, TextEdit, col, text};
 use serde_json::{Value, json};
@@ -27,7 +28,9 @@ pub struct TunnelUi {
     pub running: bool,
     pub error: Option<String>,
     pub success: bool,
-    pub stable_share: Option<String>,
+    /// A tunnel poll has read the host's remote-writes setting (`/server/tunnel/share`), so the
+    /// pairing panel mints at the access the host permits instead of View only first.
+    pub host_writes_read: bool,
     pub dirty: bool,
     pub share_pending: bool,
     pub share_requested: bool,
@@ -63,6 +66,11 @@ impl State {
     pub(crate) fn tunnel_allowed(&self) -> bool {
         self.remote_writes_allowed() && self.about.tunnel.credential_available
     }
+    /// The desktop Tunnel address card shows the device-trust pairing panel: remote access runs
+    /// and, when the poll can read it, the host's remote-writes setting is known.
+    pub(crate) fn tunnel_card_pairs(&self) -> bool {
+        self.about.tunnel.running && (self.about.tunnel.host_writes_read || !self.tunnel_allowed())
+    }
     pub(crate) fn tunnel_tick(&mut self, mut wake_at: impl FnMut(f64)) {
         let open = self.overlays.is_open(crate::settings_view::APP) && self.settings_ui.page == Some("about");
         self.poll_tunnel(open);
@@ -74,6 +82,8 @@ impl State {
     pub(crate) fn load_tunnel(&mut self) {
         if self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.share_pending { return; }
         self.about.tunnel.credential_available = self.first_run.config.as_ref().and_then(|c| c.host_local.as_ref()).and_then(|c| c.read()).is_some();
+        // No host-local credential: this poll cannot read the host's remote-writes setting.
+        if !self.about.tunnel.credential_available { self.host_writes_unreadable(); }
         self.about.tunnel.next_poll = self.now + 3.0;
         self.about.tunnel.loading = true;
         self.about.tunnel.health_received = false;
@@ -93,7 +103,14 @@ impl State {
         log::info!("[TunnelAddress] saving tunnel address");
         self.about_send(AboutFetch::TunnelSave, post("/server/tunnel", self.about.tunnel.payload()));
     }
+    /// A poll could not read the host's remote-writes setting: Full control fails closed, and
+    /// device trust re-mints an open Full control code as View only.
+    fn host_writes_unreadable(&mut self) {
+        if self.about.host_allows_writes { self.device_trust_host_writes_updated(false); }
+    }
     fn request_tunnel_share(&mut self) {
+        let t = &self.about.tunnel;
+        if t.health_received && t.status_received && !self.tunnel_allowed() { self.host_writes_unreadable(); }
         if self.about.tunnel.health_received && self.about.tunnel.status_received && self.tunnel_allowed() && !self.about.tunnel.share_pending && !self.about.tunnel.share_requested {
             self.about.tunnel.share_generation = self.about.tunnel.generation;
             self.about.tunnel.share_pending = true;
@@ -103,10 +120,17 @@ impl State {
     }
     pub(crate) fn tunnel_fetched(&mut self, tag: AboutFetch, result: Result<Value, HttpError>) {
         if tag == AboutFetch::TunnelHealth {
+            // `/health` `allowRemoteWrites` is write admission for THIS peer (always true over
+            // loopback), not the host's remote-writes setting, so it never feeds Full control.
             self.about.tunnel.health_received = result.is_ok();
+            let failed = result.is_err();
             self.first_run.remote_policy = result.ok().and_then(|data| data["remotePolicy"].as_str().map(str::to_owned));
+            // This poll cannot read the host setting; the policy is already unresolved, so the
+            // reconcile below clears pairing instead of minting a View only code first.
+            if failed { self.about.host_allows_writes = false; }
             self.refresh_connect_link();
             self.request_tunnel_share();
+            self.device_trust_reconcile();
             return;
         }
         let saving = tag == AboutFetch::TunnelSave;
@@ -114,19 +138,31 @@ impl State {
         if saving { self.about.tunnel.busy = false; }
         if tag == AboutFetch::TunnelShare {
             self.about.tunnel.share_pending = false;
-            if self.about.tunnel.share_generation != self.about.tunnel.generation { self.about.tunnel.share_requested = false; return; }
+            if self.about.tunnel.share_generation != self.about.tunnel.generation {
+                // The status changed under this read: read the setting again for the new status.
+                self.about.tunnel.share_requested = false;
+                self.request_tunnel_share();
+                return;
+            }
+            // The host's remote-writes setting (`ListenersStatus.remoteWrites`, React
+            // `remoteStatus.allowWrites`); a failed or missing read fails closed to View only.
+            let host_writes = result.as_ref().is_ok_and(|data| data["remoteWrites"] == json!(true));
+            self.about.tunnel.host_writes_read = true;
+            self.device_trust_host_writes_updated(host_writes);
             if result.is_err() { log::warn!("[TunnelAddress] share read failed"); return; }
         }
         let data = match result {
             Ok(data) => data,
             Err(error) => {
                 self.about.tunnel.load_failed = tag == AboutFetch::TunnelStatus;
+                if tag == AboutFetch::TunnelStatus { self.host_writes_unreadable(); }
                 log::warn!("[TunnelAddress] request failed");
                 self.about.tunnel.error = Some(if saving { match error { HttpError::Refused { message, .. } => message, other => other.to_string() } } else { "Could not load the tunnel address.".into() });
                 return;
             }
         };
         if data["tunnelConfigError"].as_str().is_some() {
+            if tag == AboutFetch::TunnelStatus { self.host_writes_unreadable(); }
             self.about.tunnel.error = Some("Could not load the tunnel address.".into());
             self.about.tunnel.load_failed = true;
             return;
@@ -136,8 +172,6 @@ impl State {
             self.about.tunnel.generation += 1;
             self.about.tunnel.status = Some(data.clone());
             self.about.tunnel.share_requested = false;
-            self.about.tunnel.stable_share = None;
-            self.about.clear_connect_link();
         }
         let t = &mut self.about.tunnel;
         if tag != AboutFetch::TunnelShare { t.error = None; t.load_failed = false; }
@@ -155,27 +189,10 @@ impl State {
             self.about.tunnel.status_received = true;
             self.request_tunnel_share();
         }
-        if data["tunnel"].as_str().or_else(|| data["tunnelUrl"].as_str()).is_none() && self.about.tunnel.stable_share.take().is_some() {
-            self.about.clear_connect_link();
-        }
-        if let Some(url) = data["tunnel"].as_str().or_else(|| data["tunnelUrl"].as_str()) {
-            let external = data["tunnelMode"]["mode"].as_str() == Some("external");
-            let url = if external && !url.contains('#') {
-                self.first_run.config.as_ref().and_then(|c| c.token.as_ref()).map_or_else(|| url.to_owned(), |token| format!("{url}#token={}", model::setup::encode_uri_component(token)))
-            } else { url.to_owned() };
-            if external || url.contains("#token=") {
-                self.about.tunnel.stable_share = Some(url.clone());
-                let pixels = rune::Pixels::new();
-                self.about.qr = model::setup::share::qr_modules(&url).map(|(side, dark)| {
-                    pixels.set((side * 8) as u32, (side * 8) as u32, model::setup::share::qr_rgba(side, &dark, 8)); pixels
-                });
-                self.about.share = Some(model::setup::share::Share::Ready { display_origin: url.split('#').next().unwrap_or(&url).into(), has_token: url.contains("#token="), share_url: url });
-            } else if self.about.tunnel.stable_share.as_deref().is_some_and(|previous| previous.split('#').next() != Some(url.as_str())) {
-                self.about.tunnel.stable_share = None;
-                self.about.clear_connect_link();
-                self.refresh_connect_link();
-            }
-        }
+        // The card never builds a share link from the tunnel address: its QR and Copy link come
+        // from device trust's single-use `pairing.create` (React `RemoteAccessPopover` mounts
+        // `ServerQrPanel`). Remote access starting or stopping mounts or unmounts that panel.
+        if tag != AboutFetch::TunnelShare { self.device_trust_reconcile(); }
     }
 }
 
@@ -194,7 +211,7 @@ pub(crate) fn view(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     macro_rules! field {
         ($label:expr, $member:ident) => {
             let control = ui::panel_field(t, &state.$member, $label, phone).disabled(disabled);
-            let control = if disabled { control } else { control.on_edit(|s: &mut State| { s.about.tunnel.dirty = true; &mut s.about.tunnel.$member }) };
+            let control = if disabled { control } else { control.key(concat!("tunnel-", stringify!($member))).on_edit_menu(|s: &mut State| &mut s.about.tunnel.$member).on_input_change(|s: &mut State, _| s.about.tunnel.dirty = true) };
             body = body.child(words($label.into())).child(control);
         };
     }
@@ -209,7 +226,9 @@ pub(crate) fn view(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     body = body.child(words(state.warning().into())).child(Button::new(if state.busy { "Saving…" } else { "Save and start tunnel" }).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).disabled(disabled).build(t).on_press(|s: &mut State| s.save_tunnel()));
     if let Some(error) = &state.error { body = body.child(words(error.clone()).role("alert")); }
     if state.error.is_some() && !state.busy { body = body.child(Button::new("Try again").variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).on_press(|s: &mut State| s.load_tunnel())); }
-    if !crate::settings_about::is_web(s) && state.stable_share.is_some() && s.remote_writes_allowed() { body = body.child(crate::settings_server::qr_panel(s, t, phone)); }
+    if !crate::settings_about::is_web(s) && s.device_trust_inputs().connect_card {
+        body = body.child(col().key("tunnel-pairing").w_full().child(crate::device_trust_view::pairing_panel(s, t, phone)));
+    }
     if state.success { body = body.child(words("Tunnel address saved".into()).role("status")); }
     ui::settings::group(t, "tunnel-address", "Tunnel address", vec![], vec![ui::settings::card(t, "tunnel-address-card", vec![body])])
 }

@@ -2,6 +2,7 @@
 //! `AskUserQuestion` (the `QuestionStepper` chrome) in place of the composer. Both answer
 //! through the model's actions (`respondPermission`, `answerQuestion`).
 
+use crate::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::acp::Event;
@@ -458,12 +459,12 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .label(heading.clone())
             .w_full()
             .on_key(on_escape)
-            .child(minimized_bar(t, title, None, &heading, None, resume_button(t, resume_key(&qid), phone).on_press_tx(resume), phone));
+            .child(minimized_bar(t, title, None, &heading, None, resume_button(t, resume_key(&qid), phone).on_press(resume), phone));
         return frame(card);
     }
     let minimize = {
         let qid = qid.clone();
-        window_button(t, &i::MINUS, "Minimize questions", minimize_key(&qid), phone).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        window_button(t, &i::MINUS, "Minimize questions", minimize_key(&qid), phone).on_press(move |s: &mut S, tx: &mut rune::Tx| {
             log::info!("[chat] question minimised");
             (lenses.reader_mut)(s).picks.set_minimized(&qid, true);
             tx.focus(resume_key(&qid), true);
@@ -566,9 +567,10 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
             .color(c.foreground)
             .single_line()
+            .align_y(rune::Align::Center)
             .grow(1.0)
             .min_w(0.0)
-            .on_edit(move |s: &mut S| (lenses.reader_mut)(s).picks.other(&qid))
+            .on_edit_menu(move |s: &mut S| (lenses.reader_mut)(s).picks.other(&qid))
             .on_submit(move |s: &mut S, _tx: &mut rune::Tx| {
                 let values = (lenses.reader_mut)(s).picks.answer(&sent, multi);
                 if values.is_empty() {

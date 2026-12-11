@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { AgentConfig } from '@/lib/acp-api'
+import { deviceFetch, hasHttpAuth } from '@/lib/device-session'
+import { serverBase } from '@/lib/ipc/http'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { authHeader } from '@/lib/web-auth-token'
 
 function saveError(reason: unknown): Error {
   if (
@@ -25,9 +26,10 @@ export const factoryKeyApi = {
     if (isTauriContext()) {
       return invoke<boolean>('acp_factory_key_status')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) return false
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, { headers })
+    if (!(await hasHttpAuth())) return false
+    const response = await deviceFetch(`${serverBase()}/acp/factory-key`, (auth) => ({
+      headers: auth
+    }))
     if (!response.ok) {
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
@@ -46,23 +48,24 @@ export const factoryKeyApi = {
       return
     }
     // Never send a credential to an unsecured or unauthenticated web host.
+    const base = serverBase()
+    const targetUrl = new URL(`${base}/acp/factory-key`, window.location.origin)
     if (
-      window.location.protocol !== 'https:' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1' &&
-      window.location.hostname !== '[::1]'
+      targetUrl.protocol !== 'https:' &&
+      targetUrl.hostname !== 'localhost' &&
+      targetUrl.hostname !== '127.0.0.1' &&
+      targetUrl.hostname !== '[::1]'
     ) {
       throw new Error('Connect to Troupe over HTTPS to send a Factory API key.')
     }
-    const headers = authHeader()
-    if (!headers?.Authorization) {
+    if (!(await hasHttpAuth())) {
       throw new Error('Sign in to the Troupe server before entering an API key.')
     }
-    const response = await fetch(`${window.location.origin}/acp/factory-key`, {
+    const response = await deviceFetch(`${base}/acp/factory-key`, (auth) => ({
       method: 'POST',
-      headers: { ...headers, 'content-type': 'application/json' },
+      headers: { ...auth, 'content-type': 'application/json' },
       body: JSON.stringify({ config, key: key.trim() })
-    })
+    }))
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
         throw new Error('Sign in to the Troupe server before entering an API key.')

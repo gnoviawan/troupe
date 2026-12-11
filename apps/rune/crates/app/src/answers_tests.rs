@@ -153,14 +153,14 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a subagent row");
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
     assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
-    tap(&mut rt, "subagent-stop-termul-subagent:child-explore");
+    tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),
         [json!({ "agentId": "agent-1", "rootSessionId": "chat-1", "subagentId": "child-explore" })]
     );
     assert!(rt.state.chat.reader.is_stopping("child-explore"));
     ask(&mut rt, dispatch("idle", Some("cancelled")));
-    assert!(!present(&rt, "subagent-stop-termul-subagent:child-explore"), "a stopped subagent offers no Stop");
+    assert!(!present(&rt, "subagent-stop-chat-1"), "a stopped subagent offers no Stop");
 }
 
 /// A key the app's own handler gets (no field has focus while a question shows).
@@ -344,4 +344,44 @@ fn the_tap_guard_is_phone_only() {
     });
     tap(&mut rt, "permission-option-allow-once");
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "desktop answers at once");
+}
+
+#[test]
+fn permission_resolved_drops_the_approval_card_live_and_late_click_notifies() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, permission());
+    assert!(present(&rt, "permission-option-allow-once"));
+
+    ask(
+        &mut rt,
+        json!({ "_onPermissionResolved": { "requestId": "perm-1", "answeredBy": "my-agent" } }),
+    );
+    assert!(
+        !present(&rt, "permission-option-allow-once"),
+        "permission_resolved clears the card live without reload"
+    );
+
+    ask(&mut rt, permission());
+    tap(&mut rt, "permission-option-allow-once");
+    assert!(rt.state.chat.acp.pending_permissions.is_empty());
+    let answer = model::acp::answer::Answer::Permission {
+        pending: serde_json::from_value(permission()["_onPermissionRequest"][0].clone()).unwrap(),
+        option_id: Some("allow-once".into()),
+    };
+    rt.state.answer_settled(
+        answer,
+        Err(troupe_protocol::ws::WsError {
+            code: "already_resolved".into(),
+            message: "This permission request was already answered by my-agent.".into(),
+            details: None,
+        }),
+    );
+    assert!(
+        rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|t| t.title.contains("already answered by my-agent")),
+        "late click tells the user who answered"
+    );
 }

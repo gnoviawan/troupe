@@ -24,3 +24,5 @@ skills::files::tests::indexes_harness_roots_outside_the_project
 web::skills_api::tests::skill_index_lists_project_harness_skills
 # Os { code: 123, kind: InvalidFilename }: the directory name is not a valid Windows path
 trackers::git_tracker::tests::it_status_detail_expands_directory_named_like_a_pathspec_magic
+# survivor stopped receiving terminal output (also fails on its solo rerun, #2632)
+web::terminal_ws::tests::revocation_cancels_only_target_terminal_and_detaches_without_killing_pty

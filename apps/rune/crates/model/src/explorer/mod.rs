@@ -228,6 +228,8 @@ pub enum Event {
     Activate,
     CollapseAll,
     Refresh,
+    /// The host file watch: relist each folder that is the root or open.
+    RefreshDirs(Vec<String>),
     /// The header's New File and New Folder (`parent: None`, the target follows the selection),
     /// or a folder menu's.
     StartCreate { parent: Option<String>, kind: Kind },
@@ -862,6 +864,13 @@ pub fn step(x: &mut Explorer, event: Event) -> Vec<Effect> {
             let dirs: Vec<String> = x.root.iter().chain(x.open.iter()).cloned().collect();
             for dir in dirs {
                 x.relist(&dir, &mut fx);
+            }
+        }
+        Event::RefreshDirs(dirs) => {
+            for dir in dirs {
+                if x.root.as_deref() == Some(&dir) || x.open.contains(&dir) {
+                    x.relist(&dir, &mut fx);
+                }
             }
         }
         Event::StartCreate { parent, kind } => {

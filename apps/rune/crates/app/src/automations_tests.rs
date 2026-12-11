@@ -14,7 +14,7 @@ fn fixture() -> Value {
 }
 
 /// A live state on project alpha with its Automations tab open and nothing yet answered.
-fn on_alpha() -> State {
+pub(crate) fn on_alpha() -> State {
     let mut s = connected();
     s.apply(read_reply(2, Value::Null));
     s.apply(read_reply(3, Value::Null));
@@ -40,7 +40,7 @@ fn detail(a: &Value) -> Value {
 }
 
 /// Answers every call in flight with `answer(method, path)`, until none is left.
-fn answer_all(s: &mut State, answer: &dyn Fn(&str, &str) -> Value) -> Vec<String> {
+pub(crate) fn answer_all(s: &mut State, answer: &dyn Fn(&str, &str) -> Value) -> Vec<String> {
     let mut seen = Vec::new();
     for _ in 0..8 {
         let calls = std::mem::take(&mut s.automations.unsent);
@@ -57,7 +57,7 @@ fn answer_all(s: &mut State, answer: &dyn Fn(&str, &str) -> Value) -> Vec<String
     seen
 }
 
-fn host(method: &str, path: &str) -> Value {
+pub(crate) fn host(method: &str, path: &str) -> Value {
     let a = automation("a1", "Digest");
     match (method, path) {
         ("GET", p) if p.starts_with("/api/automations?project_id=") => {
@@ -236,8 +236,9 @@ fn the_editor_adds_two_steps_connects_them_and_saves_one_batch() {
     let mut s = on_alpha();
     answer_all(&mut s, &host);
     s.automation_edit();
-    // Add a wait after the trigger-less selection (below the cards), then a fail after it.
+    // Add a wait from the toolbar, then a fail from the wait's own "+".
     s.automation_add(model::automations::NodeKind::Wait);
+    s.automation_request_add_after("wait", model::automations::Port::Out, [0.0, 0.0]);
     s.automation_add(model::automations::NodeKind::Fail);
     let editor = s.automations.editor.as_ref().expect("editor");
     let ids: Vec<&str> = editor
@@ -257,7 +258,7 @@ fn the_editor_adds_two_steps_connects_them_and_saves_one_batch() {
             .edges
             .iter()
             .any(|e| e.from == "wait" && e.to == "fail"),
-        "the second step chains after the selected first one"
+        "the second step chains after the first one's \"+\""
     );
     // A connect the host would flag is refused at the gesture.
     s.automation_flow_event(troupe_flow::canvas::FlowEvent::Connect {

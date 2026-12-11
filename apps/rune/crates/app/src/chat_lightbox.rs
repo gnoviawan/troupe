@@ -60,11 +60,37 @@ impl State {
             ImageSource::Data(url) => url.strip_prefix("data:").and_then(|r| r.split([';', ',']).next()).unwrap_or(""),
             _ => "",
         };
-        save_bytes(self, image_file_name(&name, mime), bytes, tx);
+        save_bytes(self, "Save image".to_owned(), image_file_name(&name, mime), bytes, "Failed to download image".to_owned(), mime.to_owned(), tx);
+    }
+
+    /// Saves a code block or table download (`downloadCodeFile`, `tableDataToCSV`).
+    pub(crate) fn download_markdown_text(&mut self, file: ui::markdown::Download, tx: &mut rune::Tx) {
+        log::info!("[chat] downloading {}", file.filename);
+        save_bytes(self, file.title, file.filename, file.contents.into_bytes(), file.error, file.mime, tx);
     }
 
     /// Starts the reads and fetches the chat's pictures asked for since the last poll.
     pub(crate) fn pump_chat_images(&mut self) {
+        let (files, web) = self.chat.clips.pump();
+        match &mut self.host {
+            Some(host) => {
+                for path in files {
+                    host.fetch_bytes(path);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                for url in web {
+                    host.fetch_web_video(url);
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = web;
+            }
+            // No host can read the file. Same as a picture: the slot must not stay on Loading.
+            None => {
+                for key in files.into_iter().chain(web) {
+                    let _ = self.chat.clips.deliver(&key, &Err(("READ_ERROR".into(), String::new())));
+                }
+            }
+        }
         let Some(store) = self.chat.images.clone() else { return };
         let wanted = store.take_wanted();
         if wanted.files.is_empty() && wanted.web.is_empty() {
@@ -76,7 +102,6 @@ impl State {
                 for path in wanted.files {
                     host.fetch_bytes(path);
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 for url in wanted.web {
                     host.fetch_web_image(url);
                 }
@@ -91,6 +116,9 @@ impl State {
 
     /// Hands a raw read or fetch to the chat's pictures; true when it was theirs.
     pub(crate) fn chat_image_read(&mut self, key: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
+        if self.chat.clips.deliver(key, result) {
+            return true;
+        }
         let Some(store) = &self.chat.images else { return false };
         if let Err((code, _)) = result
             && store.is_reading(key)
@@ -102,33 +130,36 @@ impl State {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn save_bytes(s: &mut State, name: String, bytes: Vec<u8>, tx: &mut rune::Tx) {
-    let _ = s;
-    let options = rune::FileDialogOptions { title: "Save image".into(), file_name: Some(name), ..Default::default() };
+pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<u8>, error: String, mime: String, tx: &mut rune::Tx) {
+    let _ = (s, &mime);
+    let options = rune::FileDialogOptions { title, file_name: Some(name), ..Default::default() };
     tx.save_file(options, move |s: &mut State, answer, _tx| match answer {
         Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
-            Ok(()) => log::info!("[chat] saved a chat image"),
+            Ok(()) => log::info!("[chat] saved a chat download"),
             Err(e) => {
-                log::warn!("[chat] could not save a chat image: {}", e.kind());
-                s.toast_error("Failed to download image", "");
+                log::warn!("[chat] could not save a chat download: {}", e.kind());
+                s.toast_error(&error, "");
             }
         },
-        Ok(None) => log::info!("[chat] image save cancelled"),
+        Ok(None) => log::info!("[chat] download cancelled"),
         Err(e) => {
             log::warn!("[chat] the save dialog did not open: {e}");
-            s.toast_error("Failed to download image", "");
+            s.toast_error(&error, "");
         }
     });
 }
 
 /// `anchorDownload`: the bytes as a blob behind a temporary `<a download>`.
 #[cfg(target_arch = "wasm32")]
-fn save_bytes(s: &mut State, name: String, bytes: Vec<u8>, _tx: &mut rune::Tx) {
+pub(crate) fn save_bytes(s: &mut State, title: String, name: String, bytes: Vec<u8>, error: String, mime: String, _tx: &mut rune::Tx) {
+    let _ = title;
     use wasm_bindgen::JsCast;
     let saved = (|| -> Option<()> {
         let array = js_sys::Uint8Array::from(bytes.as_slice());
         let parts = js_sys::Array::of1(&array);
-        let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).ok()?;
+        let options = web_sys::BlobPropertyBag::new();
+        options.set_type(&mime);
+        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).ok()?;
         let url = web_sys::Url::create_object_url_with_blob(&blob).ok()?;
         let document = web_sys::window()?.document()?;
         let anchor: web_sys::HtmlAnchorElement = document.create_element("a").ok()?.dyn_into().ok()?;
@@ -146,8 +177,8 @@ fn save_bytes(s: &mut State, name: String, bytes: Vec<u8>, _tx: &mut rune::Tx) {
         Some(())
     })();
     if saved.is_none() {
-        log::warn!("[chat] the browser did not start the image download");
-        s.toast_error("Failed to download image", "");
+        log::warn!("[chat] the browser did not start the download");
+        s.toast_error(&error, "");
     }
 }
 

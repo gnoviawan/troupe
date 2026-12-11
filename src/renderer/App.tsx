@@ -30,6 +30,7 @@ import { useAutomationProposals } from './hooks/use-automation-proposals'
 import { useAppliedColorThemeSync } from './hooks/use-color-theme'
 import { useCrashRecovery } from './hooks/use-crash-recovery'
 import { useCwd } from './hooks/use-cwd'
+import { useDeviceTrustEvents } from './hooks/use-device-trust'
 import { useExitCode } from './hooks/use-exit-code'
 import { useGitBranch } from './hooks/use-git-branch'
 import { useGitStatus } from './hooks/use-git-status'
@@ -80,6 +81,7 @@ import { usePersistenceErrorToasts } from './hooks/use-persistence-error-toasts'
 import { usePreventFileDropNavigation } from './hooks/use-prevent-file-drop-navigation'
 import { usePreventNativeContextMenu } from './hooks/use-prevent-native-context-menu'
 import { useProjectRegistry } from './hooks/use-project-registry'
+import { usePushDeepLink } from './hooks/use-push-deep-link'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
@@ -202,6 +204,7 @@ function AppEffects(): null {
   // waiting), gated on the user not already watching the chat. Mounted on
   // both renderer roots for parity.
   useChatNotifications()
+  usePushDeepLink()
   // A Claude chat at its account's limit continues on another account, even
   // off screen. Mounted on both renderer roots for parity.
   useClaudeLimitActions()
@@ -214,6 +217,8 @@ function AppEffects(): null {
   useAntigravityLimitProbe()
   // A chat agent's proposed automation opens for review. Both roots.
   useAutomationProposals()
+  // Live device-trust events (device.paired approval codes, approvals, revocations). Both roots.
+  useDeviceTrustEvents()
   useAcpMcp()
   usePreventFileDropNavigation()
   // Suppress the native browser context menu app-wide (BUBBLE phase) for web

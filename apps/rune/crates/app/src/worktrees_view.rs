@@ -5,6 +5,7 @@
 //! Create & open. On a phone the fields and buttons are 44 points tall with 15-point text
 //! (`TOUCH_FIELD_CLASS`, `PHONE_MODAL_BUTTON_CLASS`).
 
+use ui::overlay::FieldMenu as _;
 use model::worktrees::{self as wt, BranchType};
 use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -44,6 +45,7 @@ fn field(t: &Tokens, m: Metrics, edit: &TextEdit, placeholder: &str, label: &str
     let size = m.text();
     text_input(edit, sans(size, 400.0, size + 6.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -54,7 +56,7 @@ fn field(t: &Tokens, m: Metrics, edit: &TextEdit, placeholder: &str, label: &str
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 fn caption(t: &Tokens, m: Metrics, label: &str) -> El {
@@ -151,11 +153,11 @@ fn advanced(s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
             let form = d.form();
             let branch = field(t, m, &d.new_branch, &form.branch_placeholder(), "Branch Name")
                 .key("new-branch")
-                .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
+                .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).new_branch)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let start = field(t, m, &d.start_ref, "HEAD, main, or a commit hash", "Start Reference")
                 .key("start-ref")
-                .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
+                .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).start_ref)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_worktree());
             let optional = |label: &str| {
                 text(format!("{label} (optional)"))
@@ -188,6 +190,7 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
     }
     let search = text_input(&d.search, sans(if m.phone { 15.0 } else { 12.0 }, 400.0, 16.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label("Search branches")
         .placeholder("Search branches...", c.muted_foreground)
         .color(c.foreground)
@@ -200,8 +203,8 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
-        .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
+        .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).search);
     picker = picker
         .child(
             row()
@@ -297,6 +300,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let project_name = TextEdit::new(&project.name);
     let read_only = text_input(&project_name, sans(m.text(), 400.0, m.text() + 6.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label("Project")
         .color(c.muted_foreground)
         .key("project")
@@ -310,7 +314,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let name = field(t, m, &d.name, "e.g. try-new-hero", "Name")
         .key("worktree-name")
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).name)
+        .on_edit_menu(|s: &mut State| &mut s.worktrees.dialog.get_or_insert_with(Dialog::default).name)
         .on_submit(|s: &mut State, _tx: &mut Tx| {
             if s.projects.store.is_worktree_operation_locked {
                 return;

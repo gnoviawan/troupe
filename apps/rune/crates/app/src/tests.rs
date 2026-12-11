@@ -140,6 +140,18 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.032);
 }
 
+/// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
+/// the app's poll does: the test runtime has no poll of its own.
+pub(crate) fn arm_consents(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(s.now);
+        s.now += model::consent_arm::ARM_DELAY;
+        s.consent_arm_tick(s.now);
+        true
+    });
+    rt.frame(0.016);
+}
+
 pub(crate) fn present(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()
@@ -310,6 +322,7 @@ fn a_failed_workspace_write_is_sent_again_with_the_same_value() {
     assert_eq!(s.workspace_writes(), ["p-a"], "the same record goes out again");
 }
 
+#[cfg(not(target_os = "macos"))]
 /// What `Cx::chrome_insets` reports on Windows over the 44 point titlebar the desktop app
 /// declares: three 46 point caption buttons at the right edge.
 fn windows_caption(rt: &mut Runtime<State>) {
@@ -335,6 +348,7 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
         .rect
 }
 
+#[cfg(not(target_os = "macos"))]
 /// The controls the caption buttons, at the top-right of a 1280 point window, would cover.
 fn under_caption(rt: &Runtime<State>) -> Vec<String> {
     rt.elements()
@@ -348,6 +362,8 @@ fn under_caption(rt: &Runtime<State>) -> Vec<String> {
         .collect()
 }
 
+// Simulates Windows chrome; on macOS `Caption::of` ignores the titlebar height.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     let mut rt = runtime();
@@ -362,6 +378,8 @@ fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     assert_eq!(under_caption(&rt), Vec::<String>::new(), "side panel header");
 }
 
+// Simulates Windows chrome; on macOS `Caption::of` ignores the titlebar height.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() {
     let mut s = loaded();
@@ -374,6 +392,16 @@ fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() 
     assert_eq!(rect(&rt, "return-to-workspace")[1], before[1] + 22.0, "centred in 44 less height");
 }
 
+
+#[test]
+fn a_divider_line_separates_the_rail_from_the_main_area() {
+    let rt = runtime();
+    let rail = rect(&rt, "shell-rail");
+    let row = rect(&rt, "shell-row");
+    let main = rect(&rt, "shell-main");
+    assert_eq!(row[0], rail[0] + rail[2], "the shell row starts at the rail's edge");
+    assert_eq!(main[0], row[0] + 1.0, "the main area leaves the 1 pt divider uncovered");
+}
 
 #[test]
 fn a_chat_tab_reads_host_activity_and_local_unrecoverable_close_as_status() {
@@ -448,4 +476,12 @@ fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"), "the untitled placeholder falls back to the agent");
     s.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
     assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");
+}
+
+/// Gives `session` a settled reply from earlier, so the chat shows its transcript with the
+/// composer docked under it rather than its start screen.
+pub(crate) fn with_history(s: &mut State, session: &str) {
+    let message = json!({ "id": "earlier", "role": "agent", "blocks": [{ "type": "text", "text": "Earlier." }], "streaming": false, "timestamp": 1.0 });
+    let message = serde_json::from_value(message).expect("a message");
+    s.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
 }

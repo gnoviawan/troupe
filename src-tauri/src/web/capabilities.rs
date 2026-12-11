@@ -316,6 +316,19 @@ impl CapabilityPolicy {
         self.resolve_with_policy(host_credential, self.remote_policy)
     }
 
+    /// Whether `host_credential` proves the desktop channel on this socket:
+    /// a token-gated direct loopback peer, with no proxy header and no
+    /// shared-live write denial. A remote address never qualifies, even when
+    /// the credential matches.
+    #[must_use]
+    pub(crate) fn direct_desktop(&self, host_credential: bool) -> bool {
+        host_credential
+            && self.token_gated
+            && !self.proxied
+            && self.peer.ip().is_loopback()
+            && !self.flags.shared_live_writes_denied
+    }
+
     /// Resolve with an explicit administrator policy. The host-local credential
     /// is proof of the desktop channel for WRITE purposes on either socket
     /// carrier; the narrower `host_local` privilege still exists only on `/ws`.
@@ -325,11 +338,7 @@ impl CapabilityPolicy {
         host_credential: bool,
         remote_policy: RemotePolicy,
     ) -> Capabilities {
-        let host_proof = host_credential
-            && self.token_gated
-            && !self.proxied
-            && self.peer.ip().is_loopback()
-            && !self.flags.shared_live_writes_denied;
+        let host_proof = self.direct_desktop(host_credential);
         let mut capabilities = Capabilities::resolve_with_policy(
             self.carrier,
             self.peer,
@@ -410,6 +419,13 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         // Trust administration is narrower than write and is authorized
         // explicitly by its handler (approved full-control or host-local).
         | "pairing.create"
+        | "push.config"
+        | "push.subscribe"
+        | "push.unsubscribe"
+        | "devices.list"
+        | "devices.revoke"
+        | "devices.approve"
+        | "devices.reject"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store
@@ -421,6 +437,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "open_persisted_session"
         | "get_session_payload"
         | "get_session_payload_tail"
+        | "get_session_payload_before"
         | "recover_session_snapshot"
         | "get_session_cursor"
         | "list_sessions"
@@ -442,6 +459,9 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
+        // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
+        // host migration metadata; it requires write / full-control access.
+        "store_migrate_legacy_device" => Requirement::Write,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
             || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
         {
@@ -511,3 +531,21 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// Classify forwarded loopback traffic conservatively without trusting a claimed IP.
+#[must_use]
+pub(crate) fn effective_peer(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
+    if peer.ip().is_loopback() && names_a_proxy(headers) {
+        SocketAddr::from(([0, 0, 0, 0], peer.port()))
+    } else {
+        peer
+    }
+}
+
+/// Socket identity retained only for admission to ungated read surfaces.
+#[derive(Clone, Copy)]
+pub(crate) struct TransportPeer(pub SocketAddr);
+
+pub(crate) fn transport_peer(parts: &axum::http::request::Parts, fallback: SocketAddr) -> SocketAddr {
+    parts.extensions.get::<TransportPeer>().map_or(fallback, |peer| peer.0)
+}

@@ -1,6 +1,7 @@
 //! The rail's forms: the new group modal (`NewGroupModal`; the new project modal is
 //! `new_project_view`) and the inline rename field a project or group row turns into.
 
+use ui::overlay::FieldMenu as _;
 use model::projects::{Event as ProjectEvent, ProjectUpdates};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, text, text_input};
 use theme::Tokens;
@@ -19,6 +20,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str) -> El {
     let c = &t.colors;
     text_input(edit, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -28,7 +30,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str) -> El {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
 /// A field's caption (`block text-xs font-medium text-muted-foreground mb-1`).
@@ -57,7 +59,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     )
     .key("group-name")
     .autofocus()
-    .on_edit(|s: &mut State| &mut s.rail.group_name)
+    .on_edit_menu(|s: &mut State| &mut s.rail.group_name)
     .on_submit(|s: &mut State, _tx: &mut Tx| s.create_group());
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)
@@ -90,6 +92,7 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
     let c = &t.colors;
     text_input(edit, sans(12.0, 400.0, 16.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key(RENAME_FIELD)
         .label("Rename")
         .color(c.foreground)
@@ -100,7 +103,7 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
         .radius(4.0)
         .fill(c.card)
         .border(1.0, c.border)
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             &mut s
                 .rail
                 .rename
@@ -213,7 +216,9 @@ impl State {
         };
         if let Paint::Chat(id) = &target {
             // `renameQuickChat`: trims, and a blank or unchanged title does nothing.
-            self.rename_quick_chat(id, &edit.text);
+            // `saveRename`: the previous title is the Quick row's, and that list is not folded.
+            let previous = self.chats.get(id).map(|c| c.title.clone()).unwrap_or_default();
+            self.rename_quick_chat(id, &edit.text, &previous);
             return;
         }
         let name = edit.text.trim().to_owned();

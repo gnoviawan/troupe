@@ -39,7 +39,9 @@ use crate::web::mcp_probe_api;
 use crate::web::openapi;
 use crate::web::host_allow::{self, HostAllowList};
 use crate::web::origin::{self, OriginPolicy};
+use crate::web::chat_image_api;
 use crate::web::link_preview_api;
+use crate::web::mcp_server_icon_api;
 use crate::web::project_icon_api;
 use crate::web::project_registry::ProjectRegistry;
 use crate::web::projects_api;
@@ -235,6 +237,8 @@ pub fn router(
         // host where stdio commands execute. Mirrors the `acp_probe_mcp_server`
         // Tauri command; returns the same `IpcBody<ProbeResult>` shape.
         .route("/mcp-servers/probe", post(mcp_probe_api::probe))
+        // MCP server icons (gh-2533); mirrors `mcp_server_icons_resolve`.
+        .route("/mcp-servers/icons", post(mcp_server_icon_api::resolve_icons))
         // MCP OAuth (web parity): start flow, check status, disconnect.
         // Registered AHEAD of the static fallback so the SPA mount cannot
         // shadow them.
@@ -321,6 +325,9 @@ pub fn router(
         // `link_preview_resolve` command; the resolver only reaches public
         // addresses.
         .route("/link/preview", post(link_preview_api::resolve_preview))
+        // Chat pictures for the web client. The server fetches a public https image so the
+        // page does not depend on the image host sending CORS headers.
+        .route("/chat/image", get(chat_image_api::get_image))
         // Search web routes (CAP-2: Web & Mobile 1:1 Parity). Each mirrors a
         // desktop `#[tauri::command] search_*` handler; see `web/search_api.rs`.
         .route("/search/rg-info", get(search_api::rg_info))
@@ -434,6 +441,16 @@ pub fn router(
                 },
             },
         ))
+        .merge(crate::web::project_secrets_api::router(
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            )
+            .with_auth(web_auth.clone()),
+        ))
         // HTML preview: open/update/close are bearer-gated ("/html-preview/");
         // /preview/<token>/* is authorized by the session token in the path.
         .merge(crate::web::html_preview_api::html_preview_router())
@@ -484,6 +501,10 @@ pub fn router(
         // (`every_registered_route_is_public_or_gated`) scans this file's
         // source for route-registration literals.
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));
@@ -581,6 +602,7 @@ pub fn router_with_static(
         .route("/projects", get(projects_api::list))
         .route("/projects/default", post(projects_api::set_default_project))
         .route("/mcp-servers/probe", post(mcp_probe_api::probe))
+        .route("/mcp-servers/icons", post(mcp_server_icon_api::resolve_icons))
         .route("/fs/mkdir", post(fs_api::mkdir))
         .route("/fs/write", post(fs_api::write))
         .route("/fs/ls", get(fs_api::ls))
@@ -637,6 +659,7 @@ pub fn router_with_static(
         .route("/github/item-state", post(github_api::set_item_state))
         .route("/project/icon", post(project_icon_api::resolve_icon))
         .route("/link/preview", post(link_preview_api::resolve_preview))
+        .route("/chat/image", get(chat_image_api::get_image))
         .route("/search/rg-info", get(search_api::rg_info))
         .route("/search/content", post(search_api::content))
         .route("/search/file-names", get(search_api::file_names))
@@ -731,6 +754,16 @@ pub fn router_with_static(
                 },
             },
         ))
+        .merge(crate::web::project_secrets_api::router(
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            )
+            .with_auth(web_auth.clone()),
+        ))
         .merge(crate::web::canvas_api::canvas_router(
             crate::web::canvas_api::CanvasState {
                 boundary: Some(crate::web::canvas_api::CanvasProjectBoundary {
@@ -746,6 +779,10 @@ pub fn router_with_static(
     // register only when a `ServerAdminContext` is present (gh-1105).
     if server_admin.is_some() {
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));

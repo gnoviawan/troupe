@@ -9,6 +9,11 @@ const { read, write, resolveEntries, tauriRef, readComposerOptions } = vi.hoiste
   readComposerOptions: vi.fn()
 }))
 
+vi.mock('@/lib/acp-history-persistence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-history-persistence')>()),
+  deleteEmptySessionPayload: vi.fn(async () => 'deleted')
+}))
+
 vi.mock('@/lib/api', () => ({ persistenceApi: { read, write } }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(async () => {}) }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
@@ -31,6 +36,7 @@ import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
+import { useSSHStore } from '@/stores/ssh-store'
 import { agentChatTabId, useWorkspaceStore } from '@/stores/workspace-store'
 import {
   newChatPlaceholderOptions,
@@ -108,6 +114,26 @@ describe('openNewChat', () => {
     expect(useAcpStore.getState().sessions).toEqual({})
     expect(placeholder).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()
+  })
+
+  it('leaves an open SSH workspace before opening the launcher', async () => {
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+
+    expect(await openNewChat({ reason: 'rail' })).toEqual({ kind: 'launcher' })
+
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-1')
+  })
+
+  it('keeps the SSH workspace closed when none is open, and still opens the launcher', async () => {
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: false })
+
+    expect(await openNewChat({ reason: 'rail' })).toEqual({ kind: 'launcher' })
+
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useWorkspaceStore.getState().agentLauncherPaneId).toBe('pane-1')
   })
 
   it('puts focus in the launcher composer once it can take typing', async () => {
@@ -289,6 +315,17 @@ describe('openNewQuickChat', () => {
       main.remove()
     }
   })
+
+  it('leaves an open SSH workspace when opening or focusing the quick chat launcher', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('quick-chats-header')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+
+    // When the launcher was already open before switching to SSH, clicking + again still leaves SSH.
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNewQuickChat('command-palette-quick')).toEqual({ kind: 'launcher' })
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+  })
 })
 
 describe('newChatPlaceholderOptions (the effort a new chat shows before it starts)', () => {
@@ -390,7 +427,7 @@ describe('replaceEmptyChat (another agent picked in an empty chat)', () => {
     )
     const leaf = useWorkspaceStore.getState().root as { tabs: { sessionId: string }[] }
     expect(leaf.tabs.map((t) => t.sessionId)).toEqual(['launch-r'])
-    expect(stubs.deleteHistorySession).toHaveBeenCalledWith('s-empty')
+    await vi.waitFor(() => expect(stubs.deleteHistorySession).toHaveBeenCalledWith('s-empty'))
     expect(stubs.armAgentSwitch).not.toHaveBeenCalled()
   })
 

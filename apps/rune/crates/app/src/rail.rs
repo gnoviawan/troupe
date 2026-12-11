@@ -62,6 +62,8 @@ pub struct RailUi {
     pub group: Option<(String, bool)>,
     /// The chat a chat menu or the chat delete confirm acts on.
     pub chat: Option<String>,
+    /// The row that opened it, as its list rendered it (folded or not).
+    pub chat_row: Option<model::chats::Chat>,
     /// Where the secondary press opened the context menu; the colour picker opens there too.
     pub at: Option<PointerPress>,
     pub paint: Option<Paint>,
@@ -139,11 +141,18 @@ impl State {
         if self.overlays.top() == Some(crate::mcp_install::INSTALL) && self.install_busy() {
             return true;
         }
-        if self.snapshot_confirm_busy() || (self.overlays.top() == Some(crate::bug_report::KEY) && self.bug.submitting) {
+        if self.snapshot_confirm_busy()
+            || (self.overlays.top() == Some(crate::bug_report::KEY)
+                && (self.bug.submitting || self.bug.drafting))
+        {
             return true;
         }
         if self.overlays.top() == Some(crate::project_settings::PROJECT) && self.project_dirty() {
             self.overlays.open(crate::project_settings::LEAVE);
+            return true;
+        }
+        if self.overlays.top() == Some(crate::ssh::FILE_EDITOR) && self.sftp_file_dirty() {
+            self.overlays.open(crate::ssh::UNSAVED_FILE);
             return true;
         }
         // Back on the busy dialog is Keep project; a resend in flight holds it, and the next
@@ -169,6 +178,7 @@ impl State {
         match key {
             // A rename still open when the drawer goes is kept, as React's field does on blur.
             crate::DRAWER => self.drawer_end_rename(true),
+            crate::subagent_panel_view::SUBAGENT_SHEET => self.close_subagent_sheet(),
             // Back, or the stack closing under it, cancels "Close Terminal".
             crate::term_close::KEY => {
                 self.terms.close_remember = false;
@@ -178,6 +188,12 @@ impl State {
                 self.ssh.form.password = TextEdit::default();
                 self.ssh.form.passphrase = TextEdit::default();
             }
+            crate::ssh::FILE_EDITOR => {
+                self.ssh.file_saving = false;
+                self.ssh.model.set_editing_file(None);
+            }
+            crate::ssh::HOST_MENU => self.ssh.host_menu = None,
+            crate::worktree_switcher::ROW_MENU => self.worktrees.switcher.menu = None,
             PROJECT_MENU | MOVE_MENU | SHELL_MENU => r.at = r.at.filter(|_| self.overlays.is_open(COLOUR)),
             COLOUR => r.paint = None,
             NEW_PROJECT => self.new_project_reset(),
@@ -195,6 +211,7 @@ impl State {
             }
             CHAT_MENU | DELETE_CHAT => {
                 r.chat = None;
+                r.chat_row = None;
                 r.delete_from_recents = false;
             }
             crate::chat_select::MESSAGE_SHEET => self.chat.selection.sheet = None,
@@ -207,7 +224,15 @@ impl State {
                 }
             }
             crate::theme_picker::KEY => self.picker_closed(),
-            crate::keys::MENU | crate::settings_view::APP => self.keys.recording = None,
+            crate::host_switcher::KEY => self.host_switcher_closed(),
+            crate::host_switcher::REMOVE_CONFIRM => self.host_remove_closed(),
+            crate::keys::MENU => self.keys.recording = None,
+            // Every way Settings closes (Escape, Back, the generic overlay close) unmounts the
+            // pairing panel, so a hidden QR never re-mints on expiry.
+            crate::settings_view::APP => {
+                self.keys.recording = None;
+                self.device_trust_close_settings();
+            }
             crate::settings_view::SELECT => self.settings_ui.select = None,
             crate::project_settings::PROJECT => self.project_ui.import_request += 1,
             crate::snapshots::CREATE | crate::snapshots::RESTORE | crate::snapshots::DELETE => self.snapshot_dialog_closed(key),
@@ -226,12 +251,17 @@ impl State {
                 }
                 self.mcp_ui.paste = crate::settings_mcp_dialog::PasteUi::default();
             }
-            crate::phone::MORE | crate::phone::PROJECTS | crate::phone::RECENTS => {
+            crate::phone::MORE | crate::phone::PROJECTS | crate::phone::RECENTS | crate::phone_terminal_sheet::TERMINAL_SHEET => {
                 self.phone.drag = ui::overlay::SheetDrag::default();
+                if key == crate::phone_terminal_sheet::TERMINAL_SHEET {
+                    // Its rename field ends as a blur would: a real new name is kept.
+                    self.terminal_sheet_end_rename(true);
+                }
                 if key == crate::phone::RECENTS {
                     // Its rename field ends as a blur would: a real new title is kept.
                     self.recents_end_rename(true);
                     self.phone.chat = None;
+                    self.phone.chat_row = None;
                 }
             }
             _ => {}

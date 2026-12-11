@@ -70,12 +70,37 @@ export const SETTINGS: Surface[] = [
     area: 'settings',
     title: 'App preferences: Preferences',
     source: { overlay: ['components/settings/SettingsWindow.tsx'] },
-    steps: [DASHBOARD, PREFERENCES]
+    steps: [
+      DASHBOARD,
+      PREFERENCES,
+      // The rail's search: results with their count, then the empty state.
+      step(
+        'c-search',
+        [click(css('input[aria-label="Search settings"]')), type('scrollback')],
+        see('1 result', 'Scrollback')
+      ),
+      // The result opens Terminal with its closed Advanced card open and the row marked.
+      step(
+        'd-search-open',
+        [click(css('nav button:has-text("Scrollback")'))],
+        see('Lines kept in terminal history. More lines use more memory. Applies to new terminals.')
+      ),
+      step(
+        'e-search-empty',
+        [click(css('input[aria-label="Search settings"]')), type('zzqx')],
+        see('No settings match "scrollbackzzqx".')
+      )
+    ]
   },
   pref(
     'preferences',
     'Preferences',
-    'How Troupe looks, when it notifies you, where links open and how files save.'
+    'How Troupe looks, when it notifies you, where links open and how files save.',
+    // Open links in and the translucent sidebar are desktop-only. Both web clients omit them.
+    [
+      { text: 'Open links in', gone: true },
+      { text: 'Translucent sidebar', gone: true }
+    ]
   ),
   pref('terminal', 'Terminal', 'How terminals draw text, and what new terminals start with.'),
   pref('terminal-profiles', 'Profiles', 'No terminal profiles'),
@@ -86,25 +111,53 @@ export const SETTINGS: Surface[] = [
     'Agents your chats can hand work to, and what each one runs with.'
   ),
   pref('skills', 'Skills', 'Skills in your home folder and in the open project.'),
-  pref('provider', 'Accounts', 'The Claude and Codex accounts that agent chats use'),
+  pref(
+    'provider',
+    'Accounts',
+    'The accounts that agent chats use, and how much of each limit is used.'
+  ),
   pref('mcp-servers', 'MCP servers', 'No MCP servers yet', [
     { text: 'Loading the catalog', gone: true, timeoutMs: 15_000 }
   ]),
   pref('browser', 'Browser', "Browser rules aren't available on this host."),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
-  pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+  {
+    ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all'),
+    steps: [
+      ...pref('shortcuts', 'Keyboard shortcuts', 'Reset all').steps,
+      step(
+        'd-filter-empty',
+        [click(css('input[aria-label="Filter shortcuts"]')), type('zzqx')],
+        see('No shortcuts match "zzqx".')
+      ),
+      step(
+        'e-filter-cleared',
+        [click(css('button:has-text("Clear filter")'))],
+        see('Show or hide projects')
+      ),
+      // F2 belongs to Rename file: the row holds it under a conflict notice.
+      step(
+        'f-conflict',
+        [click(css('[aria-label="Record Show or hide projects shortcut"]')), press('F2')],
+        see(
+          'Conflicts with "Rename file". Both commands keep these keys if you use it anyway.',
+          'Use anyway'
+        )
+      ),
+      step('g-use-anyway', [click(css('button:has-text("Use anyway")'))], see('Default'))
+    ]
+  },
   // Run this scenario with TROUPE_REMOTE_POLICY=off and =view-only; the
   // seeded server inherits the policy and both clients must paint its literal notice.
-  pref(
-    'about',
-    'About',
-    'This Troupe server, logs for bug reports, and a full reset.',
-    process.env.TROUPE_REMOTE_POLICY === 'off'
+  pref('about', 'About', 'This Troupe server, logs for bug reports, and a full reset.', [
+    // Check for updates automatically is the desktop About page. The web client has no updater.
+    { text: 'Check for updates automatically', gone: true },
+    ...(process.env.TROUPE_REMOTE_POLICY === 'off'
       ? see('Turned off by your administrator')
       : process.env.TROUPE_REMOTE_POLICY === 'view-only'
         ? see('Limited to view-only by your administrator')
-        : []
-  ),
+        : [])
+  ]),
   {
     id: 'settings.app-updates',
     area: 'settings',
@@ -167,7 +220,7 @@ export const SETTINGS: Surface[] = [
     'pages/app-preferences/terminal-profiles-section.tsx',
     'Profiles',
     'Add profile',
-    ['New terminal profile']
+    ['New profile']
   ),
   prefDialog(
     'custom-agent',
@@ -175,7 +228,8 @@ export const SETTINGS: Surface[] = [
     'components/agents/CustomAcpAgentDialog.tsx',
     'Agents',
     'Add custom agent',
-    ['Add custom agent']
+    // The dialog's title: the page's own "Add custom agent" button stays painted behind it.
+    ['Add Custom ACP Agent']
   ),
   {
     id: 'settings.icon-picker',

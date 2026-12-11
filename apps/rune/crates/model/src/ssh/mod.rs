@@ -8,6 +8,7 @@
 //! [`Effect`]s: the host request to send and the terminal to attach or release. Nothing here
 //! holds a secret: a password or passphrase goes straight from the form into a request.
 
+pub mod library;
 pub mod messages;
 pub mod prompt;
 pub mod sftp;

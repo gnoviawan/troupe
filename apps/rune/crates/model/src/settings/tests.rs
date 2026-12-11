@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Effect, Event, HostRead, Read, State, Timeout, step};
+use super::{Effect, Event, HostRead, IdleNote, IdleWindow, Read, State, Timeout, format_idle_window, step};
 
 fn loaded(data: Value) -> State {
     let mut state = State::default();
@@ -69,6 +69,42 @@ fn an_older_idle_push_is_not_current_after_a_newer_choice() {
         panic!("no push: {first:?}");
     };
     assert!(!state.idle_push_is_current(*epoch));
+}
+
+#[test]
+fn an_env_window_locks_the_note_and_a_failed_read_says_so() {
+    let mut locked = loaded(json!({ "appearanceMode": "dark" }));
+    step(
+        &mut locked,
+        Event::IdleWindowRead(Ok(IdleWindow { secs: 3600.0, source: "env".into() })),
+    );
+    assert_eq!(locked.idle_note(), &IdleNote::Locked { secs: 3600.0 });
+    assert_eq!(format_idle_window(3600.0), "1 hour");
+    assert_eq!(format_idle_window(90.0), "90 seconds");
+    let mut failed = loaded(json!({ "appearanceMode": "dark" }));
+    step(&mut failed, Event::IdleWindowRead(Err("offline".into())));
+    assert_eq!(failed.idle_note(), &IdleNote::Failed);
+}
+
+#[test]
+fn a_setting_source_clears_the_lock_note() {
+    let mut state = loaded(json!({ "appearanceMode": "dark", "agentIdleWindowSecs": 3600 }));
+    step(
+        &mut state,
+        Event::IdleWindowRead(Ok(IdleWindow { secs: 3600.0, source: "env".into() })),
+    );
+    step(
+        &mut state,
+        Event::Loaded {
+            read: Read::Found(json!({ "appearanceMode": "dark", "agentIdleWindowSecs": 3600 })),
+            system_dark: true,
+        },
+    );
+    step(
+        &mut state,
+        Event::IdleWindowRead(Ok(IdleWindow { secs: 3600.0, source: "setting".into() })),
+    );
+    assert_eq!(state.idle_note(), &IdleNote::Clear);
 }
 
 #[test]

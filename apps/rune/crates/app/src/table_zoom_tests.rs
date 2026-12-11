@@ -62,6 +62,35 @@ fn switching_to_another_chat_closes_the_table() {
     assert!(!present(&rt, "table-zoom-exit"), "chat-1's table no longer covers chat-2");
 }
 
+
+#[test]
+fn the_zoomed_tables_download_opens_csv_and_markdown_and_a_pick_closes_it() {
+    let mut rt = zoomed();
+    assert!(rt.state.chat.table_download.is_none());
+    tap(&mut rt, "table-zoom-download");
+    settle(&mut rt);
+    let menu = rt.state.chat.table_download.clone().expect("Download opens its format menu");
+    assert_eq!(menu.table.key, "table-zoom-download");
+    assert!(present(&rt, "chat-table-download-item0"), "CSV shows");
+    assert!(present(&rt, "chat-table-download-item1"), "Markdown shows");
+    tap(&mut rt, "chat-table-download-item1");
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_none(), "a pick closes the menu");
+    assert!(!present(&rt, "chat-table-download-item1"));
+}
+
+#[test]
+fn closing_the_zoomed_table_lets_its_download_menu_go() {
+    let mut rt = zoomed();
+    tap(&mut rt, "table-zoom-download");
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_some());
+    rt.update_if(|s, _| s.close_top());
+    settle(&mut rt);
+    let_go(&rt);
+    assert!(rt.state.chat.table_download.is_none());
+}
+
 #[test]
 fn the_table_stays_while_its_chat_shows() {
     let mut rt = zoomed();
@@ -93,4 +122,67 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
     settle(&mut rt);
     rt.state.chat_changes_tick();
     let_go(&rt);
+}
+
+#[test]
+fn a_chat_switch_closes_the_download_menu_and_marks_the_frame() {
+    let mut rt = zoomed();
+    tap(&mut rt, "table-zoom-download");
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_some());
+    rt.update_if(|s, _| {
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        true
+    });
+    assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "chat-2 shows now");
+    let (changed, _) = rt.state.chat_changes_tick();
+    assert!(changed, "closing the menu marks the poll so the frame drops it");
+    assert!(rt.state.chat.table_download.is_none(), "chat-2 does not keep chat-1's Download menu");
+    let (again, _) = rt.state.chat_changes_tick();
+    assert!(!again, "a second tick changes nothing");
+}
+
+#[test]
+fn keys_from_a_folded_activity_row_close_the_inline_download_menu() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.chat.table_download = Some(super::TableDownloadMenu {
+            table: ui::markdown::TableDownload { key: "md-a1-table-0-download".into(), drawn: "| A |\n".into() },
+            session: Some(CHAT.into()),
+        });
+        true
+    });
+    let report = crate::chat_view::hooks(&rt.state, Some(CHAT)).visible_rows.expect("a row report");
+    let mut closed = false;
+    rt.update_if(|s, _| {
+        // A folded Activity row reports its own key and not the narration message inside it.
+        closed = report(s, CHAT, vec!["activity:u1".into()]);
+        closed
+    });
+    assert!(closed, "the menu closes when its table's row is not on screen");
+    assert!(rt.state.chat.table_download.is_none());
+}
+
+#[test]
+fn an_inline_table_download_trigger_names_its_transcript_row() {
+    assert_eq!(crate::chat_view::table_menu_row_key("md-message-1-table-3-download"), Some("message-1"));
+    assert_eq!(crate::chat_view::table_menu_row_key("md-id-with-table-text-table-12-download"), Some("id-with-table-text"));
+    assert_eq!(crate::chat_view::table_menu_row_key("table-zoom-download"), None);
+    assert_eq!(crate::chat_view::table_menu_row_key("md-message-1-table-download"), None);
+}
+
+#[test]
+fn opening_a_table_full_window_drops_the_last_full_window_copy_tick() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.chat.copy_ticks.insert(ui::markdown::TABLE_ZOOM_COPY.to_owned(), f64::MAX);
+        s.chat.copy_ticks.insert("copy:md-m1-seg0:code:0".to_owned(), f64::MAX);
+        let zoom = crate::chat_view::hooks(s, Some(CHAT)).on_table_zoom;
+        zoom(s, ZoomedTable { src: "| b |\n| - |\n| 2 |\n".into(), drawn: "| b |\n| - |\n| 2 |\n".into() });
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.overlays.is_open(TABLE_ZOOM));
+    assert!(!rt.state.chat.copy_ticks.contains_key(ui::markdown::TABLE_ZOOM_COPY), "the new table's Copy reads Copy");
+    assert!(rt.state.chat.copy_ticks.contains_key("copy:md-m1-seg0:code:0"), "other Copy ticks keep theirs");
 }

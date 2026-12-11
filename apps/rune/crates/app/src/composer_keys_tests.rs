@@ -33,6 +33,10 @@ fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
+        // The field stays disabled until a host is set. A quiet host starts no socket thread.
+        if s.host.is_none() {
+            s.host = Some(crate::host::Host::quiet());
+        }
         s.install_new_chat("chat-1", "agent-1");
         s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
@@ -72,16 +76,37 @@ fn typed(rt: &mut Runtime<State>, text: &str) {
     rt.frame(0.1);
 }
 
-/// ArrowUp or ArrowDown in the chat's field, as its key hook gets it. The view hands the key to
-/// the hook only while the field is enabled, which needs a host link these tests do not open.
-fn recall(rt: &mut Runtime<State>, key: Key) -> bool {
-    let mut took = false;
-    rt.update_if(|s, tx| {
-        took = s.composer_history_key(&host(), &KeyEvent { key: key.clone(), mods: Mods::default() }, tx);
-        took
+fn field_focused(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && e.focused)
+}
+
+/// Focus the field without a click, so the caret stays where the text left it.
+fn focus_field(rt: &mut Runtime<State>, key: &str) {
+    if field_focused(rt, key) {
+        return;
+    }
+    let key = key.to_owned();
+    rt.update_if(move |_, tx| {
+        tx.focus(key.clone(), true);
+        true
     });
-    rt.frame(0.1);
-    took
+    rt.frame(0.02);
+}
+
+fn history_hits(rt: &Runtime<State>, host: &Host) -> u32 {
+    rt.state.draft(host).map(|d| d.history_hits).unwrap_or(0)
+}
+
+/// ArrowUp or ArrowDown through the focused field's live key path.
+fn recall(rt: &mut Runtime<State>, key: Key) -> bool {
+    focus_field(rt, FIELD);
+    let before = history_hits(rt, &host());
+    press(rt, key);
+    history_hits(rt, &host()) != before
+}
+
+fn caret_at(rt: &Runtime<State>) -> usize {
+    rt.state.draft(&host()).map(|d| d.edit.range().1).unwrap_or(0)
 }
 
 fn draft(rt: &Runtime<State>) -> String {
@@ -199,12 +224,67 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
     let chat = ui::composer::menu::Item {
         label: "Other".into(),
         description: None,
-        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None }),
+        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }),
     };
     let mut tx = rune::Tx::default();
     rt.state.composer_pick(&host(), &chat, &mut tx);
     assert_eq!(rt.state.history_position(&host()), None);
     assert!(rt.state.draft(&host()).is_some_and(|d| d.history.nav.index.is_none()), "nothing for an undo to revive");
+}
+
+#[test]
+fn undoing_a_note_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "second");
+    rt.update_if(|s, tx| {
+        s.chat.notes.by_chat.insert(
+            "chat-1".into(),
+            vec![model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() }],
+        );
+        s.mention_note("chat-1", "n1", tx);
+        true
+    });
+    assert_ne!(draft(&rt), "second", "the note pill is in the field");
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        // The field reports the undo as a change, as a keystroke does.
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown does not walk the old browse");
+    assert_eq!(draft(&rt), "second");
+}
+
+#[test]
+fn undoing_a_selection_pill_does_not_revive_the_browse() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    rt.update_if(|s, tx| {
+        s.chat.selection.held = Some(crate::chat_changes::Held {
+            session: "chat-1".into(),
+            context: ui::composer::Context { text: "selected line".into(), language: None },
+            source: None,
+            dragging: false,
+            cleared: false,
+        });
+        s.chat.selection.laid_out.replace(Some("chat-1".into()));
+        assert!(s.add_selection_context(tx), "the selection becomes a pill");
+        true
+    });
+    rt.update_if(|s, _| {
+        let mods = Mods { cmd: true, ..Mods::default() };
+        s.draft_mut(&host()).edit.key(&KeyEvent { key: Key::Command('z'), mods }, None);
+        s.composer_changed(&host());
+        true
+    });
+    assert_eq!(draft(&rt), "second", "undo puts the recalled prompt back");
+    assert_eq!(rt.state.history_position(&host()), None, "the browse stays ended");
 }
 
 #[test]
@@ -218,6 +298,82 @@ fn arrow_up_off_the_first_line_moves_the_caret_instead() {
     assert!(!recall(&mut rt, Key::Up), "the caret is on the second line");
     assert!(!recall(&mut rt, Key::Down), "no browse runs");
     assert_eq!(draft(&rt), "one\ntwo");
+}
+
+const LONG: &str = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo";
+
+/// Long enough to wrap in the desktop composer, which is wider than `LONG`.
+fn wrapped_prompt() -> String {
+    "alpha bravo charlie delta echo foxtrot ".repeat(40)
+}
+
+#[test]
+fn a_soft_wrapped_line_is_not_the_first_or_last_visual_line() {
+    let style = ui::composer::view::chat_field_style();
+    let width = 120.0;
+    let second = super::line_start_past(LONG, width, style, super::text_height("M", width, style) + super::LINE_SLOP).expect("the text wraps");
+    assert!(second > 0 && second < LONG.len());
+    assert!(super::on_visual_edge(LONG, 0, width, style, false), "the start is the first visual line");
+    assert!(!super::on_visual_edge(LONG, second, width, style, false), "the next line is not the first");
+    assert!(super::on_visual_edge(LONG, LONG.len(), width, style, true), "the end is the last visual line");
+    assert!(!super::on_visual_edge(LONG, 0, width, style, true), "the start is not the last visual line");
+    assert!(super::on_visual_edge("one line", 4, width, style, false));
+    assert!(super::on_visual_edge("one line", 4, width, style, true));
+}
+
+#[test]
+fn arrow_up_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    crate::tests::tap(&mut rt, FIELD);
+    let long = wrapped_prompt();
+    typed(&mut rt, &long);
+    let width = rt.state.draft(&host()).map(|d| d.wrap_width).unwrap_or(0.0);
+    let style = ui::composer::view::chat_field_style();
+    let lines = super::text_height(&long, width, style);
+    let one = super::text_height("M", width, style);
+    assert!(width > 1.0, "the field has a laid-out width");
+    assert!(lines > one + super::LINE_SLOP, "the prompt wraps at {width} points ({lines} vs {one})");
+    let end = caret_at(&rt);
+    assert!(!recall(&mut rt, Key::Up), "ArrowUp moves up a visual line");
+    assert_eq!(draft(&rt), long, "history stays put");
+    assert_eq!(rt.state.history_position(&host()), None);
+    assert!(caret_at(&rt) < end, "the caret left the last visual line");
+    let mut recalled = false;
+    for _ in 0..48 {
+        if recall(&mut rt, Key::Up) {
+            recalled = true;
+            break;
+        }
+    }
+    assert!(recalled, "ArrowUp on the first visual line recalls");
+    assert_eq!(draft(&rt), "second");
+    assert_eq!(rt.state.history_position(&host()), Some((1, 2)));
+}
+
+#[test]
+fn arrow_down_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    let long = wrapped_prompt();
+    rt.update_if(|s, _| {
+        s.chat.acp.messages.insert("chat-1".into(), vec![message("1", "user", &long)]);
+        true
+    });
+    rt.frame(0.06);
+    crate::tests::tap(&mut rt, FIELD);
+    assert!(recall(&mut rt, Key::Up), "ArrowUp on the empty field recalls the long prompt");
+    assert_eq!(draft(&rt), long);
+    assert_eq!(rt.state.history_position(&host()), Some((1, 1)));
+    assert!(!recall(&mut rt, Key::Up), "ArrowUp moves up a visual line inside the prompt");
+    assert_eq!(draft(&rt), long);
+    let at = caret_at(&rt);
+    assert!(!recall(&mut rt, Key::Down), "ArrowDown moves down a visual line");
+    assert_eq!(draft(&rt), long);
+    assert!(caret_at(&rt) > at, "the caret moved down");
+    assert_eq!(rt.state.history_position(&host()), Some((1, 1)));
+    assert!(recall(&mut rt, Key::Down), "ArrowDown on the last visual line restores the draft");
+    assert_eq!(draft(&rt), "");
+    assert_eq!(rt.state.history_position(&host()), None);
 }
 
 #[test]
@@ -381,14 +537,9 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     rt.frame(0.15);
     crate::tests::tap(&mut rt, field);
     typed(&mut rt, "dr");
-    let mut took = false;
-    let up = KeyEvent { key: Key::Up, mods: Mods::default() };
-    rt.update_if(|s, tx| {
-        took = s.composer_history_key(&a, &up, tx);
-        took
-    });
-    rt.frame(0.2);
-    assert!(took, "ArrowUp recalls in the quick chat");
+    let before = history_hits(&rt, &a);
+    press(&mut rt, Key::Up);
+    assert!(history_hits(&rt, &a) > before, "ArrowUp recalls in the quick chat");
     let text = |rt: &Runtime<State>| rt.state.draft(&a).map(|d| d.edit.text.clone()).unwrap_or_default();
     assert_eq!(text(&rt), "second");
     assert!(crate::tests::present(&rt, hint), "the History hint shows while browsing");
@@ -398,13 +549,10 @@ fn switching_quick_chats_ends_the_hidden_quick_chats_browse() {
     assert_eq!(text(&rt), "second", "the recalled prompt stays as an ordinary draft");
     assert_eq!(rt.state.history_position(&a), None, "the browse ended");
     assert!(!crate::tests::present(&rt, hint), "no History hint");
-    let down = KeyEvent { key: Key::Down, mods: Mods::default() };
-    rt.update_if(|s, tx| {
-        took = s.composer_history_key(&a, &down, tx);
-        took
-    });
-    rt.frame(0.5);
-    assert!(!took, "ArrowDown no longer walks back to the old draft");
+    focus_field(&mut rt, field);
+    let before = history_hits(&rt, &a);
+    press(&mut rt, Key::Down);
+    assert_eq!(history_hits(&rt, &a), before, "ArrowDown no longer walks back to the old draft");
     assert_eq!(text(&rt), "second");
 }
 
@@ -474,4 +622,26 @@ fn a_reorder_says_its_new_place_in_a_polite_live_region() {
     rt.frame(0.3);
     assert_eq!(queue_ids(&rt.state), ["second", "third"]);
     assert_eq!(queue_live(&rt).as_deref(), Some("Moved to place 2 of 2"), "a drag says them too");
+}
+
+/// An empty chat of a git project shows the launcher's strip under its composer; on the phone
+/// Return still adds a line there, as in any chat.
+#[test]
+fn the_phone_adds_a_line_on_return_under_the_start_screen_strip() {
+    let mut rt = chat_at((390.0, 844.0));
+    rt.update_if(|s, _| {
+        let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        project.client.is_git_repo = Some(true);
+        let cwd = project.path.clone().unwrap_or_default();
+        s.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd });
+        true
+    });
+    rt.frame(0.06);
+    assert!(matches!(rt.state.foot(&host()), ui::composer::view::Foot::Launcher { workspace: Some(_), .. }), "the strip shows");
+    crate::tests::tap(&mut rt, FIELD);
+    typed(&mut rt, "a");
+    press(&mut rt, Key::Enter);
+    typed(&mut rt, "b");
+    assert_eq!(draft(&rt), "a\nb", "Return adds a new line");
+    assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "nothing is sent");
 }

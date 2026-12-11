@@ -313,6 +313,29 @@ describe('ensureLiveAgent — one Agent process per chat, warm sessions included
       'agent-warm'
     )
   })
+
+  it('logs "caller" instead of "undefined" when a caller without holder spawns its own process', async () => {
+    const { logFrontendError } = await import('@/lib/log-api')
+    const logMock = vi.mocked(logFrontendError)
+    logMock.mockClear()
+    const { state, get, set } = makeStore()
+    let finishChat!: (id: string) => void
+    state.spawnAgent
+      .mockImplementationOnce(() => new Promise((resolve) => (finishChat = resolve)))
+      .mockResolvedValueOnce('agent-other')
+
+    const chat = ensureLiveAgent(get, set, 'cfg-1', '/work/app', { holder: 'chat' })
+    const caller = ensureLiveAgent(get, set, 'cfg-1', '/work/app')
+    finishChat('agent-chat')
+
+    expect(await chat).toBe('agent-chat')
+    expect(await caller).toBe('agent-other')
+    const messages = logMock.mock.calls.map(([entry]) => entry.message)
+    expect(messages).toContainEqual(
+      expect.stringContaining('a chat holds it, so this caller gets its own process')
+    )
+    expect(messages.join('\n')).not.toContain('this undefined')
+  })
 })
 
 describe('ensureLiveAgent — an agent opened for one existing chat', () => {

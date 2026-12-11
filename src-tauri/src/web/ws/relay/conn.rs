@@ -108,6 +108,10 @@ pub(in crate::web::ws) struct ConnState {
     pub(in crate::web::ws) remote_auth: Option<Arc<RemoteAuth>>,
     /// Registered subscriptions, shared with request tasks and the cleanup.
     pub(in crate::web::ws) subscriptions: Arc<Subscriptions>,
+    /// Targeted revocation signal registered for a signed device socket.
+    pub(in crate::web::ws) device_cancellation: tokio_util::sync::CancellationToken,
+    /// Removes that registration when the connection state drops.
+    pub(in crate::web::ws) device_cancellation_registration: Option<crate::web::auth::principal::DeviceSocketRegistration>,
     /// Device presence, held for the connection's life: dropped with the read
     /// loop, so presence goes away exactly when the connection does.
     presence: Option<PresenceGuard>,
@@ -132,6 +136,8 @@ impl ConnState {
             principal_shared: Arc::new(OnceLock::new()),
             remote_auth: None,
             subscriptions,
+            device_cancellation: tokio_util::sync::CancellationToken::new(),
+            device_cancellation_registration: None,
             presence: None,
             challenge: None,
             trust_registration: None,
@@ -542,18 +548,22 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
         "/ws connection authenticated"
     );
     // Capabilities are resolved ONCE, here (carrier + deployment flags + peer
-    // + the host-local credential), and the device joins presence.
-    let host_credential = !v2 && host_credential_accepted(request, env);
+    // + the host-local credential), and the device joins presence. A signed
+    // v2 authenticate may carry the credential; it is not part of the device
+    // signature. `grant` still admits it only for a direct loopback peer.
+    let host_credential = host_credential_accepted(request, env);
     conn.access.grant(host_credential);
     let pending_signed = signed.as_ref().is_some_and(|(device, _)| {
         matches!(device.approval, crate::web::auth::registry::Approval::Pending)
     });
-    if let Some((device, _)) = &signed {
-        conn.access.restrict_device(
-            matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed,
-        );
-    }
+    let limited = signed.as_ref().is_some_and(|(device, _)| {
+        matches!(device.access, crate::web::auth::registry::Access::ViewOnly) || pending_signed
+    });
+    conn.access.restrict_signed_device(limited, host_credential);
     let caps = conn.access.capabilities();
+    // A signed socket stays a device even when it also proved host-local.
+    // Host-local is a capability (`caps.host_local`), not a replacement
+    // principal: approval polling and revocation still see the device.
     let principal = if let Some((device, _)) = &signed {
         DevicePrincipal::Device {
             device_id: device.id.clone(),
@@ -569,6 +579,13 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
     conn.principal = Some(principal);
     if signed.is_some() {
         conn.remote_auth = conn.challenge.as_ref().map(|challenge| challenge.remote_auth());
+        if let (Some(auth), Some((device, _))) = (conn.remote_auth.clone(), signed.as_ref()) {
+            conn.device_cancellation_registration = Some(auth.register_device_cancellation(
+                conn.access.connection_id().to_string(),
+                device.id.clone(),
+                conn.device_cancellation.clone(),
+            ));
+        }
     }
     let trust_principal = conn.principal.as_ref().cloned();
     if let Some(principal) = trust_principal {

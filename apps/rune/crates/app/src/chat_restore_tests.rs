@@ -458,6 +458,7 @@ fn a_chat_tab_under_the_ssh_workspace_waits_until_it_shows() {
             client_instance_id: "client".into(),
             seed: 0,
             host_local: Some(client::HostLocalCredential::new(|| None)),
+            device: None,
         });
         s.ssh.model.workspace_open = true;
     });

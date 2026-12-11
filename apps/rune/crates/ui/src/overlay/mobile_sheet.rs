@@ -230,7 +230,7 @@ impl MobileSheet {
             .offset(0.0, self.drag.y)
             .child(header)
             .child(body);
-        let sheet = close.modal(sheet);
+        let sheet = close.surface(sheet);
         let fade = 1.0 - (self.drag.y / max_h.max(1.0)).clamp(0.0, 1.0);
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.8)).opacity(fade));
         layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(sheet));

@@ -1,6 +1,6 @@
 import type { Surface } from '../types'
 import { resetAlpha } from '../world'
-import { click, css, DASHBOARD, label, press, see, step, txt, type } from './dsl'
+import { click, css, DASHBOARD, gone, label, press, see, step, txt, type, wait } from './dsl'
 import { openExplorer } from './explorer'
 
 const OPEN_APP = [
@@ -23,11 +23,51 @@ export const EDITOR: Surface[] = [
     steps: OPEN_APP
   },
   {
+    id: 'editor.fold',
+    area: 'editor',
+    title: 'Code folding',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer], see('fold.ts')),
+      step('c-open', [click(txt('fold.ts')), wait(600)], see('export function greet')),
+      step('d-fold', [click(txt('⌄')), wait(400)], [...see('…'), gone('Hello')])
+    ]
+  },
+  {
+    id: 'editor.svg',
+    area: 'editor',
+    title: 'SVG preview',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer], see('logo.svg')),
+      step('c-preview', [click(txt('logo.svg')), wait(1500)], see('Preview', 'Source'))
+    ]
+  },
+  {
     id: 'editor.markdown',
     area: 'editor',
     title: 'Markdown editor',
     source: { journey: 'starter' },
     steps: OPEN_GUIDE
+  },
+  {
+    id: 'editor.frontmatter',
+    area: 'editor',
+    title: 'Markdown front matter properties',
+    source: { journey: 'starter' },
+    steps: [
+      DASHBOARD,
+      step('b-tree', [openExplorer, click(txt('docs'))], see('meta.md')),
+      step('c-open', [click(txt('meta.md'))], see('Properties', 'title', 'status', 'Add property')),
+      step(
+        'd-empty',
+        [click(label('Add property')), click(label('Add'))],
+        see('Key cannot be empty')
+      ),
+      step('e-remove', [click(label('Remove status'))], [gone('status')])
+    ]
   },
   {
     id: 'editor.go-to-line',

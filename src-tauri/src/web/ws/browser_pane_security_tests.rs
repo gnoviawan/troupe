@@ -453,6 +453,7 @@ async fn read_only_connection_is_refused_every_pane_request_and_screencast_watch
         ),
         ("browser_tab_input", input_payload(USER_TAB)),
         ("browser_list_local_servers", json!({})),
+        ("browser_check_local_port", json!({ "port": 1 })),
     ] {
         let frame = json!({ "id": "ro", "type": req_type, "payload": payload }).to_string();
         assert!(dispatch_connection_text(&frame, &mut conn, &env, &exec).await);
@@ -1098,6 +1099,70 @@ async fn local_server_probe_requires_write_access() {
         let refused = handle_with_host("lr".into(), "browser_list_local_servers", &json!({}), &env, &rig.host).await;
         assert_eq!(err_code(&refused), "forbidden", "principal {principal:?}");
     }
+}
+
+/// One loopback port, writers only, and no extra fields a client could use
+/// to turn the request into a scan of something else.
+#[tokio::test]
+async fn local_port_probe_requires_write_access_and_one_port() {
+    let rig = TestRig::new().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let (writer, _tx, _rx) = rig.client_env(&[], Some("device-a"));
+    let reply = handle_with_host(
+        "cp".into(),
+        "browser_check_local_port",
+        &json!({ "port": port }),
+        &writer,
+        &rig.host,
+    )
+    .await;
+    assert!(reply.ok, "a writer probes one port: {:?}", reply.err);
+    assert_eq!(
+        reply.payload.as_ref().and_then(|p| p.get("listening")).and_then(Value::as_bool),
+        Some(true)
+    );
+
+    let closed = handle_with_host(
+        "cz".into(),
+        "browser_check_local_port",
+        &json!({ "port": 0 }),
+        &writer,
+        &rig.host,
+    )
+    .await;
+    assert!(closed.ok, "port 0 is a closed port, not an error");
+    assert_eq!(
+        closed.payload.as_ref().and_then(|p| p.get("listening")).and_then(Value::as_bool),
+        Some(false)
+    );
+
+    let malformed = handle_with_host(
+        "cm".into(),
+        "browser_check_local_port",
+        &json!({ "port": 80, "host": "10.0.0.1" }),
+        &writer,
+        &rig.host,
+    )
+    .await;
+    assert_eq!(err_code(&malformed), "unsupported");
+
+    for principal in [None, Some("remote-read-only")] {
+        let (env, _tx, _rx) = rig.client_env(&[], None);
+        if let Some(principal) = principal {
+            let _ = env.browser_principal.set(principal.into());
+        }
+        let refused = handle_with_host(
+            "cr".into(),
+            "browser_check_local_port",
+            &json!({ "port": 1 }),
+            &env,
+            &rig.host,
+        )
+        .await;
+        assert_eq!(err_code(&refused), "forbidden", "principal {principal:?}");
+    }
+    drop(listener);
 }
 
 /// A release server has no debug console: even the tab's owner is refused,

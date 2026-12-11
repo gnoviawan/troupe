@@ -22,22 +22,38 @@ fn calls(rt: &Runtime<State>, want: WsRequestType) -> Vec<(u64, Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { call, kind, payload, .. } if *kind == want => Some((*call, payload.clone())),
+            Command::Call {
+                call,
+                kind,
+                payload,
+                ..
+            } if *kind == want => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()
 }
 
 fn last(rt: &Runtime<State>, want: WsRequestType) -> (u64, Value) {
-    calls(rt, want).pop().unwrap_or_else(|| panic!("no {want:?} call"))
+    calls(rt, want)
+        .pop()
+        .unwrap_or_else(|| panic!("no {want:?} call"))
 }
 
 fn reply(rt: &mut Runtime<State>, call: u64, result: Result<Value, WsError>) {
-    edit(rt, move |s| s.apply(Output::Reply { call, result: result.map(Some) }));
+    edit(rt, move |s| {
+        s.apply(Output::Reply {
+            call,
+            result: result.map(Some),
+        })
+    });
 }
 
 fn refused(message: &str) -> WsError {
-    WsError { code: "INTERNAL".into(), message: message.into(), details: None }
+    WsError {
+        code: "INTERNAL".into(),
+        message: message.into(),
+        details: None,
+    }
 }
 
 fn claude() -> Value {
@@ -66,9 +82,18 @@ fn opened() -> Runtime<State> {
     let (read, payload) = last(&rt, WsRequestType::ListClaudeUsage);
     assert_eq!(payload, json!({ "force": false }));
     reply(&mut rt, read, Ok(usage()));
-    for kind in [WsRequestType::ListCodexAccounts, WsRequestType::ListAntigravityAccounts] {
+    for kind in [
+        WsRequestType::ListCodexAccounts,
+        WsRequestType::ListAntigravityAccounts,
+    ] {
         let (call, _) = last(&rt, kind);
-        reply(&mut rt, call, Ok(json!({ "accounts": [{ "id": "default", "name": "Default", "builtin": true, "signedIn": null }], "defaultAccountId": "default", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false })));
+        reply(
+            &mut rt,
+            call,
+            Ok(
+                json!({ "accounts": [{ "id": "default", "name": "Default", "builtin": true, "signedIn": null }], "defaultAccountId": "default", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false }),
+            ),
+        );
     }
     rt
 }
@@ -76,21 +101,51 @@ fn opened() -> Runtime<State> {
 #[test]
 fn every_provider_shows_its_accounts_usage_and_switching() {
     let rt = opened();
-    for key in ["claude-accounts", "codex-accounts", "antigravity-accounts", "claude-account-default", "claude-account-work", "main-meter", "claude-auto-switch", "codex-second-account-hint", "per-project-note"] {
+    for key in [
+        "claude-accounts",
+        "codex-accounts",
+        "antigravity-accounts",
+        "claude-account-default",
+        "claude-account-work",
+        "main-meter",
+        "claude-auto-switch",
+        "codex-second-account-hint",
+        "per-project-note",
+    ] {
         assert!(present(&rt, key), "the page shows {key}");
     }
-    assert!(!present(&rt, "default-pill"), "the built-in Default does not say Default twice");
-    let (tone, meta) = model::settings::accounts::claude_status(&claude()["accounts"][1], Some(&usage()["usage"][1]), false, 1);
-    assert_eq!((tone, meta.as_str()), (model::settings::accounts::AccountTone::SignedOut, "signed out"));
+    assert!(
+        !present(&rt, "default-pill"),
+        "the built-in Default does not say Default twice"
+    );
+    let (tone, meta) = model::settings::accounts::claude_status(
+        &claude()["accounts"][1],
+        Some(&usage()["usage"][1]),
+        false,
+        1,
+    );
+    assert_eq!(
+        (tone, meta.as_str()),
+        (
+            model::settings::accounts::AccountTone::SignedOut,
+            "signed out"
+        )
+    );
 }
 
 #[test]
 fn automatic_switching_asks_first_and_only_then_saves() {
     let mut rt = opened();
     tap(&mut rt, "auto-switch");
-    assert_eq!(rt.state.accounts_ui.risk, Some(model::settings::accounts::Provider::Claude));
+    assert_eq!(
+        rt.state.accounts_ui.risk,
+        Some(model::settings::accounts::Provider::Claude)
+    );
     assert!(present(&rt, "risk-confirm"));
-    assert!(calls(&rt, WsRequestType::SetClaudeAutoSwitch).is_empty(), "nothing is saved before the warning is accepted");
+    assert!(
+        calls(&rt, WsRequestType::SetClaudeAutoSwitch).is_empty(),
+        "nothing is saved before the warning is accepted"
+    );
     tap(&mut rt, "risk-cancel");
     assert!(calls(&rt, WsRequestType::SetClaudeAutoSwitch).is_empty());
     tap(&mut rt, "auto-switch");
@@ -98,36 +153,67 @@ fn automatic_switching_asks_first_and_only_then_saves() {
     let (call, payload) = last(&rt, WsRequestType::SetClaudeAutoSwitch);
     assert_eq!(payload, json!({ "enabled": true }));
     reply(&mut rt, call, Ok(json!({})));
-    assert_eq!(calls(&rt, WsRequestType::ListClaudeAccounts).len(), 2, "the list is read again after the change");
+    assert_eq!(
+        calls(&rt, WsRequestType::ListClaudeAccounts).len(),
+        2,
+        "the list is read again after the change"
+    );
 }
 
 #[test]
 fn remove_acts_on_the_picked_account_only_after_the_confirm() {
     let mut rt = opened();
-    let target = super::Target { provider: model::settings::accounts::Provider::Claude, id: "work".into(), name: "Work".into() };
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    };
     edit(&mut rt, |s| s.accounts_open_remove(target));
-    assert!(present(&rt, "moving"), "the confirm lists the projects that move");
+    assert!(
+        present(&rt, "moving"),
+        "the confirm lists the projects that move"
+    );
     assert!(calls(&rt, WsRequestType::RemoveClaudeAccount).is_empty());
     tap(&mut rt, "remove-confirm");
     tap(&mut rt, "remove-confirm");
     let removes = calls(&rt, WsRequestType::RemoveClaudeAccount);
     assert_eq!(removes.len(), 1, "a second press while busy sends nothing");
     assert_eq!(removes[0].1, json!({ "accountId": "work" }));
-    reply(&mut rt, removes[0].0, Ok(json!({ "movedProjectIds": ["p-a"], "movedChatIds": [] })));
+    reply(
+        &mut rt,
+        removes[0].0,
+        Ok(json!({ "movedProjectIds": ["p-a"], "movedChatIds": [] })),
+    );
     assert!(rt.state.accounts_ui.removing.is_none());
-    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Work was removed"));
+    assert!(
+        rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Work was removed")
+    );
 }
 
 #[test]
 fn a_refused_remove_keeps_the_confirm_and_says_why() {
     let mut rt = opened();
-    let target = super::Target { provider: model::settings::accounts::Provider::Codex, id: "default".into(), name: "Default".into() };
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Codex,
+        id: "default".into(),
+        name: "Default".into(),
+    };
     edit(&mut rt, |s| s.accounts_open_remove(target));
     tap(&mut rt, "remove-confirm");
     let (call, _) = last(&rt, WsRequestType::RemoveCodexAccount);
     reply(&mut rt, call, Err(refused("busy")));
     assert!(rt.state.accounts_ui.removing.is_some());
-    assert!(rt.state.toasts.visible().iter().any(|t| t.title == "Could not remove Default: busy"));
+    assert!(
+        rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Could not remove Default: busy")
+    );
 }
 
 #[test]
@@ -136,45 +222,90 @@ fn add_names_the_account_then_signs_in_with_the_link_and_the_code() {
     tap(&mut rt, "add-account");
     assert!(present(&rt, "account-name"));
     tap(&mut rt, "continue");
-    assert_eq!(rt.state.accounts_ui.add.as_ref().unwrap().error.as_deref(), Some("Enter a name."));
-    edit(&mut rt, |s| s.accounts_ui.add.as_mut().unwrap().name = TextEdit::new("Home"));
+    assert_eq!(
+        rt.state.accounts_ui.add.as_ref().unwrap().error.as_deref(),
+        Some("Enter a name.")
+    );
+    edit(&mut rt, |s| {
+        s.accounts_ui.add.as_mut().unwrap().name = TextEdit::new("Home")
+    });
     tap(&mut rt, "continue");
     let (call, payload) = last(&rt, WsRequestType::AddClaudeAccount);
     assert_eq!(payload["name"], json!("Home"));
-    reply(&mut rt, call, Ok(json!({ "id": "home", "name": "Home", "createdAt": 1 })));
+    reply(
+        &mut rt,
+        call,
+        Ok(json!({ "id": "home", "name": "Home", "createdAt": 1 })),
+    );
     let (start, payload) = last(&rt, WsRequestType::StartClaudeLinkLogin);
     assert_eq!(payload, json!({ "accountId": "home" }));
-    reply(&mut rt, start, Ok(json!({ "url": "https://claude.ai/oauth/authorize?x=1" })));
+    reply(
+        &mut rt,
+        start,
+        Ok(json!({ "url": "https://claude.ai/oauth/authorize?x=1" })),
+    );
     assert!(present(&rt, "open-link") && present(&rt, "code"));
-    edit(&mut rt, |s| s.accounts_ui.add.as_mut().unwrap().code = TextEdit::new(" abc\n123 "));
+    edit(&mut rt, |s| {
+        s.accounts_ui.add.as_mut().unwrap().code = TextEdit::new(" abc\n123 ")
+    });
     tap(&mut rt, "finish");
     let (finish, payload) = last(&rt, WsRequestType::FinishClaudeLinkLogin);
-    assert_eq!(payload["code"], json!("abc123"), "the pasted code loses its spaces");
+    assert_eq!(
+        payload["code"],
+        json!("abc123"),
+        "the pasted code loses its spaces"
+    );
     reply(&mut rt, finish, Ok(json!({})));
-    assert_eq!(rt.state.accounts_ui.add.as_ref().unwrap().step, crate::settings_accounts_dialogs::Step::Done);
-    assert_eq!(rt.state.accounts_ui.add.as_ref().unwrap().code.text, "", "the code is not kept");
+    assert_eq!(
+        rt.state.accounts_ui.add.as_ref().unwrap().step,
+        crate::settings_accounts_dialogs::Step::Done
+    );
+    assert_eq!(
+        rt.state.accounts_ui.add.as_ref().unwrap().code.text,
+        "",
+        "the code is not kept"
+    );
 }
 
 #[test]
 fn closing_a_waiting_sign_in_stops_it_on_the_host() {
     let mut rt = opened();
-    let target = super::Target { provider: model::settings::accounts::Provider::Claude, id: "work".into(), name: "Work".into() };
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    };
     edit(&mut rt, |s| s.accounts_sign_in(target));
-    assert_eq!(last(&rt, WsRequestType::StartClaudeLinkLogin).1, json!({ "accountId": "work" }));
+    assert_eq!(
+        last(&rt, WsRequestType::StartClaudeLinkLogin).1,
+        json!({ "accountId": "work" })
+    );
     tap(&mut rt, "cancel");
-    assert_eq!(last(&rt, WsRequestType::CancelClaudeLogin).1, json!({ "accountId": "work" }));
+    assert_eq!(
+        last(&rt, WsRequestType::CancelClaudeLogin).1,
+        json!({ "accountId": "work" })
+    );
     assert!(rt.state.accounts_ui.add.is_none());
 }
 
 #[test]
 fn rename_saves_the_trimmed_name() {
     let mut rt = opened();
-    let target = super::Target { provider: model::settings::accounts::Provider::Antigravity, id: "default".into(), name: "Default".into() };
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Antigravity,
+        id: "default".into(),
+        name: "Default".into(),
+    };
     edit(&mut rt, |s| s.accounts_open_rename(target));
-    edit(&mut rt, |s| s.accounts_ui.rename = TextEdit::new("  Personal "));
+    edit(&mut rt, |s| {
+        s.accounts_ui.rename = TextEdit::new("  Personal ")
+    });
     tap(&mut rt, "rename-save");
     let (call, payload) = last(&rt, WsRequestType::RenameAntigravityAccount);
-    assert_eq!(payload, json!({ "accountId": "default", "name": "Personal" }));
+    assert_eq!(
+        payload,
+        json!({ "accountId": "default", "name": "Personal" })
+    );
     reply(&mut rt, call, Ok(json!({})));
     assert!(rt.state.accounts_ui.renaming.is_none());
 }
@@ -311,7 +442,11 @@ fn an_antigravity_sign_in_error_returns_to_the_method_pick_and_still_stops_the_a
         json!({ "agentId": "login-agent-2" })
     );
     assert!(
-        !rt.state.toasts.visible().iter().any(|toast| toast.title == "Could not send your message"),
+        !rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|toast| toast.title == "Could not send your message"),
         "the sign-in failure stays in its dialog instead of becoming a composer toast"
     );
     assert!(present(&rt, "method-oauth-personal") && present(&rt, "sign-in-error"));
@@ -382,7 +517,6 @@ fn a_missing_provider_agent_fails_the_sign_in_before_a_host_spawn() {
     assert_eq!(sign.method, None);
 }
 
-
 fn agents_delta(rt: &mut Runtime<State>, delta: Value) {
     edit(rt, move |s| {
         s.apply(Output::WatchDelta {
@@ -410,14 +544,20 @@ fn signing_in(rt: &mut Runtime<State>, agent_id: &str, method: &str) {
 #[test]
 fn a_settings_sign_in_receives_agent_prompts_without_a_workspace() {
     let mut rt = runtime_with(connected(), (1280.0, 800.0));
-    assert!(rt.state.workspace.record().is_none(), "this is the no-workspace path");
+    assert!(
+        rt.state.workspace.record().is_none(),
+        "this is the no-workspace path"
+    );
     assert!(
         rt.state.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
         "the prompt watch is already subscribed"
     );
     edit(&mut rt, |s| s.open_settings(Some(PAGE)));
     signing_in(&mut rt, "login-agent-no-workspace", "chat-gpt-device-code");
-    assert!(rt.state.workspace.record().is_none(), "no workspace arrived meanwhile");
+    assert!(
+        rt.state.workspace.record().is_none(),
+        "no workspace arrived meanwhile"
+    );
 
     agents_delta(
         &mut rt,
@@ -429,7 +569,10 @@ fn a_settings_sign_in_receives_agent_prompts_without_a_workspace() {
         } }),
     );
 
-    assert!(present(&rt, "open-sign-in"), "the sign-in prompt reaches the settings dialog path");
+    assert!(
+        present(&rt, "open-sign-in"),
+        "the sign-in prompt reaches the settings dialog path"
+    );
 }
 
 #[test]
@@ -440,9 +583,18 @@ fn a_browser_auth_prompt_pastes_back_only_a_loopback_redirect() {
         &mut rt,
         json!({ "event": "browser_open_request", "payload": { "agentId": "login-agent-4", "url": "https://chatgpt.example/auth" } }),
     );
-    assert!(present(&rt, "redirect"), "the browser-auth paste-back dialog shows");
+    assert!(
+        present(&rt, "redirect"),
+        "the browser-auth paste-back dialog shows"
+    );
 
-    edit(&mut rt, |s| s.agent_auth.browsers.entry("login-agent-4".into()).or_default().redirect = TextEdit::new("https://example.com/callback"));
+    edit(&mut rt, |s| {
+        s.agent_auth
+            .browsers
+            .entry("login-agent-4".into())
+            .or_default()
+            .redirect = TextEdit::new("https://example.com/callback")
+    });
     tap(&mut rt, "complete");
     assert!(
         calls(&rt, WsRequestType::AcpDeliverAuthRedirect).is_empty(),
@@ -454,7 +606,11 @@ fn a_browser_auth_prompt_pastes_back_only_a_loopback_redirect() {
     );
 
     edit(&mut rt, |s| {
-        s.agent_auth.browsers.entry("login-agent-4".into()).or_default().redirect = TextEdit::new("http://127.0.0.1:4321/callback?code=test");
+        s.agent_auth
+            .browsers
+            .entry("login-agent-4".into())
+            .or_default()
+            .redirect = TextEdit::new("http://127.0.0.1:4321/callback?code=test");
     });
     tap(&mut rt, "complete");
     let (deliver, payload) = last(&rt, WsRequestType::AcpDeliverAuthRedirect);
@@ -464,7 +620,11 @@ fn a_browser_auth_prompt_pastes_back_only_a_loopback_redirect() {
     );
     reply(&mut rt, deliver, Ok(json!({ "status": 200 })));
     assert!(
-        !rt.state.chat.acp.pending_sign_in.contains_key("login-agent-4"),
+        !rt.state
+            .chat
+            .acp
+            .pending_sign_in
+            .contains_key("login-agent-4"),
         "a delivered redirect completes the browser sign-in prompt"
     );
 }
@@ -476,15 +636,26 @@ fn browser_auth_drafts_and_deliveries_stay_per_agent() {
     edit(&mut rt, |s| {
         s.chat.acp.agents.insert("agent-b".into(), json!({}));
     });
-    for (agent_id, url) in [("agent-a", "https://chatgpt.example/auth-a"), ("agent-b", "https://chatgpt.example/auth-b")] {
+    for (agent_id, url) in [
+        ("agent-a", "https://chatgpt.example/auth-a"),
+        ("agent-b", "https://chatgpt.example/auth-b"),
+    ] {
         agents_delta(
             &mut rt,
             json!({ "event": "browser_open_request", "payload": { "agentId": agent_id, "url": url } }),
         );
     }
     edit(&mut rt, |s| {
-        s.agent_auth.browsers.entry("agent-a".into()).or_default().redirect = TextEdit::new("http://127.0.0.1:1111/callback?code=a");
-        s.agent_auth.browsers.entry("agent-b".into()).or_default().redirect = TextEdit::new("http://127.0.0.1:2222/callback?code=b");
+        s.agent_auth
+            .browsers
+            .entry("agent-a".into())
+            .or_default()
+            .redirect = TextEdit::new("http://127.0.0.1:1111/callback?code=a");
+        s.agent_auth
+            .browsers
+            .entry("agent-b".into())
+            .or_default()
+            .redirect = TextEdit::new("http://127.0.0.1:2222/callback?code=b");
         s.agent_auth_complete("agent-a".into());
     });
     let (deliver, payload) = last(&rt, WsRequestType::AcpDeliverAuthRedirect);
@@ -529,18 +700,37 @@ fn a_failed_device_code_accept_can_be_retried_or_cancelled() {
     );
     tap(&mut rt, "open-sign-in");
     let (respond, _) = last(&rt, WsRequestType::RespondElicitation);
-    reply(&mut rt, respond, Err(refused("the host refused the response")));
+    reply(
+        &mut rt,
+        respond,
+        Err(refused("the host refused the response")),
+    );
 
     assert!(
-        rt.state.toasts.visible().iter().any(|toast| toast.title == "Codex did not get the sign-in confirmation. Try signing in again."),
+        rt.state.toasts.visible().iter().any(|toast| toast.title
+            == "Codex did not get the sign-in confirmation. Try signing in again."),
         "the failure is named as a sign-in response failure"
     );
     assert!(
-        !rt.state.toasts.visible().iter().any(|toast| toast.title == "Could not send your message"),
+        !rt.state
+            .toasts
+            .visible()
+            .iter()
+            .any(|toast| toast.title == "Could not send your message"),
         "it is not the composer's generic send failure"
     );
-    assert!(rt.state.chat.acp.pending_sign_in.contains_key("login-agent-6"), "the prompt stays up for a retry");
-    assert!(rt.state.agent_auth.accepted.is_empty(), "the failed accept no longer counts as accepted");
+    assert!(
+        rt.state
+            .chat
+            .acp
+            .pending_sign_in
+            .contains_key("login-agent-6"),
+        "the prompt stays up for a retry"
+    );
+    assert!(
+        rt.state.agent_auth.accepted.is_empty(),
+        "the failed accept no longer counts as accepted"
+    );
 
     tap(&mut rt, "open-sign-in");
     assert_eq!(
@@ -549,7 +739,11 @@ fn a_failed_device_code_accept_can_be_retried_or_cancelled() {
         "the user can retry the accept"
     );
     let (retry, _) = last(&rt, WsRequestType::RespondElicitation);
-    reply(&mut rt, retry, Err(refused("the host refused the response again")));
+    reply(
+        &mut rt,
+        retry,
+        Err(refused("the host refused the response again")),
+    );
 
     tap(&mut rt, "dismiss");
     assert_eq!(
@@ -585,5 +779,299 @@ fn a_device_code_prompt_accepts_once_and_hides_after_opening() {
         1,
         "hiding an accepted prompt sends no cancel"
     );
-    assert!(!rt.state.chat.acp.pending_sign_in.contains_key("login-agent-5"));
+    assert!(
+        !rt.state
+            .chat
+            .acp
+            .pending_sign_in
+            .contains_key("login-agent-5")
+    );
+}
+
+#[test]
+fn making_an_account_default_restarts_follower_project_chats_only() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.agents_loaded(Some(json!([
+            { "id": "acp-registry:claude-acp", "name": "Claude Code", "command": "claude-acp" }
+        ])));
+        let launch_in = |project_id: &str, cwd: &str| crate::launch::Launch {
+            project_id: project_id.into(),
+            pane: None,
+            spawn: Value::Null,
+            worktree_progress: None,
+            worktree: None,
+            handoff: None,
+            replaces: None,
+            config_id: "acp-registry:claude-acp".into(),
+            cwd: cwd.into(),
+            send: ui::composer::Send::Text {
+                text: String::new(),
+            },
+        };
+        // p-a is pinned to "work" in claude(); p-b and p-c follow the global default.
+        s.install_launched_chat(
+            "chat-pinned-project",
+            "agent-a",
+            &launch_in("p-a", "/w/alpha"),
+        );
+        s.install_launched_chat("chat-follower", "agent-b", &launch_in("p-b", "/w/beta"));
+        s.install_launched_chat(
+            "chat-own-account",
+            "agent-b-own",
+            &launch_in("p-b", "/w/beta"),
+        );
+        s.install_launched_chat("chat-busy", "agent-c", &launch_in("p-c", "/w/gamma"));
+        for id in [
+            "chat-pinned-project",
+            "chat-follower",
+            "chat-own-account",
+            "chat-busy",
+        ] {
+            s.workspace
+                .step(model::workspace::Event::AddAgentChatTab(id.into(), None));
+        }
+        s.sync_chats();
+        // Pin chat-own-account to its own account; mark chat-busy as running a turn.
+        s.acp_step(model::acp::Event::SetOwnAccountChats(vec![
+            "chat-own-account".into(),
+        ]));
+        if let Some(session) = s.chat.acp.sessions.get_mut("chat-busy") {
+            session.active_turn = true;
+        }
+    });
+
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    };
+    edit(&mut rt, |s| s.accounts_make_default(target));
+    let (call, payload) = last(&rt, WsRequestType::SetDefaultClaudeAccount);
+    assert_eq!(payload, json!({ "accountId": "work" }));
+
+    // Before the host replies, follower projects already bumped their credential epoch,
+    // while the pinned project did not.
+    assert!(
+        rt.state
+            .chat
+            .acp
+            .credential_epoch("acp-registry:claude-acp", "p-b")
+            >= 1,
+        "follower project p-b renews credentials before the write"
+    );
+    assert!(
+        rt.state
+            .chat
+            .acp
+            .credential_epoch("acp-registry:claude-acp", "p-c")
+            >= 1,
+        "follower project p-c renews credentials before the write"
+    );
+    assert_eq!(
+        rt.state
+            .chat
+            .acp
+            .credential_epoch("acp-registry:claude-acp", "p-a"),
+        0,
+        "pinned project p-a does not renew credentials"
+    );
+
+    reply(&mut rt, call, Ok(json!({})));
+    edit(&mut rt, |s| {
+        s.account_chips_tick(s.now);
+        s.flush_chat();
+    });
+
+    // Idle follower chat restarted immediately (its old agent was killed); busy follower chat
+    // is queued for restart (WaitIdle) without killing its agent mid-turn; pinned project
+    // chat and own-account chat are untouched.
+    let killed: Vec<String> = calls(&rt, WsRequestType::KillAgent)
+        .into_iter()
+        .filter_map(|(_, p)| p["agentId"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        killed.contains(&"agent-b".to_owned()),
+        "idle follower chat restarts on new default"
+    );
+    assert!(
+        !killed.contains(&"agent-a".to_owned()),
+        "pinned project chat is not restarted"
+    );
+    assert!(
+        !killed.contains(&"agent-b-own".to_owned()),
+        "chat with its own account is not restarted"
+    );
+    assert!(
+        !killed.contains(&"agent-c".to_owned()),
+        "busy follower chat waits for its turn to finish"
+    );
+    assert!(
+        rt.state
+            .composer
+            .account_chips
+            .restarts
+            .contains_key("chat-busy"),
+        "busy follower chat is deferred for restart after its turn"
+    );
+    assert!(
+        !rt.state
+            .composer
+            .account_chips
+            .restarts
+            .contains_key("chat-pinned-project"),
+        "pinned project chat has no restart scheduled"
+    );
+    assert!(
+        !rt.state
+            .composer
+            .account_chips
+            .restarts
+            .contains_key("chat-own-account"),
+        "own-account chat has no restart scheduled"
+    );
+}
+
+#[test]
+fn a_failed_make_default_does_not_restart_follower_chats() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.agents_loaded(Some(json!([
+            { "id": "acp-registry:claude-acp", "name": "Claude Code", "command": "claude-acp" }
+        ])));
+        let launch = crate::launch::Launch {
+            project_id: "p-b".into(),
+            pane: None,
+            spawn: Value::Null,
+            worktree_progress: None,
+            worktree: None,
+            handoff: None,
+            replaces: None,
+            config_id: "acp-registry:claude-acp".into(),
+            cwd: "/w/beta".into(),
+            send: ui::composer::Send::Text {
+                text: String::new(),
+            },
+        };
+        s.install_launched_chat("chat-follower", "agent-b", &launch);
+        s.workspace.step(model::workspace::Event::AddAgentChatTab(
+            "chat-follower".into(),
+            None,
+        ));
+        s.sync_chats();
+    });
+
+    let target = super::Target {
+        provider: model::settings::accounts::Provider::Claude,
+        id: "work".into(),
+        name: "Work".into(),
+    };
+    edit(&mut rt, |s| s.accounts_make_default(target));
+    let (call, _) = last(&rt, WsRequestType::SetDefaultClaudeAccount);
+    reply(&mut rt, call, Err(refused("signed out")));
+    edit(&mut rt, |s| {
+        s.account_chips_tick(s.now);
+        s.flush_chat();
+    });
+
+    assert!(
+        !rt.state
+            .composer
+            .account_chips
+            .restarts
+            .contains_key("chat-follower"),
+        "a refused default change never restarts open chats"
+    );
+    assert!(calls(&rt, WsRequestType::KillAgent).is_empty());
+}
+
+fn words(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.text)
+        .collect()
+}
+
+#[test]
+fn an_antigravity_sign_in_says_it_is_starting_until_the_agent_is_up() {
+    let mut rt = opened();
+    with_agent_configs(&mut rt);
+    edit(&mut rt, |s| {
+        s.accounts_sign_in(super::Target {
+            provider: model::settings::accounts::Provider::Antigravity,
+            id: "default".into(),
+            name: "Default".into(),
+        });
+    });
+    tap(&mut rt, "method-oauth-personal");
+    assert!(
+        words(&rt)
+            .iter()
+            .any(|w| w.contains("Starting Antigravity")),
+        "{:?}",
+        words(&rt)
+    );
+    assert!(
+        rt.state
+            .accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign| !sign.started)
+    );
+    let (start, _) = last(&rt, WsRequestType::StartAntigravityAccountLogin);
+    reply(
+        &mut rt,
+        start,
+        Ok(spawn_reply("login-agent-ag", "oauth-personal")),
+    );
+    assert!(
+        rt.state
+            .accounts_ui
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign| sign.started)
+    );
+    assert!(
+        words(&rt)
+            .iter()
+            .any(|w| w.contains("Waiting for the sign-in in your browser"))
+    );
+}
+
+#[test]
+fn check_usage_asks_the_host_and_shows_the_time() {
+    let mut rt = opened();
+    with_agent_configs(&mut rt);
+    edit(&mut rt, |s| {
+        let g = s.account_group_mut(model::settings::accounts::Provider::Antigravity);
+        g.snapshot = Some(json!({
+            "accounts": [{ "id": "personal", "name": "Personal", "builtin": false, "signedIn": true }],
+            "defaultAccountId": "personal",
+            "projectAccounts": {},
+            "chatAccounts": {},
+            "autoSwitch": false
+        }));
+        g.usage.insert(
+            "personal".into(),
+            json!({ "accountId": "personal", "status": "not_checked", "windows": [] }),
+        );
+    });
+    assert!(present(&rt, "check-usage-personal"));
+    tap(&mut rt, "check-usage-personal");
+    let (call, payload) = last(&rt, WsRequestType::CheckAntigravityUsage);
+    assert_eq!(payload["accountId"], json!("personal"));
+    assert_eq!(
+        payload["config"]["configId"],
+        json!("acp-registry:antigravity-acp")
+    );
+    assert!(words(&rt).iter().any(|w| w.contains("Reading usage")));
+    let checked = json!({ "accountId": "personal", "status": "ok", "checkedAt": 1_700_000_000_000.0, "message": "Google AI Pro", "windows": [] });
+    reply(&mut rt, call, Ok(checked));
+    assert!(
+        words(&rt).iter().any(|w| w.starts_with("Checked ")),
+        "{:?}",
+        words(&rt)
+    );
+    assert!(words(&rt).iter().any(|w| w == "Google AI Pro"));
 }

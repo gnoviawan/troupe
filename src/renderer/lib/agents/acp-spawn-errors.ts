@@ -25,7 +25,8 @@ const RESOLVER_FAILURE_PATTERN = /program not found(?: or not executable| on PAT
 // or an absent module). dash writes `sh: 1: <bin>: not found` where bash
 // writes "command not found"; both are the same corruption.
 const SH_NOT_FOUND_PATTERN = /\bsh:\s+(?:\d+:\s+)?([^\s:'"]+):\s*(?:command )?not found\b/
-const NPX_ENTRY_MANIFEST_PATTERN = /enoent[\s\S]*?_npx[\\/]+[0-9a-f]+[\\/]+package\.json/i
+const NPX_ENTRY_MANIFEST_PATTERN =
+  /enoent[\s\S]*?_npx[\\/]+[0-9a-f]+[\\/]+package\.json(?=$|[\s'"\\,:;)\]}])/i
 const NPM_MISSING_DEP_PATTERN =
   /missing optional dependency|cannot find module|err_module_not_found|module_not_found/i
 

@@ -11,21 +11,33 @@
 //! holds the HTTP routes' body contract with a backend per target.
 
 pub mod cursor;
+pub mod device;
+pub mod device_trust;
 pub mod http;
 pub mod ledger;
 pub mod link;
 pub mod machine;
+pub mod raced_ws;
+pub mod route_probe;
 pub mod terminal;
 pub mod ws;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
 #[cfg(target_arch = "wasm32")]
+pub mod browser_device;
+#[cfg(target_arch = "wasm32")]
 pub mod web;
 
-pub use machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
+pub use device::DeviceAuth;
+pub use machine::{
+    take_host_local_token, CallId, Config, Effect, Event, HostLocalCredential, HostLocalFragment,
+    Machine, SocketEvent,
+};
 pub use rune_core::machine::{Attempt, Effects};
 
+#[cfg(test)]
+mod machine_tests;
 #[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]
@@ -34,3 +46,8 @@ mod link_tests;
 mod reconnect_tests;
 #[cfg(test)]
 mod terminal_tests;
+#[cfg(test)]
+mod ws_device_tests;
+
+#[cfg(windows)]
+mod device_windows;

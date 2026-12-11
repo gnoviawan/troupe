@@ -20,7 +20,7 @@ pub(crate) fn row_status(s: &State, project: &Project, chats: &[&Chat], hidden: 
         return status;
     }
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(&project.id);
     let rows: Vec<&str> = chats.iter().map(|c| c.session_id.as_str()).collect();
     let (count, first) = model::chat_activity::attention_outside_rows(&project.id, &s.needs_you_chats(), &rows, |i| {
@@ -75,7 +75,7 @@ pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune
 
 /// [`chat_icon`]; `collapsed` (the collapsed rail) drops a big stack's "+N".
 pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune::Color, size: f32, phone: bool, collapsed: bool) -> El {
-    let agents = s.chat_agents(&chat.session_id);
+    let agents = s.row_agents(chat);
     if agents.len() < 2 {
         let data = crate::agent_icons::chat_data(s, &chat.session_id);
         return row().size(14.0, 14.0).shrink().center().child(crate::agent_icons::view(s, t, &data, size));
@@ -97,8 +97,8 @@ pub(crate) struct ChatFacts {
 pub(crate) fn chat_facts(s: &State, chat: &Chat) -> ChatFacts {
     ChatFacts {
         state: s.chat_live_state(&chat.session_id),
-        started_by: s.chat_started_by(&chat.session_id),
-        agents: s.chat_agents(&chat.session_id).len(),
+        started_by: chat.absorbed.iter().chain([&chat.session_id]).find_map(|id| s.chat_started_by(id)),
+        agents: s.row_agents(chat).len(),
         age: ids::age(ids::now_ms(), chat.last_activity_at),
     }
 }

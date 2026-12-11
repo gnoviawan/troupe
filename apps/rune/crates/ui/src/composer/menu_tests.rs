@@ -102,7 +102,7 @@ fn file_name_entries_keep_directories_dedupe_and_cap_files_and_folders_independe
 
 #[test]
 fn mention_search_sections_order_local_hits_then_files_then_folders() {
-    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None }];
+    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }];
     let notes = [super::menu::NoteRef { id: "note-1".into(), title: "alpha note".into(), kind: "Note".into() }];
     let matches = vec![entry("main.rs", "src/main.rs", false), entry("src", "src", true)];
     let sections = super::menu::mention_sections(
@@ -114,6 +114,7 @@ fn mention_search_sections_order_local_hits_then_files_then_folders() {
         None,
         &matches,
         &[],
+        None,
     );
     let headings: Vec<Option<&str>> = sections.iter().map(|section| section.heading.as_deref()).collect();
     assert_eq!(headings, [Some("Conversations"), Some("Notes"), Some("Files"), Some("Folders")]);
@@ -134,6 +135,7 @@ fn explorer_root_places_recents_above_the_root_listing() {
         Some(&super::menu::Listing::Ready(vec![listed])),
         &[],
         std::slice::from_ref(&recent),
+        None,
     );
     assert_eq!(sections[0].heading.as_deref(), Some("Recent"));
     assert_eq!(sections[0].items[0].label, "main.rs");
@@ -181,4 +183,41 @@ fn recents_past_the_store_cap_drop_the_oldest_first() {
     let stored = super::menu::recents_value_with_cap(&entries, cap);
     assert_eq!(stored, json!([{ "relPath": "src/new.rs", "name": "new.rs", "ignored": false }]));
     assert_eq!(super::menu::recents_value_with_cap(&entries, usize::MAX).as_array().map(Vec::len), Some(2));
+}
+
+fn canvas_page() -> super::menu::CanvasListing {
+    use super::menu::{CanvasPage, CanvasPick};
+    let pick = |label: &str, id: &str, selection| CanvasPick { label: label.into(), ids: vec![id.into()], selection };
+    super::menu::CanvasListing::Ready(CanvasPage {
+        page_name: Some("ds4a".into()),
+        selection: Some((pick("Button", "12", true), "INSTANCE · 64×24".into())),
+        layers: vec![(pick("ds4a / Foundation", "1", false), "FRAME · 265×700".into()), (pick("Hero", "2", false), "FRAME".into())],
+    })
+}
+
+fn mention(panel: &super::menu::Panel, filter: &str, canvas: Option<Option<&super::menu::CanvasListing>>) -> Vec<super::menu::Section> {
+    super::menu::mention_sections(panel, Some("/w/alpha"), &[], &[], filter, None, &[], &[], canvas)
+}
+
+/// `categorySection` and `canvasSections`: an open canvas adds the Canvas category after
+/// Explorer; its panel lists the selection, then the page's layers under the page name.
+#[test]
+fn an_open_canvas_lists_its_selection_and_page_layers() {
+    use super::menu::{CanvasListing, Panel, Row};
+    let labels = |sections: &[super::menu::Section]| sections.iter().flat_map(|s| s.items.iter().map(|i| i.label.clone())).collect::<Vec<_>>();
+    assert_eq!(labels(&mention(&Panel::Root, "", None)), ["Conversations", "Explorer"], "no canvas open: no category");
+    let root = mention(&Panel::Root, "", Some(None));
+    assert_eq!(labels(&root), ["Conversations", "Explorer", "Canvas"]);
+    assert_eq!(root[0].items[2].row, Row::Canvas);
+    assert_eq!(mention(&Panel::Canvas, "", Some(None))[0].notice.as_deref(), Some(super::menu::LISTING_LOADING));
+    assert_eq!(mention(&Panel::Canvas, "", Some(Some(&CanvasListing::Error)))[0].notice.as_deref(), Some(super::menu::CANVAS_ERROR));
+    let page = canvas_page();
+    let sections = mention(&Panel::Canvas, "", Some(Some(&page)));
+    let headings: Vec<Option<&str>> = sections.iter().map(|s| s.heading.as_deref()).collect();
+    assert_eq!(headings, [Some("Selection"), Some("ds4a")]);
+    assert_eq!(labels(&sections), ["Button", "ds4a / Foundation", "Hero"]);
+    assert_eq!(sections[0].items[0].description.as_deref(), Some("INSTANCE · 64×24"));
+    assert!(matches!(&sections[0].items[0].row, Row::CanvasLayer(pick) if pick.selection && pick.ids == ["12"]));
+    assert_eq!(labels(&mention(&Panel::Canvas, "her", Some(Some(&page)))), ["Hero"], "a query filters the layers by name");
+    assert_eq!(labels(&mention(&Panel::Canvas, "select", Some(Some(&page)))), ["Button"], "the selection matches its own word");
 }

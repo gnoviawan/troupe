@@ -7,10 +7,36 @@
 //! close and kill release outside any session event, so a release re-derives
 //! the chats it stopped needing the user (after the ticket locks are gone).
 
-use super::WsRelaySink;
-use crate::acp::AgentId;
+use super::{AcpEvent, EventSink, WsRelaySink};
+use crate::acp::{AgentId, SessionId};
 
 impl WsRelaySink {
+    /// Broadcast `acp:permission_resolved` to every subscriber of `session_id`
+    /// and re-derive its chat activity, so open UIs clear the approval card and
+    /// thread status leaves `needs_you` live (whether answered from another UI
+    /// client or Troupe MCP).
+    pub fn notify_permission_resolved(
+        &self,
+        agent_id: &AgentId,
+        session_id: &str,
+        request_id: &str,
+        answered_by: Option<String>,
+    ) {
+        let event = crate::acp::events::PermissionResolvedEvent {
+            agent_id: agent_id.clone(),
+            session_id: SessionId(session_id.to_string()),
+            request_id: request_id.to_string(),
+            answered_by,
+        };
+        if let Ok(payload) = serde_json::to_value(&event) {
+            self.emit(&AcpEvent {
+                sid: Some(session_id.to_string()),
+                type_: crate::acp::events::EVENT_PERMISSION_RESOLVED,
+                payload,
+            });
+        }
+        self.refresh_chat_activity(session_id);
+    }
     /// Release the pending permissions, questions, elicitations and MCP
     /// installs of `session_id`: all of them, or with `agent_id` (a turn
     /// cancel) only that agent's, so an orchestrated subagent's prompts

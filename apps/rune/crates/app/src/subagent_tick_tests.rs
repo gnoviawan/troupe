@@ -1,6 +1,7 @@
 //! Running subagents' timers in the chats on screen (`subagent_tick`): a quiet chat still
 //! repaints each turnover; Quick Chat covers the workspace; every split pane's chat counts; a
-//! page or launcher that hides the chat stops its tick; and an agent with no icon wears `Bot`.
+//! page or launcher that hides the chat stops its tick; an agent with no icon wears `Bot`; and
+//! the web's CPU canvas draws every frame of a running turn (#2523).
 
 use client::ws::Output;
 use model::acp::Event;
@@ -196,6 +197,7 @@ fn the_ssh_workspace_over_a_quick_chat_stops_its_tick() {
             client_instance_id: "client".into(),
             seed: 0,
             host_local: Some(client::HostLocalCredential::new(|| None)),
+            device: None,
         });
         s.ssh.model.workspace_open = true;
         true
@@ -250,4 +252,38 @@ fn a_hidden_window_stops_the_tick_until_it_shows_again() {
     rt.set_live_visible(true);
     assert!(poll(&mut rt, 2.02), "the visibility wake's poll reads the turned-over timer");
     assert!(rt.state.subagent_clock_tick(2.03, true).1.is_some(), "and the tick resumes");
+}
+
+/// The web client's CPU canvas refuses a frame only the GPU draws and leaves the last one up
+/// (`rune::render::cpu_boot::Scene::needs_gpu`). A turn that runs subagents shows the composer's
+/// beam, the rows' spinners and timers and the status pill for as long as they run: one frame it
+/// refused froze the page on the frame before Send until they all ended (#2523).
+#[test]
+fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
+    let mut rt = chat_at((1280.0, 800.0));
+    rt.set_srgb_blend(true);
+    ask(&mut rt, prompt("chat-1"));
+    ask(&mut rt, running("chat-1", "a", 2_000.0));
+    ask(&mut rt, running("chat-1", "b", 1_000.0));
+    for _ in 0..20 {
+        rt.frame(0.05);
+    }
+    assert!(elapsed(&rt, "a").is_some(), "the running row is on screen");
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.ends_with("-beam"))),
+        "the running turn's composer shows its beam"
+    );
+    // The web build keeps the chevrons upright and swaps their glyphs (`ui::chat::turn::TURNS`);
+    // natively they turn in a turned layer. Count those as the web draws them.
+    let mut instances = rt.instances.clone();
+    if ui::chat::turn::TURNS {
+        for i in instances.iter_mut().filter(|i| i.kind() == Some(rune::render::Kind::Layer)) {
+            i.border[1] = 0.0;
+        }
+    }
+    let refused = rune::render::cpu_boot::Scene::new(&instances, &rt.text.atlas, &rt.images, (1280, 800), rt.clear_color())
+        .srgb_blend(rt.srgb_blend())
+        .fade_stops(rt.fade_stops())
+        .needs_gpu();
+    assert_eq!(refused, None, "the CPU canvas would leave the frame before Send up");
 }

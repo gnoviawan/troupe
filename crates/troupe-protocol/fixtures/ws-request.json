@@ -263,6 +263,15 @@
       "limit": 2
     }
   },
+  "get_session_payload_before": {
+    "id": "req-41",
+    "type": "get_session_payload_before",
+    "payload": {
+      "sessionId": "sess-b9ac9edb",
+      "beforeSeq": 62,
+      "limit": 2
+    }
+  },
   "import_agent_session": {
     "id": "req-58",
     "type": "import_agent_session",
@@ -845,6 +854,34 @@
     "type": "pairing.create",
     "payload": {
       "access": "view-only"
+    }
+  },
+  "devices.list": {
+    "id": "req-devices-list",
+    "type": "devices.list",
+    "payload": {}
+  },
+  "devices.revoke": {
+    "id": "req-devices-revoke",
+    "type": "devices.revoke",
+    "payload": {
+      "deviceId": "device-a"
+    }
+  },
+  "devices.approve": {
+    "id": "req-devices-approve",
+    "type": "devices.approve",
+    "payload": {
+      "deviceId": "device-pending",
+      "approvalCode": "123456",
+      "access": "full-control"
+    }
+  },
+  "devices.reject": {
+    "id": "req-devices-reject",
+    "type": "devices.reject",
+    "payload": {
+      "deviceId": "device-pending"
     }
   }
 }

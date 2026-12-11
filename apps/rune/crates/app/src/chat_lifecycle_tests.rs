@@ -148,6 +148,18 @@ fn the_reconnect_pill_and_the_prompt_recheck_wait_out_the_grace() {
 }
 
 #[test]
+fn a_host_offline_link_says_host_offline_not_reconnecting() {
+    let mut rt = chat();
+    set(&mut rt, |s| s.status = client::link::Status::HostOffline);
+    let (changed, _) = tick(&mut rt, 10.0);
+    assert!(changed, "host offline shows the pill at once");
+    assert!(present(&rt, "chat-transport-chat-1"));
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Host offline"), "{tree}");
+    assert!(!tree.contains("Reconnecting"), "{tree}");
+}
+
+#[test]
 fn a_chat_on_a_replaced_agent_version_offers_a_new_chat() {
     let mut rt = chat();
     set(&mut rt, |s| {

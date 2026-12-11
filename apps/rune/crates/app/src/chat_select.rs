@@ -5,7 +5,7 @@
 use rune::{Drag, El, Phase, Tx};
 use theme::Tokens;
 use ui::chat::MessageSheet;
-use ui::mobile;
+use ui::{icon_swap, mobile};
 
 use crate::State;
 
@@ -13,6 +13,15 @@ use crate::State;
 pub const MESSAGE_SHEET: &str = "message-actions";
 /// Select-text mode, on the overlay stack so Escape and system back leave it.
 pub const MESSAGE_SELECT: &str = "message-select";
+/// The sheet Copy row holds its tick this long before the sheet closes (`SHEET_COPY_TICK_MS`).
+const SHEET_COPY_TICK: f64 = 0.4;
+
+/// The sheet Copy row's tick: `copied` while it shows, closing at this frame-clock second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SheetCopy {
+    pub close: f64,
+    pub copied: bool,
+}
 
 /// Where the visible chat's Notes list and its cards were laid out (`[x, y, w, h]`).
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +68,24 @@ impl State {
     pub(crate) fn open_message_sheet(&mut self, sheet: MessageSheet) {
         log::info!("[chat] message actions sheet opened");
         self.chat.selection.sheet = Some(sheet);
+        self.chat.selection.sheet_copy = None;
         self.overlays.open(MESSAGE_SHEET);
+    }
+
+    /// Each frame: the sheet Copy row shows its tick for `SHEET_COPY_TICK`, then the sheet
+    /// closes (`handleCopy`); a sheet closed another way lets the timer go.
+    pub(crate) fn message_sheet_tick(&mut self, now: f64) -> bool {
+        let Some(copy) = self.chat.selection.sheet_copy else { return false };
+        if !self.overlays.is_open(MESSAGE_SHEET) {
+            self.chat.selection.sheet_copy = None;
+            return true;
+        }
+        if now < copy.close {
+            return false;
+        }
+        self.chat.selection.sheet_copy = None;
+        self.close(MESSAGE_SHEET);
+        true
     }
 
     /// The sheet's "Select text": select mode on its message, with all its text selected so
@@ -96,7 +122,14 @@ impl State {
     pub(crate) fn selection_note_drag(&mut self, d: &Drag, tx: &mut Tx) {
         let point = d.window_point();
         match d.phase {
-            Phase::Down => self.chat.selection.note_drag = Some(NoteDrag::default()),
+            Phase::Down => {
+                // As a press in its pane would: the Notes panel shows that chat's notes, so the
+                // drop lands among the cards of the chat the selection came from.
+                if let Some(session) = self.chat.selection.held.as_ref().map(|h| h.session.clone()) {
+                    self.focus_chat_pane(&session);
+                }
+                self.chat.selection.note_drag = Some(NoteDrag::default());
+            }
             Phase::Move => {
                 let zone = self.chat.selection.note_zone.borrow().clone();
                 let Some(drag) = self.chat.selection.note_drag.as_mut() else { return };
@@ -138,19 +171,27 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
     let Some(sheet) = s.chat.selection.sheet.clone() else { return };
     let lenses = crate::chat_view::lenses();
     let copy = sheet.clone();
-    let mut rows = vec![mobile::sheet_row(t, glyph("Copy"), "Copy", false).key("message-sheet-copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
-        tx.copy(copy.text.clone());
-        s.close(MESSAGE_SHEET);
+    let copied = s.chat.selection.sheet_copy.is_some_and(|copy| copy.copied);
+    let (copy_glyph, copy_state, copy_ink) = if copied { (glyph("Check"), "copied", t.colors.success) } else { (glyph("Copy"), "copy", t.colors.foreground) };
+    let copy_label = if copied { "Copied" } else { "Copy" };
+    let copy_icon = icon_swap(copy_glyph, copy_state, 16.0, copy_ink).a11y_hidden();
+    let mut rows = vec![mobile::sheet_row_icon(t, copy_icon, copy_label, false).key("message-sheet-copy").on_press(move |s: &mut State, tx: &mut Tx| {
+        if !copy.text.is_empty() {
+            tx.copy(copy.text.clone());
+        }
+        let close = tx.clock() + SHEET_COPY_TICK;
+        s.chat.selection.sheet_copy = Some(SheetCopy { close, copied: !copy.text.is_empty() });
+        tx.wake_at(close);
     })];
     let select = sheet.clone();
-    rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press_tx(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
+    rows.push(mobile::sheet_row(t, glyph("Type"), "Select text", false).key("message-sheet-select").on_press(move |s: &mut State, tx: &mut Tx| s.start_message_select(&select, tx)));
     if s.keeps_notes(&sheet.session) && !sheet.excerpt.text.is_empty() {
         let save = sheet.clone();
         rows.push(mobile::sheet_row(t, glyph("Note"), "Save to Notes", false).key("message-sheet-save-note").on_press(move |s: &mut State| s.save_sheet_message(&save)));
     }
     if let Some(typed) = sheet.edit.clone() {
         let session = sheet.session.clone();
-        rows.push(mobile::sheet_row(t, glyph("Edit"), "Edit", false).key("message-sheet-edit").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        rows.push(mobile::sheet_row(t, glyph("Edit"), "Edit", false).key("message-sheet-edit").on_press(move |s: &mut State, tx: &mut Tx| {
             s.close(MESSAGE_SHEET);
             (lenses.edit_message)(s, &session, typed.clone(), tx);
         }));
@@ -205,7 +246,7 @@ pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State
     // A quick chat has no saver, so no Save to Notes chip (`onSaveNote` is undefined).
     let notes = s.keeps_notes(&held.session);
     let drag = (!phone && notes).then_some(|s: &mut State, d: &Drag, tx: &mut Tx| s.selection_note_drag(d, tx));
-    layer.push(ui::chat::selection::button(
+    crate::view::push_floating(layer, ui::chat::selection::button(
         t,
         at,
         phone,

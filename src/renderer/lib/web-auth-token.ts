@@ -1,3 +1,4 @@
+import './device-pairing'
 /**
  * Web auth token source of truth for the browser client (CAP-1 interim,
  * QA remediation Story 1).
@@ -23,6 +24,7 @@
  * persistence, terminal) inherits the warning.
  */
 
+import { getActiveHostBaseUrl, isSamePageOrigin } from './active-host-base'
 import { logFrontendError } from './log-api'
 
 const STORAGE_KEY = 'termul.webAuthToken'
@@ -69,6 +71,21 @@ function reportStorageFailure(operation: 'read' | 'write'): void {
  * cache holds the most recent fragment bootstrap, the authoritative source).
  */
 let sessionToken: string | null = null
+let sharedTokenMigrated = false
+
+/**
+ * Mark this browser as migrated to per-device credentials (or clear the flag on
+ * revocation/reset). While migrated, legacy shared tokens are cleared from
+ * storage and never persisted or sent.
+ */
+export function setSharedTokenMigrated(migrated: boolean): void {
+  sharedTokenMigrated = migrated
+  if (migrated) clearWebAuthToken()
+}
+
+export function isSharedTokenMigrated(): boolean {
+  return sharedTokenMigrated
+}
 
 /**
  * Resolve the current web auth token. Precedence: the `#token=` URL fragment
@@ -96,6 +113,7 @@ export function getWebAuthToken(): string | null {
     } catch {
       // Opaque origin — ignore.
     }
+    if (sharedTokenMigrated) return null
     // Persist so reloads and deep links keep working. Quota/SecurityError is
     // non-fatal: the session cache below keeps the token for THIS session;
     // reloads then need a fresh bootstrap link.
@@ -110,6 +128,7 @@ export function getWebAuthToken(): string | null {
     warnIfInsecureTransport()
     return fromUrl
   }
+  if (sharedTokenMigrated) return null
   try {
     // The session cache wins over storage: it holds the most recent fragment
     // bootstrap and survives a failed/absent persistence layer.
@@ -167,7 +186,7 @@ function warnIfInsecureTransport(): void {
  * (localStorage + session cache) so reloads and deep links keep working; a
  * storage failure is non-fatal (the session cache still applies). */
 export function setWebAuthToken(token: string): void {
-  if (token.trim().length === 0) return
+  if (sharedTokenMigrated || token.trim().length === 0) return
   try {
     safeLocalStorage()?.setItem(STORAGE_KEY, token)
   } catch {
@@ -184,8 +203,14 @@ export function clearWebAuthToken(): void {
   safeLocalStorage()?.removeItem(STORAGE_KEY)
 }
 
-/** The `Authorization` header to merge into gated REST calls (absent when no token). */
-export function authHeader(): Record<string, string> | undefined {
+/**
+ * The `Authorization` header to merge into gated REST calls (absent when no
+ * token, or when targeting a non-page-origin saved host route so the page
+ * origin's legacy bearer token is never leaked to another saved host).
+ */
+export function authHeader(targetBaseUrl?: string | null): Record<string, string> | undefined {
+  const target = targetBaseUrl ?? getActiveHostBaseUrl()
+  if (target && !isSamePageOrigin(target)) return undefined
   const token = getWebAuthToken()
   return token ? { Authorization: `Bearer ${token}` } : undefined
 }

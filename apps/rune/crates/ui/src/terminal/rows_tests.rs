@@ -11,12 +11,13 @@ use super::{Metrics, Palette, RowCache, Screen, keys, screen, status_gutter, vis
 struct S {
     term: Term,
     cache: RefCell<RowCache>,
+    screen_reader: bool,
 }
 
 fn view(s: &S, _: &mut Cx<S>) -> El {
     let t = theme::tokens("termul", true);
     let m = Metrics::new(super::FONT_SIZE, super::LINE_HEIGHT);
-    let shown = Screen { term: &s.term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false };
+    let shown = Screen { term: &s.term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false, screen_reader: s.screen_reader };
     let palette = Palette::new(t);
     rune::row()
         .child(status_gutter("term", &shown, &palette, &m, super::PAD[0]))
@@ -26,7 +27,7 @@ fn view(s: &S, _: &mut Cx<S>) -> El {
 fn runtime(bytes: &[u8]) -> Runtime<S> {
     let mut term = Term::new(40, 6);
     term.advance(bytes);
-    let mut rt = Runtime::new(S { term, cache: RefCell::default() }, view, (400.0, 200.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(S { term, cache: RefCell::default(), screen_reader: true }, view, (400.0, 200.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -41,7 +42,18 @@ fn rows_read_as_text_with_wide_cells_in_place() {
 }
 
 fn live(term: &Term) -> Screen<'_> {
-    Screen { term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false }
+    Screen { term, scrolled: 0, focused: true, blink_on: true, marks: &[], compact: false, screen_reader: true }
+}
+
+#[test]
+fn screen_reader_mode_off_hides_the_buffer_text() {
+    let mut term = Term::new(40, 6);
+    term.advance(b"red plain\r\nsecond");
+    let mut rt = Runtime::new(S { term, cache: RefCell::default(), screen_reader: false }, view, (400.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let tree = format!("{:?}", rt.accessibility_tree());
+    assert!(!tree.contains("red plain"), "{tree}");
+    assert!(!tree.contains("second"), "{tree}");
 }
 
 #[test]
@@ -135,4 +147,21 @@ fn a_finished_command_shows_a_success_or_failure_dot_left_of_its_row() {
     }
     let t = theme::tokens("termul", true);
     assert_eq!((dots[0].fill, dots[1].fill), (t.colors.success, t.colors.destructive));
+}
+
+/// `command-separators.ts` with `.termul-command-separator`: a 1 px border-coloured line along
+/// the top of each separated row, the screen's full width, over the text.
+#[test]
+fn a_separated_row_draws_a_line_along_its_top() {
+    let a = "\x1b]133;A;termul\x07";
+    let rt = runtime(format!("{a}$ ls\r\nfile\r\n\r\n{a}$ ").as_bytes());
+    let m = Metrics::new(super::FONT_SIZE, super::LINE_HEIGHT);
+    let lines: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("term-separator-"))).collect();
+    assert_eq!(lines.len(), 1, "only the second prompt is separated");
+    let line = &lines[0];
+    assert_eq!(line.key.as_deref(), Some("term-separator-3"));
+    assert_eq!((line.rect[3], line.rect[2]), (1.0, 40.0 * m.cell_w), "1 px high, the full width");
+    let grid = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("term-grid")).expect("the grid").rect;
+    assert_eq!(line.rect[1] - grid[1], 3.0 * m.cell_h, "at the top of row 3");
+    assert_eq!(line.fill, theme::tokens("termul", true).colors.border, "in the border colour");
 }

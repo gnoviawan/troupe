@@ -197,6 +197,19 @@ pub fn rows(all: &[Heading], max_level: u8, collapsed: &BTreeSet<String>) -> Vec
     out
 }
 
+/// `buildOutlineModel`'s `parentKeys`: every heading at or above `max_level` whose next one
+/// there is deeper, hidden under a collapsed parent or not ("Collapse all" collapses these).
+#[must_use]
+pub fn parent_keys(all: &[Heading], max_level: u8) -> Vec<String> {
+    let filtered: Vec<&Heading> = all.iter().filter(|h| h.level <= max_level).collect();
+    filtered
+        .iter()
+        .enumerate()
+        .filter(|(i, h)| filtered.get(i + 1).is_some_and(|next| next.level > h.level))
+        .map(|(_, h)| h.key.clone())
+        .collect()
+}
+
 /// `formatDepthLabel`: `H1` for level one, `H1–H<n>` beyond it.
 #[must_use]
 pub fn depth_label(level: u8) -> String {

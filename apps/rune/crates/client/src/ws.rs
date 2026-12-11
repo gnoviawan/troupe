@@ -13,12 +13,14 @@ use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
 use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::{
-    AcpAuthenticatePayload, AcpAuthenticateReply, HistoryMode, SessionSnapshotEvent,
-    SessionSubscribeReply, WsError, WsErrorCode, WsEvent, WsEventType, WsReply, WsRequest,
-    WsRequestType, WsServerFrame, WsWatchName, WsWatchRevision,
+    AcpAuthenticatePayload, AcpRuntimePolicy, AuthChallenge, AuthDevice, AuthHost,
+    HistoryMode, Route, SessionSnapshotEvent, SessionSubscribeReply, WsError, WsErrorCode,
+    WsEvent, WsEventType, WsReply, WsRequest, WsRequestType, WsServerFrame, WsWatchName,
+    WsWatchRevision,
 };
 
 use crate::cursor::{Cursor, Held, HeldItem, Verdict};
+use crate::device::{DeviceAuthError, RefusalKind, device_refusal_kind};
 use crate::ledger::{Carrier, Ledger, is_in_progress_receipt};
 use crate::link::{LinkEffect, LinkEvent, LinkMachine, Liveness, Status};
 use crate::machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine, SocketEvent};
@@ -64,13 +66,38 @@ pub enum Command {
         kind: String,
         payload: Value,
     },
+    /// Cancel a pending device enrollment or rejected state: forget stored
+    /// device trust for the pending host and halt the socket.
+    CancelPendingDevice,
+    /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
+    RetryHost,
 }
 
 /// What the machine hands the app.
+/// The `authenticate` reply as the host answered it. Legacy answers carry only
+/// history and policy; a v2 device answer also carries the public host identity,
+/// the authenticated device projection, and its advertised routes. No credential
+/// material is part of this type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AuthenticatedReply {
+    pub history_mode: Option<HistoryMode>,
+    pub runtime_policy: Option<AcpRuntimePolicy>,
+    pub protocol_version: Option<u32>,
+    pub host: Option<AuthHost>,
+    pub device: Option<AuthDevice>,
+    pub routes: Option<Vec<Route>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
     Status(Status),
-    Authenticated(AcpAuthenticateReply),
+    Authenticated(AuthenticatedReply),
+    /// Device enrollment is pending host approval; polling continues.
+    /// `approval_code` is the six-digit human comparison code when returned at
+    /// enrollment.
+    DeviceWaiting {
+        approval_code: Option<String>,
+    },
     /// A session event in seq order, each seq once, or an agent-level event
     /// (`sid` null, `seq` 0).
     Event(WsEvent),
@@ -119,6 +146,36 @@ pub enum Output {
 }
 
 type Fx = Effects<Effect<Output>>;
+
+/// How long a signed-device client waits for `authChallenge` before treating
+/// the host as a pre-credential server. Mirrors the React transport.
+const DEVICE_CHALLENGE_WAIT_S: f64 = 2.0;
+/// Approval polling cadence while enrollment is pending.
+const DEVICE_APPROVAL_POLL_S: f64 = 1.0;
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthenticatedReplyWire {
+    history_mode: Option<HistoryMode>,
+    runtime_policy: Option<AcpRuntimePolicy>,
+    protocol_version: Option<u32>,
+    host: Option<AuthHost>,
+    device: Option<AuthDevice>,
+    routes: Option<Vec<Route>>,
+}
+
+impl From<AuthenticatedReplyWire> for AuthenticatedReply {
+    fn from(reply: AuthenticatedReplyWire) -> Self {
+        Self {
+            history_mode: reply.history_mode,
+            runtime_policy: reply.runtime_policy,
+            protocol_version: reply.protocol_version,
+            host: reply.host,
+            device: reply.device,
+            routes: reply.routes,
+        }
+    }
+}
+
 type WatchKey = (WsWatchName, String);
 
 /// Where one session's subscription stands on the current socket.
@@ -160,7 +217,8 @@ enum WatchSync {
 /// Why a request id is in flight on the current socket.
 #[derive(Clone, Debug, PartialEq)]
 enum Purpose {
-    Authenticate,
+    Authenticate { device: bool },
+    AuthStatus,
     Ping,
     Subscribe(String),
     Recover(String),
@@ -168,6 +226,26 @@ enum Purpose {
     Unwatch,
     Call(CallId),
     RawCall(CallId, String),
+}
+
+/// Signed-device handshake state. This is outside [`LinkMachine`] because the
+/// link only knows that authentication is in flight; this machine owns the
+/// challenge wait, approval polling and legacy fallback.
+#[derive(Clone, Debug, PartialEq)]
+enum AuthState {
+    Idle,
+    /// No challenge yet; at `deadline` authenticate with the legacy payload.
+    WaitingChallenge { socket: Attempt, deadline: f64 },
+    /// A signed authenticate is in flight.
+    Device { socket: Attempt, challenge: AuthChallenge },
+    /// Enrollment succeeded as pending; poll `get_auth_status` on this socket.
+    WaitingApproval {
+        socket: Attempt,
+        host_id: String,
+        next_poll: f64,
+    },
+    /// A legacy authenticate is in flight or authentication finished.
+    Legacy,
 }
 
 pub struct WsClient {
@@ -179,6 +257,11 @@ pub struct WsClient {
     sessions: BTreeMap<String, Session>,
     watches: BTreeMap<WatchKey, WatchSync>,
     ledger: Ledger<WsRequestType>,
+    auth: AuthState,
+    /// Host id of the active/last pending or rejected device-auth attempt so
+    /// `Command::CancelPendingDevice` stays scoped to this host even after the
+    /// socket closes and `auth` resets to `Idle`.
+    pending_device_host: Option<String>,
 }
 
 impl Machine for WsClient {
@@ -195,6 +278,7 @@ impl Machine for WsClient {
                 self.link_step(LinkEvent::Tick, now, &mut fx);
                 self.flush_calls(now, &mut fx);
                 self.retry_watches(now, &mut fx);
+                self.auth_tick(now, &mut fx);
             }
             Event::Socket(SocketEvent::Opened(s)) => {
                 self.link_step(LinkEvent::Opened(s), now, &mut fx)
@@ -203,7 +287,14 @@ impl Machine for WsClient {
                 if self.link.socket() == Some(socket) {
                     log::info!("[client] /ws closed (code {code:?})");
                 }
-                self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                if code == Some(crate::link::HOST_GOING_AWAY) {
+                    self.link_step(LinkEvent::HostGone(socket), now, &mut fx);
+                } else {
+                    self.link_step(LinkEvent::Closed(socket), now, &mut fx);
+                }
+                if self.link.socket() != Some(socket) {
+                    self.reset_auth(socket);
+                }
             }
             Event::Socket(SocketEvent::Text(s, text)) => {
                 if self.link.socket() == Some(s) {
@@ -229,6 +320,8 @@ impl WsClient {
             inflight: BTreeMap::new(),
             sessions: BTreeMap::new(),
             watches: BTreeMap::new(),
+            auth: AuthState::Idle,
+            pending_device_host: None,
         }
     }
 
@@ -243,6 +336,13 @@ impl WsClient {
         &self.link
     }
 
+    pub(crate) fn route_refused(&mut self, socket: Attempt, code: String, message: String, now: f64) -> Fx {
+        let mut fx = Effects::none();
+        self.link_step(LinkEvent::Opened(socket), now, &mut fx);
+        self.link_step(LinkEvent::AuthRefused { socket, code, message, fatal: true }, now, &mut fx);
+        fx
+    }
+
     fn link_step(&mut self, event: LinkEvent, now: f64, fx: &mut Fx) {
         for effect in self.link.step(event, now) {
             match effect {
@@ -252,22 +352,13 @@ impl WsClient {
                 }),
                 LinkEffect::Close(socket) => fx.push(Effect::Close { socket }),
                 LinkEffect::Authenticate(socket) => {
-                    let payload = AcpAuthenticatePayload {
-                        token: self.config.token.clone(),
-                        protocol_version: WS_PROTOCOL_VERSION,
-                        device_id: self.config.device_id.clone(),
-                        client_instance_id: self.config.client_instance_id.clone(),
-                        host_local_token: self.config.host_local.as_ref().and_then(HostLocalCredential::read),
-                    };
-                    let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
-                    self.send(
-                        socket,
-                        Purpose::Authenticate,
-                        WsRequestType::Authenticate,
-                        payload,
-                        None,
-                        fx,
-                    );
+                    if self.config.device.is_some() {
+                        let deadline = now + DEVICE_CHALLENGE_WAIT_S;
+                        self.auth = AuthState::WaitingChallenge { socket, deadline };
+                        fx.push(Effect::WakeAt(deadline));
+                    } else {
+                        self.send_legacy_authenticate(socket, fx);
+                    }
                 }
                 LinkEffect::Ping(socket) => {
                     self.send(
@@ -284,6 +375,146 @@ impl WsClient {
                 LinkEffect::Down => self.down(fx),
                 LinkEffect::Status(status) => fx.push(Effect::Output(Output::Status(status))),
             }
+        }
+    }
+
+    fn send_legacy_authenticate(&mut self, socket: Attempt, fx: &mut Fx) {
+        let payload = AcpAuthenticatePayload {
+            token: self.config.token.clone(),
+            protocol_version: WS_PROTOCOL_VERSION,
+            device_id: self.config.device_id.clone(),
+            client_instance_id: self.config.client_instance_id.clone(),
+            host_local_token: self.config.host_local.as_ref().and_then(HostLocalCredential::read),
+        };
+        let payload = serde_json::to_value(payload).unwrap_or(Value::Null);
+        self.auth = AuthState::Legacy;
+        self.send(
+            socket,
+            Purpose::Authenticate { device: false },
+            WsRequestType::Authenticate,
+            payload,
+            None,
+            fx,
+        );
+    }
+
+    /// Build and send the signed v2 authenticate for one pinned host challenge.
+    fn send_device_authenticate(&mut self, socket: Attempt, challenge: AuthChallenge, now: f64, fx: &mut Fx) {
+        let Some(device) = &self.config.device else {
+            return self.send_legacy_authenticate(socket, fx);
+        };
+        let _ = device.restore(&challenge.host_id);
+        let mut payload = match device.payload(&challenge, self.config.token.as_deref(), false) {
+            Ok(payload) => payload,
+            Err(DeviceAuthError::HostKeyChanged) => {
+                log::warn!("[client] host key changed for {}", challenge.host_id);
+                // A pairing fragment minted for another host is the mismatch: recovery discards
+                // that secret and keeps this host's saved credential (React's HostKeyChanged path
+                // only runs `clearInitialDevicePairing`); a stored-key mismatch clears this host.
+                self.pending_device_host =
+                    (!device.pairing_mismatches(&challenge)).then(|| challenge.host_id.clone());
+                self.link_step(
+                    LinkEvent::AuthRefused {
+                        socket,
+                        code: "HOST_KEY_CHANGED".into(),
+                        message: "the host key changed; pair this device again".into(),
+                        fatal: true,
+                    },
+                    now,
+                    fx,
+                );
+                return;
+            }
+            Err(error) => {
+                log::warn!("[client] signed device authentication unavailable: {error:?}");
+                self.link_step(
+                    LinkEvent::AuthRefused {
+                        socket,
+                        code: "DEVICE_AUTH_UNAVAILABLE".into(),
+                        message: "the device credential could not sign this challenge".into(),
+                        fatal: true,
+                    },
+                    now,
+                    fx,
+                );
+                return;
+            }
+        };
+        payload["protocolVersion"] = json!(WS_PROTOCOL_VERSION);
+        payload["clientInstanceId"] = json!(self.config.client_instance_id);
+        if payload.get("deviceId").is_none() {
+            payload["deviceId"] = json!(self.config.device_id);
+        }
+        self.pending_device_host = Some(challenge.host_id.clone());
+        // Not part of the signed transcript. The server compares it in
+        // constant time and grants host-local only to a direct loopback peer.
+        if let Some(token) = self.config.host_local.as_ref().and_then(HostLocalCredential::read) {
+            payload["hostLocalToken"] = json!(token);
+        }
+        self.auth = AuthState::Device {
+            socket,
+            challenge,
+        };
+        self.send(
+            socket,
+            Purpose::Authenticate { device: true },
+            WsRequestType::Authenticate,
+            payload,
+            None,
+            fx,
+        );
+    }
+
+    fn reset_auth(&mut self, socket: Attempt) {
+        let matches = match &self.auth {
+            AuthState::WaitingChallenge { socket: s, .. }
+            | AuthState::Device { socket: s, .. }
+            | AuthState::WaitingApproval { socket: s, .. } => *s == socket,
+            AuthState::Idle | AuthState::Legacy => false,
+        };
+        if matches {
+            self.auth = AuthState::Idle;
+        }
+    }
+
+    /// The challenge fallback timer and approval polling timer.
+    fn auth_tick(&mut self, now: f64, fx: &mut Fx) {
+        match self.auth.clone() {
+            AuthState::WaitingChallenge { socket, deadline } if now >= deadline => {
+                if self.link.socket() == Some(socket) {
+                    self.send_legacy_authenticate(socket, fx);
+                }
+            }
+            AuthState::WaitingApproval {
+                socket,
+                host_id: _,
+                next_poll,
+            } if now >= next_poll => {
+                let in_flight = self
+                    .inflight
+                    .values()
+                    .any(|purpose| matches!(purpose, Purpose::AuthStatus));
+                if !in_flight && self.link.socket() == Some(socket) {
+                    self.send(
+                        socket,
+                        Purpose::AuthStatus,
+                        WsRequestType::GetAuthStatus,
+                        json!({}),
+                        None,
+                        fx,
+                    );
+                }
+                self.auth = AuthState::WaitingApproval {
+                    socket,
+                    host_id: match &self.auth {
+                        AuthState::WaitingApproval { host_id, .. } => host_id.clone(),
+                        _ => String::new(),
+                    },
+                    next_poll: now + DEVICE_APPROVAL_POLL_S,
+                };
+                fx.push(Effect::WakeAt(now + DEVICE_APPROVAL_POLL_S));
+            }
+            _ => {}
         }
     }
 
@@ -417,6 +648,28 @@ impl WsClient {
                     }
                 }
             }
+            Command::CancelPendingDevice => {
+                if let Some(device) = &self.config.device {
+                    let target_host = match &self.auth {
+                        AuthState::WaitingApproval { host_id, .. } => Some(host_id.clone()),
+                        AuthState::Device { challenge, .. } => Some(challenge.host_id.clone()),
+                        _ => self.pending_device_host.clone(),
+                    };
+                    if let Some(host_id) = target_host {
+                        device.clear_host(&host_id);
+                    } else {
+                        device.clear_pending_pairing();
+                    }
+                }
+                self.pending_device_host = None;
+                self.auth = AuthState::Idle;
+                self.link_step(LinkEvent::Stop, now, fx);
+            }
+            Command::RetryHost => {
+                if matches!(self.link.state, crate::link::Link::HostOffline) {
+                    self.link_step(LinkEvent::Start, now, fx);
+                }
+            }
         }
     }
 
@@ -500,7 +753,7 @@ impl WsClient {
         let frame = match serde_json::from_str::<WsServerFrame>(text) {
             Ok(frame) => frame,
             Err(e) => {
-                if self.raw_event_frame(text, fx) {
+                if self.raw_event_frame(text, now, fx) {
                     return;
                 }
                 log::warn!("[client] unreadable /ws frame ({} bytes): {e}", text.len());
@@ -511,10 +764,10 @@ impl WsClient {
             WsServerFrame::Reply(reply) => self.reply(reply, now, fx),
             WsServerFrame::Batch(batch) => {
                 for event in batch.events {
-                    self.event(event, fx);
+                    self.event(event, now, fx);
                 }
             }
-            WsServerFrame::Event(event) => self.event(event, fx),
+            WsServerFrame::Event(event) => self.event(event, now, fx),
             WsServerFrame::Gap(gap) => self.session_item(&gap.sid, HeldItem::Gap, fx),
             WsServerFrame::Heartbeat(_) => {}
             WsServerFrame::Watch(frame) => self.watch_frame(frame, fx),
@@ -527,7 +780,7 @@ impl WsClient {
     /// Fallback for `/ws` frames whose event `type` is outside `WsEventType` (such as
     /// `browser_agent_tab`, `browser_stop_changed`, `browser_tab_updated`, `browser_tab_closed`).
     /// Also handles `"events"` batches that mix known and raw events without dropping the batch.
-    fn raw_event_frame(&mut self, text: &str, fx: &mut Fx) -> bool {
+    fn raw_event_frame(&mut self, text: &str, now: f64, fx: &mut Fx) -> bool {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
             return false;
         };
@@ -536,7 +789,7 @@ impl WsClient {
         {
             for item in events {
                 if let Ok(event) = serde_json::from_value::<WsEvent>(item.clone()) {
-                    self.event(event, fx);
+                    self.event(event, now, fx);
                 } else {
                     self.emit_raw_event(item, fx);
                 }
@@ -592,31 +845,30 @@ impl WsClient {
             return;
         };
         match purpose {
-            Purpose::Authenticate => match result {
+            Purpose::Authenticate { device } => match result {
                 Ok(payload) => {
-                    let reply = payload
-                        .and_then(|p| serde_json::from_value::<AcpAuthenticateReply>(p).ok())
-                        .unwrap_or(AcpAuthenticateReply {
-                            credential: None,
-                            history_mode: None,
-                            runtime_policy: None,
-                            protocol_version: None,
-                        });
-                    // The link may refuse a reply past the handshake budget;
-                    // report it only once the socket went live. `Up`
-                    // resubscribes with the negotiated history mode.
-                    let before = std::mem::replace(&mut self.history, reply.history_mode);
-                    let mut up = Effects::none();
-                    self.link_step(LinkEvent::AuthOk(socket), now, &mut up);
-                    if self.link.live() == Some(socket) {
-                        fx.push(Effect::Output(Output::Authenticated(reply)));
-                    } else {
-                        self.history = before;
+                    if device && !self.device_authenticated(socket, payload.clone(), now, fx) {
+                        return;
                     }
-                    fx.extend(up);
+                    self.finish_authenticated(socket, payload, now, fx);
                 }
                 Err(e) => {
-                    let fatal = [
+                    if device
+                        && let AuthState::Device { challenge, .. } = &self.auth
+                        && let Some(auth) = &self.config.device
+                    {
+                        auth.refused(&challenge.host_id, &e.code);
+                    }
+                    let refusal = device_refusal_kind(&e.code);
+                    if device && matches!(refusal, Some(RefusalKind::Pending)) {
+                        fx.push(Effect::Output(Output::DeviceWaiting {
+                            approval_code: None,
+                        }));
+                    }
+                    let fatal = matches!(
+                        refusal,
+                        Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)
+                    ) || [
                         WsErrorCode::Unauthorized,
                         WsErrorCode::ProtocolVersionMismatch,
                         WsErrorCode::InvalidClientIdentity,
@@ -632,6 +884,7 @@ impl WsClient {
                     self.link_step(refused, now, fx);
                 }
             },
+            Purpose::AuthStatus => self.auth_status_replied(socket, result, now, fx),
             Purpose::Ping | Purpose::Unwatch => {}
             Purpose::Subscribe(session_id) => self.subscribed(socket, session_id, result, fx),
             Purpose::Recover(session_id) => self.recovered(session_id, result, fx),
@@ -654,6 +907,170 @@ impl WsClient {
             }
             Purpose::RawCall(call, _) => {
                 fx.push(Effect::Output(Output::Reply { call, result }));
+            }
+        }
+    }
+
+    /// Enroll a signed device and decide whether authentication may finish.
+    /// False means the device is pending or was refused; the link must not go
+    /// live on this socket.
+    fn device_authenticated(
+        &mut self,
+        socket: Attempt,
+        payload: Option<Value>,
+        now: f64,
+        fx: &mut Fx,
+    ) -> bool {
+        let AuthState::Device { challenge, .. } = self.auth.clone() else {
+            return true;
+        };
+        let Some(raw) = payload else {
+            return true;
+        };
+        let host_matches = raw
+            .get("host")
+            .and_then(|host| {
+                Some((
+                    host.get("id")?.as_str()?,
+                    host.get("publicSpki")?.as_str()?,
+                ))
+            })
+            .is_none_or(|(id, spki)| id == challenge.host_id && spki == challenge.public_spki);
+        if !host_matches {
+            self.link_step(
+                LinkEvent::AuthRefused {
+                    socket,
+                    code: "HOST_KEY_CHANGED".into(),
+                    message: "the authenticated host did not match its pinned key".into(),
+                    fatal: true,
+                },
+                now,
+                fx,
+            );
+            return false;
+        }
+        if let Some(device) = &self.config.device {
+            device.enrolled(&challenge.host_id, &raw);
+        }
+        let approval = raw
+            .get("device")
+            .and_then(|device| device.get("approval"))
+            .and_then(Value::as_str);
+        if approval == Some("pending") {
+            let approval_code = raw
+                .get("approvalCode")
+                .and_then(Value::as_str)
+                .filter(|code| !code.is_empty())
+                .map(str::to_owned);
+            let next_poll = now + DEVICE_APPROVAL_POLL_S;
+            self.pending_device_host = Some(challenge.host_id.clone());
+            self.auth = AuthState::WaitingApproval {
+                socket,
+                host_id: challenge.host_id,
+                next_poll,
+            };
+            fx.push(Effect::Output(Output::DeviceWaiting { approval_code }));
+            fx.push(Effect::WakeAt(next_poll));
+            return false;
+        }
+        true
+    }
+
+    /// The shared successful-authenticate path for legacy and approved signed devices.
+    fn finish_authenticated(
+        &mut self,
+        socket: Attempt,
+        payload: Option<Value>,
+        now: f64,
+        fx: &mut Fx,
+    ) {
+        let reply: AuthenticatedReply = payload
+            .and_then(|p| serde_json::from_value::<AuthenticatedReplyWire>(p).ok())
+            .unwrap_or_default()
+            .into();
+        // The link may refuse a reply past the handshake budget; report it only
+        // once the socket went live. `Up` resubscribes with the negotiated mode.
+        let before = std::mem::replace(&mut self.history, reply.history_mode);
+        let mut up = Effects::none();
+        self.link_step(LinkEvent::AuthOk(socket), now, &mut up);
+        if self.link.live() == Some(socket) {
+            self.pending_device_host = None;
+            fx.push(Effect::Output(Output::Authenticated(reply)));
+        } else {
+            self.history = before;
+        }
+        fx.extend(up);
+    }
+
+    fn halt_device_approval(&mut self, socket: Attempt, code: &str, now: f64, fx: &mut Fx) {
+        if let AuthState::WaitingApproval { host_id, .. } = &self.auth
+            && let Some(device) = &self.config.device
+        {
+            device.refused(host_id, code);
+        }
+        self.link_step(
+            LinkEvent::AuthRefused {
+                socket,
+                code: code.to_owned(),
+                message: "device approval was refused".into(),
+                fatal: true,
+            },
+            now,
+            fx,
+        );
+    }
+
+    /// Poll answers while a device is pending. Transport-shaped failures are not
+    /// approval decisions: they keep the credential and polling continues.
+    fn auth_status_replied(
+        &mut self,
+        socket: Attempt,
+        result: Result<Option<Value>, WsError>,
+        now: f64,
+        fx: &mut Fx,
+    ) {
+        let AuthState::WaitingApproval { host_id, .. } = self.auth.clone() else {
+            return;
+        };
+        match result {
+            Ok(payload) => {
+                let approval = payload
+                    .as_ref()
+                    .and_then(|p| p.get("approval"))
+                    .and_then(Value::as_str);
+                match approval {
+                    Some("pending") => {
+                        let next = now + DEVICE_APPROVAL_POLL_S;
+                        self.auth = AuthState::WaitingApproval {
+                            socket,
+                            host_id,
+                            next_poll: next,
+                        };
+                        fx.push(Effect::WakeAt(next));
+                    }
+                    Some("approved") => {
+                        // React closes here: the next fresh socket authenticates with
+                        // the enrolled credential and only then leaves the waiting gate.
+                        fx.push(Effect::Close { socket });
+                    }
+                    _ => self.halt_device_approval(socket, "DEVICE_REJECTED", now, fx),
+                }
+            }
+            Err(error) => {
+                let terminal = device_refusal_kind(&error.code).is_some_and(|kind| {
+                    matches!(kind, RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)
+                });
+                if terminal {
+                    self.halt_device_approval(socket, &error.code, now, fx);
+                } else {
+                    let next = now + DEVICE_APPROVAL_POLL_S;
+                    self.auth = AuthState::WaitingApproval {
+                        socket,
+                        host_id,
+                        next_poll: next,
+                    };
+                    fx.push(Effect::WakeAt(next));
+                }
             }
         }
     }
@@ -840,7 +1257,23 @@ impl WsClient {
         }
     }
 
-    fn event(&mut self, event: WsEvent, fx: &mut Fx) {
+    fn event(&mut self, event: WsEvent, now: f64, fx: &mut Fx) {
+        if event.kind == WsEventType::AuthRequired {
+            return;
+        }
+        if event.kind == WsEventType::AuthChallenge {
+            let Ok(challenge) = serde_json::from_value::<AuthChallenge>(event.payload) else {
+                log::warn!("[client] unreadable authChallenge frame");
+                return;
+            };
+            if let AuthState::WaitingChallenge { socket, .. } = self.auth
+                && self.link.socket() == Some(socket)
+                && self.config.device.is_some()
+            {
+                self.send_device_authenticate(socket, challenge, now, fx);
+            }
+            return;
+        }
         match event.sid.clone() {
             Some(sid) if event.seq > 0 => self.session_item(&sid, HeldItem::Event(event), fx),
             _ => fx.push(Effect::Output(Output::Event(event))),

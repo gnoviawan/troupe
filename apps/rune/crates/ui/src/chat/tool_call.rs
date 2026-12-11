@@ -124,6 +124,12 @@ fn diff_stat(tool: &Object) -> Option<(usize, usize)> {
 }
 
 /// `describeToolCall`: the verb, what the call acted on, and its trailing meta.
+/// `text` on one line: a heredoc command's newlines would otherwise lay out as lines the
+/// collapsed row clips but still makes room for. Same byte length, so spans stay put.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
+}
+
 pub fn describe(tool: &Object) -> Summary {
     let input = tool.get("rawInput");
     let title = tool.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
@@ -356,7 +362,7 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
     let c = &t.colors;
     let mut body = text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap();
     if let Some(lang) = lang {
-        let highlights = crate::markdown::recut(words, rune_kit::syntax::builtin(Some(lang), words));
+        let highlights = crate::markdown::recut(words, rune_kit::syntax::Highlighter::builtin().highlight(Some(lang), words).to_vec());
         body = body.spans(crate::markdown::syntax_theme(t).spans(&highlights, 0));
     }
     col()
@@ -399,6 +405,7 @@ fn plain_text(t: &Tokens, words: &str) -> El {
 struct Media<'a, S> {
     images: Option<&'a crate::markdown::Images>,
     open: Option<&'a super::attachments::OnImageOpen<S>>,
+    clips: Option<&'a super::playable::Clips<S>>,
 }
 
 // By hand: a derive would ask `S: Copy`, but only references are copied.
@@ -434,7 +441,7 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                 // card or embedded text.
                 _ => {
                     let items = model::chat_media::attachments(std::slice::from_ref(block));
-                    super::attachments::media_blocks(t, key, &items, media.images, media.open)
+                    super::attachments::media_blocks(t, key, &items, media.images, media.open, media.clips)
                 }
             }
         }
@@ -473,7 +480,7 @@ pub struct Actions<S> {
 
 /// What the reader set on this card (its result open, and which diffs show in full) and what
 /// the chat knows beside the call.
-pub struct Shown<'a> {
+pub struct Shown<'a, S> {
     pub open: bool,
     pub expanded: &'a dyn Fn(usize) -> bool,
     /// Arrival to the settle the view saw (`endedAt - timestamp`); None for a call loaded settled.
@@ -484,10 +491,16 @@ pub struct Shown<'a> {
     pub now: f64,
     /// Pictures for image results, from the chat's image cache.
     pub images: Option<&'a crate::markdown::Images>,
+    /// The other MCP server this call ran on, when the row should use that server's icon.
+    pub mcp_server: Option<String>,
+    /// That server's resolved icon, when the host has one and it has decoded.
+    pub mcp_image: Option<rune::Image>,
+    /// Inline video and audio in a tool result.
+    pub clips: Option<&'a super::playable::Clips<S>>,
 }
 
 /// The card for `tool` keyed `key`.
-pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Shown, actions: Actions<S>) -> El {
+pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Shown<S>, actions: Actions<S>) -> El {
     let c = &t.colors;
     let items = content(tool);
     let has_diff = items.iter().any(is_diff);
@@ -533,17 +546,22 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     // turns (the runtime holds it still under reduced motion and off screen).
     let mark = match in_background {
         Some(_) => crate::Spinner::new().size(13.0).decorative().build(c.muted_foreground, false).key(format!("{key}-spinner")),
-        None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+        None => match shown.mcp_server.as_deref().and_then(|name| {
+            crate::composer::connectors::server_logo(t, name, shown.mcp_image.as_ref(), 14.0)
+        }) {
+            Some(mark) => mark,
+            None => icon(glyph(tool), 13.0).color(if failed { c.destructive } else { c.muted_foreground }),
+        },
     };
     let mut line = row().grow(1.0).min_w(0.0).min_h(28.0).gap(8.0).items_center().child(mark);
     let (words, hover, name) = if let Some(bg) = in_background {
         let what = bg.command.as_deref().unwrap_or(&summary.primary);
         let shown = format!("Running in background {what}");
         let spans = vec![rune::Span::new(shown.len() - what.len(), shown.len()).color(c.foreground).weight(500.0)];
-        let words = text(shown.clone()).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0);
+        let words = text(one_line(&shown)).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0);
         (words, bg.command.clone().unwrap_or_else(|| label.clone()), shown)
     } else if running {
-        (crate::shimmer_text(t, format!("{label}\u{2026}"), font, false).min_w(0.0), label.clone(), label.clone())
+        (crate::shimmer_text(t, format!("{}\u{2026}", one_line(&label)), font, false).min_w(0.0), label.clone(), label.clone())
     } else {
         let mut spans = Vec::new();
         let mut shown = String::new();
@@ -554,7 +572,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         let start = shown.len();
         shown.push_str(&summary.primary);
         spans.push(rune::Span::new(start, shown.len()).color(if failed { c.destructive } else { c.foreground }).weight(500.0));
-        (text(shown).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0), label.clone(), label.clone())
+        (text(one_line(&shown)).font(font).color(c.muted_foreground).spans(spans).single_line().truncate().min_w(0.0), label.clone(), label.clone())
     };
     // `title={label}` on the truncating span: the whole label on hover.
     line = line.child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(hover).child(words));
@@ -567,7 +585,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         }
     }
     if has_detail {
-        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        line = line.key(format!("{key}-toggle")).role("button").label(name).focusable(true).on_press(move |s: &mut S, tx: &mut rune::Tx| {
             (actions.toggle)(s);
             // `CollapseExpandMotion motion="chat"`: the result opens and shuts on the 250 ms tween.
             super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
@@ -602,7 +620,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     }
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
-            let media = Media { images: shown.images, open: actions.open_image.as_ref() };
+            let media = Media { images: shown.images, open: actions.open_image.as_ref(), clips: shown.clips };
             detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
@@ -615,9 +633,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
             vec![result_block(t, &words, lang)]
         };
         body = body.child(
+            // No `w_full`: a full width plus the 16 pt inset ran every open result 16 pt past
+            // the column. A column child stretches to what the margin leaves.
             col()
                 .key(format!("{key}-detail"))
-                .w_full()
+                .min_w(0.0)
                 .ml(16.0)
                 .gap(6.0)
                 .px(8.0)
@@ -646,7 +666,7 @@ fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
         let spans = vec![rune::Span::new(shown.len() - words.len(), shown.len()).color(c.foreground).weight(500.0)];
         text(shown).font(font).color(c.muted_foreground).spans(spans).wrap()
     };
-    col().key(format!("{key}-answer")).w_full().ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
+    col().key(format!("{key}-answer")).min_w(0.0).ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
 }
 
 /// `ACTIVITY_PHRASES`: the one and many forms of each category, in `ACTIVITY_CATEGORY_RULES`

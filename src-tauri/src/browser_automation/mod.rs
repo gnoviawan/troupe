@@ -18,7 +18,6 @@
 pub mod budgets;
 pub mod core;
 pub mod engine;
-#[cfg(unix)]
 pub mod hosted;
 
 #[cfg(test)]
@@ -279,19 +278,16 @@ pub async fn destroy_tab(label: &str) {
 }
 
 /// The owning `(session_id, project_id)` of a live agent tab, if any.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn agent_tab_owner(label: &str) -> Option<(String, String)> {
     browser_host().and_then(|host| host.agent_tab_owner(label))
 }
 
 /// The current view of tab `label`, if the host knows it.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn tab_view(label: &str) -> Option<TabView> {
     browser_host().and_then(|host| host.tab_view(label))
 }
 
 /// The console page of pane browser tab `label`, when a host is registered.
-#[cfg_attr(windows, allow(dead_code, reason = "the browser pane socket is unix-only"))]
 pub async fn tab_console(label: &str, cursor: u64, limit: usize) -> Result<TabConsolePage, String> {
     match browser_host() {
         Some(host) => host.tab_console(label, cursor, limit).await,
@@ -300,13 +296,11 @@ pub async fn tab_console(label: &str, cursor: u64, limit: usize) -> Result<TabCo
 }
 
 /// Whether the user stopped `session_id`'s agent browsing.
-#[cfg_attr(windows, allow(dead_code))]
 pub fn session_stopped(session_id: &str) -> bool {
     browser_host().is_some_and(|host| host.session_stopped(session_id))
 }
 
 /// The browser pane's answer to the script dialog blocking `label`.
-#[cfg_attr(windows, allow(dead_code))]
 pub async fn answer_tab_dialog(
     label: &str,
     dialog_id: u64,

@@ -18,6 +18,7 @@ pub(crate) fn config() -> Config {
         client_instance_id: "tab-1".into(),
         seed: 7,
         host_local: None,
+        device: None,
     }
 }
 
@@ -731,6 +732,7 @@ fn each_authenticate_reads_the_host_local_credential_again() {
             let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
             Some(format!("credential-{n}"))
         })),
+        device: None,
         ..config()
     });
     host.connect();

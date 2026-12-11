@@ -151,6 +151,24 @@ fn created_at(entry: &Object) -> Option<f64> {
     entry.get("createdAt").and_then(Value::as_f64)
 }
 
+/// `foldEntries`' rows: each entry the fold keeps, in input order, with its chain oldest
+/// first (its ancestors, then itself). A session a continuer absorbs gets no row of its own;
+/// a cycle member keeps its row and absorbs nobody.
+#[must_use]
+pub fn fold_rows(entries: &[Object]) -> Vec<Vec<String>> {
+    let refs: Vec<&Object> = entries.iter().collect();
+    let ix = ChainIndex::new(&refs);
+    entries
+        .iter()
+        .filter_map(id_of)
+        .filter(|id| {
+            ix.cycle_members.contains(id)
+                || ix.continuer_of.get(id).is_none_or(|next| ix.cycle_members.contains(next))
+        })
+        .map(|id| ix.ancestors(id).into_iter().chain([id]).map(str::to_owned).collect())
+        .collect()
+}
+
 /// `projectScopedMembers`: the chain among the project's own Troupe-created
 /// sessions, so an edge into another project is never followed.
 pub(crate) fn project_scoped_members(entries: &[Object], id: &str) -> Vec<String> {

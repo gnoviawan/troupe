@@ -163,7 +163,7 @@ fn escape_a_drop_outside_the_panes_or_a_fullscreen_pane_places_nothing_and_opens
     let before = rt.state.workspace.root().clone();
     let to = at(&rt, &format!("pane-content-{pane}"), 0.9, 0.5);
     drag(&mut rt, "rail-chat-chat-1", to, |rt| {
-        rt.physical_input(PhysicalInput::Key { key: PhysicalKeyCode::Escape, mods: Mods::default(), pressed: true, repeat: false });
+        rt.physical_input(PhysicalInput::Key { key: PhysicalKeyCode::Escape, mods: Mods::default(), pressed: true, repeat: false, text: None, consumed_mods: Mods::default() });
         rt.frame(0.016);
         assert!(rt.state.workspace.chat_drag.is_none(), "Escape ends the drag");
     });

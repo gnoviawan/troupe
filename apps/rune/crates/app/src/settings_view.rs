@@ -35,6 +35,8 @@ pub struct SettingsUi {
     /// The select whose menu is open.
     pub select: Option<&'static str>,
     pub search: TextEdit,
+    /// The row a search jump marks and when the mark ends (`data-settings-target`).
+    pub target: Option<(&'static str, f64)>,
     pub shortcut_filter: TextEdit,
     /// Disclosures the user opened ("terminal-advanced", "agents-limits").
     pub open: Vec<&'static str>,
@@ -60,7 +62,7 @@ pub(crate) enum Window {
 }
 
 impl Window {
-    fn pages(self) -> &'static [Page] {
+    pub(crate) fn pages(self) -> &'static [Page] {
         match self {
             Window::App => &APP_PAGES,
             Window::Project => &PROJECT_PAGES,
@@ -94,12 +96,20 @@ impl State {
         }
     }
 
-    fn pick_page(&mut self, w: Window, id: &'static str) {
+    pub(crate) fn pick_page(&mut self, w: Window, id: &'static str) {
         log::info!("[settings] page {id}");
         match w {
             Window::App => {
+                // Selecting About again keeps the mounted page as it is (React re-renders the same
+                // `ServerSection`): a ready pairing code and its access choice stay.
+                if self.settings_ui.page == Some("about") && id == "about" {
+                    return;
+                }
+                if self.settings_ui.page == Some("about") && id != "about" {
+                    self.device_trust_left_about();
+                }
                 self.settings_ui.page = Some(id);
-                self.keys.recording = None;
+                self.stop_recording();
                 self.settings_page_opened();
             }
             Window::Project => {
@@ -119,8 +129,12 @@ impl State {
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
     pub fn open_settings(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
+        if self.settings_ui.page == Some("about") && id != Some("about") && self.overlays.is_open(APP) {
+            self.device_trust_left_about();
+        }
         self.settings_ui.page = id.and_then(|id| APP_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
+        self.settings_ui.target = None;
         self.settings_ui.shortcut_filter = TextEdit::new("");
         log::info!("[settings] open {}", self.settings_ui.page.unwrap_or("preferences"));
         self.settings_page_opened();
@@ -134,6 +148,9 @@ impl State {
 
     /// Reads what the shown page lists, once per window.
     pub(crate) fn settings_page_opened(&mut self) {
+        if self.settings_page().id == "preferences" {
+            self.push_refresh_env();
+        }
         if self.settings_page().id == crate::settings_mcp::PAGE {
             self.mcp_page_opened();
         }
@@ -162,11 +179,16 @@ impl State {
             let root = self.active_project().and_then(|p| p.path.clone()).unwrap_or_default();
             self.fetch_skills_for(root);
         }
+        if self.settings_page().id == "terminal" {
+            self.fetch_shells();
+        }
     }
 
     pub fn close_settings(&mut self) {
-        self.keys.recording = None;
+        self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
+        self.device_trust_close_settings();
+        self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
         self.close(crate::settings_agents_custom::ADD_DIALOG);
         self.close(APP);
@@ -262,7 +284,11 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         .px(12.0)
         .pb(12.0);
     let mut last_group = None;
-    for page in w.pages() {
+    let searching = s.settings_searching();
+    if searching {
+        nav = nav.children(crate::settings_search::results(s, t, w, false));
+    }
+    for page in w.pages().iter().filter(|_| !searching) {
         if page.group != last_group {
             if let Some(group) = page.group {
                 nav = nav.child(
@@ -282,21 +308,9 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
             rail_row(t, format!("page-{id}"), page.label, page.icon, id == active).on_press(move |s: &mut State| s.pick_page(w, id)),
         );
     }
-    let search = ui::panel_field(t, &s.settings_ui.search, "Search settings...", false)
-        .key("settings-search")
-        .w_full()
-        .h(28.0)
-        .pl(30.0)
-        .on_edit(|s: &mut State| &mut s.settings_ui.search);
-    let search = row().key("settings-search-band").w_full().px(12.0).pt(4.0).pb(8.0).child(
-        row().key("field").w_full().child(search).child(
-            icon(glyph("Search"), 13.0)
-                .color(c.muted_foreground)
-                .pin(Some(11.0), None, Some(8.5), None)
-                .a11y_hidden(),
-        ),
-    );
-    let mut back = col().key("back-band").px(12.0).pb(4.0).gap(4.0).child(
+    let search = crate::settings_search::field(s, t, false);
+    // `flex-col gap-1 px-3`, then the search band's `md:pt-1`.
+    let mut back = col().key("back-band").px(12.0).gap(4.0).child(
         rail_row(t, "settings-back".into(), "Back to app", "ArrowLeft", false).on_press(move |s: &mut State| s.close_window(w)),
     );
     if let Some(subtitle) = subtitle(s, w) {
@@ -342,7 +356,11 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
         .gap(1.0)
         .px(12.0)
         .pb(8.0);
-    for page in w.pages() {
+    let searching = s.settings_searching();
+    if searching {
+        strip = strip.children(crate::settings_search::results(s, t, w, true));
+    }
+    for page in w.pages().iter().filter(|_| !searching) {
         let id = page.id;
         strip = strip.child(
             rail_item(t, format!("page-{id}"), page.label, page.icon, id == active)
@@ -374,6 +392,7 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                         .on_press(move |s: &mut State| s.close_window(w)),
                 ),
         )
+        .child(crate::settings_search::field(s, t, true))
         .child(row().key("strip-scroll").w_full().scroll_x().child(strip))
 }
 
@@ -397,21 +416,23 @@ fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f3
         column = column.child(ui::settings::header(t, page.label, page.description));
     }
     let width = column_width(window_w, phone);
-    let groups = ui::settings::page(width, || match page.owner {
-        Owner::Here if w == Window::Project => crate::project_settings_view::page(s, t, page.id, phone, layer),
-        Owner::Here => crate::settings_pages::page(s, t, page.id, phone, layer),
-        Owner::Later(unit) => vec![ui::settings::notice(
-            t,
-            "later",
-            &format!("This page is not in the Rune client yet; {unit} ports it. Open it in the web client meanwhile."),
-        )],
+    let groups = ui::settings::page(width, || {
+        ui::settings::marking(s.settings_target(), || match page.owner {
+            Owner::Here if w == Window::Project => crate::project_settings_view::page(s, t, page.id, phone, layer),
+            Owner::Here => crate::settings_pages::page(s, t, page.id, phone, layer),
+            Owner::Later(unit) => vec![ui::settings::notice(
+                t,
+                "later",
+                &format!("This page is not in the Rune client yet; {unit} ports it. Open it in the web client meanwhile."),
+            )],
+        })
     });
     let gap = if width >= ui::settings::SPLIT_FROM { 24.0 } else { 32.0 };
     log::debug!("[settings] page {} column {width} split {}", page.id, width >= ui::settings::SPLIT_FROM);
     column = column.child(col().key("groups").w_full().gap(gap).items_stretch().children(groups));
     ui::scroll_area(
         t,
-        "settings-page-scroll",
+        crate::settings_search::PAGE_SCROLL,
         row()
             .key("settings-page-pad")
             .w_full()
@@ -473,6 +494,8 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_mcp_dialog::paste_dialog(s, t, layer);
     crate::mcp_install_view::install_dialog(s, t, phone, height, layer);
     crate::settings_browser::clear_confirm(s, t, layer);
+    crate::device_trust_view::revoke_confirm(s, t, layer);
+    crate::push_view::move_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,
         "Reset all settings?",

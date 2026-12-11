@@ -49,6 +49,7 @@ fn ssh_workspace() -> Runtime<State> {
         client_instance_id: "client".into(),
         seed: 0,
         host_local: Some(HostLocalCredential::new(|| None)),
+        device: None,
     });
     s.ssh.model.select_profile(Some("p1"));
     let rt = runtime_with(s, (1280.0, 800.0));
@@ -676,6 +677,7 @@ fn the_desktop_launch_config_makes_ssh_available_only_with_its_host_local_creden
         client_instance_id: "i".into(),
         seed: 0,
         host_local: own.then(|| client::HostLocalCredential::new(|| Some("t".to_owned()))),
+        device: None,
     };
     let mut s = State::default();
     assert!(!s.ssh_available(), "no launch config yet");

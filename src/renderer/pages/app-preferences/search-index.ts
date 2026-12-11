@@ -16,6 +16,8 @@ const DESKTOP_ONLY_ANCHORS = new Set([
   rowId('release-channel')
 ])
 const WEB_ONLY_ANCHORS = new Set([
+  rowId('push-notifications'),
+  rowId('push-hide-content'),
   rowId('server-qr'),
   rowId('tunnel-address'),
   rowId('server-config'),
@@ -104,6 +106,20 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     description: 'Notify when an agent waits for your approval or an answer.',
     keywords: ['notification', 'approval', 'permission', 'question'],
     anchorId: rowId('notify-needs-you')
+  },
+  {
+    categoryId: 'preferences',
+    label: 'Push notifications on this device',
+    description: 'Receive Web Push alerts on this browser or installed PWA.',
+    keywords: ['push', 'notification', 'web push', 'phone', 'locked', 'background', 'alerts'],
+    anchorId: rowId('push-notifications')
+  },
+  {
+    categoryId: 'preferences',
+    label: 'Hide message content',
+    description: 'Show generic push alerts without chat titles or prompt text.',
+    keywords: ['push', 'privacy', 'hide', 'notification', 'content'],
+    anchorId: rowId('push-hide-content')
   },
   {
     categoryId: 'preferences',
@@ -432,6 +448,13 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     description: 'Automatically check for updates.',
     keywords: ['automatic', 'version', 'auto-update'],
     anchorId: rowId('auto-update')
+  },
+  {
+    categoryId: 'about',
+    label: 'Paired devices',
+    description: 'Approve, reject, or revoke devices paired with this Troupe host.',
+    keywords: ['devices', 'pair', 'approve', 'reject', 'revoke', 'trust', 'remote', 'phone'],
+    anchorId: rowId('paired-devices')
   },
   {
     categoryId: 'about',

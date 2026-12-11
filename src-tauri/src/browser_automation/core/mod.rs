@@ -119,11 +119,7 @@ impl DesktopBrowserHost {
     }
 
     /// A host over a windowless tab surface and its engine: the server's
-    /// Chromium (`browser_automation::hosted`), which runs on Unix only.
-    #[cfg_attr(
-        not(unix),
-        allow(dead_code, reason = "the hosted surface is Unix only")
-    )]
+    /// Chromium (`browser_automation::hosted`).
     pub(crate) fn hosted(
         surface: Arc<dyn TabSurface>,
         engine: Arc<dyn BrowserEngine>,

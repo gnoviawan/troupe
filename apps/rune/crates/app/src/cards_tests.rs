@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
-use crate::tests::{present, tap};
+use crate::tests::{arm_consents, present, tap};
 
 fn chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
@@ -178,6 +178,7 @@ fn browser_consent_sends_exactly_the_option_pressed_and_comes_back_when_refused(
     let mut rt = chat();
     consent_ticket(&mut rt);
     assert!(present(&rt, "browser-consent-host:ticket-1"), "the card shows over the composer");
+    arm_consents(&mut rt);
     tap(&mut rt, "browser-consent-allow_project");
     assert_eq!(
         sent(&rt.state, WsRequestType::RespondPermission),
@@ -242,4 +243,19 @@ fn an_elicitation_link_opens_only_after_the_user_confirms_it() {
     tap(&mut rt, "link-confirm-open");
     assert_eq!(rt.take_url_requests(), [url.to_owned()], "Open opens the link once");
     assert!(!present(&rt, "link-confirm-dialog"));
+}
+
+#[test]
+fn a_browser_consent_answer_pressed_before_the_card_armed_sends_nothing() {
+    let mut rt = chat();
+    consent_ticket(&mut rt);
+    tap(&mut rt, "browser-consent-allow_session");
+    assert!(sent(&rt.state, WsRequestType::RespondPermission).is_empty(), "too early: nothing sent");
+    assert!(present(&rt, "browser-consent-host:ticket-1"));
+    arm_consents(&mut rt);
+    tap(&mut rt, "browser-consent-allow_session");
+    assert_eq!(
+        sent(&rt.state, WsRequestType::RespondPermission),
+        [json!({ "agentId": "agent-1", "requestId": "host:ticket-1", "optionId": "allow_session" })]
+    );
 }

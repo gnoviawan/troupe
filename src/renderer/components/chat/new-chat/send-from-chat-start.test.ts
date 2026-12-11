@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { launchChat, writesRef, toastError, persistWrite } = vi.hoisted(() => ({
+const { launchChat, writesRef, toastError, persistWrite, deleteEmpty } = vi.hoisted(() => ({
+  deleteEmpty: vi.fn(async (): Promise<'deleted' | 'kept' | 'absent'> => 'deleted'),
   launchChat: vi.fn(),
   writesRef: { current: true },
   toastError: vi.fn(),
@@ -17,6 +18,10 @@ vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   serverAdmitsRemoteWrites: () => writesRef.current
 }))
 vi.mock('@/components/agents/launcher/launch-chat', () => ({ launchChat }))
+vi.mock('@/lib/acp-history-persistence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-history-persistence')>()),
+  deleteEmptySessionPayload: deleteEmpty
+}))
 
 import type { ContentBlock } from '@/lib/acp-api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
@@ -54,6 +59,7 @@ function send(): ReturnType<typeof sendFromChatStart> {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  deleteEmpty.mockResolvedValue('deleted')
   writesRef.current = true
   useProjectStore.setState({ activeProjectId: 'p1', projects: [project] } as never)
   const tabId = agentChatTabId('s1')
@@ -242,6 +248,21 @@ describe('sendFromChatStart', () => {
     } as never)
     started.reject(new Error('session/new failed'))
     await vi.waitFor(() => expect(deleteHistorySession).toHaveBeenCalledWith('s1'))
+  })
+
+  it('keeps the old chat when another client sent to it first (#2529)', async () => {
+    deleteEmpty.mockResolvedValue('kept')
+    useChatStartPickStore
+      .getState()
+      .setPick('s1', pick({ isolationMode: 'existing', existingWorktreeId: 'w1' }))
+    send()
+    launchChat.mock.calls[0]?.[0].onOpened('launch-1')
+    started.resolve('real-1')
+
+    await vi.waitFor(() => expect(deleteEmpty).toHaveBeenCalledWith('s1'))
+    expect(closeSession).toHaveBeenCalledWith('s1')
+    await Promise.resolve()
+    expect(deleteHistorySession).not.toHaveBeenCalled()
   })
 
   it('sends nothing when the pick cannot apply, so the composer keeps its draft', () => {

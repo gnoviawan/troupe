@@ -547,6 +547,19 @@
       ]
     }
   },
+  "get_session_payload_before": {
+    "id": "req-41",
+    "ok": true,
+    "payload": {
+      "metadata": {
+        "id": "sess-b9ac9edb",
+        "messageCount": 1,
+        "lastSeq": 62
+      },
+      "messages": [],
+      "exhausted": false
+    }
+  },
   "import_agent_session": {
     "id": "req-58",
     "ok": false,
@@ -1445,6 +1458,52 @@
     "payload": {
       "url": "https://host.example/#pair=code&host=host&key=fingerprint",
       "expiresAt": 30000
+    }
+  },
+  "devices.list": {
+    "id": "req-devices-list",
+    "ok": true,
+    "payload": [
+      {
+        "id": "device-a",
+        "name": "Alice phone",
+        "platform": "ios",
+        "firstSeen": 1000,
+        "lastSeen": 2000,
+        "access": "full-control",
+        "approval": "approved",
+        "revoked": false
+      }
+    ]
+  },
+  "devices.revoke": {
+    "id": "req-devices-revoke",
+    "ok": true,
+    "payload": {
+      "deviceId": "device-a",
+      "revoked": true
+    }
+  },
+  "devices.approve": {
+    "id": "req-devices-approve",
+    "ok": true,
+    "payload": {
+      "id": "device-pending",
+      "name": "Bob laptop",
+      "platform": "linux",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "full-control",
+      "approval": "approved",
+      "revoked": false
+    }
+  },
+  "devices.reject": {
+    "id": "req-devices-reject",
+    "ok": true,
+    "payload": {
+      "deviceId": "device-pending",
+      "rejected": true
     }
   }
 }

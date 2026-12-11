@@ -8,6 +8,7 @@ import { setRouterNavigate } from '@/lib/router-navigate'
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { useAcpStore } from '@/stores/acp-store'
 import { isQuickChatLeaving, useQuickChatStore } from '@/stores/quick-chat-store'
+import { useSSHStore } from '@/stores/ssh-store'
 import {
   adoptQuickChat,
   leaveQuickChatView,
@@ -23,6 +24,7 @@ describe('no-project-chat', () => {
     setRouterNavigate(navigate)
     window.location.hash = '#/'
     useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useSSHStore.setState({ workspaceOpen: false, selectedProfileId: null })
     useAcpStore.setState({
       sessions: {},
       sessionIndex: [
@@ -53,11 +55,34 @@ describe('no-project-chat', () => {
     })
   })
 
+  it('leaves an open SSH workspace when showing a quick or older chat', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    showNoProjectChat('q', 'quick', 'test')
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useQuickChatStore.getState().view).toEqual({ mode: 'chat', sessionId: 'q' })
+
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    expect(openNoProjectChat('old', 'test')).toBe(true)
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useQuickChatStore.getState().view).toEqual({
+      mode: 'chat',
+      sessionId: 'old',
+      readOnly: true
+    })
+  })
+
   it('shows the quick chat launcher on the workspace root, with no chat route', () => {
     window.location.hash = '#/snapshots'
     showQuickChatLauncher('test')
     expect(useQuickChatStore.getState().view).toEqual({ mode: 'launcher', id: expect.any(Number) })
     expect(navigate).toHaveBeenCalledWith('/')
+  })
+
+  it('leaves an open SSH workspace when showing the quick chat launcher', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
+    showQuickChatLauncher('test')
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
+    expect(useQuickChatStore.getState().view).toEqual({ mode: 'launcher', id: expect.any(Number) })
   })
 
   it('closes the launcher for a project view without touching the route', async () => {

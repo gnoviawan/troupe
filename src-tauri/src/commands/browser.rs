@@ -503,7 +503,8 @@ const LOCAL_DEV_PORTS: &[(u16, &str)] = &[
 ];
 
 /// Probe whether a localhost TCP port is accepting connections on IPv4 or IPv6 concurrently.
-async fn is_local_port_listening(port: u16) -> bool {
+/// Shared by the desktop command and the `/ws` `browser_check_local_port` request.
+pub(crate) async fn is_local_port_listening(port: u16) -> bool {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
     use std::time::Duration;
 

@@ -36,3 +36,23 @@ fn a_bare_url_saves_as_the_chip_title_the_bubble_shows() {
     let shown = super::display_source("See https://example.com today", false, &hooks);
     assert_eq!(rendered_text(&shown).text, "See Example today");
 }
+
+#[test]
+fn a_br_saves_as_the_line_break_the_bubble_shows() {
+    assert_eq!(rendered_text("one<br>two").text, "one
+two");
+    assert_eq!(rendered_text("one<br />two").text, "one
+two");
+}
+
+/// #2467: React's `messageExcerpt` (`lib/thread-notes/excerpt-dom.ts:142-146`) saves a bubble
+/// as code when its only code block's text is the whole bubble's text, wherever the block sits.
+#[test]
+fn a_reply_that_is_one_quoted_code_block_saves_as_code() {
+    let quoted = "> ```rust\n> fn main() {}\n> ```\n";
+    assert_eq!(rendered_text(quoted), Rendered { text: "fn main() {}".into(), is_code: true });
+    let quoted_with_prose = "> Here:\n>\n> ```rust\n> fn main() {}\n> ```\n";
+    assert!(!rendered_text(quoted_with_prose).is_code);
+    let two = "> ```\n> a\n> ```\n\n```\nb\n```\n";
+    assert!(!rendered_text(two).is_code, "two code blocks are not one");
+}

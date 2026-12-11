@@ -44,7 +44,9 @@ fn identity_restart_reset_and_fail_closed() {
         public_spki: "device-public-key".into(),
         credential_hash: "device-credential-hash".into(),
         revoked: false,
+        approval_code_hash: None,
         origin: crate::web::auth::registry::DeviceOrigin::Paired,
+        legacy_device_id: None,
     }).unwrap();
     assert_eq!(registry.devices.len(), 1);
     let reset = HostIdentity::reset(dir.path()).unwrap();

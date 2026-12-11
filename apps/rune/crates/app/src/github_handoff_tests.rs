@@ -181,7 +181,7 @@ fn hydrated_links_count_only_chats_that_still_exist_and_a_failed_read_stops_the_
             spawn: Value::Null,
             worktree_progress: None,
             worktree: None,
-            handoff: None,
+            handoff: None, replaces: None,
         },
     );
     let linked = s.github_linked_chats("p-a", "github.com/acme/app#15");

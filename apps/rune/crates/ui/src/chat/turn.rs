@@ -38,9 +38,10 @@ pub const REVEAL_BLUR: f32 = 2.0;
 pub const REVEAL_STAGGER: f32 = 0.04;
 pub const REVEAL_MAX_STAGGER_STEPS: usize = 3;
 
-/// Whether this build turns glyphs. The web client paints on a CPU canvas until WebGPU takes
-/// over, and that canvas stops at a turned layer at the pinned Rune.
-pub const TURNS: bool = cfg!(not(target_arch = "wasm32"));
+/// Whether a chevron turns a layer, which the web client's CPU canvas cannot draw. None does:
+/// [`chevron`] turns its glyph (`icon_rotation`) on every build. `subagent_tick_tests` still
+/// reads this; drop it with that read.
+pub const TURNS: bool = false;
 
 fn ease() -> Easing {
     let [x1, y1, x2, y2] = EASE;
@@ -61,15 +62,13 @@ pub fn glide(tx: &mut Tx, still: bool) {
     }
 }
 
-/// `ChevronRight` turned a quarter when `open` (`animate={{ rotate: open ? 90 : 0 }}`); on the
-/// web the right and down glyphs swap instead.
+/// `ChevronRight` turned a quarter when `open` (`animate={{ rotate: open ? 90 : 0 }}`), over
+/// [`FOLD_SECS`] without overshoot. Only the glyph turns (`icon_rotation`): an `El::rotate`
+/// opens a turned layer, which the web client's CPU canvas cannot draw, and it stops repainting.
 #[must_use]
 pub fn chevron(open: bool, size: f32, ink: rune::Color) -> El {
-    if !TURNS {
-        return icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, size).color(ink).a11y_hidden();
-    }
     let turn = if open { std::f32::consts::FRAC_PI_2 } else { 0.0 };
-    icon(&i::CHEVRON_RIGHT, size).color(ink).rotate(turn).rotate_motion(fold_curve()).a11y_hidden()
+    icon(&i::CHEVRON_RIGHT, size).color(ink).icon_rotation(turn).motion(Spring::new(FOLD_SECS, 0.0)).a11y_hidden()
 }
 
 /// `RowReveal` around a step keyed `key`: `arrival` is its place in the burst it arrived in
