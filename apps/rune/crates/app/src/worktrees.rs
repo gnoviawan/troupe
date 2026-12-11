@@ -324,6 +324,7 @@ impl State {
             return self.worktrees.reconciler.due;
         }
         if self.worktrees.reconciler.due.is_some_and(|due| due <= now) {
+            log::debug!("[worktree-reconciler] minute up: re-list the active project's worktrees");
             self.worktrees.reconciler.due = Some(now + RECONCILE_EVERY_SECS);
             self.reconcile_worktrees(&project);
         }
@@ -612,6 +613,7 @@ impl State {
             Ok(listed) => listed,
             Err(e) => {
                 let c = error_code(&e);
+                log::debug!("[worktree-reconciler] list failed code={c}");
                 if (c == "NOT_A_GIT_REPO" || c == "GIT_NOT_FOUND") && p.client.is_git_repo != Some(false) {
                     self.update_client(project, ClientFields { is_git_repo: Some(false), ..ClientFields::default() });
                 }
