@@ -477,8 +477,7 @@ impl State {
             if self.sync.select_when_listed.as_deref() == Some(waiting.project_id.as_str()) {
                 self.sync.select_when_listed = None;
             }
-            self.launch_ended();
-            self.toast_error(LAUNCH_NOT_READY, "");
+            self.launch_ended_saying(Some(LAUNCH_NOT_READY));
             return;
         }
         if !self

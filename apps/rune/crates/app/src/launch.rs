@@ -417,6 +417,12 @@ impl State {
     /// A launch that did not start a chat: a quick chat's placeholder goes back to its
     /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
     pub(crate) fn launch_ended(&mut self) {
+        self.launch_ended_saying(None);
+    }
+
+    /// `launch_ended`, with `error` as the one toast that explains why: a handed-over prompt
+    /// that found no launcher gets it together with the Copy prompt hint.
+    pub(crate) fn launch_ended_saying(&mut self, error: Option<&str>) {
         let handed_off = self.troupe_connect_take_intent_launch_send();
         self.troupe_connect_clear_pending_launch();
         if let Some(old) = self.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
@@ -428,11 +434,16 @@ impl State {
             self.new_chat.quick = Some(QuickView::Launcher);
         }
         // A launch another computer handed over left no draft here: its prompt comes back.
-        if let Some((send, project, attachments)) = handed_off {
-            let kept = self.troupe_connect_restore_intent_prompt(&send, project, attachments);
-            if kept.recovery.is_some() {
-                self.troupe_connect_abort_toast(crate::settings_troupe_connect_restore::COPY_HINT, &kept, true);
+        let kept = handed_off.map(|(send, project, attachments)| {
+            self.troupe_connect_restore_intent_prompt(&send, project, attachments)
+        });
+        match (kept, error) {
+            (Some(kept), Some(error)) => self.troupe_connect_abort_toast(error, &kept, false),
+            (Some(kept), None) if kept.recovery.is_some() => {
+                self.troupe_connect_abort_toast(crate::settings_troupe_connect_restore::COPY_HINT, &kept, true)
             }
+            (None, Some(error)) => self.toast_error(error, ""),
+            _ => {}
         }
     }
 

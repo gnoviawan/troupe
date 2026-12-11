@@ -1329,13 +1329,7 @@ fn a_saved_relay_host_the_fleet_does_not_list_yet_is_asked_before_workspace_http
     ));
     let fetched = host.fetched();
     assert!(fetched.is_empty(), "the probe's answer stays inside the host");
-    let fetched = host.fetched();
-    match fetched.as_slice() {
-        [(Fetch::TroupeConnect(ConnectFetch::HostStatus), Err(client::http::HttpError::Refused { code, .. }))] => {
-            assert_eq!(code, "E2EE_ONLY");
-        }
-        other => panic!("expected the held request refused, got {other:?}"),
-    }
+    assert_held_requests_refused_as_e2ee_only(&host.fetched());
 }
 
 #[test]
@@ -1446,12 +1440,7 @@ fn e2ee_only_turned_on_in_a_fleet_refresh_keeps_workspace_http_off_the_live_rela
         client::http::HttpRequest::get("/connect/status"),
         crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),
     );
-    match host.fetched().as_slice() {
-        [(crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus), Err(client::http::HttpError::Refused { code, .. }))] => {
-            assert_eq!(code, "E2EE_ONLY");
-        }
-        other => panic!("expected an E2EE_ONLY refusal, got {other:?}"),
-    }
+    assert_held_requests_refused_as_e2ee_only(&host.fetched());
 }
 
 #[test]
@@ -1555,4 +1544,22 @@ fn a_web_oauth_redirect_is_accepted_only_from_the_remembered_issuer() {
 
     crate::remote_hosts::override_test_file(None);
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// `connect()` asks for `/shells` before the test's own request, so both are held on a relay
+/// whose admission is unknown and both are refused together.
+fn assert_held_requests_refused_as_e2ee_only(
+    fetched: &[(crate::host::Fetch, Result<Value, client::http::HttpError>)],
+) {
+    let refused = |want: &crate::host::Fetch| {
+        fetched.iter().any(|(tag, result)| {
+            tag == want
+                && matches!(result, Err(client::http::HttpError::Refused { code, .. }) if code == "E2EE_ONLY")
+        })
+    };
+    assert!(
+        refused(&crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus)),
+        "the held host-status request is refused as E2EE_ONLY, got {fetched:?}"
+    );
+    assert!(refused(&crate::host::Fetch::Shells), "the held /shells request is refused too, got {fetched:?}");
 }
