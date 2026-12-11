@@ -48,6 +48,7 @@ import {
 } from './command-editor-transport'
 import { forwardSessionExit, forwardSessionLifecycle } from './command-lifecycle/session-adapter'
 import { buildDeviceCredentialPayload, type DeviceAuth, SocketChallengeWaiter } from './device-auth'
+import { recordDeviceEnrollment, recordDeviceRefusal } from './device-auth-persist'
 import {
   canUseDeviceSession,
   handleDeviceSessionRefusal,
@@ -560,8 +561,10 @@ export class WebTerminalClient {
               resolve: (reply) => {
                 if (reply.success) {
                   if (remoteDeviceAuth && reply.data && typeof reply.data === 'object') {
-                    void remoteDeviceAuth.enrolled(
-                      reply.data as { credential?: string; device?: { id?: unknown } }
+                    void recordDeviceEnrollment(
+                      remoteDeviceAuth,
+                      reply.data as { credential?: string; device?: { id?: unknown } },
+                      'WebTerminalClient.handshake'
                     )
                   }
                   const approval = (reply.data as { device?: { approval?: unknown } } | undefined)
@@ -626,7 +629,11 @@ export class WebTerminalClient {
                   return
                 }
                 if (remoteDeviceAuth && reply.code) {
-                  void remoteDeviceAuth.refused(reply.code)
+                  void recordDeviceRefusal(
+                    remoteDeviceAuth,
+                    reply.code,
+                    'WebTerminalClient.handshake'
+                  )
                 }
                 if (isDeviceTrustErrorCode(reply.code)) {
                   void handleDeviceSessionRefusal(

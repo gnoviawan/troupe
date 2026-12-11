@@ -323,6 +323,45 @@ async fn ensure_repo_isolates_distinct_git_hosts_and_rejects_corrupt_target_dirs
 }
 
 #[tokio::test]
+async fn ensure_repo_bounds_the_wait_for_another_ensure_of_the_same_repo() {
+    let lock = inflight_lock("octocat/busy-repo");
+    let _held = lock.lock().await;
+
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path().join("workspace");
+    let registry = Arc::new(ProjectRegistry::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+
+    let (code, _) = tokio::time::timeout(
+        Duration::from_secs(10),
+        ensure_github_repo_with_timeout(
+            EnsureGithubRepoRequest {
+                repo_full_name: "octocat/busy-repo".into(),
+                base_branch: None,
+                create_worktree: false,
+                ephemeral_clone_token: None,
+                clone_base_url: None,
+            },
+            &workspace,
+            "https://github.com",
+            ProjectHost {
+                registry: &registry,
+                acp: &acp,
+                pty: &pty,
+                relay: &relay,
+            },
+            Duration::from_millis(200),
+        ),
+    )
+    .await
+    .expect("a queued ensure must not wait for the holder")
+    .expect_err("a queued ensure past its wait must fail");
+    assert_eq!(code, "CLONE_IN_PROGRESS");
+}
+
+#[tokio::test]
 async fn ensure_repo_timeout_kills_clone_and_cleans_staging_dir() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
