@@ -151,6 +151,13 @@ describe('BrowserPolicySettings', () => {
     expect(host.app.showAgentOverlay).toBe(true)
   })
 
+  it('shows the agent effect as on for a host that does not send the setting', async () => {
+    delete host.app.showAgentOverlay
+    render(<BrowserPolicySettings />)
+    const effect = await screen.findByRole('switch', { name: 'Show the agent effect' })
+    expect(effect).toBeChecked()
+  })
+
   it('says when agents browse logged out although the shared profile is requested', async () => {
     host.engineKeepsGlobal = false
     render(<BrowserPolicySettings />)

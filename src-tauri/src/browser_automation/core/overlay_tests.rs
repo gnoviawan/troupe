@@ -201,20 +201,36 @@ async fn the_overlay_goes_off_once_the_agent_stops_using_the_browser() {
 async fn a_late_on_that_raced_the_turn_ending_is_undone() {
     let (h, _) = harness();
     let tab = open_tab(&h).await;
-    // The turn ends while an "on" is in flight.
     h.engine.overlay_switches.lock().clear();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *h.engine.overlay_gate.lock() = Some(gate.clone());
     let host = h.host.clone();
     let racing = tab.clone();
     let task = tokio::spawn(async move { host.sync_tab(&racing, "s1", true).await });
-    h.host.overlay_release("s1", "turn_ended");
+    // The "on" is in flight when the turn ends, and the release's own "off"
+    // has already landed: only the compensating "off" can undo the late "on".
+    while !switches(&h).contains(&(tab.clone(), true)) {
+        tokio::task::yield_now().await;
+    }
+    {
+        let mut state = h.host.overlay.lock();
+        *state.releases.entry("s1".to_string()).or_default() += 1;
+        state.live.remove("s1");
+    }
+    gate.add_permits(16);
     task.await.unwrap();
     h.settle_events().await;
-    assert_eq!(
-        switches(&h).last(),
-        Some(&(tab, false)),
-        "whatever the order, the last word is off: {:?}",
-        switches(&h)
+    let log = switches(&h);
+    let on = log.iter().position(|s| *s == (tab.clone(), true)).unwrap();
+    assert!(
+        log[on + 1..]
+            .iter()
+            .filter(|(t, _)| *t == tab)
+            .all(|(_, on)| !on),
+        "after the late on, only offs: {log:?}"
     );
+    assert_eq!(log.last(), Some(&(tab.clone(), false)), "{log:?}");
+    assert!(!h.host.overlay.lock().shown.contains_key(&tab));
 }
 
 /// A call still running when the turn ends does not switch the overlay
@@ -229,7 +245,11 @@ async fn a_call_that_outlives_the_turn_does_not_bring_the_overlay_back() {
     assert_eq!(switches(&h).last(), Some(&(tab.clone(), false)));
 
     let before = switches(&h).len();
-    h.host.overlay_call_finished("s1", released_at).await;
+    let deadline =
+        crate::browser_automation::budgets::Deadline::after(std::time::Duration::from_secs(5));
+    h.host
+        .overlay_call_finished("s1", released_at, deadline)
+        .await;
     h.settle_events().await;
     assert_eq!(switches(&h).len(), before, "the late call stays dark");
     assert!(!h.host.overlay.lock().live.contains("s1"));
@@ -275,9 +295,49 @@ async fn another_session_s_release_does_not_hide_a_working_session() {
         "s1's tab is never switched off: {log:?}"
     );
     assert_eq!(
-        log.iter().filter(|(t, _)| *t == a).last(),
+        log.iter().rev().find(|(t, _)| *t == a),
         Some(&(a, true)),
         "{log:?}"
     );
     assert!(h.host.overlay.lock().live.contains("s1"));
+}
+
+/// An idle timer from before a teardown never hides the overlay of a
+/// session reopened with the same id.
+#[tokio::test(start_paused = true)]
+async fn an_old_idle_timer_does_not_hide_a_reopened_session() {
+    let (h, _) = harness();
+    let _old = open_tab(&h).await;
+    h.host.overlay_forget("s1");
+    tokio::time::sleep(crate::browser_automation::budgets::OVERLAY_IDLE * 8 / 9).await;
+    let tab = open_tab(&h).await;
+    tokio::time::sleep(
+        crate::browser_automation::budgets::OVERLAY_IDLE / 9 + std::time::Duration::from_secs(1),
+    )
+    .await;
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab, true)),
+        "{:?}",
+        switches(&h)
+    );
+    assert!(h.host.overlay.lock().live.contains("s1"));
+}
+
+/// With the effect off, calls send no switch to tabs that are not showing it.
+#[tokio::test]
+async fn with_the_effect_off_calls_send_no_redundant_switches() {
+    let (h, policy) = harness();
+    policy
+        .apply_app(0, AppPolicyOp::SetShowAgentOverlay(false))
+        .await
+        .expect("the switch saves");
+    let _tab = open_tab(&h).await;
+    let before = switches(&h).len();
+    for _ in 0..3 {
+        let call = h.call_as("s1", "snapshot", json!({})).await;
+        assert_eq!(call["ok"], true, "{call}");
+    }
+    assert_eq!(switches(&h).len(), before, "{:?}", switches(&h));
 }

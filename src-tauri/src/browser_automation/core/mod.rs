@@ -482,7 +482,8 @@ impl BrowserHost for DesktopBrowserHost {
             let token = self.gate.begin(session_id)?;
             let released_at = self.overlay_call_started(session_id);
             let done = self.execute_admitted(token, session_id, call, deadline).await;
-            self.overlay_call_finished(session_id, released_at).await;
+            self.overlay_call_finished(session_id, released_at, deadline)
+                .await;
             done
         })
     }

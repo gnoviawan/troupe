@@ -84,8 +84,9 @@ export interface AppBrowserPolicy {
   /**
    * Show the pixel effect over an agent's browser tab while the agent works
    * in it. On by default; it always stops when the agent lets go of the tab.
+   * Hosts older than the setting omit it: they always show the effect.
    */
-  showAgentOverlay: boolean
+  showAgentOverlay?: boolean
   preapprovals: BrowserPreapproval[]
   clearImpact: BrowserProfileClearImpact
 }

@@ -22,6 +22,7 @@ use serde_json::Value;
 use super::events::label_prefix;
 use super::{spawn, DesktopBrowserHost};
 use crate::browser_automation::budgets;
+use crate::browser_automation::budgets::Deadline;
 use crate::browser_automation::engine::assets;
 
 /// Per-host overlay bookkeeping.
@@ -59,8 +60,15 @@ impl DesktopBrowserHost {
     /// session, or its turn ended while the call ran (`released_at` is the
     /// release count the call started with), its tabs show the overlay, and
     /// an idle timer is armed that switches them off when no other call
-    /// follows.
-    pub(super) async fn overlay_call_finished(&self, session_id: &str, released_at: u64) {
+    /// follows. The switches are decoration: they never hold the call's
+    /// reply past its deadline (a tab they did not reach is switched at the
+    /// next call or page load).
+    pub(super) async fn overlay_call_finished(
+        &self,
+        session_id: &str,
+        released_at: u64,
+        deadline: Deadline,
+    ) {
         let seq = {
             let mut state = self.overlay.lock();
             if let Some(busy) = state.busy.get_mut(session_id) {
@@ -79,8 +87,17 @@ impl DesktopBrowserHost {
             state.live.insert(session_id.to_string());
             state.activity.get(session_id).copied().unwrap_or_default()
         };
-        self.sync_session(session_id, false).await;
         self.arm_idle_release(session_id, seq);
+        let budget = deadline.clamp(budgets::OVERLAY_TOGGLE);
+        if tokio::time::timeout(budget, self.sync_session(session_id, false))
+            .await
+            .is_err()
+        {
+            log::info!(
+                "[browser-agent] overlay sync cut short by the call deadline session={}",
+                crate::logging::redact_session_id(session_id)
+            );
+        }
     }
 
     /// The session's turn ended, the user stopped it, or it went idle: its
@@ -107,8 +124,9 @@ impl DesktopBrowserHost {
         let mut state = self.overlay.lock();
         state.live.remove(session_id);
         state.busy.remove(session_id);
-        state.activity.remove(session_id);
-        state.releases.remove(session_id);
+        // `activity` and `releases` stay: an idle timer or a call from before
+        // the teardown must never match a reopened session with the same id.
+        *state.releases.entry(session_id.to_string()).or_default() += 1;
     }
 
     /// A tab closed: forget what was shown on it.
@@ -211,8 +229,13 @@ impl DesktopBrowserHost {
             )
         };
         let want = self.overlay_wanted(session_id).await;
-        if want && !force && self.overlay.lock().shown.get(label) == Some(&epoch) {
-            return;
+        if !force {
+            let state = self.overlay.lock();
+            let shown = state.shown.get(label);
+            // Already on for this document, or already off: nothing to send.
+            if (want && shown == Some(&epoch)) || (!want && shown.is_none()) {
+                return;
+            }
         }
         let found = self.switch(label, want).await;
         let raced = {
@@ -233,6 +256,9 @@ impl DesktopBrowserHost {
             // this "on" was in flight: undo it, then show it again if the
             // session still wants it (a setting change that left it on).
             self.switch(label, false).await;
+            // A newer "on" may have recorded the tab meanwhile; this "off"
+            // undid it, so the next sync must send it again.
+            self.overlay.lock().shown.remove(label);
             if self.overlay_wanted(session_id).await {
                 let again = self.switch(label, true).await;
                 let mut state = self.overlay.lock();
