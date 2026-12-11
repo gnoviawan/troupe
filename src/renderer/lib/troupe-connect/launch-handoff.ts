@@ -17,10 +17,12 @@ import type {
   EphemeralGithubCloneToken
 } from '@shared/types/generated/protocol'
 import { toast } from 'sonner'
+import type { ContentBlock } from '@/lib/acp-api'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useProjectStore } from '@/stores/project-store'
+import type { Project } from '@/types/project'
 import { mintRepoCloneToken } from './client'
 import { ensureGithubRepoOnActiveHost } from './host-calls'
 import {
@@ -51,6 +53,34 @@ export function resolveDifferentTargetHostId(): string | null {
   if (composerTargetHostId === active) return null
   if (hostStatus?.hostId && composerTargetHostId === hostStatus.hostId) return null
   return composerTargetHostId
+}
+
+/**
+ * The base branch a launch uses. The composer's branch picker lists the open
+ * project's branches, so with a GitHub target repo selected its pick belongs
+ * to another repository; the target's default branch applies instead.
+ */
+export function launchBaseBranch(
+  targetRepo: { defaultBranch: string } | null,
+  pickedBaseBranch: string | null
+): string | null {
+  if (targetRepo) return targetRepo.defaultBranch || null
+  return pickedBaseBranch
+}
+
+/**
+ * The project a resumed cross-computer launch runs in: the active project when
+ * it has a folder, else the first project with one. ID and path always come
+ * from the same project.
+ */
+export function resolveLaunchProject(
+  projects: readonly Pick<Project, 'id' | 'path'>[],
+  activeProjectId: string | null
+): { projectId: string; projectPath: string } | null {
+  const active = projects.find((p) => p.id === activeProjectId && p.path)
+  const chosen = active ?? projects.find((p) => p.path)
+  if (!chosen?.path) return null
+  return { projectId: chosen.id, projectPath: chosen.path }
 }
 
 async function waitForProjectListed(projectId: string, timeoutMs = 2000): Promise<boolean> {
@@ -122,14 +152,12 @@ export async function provisionGithubRepoForLaunch(input: {
  * Provisions `composerTargetRepo` if one is selected in `useTroupeConnectStore`,
  * clearing the selection once the project is registered.
  */
-export async function provisionSelectedComposerRepo(options?: {
-  baseBranch?: string | null
-}): Promise<EnsureGithubRepoReply | null> {
+export async function provisionSelectedComposerRepo(): Promise<EnsureGithubRepoReply | null> {
   const { composerTargetRepo, setComposerTargetRepo } = useTroupeConnectStore.getState()
   if (!composerTargetRepo) return null
   const reply = await provisionGithubRepoForLaunch({
     repoFullName: composerTargetRepo.fullName,
-    baseBranch: options?.baseBranch ?? composerTargetRepo.defaultBranch
+    baseBranch: launchBaseBranch(composerTargetRepo, null)
   })
   setComposerTargetRepo(null)
   return reply
@@ -146,6 +174,7 @@ export function handoffLaunchToComputer(input: {
   createWorktree: boolean
   promptText: string
   displayPromptText?: string
+  contextBlocks?: ContentBlock[]
   configId: string | null
   hasAttachments?: boolean
 }): boolean {
@@ -166,11 +195,14 @@ export function handoffLaunchToComputer(input: {
   const intent: CrossHostLaunchIntent = {
     targetHostId: input.targetHostId,
     repoFullName: composerTargetRepo?.fullName ?? null,
-    baseBranch: input.baseBranch ?? composerTargetRepo?.defaultBranch ?? null,
+    baseBranch: launchBaseBranch(composerTargetRepo, input.baseBranch),
     createWorktree: input.createWorktree,
     promptText: input.promptText,
     ...(input.displayPromptText !== undefined
       ? { displayPromptText: input.displayPromptText }
+      : {}),
+    ...(input.contextBlocks && input.contextBlocks.length > 0
+      ? { contextBlocks: input.contextBlocks }
       : {}),
     configId: input.configId,
     createdAtMs: Date.now()

@@ -12,6 +12,7 @@
 
 import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
 import { create } from 'zustand'
+import type { ContentBlock } from '@/lib/acp-api'
 import { savedHostsStore } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
 import {
@@ -56,8 +57,20 @@ export interface CrossHostLaunchIntent {
   createWorktree: boolean
   promptText: string
   displayPromptText?: string
+  /** Resolved conversation/note/canvas context blocks appended to the wire prompt. */
+  contextBlocks?: ContentBlock[]
   configId: string | null
   createdAtMs: number
+}
+
+export const CROSS_HOST_LAUNCH_TTL_MS = 120_000
+
+/** An expired intent is not launched; its prompt goes back to the composer instead. */
+export function isCrossHostLaunchIntentExpired(
+  intent: CrossHostLaunchIntent,
+  nowMs: number = Date.now()
+): boolean {
+  return nowMs - intent.createdAtMs > CROSS_HOST_LAUNCH_TTL_MS
 }
 
 export function saveCrossHostLaunchIntent(intent: CrossHostLaunchIntent): boolean {
@@ -77,7 +90,6 @@ export function takeCrossHostLaunchIntent(forHostId: string): CrossHostLaunchInt
     const parsed = JSON.parse(raw) as CrossHostLaunchIntent
     if (parsed.targetHostId !== forHostId) return null
     globalThis.sessionStorage?.removeItem(CROSS_HOST_LAUNCH_KEY)
-    if (Date.now() - parsed.createdAtMs > 120_000) return null
     return parsed
   } catch {
     return null

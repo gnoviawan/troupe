@@ -25,7 +25,14 @@ export interface ActiveRemoteRouteState {
 const CONNECT_SESSION_STORAGE_KEY = 'troupe.connect.session.v1'
 export const RELAY_CONNECT_AUTH_HEADER = 'X-Troupe-Connect-Authorization'
 
+/**
+ * Whether the active relay route forwards plaintext HTTP. An E2EE-only host
+ * refuses it at the Connect edge, so workspace HTTP must not be sent there.
+ */
+export type RelayPlaintextHttp = 'unknown' | 'allowed' | 'refused'
+
 let current: ActiveRemoteRouteState | null = null
+let relayPlaintextHttp: RelayPlaintextHttp = 'unknown'
 let cachedDeviceSession: { hostId: string; bearer: string; expiresAtMs: number } | null = null
 const listeners = new Set<() => void>()
 
@@ -78,6 +85,8 @@ export function setActiveRemoteRoute(
   input: { hostId: string; hostPublicSpki: string; route: MinimalHostRoute } | null
 ): void {
   const prevBase = current?.endpointBase ?? null
+  const nextBase = input ? routeEndpointBase(input.route, input.hostId) : null
+  if (nextBase !== prevBase) relayPlaintextHttp = 'unknown'
   if (!input) {
     current = null
     cachedDeviceSession = null
@@ -114,8 +123,55 @@ export function getActiveRemoteRoute(): ActiveRemoteRouteState | null {
   return current
 }
 
+export function getActiveRelayPlaintextHttp(): RelayPlaintextHttp {
+  return current?.route.kind === 'relay' ? relayPlaintextHttp : 'allowed'
+}
+
+/** Record the verdict for `endpointBase`; ignored once the route has moved on. */
+export function setActiveRelayPlaintextHttp(
+  endpointBase: string,
+  verdict: Exclude<RelayPlaintextHttp, 'unknown'>
+): void {
+  if (current?.endpointBase === endpointBase) relayPlaintextHttp = verdict
+}
+
 export function getActiveRemoteHttpBase(): string | null {
   return current?.endpointBase ?? null
+}
+
+function strictConnectIssuerOrigin(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const url = new URL(raw)
+    if (url.username || url.password) return null
+    const loopback =
+      url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]'
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The stored Connect session token, only when `route` is a relay route on the
+ * same origin as the issuer that minted it. Saved hosts outlive account and
+ * issuer switches, so a relay on another issuer never receives the bearer.
+ */
+function connectBearerForRelay(route: ActiveRemoteRouteState): string | null {
+  if (route.route.kind !== 'relay') return null
+  const destination = normalizeRouteUrl(route.endpointBase)
+  if (!destination) return null
+  try {
+    const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { sessionToken?: unknown; connectUrl?: unknown }
+    if (typeof parsed.sessionToken !== 'string' || parsed.sessionToken.length === 0) return null
+    if (strictConnectIssuerOrigin(parsed.connectUrl) !== destination) return null
+    return parsed.sessionToken
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -130,19 +186,8 @@ export function getActiveRemoteAuthHeaders(
   const targetHostId = current?.hostId ?? fallbackHostId
   if (!targetHostId) return {}
   const headers: Record<string, string> = {}
-  if (current?.endpointBase.includes('/v1/relay/')) {
-    try {
-      const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
-      if (raw) {
-        const parsed = JSON.parse(raw) as { sessionToken?: unknown }
-        if (typeof parsed.sessionToken === 'string' && parsed.sessionToken.length > 0) {
-          headers[RELAY_CONNECT_AUTH_HEADER] = `Bearer ${parsed.sessionToken}`
-        }
-      }
-    } catch {
-      // localStorage unavailable or malformed
-    }
-  }
+  const bearer = current ? connectBearerForRelay(current) : null
+  if (bearer) headers[RELAY_CONNECT_AUTH_HEADER] = `Bearer ${bearer}`
   if (
     cachedDeviceSession &&
     cachedDeviceSession.hostId === targetHostId &&
@@ -161,4 +206,10 @@ export function getActiveRemoteWsUrl(subpath: '/ws' | '/terminal/ws'): string | 
   url.search = ''
   url.hash = ''
   return url.toString()
+}
+
+export function __resetActiveRemoteRouteForTesting(): void {
+  current = null
+  relayPlaintextHttp = 'unknown'
+  cachedDeviceSession = null
 }

@@ -1380,7 +1380,15 @@ async fn allowlisted_origin_post_is_accepted() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_no_cors(response.headers());
+    let headers = response.headers();
+    assert_eq!(
+        headers
+            .get(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .and_then(|v| v.to_str().ok()),
+        Some("https://public.example"),
+        "an explicitly allowlisted origin gets its own origin back, never a wildcard"
+    );
+    assert!(headers.get(axum::http::header::ACCESS_CONTROL_ALLOW_CREDENTIALS).is_none());
 }
 
 #[tokio::test]

@@ -224,6 +224,21 @@ export function resolveWsUrl(
  * client identity). The handshake path already logs/handles each, so the
  * event-tail isolation must not double-log the rethrow.
  */
+function isPendingApprovalReply(reply: unknown): boolean {
+  if (!reply || typeof reply !== 'object') return false
+  const device = (reply as { device?: unknown }).device
+  return (
+    !!device &&
+    typeof device === 'object' &&
+    (device as { approval?: unknown }).approval === 'pending'
+  )
+}
+
+function pendingApprovalCode(reply: unknown): string | undefined {
+  const code = (reply as { approvalCode?: unknown } | null)?.approvalCode
+  return typeof code === 'string' ? code : undefined
+}
+
 function isHandshakeRefusal(err: unknown): boolean {
   return (
     err instanceof AcpTransportError &&
@@ -2354,6 +2369,13 @@ export class WsAcpTransport implements AcpTransport {
         .catch(() => {})
     }
     ensureWinnerStillOpen()
+    if (isPendingApprovalReply(winner.rawAuthReply)) {
+      // Keep the pending socket so the poll can watch it; the reconnect after
+      // approval re-races and adopts an authenticated socket.
+      this.wireAdoptedSocket(winner.connection)
+      this.startDeviceApprovalPoll(pendingApprovalCode(winner.rawAuthReply))
+      throw new AcpTransportError('DEVICE_PENDING', 'Device approval pending')
+    }
     try {
       this.activateHost(host.id)
     } catch (error) {
@@ -2612,8 +2634,89 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   /** Hand an already-authenticated probe socket to the ordinary transport machinery. */
+  /**
+   * Poll `get_auth_status` on the current socket while the host owner approves
+   * this device, then close the socket so the reconnect re-authenticates with
+   * the approved credential (approval does not upgrade an open socket).
+   */
+  private startDeviceApprovalPoll(approvalCode: string | undefined): void {
+    this.invalidateApprovalPoll()
+    const attemptId = ++this.approvalPollGeneration
+    const abortController = new AbortController()
+    this.approvalPollAbort = abortController
+    const pollSocket = this.socket
+    const isAttemptActive = () =>
+      !this.disposed && !abortController.signal.aborted && this.approvalPollGeneration === attemptId
+    const pauseWithAbort = () =>
+      new Promise<void>((resolve) => {
+        if (!isAttemptActive()) {
+          resolve()
+          return
+        }
+        const onAbort = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          abortController.signal.removeEventListener('abort', onAbort)
+          resolve()
+        }, 1000)
+        abortController.signal.addEventListener('abort', onAbort, { once: true })
+      })
+    void pollDeviceApproval(
+      () => {
+        if (!isAttemptActive()) return Promise.reject(new Error('Approval poll cancelled'))
+        return this.sendWhenOpen<{ approval: string }>('get_auth_status', {})
+      },
+      () => {
+        if (isAttemptActive()) flagDeviceWaiting(approvalCode)
+      },
+      pauseWithAbort,
+      isAttemptActive
+    ).then(
+      () => {
+        if (!isAttemptActive()) return
+        if (this.approvalPollAbort === abortController) {
+          this.approvalPollAbort = null
+        }
+        if (pollSocket && this.socket === pollSocket) {
+          pollSocket.close()
+        } else if (this.socket && !this.authed) {
+          this.socket.close()
+        }
+      },
+      async (error) => {
+        if (!isAttemptActive()) return
+        if (this.approvalPollAbort === abortController) {
+          this.approvalPollAbort = null
+        }
+        if (!(error instanceof DeviceApprovalRefusal)) return
+        await this.deviceAuth.refused(error.code)
+        if (!isAttemptActive()) return
+        this.haltTokenReconnect('DeviceApproval')
+        if (deviceRefusalKind(error.code) === 'rejected') {
+          flagDeviceRejected('DeviceApproval')
+        }
+      }
+    )
+  }
+
   private adoptAuthenticatedSocket(winner: RouteRaceWinner<WebSocket>): void {
-    const ws = winner.connection
+    this.wireAdoptedSocket(winner.connection)
+    const replyDevice = (winner.rawAuthReply as { device?: { id?: unknown; access?: unknown } })
+      ?.device
+    this.finishAuthenticatedHandshake(
+      {
+        hostId: winner.hostId,
+        ...(replyDevice && typeof replyDevice === 'object' ? { device: replyDevice } : {}),
+        historyMode: winner.historyMode,
+        runtimePolicy: winner.runtimePolicy
+      },
+      true
+    )
+  }
+
+  private wireAdoptedSocket(ws: WebSocket): void {
     const old = this.socket
     if (old && old !== ws) {
       old.onclose = null
@@ -2669,15 +2772,6 @@ export class WsAcpTransport implements AcpTransport {
         }
       }
     }
-
-    this.finishAuthenticatedHandshake(
-      {
-        hostId: winner.hostId,
-        historyMode: winner.historyMode,
-        runtimePolicy: winner.runtimePolicy
-      },
-      true
-    )
   }
 
   private async openSocket(): Promise<void> {
@@ -4115,73 +4209,8 @@ export class WsAcpTransport implements AcpTransport {
         if (this.deviceAuth.hasCredential)
           this.authenticateRoutePayload = ({ challenge }) =>
             this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
-        if (
-          (auth as AcpAuthenticateReply & { device?: { approval: string } }).device?.approval ===
-          'pending'
-        ) {
-          const approvalCode =
-            (auth as AcpAuthenticateReply & { approvalCode?: string }).approvalCode ?? undefined
-          this.invalidateApprovalPoll()
-          const attemptId = ++this.approvalPollGeneration
-          const abortController = new AbortController()
-          this.approvalPollAbort = abortController
-          const pollSocket = this.socket
-          const isAttemptActive = () =>
-            !this.disposed &&
-            !abortController.signal.aborted &&
-            this.approvalPollGeneration === attemptId
-          const pauseWithAbort = () =>
-            new Promise<void>((resolve) => {
-              if (!isAttemptActive()) {
-                resolve()
-                return
-              }
-              const onAbort = () => {
-                clearTimeout(timer)
-                resolve()
-              }
-              const timer = setTimeout(() => {
-                abortController.signal.removeEventListener('abort', onAbort)
-                resolve()
-              }, 1000)
-              abortController.signal.addEventListener('abort', onAbort, { once: true })
-            })
-          void pollDeviceApproval(
-            () => {
-              if (!isAttemptActive()) return Promise.reject(new Error('Approval poll cancelled'))
-              return this.sendWhenOpen<{ approval: string }>('get_auth_status', {})
-            },
-            () => {
-              if (isAttemptActive()) flagDeviceWaiting(approvalCode)
-            },
-            pauseWithAbort,
-            isAttemptActive
-          ).then(
-            () => {
-              if (!isAttemptActive()) return
-              if (this.approvalPollAbort === abortController) {
-                this.approvalPollAbort = null
-              }
-              if (pollSocket && this.socket === pollSocket) {
-                pollSocket.close()
-              } else if (this.socket && !this.authed) {
-                this.socket.close()
-              }
-            },
-            async (error) => {
-              if (!isAttemptActive()) return
-              if (this.approvalPollAbort === abortController) {
-                this.approvalPollAbort = null
-              }
-              if (!(error instanceof DeviceApprovalRefusal)) return
-              await this.deviceAuth.refused(error.code)
-              if (!isAttemptActive()) return
-              this.haltTokenReconnect('DeviceApproval')
-              if (deviceRefusalKind(error.code) === 'rejected') {
-                flagDeviceRejected('DeviceApproval')
-              }
-            }
-          )
+        if (isPendingApprovalReply(auth)) {
+          this.startDeviceApprovalPoll(pendingApprovalCode(auth))
           return
         }
         this.finishAuthenticatedHandshake(auth, false, authenticatedWithCredential)

@@ -112,7 +112,7 @@ function abortError(signal: AbortSignal): Error {
  * Let one caller abandon its wait on a shared `inFlight` exchange when its own
  * `AbortSignal` fires, without cancelling the exchange for other callers.
  */
-function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+export function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
   if (!signal) return promise
   if (signal.aborted) return Promise.reject(abortError(signal))
   return new Promise<T>((resolve, reject) => {

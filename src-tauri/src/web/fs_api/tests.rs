@@ -640,6 +640,71 @@ async fn write_admitted_from_non_loopback_peer_when_opt_in() {
     assert!(target.exists(), "file written");
 }
 
+/// A remote write into the linked Connect scaffolding workspace is checked at
+/// the file it lands on: a dangling symlink leaf that points outside every
+/// allowed root is refused, while a plain new file in the workspace still writes.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_remote_refuses_scaffolding_symlink_to_outside() {
+    let state_dir = TempDir::new("write-scaffold-state");
+    let project_root = TempDir::new("write-scaffold-root");
+    let workspace = TempDir::new("write-scaffold-ws");
+    let outside = TempDir::new("write-scaffold-outside");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(state_dir.path(), fs::Permissions::from_mode(0o700))
+            .expect("restrict state dir");
+    }
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        workspace_root: workspace.path().to_string_lossy().into_owned(),
+        ..Default::default()
+    }
+    .save(state_dir.path())
+    .expect("save connect config");
+    let mut state = test_state_remote_writes_with_root(project_root.path());
+    state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(state_dir.path().to_path_buf());
+    let remote = SocketAddr::from(([10, 0, 0, 5], 50000));
+
+    let escaped = outside.path().join("x");
+    let link = workspace.path().join("new");
+    std::os::unix::fs::symlink(&escaped, &link).expect("create dangling symlink");
+    let resp = post_json_from(
+        state.clone(),
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "pwned" }),
+        remote,
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        !body.success,
+        "write through a symlink to outside must be refused"
+    );
+    assert_eq!(body.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
+    assert!(
+        !escaped.exists(),
+        "the link target outside the workspace must not be created"
+    );
+
+    let plain = workspace.path().join("README.md");
+    let resp = post_json_from(
+        state,
+        "/fs/write",
+        &serde_json::json!({ "path": plain.to_string_lossy(), "content": "ok" }),
+        remote,
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        body.success,
+        "plain new file in the workspace must write: {:?}",
+        body.error
+    );
+    assert_eq!(fs::read_to_string(&plain).expect("read written file"), "ok");
+}
+
 /// Shared-live deployment mode: a loopback peer is REFUSED (the
 /// cloudflared-bypass mitigation — writes denied before peer eval).
 #[tokio::test]

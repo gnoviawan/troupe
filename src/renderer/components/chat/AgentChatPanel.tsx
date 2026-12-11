@@ -55,7 +55,7 @@ import {
 import { BrowserConsentCard } from './BrowserConsentCard'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatErrorNotice } from './ChatErrorNotice'
-import { ChatInputBar } from './ChatInputBar'
+import { ChatInputBar, type ComposerSendResult } from './ChatInputBar'
 import { ChatStartContextRow } from './ChatStartContextRow'
 import { CHAT_GUTTER_X, COMPOSER_CARD_CLASS, STATUS_RAIL_GUTTER_X } from './chat-layout'
 import {
@@ -470,8 +470,11 @@ export function AgentChatPanel({
   // or a new worktree): the chat starts again there with this message.
   // `false` tells the composer nothing was sent, so it keeps the draft.
   const handleSend = useCallback(
-    (text: string): false | undefined => {
+    (text: string): ComposerSendResult => {
       const start = sendFromChatStart({ sessionId, blocks: [{ type: 'text', text }] })
+      if (typeof start !== 'string') {
+        return start.then((result) => (result === 'blocked' ? false : undefined))
+      }
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
@@ -484,8 +487,11 @@ export function AgentChatPanel({
   )
 
   const handleSendBlocks = useCallback(
-    (blocks: ContentBlock[], displayBlocks?: ContentBlock[]): false | undefined => {
+    (blocks: ContentBlock[], displayBlocks?: ContentBlock[]): ComposerSendResult => {
       const start = sendFromChatStart({ sessionId, blocks, displayBlocks })
+      if (typeof start !== 'string') {
+        return start.then((result) => (result === 'blocked' ? false : undefined))
+      }
       if (start === 'blocked') return false
       if (start === 'restarted') return
       startAutoResume()
