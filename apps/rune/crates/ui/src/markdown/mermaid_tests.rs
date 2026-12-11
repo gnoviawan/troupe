@@ -167,9 +167,9 @@ fn the_inline_download_opens_the_format_menu_when_the_app_has_one() {
     let mut rt = runtime();
     rt.state.menu_hook = true;
     settle(&mut rt);
-    press(&mut rt, "code-download-reply-0");
+    press(&mut rt, "code-download-reply-seg1-0");
     let menu = rt.state.menu.clone().expect("the download opens its format menu");
-    assert_eq!(menu.key, "code-download-reply-0");
+    assert_eq!(menu.key, "code-download-reply-seg1-0");
     assert!(menu.source.contains("graph TD"), "the menu carries the diagram source");
     assert!(rt.state.saved.is_empty(), "nothing downloads before a format is picked");
 }
