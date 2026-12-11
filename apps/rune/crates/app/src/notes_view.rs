@@ -39,19 +39,23 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     let can_jump = matches!(source, notes::NoteSource::Live { .. }) || (matches!(source, notes::NoteSource::Unloaded) && note.source_message_id.is_some());
     let title = notes::note_title(note);
     let id = note.id.clone();
+    // The card's meta line (`NoteCard`'s footer): the author, a middle dot, then the relative
+    // time. The kind lives in the card's accessible label.
+    let relative = model::remote_cache::format_relative_time_ms(note.created_at.max(0.0) as u64, crate::ids::now_ms() as u64);
+    let mut meta = row().items_center().gap(4.0).min_w(0.0).grow(1.0).help(notes::note_kind_label(note));
+    if let Some(author) = note.source_author.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        meta = meta
+            .child(text(author.to_owned()).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+            .child(text("·").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).a11y_hidden());
+    }
+    meta = meta.child(text(relative).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line());
     let mut head = row()
         .w_full()
         .min_h(if phone { 36.0 } else { 28.0 })
         .gap(6.0)
         .items_center()
         .child(el().size(8.0, 8.0).radius(4.0).fill(ink).a11y_hidden())
-        .child(
-            text(notes::note_kind_label(note))
-                .font(sans(11.0, 600.0, 14.0))
-                .color(c.muted_foreground)
-                .single_line(),
-        )
-        .child(el().grow(1.0));
+        .child(meta);
     let (mention_chat, mention_id) = (chat.to_owned(), id.clone());
     head = head.child(
         IconActionButton::new(&i::AT_SIGN, "Mention in the composer")

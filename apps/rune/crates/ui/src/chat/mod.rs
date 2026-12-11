@@ -498,6 +498,8 @@ pub struct Lenses<S> {
     pub select: fn(&mut S, &str, Option<Selected>),
     /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`).
     pub note_flash: fn(&S, &str) -> Option<(String, model::notes::NoteColor)>,
+    /// The colour a row's live excerpt note paints over it (`NoteHighlight`), by row key.
+    pub note_mark: fn(&S, &str, &str) -> Option<model::notes::NoteColor>,
     /// Phone: a long press or the row's More opens the message's actions sheet
     /// (`MessageActionsContextMenu`).
     pub message_sheet: fn(&mut S, &str, MessageSheet),

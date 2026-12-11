@@ -36,6 +36,31 @@ fn req(id: &str) -> Request {
     Request { id: id.into(), session_id: "s1".into() }
 }
 
+fn message(role: &str, text: &str) -> crate::acp::types::ChatMessage {
+    serde_json::from_value(json!({ "id": "m", "role": role, "blocks": [{ "type": "text", "text": text }], "streaming": false, "timestamp": 0 }))
+        .expect("a message")
+}
+
+#[test]
+fn a_derived_title_is_the_first_user_lines_start_cut_at_48() {
+    use crate::acp::types::derived_title;
+    let long = "x".repeat(60);
+    let messages = vec![
+        message("agent", "Hello"),
+        message("user", &format!("  First line {long}\nsecond line")),
+    ];
+    let title = derived_title(&messages).expect("a title");
+    assert_eq!(title, format!("First line {}", "x".repeat(37)) + "…", "48 characters then an ellipsis");
+    assert_eq!(derived_title(&[message("user", "Short\nrest")]).as_deref(), Some("Short"));
+    let sentinel = message("user", "run \u{E000}tidy\u{E001}\u{E002}\u{2007}\u{E003} now");
+    assert_eq!(derived_title(&[sentinel]).as_deref(), Some("run tidy now"), "pill sentinels are stripped");
+    assert_eq!(derived_title(&[message("agent", "no user")]), None);
+    assert_eq!(derived_title(&[message("user", "   \n")]), None);
+    let mut update = message("user", "not the prompt");
+    update.rest.insert("subagentUpdate".into(), json!({}));
+    assert_eq!(derived_title(&[update]), None, "a host wake is not the user's prompt");
+}
+
 #[test]
 fn the_first_snapshot_is_silent() {
     assert!(decide(None, &snap(session())).is_empty());

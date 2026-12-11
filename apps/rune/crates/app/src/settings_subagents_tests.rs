@@ -82,6 +82,42 @@ fn a_refused_change_toasts_and_reads_the_host_again() {
 }
 
 #[test]
+fn a_profiles_model_chip_shows_its_thinking_level_and_saves_a_new_one() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        let mut view = view();
+        view["profiles"][0]["model"] = json!("opus");
+        s.subagents_ui.host = Some(view);
+        s.chat.acp.agent_options_cache.insert(
+            "claude-acp".into(),
+            json!({
+                "models": { "currentModelId": "opus", "availableModels": [
+                    { "modelId": "opus", "name": "Opus 5.5" },
+                    { "modelId": "sonnet", "name": "Sonnet" }
+                ] },
+                "configOptions": [
+                    { "id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "medium",
+                      "options": [ { "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" } ] }
+                ]
+            }),
+        );
+    });
+    let chip = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("model-chip"))
+        .expect("the model chip");
+    assert_eq!(chip.label.as_deref(), Some("Model for claude: Opus 5.5. Thinking Medium"));
+    let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|w| w == "Opus 5.5 · Medium"), "the chip shows the effort: {words:?}");
+
+    edit(&mut rt, |s| s.subagents_pick_option("claude", "thought_level", "high"));
+    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the pick saves");
+    assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "thought_level": "high" }));
+    assert_eq!(set.1["upsertProfiles"][0]["profile"]["model"], json!("opus"), "the model stays");
+}
+
+#[test]
 fn a_profile_edits_its_switch_approvals_name_and_note() {
     let mut rt = opened();
     edit(&mut rt, |s| s.subagents_toggle("codex-2"));

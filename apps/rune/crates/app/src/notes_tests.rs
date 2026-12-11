@@ -120,6 +120,31 @@ fn reopening_the_chat_reads_an_unreadable_record_again() {
 }
 
 #[test]
+fn a_saved_excerpt_marks_its_source_row() {
+    use model::notes::{NoteColor, NoteKind, ThreadNote};
+    let mut s = crate::tests::loaded();
+    let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0,
+        "blocks": [{ "type": "text", "text": "keep this" }] });
+    s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).expect("a message")]);
+    s.chat.notes.by_chat.insert(
+        CHAT.into(),
+        vec![ThreadNote {
+            id: "n1".into(),
+            chat_id: CHAT.into(),
+            kind: NoteKind::Excerpt,
+            color: NoteColor::Amber,
+            excerpt: Some("keep this".into()),
+            source_message_id: Some("m1".into()),
+            comment: String::new(),
+            ..ThreadNote::default()
+        }],
+    );
+    let lenses = crate::chat_view::lenses();
+    assert_eq!((lenses.note_mark)(&s, CHAT, "msg-m1"), Some(NoteColor::Amber), "the note's row is tinted");
+    assert_eq!((lenses.note_mark)(&s, CHAT, "msg-m2"), None, "another row keeps the plain background");
+}
+
+#[test]
 fn a_refused_save_is_not_reported_written_so_select_mode_stays() {
     let mut rt = unreadable();
     // A reply on screen, so the transcript is laid out under the held selection.

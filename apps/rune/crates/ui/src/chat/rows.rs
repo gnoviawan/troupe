@@ -43,7 +43,13 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
-    let out = col().w_full().child(body.unwrap_or_else(el));
+    let mut out = col().w_full().child(body.unwrap_or_else(el));
+    // A row holding the source of a live excerpt note wears a quiet tint of its hue
+    // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
+    if let Some(color) = (ctx.lenses.note_mark)(s, &ctx.session, &r.key) {
+        let ink = super::user_chips::note_hue(ctx.t, color);
+        out = out.radius(6.0).fill(ink.alpha(0.06));
+    }
     let Some((flashed, color)) = (ctx.lenses.note_flash)(s, &ctx.session) else { return out };
     if flashed != r.key {
         return out;

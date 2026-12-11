@@ -365,7 +365,9 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
             text("Saved agents appear in the ACP launcher and reattach to their session on restart. Use Copy JSON on a saved agent to share it.")
                 .font(sans(11.0, 400.0, 15.0))
                 .color(t.colors.muted_foreground)
-                .wrap(),
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
         );
     let mut body = col()
         .key("custom-agent-body")
@@ -380,7 +382,16 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
                 .child(text("Icon").font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground))
                 .child(trigger),
         )
-        .child(area);
+        // `Label htmlFor="custom-acp-agent-json"`: the field's visible name above the box.
+        .child(
+            col()
+                .key("json-row")
+                .w_full()
+                .gap(6.0)
+                .items_stretch()
+                .child(text("Agent config JSON").font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground))
+                .child(area),
+        );
     if let Some(error) = &ui.error {
         body = body.child(text(error.clone()).key("error").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());
     }

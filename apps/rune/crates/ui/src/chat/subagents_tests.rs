@@ -161,6 +161,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |_, _, _| None,
         select: |_: &mut S, _, _| {},
         note_flash: |_, _| None,
+        note_mark: |_, _, _| None,
         message_sheet: |_, _, _| {},
         keeps_notes: |_, _| false,
         has_selection: |_, _| false,
