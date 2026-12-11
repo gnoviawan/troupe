@@ -96,6 +96,8 @@ thread_local! {
 }
 
 /// One pixel of `color`, which the chip rounds into its `size-1.5 rounded-full` dot.
+/// The note colour dot as a circle in the pixels themselves, so it is round whether the
+/// renderer rounds an inline image (unpainted chips) or not (a pill's image slot).
 fn dot(color: Color) -> Pixels {
     let hex = color.hex();
     DOTS.with(|dots| {
@@ -103,8 +105,28 @@ fn dot(color: Color) -> Pixels {
             .entry(hex.clone())
             .or_insert_with(|| {
                 let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2).unwrap_or("ff"), 16).unwrap_or(255);
+                let (r, g, b, a) = (byte(1), byte(3), byte(5), byte(7));
+                const SIDE: usize = 12;
+                let mut rgba = Vec::with_capacity(SIDE * SIDE * 4);
+                for y in 0..SIDE {
+                    for x in 0..SIDE {
+                        // 4x supersampling inside each pixel for a round edge at 6 px.
+                        let mut covered = 0;
+                        for sy in 0..4 {
+                            for sx in 0..4 {
+                                let px = x as f32 + (sx as f32 + 0.5) / 4.0 - SIDE as f32 / 2.0;
+                                let py = y as f32 + (sy as f32 + 0.5) / 4.0 - SIDE as f32 / 2.0;
+                                if (px * px + py * py).sqrt() <= SIDE as f32 / 2.0 - 0.25 {
+                                    covered += 1;
+                                }
+                            }
+                        }
+                        let alpha = a as u32 * covered as u32 / 16;
+                        rgba.extend_from_slice(&[r, g, b, alpha as u8]);
+                    }
+                }
                 let pixels = Pixels::new();
-                pixels.set(1, 1, vec![byte(1), byte(3), byte(5), byte(7)]);
+                pixels.set(SIDE as u32, SIDE as u32, rgba);
                 pixels
             })
             .clone()
@@ -165,9 +187,11 @@ pub(super) fn inline<S>(t: &Tokens, display: &str, hooks: &Hooks<S>) -> Inline {
                 let wire = crate::composer::wire::tool(id).map(|tool| tool.wire.to_owned());
                 (pill.label(), ChipGlyph::Icon(tool_glyph(id)), c.foreground, c.muted_foreground, None, wire, None)
             }
-            Pill::Canvas { label, .. } => {
+            Pill::Canvas { label, ids } => {
                 let paint = ChipPaint { bg: c.primary.alpha(0.10), ring: c.primary.alpha(0.35), ring_width: 1.0 };
-                (label.clone(), ChipGlyph::Icon(&i::LAYERS), c.primary, c.primary, Some(paint), Some(label.clone()), None)
+                // `title`: `${label} (${count} canvas layers)`, singular without the count.
+                let help = if ids.len() > 1 { format!("{label} ({} canvas layers)", ids.len()) } else { format!("{label} (canvas layer)") };
+                (label.clone(), ChipGlyph::Icon(&i::LAYERS), c.primary, c.primary, Some(paint), Some(help), None)
             }
             Pill::Conversation { .. } => {
                 let paint = ChipPaint { bg: c.primary.alpha(0.10), ring: c.primary.alpha(0.35), ring_width: 1.0 };

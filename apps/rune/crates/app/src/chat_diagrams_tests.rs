@@ -97,7 +97,7 @@ fn switching_to_another_chat_closes_the_diagram() {
 }
 
 #[test]
-fn the_zoomed_diagrams_download_opens_svg_png_and_mmd_and_a_pick_closes_it() {
+fn the_zoomed_diagrams_download_opens_svg_and_mmd_and_a_pick_closes_it() {
     let mut rt = zoomed();
     assert!(rt.state.chat.mermaid_download.is_none());
     tap(&mut rt, "diagram-zoom-download");
@@ -105,10 +105,11 @@ fn the_zoomed_diagrams_download_opens_svg_png_and_mmd_and_a_pick_closes_it() {
     let menu = rt.state.chat.mermaid_download.clone().expect("Download opens its format menu");
     assert_eq!(menu.diagram.key, "diagram-zoom-download");
     assert_eq!(menu.diagram.source, SOURCE);
+    // No PNG pick: rune's rasterizer has no fonts, so a raster would drop every label.
     assert!(present(&rt, "chat-mermaid-download-item0"), "SVG shows");
-    assert!(present(&rt, "chat-mermaid-download-item1"), "PNG shows");
-    assert!(present(&rt, "chat-mermaid-download-item2"), "MMD shows");
-    tap(&mut rt, "chat-mermaid-download-item2");
+    assert!(present(&rt, "chat-mermaid-download-item1"), "MMD shows");
+    assert!(!present(&rt, "chat-mermaid-download-item2"), "no PNG pick until the rasterizer can draw text");
+    tap(&mut rt, "chat-mermaid-download-item1");
     settle(&mut rt);
     assert!(rt.state.chat.mermaid_download.is_none(), "a pick closes the menu");
 }

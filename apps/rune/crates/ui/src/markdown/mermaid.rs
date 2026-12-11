@@ -79,39 +79,6 @@ pub fn diagram_svg(t: &Tokens, source: &str) -> Option<String> {
     rune_kit::mermaid::svg_bare(source, &markdown_style(t))
 }
 
-/// The width and height an SVG document's root element declares, in px.
-fn svg_size(svg: &str) -> Option<[f32; 2]> {
-    let open = svg.find("<svg")?;
-    let tag = &svg[open..svg[open..].find('>')? + open];
-    let attr = |name: &str| -> Option<f32> {
-        let key = format!("{name}=\"");
-        let at = tag.find(&key)? + key.len();
-        let rest = &tag[at..];
-        let end = rest.find('\"')?;
-        rest[..end].trim_end_matches("px").parse().ok()
-    };
-    Some([attr("width")?, attr("height")?])
-}
-
-/// `source` rasterized as a PNG at five times its drawing size (`downloadPNG`'s scale of 5),
-/// capped at the rasterizer's 4096-point side. Errors explain nothing user-readable; the
-/// caller toasts the download's failure.
-pub fn diagram_png(t: &Tokens, source: &str) -> Result<Vec<u8>, ()> {
-    let svg = diagram_svg(t, source).ok_or(())?;
-    let [w, h] = svg_size(&svg).ok_or(())?;
-    let px = (w.max(h) * 5.0).ceil().clamp(1.0, 4096.0) as u32;
-    let (w, h, rgba) = rune::image::svg_rgba(svg.as_bytes(), px).map_err(|_| ())?;
-    let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    let mut writer = enc.write_header().map_err(|_| ())?;
-    writer.write_image_data(&rgba).map_err(|_| ())?;
-    writer.finish().map_err(|_| ())?;
-    Ok(out)
-}
-
 /// An inline diagram's stage around rune-kit's `card` and its View fullscreen button, or the
 /// bare card and no button when the app keeps no diagram views. `key` names this diagram in the
 /// transcript; `open` while its fence still arrives (View fullscreen waits, `isAnimating`).

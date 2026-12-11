@@ -807,7 +807,9 @@ fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 /// the Mermaid source), anchored to the diagram button that opened it.
 fn mermaid_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(open) = s.chat.mermaid_download.clone() else { return };
-    let (svg_src, png_src, mmd_src) = (open.diagram.source.clone(), open.diagram.source.clone(), open.diagram.source.clone());
+    // Streamdown's PNG pick is missing: rune's SVG rasterizer has no fonts, so a PNG would
+    // drop every label (its usvg font database is empty). SVG and MMD only, until it can.
+    let (svg_src, mmd_src) = (open.diagram.source.clone(), open.diagram.source.clone());
     Menu::new("chat-mermaid-download")
         .name("Download diagram")
         .open(true)
@@ -827,13 +829,6 @@ fn mermaid_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                     s.download_markdown_text(file, tx);
                 }
                 None => s.toast_error("Failed to download diagram", ""),
-            }
-        }))
-        .item(MenuItem::new("PNG").help("Download diagram as PNG").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
-            s.chat.mermaid_download = None;
-            match ui::markdown::diagram_png(t, &png_src) {
-                Ok(bytes) => crate::chat_lightbox::save_bytes(s, "Save diagram".to_owned(), "diagram.png".to_owned(), bytes, "Failed to download diagram".to_owned(), "image/png".to_owned(), tx),
-                Err(()) => s.toast_error("Failed to download diagram", ""),
             }
         }))
         .item(MenuItem::new("MMD").help("Download diagram as Mermaid source").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {

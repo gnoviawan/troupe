@@ -197,10 +197,3 @@ fn diagram_svg_is_a_self_contained_document() {
     assert!(super::diagram_svg(t, "this is not a diagram").is_none(), "an unknown diagram type renders nothing");
 }
 
-#[test]
-fn diagram_png_is_a_png() {
-    let t = theme::tokens("termul", true);
-    let png = super::diagram_png(t, "graph TD\n  A[Start] --> B[End]\n").expect("a flowchart rasterizes");
-    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "the PNG magic");
-    assert!(png.len() > 200, "a real raster, not an empty frame");
-}

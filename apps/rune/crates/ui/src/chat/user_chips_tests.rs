@@ -164,11 +164,15 @@ fn framed_chips_wear_their_react_ring_and_static_chips_their_tooltip() {
     // static skill and command their labels.
     assert_eq!(out.chips[0].help.as_deref(), Some("Todo (note)"));
     assert_eq!(out.chips[1].help.as_deref(), Some("Earlier chat"));
-    assert_eq!(out.chips[2].help.as_deref(), Some("Hero frame"));
+    assert_eq!(out.chips[2].help.as_deref(), Some("Hero frame (canvas layer)"), "CanvasChip's singular title");
     assert_eq!(out.chips[3].help.as_deref(), Some("src/main.rs"));
     assert_eq!(out.chips[4].help.as_deref(), Some("(Use the browser tool from the troupe MCP server)"));
     assert_eq!(out.chips[5].help.as_deref(), Some("review"));
     assert_eq!(out.chips[6].help.as_deref(), Some("/compact"));
+
+    let shown = display(vec![Pill::Canvas { label: "Hero frame".into(), ids: vec!["12".into(), "13".into()] }]);
+    let out = inline(t, &shown, &hooks(&[]));
+    assert_eq!(out.chips[0].help.as_deref(), Some("Hero frame (2 canvas layers)"), "two or more layers are counted");
 }
 
 #[test]
