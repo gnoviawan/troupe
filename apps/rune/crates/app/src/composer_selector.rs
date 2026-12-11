@@ -58,6 +58,8 @@ pub struct SelectorUi {
     /// and the call that sent it. That call's answer drops it; a refusal drops it too, so the
     /// advertised value shows again. An earlier pick's answer leaves it (its generation).
     pub(crate) optimistic: BTreeMap<(String, String), (Value, client::CallId)>,
+    /// Option values each agent refused (`useRejectedOptionValues`).
+    pub(crate) rejected: crate::composer_selector_rejected::RejectedValues,
 }
 
 /// How long a failed favorites read waits before it is asked again.
@@ -110,6 +112,7 @@ impl State {
             self.read_catalog(&id);
         }
         self.selector_load_models(host);
+        self.load_rejected(host);
     }
 
     /// The agent whose model list the open panel waits on: the launcher's own agent, or the
@@ -285,7 +288,7 @@ impl State {
                 if !context && option.and_then(|o| ctx.effective_value(o)).as_deref() == Some(value.as_str()) {
                     return;
                 }
-                self.selector_set_option(host, &option_id, Value::String(value))
+                self.selector_try_set(host, &option_id, Value::String(value))
             }
             SelectorAct::ToggleOption { option_id, checked } => {
                 let ctx = self.selector_ctx(host);
@@ -303,7 +306,7 @@ impl State {
                     None => None,
                 };
                 if let Some(wire) = wire {
-                    self.selector_set_option(host, &option_id, wire);
+                    self.selector_try_set(host, &option_id, wire);
                 }
             }
             SelectorAct::RetryModels => {

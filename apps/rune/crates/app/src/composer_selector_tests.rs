@@ -1231,28 +1231,39 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
 fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
     let (mut rt, host) = effort_panel();
     let key = host.key();
-    let row = format!("{key}-model-sonnet");
-    // React's `onEscapeKeyDown={focusRow}`: focus goes to the flyout's row, the model row for
-    // Edit (a footer option's trigger is its row).
-    for (trigger, id, back) in [
-        (format!("{key}-opt-style"), "style".to_owned(), format!("{key}-opt-style")),
-        (format!("{row}-edit"), format!("edit:{row}"), format!("{row}-btn")),
-    ] {
-        click(&mut rt, &trigger);
-        assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()));
-        // Shift+Tab out of the flyout lands on its trigger, which keeps it open.
+    let shift_tab = |rt: &mut rune::Runtime<crate::State>| {
         rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
         rt.frame(0.016);
-        settle(&mut rt);
-        assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
-        assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()), "its trigger keeps the flyout open");
-        key_in(&mut rt, rune::Key::Escape);
-        assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
-        assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
-        assert_eq!(focused(&rt).as_deref(), Some(back.as_str()), "and focuses the flyout's row");
-    }
+        settle(rt);
+    };
+    // A footer option's flyout: Shift+Tab out of its first choice lands on its trigger (its
+    // row), which keeps it open; Escape there closes the flyout first (`onEscapeKeyDown={focusRow}`).
+    let trigger = format!("{key}-opt-style");
+    click(&mut rt, &trigger);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    key_in(&mut rt, rune::Key::Home);
+    shift_tab(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"), "its trigger keeps the flyout open");
+    key_in(&mut rt, rune::Key::Escape);
+    assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+    assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()), "and focuses the flyout's row");
     key_in(&mut rt, rune::Key::Escape);
     assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "with no flyout open, Escape closes the panel");
+
+    // The Edit flyout sits after the whole panel in focus order (React portals it after the
+    // panel), so Shift+Tab out of its first choice leaves it for the panel and closes it.
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
+    settle(&mut rt);
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+    key_in(&mut rt, rune::Key::Home);
+    shift_tab(&mut rt);
+    assert!(focused(&rt).is_some_and(|f| !f.starts_with(&format!("{row}-flyout"))), "focus left the flyout");
+    assert_eq!(open_flyout(&rt, &host), None, "and the flyout closed");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "the panel stays open");
 }
 
 /// A select-backed Fast mode (Off | On) and a Context window (200K | 1M).
@@ -1381,6 +1392,7 @@ fn fail(rt: &mut rune::Runtime<crate::State>, call: u64, code: &str) {
 #[test]
 fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is_not() {
     let (mut rt, host) = live_chat_panel_with(&[style()]);
+    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
     let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
     let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
     let reads_of = |s: &crate::State| store_calls(s, WsRequestType::StoreRead, 0).into_iter().filter(|(_, k, _)| *k == key).count();
@@ -1411,6 +1423,7 @@ fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is
 #[test]
 fn the_panel_opens_with_the_agents_saved_refusals_and_a_refused_current_value_disabled() {
     let (mut rt, host) = live_chat_panel_with(&[style()]);
+    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
     let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
     let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
     rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(false), tx));

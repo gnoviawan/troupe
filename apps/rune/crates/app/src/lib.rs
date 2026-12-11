@@ -131,6 +131,7 @@ mod composer_mentions;
 #[cfg(test)]
 mod composer_mentions_tests;
 mod composer_selector;
+mod composer_selector_rejected;
 mod composer_selector_setup;
 #[cfg(test)]
 mod composer_selector_tests;

@@ -29,7 +29,7 @@ fn is_turn_in_progress(e: &WsError) -> bool {
 
 /// `isOutcomeUncertainError`: the socket dropped, timed out, or halted before
 /// the reply, or the host no longer knows the outcome. The turn stays open.
-fn is_outcome_uncertain(e: &WsError) -> bool {
+pub(crate) fn is_outcome_uncertain(e: &WsError) -> bool {
     matches!(
         e.code.as_str(),
         "closed" | "timeout" | "agent_crashed" | "unauthorized" | "outcome_unknown" | "command_in_progress"

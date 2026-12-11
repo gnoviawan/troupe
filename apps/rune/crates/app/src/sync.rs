@@ -147,6 +147,8 @@ pub(crate) enum Pending {
     ComposerOptions(Box<model::acp::Effect>),
     /// The saved composer picks of a config, read before the first write merges into them.
     SavedPicks(String),
+    /// An agent's refused option values (`agents/rejected-option-values/<config>`).
+    RejectedValues(String, crate::composer_selector_rejected::RejectedCall),
     /// A subagent's `stop_subagent`, by the record's id.
     StopSubagent(String),
     /// The empty-chat discard's `delete_session { onlyIfEmpty }`, by the old chat's id.
@@ -1040,6 +1042,7 @@ impl State {
             Pending::Control(effect) => self.control_settled(call, *effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),
+            Pending::RejectedValues(config_id, kind) => self.rejected_values_replied(config_id, kind, result),
             Pending::Agent(effect) => self.agent_command_settled(*effect, result),
             Pending::LaunchSpawn(seq) if seq == self.composer.launch_seq => {
                 self.launch_spawned(result)

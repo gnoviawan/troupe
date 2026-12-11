@@ -150,6 +150,7 @@ impl State {
 
     /// The host's answer to a set command.
     pub(crate) fn control_settled(&mut self, call: CallId, effect: Effect, result: Result<Option<Value>, WsError>) {
+        self.selector_set_settled(call, &result);
         if let Effect::SetConfigOption { session_id, config_id, .. } = &effect {
             let (session_id, config_id) = (session_id.clone(), config_id.clone());
             self.settle_optimistic(call, &session_id, &config_id);
