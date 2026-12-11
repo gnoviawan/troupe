@@ -134,6 +134,8 @@ mod composer_mentions;
 mod composer_mentions_tests;
 mod composer_selector;
 mod composer_selector_rejected;
+#[cfg(test)]
+mod composer_selector_rejected_tests;
 mod composer_selector_setup;
 #[cfg(test)]
 mod composer_selector_tests;
@@ -218,6 +220,8 @@ mod history_host;
 mod history_host_tests;
 mod host;
 mod host_motion;
+mod host_fetch;
+mod host_plaintext;
 mod html_preview_host;
 #[cfg(test)]
 mod host_tests;
@@ -326,6 +330,21 @@ mod settings_browser_tests;
 mod settings_comu;
 #[cfg(test)]
 mod settings_comu_tests;
+mod relay_auth;
+mod settings_troupe_connect;
+mod settings_troupe_connect_api;
+mod settings_troupe_connect_control;
+#[cfg(test)]
+mod settings_troupe_connect_control_tests;
+mod settings_troupe_connect_launch;
+#[cfg(test)]
+mod settings_troupe_connect_launch_tests;
+mod settings_troupe_connect_restore;
+#[cfg(test)]
+mod settings_troupe_connect_restore_tests;
+#[cfg(test)]
+mod settings_troupe_connect_tests;
+mod settings_troupe_connect_view;
 mod settings_mcp;
 mod settings_mcp_dialog;
 mod settings_mcp_json;
@@ -436,16 +455,21 @@ pub enum Route {
 impl Route {
     /// The screen a URL hash names, as the web client's hash router reads it.
     pub fn from_hash(hash: &str) -> Route {
-        if let Some(id) = model::thread_window::session_of(hash) {
+        let (_, cleaned) = model::connect::take_connect_session_fragment(
+            hash,
+            model::connect::DEFAULT_CONNECT_URL,
+        );
+        if let Some(id) = model::thread_window::session_of(&cleaned) {
             return Route::ThreadWindow(id);
         }
-        match hash.trim_start_matches('#') {
+        match cleaned.trim_start_matches('#') {
             "" | "/" => Route::Workspace,
             "/snapshots" => Route::Snapshots,
             // A chat route shows the workspace; `chat_route` opens its chat.
-            path if path.starts_with("/c/") && model::chat_route::session_of(hash).is_some() => {
+            path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
+            path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
     }
@@ -558,6 +582,8 @@ pub struct State {
     pub policies: settings_policy::PoliciesUi,
     /// The Computer Use page's OS permissions check.
     pub comu_perms: settings_comu::PermissionsUi,
+    /// Settings → Troupe Connect: account, fleet computers, and Composer target picks.
+    pub troupe_connect: settings_troupe_connect::TroupeConnectUi,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -715,6 +741,7 @@ impl Default for State {
             codex_auth: codex_auth::CodexAuth::default(),
             policies: settings_policy::PoliciesUi::default(),
             comu_perms: settings_comu::PermissionsUi::default(),
+            troupe_connect: settings_troupe_connect::TroupeConnectUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             sync: sync::Sync::default(),
@@ -839,7 +866,7 @@ impl State {
 
 /// A different seed each run, so pane ids minted now never repeat ids a saved tree holds.
 #[cfg(not(target_arch = "wasm32"))]
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as u64);
@@ -847,7 +874,7 @@ fn seed() -> u64 {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64 ^ js_sys::Date::now() as u64
 }
 
@@ -893,8 +920,10 @@ fn setup(state: &mut State, wake: Waker) {
 
 fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.waker = Some(wake.clone());
+    let launch_hash = LAUNCH.get().map_or("", |l| l.hash.as_str());
+    let cleaned_hash = state.troupe_connect_boot(launch_hash);
     if let Some(launch) = LAUNCH.get() {
-        state.chat_route_start(&launch.hash);
+        state.chat_route_start(&cleaned_hash);
         state.push_start(&launch.search);
     }
     state.whats_new_start();
@@ -954,6 +983,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.run_workspace_requests();
     state.sync_new_chat(tx);
     state.launcher_warm();
+    state.selector_rejected_tick();
     state.link_previews_tick();
     state.project_icons_tick();
     state.mcp_icons_tick();
@@ -972,6 +1002,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
+    state.settings_rescroll_tick(tx);
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
     // or a frontmatter draft it opened over is not blurred, as with the workspace rename below.
@@ -1024,6 +1055,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
+    let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
+    changed |= troupe_connect_changed;
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
@@ -1099,6 +1132,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_device_trust,
         next_catalog,
         next_troupe_mcp,
+        next_troupe_connect,
         next_accounts,
         next_codex_auth,
         next_chips,

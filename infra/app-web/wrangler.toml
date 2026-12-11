@@ -1,15 +1,23 @@
-# Cloudflare configuration for the hosted Troupe browser client (`app.usetroupe.dev` / `app-dev.usetroupe.dev`).
+# Cloudflare Worker (static assets) for the hosted Troupe browser client on `app.usetroupe.dev`.
+# A Workers custom domain creates its own DNS record and certificate; a Pages custom domain
+# needs a CNAME the deploy token cannot write.
 #
-# Build command (from repository root):
+# Build, then deploy, from the repository root:
 #   VITE_TROUPE_HOSTED_WEB=true VITE_TROUPE_CONNECT_URL=https://connect.usetroupe.dev bun run build:web
+#   bunx wrangler deploy -c infra/app-web/wrangler.toml
 #
-# Staging build command:
+# Staging:
 #   VITE_TROUPE_HOSTED_WEB=true VITE_TROUPE_CONNECT_URL=https://connect-dev.usetroupe.dev bun run build:web
+#   bunx wrangler deploy -c infra/app-web/wrangler.toml --env staging
 
 name = "troupe-app-web"
 compatibility_date = "2025-03-01"
-pages_build_output_dir = "../../dist-web"
+routes = [{ pattern = "app.usetroupe.dev", custom_domain = true }]
 
-[vars]
-VITE_TROUPE_HOSTED_WEB = "true"
-VITE_TROUPE_CONNECT_URL = "https://connect.usetroupe.dev"
+[assets]
+directory = "../../dist-web"
+not_found_handling = "single-page-application"
+
+[env.staging]
+name = "troupe-app-web-dev"
+routes = [{ pattern = "app-dev.usetroupe.dev", custom_domain = true }]

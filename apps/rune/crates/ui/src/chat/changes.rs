@@ -52,6 +52,8 @@ pub struct Spec<'a> {
     pub phase: Phase,
     /// The chat's turn runs: "Discard all" waits for it.
     pub turn_active: bool,
+    /// A git write runs: "Discard all" waits for it too.
+    pub git_busy: bool,
     /// The host takes git writes for the folder.
     pub writable: bool,
 }
@@ -90,6 +92,18 @@ pub fn confirm_text(count: usize) -> String {
         "Discard changes in {}? New files are deleted, and your own edits in these files go too. Whole files are reverted, including edits made outside this chat. You can't undo this.",
         changed_files::plural(count, "file")
     )
+}
+
+/// Why "Discard all" is held: the chat's turn runs, else a git write does. Holding it off with
+/// a reason beats the silent refusal the git driver gives a write it cannot start.
+fn held(turn_active: bool, git_busy: bool) -> Option<&'static str> {
+    if turn_active {
+        Some("Stop the turn to discard")
+    } else if git_busy {
+        Some("Wait for the Git write to finish")
+    } else {
+        None
+    }
 }
 
 fn fonts(phone: bool) -> (f32, f32) {
@@ -299,15 +313,16 @@ pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<
         let mut bar = row().w_full().gap(8.0).items_center();
         if can_discard {
             let ask = actions.phase.clone();
+            let hold = held(spec.turn_active, spec.git_busy);
             let mut discard = Button::new("Discard all")
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
                 .ink(c.destructive)
-                .disabled(spec.turn_active)
+                .disabled(hold.is_some())
                 .build(t)
                 .key(format!("{}-discard-all", spec.key));
-            if spec.turn_active {
-                discard = discard.help("Stop the turn to discard");
+            if let Some(why) = hold {
+                discard = discard.help(why);
             } else {
                 discard = discard.on_press(move |s: &mut S| ask(s, Phase::Confirm));
             }
@@ -322,13 +337,18 @@ pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<
         let cancel = actions.phase.clone();
         let discard = actions.discard.clone();
         let confirm_label = if running { "Discarding…".to_owned() } else { format!("Discard {}", changed_files::plural(count, "file")) };
+        // A confirm left open while a write starts keeps its button off, with the reason, until
+        // the write settles: the git driver refuses a discard it cannot start.
+        let hold = if running { None } else { held(spec.turn_active, spec.git_busy) };
         let mut go = Button::new(confirm_label)
             .variant(ButtonVariant::Destructive)
             .size(ButtonSize::Xs)
-            .disabled(running || spec.turn_active)
+            .disabled(running || hold.is_some())
             .build(t)
             .key(format!("{}-discard-confirm", spec.key));
-        if !running && !spec.turn_active {
+        if let Some(why) = hold {
+            go = go.help(why);
+        } else if !running {
             go = go.on_press(move |s: &mut S| discard(s));
         }
         let mut back = Button::new("Cancel").variant(ButtonVariant::Secondary).size(ButtonSize::Xs).disabled(running).build(t).key(format!("{}-discard-cancel", spec.key));

@@ -24,6 +24,8 @@ pub enum Mode {
 /// Which of the strip's selects is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StripMenu {
+    Computer,
+    Repo,
     Workspace,
     Worktree,
     Base,
@@ -34,6 +36,10 @@ pub enum StripMenu {
 pub enum WorkspaceAct {
     /// Open a select, or close the open one.
     Open(Option<StripMenu>),
+    /// A target computer pick (`None` = this computer).
+    Computer(Option<String>),
+    /// A target GitHub repository pick (`None` = current open folder).
+    Repo(Option<String>),
     Mode(Mode),
     /// An Existing worktree pick, by worktree id.
     Worktree(String),
@@ -42,6 +48,22 @@ pub enum WorkspaceAct {
 }
 
 pub type OnWorkspace<S> = Rc<dyn Fn(&mut S, WorkspaceAct)>;
+
+/// One linked computer in Troupe Connect (`ConnectTargetPickers.tsx`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputerChoice {
+    pub id: String,
+    pub label: String,
+    pub status: String,
+    pub online: bool,
+}
+
+/// One accessible GitHub repository in Troupe Connect (`ConnectTargetPickers.tsx`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoChoice {
+    pub full_name: String,
+    pub cloned: bool,
+}
 
 /// One listed worktree of the Existing picker.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,9 +74,16 @@ pub struct WorktreeChoice {
     pub disabled: bool,
 }
 
-/// The interactive strip of a git project's launcher.
+/// The interactive strip of a project's launcher.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
+    pub is_git_repo: bool,
+    pub computers: Vec<ComputerChoice>,
+    pub computer: Option<String>,
+    pub current_computer_label: String,
+    pub repos: Vec<RepoChoice>,
+    pub repo: Option<String>,
+    pub current_project_label: Option<String>,
     pub mode: Mode,
     pub worktrees: Vec<WorktreeChoice>,
     pub existing: Option<String>,
@@ -76,8 +105,9 @@ pub enum Foot {
     /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch", or
     /// the worktree folder's name in its place for a chat in a worktree.
     Chat { worktree: Option<String>, branch: Option<String> },
-    /// The launcher's context strip: the Workspace pick and what it needs, for a git project;
-    /// `workspace` is None for a folder that is not a git repo, which has no strip.
+    /// The launcher's context strip: Troupe Connect target pickers plus the Workspace pick and
+    /// what it needs; `workspace` is None for a folder that is not a git repo when Connect has
+    /// no pickers to show.
     Launcher { branch: Option<String>, workspace: Option<Workspace> },
     /// A quick chat's launcher: it runs in a folder the host owns, so it has no strip.
     Quick,
@@ -132,21 +162,16 @@ fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, ph
         .items_center()
         .min_w(0.0)
         .child(icon(lead, glyph).color(c.muted_foreground))
-        .child(text(label.to_owned()).font(sans(size, 400.0, size + 4.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text(label.to_owned()).font(sans(size, 400.0, size + 400.0 * 0.0 + 4.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 fn named(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).expect("bundled icon")
 }
 
-/// The strip's items: the Workspace select, then per mode the branch (Current checkout), the
-/// worktree select (Existing) or the base-branch select (New).
+/// The strip's items: optional Troupe Connect Computer + GitHub Repository pickers, then
+/// (for a git project) the Workspace select and branch/worktree/base-branch select.
 fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, layer: &mut Vec<El>, phone: bool) -> Vec<El> {
-    let (lead, label) = match w.mode {
-        Mode::Current => (&i::FOLDER, "Current checkout"),
-        Mode::Existing => (named("FolderGit2"), "Existing worktree"),
-        Mode::New => (named("FolderPlus"), "New worktree"),
-    };
     let toggle = |menu: StripMenu| {
         let on = on.clone();
         let next = if w.open == Some(menu) { None } else { Some(menu) };
@@ -160,6 +185,126 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         let on = on.clone();
         move |s: &mut S| on(s, act.clone())
     };
+    let placement = if phone { Placement::TopStart } else { Placement::BottomStart };
+    let mut out = Vec::new();
+
+    if !w.computers.is_empty() || w.computer.is_some() {
+        let selected_label = match &w.computer {
+            Some(id) => w
+                .computers
+                .iter()
+                .find(|c| &c.id == id)
+                .map_or_else(|| id.clone(), |c| c.label.clone()),
+            None if w.current_computer_label.is_empty() => "This computer".to_owned(),
+            None => w.current_computer_label.clone(),
+        };
+        let comp_trigger = trigger(
+            t,
+            format!("{key}-computer"),
+            named("Monitor"),
+            vec![(selected_label, false)],
+            "Target computer",
+            phone,
+        )
+        .on_press(toggle(StripMenu::Computer));
+
+        let mut comp_menu = Menu::new(format!("{key}-computer-menu"))
+            .name("Target computer")
+            .width(260.0)
+            .placement(placement);
+        let current_name = if w.current_computer_label.is_empty() {
+            "This computer".to_owned()
+        } else {
+            w.current_computer_label.clone()
+        };
+        comp_menu = comp_menu.item(
+            MenuItem::new(format!("{current_name} · Current"))
+                .checked(w.computer.is_none())
+                .on_select(pick(WorkspaceAct::Computer(None))),
+        );
+        for choice in &w.computers {
+            let mut item = MenuItem::new(format!("{} · {}", choice.label, choice.status))
+                .checked(w.computer.as_ref() == Some(&choice.id))
+                .disabled(!choice.online);
+            if choice.online {
+                item = item.on_select(pick(WorkspaceAct::Computer(Some(choice.id.clone()))));
+            }
+            comp_menu = comp_menu.item(item);
+        }
+        out.push(
+            comp_menu
+                .open(w.open == Some(StripMenu::Computer))
+                .on_close(close.clone())
+                .build(t, layer, comp_trigger),
+        );
+    }
+
+    if !w.repos.is_empty() || w.repo.is_some() {
+        let repo_label = match &w.repo {
+            Some(slug) => {
+                let cloned = w.repos.iter().find(|r| &r.full_name == slug).is_some_and(|r| r.cloned);
+                if cloned {
+                    vec![(slug.clone(), false)]
+                } else {
+                    vec![
+                        (slug.clone(), false),
+                        (" · Download & start".to_owned(), true),
+                    ]
+                }
+            }
+            None => vec![(
+                w.current_project_label
+                    .clone()
+                    .unwrap_or_else(|| "Select GitHub repo".to_owned()),
+                false,
+            )],
+        };
+        let repo_trigger = trigger(
+            t,
+            format!("{key}-repo"),
+            named("FolderGit2"),
+            repo_label,
+            "GitHub repository",
+            phone,
+        )
+        .on_press(toggle(StripMenu::Repo));
+
+        let mut repo_menu = Menu::new(format!("{key}-repo-menu"))
+            .name("GitHub repository")
+            .width(280.0)
+            .placement(placement);
+        if let Some(current) = &w.current_project_label {
+            repo_menu = repo_menu.item(
+                MenuItem::new(format!("Current folder ({current})"))
+                    .checked(w.repo.is_none())
+                    .on_select(pick(WorkspaceAct::Repo(None))),
+            );
+        }
+        for repo in &w.repos {
+            let suffix = if repo.cloned { "Ready" } else { "Download on start" };
+            repo_menu = repo_menu.item(
+                MenuItem::new(format!("{} · {suffix}", repo.full_name))
+                    .checked(w.repo.as_ref() == Some(&repo.full_name))
+                    .on_select(pick(WorkspaceAct::Repo(Some(repo.full_name.clone())))),
+            );
+        }
+        out.push(
+            repo_menu
+                .open(w.open == Some(StripMenu::Repo))
+                .on_close(close.clone())
+                .build(t, layer, repo_trigger),
+        );
+    }
+
+    if !w.is_git_repo {
+        return out;
+    }
+
+    let (lead, label) = match w.mode {
+        Mode::Current => (&i::FOLDER, "Current checkout"),
+        Mode::Existing => (named("FolderGit2"), "Existing worktree"),
+        Mode::New => (named("FolderPlus"), "New worktree"),
+    };
     let mode_trigger = trigger(t, format!("{key}-workspace"), lead, vec![(label.to_owned(), false)], "Workspace", phone)
         .on_press(toggle(StripMenu::Workspace));
     let mut existing = MenuItem::new("Existing worktree").checked(w.mode == Mode::Existing).disabled(w.existing_reason.is_some());
@@ -170,7 +315,6 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
     if w.new_reason.is_none() {
         new = new.on_select(pick(WorkspaceAct::Mode(Mode::New)));
     }
-    let placement = if phone { Placement::TopStart } else { Placement::BottomStart };
     let mode_menu = Menu::new(format!("{key}-workspace-menu"))
         .name("Workspace")
         .width(192.0)
@@ -181,7 +325,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         .open(w.open == Some(StripMenu::Workspace))
         .on_close(close.clone())
         .build(t, layer, mode_trigger);
-    let mut out = vec![mode_menu];
+    out.push(mode_menu);
     match w.mode {
         Mode::Current => {
             out.push(read_only(t, format!("{key}-branch"), &i::GIT_BRANCH, branch.unwrap_or("Detached HEAD"), phone));

@@ -155,4 +155,23 @@ describe('troupe connect store', () => {
       'acme/on-host'
     ])
   })
+
+  it("brings back the host's repositories while the logout request is still out", async () => {
+    useTroupeConnectStore.setState({ session, githubRepos: [connectRepo] })
+    mocks.fetchActiveHostGithubRepos.mockResolvedValue({ repos: [hostRepo] })
+    const logout = deferred<void>()
+    mocks.signOutFromConnect.mockImplementationOnce(() => {
+      savePersistedConnectSession(null)
+      return logout.promise
+    })
+
+    const signingOut = useTroupeConnectStore.getState().signOut()
+    await vi.waitFor(() =>
+      expect(useTroupeConnectStore.getState().githubRepos.map((r) => r.fullName)).toEqual([
+        'acme/on-host'
+      ])
+    )
+    logout.resolve()
+    await signingOut
+  })
 })

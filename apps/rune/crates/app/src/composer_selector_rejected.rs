@@ -2,8 +2,10 @@
 //! `use-option-values.ts`). A footer or Context value the selector set and the agent refused is
 //! hidden, or shown disabled while it is still the current value, and saved per agent config
 //! (`agents/rejected-option-values/<config>`) with one read-merge-write on the wire per config.
-//! The panel reads the record again each time it opens. A set whose outcome is unknown (the link
-//! dropped, timed out, or the host lost it) says nothing about the value and is not recorded.
+//! An open panel reads the record again whenever its agent changes, as it opens too. A save whose
+//! read failed writes nothing, so it cannot replace the stored record; its refusals wait for the
+//! next refusal or panel read. A set whose outcome is unknown (the link dropped, timed out, or the
+//! host lost it) says nothing about the value and is not recorded.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +54,8 @@ pub(crate) struct RejectedValues {
     /// The selector's sets on the wire, by call.
     sets: BTreeMap<client::CallId, TrySet>,
     writes: BTreeMap<String, WriteQueue>,
+    /// The agent config each open panel last read the record of.
+    loaded: BTreeMap<Host, String>,
 }
 
 impl RejectedValues {
@@ -115,10 +119,28 @@ impl State {
         }
     }
 
-    /// The panel opens: read the agent's saved refusals again.
+    /// The panel opens, or its agent changes: read that agent's saved refusals again, and try
+    /// again a save whose read failed.
     pub(crate) fn load_rejected(&mut self, host: &Host) {
-        if let Some(config_id) = self.selector_ctx(host).effective().map(str::to_owned) {
-            self.read_rejected(&config_id, RejectedCall::Load);
+        let Some(config_id) = self.selector_ctx(host).effective().map(str::to_owned) else { return };
+        self.composer.selector.rejected.loaded.insert(host.clone(), config_id.clone());
+        self.read_rejected(&config_id, RejectedCall::Load);
+        if self.composer.selector.rejected.writes.get(&config_id).is_some_and(|q| !q.busy && !q.waiting.is_empty()) {
+            log::info!("[composer] saving refused option values again after a failed read");
+            self.read_rejected(&config_id, RejectedCall::Read);
+        }
+    }
+
+    /// `useRejectedOptionValues`' effect on `agentConfigId`: an open panel whose agent changed
+    /// (an armed switch, the launcher's pick) reads the new agent's refusals.
+    pub(crate) fn selector_rejected_tick(&mut self) {
+        let open = self.open_selector_hosts();
+        self.composer.selector.rejected.loaded.retain(|host, _| open.contains(host));
+        for host in open {
+            let effective = self.selector_ctx(&host).effective().map(str::to_owned);
+            if effective.is_some() && self.composer.selector.rejected.loaded.get(&host) != effective.as_ref() {
+                self.load_rejected(&host);
+            }
         }
     }
 
@@ -144,11 +166,18 @@ impl State {
                 Err(e) => log::warn!("[composer] reading the refused option values failed: {}", e.code),
             },
             RejectedCall::Read => {
-                // A failed read is an empty record, merged with the waiting values only.
-                let mut record = match result {
-                    Ok(reply) => record_of(stored_value(reply)),
-                    Err(_) => Map::new(),
+                let reply = match result {
+                    Ok(reply) => reply,
+                    Err(e) => {
+                        // Writing the waiting values alone would replace the stored record.
+                        log::warn!("[composer] reading the refused option values before a save failed: {}; saving later", e.code);
+                        if let Some(queue) = self.composer.selector.rejected.writes.get_mut(&config_id) {
+                            queue.busy = false;
+                        }
+                        return;
+                    }
                 };
+                let mut record = record_of(stored_value(reply));
                 let waiting = self.composer.selector.rejected.writes.get_mut(&config_id).map(|q| std::mem::take(&mut q.waiting)).unwrap_or_default();
                 for (option_id, value) in waiting {
                     let mut values = values_of(&record, &option_id);

@@ -144,21 +144,30 @@ describe('failed cross-computer launch recovery', () => {
     h.project.projects = [{ id: 'p1', path: '/work/p1' }]
   })
 
-  it('re-queues a repository-targeted intent whose provisioning failed instead of using the fallback project', async () => {
+  it('does not re-queue a failed repository launch, so later changes cannot retry the clone', async () => {
     h.provision.mockRejectedValue(new Error('clone failed'))
-    const intent = { ...expiredIntent('work on repo B'), repoFullName: 'acme/b' }
-    expect(await toastFor(intent)).toBe('clone failed')
+    h.intent = { ...expiredIntent('work on repo B'), repoFullName: 'acme/b' }
+    const { rerender } = renderHook(() => useTroupeConnectBoot())
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(1))
+    expect(h.toastError.mock.calls[0][0]).toBe(`clone failed ${COPY_HINT}`)
+    expect(h.toastError.mock.calls[0][1]?.action?.label).toBe('Copy prompt')
     expect(h.write).not.toHaveBeenCalled()
-    expect(h.saveIntent).toHaveBeenCalledWith(intent)
+    expect(h.saveIntent).not.toHaveBeenCalled()
+
+    h.project.projects = [...h.project.projects, { id: 'p2', path: '/work/p2' }]
+    rerender()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.provision).toHaveBeenCalledTimes(1)
+    expect(h.toastError).toHaveBeenCalledTimes(1)
   })
 
-  it('offers the prompt for copying when the re-queue is refused', async () => {
-    h.provision.mockRejectedValue(new Error('clone failed'))
-    h.saveIntent.mockReturnValue(false)
-    expect(await toastFor({ ...expiredIntent('work on repo B'), repoFullName: 'acme/b' })).toBe(
-      `clone failed ${COPY_HINT}`
+  it('re-queues a launch that is not ready yet: no project to run in', async () => {
+    h.project.projects = []
+    const intent = expiredIntent('fix the bug')
+    expect(await toastFor(intent)).toBe(
+      'Select a GitHub repository or open a folder on this computer first.'
     )
-    expect(h.toastError.mock.calls[0][1]?.action?.label).toBe('Copy prompt')
+    expect(h.saveIntent).toHaveBeenCalledWith(intent)
   })
 })
 

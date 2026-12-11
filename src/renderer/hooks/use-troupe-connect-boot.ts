@@ -243,9 +243,11 @@ export function useTroupeConnectBoot(): void {
         placeholderId = launched.placeholderId
         await launched.started
       } catch (err) {
+        // Only a launch that is not ready yet goes back in the queue; a failed
+        // clone or start would run again on every project or agent change.
         const kept: KeptLaunch =
           !placeholderId || !useAcpStore.getState().sessions[placeholderId]
-            ? await restorePromptOnAbort()
+            ? await restorePromptOnAbort(false)
             : { text: false, context: false }
         const msg = err instanceof Error ? err.message : String(err)
         abortToast(msg, kept)
