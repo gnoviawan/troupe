@@ -141,6 +141,8 @@ mod composer_selector_setup;
 mod composer_selector_tests;
 mod composer_selector_view;
 mod composer_sheet;
+#[cfg(test)]
+mod composer_sheet_tests;
 mod composer_slash;
 #[cfg(test)]
 mod composer_slash_tests;
@@ -1025,6 +1027,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.drain_attachments();
+    // A web picker answered this poll: the prompt takes focus back now that the browser has
+    // closed it, as React's add menu does when it closes.
+    if let Some(host) = state.take_pick_refocus() {
+        state.refocus_field_quietly(&host, tx);
+    }
     changed |= state.new_project_tick();
     state.new_project_flush();
     let next_picker = state.folder_picker_tick(now);

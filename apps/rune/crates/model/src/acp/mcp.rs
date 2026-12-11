@@ -211,7 +211,11 @@ impl State {
     }
 
     /// `loadMcpServers`.
-    pub(crate) fn load_mcp_servers(&self, fx: &mut Vec<Effect>) {
+    pub(crate) fn load_mcp_servers(&mut self, fx: &mut Vec<Effect>) {
+        if self.mcp_read_pending {
+            return;
+        }
+        self.mcp_read_pending = true;
         fx.push(Effect::LoadMcpServers { reload: false });
     }
 
@@ -319,6 +323,7 @@ impl State {
         env: &mut Env<'_>,
         fx: &mut Vec<Effect>,
     ) {
+        self.mcp_read_pending = false;
         match outcome {
             Ok(list) => {
                 self.mcp_servers = objects(&list);

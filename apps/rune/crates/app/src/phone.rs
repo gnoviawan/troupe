@@ -769,8 +769,16 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
                     .build(t, window, layer)
             }
             crate::git::GIT_SHEET => {
-                sheet(crate::git::GIT_SHEET, "Git changes".to_owned(), s)
-                    .child(crate::git_view::phone_panel(s, t, window, layer))
+                // React's Git sheet is `h-[calc(90dvh-…)]`: taller than the 85dvh default,
+                // with the panel filling it and its file list scrolling. On a short window the
+                // header and commit box alone exceed that body, so the sheet keeps its own
+                // scroll (and the panel its 90 % height) and Commit stays scrollable.
+                let fill = window.1 >= 460.0;
+                let height = (window.1 * 0.9).max(320.0);
+                let git_sheet = sheet(crate::git::GIT_SHEET, "Git changes".to_owned(), s);
+                let git_sheet = if fill { git_sheet.height(height).fill() } else { git_sheet };
+                git_sheet
+                    .child(crate::git_view::phone_panel(s, t, window, layer, fill))
                     .build(t, window, layer);
             }
             _ => {}

@@ -47,17 +47,23 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     } else {
         view::PLACEHOLDER
     };
+    // React drops the docked fold on a narrow pane (`toolbarMode === 'narrow'`): the field keeps
+    // its own row, so the hint and Send cannot be squeezed into the chip row.
+    let narrow = place != Place::Phone && s.composer_narrow(host);
     let spec = Spec {
         chat: matches!(host, Host::Chat(_)),
         key: host.key(),
         edit: &draft.edit,
         place,
-        // The docked chat composer opens on focus; the launcher and the phone stay open.
+        // The docked chat composer opens on focus; the launcher and the phone stay open, and a
+        // narrow pane never folds (React's narrow toolbar).
         fold: match (host, place) {
+            (Host::Chat(_), Place::Chat) if narrow => view::Fold::Off,
             (Host::Chat(_), Place::Chat) if draft.expanded() => view::Fold::Open,
             (Host::Chat(_), Place::Chat) => view::Fold::Rest,
             _ => view::Fold::Off,
         },
+        narrow,
         busy,
         // A chat's draft waits for its transcript: the model refuses a prompt for a session it
         // has not installed, and Send clears the draft.
