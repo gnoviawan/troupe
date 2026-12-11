@@ -590,7 +590,7 @@ The class column is the request's command class, defined in `src-tauri/src/web/c
 | `get_session_payload_tail` | read | Returns the last `limit` messages of a session and their tool calls. |
 | `get_session_payload_before` | read | Returns one older page ending at `beforeSeq`: that message and at most `limit` messages before it, with `exhausted` once the page reaches the first stored message. Same reply as `acp_history_get_before`. |
 | `delete_session` | idempotent | Deletes a persisted session. Replies `true` when it deleted and `false` when it was already absent. A quick chat also deletes its folder. |
-| `rename_session` | idempotent | Sets a quick chat's local title (`LocalAlias`). Refuses a project chat. |
+| `rename_session` | idempotent | Sets a chat's user-chosen title (`LocalAlias`), for project and quick chats. Later agent and background titles do not replace it. A blank title or unknown session is refused. |
 | `record_agent_switch` | command | Appends a durable `agent_switch` record to a session and delivers it live under the same seq. |
 | `mark_chat_read` | idempotent | Moves the host's shared last-read marker of a chat forward. An older seq is a no-op. |
 | `list_acp_catalog` | read | Returns the host's agent catalog with per-agent availability. Takes an optional `refresh`. |

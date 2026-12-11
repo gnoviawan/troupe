@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rename = vi.hoisted(() => vi.fn())
 const toastError = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/acp-api', () => ({ acpRenameQuickChat: (...args: unknown[]) => rename(...args) }))
+vi.mock('@/lib/acp-api', () => ({ acpRenameChat: (...args: unknown[]) => rename(...args) }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
 
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { useAcpStore } from '@/stores/acp-store'
-import { renameQuickChat } from './quick-chat-rename'
+import { renameChat } from './chat-rename'
 
 function deferred() {
   let resolve!: () => void
@@ -23,7 +23,7 @@ function deferred() {
 const title = (): string | undefined =>
   useAcpStore.getState().sessionIndex.find((entry) => entry.id === 'q')?.title
 
-describe('renameQuickChat', () => {
+describe('renameChat', () => {
   beforeEach(() => {
     rename.mockReset()
     toastError.mockReset()
@@ -34,14 +34,27 @@ describe('renameQuickChat', () => {
   })
 
   it('does nothing for a blank or unchanged title', () => {
-    renameQuickChat('q', '   ', 'A')
-    renameQuickChat('q', 'A', 'A')
+    renameChat('q', '   ', 'A')
+    renameChat('q', 'A', 'A')
     expect(rename).not.toHaveBeenCalled()
+  })
+
+  it('renames a project chat too, in the index and the open session', () => {
+    rename.mockResolvedValue({ title: 'Login fix' })
+    useAcpStore.setState({
+      sessionIndex: [mockSessionIndexEntry({ id: 'p', title: 'Agent title' })],
+      sessions: { p: { id: 'p', title: 'Agent title' } as never }
+    })
+    renameChat('p', '  Login fix ', 'Agent title')
+    expect(rename).toHaveBeenCalledWith('p', 'Login fix')
+    const state = useAcpStore.getState()
+    expect(state.sessionIndex[0]?.title).toBe('Login fix')
+    expect(state.sessions.p?.title).toBe('Login fix')
   })
 
   it('rolls back to the old title when the host refuses', async () => {
     rename.mockRejectedValue(new Error('no'))
-    renameQuickChat('q', 'B', 'A')
+    renameChat('q', 'B', 'A')
     expect(title()).toBe('B')
     await vi.waitFor(() => expect(title()).toBe('A'))
     expect(toastError).toHaveBeenCalled()
@@ -51,8 +64,8 @@ describe('renameQuickChat', () => {
     const first = deferred()
     const second = deferred()
     rename.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    renameQuickChat('q', 'B', 'A')
-    renameQuickChat('q', 'C', 'B')
+    renameChat('q', 'B', 'A')
+    renameChat('q', 'C', 'B')
     first.reject(new Error('no'))
     await vi.waitFor(() => expect(toastError).toHaveBeenCalled())
     expect(title()).toBe('C')
@@ -65,8 +78,8 @@ describe('renameQuickChat', () => {
     const first = deferred()
     const second = deferred()
     rename.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
-    renameQuickChat('q', 'B', 'A')
-    renameQuickChat('q', 'C', 'B')
+    renameChat('q', 'B', 'A')
+    renameChat('q', 'C', 'B')
     first.resolve()
     await first.promise
     second.reject(new Error('no'))

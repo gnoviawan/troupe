@@ -1386,8 +1386,9 @@ impl SessionPersistence {
     /// one is still live, delete the on-disk session directory, drop the
     /// catalog entry, and refresh the index. Unknown ids surface as
     /// [`SessionPersistenceError::SessionNotFound`].
-    /// Set a user-chosen title on a quick chat. Project chats are refused.
-    /// The source is [`TitleSource::LocalAlias`], which later agent titles cannot replace.
+    /// Set a user-chosen title on a chat: a project chat or a quick chat.
+    /// The source is [`TitleSource::LocalAlias`], which later agent and
+    /// background-generated titles cannot replace.
     pub async fn set_local_alias(
         &self,
         session_id: &str,
@@ -1409,11 +1410,6 @@ impl SessionPersistence {
         };
         let previous = {
             let mut metadata = entry.lock();
-            if metadata.kind != SessionKind::Quick {
-                return Err(SessionPersistenceError::Io(io::Error::other(
-                    "local rename is only available for quick chats",
-                )));
-            }
             let previous = (metadata.title.clone(), metadata.title_source.clone());
             metadata.title = Some(title);
             metadata.title_source = Some(TitleSource::LocalAlias);
@@ -1453,7 +1449,7 @@ impl SessionPersistence {
         }
         self.persist_index().await?;
         log::info!(
-            "[quick-chat] renamed session_id={}",
+            "[chat-rename] renamed session_id={}",
             crate::logging::redact_session_id(session_id)
         );
         self.metadata(session_id)
@@ -2833,3 +2829,5 @@ mod store_hygiene_tests;
 mod before_page_tests;
 #[cfg(test)]
 mod tail_scan_tests;
+#[cfg(test)]
+mod rename_tests;

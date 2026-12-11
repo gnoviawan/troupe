@@ -1264,11 +1264,11 @@ export async function acpListAgents(): Promise<AgentId[]> {
   return getAcpTransport().listAgents()
 }
 
-/** Rename a quick chat. The host stores a local alias and ignores project chats. */
-export async function acpRenameQuickChat(sessionId: string, title: string): Promise<void> {
+/** Rename a chat (project or quick). The host stores a local alias that agent titles never replace. */
+export async function acpRenameChat(sessionId: string, title: string): Promise<void> {
   const transport = getAcpTransport()
   if (!transport.renameSession) {
-    throw new Error('This host cannot rename a quick chat')
+    throw new Error('This host cannot rename a chat')
   }
   await transport.renameSession(sessionId, title)
 }

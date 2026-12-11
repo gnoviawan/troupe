@@ -115,8 +115,9 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
     let c = &t.colors;
     let id = chat.session_id.clone();
     let mut rows: Vec<El> = Vec::new();
-    // Rename: quick chats only (the host stores a quick chat's local alias).
-    if chat.is_quick() {
+    // Rename: project and quick chats (the host stores the chat's local alias); an older chat
+    // is read-only.
+    if crate::rail_menus::can_rename(&chat) {
         rows.push(match &s.phone.chat_rename {
             Some(edit) => rename_field(t, edit, chat.label()),
             None => {
@@ -246,13 +247,13 @@ impl State {
     pub(crate) fn recents_end_rename(&mut self, commit: bool) -> bool {
         let Some(edit) = self.phone.chat_rename.take() else { return false };
         let Some(row) = self.recents_sheet_row().map(Cow::into_owned) else { return false };
-        commit && self.rename_quick_chat(&row.session_id, &edit.text, &row.title)
+        commit && self.rename_chat(&row.session_id, &edit.text, &row.title)
     }
 
-    /// `renameQuickChat`: the new title shows at once and goes to the host (`rename_session`,
-    /// the quick chat's local alias). A blank or unchanged title does nothing.
+    /// `renameChat`: the new title shows at once and goes to the host (`rename_session`, the
+    /// chat's local alias, for project and quick chats). A blank or unchanged title does nothing.
     /// `previous` is the title the row showed, as React's `previous`.
-    pub(crate) fn rename_quick_chat(&mut self, session_id: &str, next: &str, previous: &str) -> bool {
+    pub(crate) fn rename_chat(&mut self, session_id: &str, next: &str, previous: &str) -> bool {
         // `String.trim`, so a title of U+FEFF alone is blank and U+0085 is kept.
         let title = model::js_trim(next);
         if self.chats.get(session_id).is_none() || title.is_empty() || title == previous {
@@ -264,7 +265,7 @@ impl State {
         let confirmed = self.phone.renaming.get(session_id).map_or_else(|| previous.to_owned(), |(_, c)| c.clone());
         self.phone.renaming.insert(session_id.to_owned(), (seq, confirmed));
         self.set_chat_title(session_id, title);
-        log::info!("[phone] renaming a quick chat");
+        log::info!("[chat-rename] renaming a chat");
         self.call(
             WsRequestType::RenameSession,
             json!({ "sessionId": session_id, "title": title }),
@@ -287,7 +288,7 @@ impl State {
                 }
             }
             Err(message) => {
-                log::warn!("[phone] renaming a quick chat failed: {message}");
+                log::warn!("[chat-rename] renaming a chat failed: {message}");
                 self.toast_error("Could not rename the chat. Try again.", "");
                 if newest && let Some((_, confirmed)) = self.phone.renaming.remove(session_id) {
                     self.set_chat_title(session_id, &confirmed);

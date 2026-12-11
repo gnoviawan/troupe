@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { acpRenameQuickChat } from '@/lib/acp-api'
+import { acpRenameChat } from '@/lib/acp-api'
 import { logFrontendError } from '@/lib/log-api'
 import { useAcpStore } from '@/stores/acp-store'
 
@@ -22,23 +22,29 @@ const confirmedTitle = new Map<string, string>()
 let requestSeq = 0
 
 /**
- * Rename a quick chat (a host `LocalAlias`). The new title shows at once. A
- * blank or unchanged title does nothing. Shared by the desktop Rail and the
- * phone Recents sheet.
+ * Rename a chat, a project chat or a quick chat (a host `LocalAlias`, which
+ * later agent titles never replace). The new title shows at once. A blank or
+ * unchanged title does nothing. Shared by the desktop Rail (project and quick
+ * chat rows) and the phone Recents sheet.
  *
  * When the host refuses a rename, the title goes back to the last one the
  * host stored, and the user gets a toast. Only the newest request for the
  * chat rolls back: an older request that fails after a newer one started
  * cannot undo the newer title.
  */
-export function renameQuickChat(sessionId: string, nextTitle: string, previous: string): void {
+export function renameChat(sessionId: string, nextTitle: string, previous: string): void {
   const title = nextTitle.trim()
   if (!title || title === previous) return
   if (!latestRequest.has(sessionId)) confirmedTitle.set(sessionId, previous)
   const request = ++requestSeq
   latestRequest.set(sessionId, request)
   setChatTitle(sessionId, title)
-  void acpRenameQuickChat(sessionId, title)
+  void logFrontendError({
+    level: 'info',
+    source: 'chat.rename',
+    message: `Renaming chat ${sessionId}`
+  })
+  void acpRenameChat(sessionId, title)
     .then(() => {
       confirmedTitle.set(sessionId, title)
       if (latestRequest.get(sessionId) === request) {
@@ -49,8 +55,8 @@ export function renameQuickChat(sessionId: string, nextTitle: string, previous: 
     .catch((error: unknown) => {
       void logFrontendError({
         level: 'error',
-        source: 'quick-chat.rename',
-        message: `Could not rename quick chat ${sessionId}: ${error instanceof Error ? error.message : String(error)}`
+        source: 'chat.rename',
+        message: `Could not rename chat ${sessionId}: ${error instanceof Error ? error.message : String(error)}`
       })
       toast.error('Could not rename the chat. Try again.')
       if (latestRequest.get(sessionId) !== request) return

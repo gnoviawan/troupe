@@ -144,12 +144,6 @@ async fn a_project_session_is_not_quick_and_cannot_take_a_quick_folder() {
     assert!(metadata.quick_chat_id.is_none());
     let json = serde_json::to_value(&metadata).unwrap();
     assert!(json.get("kind").is_none(), "project chats omit kind");
-    let error = persistence
-        .set_local_alias("sess-project", "Nope")
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("quick"), "{error}");
 
     let (chat_id, dir) = prepare_new_chat_dir().unwrap();
     let refused = persistence

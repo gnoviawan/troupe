@@ -107,9 +107,9 @@ pub(super) async fn handle_delete_session(
     }
 }
 
-/// `rename_session` — set a quick chat's local title (`TitleSource::LocalAlias`).
-/// Project chats are refused. The new title is not a secret; the log records
-/// only the session id.
+/// `rename_session` — set a chat's user-chosen title (`TitleSource::LocalAlias`),
+/// for project chats and quick chats alike. Later agent and background titles
+/// cannot replace it. The log records only the session id, never the title.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RenameSessionPayload {

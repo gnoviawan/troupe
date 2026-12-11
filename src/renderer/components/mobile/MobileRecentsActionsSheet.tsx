@@ -33,7 +33,7 @@ interface MobileRecentsActionsSheetProps {
 
 /**
  * The Recents row actions, opened by a long-press (`contextmenu`) or the row's
- * keyboard-reachable actions button: Rename for a quick chat, Copy chat
+ * keyboard-reachable actions button: Rename for a project or quick chat, Copy chat
  * reference for every chat, Close for an open chat, Delete for a history
  * chat. Recents rows carry no trailing icons of their own.
  */

@@ -383,7 +383,7 @@ fn a_quick_chat_renames_from_the_rail_menu() {
 }
 
 #[test]
-fn escape_renames_nothing_and_a_project_chat_has_no_rename() {
+fn escape_renames_nothing() {
     let mut rt = with_quick_chat();
     secondary(&mut rt, "rail-chat-q1");
     let rename = menu_item(&rt, "Rename").expect("Rename");
@@ -394,11 +394,66 @@ fn escape_renames_nothing_and_a_project_chat_has_no_rename() {
     assert!(rt.state.rail.rename.is_none());
     assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
     assert!(present(&rt, "rail-chat-q1"));
-    rt.update_if(|s, _| s.close_top());
-    rt.frame(0.016);
+}
+
+#[test]
+fn a_project_chat_renames_from_the_rail_menu() {
+    let mut rt = with_quick_chat();
     secondary(&mut rt, "rail-chat-chat-1");
     assert_eq!(rt.state.overlays.top(), Some(CHAT_MENU));
-    assert!(menu_item(&rt, "Rename").is_none(), "only a quick chat takes a local title");
+    let rename = menu_item(&rt, "Rename").expect("a project chat's menu offers Rename");
+    tap(&mut rt, &rename);
+    assert!(present(&rt, RENAME_FIELD_KEY));
+    assert!(!present(&rt, "rail-chat-chat-1"), "the field takes the row's place");
+    rt.key(KeyEvent { key: Key::Command('a'), mods: Mods::default() });
+    typed(&mut rt, "Login fix");
+    enter(&mut rt);
+    assert!(rt.state.rail.rename.is_none());
+    assert_eq!(
+        rt.state.chats.get("chat-1").map(|c| c.title.as_str()),
+        Some("Login fix"),
+        "the new title shows at once"
+    );
+    assert_eq!(
+        calls(&rt, WsRequestType::RenameSession),
+        [json!({ "sessionId": "chat-1", "title": "Login fix" })]
+    );
+}
+
+#[test]
+fn f2_on_a_focused_chat_row_opens_its_rename_field() {
+    let mut rt = with_quick_chat();
+    rt.update(|_, tx| tx.focus_when_shown("rail-chat-chat-1", false));
+    rt.frame(0.016);
+    rt.frame(0.032);
+    rt.key(KeyEvent { key: Key::Function(2), mods: Mods::default() });
+    rt.frame(0.048);
+    let editing = rt.state.rail.rename.as_ref().map(|r| (r.target.clone(), r.edit.text.clone()));
+    assert_eq!(
+        editing,
+        Some((Paint::Chat("chat-1".into()), "How does the web client decide".to_owned()))
+    );
+    assert!(present(&rt, RENAME_FIELD_KEY));
+}
+
+#[test]
+fn an_older_chat_has_no_rename() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        // A legacy no-project chat: the unassigned sentinel with no `kind`.
+        let chat = json!({ "sessionId": "o1", "projectId": "__unassigned__", "title": "Old", "lastActivityAt": 0.0 });
+        let chat: model::chats::Chat = serde_json::from_value(chat).expect("a chat");
+        assert!(!crate::rail_menus::can_rename(&chat), "an older chat is read-only");
+        s.chats.list.push(chat);
+        true
+    });
+    let quick: model::chats::Chat = serde_json::from_value(
+        json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Q", "lastActivityAt": 0.0 }),
+    )
+    .expect("a chat");
+    assert!(crate::rail_menus::can_rename(&quick));
+    let project = rt.state.chats.get("chat-1").cloned().expect("the seeded project chat");
+    assert!(crate::rail_menus::can_rename(&project));
 }
 
 #[test]
