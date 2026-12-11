@@ -76,4 +76,20 @@ describe('Connect session cache when localStorage refuses the write', () => {
     savePersistedConnectSession(null)
     expect(loadPersistedConnectSession()).toBeNull()
   })
+
+  it('keeps the session in memory when the localStorage getter itself throws', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('denied', 'SecurityError')
+      }
+    })
+    try {
+      expect(() => savePersistedConnectSession(session('tcs_getter_throws'))).not.toThrow()
+      expect(loadPersistedConnectSession()?.sessionToken).toBe('tcs_getter_throws')
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    }
+  })
 })

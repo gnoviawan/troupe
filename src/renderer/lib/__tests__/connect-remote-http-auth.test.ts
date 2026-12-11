@@ -31,7 +31,7 @@ import {
   setActiveRemoteRoute
 } from '../active-remote-route'
 import { SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
-import { getJson } from '../ipc/http'
+import { getJson, RELAY_ADMISSION_UNKNOWN_CODE } from '../ipc/http'
 import { worktreeApi } from '../worktree-api'
 
 const CONNECT_SESSION_KEY = 'troupe.connect.session.v1'
@@ -213,23 +213,22 @@ describe('workspace HTTP on an E2EE-only relay', () => {
     fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/health')).length -
     healthBaseline
 
-  it('probes once when /health answers a non-ok status that is not E2EE_ONLY', async () => {
-    adoptRelay(503, { success: false, code: 'HOST_OFFLINE' })
+  it.each([
+    ['an expired Connect session (401)', 401, { success: false, code: 'UNAUTHORIZED' }],
+    ['a 403 without E2EE_ONLY', 403, { success: false, code: 'FORBIDDEN' }],
+    ['a relay 5xx', 503, { success: false, code: 'HOST_OFFLINE' }],
+    ['an unreadable 403', 403, 'not json']
+  ])('sends no workspace body while admission is unknown after %s, probing once', async (_label, status, body) => {
+    adoptRelay(status, body)
     markHealthBaseline()
-    await getJson('/fs/read?path=a.txt')
-    await getJson('/fs/read?path=b.txt')
-    await getJson('/fs/read?path=c.txt')
+    for (const path of ['a.txt', 'b.txt', 'c.txt']) {
+      expect(await getJson(`/fs/read?path=${path}`)).toMatchObject({
+        success: false,
+        code: RELAY_ADMISSION_UNKNOWN_CODE
+      })
+    }
     expect(healthCalls()).toBe(1)
-    expect(readCalls()).toBe(3)
-  })
-
-  it('treats a 403 without E2EE_ONLY as forwarded and probes once', async () => {
-    adoptRelay(403, { success: false, code: 'FORBIDDEN' })
-    markHealthBaseline()
-    await getJson('/fs/read?path=a.txt')
-    await getJson('/fs/read?path=b.txt')
-    expect(healthCalls()).toBe(1)
-    expect(readCalls()).toBe(2)
+    expect(readCalls()).toBe(0)
   })
 
   it('backs off the probe after a network error instead of probing before every request', async () => {
@@ -243,11 +242,13 @@ describe('workspace HTTP on an E2EE-only relay', () => {
       route: { url: 'https://connect.example', kind: 'relay' }
     })
     markHealthBaseline()
-    await getJson('/fs/read?path=a.txt')
-    await getJson('/fs/read?path=b.txt')
-    await getJson('/fs/read?path=c.txt')
+    for (const path of ['a.txt', 'b.txt', 'c.txt']) {
+      expect(await getJson(`/fs/read?path=${path}`)).toMatchObject({
+        code: RELAY_ADMISSION_UNKNOWN_CODE
+      })
+    }
     expect(healthCalls()).toBe(1)
-    expect(readCalls()).toBe(3)
+    expect(readCalls()).toBe(0)
   })
 
   it('never sends a streamed worktree create to an E2EE-only relay', async () => {

@@ -415,12 +415,24 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
 /// it is not request traversal: resolve it the way the kernel will, by
 /// canonicalizing its deepest existing ancestor (which applies `..` after the
 /// preceding components) and re-attaching the missing tail.
+///
+/// A destination that is a host credential (`web::host_secrets`) is refused
+/// with `FORBIDDEN` for every peer, loopback included: a project link to an
+/// absent credential file must not let a write create it.
 fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
     let target = precondition::resolve_symlink(resolved);
     if target.as_path() == resolved {
         return Ok(target);
     }
-    resolve_existing_ancestor(&target)
+    let destination = resolve_existing_ancestor(&target)?;
+    if crate::web::host_secrets::snapshot().covers(&destination) {
+        tracing::warn!("[Security] a file write through a link to a host credential was refused");
+        return Err((
+            "this path holds a host credential and is not served".to_string(),
+            "FORBIDDEN",
+        ));
+    }
+    Ok(destination)
 }
 
 /// Canonicalize the deepest existing ancestor of `path` and re-attach the
@@ -767,20 +779,19 @@ pub async fn write(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    // Only a remote peer has a containment check to run on the link target;
-    // a loopback write follows any link, `..` in its target included.
-    if !peer.ip().is_loopback() {
-        let destination = match resolve_write_destination(&path) {
-            Ok(destination) => destination,
-            Err((msg, code)) => {
-                return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
-            }
-        };
-        if let Some(outside) =
-            ensure_remote_within_project_or_scaffolding_root::<()>(&destination, peer, &state)
-        {
-            return (StatusCode::OK, Json(outside));
+    // Every peer gets the credential check on the file the write lands on (a
+    // dangling link leaf's target, `..` in it resolved the way the kernel
+    // will); only a remote peer is also confined to the project.
+    let destination = match resolve_write_destination(&path) {
+        Ok(destination) => destination,
+        Err((msg, code)) => {
+            return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
+    };
+    if let Some(outside) =
+        ensure_remote_within_project_or_scaffolding_root::<()>(&destination, peer, &state)
+    {
+        return (StatusCode::OK, Json(outside));
     }
     let content = req.content;
     let expected = req.expected;

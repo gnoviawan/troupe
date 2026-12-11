@@ -20,24 +20,29 @@ const h = vi.hoisted(() => {
     intent: null as Record<string, unknown> | null,
     toastError: vi.fn(),
     write: vi.fn(async () => ({ success: true })),
-    saveIntent: vi.fn(() => true)
+    saveIntent: vi.fn(() => true),
+    expired: true,
+    provision: vi.fn(),
+    announce: vi.fn()
   }
 })
 
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }))
 vi.mock('@/components/agents/launcher/launch-chat', () => ({ launchChat: vi.fn() }))
 vi.mock('@/lib/api', () => ({ persistenceApi: { write: h.write } }))
+vi.mock('@/lib/copy-text', () => ({ copyText: vi.fn(async () => true) }))
+vi.mock('@/lib/launch-draft-recovery', () => ({ announceRecoveredLaunchDraft: h.announce }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('@/lib/tauri-runtime', () => ({ isTauriContext: () => false }))
 vi.mock('@/lib/web-auth-gate', () => ({ useWebAuthGateOk: () => true }))
 vi.mock('@/lib/troupe-connect/launch-handoff', () => ({
   popPendingLaunchForActiveHost: () => h.intent,
-  provisionGithubRepoForLaunch: vi.fn(),
+  provisionGithubRepoForLaunch: h.provision,
   resolveLaunchProject: (projects: { id: string; path: string }[]) =>
     projects[0] ? { projectId: projects[0].id, projectPath: projects[0].path } : null
 }))
 vi.mock('@/lib/troupe-connect/store', () => ({
-  isCrossHostLaunchIntentExpired: () => true,
+  isCrossHostLaunchIntentExpired: () => h.expired,
   saveCrossHostLaunchIntent: h.saveIntent,
   useTroupeConnectStore: { getState: () => ({ initialize: async () => {} }) }
 }))
@@ -48,6 +53,7 @@ vi.mock('@/stores/workspace-store', () => ({ useWorkspaceStore: h.store(h.worksp
 import { useTroupeConnectBoot } from './use-troupe-connect-boot'
 
 const BASE = 'The chat launch timed out and was not started.'
+const COPY_HINT = 'Your prompt could not be saved; use Copy prompt to keep it.'
 const CONTEXT = [{ type: 'text', text: 'note context' }]
 
 function expiredIntent(promptText: string, contextBlocks?: unknown[]) {
@@ -65,7 +71,13 @@ describe('expired cross-computer launch toast', () => {
   beforeEach(() => {
     h.toastError.mockClear()
     h.write.mockClear()
-    h.saveIntent.mockClear()
+    h.saveIntent.mockReset()
+    h.saveIntent.mockReturnValue(true)
+    h.write.mockReset()
+    h.write.mockResolvedValue({ success: true })
+    h.provision.mockReset()
+    h.announce.mockClear()
+    h.expired = true
     h.project.projects = [{ id: 'p1', path: '/work/p1' }]
   })
 
@@ -88,10 +100,65 @@ describe('expired cross-computer launch toast', () => {
     )
   })
 
-  it('does not claim the prompt was kept when no project can hold it', async () => {
+  it('does not claim the prompt was kept when no project can hold it, and offers a copy', async () => {
     h.project.projects = []
-    expect(await toastFor(expiredIntent('fix the bug'))).toBe(BASE)
+    expect(await toastFor(expiredIntent('fix the bug'))).toBe(`${BASE} ${COPY_HINT}`)
     expect(h.saveIntent).not.toHaveBeenCalled()
+    expect(h.toastError.mock.calls[0][1]?.action?.label).toBe('Copy prompt')
+  })
+
+  it('hands the recovered prompt to the mounted launcher of the active pane', async () => {
+    await toastFor(expiredIntent('fix the bug'))
+    expect(h.announce).toHaveBeenCalledWith({
+      projectId: 'p1',
+      paneId: 'pane-1',
+      text: 'fix the bug'
+    })
+  })
+
+  it('does not claim the prompt was kept when the draft write reports failure', async () => {
+    h.write.mockResolvedValue({ success: false })
+    expect(await toastFor(expiredIntent('fix the bug'))).toBe(`${BASE} ${COPY_HINT}`)
+    expect(h.announce).not.toHaveBeenCalled()
+    expect(h.toastError.mock.calls[0][1]?.action?.label).toBe('Copy prompt')
+  })
+
+  it('never writes a repository-targeted prompt over the fallback project draft', async () => {
+    expect(await toastFor({ ...expiredIntent('work on repo B'), repoFullName: 'acme/b' })).toBe(
+      `${BASE} ${COPY_HINT}`
+    )
+    expect(h.write).not.toHaveBeenCalled()
+    expect(h.saveIntent).not.toHaveBeenCalled()
+  })
+})
+
+describe('failed cross-computer launch recovery', () => {
+  beforeEach(() => {
+    h.toastError.mockClear()
+    h.write.mockReset()
+    h.write.mockResolvedValue({ success: true })
+    h.saveIntent.mockReset()
+    h.saveIntent.mockReturnValue(true)
+    h.provision.mockReset()
+    h.expired = false
+    h.project.projects = [{ id: 'p1', path: '/work/p1' }]
+  })
+
+  it('re-queues a repository-targeted intent whose provisioning failed instead of using the fallback project', async () => {
+    h.provision.mockRejectedValue(new Error('clone failed'))
+    const intent = { ...expiredIntent('work on repo B'), repoFullName: 'acme/b' }
+    expect(await toastFor(intent)).toBe('clone failed')
+    expect(h.write).not.toHaveBeenCalled()
+    expect(h.saveIntent).toHaveBeenCalledWith(intent)
+  })
+
+  it('offers the prompt for copying when the re-queue is refused', async () => {
+    h.provision.mockRejectedValue(new Error('clone failed'))
+    h.saveIntent.mockReturnValue(false)
+    expect(await toastFor({ ...expiredIntent('work on repo B'), repoFullName: 'acme/b' })).toBe(
+      `clone failed ${COPY_HINT}`
+    )
+    expect(h.toastError.mock.calls[0][1]?.action?.label).toBe('Copy prompt')
   })
 })
 

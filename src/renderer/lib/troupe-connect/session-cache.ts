@@ -40,14 +40,22 @@ export function readStoredConnectSession(): StoredConnectSession | null {
  */
 export function writeStoredConnectSession(session: StoredConnectSession | null): void {
   memorySession = null
-  const storage = globalThis.localStorage
   if (!session) {
     try {
-      storage?.removeItem(CONNECT_SESSION_STORAGE_KEY)
+      globalThis.localStorage?.removeItem(CONNECT_SESSION_STORAGE_KEY)
     } catch {
       // Nothing stored we could read back either.
     }
     return
+  }
+  // Every `localStorage` access stays inside the guard: the getter itself
+  // throws in some sandboxed contexts, and an OAuth return calls this from
+  // module scope, so an escape here would stop app start-up.
+  let storage: Storage | undefined
+  try {
+    storage = globalThis.localStorage
+  } catch {
+    storage = undefined
   }
   if (!storage) {
     memorySession = session
