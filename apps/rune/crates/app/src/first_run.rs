@@ -391,7 +391,10 @@ impl State {
         }
         f.auth = verdict;
         match verdict {
-            AuthGate::Unauthorized => log::info!("[first-run] the server refused the boot probe; showing the token screen"),
+            AuthGate::Unauthorized => {
+                log::info!("[first-run] the server refused the boot probe; showing the token screen");
+                self.first_run_token_gate_fleet();
+            }
             _ => {
                 if verdict == AuthGate::NetworkError {
                     log::info!("[first-run] the boot probe failed; connecting anyway");

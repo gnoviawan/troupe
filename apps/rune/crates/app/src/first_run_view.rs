@@ -360,39 +360,11 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .autofocus()
         .on_edit_menu(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
-    let connect_card = col()
-        .key("token-connect-card")
-        .w_full()
-        .px(16.0)
-        .py(16.0)
-        .gap(12.0)
-        .radius(8.0)
-        .fill(c.card)
-        .border(1.0, c.border)
-        .child(
-            col()
-                .gap(4.0)
-                .child(
-                    text("Sign in to Troupe Connect")
-                        .font(sans(14.0, 500.0, 20.0))
-                        .color(c.foreground),
-                )
-                .child(
-                    text("Open your linked computers and GitHub repositories without pasting a server token.")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground)
-                        .wrap(),
-                ),
-        )
-        .child(
-            Button::new("Sign in with GitHub")
-                .disabled(f.submitting)
-                .build(t)
-                .key("token-connect-signin")
-                .w_full()
-                .h(if phone { 44.0 } else { 36.0 })
-                .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
-        );
+    let connect_card = if s.troupe_connect.model.session.is_some() {
+        crate::first_run_fleet::card(s, t)
+    } else {
+        sign_in_card(t, f.submitting, phone)
+    };
     let mut form = col()
         .key("token-form")
         .role("form")
@@ -430,6 +402,43 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
             .on_press(|s: &mut State| s.submit_token()),
     );
     col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form)
+}
+
+fn sign_in_card(t: &'static Tokens, submitting: bool, phone: bool) -> El {
+    let c = &t.colors;
+    col()
+        .key("token-connect-card")
+        .w_full()
+        .px(16.0)
+        .py(16.0)
+        .gap(12.0)
+        .radius(8.0)
+        .fill(c.card)
+        .border(1.0, c.border)
+        .child(
+            col()
+                .gap(4.0)
+                .child(
+                    text("Sign in to Troupe Connect")
+                        .font(sans(14.0, 500.0, 20.0))
+                        .color(c.foreground),
+                )
+                .child(
+                    text("Open your linked computers and GitHub repositories without pasting a server token.")
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap(),
+                ),
+        )
+        .child(
+            Button::new("Sign in with GitHub")
+                .disabled(submitting)
+                .build(t)
+                .key("token-connect-signin")
+                .w_full()
+                .h(if phone { 44.0 } else { 36.0 })
+                .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
+        )
 }
 
 fn step_dots(t: &Tokens, index: usize) -> El {
