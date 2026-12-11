@@ -1173,3 +1173,21 @@ fn a_cross_computer_launch_whose_repo_download_fails_puts_its_prompt_back() {
         "a handed-over repo was never this computer's composer pick"
     );
 }
+
+#[test]
+fn the_ensure_repo_request_outlasts_the_host_clone_budget() {
+    let mut s = ready();
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/new-service"));
+    let host_a = Host::Launcher("p-a".into());
+    s.draft_mut(&host_a).edit.insert("scaffold the API endpoint");
+    s.composer_send(&host_a);
+
+    let (tag, request) = s.troupe_connect.sent.last().expect("ensure-repo request");
+    assert!(matches!(tag, ConnectFetch::EnsureRepoLaunch { .. }));
+    assert_eq!(request.path, "/projects/ensure-repo");
+    assert!(
+        request.budget_ms() >= 240_000,
+        "the host may spend 180 s cloning; the request must not give up at the 30 s default"
+    );
+    assert_eq!(client::http::HttpRequest::get("/connect/status").budget_ms(), 30_000);
+}

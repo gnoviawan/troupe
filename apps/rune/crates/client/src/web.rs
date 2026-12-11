@@ -396,7 +396,7 @@ pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, 
     }
     init.set_headers(&headers);
     // The signal also aborts the body read below.
-    init.set_signal(Some(&AbortSignal::timeout_with_u32(HTTP_BUDGET_MS)));
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(u32::try_from(request.budget_ms()).unwrap_or(u32::MAX))));
     let req = Request::new_with_str_and_init(&url, &init).map_err(js)?;
     let window = web_sys::window().ok_or_else(|| HttpError::Network("no window".into()))?;
     let response: Response = JsFuture::from(window.fetch_with_request(&req))

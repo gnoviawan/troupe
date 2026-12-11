@@ -367,7 +367,7 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_millis(request.budget_ms())))
         .build()
         .into();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
