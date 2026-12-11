@@ -88,6 +88,7 @@ impl State {
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
+        self.drop_closed_saves();
         self.refresh_save_shortcut();
         let mut shown = BTreeSet::new();
         for leaf in model::workspace::leaves(self.workspace.root()) {
@@ -168,6 +169,7 @@ impl State {
     /// The rename of `from` to `to` answered: the saves it held write now, at the new path
     /// when it moved the file.
     pub(crate) fn rename_answered(&mut self, from: &str, to: &str, renamed: bool) {
+        self.drop_closed_saves();
         let Some(at) = self.editor_host.renames.iter().position(|h| h.sent && h.from == from && h.to == to) else {
             return;
         };
@@ -189,6 +191,19 @@ impl State {
             self.editors.step(event);
         }
         self.run_editor_effects();
+    }
+
+    /// A file closed in the visible project drops the saves a rename holds for it: its unsaved
+    /// text was discarded, as React's save finds no open file (`if (!file) return false`). A
+    /// project left parks its files rather than closing them, so their held saves still write.
+    fn drop_closed_saves(&mut self) {
+        for path in std::mem::take(&mut self.workspace.closed_files) {
+            for hold in &mut self.editor_host.renames {
+                if hold.held.remove(&path).is_some() {
+                    log::info!("[editor] a save held by a rename was dropped: its file was closed");
+                }
+            }
+        }
     }
 
     fn run_editor_effects_once(&mut self) {
