@@ -58,6 +58,28 @@ impl State {
         (current != Some(target)).then(|| target.to_owned())
     }
 
+    /// The window talks to a computer the fleet lists as E2EE-only through its Connect relay.
+    /// The edge refuses plaintext HTTP there, and the request's path, query and body would
+    /// still reach the relay, so workspace HTTP is not sent at all (React's `E2EE_ONLY` guard).
+    pub(crate) fn relay_refuses_plaintext(&self) -> bool {
+        let Some(saved) = &self.remote_host else {
+            return false;
+        };
+        let server = self.server.trim_end_matches('/');
+        let on_relay = saved.routes.iter().any(|r| {
+            r.kind == troupe_protocol::ws::RouteKind::Relay
+                && model::remote::route_endpoint_base(r, &saved.id)
+                    .is_some_and(|base| base.trim_end_matches('/') == server)
+        });
+        on_relay
+            && self
+                .troupe_connect
+                .model
+                .fleet_hosts
+                .iter()
+                .any(|h| h.host_id == saved.id && h.e2ee_only)
+    }
+
     pub(crate) fn troupe_connect_device_auth(&mut self) -> client::DeviceAuth {
         if let Some(device) = self
             .first_run

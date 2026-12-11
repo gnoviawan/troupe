@@ -137,6 +137,24 @@ pub(crate) fn decode_bare_health(bytes: &[u8]) -> Result<Value, HttpError> {
     serde_json::from_slice(bytes).map_err(|error| HttpError::Network(error.to_string()))
 }
 
+/// What the Connect edge answers plaintext relay HTTP to an E2EE-only computer with.
+pub(crate) const E2EE_ONLY_CODE: &str = "E2EE_ONLY";
+
+/// The refusal an E2EE-only relay route gets instead of sending workspace HTTP: the request
+/// (its path, query and body) never leaves this client in plaintext. Only the bare `/health`
+/// probe goes.
+pub(crate) fn plaintext_refusal(refused: bool, tag: &Fetch) -> Option<HttpError> {
+    (refused && !bare_health(tag)).then(e2ee_only_refusal)
+}
+
+fn e2ee_only_refusal() -> HttpError {
+    HttpError::Refused {
+        status: 403,
+        code: E2EE_ONLY_CODE.to_owned(),
+        message: "This computer only accepts end-to-end encrypted connections.".to_owned(),
+    }
+}
+
 pub type Fetched = (Fetch, Result<Value, HttpError>);
 /// One frame of a streamed reply, by what the stream is for.
 pub type Streamed = (Fetch, Value);
@@ -218,11 +236,18 @@ mod imp {
         /// A live link starts the socket thread. Tests that only need the composer enabled
         /// hold a quiet host and start no thread.
         live: bool,
+        /// The route is an E2EE-only computer's relay: workspace HTTP is not sent.
+        plaintext_refused: bool,
     }
 
     impl Host {
         pub fn client_id(&self) -> &str {
             &self.config.client_instance_id
+        }
+
+        /// Marks the route an E2EE-only computer's relay, before anything is sent on it.
+        pub fn refuse_plaintext_http(&mut self, refused: bool) {
+            self.plaintext_refused = refused;
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
@@ -303,6 +328,7 @@ mod imp {
                 streamed: mpsc::channel(),
                 previews,
                 live: true,
+                plaintext_refused: false,
             }
         }
 
@@ -330,6 +356,7 @@ mod imp {
                 streamed: mpsc::channel(),
                 previews,
                 live: false,
+                plaintext_refused: false,
             }
         }
 
@@ -341,6 +368,12 @@ mod imp {
         /// Sends `request` off the window's thread; the answer comes back through
         /// [`Host::fetched`].
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
+            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
+                log::warn!("[app] kept workspace HTTP off an E2EE-only relay");
+                let _ = self.fetched.0.send((tag, Err(refusal)));
+                (self.wake)();
+                return;
+            }
             if !self.live {
                 return;
             }
@@ -393,6 +426,11 @@ mod imp {
         /// POSTs `request` to a streaming route off the window's thread: each frame comes back
         /// through [`Host::streamed`] as it arrives, the outcome through [`Host::fetched`].
         pub fn stream(&mut self, request: HttpRequest, tag: Fetch) {
+            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
+                let _ = self.fetched.0.send((tag, Err(refusal)));
+                (self.wake)();
+                return;
+            }
             if !self.live {
                 return;
             }
@@ -437,6 +475,11 @@ mod imp {
         /// Reads `path`'s raw bytes off the window's thread; they come back through
         /// [`Host::media_fetched`].
         pub fn fetch_bytes(&mut self, path: String) {
+            if self.plaintext_refused {
+                let _ = self.media.0.send((path, Err(e2ee_only_refusal())));
+                (self.wake)();
+                return;
+            }
             if !self.live {
                 return;
             }
@@ -551,11 +594,18 @@ mod imp {
         fetched: Rc<RefCell<Vec<Fetched>>>,
         media: Rc<RefCell<Vec<MediaFetched>>>,
         streamed: Rc<RefCell<Vec<Streamed>>>,
+        /// The route is an E2EE-only computer's relay: workspace HTTP is not sent.
+        plaintext_refused: bool,
     }
 
     impl Host {
         pub fn client_id(&self) -> &str {
             &self.config.client_instance_id
+        }
+
+        /// Marks the route an E2EE-only computer's relay, before anything is sent on it.
+        pub fn refuse_plaintext_http(&mut self, refused: bool) {
+            self.plaintext_refused = refused;
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
@@ -582,6 +632,7 @@ mod imp {
                 fetched: Rc::default(),
                 media: Rc::default(),
                 streamed: Rc::default(),
+                plaintext_refused: false,
             }
         }
 
@@ -593,6 +644,12 @@ mod imp {
         /// Sends `request` with the page's `fetch`; the answer comes back through
         /// [`Host::fetched`].
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
+            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
+                log::warn!("[app] kept workspace HTTP off an E2EE-only relay");
+                self.fetched.borrow_mut().push((tag, Err(refusal)));
+                (self.wake)();
+                return;
+            }
             let (config, wake, done) =
                 (self.config.clone(), self.wake.clone(), self.fetched.clone());
             wasm_bindgen_futures::spawn_local(async move {
@@ -615,6 +672,11 @@ mod imp {
         /// POSTs `request` to a streaming route with the page's `fetch`: each frame comes back
         /// through [`Host::streamed`] as it arrives, the outcome through [`Host::fetched`].
         pub fn stream(&mut self, request: HttpRequest, tag: Fetch) {
+            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
+                self.fetched.borrow_mut().push((tag, Err(refusal)));
+                (self.wake)();
+                return;
+            }
             let (config, wake, done) =
                 (self.config.clone(), self.wake.clone(), self.fetched.clone());
             let frames = self.streamed.clone();
@@ -638,6 +700,11 @@ mod imp {
         /// Reads `path`'s raw bytes with the page's `fetch`; they come back through
         /// [`Host::media_fetched`].
         pub fn fetch_bytes(&mut self, path: String) {
+            if self.plaintext_refused {
+                self.media.borrow_mut().push((path, Err(e2ee_only_refusal())));
+                (self.wake)();
+                return;
+            }
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 let result = client::web::http_get_bytes(&config, &raw_path(&path)).await;

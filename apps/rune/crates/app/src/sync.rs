@@ -330,7 +330,9 @@ impl State {
     }
 
     /// Takes the link and asks for everything the shell shows.
-    pub(crate) fn connect(&mut self, host: Host) {
+    pub(crate) fn connect(&mut self, mut host: Host) {
+        // Decided before `begin` sends anything on the new route.
+        host.refuse_plaintext_http(self.relay_refuses_plaintext());
         self.chat.previews.borrow_mut().requeue_inflight();
         if self.host.is_some() {
             self.new_project_link_replaced();

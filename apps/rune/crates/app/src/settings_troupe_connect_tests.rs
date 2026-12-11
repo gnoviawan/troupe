@@ -1191,3 +1191,63 @@ fn the_ensure_repo_request_outlasts_the_host_clone_budget() {
     );
     assert_eq!(client::http::HttpRequest::get("/connect/status").budget_ms(), 30_000);
 }
+
+fn on_relay_of(s: &mut crate::State, e2ee_only: bool) {
+    with_remote_fleet_target(s);
+    s.troupe_connect.model.fleet_hosts[0].e2ee_only = e2ee_only;
+    s.remote_host = Some(model::remote::SavedHost {
+        id: "host-remote-3".into(),
+        display_name: "Remote Box".into(),
+        custom_display_name: false,
+        public_spki: String::new(),
+        routes: vec![model::remote::SavedHostRoute {
+            url: "https://connect.usetroupe.dev".into(),
+            kind: RouteKind::Relay,
+            source: model::remote::SavedRouteSource::Advertised,
+            first_seen_at: 1,
+            last_seen_at: 1,
+        }],
+        archived: false,
+        credentials: None,
+        network_hints: Vec::new(),
+    });
+    s.server = "https://connect.usetroupe.dev/v1/relay/host-remote-3".into();
+}
+
+#[test]
+fn workspace_http_never_goes_in_plaintext_to_an_e2ee_only_relay() {
+    let mut s = loaded();
+    on_relay_of(&mut s, true);
+    assert!(s.relay_refuses_plaintext());
+    s.connect(crate::host::Host::quiet());
+    let host = s.host.as_mut().expect("host");
+    let _ = host.fetched();
+    host.request(client::http::HttpRequest::get("/health"), crate::host::Fetch::HostHealth);
+    host.request(
+        client::http::HttpRequest::get("/connect/status"),
+        crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),
+    );
+    let fetched = host.fetched();
+    assert_eq!(fetched.len(), 1, "only the bare /health probe may go; it is not refused");
+    match &fetched[0] {
+        (crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus), Err(client::http::HttpError::Refused { code, .. })) => {
+            assert_eq!(code, "E2EE_ONLY");
+        }
+        other => panic!("expected an E2EE_ONLY refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
+    let mut s = loaded();
+    on_relay_of(&mut s, false);
+    assert!(!s.relay_refuses_plaintext());
+    s.connect(crate::host::Host::quiet());
+    let host = s.host.as_mut().expect("host");
+    let _ = host.fetched();
+    host.request(
+        client::http::HttpRequest::get("/connect/status"),
+        crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),
+    );
+    assert!(host.fetched().is_empty(), "the request is sent, not refused");
+}
