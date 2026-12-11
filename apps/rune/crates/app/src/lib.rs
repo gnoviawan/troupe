@@ -938,6 +938,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.pump(now);
     changed |= state.host_switcher_tick();
     changed |= state.worktree_autoname();
+    let next_worktrees = state.worktree_reconcile_tick(now);
     changed |= state.pump_viewers();
     state.sync_terminal_close_setting();
     changed |= state.pump_terminals(now);
@@ -1079,6 +1080,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_peek,
         next_read,
         next_html_preview,
+        next_worktrees,
         state.toasts.next_expiry(),
         next_retry,
         state.next_icon_retry(),

@@ -66,6 +66,16 @@ fn a_command_that_erased_its_echo_gets_no_status() {
     assert!(rows(&t).iter().all(|(_, s)| s.is_none()));
 }
 
+/// A `clear` resets every screen row, and xterm.js's `_resetBufferLine` disposes the markers of
+/// a reset row: the dots of the erased commands go with their text.
+#[test]
+fn erase_all_drops_the_status_dots_on_the_screen() {
+    let mut t = term(&format!("{A}$ one\r\n{}{A}$ two", finish("0")));
+    assert_eq!(rows(&t).iter().filter(|(_, s)| s.is_some()).count(), 1);
+    t.advance(b"\x1b[2J");
+    assert!(rows(&t).iter().all(|(_, s)| s.is_none()));
+}
+
 #[test]
 fn the_status_scrolls_with_its_row_and_leaves_with_it() {
     let mut t = Term::with_scrollback(20, 3, 2);

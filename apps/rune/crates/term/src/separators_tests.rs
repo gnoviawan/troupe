@@ -39,6 +39,26 @@ fn a_second_mark_on_the_same_row_draws_one_separator() {
     assert_eq!(separated(&t), ["$"]);
 }
 
+/// `ED 2` (erase all) resets every screen row, and xterm.js's `_resetBufferLine` clears that
+/// row's markers: a `clear` leaves no dividers on the rows it erased.
+#[test]
+fn erase_all_drops_the_separators_on_the_screen() {
+    let mut t = term(&format!("a\r\n\r\n{A}$ one\r\nb\r\n\r\n{A}$ two"));
+    assert_eq!(separated(&t), ["$ one", "$ two"]);
+    t.advance(b"\x1b[H\x1b[2J");
+    assert!(separated(&t).is_empty());
+}
+
+/// `ED 1` (erase above) resets the rows above the cursor and keeps the row under it, so only
+/// the dividers above go.
+#[test]
+fn erase_above_drops_the_separators_above_the_cursor_row() {
+    let mut t = term(&format!("a\r\n\r\n{A}$ one\r\nb\r\n\r\n{A}$ two"));
+    assert_eq!(separated(&t), ["$ one", "$ two"]);
+    t.advance(b"\x1b[5;1H\x1b[1J");
+    assert_eq!(separated(&t), ["$ two"]);
+}
+
 /// `ED 0` (erase below) on the normal screen drops the separators at and below the cursor row,
 /// as React disposes their markers; rows above keep theirs.
 #[test]

@@ -301,3 +301,51 @@ fn a_create_settles_after_its_dialog_closed() {
     assert!(!rt.state.projects.store.is_worktree_operation_locked);
     assert!(rt.state.worktrees.dialog.as_ref().is_none_or(|d| d.creating.is_none()));
 }
+
+/// The routes the worktree code sent since the last call.
+fn lists(s: &State) -> Vec<Value> {
+    s.worktrees.sent.iter().filter(|r| r.path == "/worktree/list").filter_map(|r| r.body.clone()).collect()
+}
+
+/// `useWorktreeReconciler`: the active project's worktrees are re-listed when it comes on screen
+/// and every minute after, so one made outside the app (`git worktree add`) shows in the
+/// switcher without a Troupe worktree action.
+#[test]
+fn the_active_projects_worktrees_are_relisted_on_switch_and_every_minute() {
+    let mut s = loaded();
+    git_project(&mut s, "p-a", None);
+    git_project(&mut s, "p-b", None);
+    s.worktrees.sent.clear();
+
+    assert_eq!(s.worktree_reconcile_tick(10.0), Some(70.0), "on screen: listed now");
+    assert_eq!(lists(&s), [json!({ "projectPath": "/w/alpha" })]);
+    assert_eq!(s.worktree_reconcile_tick(40.0), Some(70.0), "the minute is not up");
+    assert_eq!(lists(&s).len(), 1);
+    assert_eq!(s.worktree_reconcile_tick(70.0), Some(130.0), "a minute later: listed again");
+    assert_eq!(lists(&s).len(), 2);
+
+    s.select_project("p-b");
+    assert_eq!(s.worktree_reconcile_tick(71.0), Some(131.0), "another project on screen: listed at once");
+    assert_eq!(lists(&s).len(), 3);
+    assert_eq!(lists(&s)[2], json!({ "projectPath": "/w/beta" }));
+
+    // The listing lands in `project.worktrees`, where the switcher and Ctrl+Shift+↑↓ read them.
+    let request = s.worktrees.list_reads["p-b"];
+    let tag = WorktreeFetch::List { project: "p-b".into(), root: "/w/beta".into(), request };
+    s.worktree_replied(
+        tag,
+        Ok(json!([
+            {"name": "beta", "branch": "main", "path": "/w/beta"},
+            {"name": "made elsewhere", "branch": "feat/made-elsewhere", "path": "/w/beta/.termul/worktrees/made-elsewhere"}
+        ])),
+    );
+    let branches: Vec<String> = s
+        .project_by_id("p-b")
+        .and_then(|p| p.client.worktrees.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| w.branch)
+        .collect();
+    assert_eq!(branches, ["feat/made-elsewhere"]);
+}
+

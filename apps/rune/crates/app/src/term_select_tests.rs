@@ -28,6 +28,20 @@ fn a_selection_follows_scrolled_out_lines_and_clears_with_its_start() {
     assert_eq!(held.current(&term), None, "its first line is gone");
 }
 
+/// `clear` (`ED 2`, then `ED 3` for the saved lines) drops the scrollback a selection sat in, as
+/// xterm.js's `handleTrim` clears a selection its buffer let go: no highlight stays on the rows
+/// that took their place.
+#[test]
+fn a_clear_drops_a_selection_over_the_scrollback_it_removes() {
+    let mut term = Term::with_scrollback(20, 3, 10);
+    term.advance(b"one\r\ntwo\r\nthree\r\nfour");
+    assert!(term.screen_start() > 0, "the print left saved lines");
+    let sel = Selection { anchor: Point::new(0, 0), head: Point::new(1, 3), unit: Unit::Cell };
+    let held = Held::new(sel, &term);
+    term.advance(b"\x1b[H\x1b[2J\x1b[3J");
+    assert_eq!(held.current(&term), None);
+}
+
 #[test]
 fn marks_fill_the_selection_and_the_matches_on_visible_rows() {
     let mut term = Term::new(10, 3);

@@ -18,6 +18,9 @@ fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
 }
 
+/// The phone card's inline rename field, as `WorkspaceSnapshots`' `MobileSnapshotCard` draws it.
+const RENAME_FIELD: &str = "snapshot-rename";
+
 fn camera_button(t: &Tokens, label: &str, phone: bool) -> El {
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
     let mut button = Button::new(label).size(size).icon(glyph("Camera")).build(t);
@@ -285,7 +288,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
             text_input(&s.snapshots.rename, sans(16.0, 400.0, 24.0))
                 .single_line()
                 .align_y(rune::Align::Center)
-                .key("snapshot-rename")
+                .key(RENAME_FIELD)
                 .label("Rename snapshot")
                 .color(c.foreground)
                 .grow(1.0)
@@ -296,7 +299,6 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
                 .fill(c.background)
                 .border(1.0, c.border)
                 .focus_within_ring(1.0, -1.0, c.focus_ring)
-                .autofocus()
                 .on_edit_menu(|s: &mut State| &mut s.snapshots.rename)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.confirm_snapshot_rename()),
         );
@@ -350,7 +352,13 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
     if !renaming {
         actions = actions.child(
             touch("Edit", "Rename snapshot", format!("rename-{}", snapshot.id))
-                .on_press(move |s: &mut State| s.start_snapshot_rename(&rename_pick)),
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.start_snapshot_rename(&rename_pick);
+                    // `autoFocus` on React's inline field: it takes the keyboard with the old
+                    // name in it. An inline field is no modal's, so rune's `autofocus()` does
+                    // nothing here; the press asks for the focus itself.
+                    tx.focus(RENAME_FIELD, false);
+                }),
         );
     }
     actions = actions.child(
