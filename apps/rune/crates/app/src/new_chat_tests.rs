@@ -274,6 +274,7 @@ fn quick_launch_spawning() -> State {
     s.draft_mut(&host).edit.insert("hi");
     s.composer_send(&host);
     assert!(s.composer.launching.is_some(), "Send starts the quick launch");
+    crate::launch_claim_tests::no_saved_picks(&mut s, "cfg-a");
     s
 }
 

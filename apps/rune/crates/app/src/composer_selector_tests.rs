@@ -344,6 +344,7 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     assert!(s.composer.selector.launcher_picks.contains_key(&host), "the pick waits for the launch");
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
+    crate::launch_claim_tests::no_saved_picks(&mut s, "agent-1");
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }

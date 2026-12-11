@@ -36,6 +36,21 @@ pub(crate) fn reply(s: &mut State, kind: WsRequestType, result: Value) {
     s.flush_chat();
 }
 
+/// Answers every read of `config`'s saved picks still out with nothing saved, as a launch
+/// holds its picks and first prompt until that read lands.
+pub(crate) fn no_saved_picks(s: &mut State, config: &str) {
+    let suffix = format!("agents/composer-options/{config}");
+    let reads: Vec<u64> = calls(s, WsRequestType::StoreRead)
+        .into_iter()
+        .filter(|(_, p)| p["key"].as_str().is_some_and(|k| k.ends_with(&suffix)))
+        .map(|(call, _)| call)
+        .collect();
+    for call in reads {
+        s.apply(read_reply(call, Value::Null));
+    }
+    s.flush_chat();
+}
+
 /// The launcher on screen, its agent warmed into `warm-1` on `agent-w`.
 fn warmed() -> (State, Host) {
     let mut s = ready();
@@ -48,6 +63,7 @@ fn warmed() -> (State, Host) {
     reply(&mut s, WsRequestType::CreateSession, json!({ "sessionId": "warm-1" }));
     let cwd = s.selector_ctx(&host).cwd;
     assert!(s.chat.acp.prepare_status("cfg-a", &cwd).prepared, "the launcher's agent is warm");
+    no_saved_picks(&mut s, "cfg-a");
     (s, host)
 }
 
