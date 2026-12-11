@@ -123,6 +123,11 @@ impl PanZoom {
     }
 
     fn zoom_by(&mut self, delta: f32) {
+        // A fit that grew past a reader's zoom leaves it under the floor: Zoom out stays put
+        // rather than clamp it up.
+        if delta < 0.0 && !self.can_zoom_out() {
+            return;
+        }
         // Two decimals, so ten steps land on whole numbers (0.1 has no exact f32), rounded
         // before the clamp so a fit like 0.056 stays reachable.
         let next = ((self.zoom + delta) * 100.0).round() / 100.0;

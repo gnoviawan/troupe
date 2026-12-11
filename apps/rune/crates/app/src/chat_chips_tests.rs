@@ -12,10 +12,15 @@ use crate::composer_accounts_tests::{claude_chat, settle};
 const CHAT: &str = "chat-1";
 const ROOT: &str = "/w/alpha";
 
-/// Opens and shows another chat of the same project: a mount of its skill index.
+/// Opens and draws another chat of the same project: a mount of its skill index.
 fn show_chat_of_the_project(rt: &mut Runtime<State>, id: &str) {
     rt.state.composer.launched.insert(id.into(), crate::composer::Launched { project_id: "p-a".into(), cwd: "/work".into() });
     rt.state.workspace.step(model::workspace::Event::AddAgentChatTab(id.into(), None));
+    settle(rt);
+}
+
+fn fetched_at(rt: &Runtime<State>) -> f64 {
+    rt.state.chat.skill_index.get(ROOT).map_or(f64::NAN, |entry| entry.fetched_at)
 }
 
 fn loading(rt: &Runtime<State>) -> bool {
@@ -78,6 +83,7 @@ fn a_stale_index_is_read_again_on_the_next_mount_only() {
     rt.state.chat_changes_tick();
     assert!(!loading(&rt), "a fresh index is reused");
     rt.state.now += 2.0;
+    settle(&mut rt);
     rt.state.chat_changes_tick();
     assert!(!loading(&rt), "a shown chat does not poll its index");
     show_chat_of_the_project(&mut rt, "chat-3");
@@ -98,4 +104,20 @@ fn a_note_chip_takes_its_notes_colour() {
     let chips = hooks(&rt.state, Some(CHAT));
     assert_eq!((chips.note_color)("n-1"), Some(model::notes::NoteColor::Violet));
     assert_eq!((chips.note_color)("n-2"), None);
+}
+
+#[test]
+fn a_read_whose_reply_never_comes_is_sent_again_after_the_ttl() {
+    let mut rt = claude_chat();
+    rt.state.host = Some(crate::host::Host::quiet());
+    let start = rt.state.now;
+    rt.state.chat_changes_tick();
+    assert!(loading(&rt));
+    show_chat_of_the_project(&mut rt, "chat-2");
+    rt.state.chat_changes_tick();
+    assert_eq!(fetched_at(&rt), start, "a read still out is not repeated");
+    rt.state.now += INDEX_TTL_SECS + 1.0;
+    show_chat_of_the_project(&mut rt, "chat-3");
+    rt.state.chat_changes_tick();
+    assert_eq!(fetched_at(&rt), rt.state.now, "one lost with a replaced host is sent again");
 }

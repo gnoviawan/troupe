@@ -28,10 +28,11 @@ pub(crate) struct SkillIndex {
 }
 
 impl SkillIndex {
-    /// Reused as is: a read is out, or a good one is younger than the TTL. A failed read is
-    /// never fresh, so the next mount retries it.
+    /// Reused as is: a read went out, or a good one landed, under the TTL ago. A failed read is
+    /// never fresh, and neither is one whose reply a replaced host lost, so a later mount
+    /// retries them.
     fn fresh(&self, now: f64) -> bool {
-        self.loading || (self.index.is_some() && now - self.fetched_at < INDEX_TTL_SECS)
+        now - self.fetched_at < INDEX_TTL_SECS && (self.loading || self.index.is_some())
     }
 }
 
@@ -80,25 +81,29 @@ impl State {
         self.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
     }
 
-    /// Each frame: reads the skill index of the shown chat's project on first sight, and again
-    /// when a chat is shown anew (a mount) and its index is stale or failed. Never every frame.
+    /// Each frame: reads the skill index of each drawn chat's project on first sight, and again
+    /// when a chat is drawn anew (a mount) and its index is stale or failed. A chat that stays
+    /// on screen does not poll.
     pub(crate) fn skill_index_tick(&mut self) {
-        let shown = self.shown_chat_session();
-        let mounted = shown != self.chat.skill_index_shown;
-        self.chat.skill_index_shown.clone_from(&shown);
-        let Some(session) = shown else { return };
         if self.host.is_none() {
             return;
         }
-        let root = self.skills_index_root(&session);
+        let drawn = self.chat.drawn.borrow().clone();
+        let before = std::mem::replace(&mut self.chat.skill_index_shown, drawn.iter().cloned().collect());
         let now = self.now;
-        let read = match self.chat.skill_index.get(&root) {
-            None => true,
-            Some(entry) => mounted && !entry.fresh(now),
-        };
-        if !read {
-            return;
+        for session in drawn {
+            let root = self.skills_index_root(&session);
+            let read = match self.chat.skill_index.get(&root) {
+                None => true,
+                Some(entry) => !before.contains(&session) && !entry.fresh(now),
+            };
+            if read {
+                self.read_skill_index(root, now);
+            }
         }
+    }
+
+    fn read_skill_index(&mut self, root: String, now: f64) {
         let entry = self.chat.skill_index.entry(root.clone()).or_default();
         entry.loading = true;
         entry.fetched_at = now;

@@ -105,3 +105,12 @@ fn a_thread_window_keeps_its_own_chats_diagram() {
     assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the thread window still shows its chat");
     assert_eq!(rt.state.chat.diagram_session.as_deref(), Some(CHAT));
 }
+
+#[test]
+fn the_snapshots_page_closes_the_diagram() {
+    let mut rt = zoomed();
+    rt.state.route = crate::Route::Snapshots;
+    rt.state.chat_changes_tick();
+    assert!(!rt.state.overlays.is_open(DIAGRAM_ZOOM), "no chat is shown under Snapshots");
+    assert!(rt.state.chat.diagram_session.is_none());
+}

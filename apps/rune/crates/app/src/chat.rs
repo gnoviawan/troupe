@@ -72,8 +72,9 @@ pub struct ChatUi {
     pub(crate) diagram_session: Option<String>,
     /// Each project root's skill index (`loadSkillFileIndex`'s cache).
     pub(crate) skill_index: BTreeMap<String, crate::chat_chips::SkillIndex>,
-    /// The chat the skill index tick saw last: a different one is a mount, which may refresh.
-    pub(crate) skill_index_shown: Option<String>,
+    /// The chats drawn at the last skill index tick: one drawn anew is a mount, which may
+    /// refresh its index.
+    pub(crate) skill_index_shown: BTreeSet<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
     pub link_confirm: Option<String>,
     /// File links being checked on the host, by request: the link as written and its probe.
@@ -689,17 +690,18 @@ impl State {
     }
 
     /// The chat the main view shows: a thread window's own chat, else an open quick chat, else
-    /// the active pane's.
+    /// the active pane's. Snapshots and an unknown route show none.
     pub(crate) fn shown_chat_session(&self) -> Option<String> {
-        if let crate::Route::ThreadWindow(id) = &self.route {
-            return Some(id.clone());
-        }
-        match &self.new_chat.quick {
-            Some(_) => match self.quick_chat_tab() {
-                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
-                _ => None,
+        match &self.route {
+            crate::Route::ThreadWindow(id) => Some(id.clone()),
+            crate::Route::Snapshots | crate::Route::NotFound(_) => None,
+            crate::Route::Workspace => match &self.new_chat.quick {
+                Some(_) => match self.quick_chat_tab() {
+                    Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+                    _ => None,
+                },
+                None => crate::view::active_chat_session(self),
             },
-            None => crate::view::active_chat_session(self),
         }
     }
 

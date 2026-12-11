@@ -104,6 +104,21 @@ fn zoom_out_reaches_a_fit_finer_than_a_hundredth() {
 }
 
 #[test]
+fn zoom_out_under_a_grown_fit_leaves_the_zoom() {
+    let mut v = PanZoom::fitted(0.05);
+    v.apply(Action::Grab);
+    v.apply(Action::Drag { dx: 4.0, dy: 0.0 });
+    v.apply(Action::Release);
+    v.set_fit(0.2);
+    assert_eq!(v.zoom, 0.05, "the reader's zoom stays under the new floor");
+    assert!(!v.apply(Action::ZoomOut));
+    assert!(!v.apply(Action::Wheel { dy: -1.0 }));
+    assert_eq!(v.zoom, 0.05, "zooming out never enlarges it");
+    v.apply(Action::ZoomIn);
+    assert_eq!(v.zoom, 0.15);
+}
+
+#[test]
 fn a_drag_without_a_press_does_nothing() {
     let mut v = PanZoom::default();
     assert!(!v.apply(Action::Drag { dx: 10.0, dy: 10.0 }));
