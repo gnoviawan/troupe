@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProjectStore } from '@/stores/project-store'
 import { useShellLayoutStore } from '@/stores/shell-layout-store'
 import type { Worktree } from '@/types/project'
-import { persistedIsolationMode, prepareLaunchWorktree } from './prepare-launch-worktree'
+import {
+  launchIsolationForProject,
+  persistedIsolationMode,
+  prepareLaunchWorktree
+} from './prepare-launch-worktree'
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), reconcile: vi.fn() }))
 
@@ -161,5 +165,17 @@ describe('persistedIsolationMode', () => {
     expect(persistedIsolationMode('existing')).toBe('current')
     expect(persistedIsolationMode('current')).toBe('current')
     expect(persistedIsolationMode('worktree')).toBe('worktree')
+  })
+})
+
+describe('launchIsolationForProject', () => {
+  it("drops the open project's existing-worktree pick when the launch moves to a target repository", () => {
+    expect(launchIsolationForProject('existing', 'project-a', 'project-b')).toBe('current')
+  })
+
+  it('keeps every pick when the launch stays in the open project', () => {
+    expect(launchIsolationForProject('existing', 'project-a', 'project-a')).toBe('existing')
+    expect(launchIsolationForProject('worktree', 'project-a', 'project-b')).toBe('worktree')
+    expect(launchIsolationForProject('current', 'project-a', 'project-b')).toBe('current')
   })
 })
