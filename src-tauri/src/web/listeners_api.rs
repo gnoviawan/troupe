@@ -28,7 +28,8 @@ use tracing::{info, warn};
 use crate::acp::{AcpCatalogService, AcpInstallService, AcpManager};
 use crate::pty::PtyManager;
 use crate::remote::{
-    cloudflared, tunnel_config::TunnelMode, RemoteAccess, RemoteBindMode, RemoteServerState,
+    cloudflared,
+    tunnel_config::{ConnectTunnelChoice, TunnelMode}, RemoteAccess, RemoteBindMode, RemoteServerState,
     SharedLiveData,
 };
 use crate::web::auth::{self, WebAuth, WebAuthResolution, WEB_AUTH_TOKEN_FILE};
@@ -119,6 +120,8 @@ pub struct ListenersStatus {
     /// token fragment; an external tunnel is the bare stable URL.
     pub tunnel: Option<String>,
     pub tunnel_running: bool,
+    /// Whether the Troupe Connect address can be selected, and why not.
+    pub connect_tunnel: ConnectTunnelChoice,
     /// Remote clients may write (`--allow-remote-writes`).
     pub remote_writes: bool,
 }
@@ -239,6 +242,7 @@ impl Listeners {
             }),
             tunnel: external.or_else(|| self.tunnel.current_public_url().and(tunnel.tunnel_url)),
             tunnel_running: external_enabled || tunnel.running,
+            connect_tunnel: ConnectTunnelChoice::load(&self.parts.state_dir),
             remote_writes: self.access().allows_writes(),
         }
     }
@@ -408,6 +412,15 @@ impl Listeners {
                 Ok(mode) => Ok((mode, false)),
                 Err(error) => Err(error.to_string()),
             },
+            Some(TunnelMode::Managed { .. }) => {
+                let mode = TunnelMode::use_connect(&self.parts.state_dir).map_err(|error| {
+                    warn!(target: "termul::web::listeners", "Troupe Connect address refused: {error}");
+                    error.to_string()
+                })?;
+                info!(target: "termul::web::listeners", "tunnel switched to the Troupe Connect address");
+                let changed = current.as_ref() != Some(&mode);
+                Ok((mode, changed))
+            }
             Some(mode) => {
                 mode.public_url()?;
                 let changed = current.as_ref() != Some(&mode);

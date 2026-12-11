@@ -73,6 +73,18 @@ pub async fn remote_server_start(
     // A supplied mode replaces the persisted selection before the server is
     // started; no supply means the saved selection (or Quick on first run).
     let tunnel_mode = match tunnel_mode {
+        Some(remote::TunnelMode::Managed { .. }) => {
+            match remote::TunnelMode::use_connect(&shared_live_data.data_dir) {
+                Ok(mode) => {
+                    log::info!("remote_server_start: tunnel switched to the Troupe Connect address");
+                    mode
+                }
+                Err(e) => {
+                    log::warn!("remote_server_start: Troupe Connect address refused: {e}");
+                    return Ok(IpcResult::error(e.to_string(), "REMOTE_TUNNEL_CONFIG_INVALID"));
+                }
+            }
+        }
         Some(mode) => {
             if let Err(e) = mode.save(&shared_live_data.data_dir) {
                 return Ok(IpcResult::error(e.to_string(), "REMOTE_TUNNEL_CONFIG_INVALID"));
@@ -173,6 +185,7 @@ pub struct RemoteStatusWithTunnel {
     status: remote::RemoteStatus,
     tunnel_mode: Option<remote::TunnelMode>,
     tunnel_config_error: Option<String>,
+    connect_tunnel: remote::tunnel_config::ConnectTunnelChoice,
 }
 
 /// Get the desktop-hosted web server status and saved tunnel selection.
@@ -186,6 +199,7 @@ pub async fn remote_server_status(
         status: remote_state.status(),
         tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
         tunnel_mode: mode.ok(),
+        connect_tunnel: remote::tunnel_config::ConnectTunnelChoice::load(&shared_live_data.data_dir),
     }))
 }
 
