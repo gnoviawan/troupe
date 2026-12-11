@@ -1,4 +1,4 @@
-import type { TunnelMode } from '@shared/types/ipc.types'
+import type { ConnectTunnelChoice, TunnelMode } from '@shared/types/ipc.types'
 import { useEffect, useState } from 'react'
 import { deviceFetch } from '@/lib/device-session'
 import { bodyToResult, postJson, serverBase } from '@/lib/ipc/http'
@@ -13,6 +13,7 @@ interface TunnelStatus {
   tunnelMode?: TunnelMode | null
   tunnelConfigError?: string | null
   tunnel?: string | null
+  connectTunnel?: ConnectTunnelChoice | null
 }
 
 /**
@@ -59,6 +60,7 @@ function hostLocalCredential(): string | undefined {
 export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCredential()) {
   const [saved, setSaved] = useState<TunnelMode>({ mode: 'quick' })
   const [shareUrl, setShareUrl] = useState<string | null>(null)
+  const [connectTunnel, setConnectTunnel] = useState<ConnectTunnelChoice | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -110,6 +112,10 @@ export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCrede
             JSON.stringify(previous) === JSON.stringify(mode) ? previous : mode
           )
           setShareUrl((previous) => shareUrlFromStatus(status, previous))
+          const connect = status.connectTunnel ?? null
+          setConnectTunnel((previous) =>
+            JSON.stringify(previous) === JSON.stringify(connect) ? previous : connect
+          )
         }
       } catch {
         if (!cancelled) {
@@ -160,5 +166,13 @@ export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCrede
       throw error
     }
   }
-  return { saved, shareUrl, loading, error, save, retry: () => setAttempt((n) => n + 1) }
+  return {
+    saved,
+    shareUrl,
+    connectTunnel,
+    loading,
+    error,
+    save,
+    retry: () => setAttempt((n) => n + 1)
+  }
 }
