@@ -282,11 +282,13 @@ fn cli_rejects_a_missing_value() {
 }
 
 fn write_connect_config(state: &Path, linked: bool, e2ee_only: bool, token: Option<&str>) {
-    let mut cfg = crate::web::auth::connect_grant::ConnectConfigFile::default();
-    cfg.linked = linked;
-    cfg.e2ee_only = e2ee_only;
-    cfg.managed_hostname = Some("h1.connect.usetroupe.dev".into());
-    cfg.managed_tunnel_token = token.map(str::to_string);
+    let cfg = crate::web::auth::connect_grant::ConnectConfigFile {
+        linked,
+        e2ee_only,
+        managed_hostname: Some("h1.connect.usetroupe.dev".into()),
+        managed_tunnel_token: token.map(str::to_string),
+        ..Default::default()
+    };
     cfg.save(state).unwrap();
 }
 

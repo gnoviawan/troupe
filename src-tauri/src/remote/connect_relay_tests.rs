@@ -83,10 +83,12 @@ async fn start_mock_relay() -> MockRelay {
 }
 
 fn link(dir: &Path, connect_url: &str) {
-    let mut cfg = ConnectConfigFile::default();
-    cfg.linked = true;
-    cfg.connect_url = connect_url.to_string();
-    cfg.host_link_token = Some("thl_test".into());
+    let cfg = ConnectConfigFile {
+        linked: true,
+        connect_url: connect_url.to_string(),
+        host_link_token: Some("thl_test".into()),
+        ..Default::default()
+    };
     cfg.save(dir).unwrap();
 }
 
