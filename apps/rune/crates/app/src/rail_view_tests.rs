@@ -331,6 +331,8 @@ fn a_focused_chat_row_shows_its_more_actions() {
     });
     rt.frame(0.1);
     rt.frame(0.1);
+    rt.settle_all();
+    rt.frame(0.0);
     assert_eq!(rt.state.rail.focused_chat.as_deref(), Some("chat-1"));
     let elements = rt.elements();
     let row = elements
@@ -356,6 +358,8 @@ fn a_focused_project_row_shows_its_chats_toggle_and_actions() {
     });
     rt.frame(0.1);
     rt.frame(0.1);
+    rt.settle_all();
+    rt.frame(0.0);
     assert_eq!(rt.state.rail.focused_project.as_deref(), Some("p-a"));
     let elements = rt.elements();
     let toggle = elements

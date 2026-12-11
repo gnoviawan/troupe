@@ -938,16 +938,22 @@ fn the_phone_launcher_text_sits_on_the_phone_text_floor() {
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     let elements = rt.elements();
-    let text_under = |key: &str| -> Option<(f32, f32, f32)> {
+    let text_style_of = |key: &str, words: &str| -> Option<(f32, f32, f32)> {
         let parent = elements.iter().find(|e| e.key.as_deref() == Some(key))?;
         elements
             .iter()
             .filter(|e| e.path.starts_with(&parent.path) && e.path != parent.path)
-            .find_map(|e| e.text_style.as_ref().map(|style| (style.size, style.line_height, style.weight)))
+            .find(|e| e.text.as_deref() == Some(words))
+            .and_then(|e| e.text_style.as_ref())
+            .map(|style| (style.size, style.line_height, style.weight))
     };
-    assert_eq!(text_under("composer-launcher-p-a-agent"), Some((15.0, 24.0, 400.0)), "the agent pill");
     assert_eq!(
-        text_under("composer-launcher-p-a-strip-workspace"),
+        text_style_of("composer-launcher-p-a-agent", "Agent"),
+        Some((15.0, 24.0, 400.0)),
+        "the agent pill"
+    );
+    assert_eq!(
+        text_style_of("composer-launcher-p-a-strip-workspace", "Current checkout"),
         Some((15.0, 24.0, 400.0)),
         "Current checkout: 15 px regular"
     );

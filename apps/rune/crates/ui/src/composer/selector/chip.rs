@@ -7,7 +7,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::panel::selector_panel;
-use super::rows::{agent_glyph, tab_icon_data};
+use super::rows::{agent_glyph, agent_glyph_or_bot, tab_icon_data};
 use super::{NavKey, SelectorAct, SelectorHooks, SelectorSpec};
 use crate::overlay::{Placement, Popover};
 use crate::type_::sans;
@@ -26,7 +26,7 @@ pub fn selector_chip<S: 'static>(
     let c = &t.colors;
     // `AgentGlyph` on the trigger: the shown agent's logo; React's `Bot` with no agent.
     let chip_glyph = |size: f32| match &spec.chip_icon {
-        Some(data) => agent_glyph(t, spec.agent_icons, data, size, c.muted_foreground),
+        Some(data) => agent_glyph_or_bot(t, spec.agent_icons, data, size, c.muted_foreground),
         None => icon(&i::BOT, size).color(c.muted_foreground).a11y_hidden(),
     };
     let ink = if spec.armed {

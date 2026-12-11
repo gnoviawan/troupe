@@ -93,6 +93,15 @@ pub(super) fn agent_glyph(t: &Tokens, icons: Option<&AgentIcons>, data: &AgentIc
     }
 }
 
+/// `AgentGlyph`: the agent's icon, else the lucide `Bot`. `agent_glyph` is React's
+/// `EntryGlyph`, which keeps a letter tile; the composer pill's trigger is an `AgentGlyph`.
+pub(super) fn agent_glyph_or_bot(t: &Tokens, icons: Option<&AgentIcons>, data: &AgentIconData, size: f32, colour: Color) -> El {
+    match icons {
+        Some(icons) => icons.view_or_bot(t, data.input(), size, 2.0, colour, t.dark),
+        None => AgentIcons::default().view_or_bot(t, data.input(), size, 1.0, colour, t.dark),
+    }
+}
+
 /// `PICKER_EDIT_MOTION`: a pick brings Edit onto its new row 6 points from the right as it fades
 /// in (200 ms), and the old row's Edit slides 4 points right as it fades out (150 ms); Rune's
 /// smooth springs stand in for the CSS curves, as `flyout_motion` does. Reduced motion: neither.
