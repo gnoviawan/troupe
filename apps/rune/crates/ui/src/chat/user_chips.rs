@@ -97,7 +97,9 @@ thread_local! {
 
 /// One pixel of `color`, which the chip rounds into its `size-1.5 rounded-full` dot.
 /// The note colour dot as a circle in the pixels themselves, so it is round whether the
-/// renderer rounds an inline image (unpainted chips) or not (a pill's image slot).
+/// renderer rounds an inline image (unpainted chips) or not (a pill's image slot). The circle
+/// takes 45% of the bitmap: a pill draws its image in the leading icon's slot, 95% of the
+/// text size, so the dot lands at React's `size-1.5` (6 px at the bubble's 14 px).
 fn dot(color: Color) -> Pixels {
     let hex = color.hex();
     DOTS.with(|dots| {
@@ -106,7 +108,9 @@ fn dot(color: Color) -> Pixels {
             .or_insert_with(|| {
                 let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2).unwrap_or("ff"), 16).unwrap_or(255);
                 let (r, g, b, a) = (byte(1), byte(3), byte(5), byte(7));
-                const SIDE: usize = 12;
+                const SIDE: usize = 20;
+                const RADIUS: f32 = 4.5;
+                let mid = SIDE as f32 / 2.0;
                 let mut rgba = Vec::with_capacity(SIDE * SIDE * 4);
                 for y in 0..SIDE {
                     for x in 0..SIDE {
@@ -114,9 +118,9 @@ fn dot(color: Color) -> Pixels {
                         let mut covered = 0;
                         for sy in 0..4 {
                             for sx in 0..4 {
-                                let px = x as f32 + (sx as f32 + 0.5) / 4.0 - SIDE as f32 / 2.0;
-                                let py = y as f32 + (sy as f32 + 0.5) / 4.0 - SIDE as f32 / 2.0;
-                                if (px * px + py * py).sqrt() <= SIDE as f32 / 2.0 - 0.25 {
+                                let px = x as f32 + (sx as f32 + 0.5) / 4.0 - mid;
+                                let py = y as f32 + (sy as f32 + 0.5) / 4.0 - mid;
+                                if (px * px + py * py).sqrt() <= RADIUS {
                                     covered += 1;
                                 }
                             }
