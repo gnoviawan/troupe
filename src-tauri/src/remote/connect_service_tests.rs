@@ -117,6 +117,8 @@ async fn link_and_unlink_host_persists_redacted_config_and_surfaces_quota_errors
     let (mock_url, mock_state) = start_mock_connect(1).await;
     let dir1 = TempDir::new().unwrap();
     let dir2 = TempDir::new().unwrap();
+    let workspaces = TempDir::new().unwrap();
+    let workspace = |name: &str| Some(workspaces.path().join(name).to_string_lossy().into_owned());
 
     let status = link_host(
         dir1.path(),
@@ -126,7 +128,7 @@ async fn link_and_unlink_host_persists_redacted_config_and_surfaces_quota_errors
             connect_url: Some(mock_url.clone()),
             display_name: Some("Home Mac Studio".into()),
             e2ee_only: Some(false),
-            workspace_root: None,
+            workspace_root: workspace("first"),
         },
     )
     .await
@@ -151,7 +153,7 @@ async fn link_and_unlink_host_persists_redacted_config_and_surfaces_quota_errors
             connect_url: Some(mock_url),
             display_name: Some("Fourth Laptop".into()),
             e2ee_only: None,
-            workspace_root: None,
+            workspace_root: workspace("second"),
         },
     )
     .await
@@ -557,4 +559,197 @@ fn superseded_headless_request_is_not_cleared_by_a_stale_poll() {
     );
     assert!(clear_pending_headless_if_matching(dir.path(), "req-b"));
     assert!(PendingHeadlessRequest::load(dir.path()).is_none());
+}
+
+fn link_input(url: &str, workspaces: &TempDir, name: &str) -> LinkHostInput {
+    LinkHostInput {
+        session_token: "tcs_valid".into(),
+        connect_url: Some(url.to_string()),
+        display_name: None,
+        e2ee_only: Some(true),
+        workspace_root: Some(workspaces.path().join(name).to_string_lossy().into_owned()),
+    }
+}
+
+fn issuer_spki() -> String {
+    let dir = TempDir::new().unwrap();
+    HostIdentity::load_or_create(dir.path(), "issuer").unwrap().public_spki
+}
+
+async fn start_scripted_link(me_spki: String, token: &'static str, link_spki: String) -> String {
+    let app = Router::new()
+        .route(
+            "/v1/me",
+            get(move || {
+                let spki = me_spki.clone();
+                async move {
+                    Json(json!({
+                        "user": { "githubUserId": 7 },
+                        "activeHosts": 0,
+                        "issuerPublicSpki": spki
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/hosts/link",
+            post(move || {
+                let spki = link_spki.clone();
+                async move {
+                    Json(json!({
+                        "hostLinkToken": token,
+                        "issuerPublicSpki": spki,
+                        "githubUserId": 7,
+                        "githubLogin": "gnoviawan",
+                        "managedHostname": null,
+                        "managedTunnelToken": null,
+                        "entitlement": { "plan": "free", "maxHosts": 3 }
+                    }))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    url
+}
+
+#[tokio::test]
+async fn link_host_rejects_blank_tokens_and_invalid_issuer_keys_but_keeps_the_me_fallback() {
+    let workspaces = TempDir::new().unwrap();
+    let valid = issuer_spki();
+
+    let blank_token = start_scripted_link(valid.clone(), "   ", valid.clone()).await;
+    let dir = TempDir::new().unwrap();
+    let (code, _) = link_host(dir.path(), None, link_input(&blank_token, &workspaces, "a"))
+        .await
+        .expect_err("blank host link token must not link");
+    assert_eq!(code, "CONNECT_PROTOCOL_ERROR");
+    assert!(!ConnectConfigFile::load_or_default(dir.path()).linked);
+
+    let bad_keys = start_scripted_link("not-a-key".into(), "thl_ok", "also-not-a-key".into()).await;
+    let dir = TempDir::new().unwrap();
+    let (code, _) = link_host(dir.path(), None, link_input(&bad_keys, &workspaces, "b"))
+        .await
+        .expect_err("invalid issuer keys must not link");
+    assert_eq!(code, "CONNECT_PROTOCOL_ERROR");
+    assert!(!ConnectConfigFile::load_or_default(dir.path()).linked);
+
+    let me_fallback = start_scripted_link(valid.clone(), "thl_ok", String::new()).await;
+    let dir = TempDir::new().unwrap();
+    let status = link_host(dir.path(), None, link_input(&me_fallback, &workspaces, "c"))
+        .await
+        .expect("a valid /v1/me issuer key still links");
+    assert!(status.linked);
+    assert_eq!(ConnectConfigFile::load_or_default(dir.path()).issuer_public_spki, valid);
+}
+
+#[tokio::test]
+async fn deferred_revocations_survive_linking_elsewhere_and_retry_against_their_origin() {
+    let (mock_a, state_a) = start_mock_connect(5).await;
+    let (mock_b, _state_b) = start_mock_connect(5).await;
+    let dir = TempDir::new().unwrap();
+    let workspaces = TempDir::new().unwrap();
+    let host_id = HostIdentity::load_or_create(dir.path(), &default_host_display_name())
+        .unwrap()
+        .id;
+    let deferred_a = PendingRemoteUnlink {
+        connect_url: mock_a.clone(),
+        host_id: host_id.clone(),
+        host_link_token: "thl_old_a".into(),
+    };
+    let superseded_b = PendingRemoteUnlink {
+        connect_url: mock_b.clone(),
+        host_id,
+        host_link_token: "thl_old_b".into(),
+    };
+    ConnectConfigFile {
+        pending_unlinks: vec![deferred_a.clone(), superseded_b],
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+
+    link_host(dir.path(), None, link_input(&mock_b, &workspaces, "ws"))
+        .await
+        .expect("links to B");
+    let cfg = ConnectConfigFile::load(dir.path()).unwrap().unwrap();
+    assert!(cfg.linked);
+    assert_eq!(cfg.pending_unlinks, vec![deferred_a], "A's revocation must outlive the link to B");
+    assert!(!state_a.lock().unlinked);
+
+    assert!(retry_pending_unlink(dir.path()).await);
+    assert!(state_a.lock().unlinked, "retry targets A's own origin");
+    let cfg = ConnectConfigFile::load(dir.path()).unwrap().unwrap();
+    assert!(cfg.linked);
+    assert!(cfg.pending_unlinks.is_empty());
+}
+
+#[tokio::test]
+async fn unlink_reports_failure_when_the_pending_ticket_cannot_be_removed() {
+    let dir = TempDir::new().unwrap();
+    ConnectConfigFile::default().save(dir.path()).unwrap();
+    std::fs::create_dir(dir.path().join("remote/connect_pending_request.json")).unwrap();
+    let (code, _) = unlink_host(dir.path())
+        .await
+        .expect_err("an undeleted ticket is not a cancellation");
+    assert_eq!(code, "CONNECT_PENDING_CANCEL_INCOMPLETE");
+}
+
+#[tokio::test]
+async fn update_settings_refuses_to_overwrite_an_unreadable_configuration() {
+    let dir = TempDir::new().unwrap();
+    ConnectConfigFile::default().save(dir.path()).unwrap();
+    let path = dir.path().join("remote/connect.json");
+    std::fs::write(&path, b"{corrupt").unwrap();
+    let (code, _) = update_settings(
+        dir.path(),
+        None,
+        UpdateConnectSettingsInput {
+            display_name: Some("Renamed".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect_err("corrupt configuration must not be replaced");
+    assert_eq!(code, "CONNECT_CONFIG_UNREADABLE");
+    assert_eq!(std::fs::read(&path).unwrap(), b"{corrupt");
+}
+
+#[tokio::test]
+async fn heartbeat_propagates_state_lock_failures_and_keeps_runtime_origins() {
+    let app = Router::new().route(
+        "/v1/hosts/heartbeat",
+        post(|| async {
+            Json(json!({
+                "managedHostname": "h2.connect.usetroupe.dev",
+                "managedTunnelToken": "cf_tun_new",
+                "appPublicUrl": "https://app-heartbeat.usetroupe.dev"
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = TempDir::new().unwrap();
+    ConnectConfigFile {
+        linked: true,
+        connect_url: url,
+        host_link_token: Some("thl_hb".into()),
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    std::fs::create_dir(dir.path().join("remote/connect.lock")).unwrap();
+
+    send_heartbeat(dir.path(), None)
+        .await
+        .expect_err("a state lock failure must surface");
+    assert!(!is_linked_connect_app_origin("https://app-heartbeat.usetroupe.dev"));
+    assert!(ConnectConfigFile::load(dir.path()).unwrap().unwrap().managed_hostname.is_none());
 }

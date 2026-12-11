@@ -1741,7 +1741,12 @@
         "displayName": "Workstation",
         "e2eeOnly": false,
         "workspaceRoot": "/home/user/troupe-workspaces",
-        "relayConnected": true
+        "relayConnected": true,
+        "githubUserId": 4242,
+        "githubLogin": "octo-user",
+        "plan": "free",
+        "maxHosts": 3,
+        "activeHosts": 1
       }
     }
   },

@@ -17,12 +17,14 @@ use crate::web::host_policy::RemotePolicy;
 use super::challenge::{valid_spki, verify_signature, Error as ChallengeError};
 use super::devices::approval_code_hash;
 use super::identity::HostIdentity;
-use super::pairing::{validate_device_field, Error as PairingError};
+use super::pairing::{validate_device_field, Error as PairingError, MAX_PENDING_DEVICES};
 use super::persistence;
 use super::principal::RemoteAuth;
-use super::registry::{Access, Approval, Credential, Device, DeviceOrigin};
+use super::registry::{Access, Approval, Credential, Device, DeviceOrigin, DeviceRegistry};
 
 pub const DEFAULT_CONNECT_URL: &str = "https://connect.usetroupe.dev";
+pub(crate) const CONNECT_CONFIG_FILE: &str = "connect.json";
+pub(crate) const PENDING_REQUEST_FILE: &str = "connect_pending_request.json";
 const GRANT_CLOCK_SKEW_MS: u64 = 60_000;
 
 pub fn validate_connect_url(raw: &str) -> Result<String, (String, String)> {
@@ -159,8 +161,10 @@ pub struct ConnectConfigFile {
     pub max_hosts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_hosts: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_unlink: Option<PendingRemoteUnlink>,
+    /// Remote revocations still owed to a control plane, kept apart from the
+    /// active link so linking elsewhere cannot drop them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_unlinks: Vec<PendingRemoteUnlink>,
 }
 
 impl fmt::Debug for ConnectConfigFile {
@@ -180,26 +184,42 @@ impl fmt::Debug for ConnectConfigFile {
                 "managed_tunnel_token",
                 &self.managed_tunnel_token.as_ref().map(|_| "<redacted>"),
             )
-            .field("pending_unlink", &self.pending_unlink)
+            .field("pending_unlinks", &self.pending_unlinks)
             .finish()
     }
 }
 
 pub fn default_workspace_root() -> String {
-    let base = std::env::var("HOME")
+    let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()
-        .map(|s| std::path::PathBuf::from(s.trim()))
-        .filter(|p| {
-            p.is_absolute()
-                && p.components()
-                    .filter(|c| matches!(c, std::path::Component::Normal(_)))
-                    .count()
-                    >= 1
-                && p != Path::new("/root")
-        })
-        .unwrap_or_else(|| std::env::temp_dir().join("troupe-user"));
-    base.join("TroupeProjects").to_string_lossy().into_owned()
+        .ok();
+    default_workspace_root_from(home.as_deref(), &std::env::temp_dir())
+}
+
+/// The home-based default when it passes workspace validation, else the
+/// temp-dir fallback.
+pub(crate) fn default_workspace_root_from(home: Option<&str>, temp_dir: &Path) -> String {
+    let passes = |candidate: &Path| {
+        resolve_workspace_root_canonical(&candidate.to_string_lossy(), Path::new("")).is_ok()
+    };
+    home.map(|s| std::path::PathBuf::from(s.trim()))
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("TroupeProjects"))
+        .filter(|candidate| passes(candidate))
+        .unwrap_or_else(|| temp_dir.join("troupe-user").join("TroupeProjects"))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn require_directory(path: std::path::PathBuf) -> Result<std::path::PathBuf, (String, String)> {
+    if path.is_dir() {
+        Ok(path)
+    } else {
+        Err((
+            "INVALID_WORKSPACE_ROOT".to_string(),
+            format!("'{}' exists but is not a directory.", path.display()),
+        ))
+    }
 }
 
 fn canonicalize_allowing_missing_tail(path: &Path) -> Result<std::path::PathBuf, (String, String)> {
@@ -219,23 +239,26 @@ fn canonicalize_allowing_missing_tail(path: &Path) -> Result<std::path::PathBuf,
         .filter(|c| !matches!(c, Component::CurDir))
         .collect();
     if clean.exists() {
-        return clean.canonicalize().map_err(|e| {
-            (
-                "INVALID_WORKSPACE_ROOT".to_string(),
-                format!("Cannot resolve workspace root '{}': {e}", clean.display()),
-            )
-        });
+        return clean
+            .canonicalize()
+            .map_err(|e| {
+                (
+                    "INVALID_WORKSPACE_ROOT".to_string(),
+                    format!("Cannot resolve workspace root '{}': {e}", clean.display()),
+                )
+            })
+            .and_then(require_directory);
     }
     let mut ancestor = clean.clone();
     let mut tail_parts = Vec::new();
     loop {
         if ancestor.exists() {
-            let mut base = ancestor.canonicalize().map_err(|e| {
+            let mut base = require_directory(ancestor.canonicalize().map_err(|e| {
                 (
                     "INVALID_WORKSPACE_ROOT".to_string(),
                     format!("Cannot resolve workspace parent '{}': {e}", ancestor.display()),
                 )
-            })?;
+            })?)?;
             for part in tail_parts.into_iter().rev() {
                 base.push(part);
             }
@@ -360,8 +383,7 @@ pub fn resolve_workspace_root_canonical(
     }
 
     if !state_dir.as_os_str().is_empty() {
-        let abs_state = normalize_lexical_absolute(state_dir)?;
-        let state_canon = canonicalize_allowing_missing_tail(&abs_state)?;
+        let state_canon = resolve_state_dir(state_dir)?;
         if resolved.starts_with(&state_canon) || state_canon.starts_with(&resolved) {
             return Err((
                 "INVALID_WORKSPACE_ROOT".to_string(),
@@ -380,7 +402,10 @@ pub fn resolve_workspace_root_canonical(
     Ok(resolved)
 }
 
-fn normalize_lexical_absolute(path: &Path) -> Result<std::path::PathBuf, (String, String)> {
+/// Resolve `path` the way the filesystem does: the longest existing prefix
+/// is canonicalized (so `link/..` follows the symlink first), and only the
+/// missing tail is normalized lexically.
+fn resolve_state_dir(path: &Path) -> Result<std::path::PathBuf, (String, String)> {
     use std::path::Component;
     let abs = if path.is_absolute() {
         path.to_path_buf()
@@ -394,8 +419,15 @@ fn normalize_lexical_absolute(path: &Path) -> Result<std::path::PathBuf, (String
             })?
             .join(path)
     };
-    let mut out = std::path::PathBuf::new();
-    for comp in abs.components() {
+    let components: Vec<Component<'_>> = abs.components().collect();
+    let (mut out, rest) = (1..=components.len())
+        .rev()
+        .find_map(|split| {
+            let prefix: std::path::PathBuf = components[..split].iter().collect();
+            prefix.canonicalize().ok().map(|canon| (canon, &components[split..]))
+        })
+        .unwrap_or_else(|| (std::path::PathBuf::new(), &components[..]));
+    for comp in rest {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
@@ -434,7 +466,7 @@ impl Default for ConnectConfigFile {
             plan: None,
             max_hosts: None,
             active_hosts: None,
-            pending_unlink: None,
+            pending_unlinks: Vec::new(),
         }
     }
 }
@@ -479,7 +511,7 @@ impl ConnectConfigFile {
             }
             Err(err) => return Err(err),
         };
-        let path = remote_dir.join("connect.json");
+        let path = remote_dir.join(CONNECT_CONFIG_FILE);
         match persistence::read::<Self>(&path) {
             Ok(mut cfg) => {
                 if cfg.workspace_root.trim().is_empty() {
@@ -500,9 +532,30 @@ impl ConnectConfigFile {
     }
 
     pub fn save(&self, dir: &Path) -> persistence::Result<()> {
-        let path = persistence::remote(dir)?.join("connect.json");
-        persistence::write(&path, self, false)
+        write_reconciled(&persistence::remote(dir)?.join(CONNECT_CONFIG_FILE), self)
     }
+
+    pub fn has_pending_unlink(&self) -> bool {
+        !self.pending_unlinks.is_empty()
+    }
+}
+
+/// `persistence::write` can fail after its rename already made the new file
+/// visible (the parent directory sync is fallible). Like the device registry
+/// and QR pairing, read the file back: when it holds exactly `value` the write
+/// committed, so callers run their follow-up actions; otherwise the original
+/// error stands.
+fn write_reconciled<T: Serialize>(path: &Path, value: &T) -> persistence::Result<()> {
+    let Err(err) = persistence::write(path, value, false) else {
+        return Ok(());
+    };
+    let intended = serde_json::to_value(value).ok();
+    let visible = persistence::read::<serde_json::Value>(path).ok();
+    if intended.is_some() && visible == intended {
+        log::warn!("Troupe Connect state replaced, but its directory sync failed: {err:?}");
+        return Ok(());
+    }
+    Err(err)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,17 +574,35 @@ pub struct PendingHeadlessRequest {
 impl PendingHeadlessRequest {
     pub fn load(dir: &Path) -> Option<Self> {
         let remote_dir = persistence::remote_existing(dir).ok()?;
-        persistence::read::<Self>(&remote_dir.join("connect_pending_request.json")).ok()
+        persistence::read::<Self>(&remote_dir.join(PENDING_REQUEST_FILE)).ok()
     }
 
     pub fn save(&self, dir: &Path) -> persistence::Result<()> {
-        let path = persistence::remote(dir)?.join("connect_pending_request.json");
-        persistence::write(&path, self, false)
+        write_reconciled(&persistence::remote(dir)?.join(PENDING_REQUEST_FILE), self)
     }
 
+    /// Delete the pending ticket. An already absent ticket counts as removed;
+    /// any other failure is returned so callers do not report a cancellation
+    /// that did not happen.
+    pub fn remove(dir: &Path) -> persistence::Result<()> {
+        let remote_dir = match persistence::remote_existing(dir) {
+            Ok(d) => d,
+            Err(persistence::Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        };
+        match std::fs::remove_file(remote_dir.join(PENDING_REQUEST_FILE)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Best-effort [`Self::remove`] for cleanup paths that cannot act on a failure.
     pub fn clear(dir: &Path) {
-        if let Ok(remote_dir) = persistence::remote_existing(dir) {
-            let _ = std::fs::remove_file(remote_dir.join("connect_pending_request.json"));
+        if let Err(err) = Self::remove(dir) {
+            log::warn!("Cannot remove the pending Troupe Connect link request: {err:?}");
         }
     }
 }
@@ -564,6 +635,32 @@ pub(crate) struct ConnectEnrollment {
     pub(crate) credential: String,
     pub(crate) approval_code: Option<String>,
     pub(crate) created: bool,
+}
+
+/// Save `next` and adopt it. On a reported write error, re-read the registry:
+/// when it holds exactly `next` the rename landed and the credential is
+/// delivered; otherwise memory follows the disk and the error stands.
+fn commit_registry(
+    dir: &Path,
+    registry: &mut DeviceRegistry,
+    next: DeviceRegistry,
+) -> Result<(), PairingError> {
+    if next.save(dir).is_ok() {
+        *registry = next;
+        return Ok(());
+    }
+    let Ok(persisted) = DeviceRegistry::load(dir) else {
+        return Err(PairingError::Unavailable);
+    };
+    let intended = serde_json::to_value(&next).ok();
+    let committed = intended.is_some() && serde_json::to_value(&persisted).ok() == intended;
+    *registry = persisted;
+    if committed {
+        log::warn!("Troupe Connect enrollment committed, but its directory sync failed");
+        Ok(())
+    } else {
+        Err(PairingError::Unavailable)
+    }
 }
 
 fn random_approval_code() -> Result<String, PairingError> {
@@ -711,13 +808,7 @@ impl RemoteAuth {
                 None
             };
             let updated = existing.clone();
-            if next.save(&self.storage_dir).is_err() {
-                if let Ok(disk) = super::registry::DeviceRegistry::load(&self.storage_dir) {
-                    *registry = disk;
-                }
-                return Err(PairingError::Unavailable);
-            }
-            *registry = next;
+            commit_registry(&self.storage_dir, &mut registry, next)?;
             let cred_plain = credential.expose().to_string();
             cache.insert(
                 cache_key,
@@ -738,6 +829,16 @@ impl RemoteAuth {
             });
         }
 
+        if registry.require_approval
+            && registry
+                .devices
+                .iter()
+                .filter(|d| matches!(d.approval, Approval::Pending))
+                .count()
+                >= MAX_PENDING_DEVICES
+        {
+            return Err(PairingError::PendingLimit);
+        }
         let credential = Credential::generate().map_err(|_| PairingError::Unavailable)?;
         let cred_hash = credential.hash();
         let (approval, approval_code, code_hash) = if registry.require_approval {
@@ -764,13 +865,7 @@ impl RemoteAuth {
         };
         let mut next = registry.clone();
         next.devices.push(device.clone());
-        if next.save(&self.storage_dir).is_err() {
-            if let Ok(disk) = super::registry::DeviceRegistry::load(&self.storage_dir) {
-                *registry = disk;
-            }
-            return Err(PairingError::Unavailable);
-        }
-        *registry = next;
+        commit_registry(&self.storage_dir, &mut registry, next)?;
         let cred_plain = credential.expose().to_string();
         cache.insert(
             cache_key,
