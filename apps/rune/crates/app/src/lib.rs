@@ -218,6 +218,7 @@ mod history_host;
 mod history_host_tests;
 mod host;
 mod host_motion;
+mod host_plaintext;
 mod html_preview_host;
 #[cfg(test)]
 mod host_tests;

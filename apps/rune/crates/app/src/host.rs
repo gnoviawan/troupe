@@ -120,6 +120,9 @@ pub enum Fetch {
     ProjectIcon { project: String, path: String },
     /// `GET /health` while a socket is host-offline.
     HostHealth,
+    /// `GET /health` asking a relay whether it forwards plaintext HTTP. Answered inside
+    /// [`Host::fetched`]; the app never sees it.
+    RelayPlaintextProbe,
     /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
     McpIcons(String),
 }
@@ -128,31 +131,15 @@ pub enum Fetch {
 pub(crate) fn bare_health(tag: &Fetch) -> bool {
     matches!(
         tag,
-        Fetch::HostHealth | Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
+        Fetch::HostHealth
+            | Fetch::RelayPlaintextProbe
+            | Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
     )
 }
 
 /// Read a `/health` body. The route has no `{success, data}` envelope.
 pub(crate) fn decode_bare_health(bytes: &[u8]) -> Result<Value, HttpError> {
     serde_json::from_slice(bytes).map_err(|error| HttpError::Network(error.to_string()))
-}
-
-/// What the Connect edge answers plaintext relay HTTP to an E2EE-only computer with.
-pub(crate) const E2EE_ONLY_CODE: &str = "E2EE_ONLY";
-
-/// The refusal an E2EE-only relay route gets instead of sending workspace HTTP: the request
-/// (its path, query and body) never leaves this client in plaintext. Only the bare `/health`
-/// probe goes.
-pub(crate) fn plaintext_refusal(refused: bool, tag: &Fetch) -> Option<HttpError> {
-    (refused && !bare_health(tag)).then(e2ee_only_refusal)
-}
-
-fn e2ee_only_refusal() -> HttpError {
-    HttpError::Refused {
-        status: 403,
-        code: E2EE_ONLY_CODE.to_owned(),
-        message: "This computer only accepts end-to-end encrypted connections.".to_owned(),
-    }
 }
 
 pub type Fetched = (Fetch, Result<Value, HttpError>);
@@ -176,6 +163,7 @@ mod imp {
     use client::native::Driver;
 
     use super::*;
+    use crate::host_plaintext::Held;
 
     /// How long the link thread waits for an output before it takes new commands.
     const SLICE: Duration = Duration::from_millis(15);
@@ -236,8 +224,8 @@ mod imp {
         /// A live link starts the socket thread. Tests that only need the composer enabled
         /// hold a quiet host and start no thread.
         live: bool,
-        /// The route is an E2EE-only computer's relay: workspace HTTP is not sent.
-        plaintext_refused: bool,
+        /// Whether workspace HTTP may go in plaintext on this route (`host_plaintext`).
+        plaintext: crate::host_plaintext::PlaintextGate,
     }
 
     impl Host {
@@ -245,9 +233,13 @@ mod imp {
             &self.config.client_instance_id
         }
 
-        /// Marks the route an E2EE-only computer's relay, before anything is sent on it.
-        pub fn refuse_plaintext_http(&mut self, refused: bool) {
-            self.plaintext_refused = refused;
+        /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
+        pub fn set_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
+            crate::host_plaintext::set_verdict(self, verdict);
+        }
+
+        pub fn plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
+            self.plaintext.verdict()
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
@@ -328,7 +320,7 @@ mod imp {
                 streamed: mpsc::channel(),
                 previews,
                 live: true,
-                plaintext_refused: false,
+                plaintext: Default::default(),
             }
         }
 
@@ -356,8 +348,15 @@ mod imp {
                 streamed: mpsc::channel(),
                 previews,
                 live: false,
-                plaintext_refused: false,
+                plaintext: Default::default(),
             }
+        }
+
+        /// Hands `fetched` to the next [`Host::fetched`], as a reply would. Tests answer a quiet
+        /// host's requests with it.
+        #[cfg(test)]
+        pub fn answer(&self, fetched: Fetched) {
+            let _ = self.fetched.0.send(fetched);
         }
 
         /// GETs `path` off the window's thread; the answer comes back through [`Host::fetched`].
@@ -368,104 +367,18 @@ mod imp {
         /// Sends `request` off the window's thread; the answer comes back through
         /// [`Host::fetched`].
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
-            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
-                log::warn!("[app] kept workspace HTTP off an E2EE-only relay");
-                let _ = self.fetched.0.send((tag, Err(refusal)));
-                (self.wake)();
-                return;
-            }
-            if !self.live {
-                return;
-            }
-            if matches!(&tag, Fetch::LinkPreview(_)) {
-                let (jobs, notify) = &*self.previews;
-                let mut queue = lock(jobs);
-                if queue.closed {
-                    let _ = self.fetched.0.send((
-                        tag,
-                        Err(HttpError::Network("the preview workers stopped".to_owned())),
-                    ));
-                    (self.wake)();
-                } else {
-                    queue.jobs.push_back((request, tag));
-                    notify.notify_all();
-                }
-                return;
-            }
-            let (config, wake, done) = (
-                self.config.clone(),
-                self.wake.clone(),
-                self.fetched.0.clone(),
-            );
-            let failed = tag.clone();
-            let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
-                let result = if bare_health(&tag) {
-                    client::native::http_get_bytes(&config, "/health")
-                        .and_then(|bytes| decode_bare_health(&bytes))
-                } else {
-                    client::native::http_send(&config, &request)
-                };
-                if done.send((tag, result)).is_ok() {
-                    wake();
-                }
-            });
-            if let Err(e) = spawned {
-                log::warn!("[app] could not start an HTTP read: {e}");
-                let _ = self.fetched.0.send((
-                    failed,
-                    Err(HttpError::Network(format!("could not start the read: {e}"))),
-                ));
-                (self.wake)();
-            }
+            crate::host_plaintext::admit(self, Held::Request(request, tag));
         }
 
         pub fn fetched(&mut self) -> Vec<Fetched> {
-            self.fetched.1.try_iter().collect()
+            let fetched = self.fetched.1.try_iter().collect();
+            crate::host_plaintext::receive(self, fetched)
         }
 
         /// POSTs `request` to a streaming route off the window's thread: each frame comes back
         /// through [`Host::streamed`] as it arrives, the outcome through [`Host::fetched`].
         pub fn stream(&mut self, request: HttpRequest, tag: Fetch) {
-            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
-                let _ = self.fetched.0.send((tag, Err(refusal)));
-                (self.wake)();
-                return;
-            }
-            if !self.live {
-                return;
-            }
-            let (config, wake, done) = (
-                self.config.clone(),
-                self.wake.clone(),
-                self.fetched.0.clone(),
-            );
-            let frames = self.streamed.0.clone();
-            let failed = tag.clone();
-            let spawned = thread::Builder::new()
-                .name("troupe-http-stream".into())
-                .spawn(move || {
-                    let frame_tag = tag.clone();
-                    let frame_wake = wake.clone();
-                    let mut on_frame = move |frame: Value| {
-                        if frames.send((frame_tag.clone(), frame)).is_ok() {
-                            frame_wake();
-                        }
-                    };
-                    let result = client::native::http_send_ndjson(&config, &request, &mut on_frame);
-                    if done.send((tag, result)).is_ok() {
-                        wake();
-                    }
-                });
-            if let Err(e) = spawned {
-                log::warn!("[app] could not start a streamed request: {e}");
-                let _ = self.fetched.0.send((
-                    failed,
-                    Err(HttpError::Network(format!(
-                        "could not start the request: {e}"
-                    ))),
-                ));
-                (self.wake)();
-            }
+            crate::host_plaintext::admit(self, Held::Stream(request, tag));
         }
 
         pub fn streamed(&mut self) -> Vec<Streamed> {
@@ -475,33 +388,7 @@ mod imp {
         /// Reads `path`'s raw bytes off the window's thread; they come back through
         /// [`Host::media_fetched`].
         pub fn fetch_bytes(&mut self, path: String) {
-            if self.plaintext_refused {
-                let _ = self.media.0.send((path, Err(e2ee_only_refusal())));
-                (self.wake)();
-                return;
-            }
-            if !self.live {
-                return;
-            }
-            let (config, wake, done) =
-                (self.config.clone(), self.wake.clone(), self.media.0.clone());
-            let asked = path.clone();
-            let spawned = thread::Builder::new()
-                .name("troupe-media".into())
-                .spawn(move || {
-                    let result = client::native::http_get_bytes(&config, &raw_path(&path));
-                    if done.send((path, result)).is_ok() {
-                        wake();
-                    }
-                });
-            if let Err(e) = spawned {
-                log::warn!("[app] could not start a media read: {e}");
-                let _ = self.media.0.send((
-                    asked,
-                    Err(HttpError::Network(format!("could not start the read: {e}"))),
-                ));
-                (self.wake)();
-            }
+            crate::host_plaintext::admit(self, Held::Media(path));
         }
 
         /// Fetches a chat video's `https:` address, capped at the host's video limit. The bytes
@@ -562,6 +449,126 @@ mod imp {
         }
     }
 
+    impl crate::host_plaintext::GatedHost for Host {
+        fn gate(&mut self) -> &mut crate::host_plaintext::PlaintextGate {
+            &mut self.plaintext
+        }
+        fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
+            if !self.live {
+                return;
+            }
+            if matches!(&tag, Fetch::LinkPreview(_)) {
+                let (jobs, notify) = &*self.previews;
+                let mut queue = lock(jobs);
+                if queue.closed {
+                    let _ = self.fetched.0.send((
+                        tag,
+                        Err(HttpError::Network("the preview workers stopped".to_owned())),
+                    ));
+                    (self.wake)();
+                } else {
+                    queue.jobs.push_back((request, tag));
+                    notify.notify_all();
+                }
+                return;
+            }
+            let (config, wake, done) = (
+                self.config.clone(),
+                self.wake.clone(),
+                self.fetched.0.clone(),
+            );
+            let failed = tag.clone();
+            let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
+                let result = if bare_health(&tag) {
+                    client::native::http_get_bytes(&config, "/health")
+                        .and_then(|bytes| decode_bare_health(&bytes))
+                } else {
+                    client::native::http_send(&config, &request)
+                };
+                if done.send((tag, result)).is_ok() {
+                    wake();
+                }
+            });
+            if let Err(e) = spawned {
+                log::warn!("[app] could not start an HTTP read: {e}");
+                let _ = self.fetched.0.send((
+                    failed,
+                    Err(HttpError::Network(format!("could not start the read: {e}"))),
+                ));
+                (self.wake)();
+            }
+        }
+        fn send_stream(&mut self, request: HttpRequest, tag: Fetch) {
+            if !self.live {
+                return;
+            }
+            let (config, wake, done) = (
+                self.config.clone(),
+                self.wake.clone(),
+                self.fetched.0.clone(),
+            );
+            let frames = self.streamed.0.clone();
+            let failed = tag.clone();
+            let spawned = thread::Builder::new()
+                .name("troupe-http-stream".into())
+                .spawn(move || {
+                    let frame_tag = tag.clone();
+                    let frame_wake = wake.clone();
+                    let mut on_frame = move |frame: Value| {
+                        if frames.send((frame_tag.clone(), frame)).is_ok() {
+                            frame_wake();
+                        }
+                    };
+                    let result = client::native::http_send_ndjson(&config, &request, &mut on_frame);
+                    if done.send((tag, result)).is_ok() {
+                        wake();
+                    }
+                });
+            if let Err(e) = spawned {
+                log::warn!("[app] could not start a streamed request: {e}");
+                let _ = self.fetched.0.send((
+                    failed,
+                    Err(HttpError::Network(format!(
+                        "could not start the request: {e}"
+                    ))),
+                ));
+                (self.wake)();
+            }
+        }
+        fn send_media(&mut self, path: String) {
+            if !self.live {
+                return;
+            }
+            let (config, wake, done) =
+                (self.config.clone(), self.wake.clone(), self.media.0.clone());
+            let asked = path.clone();
+            let spawned = thread::Builder::new()
+                .name("troupe-media".into())
+                .spawn(move || {
+                    let result = client::native::http_get_bytes(&config, &raw_path(&path));
+                    if done.send((path, result)).is_ok() {
+                        wake();
+                    }
+                });
+            if let Err(e) = spawned {
+                log::warn!("[app] could not start a media read: {e}");
+                let _ = self.media.0.send((
+                    asked,
+                    Err(HttpError::Network(format!("could not start the read: {e}"))),
+                ));
+                (self.wake)();
+            }
+        }
+        fn push_refused(&mut self, tag: Fetch, refusal: HttpError) {
+            let _ = self.fetched.0.send((tag, Err(refusal)));
+            (self.wake)();
+        }
+        fn push_media_refused(&mut self, path: String, refusal: HttpError) {
+            let _ = self.media.0.send((path, Err(refusal)));
+            (self.wake)();
+        }
+    }
+
     impl Drop for Host {
         fn drop(&mut self) {
             let (jobs, notify) = &*self.previews;
@@ -582,6 +589,7 @@ mod imp {
     use wasm_bindgen::closure::Closure;
 
     use super::*;
+    use crate::host_plaintext::Held;
 
     pub struct Host {
         driver: WebDriver<client::raced_ws::RacingWsClient>,
@@ -594,8 +602,8 @@ mod imp {
         fetched: Rc<RefCell<Vec<Fetched>>>,
         media: Rc<RefCell<Vec<MediaFetched>>>,
         streamed: Rc<RefCell<Vec<Streamed>>>,
-        /// The route is an E2EE-only computer's relay: workspace HTTP is not sent.
-        plaintext_refused: bool,
+        /// Whether workspace HTTP may go in plaintext on this route (`host_plaintext`).
+        plaintext: crate::host_plaintext::PlaintextGate,
     }
 
     impl Host {
@@ -603,9 +611,13 @@ mod imp {
             &self.config.client_instance_id
         }
 
-        /// Marks the route an E2EE-only computer's relay, before anything is sent on it.
-        pub fn refuse_plaintext_http(&mut self, refused: bool) {
-            self.plaintext_refused = refused;
+        /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
+        pub fn set_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
+            crate::host_plaintext::set_verdict(self, verdict);
+        }
+
+        pub fn plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
+            self.plaintext.verdict()
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
@@ -632,7 +644,7 @@ mod imp {
                 fetched: Rc::default(),
                 media: Rc::default(),
                 streamed: Rc::default(),
-                plaintext_refused: false,
+                plaintext: Default::default(),
             }
         }
 
@@ -644,53 +656,18 @@ mod imp {
         /// Sends `request` with the page's `fetch`; the answer comes back through
         /// [`Host::fetched`].
         pub fn request(&mut self, request: HttpRequest, tag: Fetch) {
-            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
-                log::warn!("[app] kept workspace HTTP off an E2EE-only relay");
-                self.fetched.borrow_mut().push((tag, Err(refusal)));
-                (self.wake)();
-                return;
-            }
-            let (config, wake, done) =
-                (self.config.clone(), self.wake.clone(), self.fetched.clone());
-            wasm_bindgen_futures::spawn_local(async move {
-                let result = if bare_health(&tag) {
-                    client::web::http_get_bytes(&config, "/health")
-                        .await
-                        .and_then(|bytes| decode_bare_health(&bytes))
-                } else {
-                    client::web::http_send(&config, &request).await
-                };
-                done.borrow_mut().push((tag, result));
-                wake();
-            });
+            crate::host_plaintext::admit(self, Held::Request(request, tag));
         }
 
         pub fn fetched(&mut self) -> Vec<Fetched> {
-            std::mem::take(&mut *self.fetched.borrow_mut())
+            let fetched = std::mem::take(&mut *self.fetched.borrow_mut());
+            crate::host_plaintext::receive(self, fetched)
         }
 
         /// POSTs `request` to a streaming route with the page's `fetch`: each frame comes back
         /// through [`Host::streamed`] as it arrives, the outcome through [`Host::fetched`].
         pub fn stream(&mut self, request: HttpRequest, tag: Fetch) {
-            if let Some(refusal) = plaintext_refusal(self.plaintext_refused, &tag) {
-                self.fetched.borrow_mut().push((tag, Err(refusal)));
-                (self.wake)();
-                return;
-            }
-            let (config, wake, done) =
-                (self.config.clone(), self.wake.clone(), self.fetched.clone());
-            let frames = self.streamed.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let frame_tag = tag.clone();
-                let frame_wake = wake.clone();
-                let on_frame = move |frame: Value| {
-                    frames.borrow_mut().push((frame_tag.clone(), frame));
-                    frame_wake();
-                };
-                let result = client::web::http_send_ndjson(&config, &request, on_frame).await;
-                done.borrow_mut().push((tag, result));
-                wake();
-            });
+            crate::host_plaintext::admit(self, Held::Stream(request, tag));
         }
 
         pub fn streamed(&mut self) -> Vec<Streamed> {
@@ -700,17 +677,7 @@ mod imp {
         /// Reads `path`'s raw bytes with the page's `fetch`; they come back through
         /// [`Host::media_fetched`].
         pub fn fetch_bytes(&mut self, path: String) {
-            if self.plaintext_refused {
-                self.media.borrow_mut().push((path, Err(e2ee_only_refusal())));
-                (self.wake)();
-                return;
-            }
-            let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
-            wasm_bindgen_futures::spawn_local(async move {
-                let result = client::web::http_get_bytes(&config, &raw_path(&path)).await;
-                done.borrow_mut().push((path, result));
-                wake();
-            });
+            crate::host_plaintext::admit(self, Held::Media(path));
         }
 
         pub fn media_fetched(&mut self) -> Vec<MediaFetched> {
@@ -769,6 +736,59 @@ mod imp {
             {
                 log::warn!("[app] setTimeout failed: {e:?}");
             }
+        }
+    }
+
+    impl crate::host_plaintext::GatedHost for Host {
+        fn gate(&mut self) -> &mut crate::host_plaintext::PlaintextGate {
+            &mut self.plaintext
+        }
+        fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
+            let (config, wake, done) =
+                (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = if bare_health(&tag) {
+                    client::web::http_get_bytes(&config, "/health")
+                        .await
+                        .and_then(|bytes| decode_bare_health(&bytes))
+                } else {
+                    client::web::http_send(&config, &request).await
+                };
+                done.borrow_mut().push((tag, result));
+                wake();
+            });
+        }
+        fn send_stream(&mut self, request: HttpRequest, tag: Fetch) {
+            let (config, wake, done) =
+                (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            let frames = self.streamed.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let frame_tag = tag.clone();
+                let frame_wake = wake.clone();
+                let on_frame = move |frame: Value| {
+                    frames.borrow_mut().push((frame_tag.clone(), frame));
+                    frame_wake();
+                };
+                let result = client::web::http_send_ndjson(&config, &request, on_frame).await;
+                done.borrow_mut().push((tag, result));
+                wake();
+            });
+        }
+        fn send_media(&mut self, path: String) {
+            let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let result = client::web::http_get_bytes(&config, &raw_path(&path)).await;
+                done.borrow_mut().push((path, result));
+                wake();
+            });
+        }
+        fn push_refused(&mut self, tag: Fetch, refusal: HttpError) {
+            self.fetched.borrow_mut().push((tag, Err(refusal)));
+            (self.wake)();
+        }
+        fn push_media_refused(&mut self, path: String, refusal: HttpError) {
+            self.media.borrow_mut().push((path, Err(refusal)));
+            (self.wake)();
         }
     }
 }

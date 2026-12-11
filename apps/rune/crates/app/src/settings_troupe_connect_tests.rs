@@ -1125,6 +1125,44 @@ fn an_expired_cross_computer_launch_puts_its_prompt_back_in_the_launcher() {
     assert_eq!(launcher_text(&s, "p-a"), "ship the release notes", "the prompt was kept");
 }
 
+fn toast_titles(s: &crate::State) -> Vec<String> {
+    s.toasts.visible().iter().map(|t| t.title.clone()).collect()
+}
+
+#[test]
+fn an_expired_cross_computer_launch_says_its_prompt_was_kept_only_when_it_was() {
+    let mut s = ready();
+    s.now = 200.0;
+    arrived_with(&mut s, intent_here("ship the release notes", None, 120.0));
+    s.troupe_connect_cross_host_tick(200.0);
+    assert_eq!(
+        toast_titles(&s),
+        vec!["The chat launch timed out and was not started. Your prompt was kept.".to_owned()]
+    );
+
+    let mut s = ready();
+    s.now = 200.0;
+    arrived_with(&mut s, intent_here("   ", None, 120.0));
+    s.troupe_connect_cross_host_tick(200.0);
+    assert_eq!(
+        toast_titles(&s),
+        vec!["The chat launch timed out and was not started.".to_owned()],
+        "an empty prompt put nothing back"
+    );
+
+    let mut s = ready();
+    s.now = 200.0;
+    s.draft_mut(&Host::Launcher("p-a".into())).edit.insert("my own draft");
+    arrived_with(&mut s, intent_here("ship the release notes", None, 120.0));
+    s.troupe_connect_cross_host_tick(200.0);
+    assert_eq!(launcher_text(&s, "p-a"), "my own draft");
+    assert_eq!(
+        toast_titles(&s),
+        vec!["The chat launch timed out and was not started.".to_owned()],
+        "the launcher kept its own text, so the prompt was not put back"
+    );
+}
+
 #[test]
 fn a_cross_computer_launch_runs_in_the_first_project_with_a_folder_using_its_own_path() {
     let mut s = ready();
@@ -1234,6 +1272,40 @@ fn workspace_http_never_goes_in_plaintext_to_an_e2ee_only_relay() {
             assert_eq!(code, "E2EE_ONLY");
         }
         other => panic!("expected an E2EE_ONLY refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_saved_relay_host_the_fleet_does_not_list_yet_is_asked_before_workspace_http() {
+    use crate::host::Fetch;
+    let mut s = loaded();
+    on_relay_of(&mut s, false);
+    s.troupe_connect.model.fleet_hosts.clear();
+    assert_eq!(s.relay_plaintext_http(), crate::host_plaintext::PlaintextHttp::Unknown);
+    s.connect(crate::host::Host::quiet());
+    let host = s.host.as_mut().expect("host");
+    let _ = host.fetched();
+    host.request(
+        client::http::HttpRequest::get("/connect/status"),
+        Fetch::TroupeConnect(ConnectFetch::HostStatus),
+    );
+    assert!(host.fetched().is_empty(), "held until the relay answers the probe");
+    host.answer((
+        Fetch::RelayPlaintextProbe,
+        Err(client::http::HttpError::Refused {
+            status: 403,
+            code: "E2EE_ONLY".into(),
+            message: "E2EE only".into(),
+        }),
+    ));
+    let fetched = host.fetched();
+    assert!(fetched.is_empty(), "the probe's answer stays inside the host");
+    let fetched = host.fetched();
+    match fetched.as_slice() {
+        [(Fetch::TroupeConnect(ConnectFetch::HostStatus), Err(client::http::HttpError::Refused { code, .. }))] => {
+            assert_eq!(code, "E2EE_ONLY");
+        }
+        other => panic!("expected the held request refused, got {other:?}"),
     }
 }
 

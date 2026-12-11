@@ -18,7 +18,8 @@ use crate::settings_troupe_connect_api::{
 };
 use crate::{Route, State};
 
-const LAUNCH_EXPIRED: &str = "The chat launch timed out and was not started. Your prompt was kept.";
+const LAUNCH_EXPIRED: &str = "The chat launch timed out and was not started.";
+const LAUNCH_EXPIRED_KEPT: &str = "The chat launch timed out and was not started. Your prompt was kept.";
 const LAUNCH_NO_AGENT: &str = "Configure an agent on this computer to start the chat.";
 const LAUNCH_NO_PROJECT: &str = "Select a GitHub repository or open a folder on this computer first.";
 
@@ -58,12 +59,14 @@ impl State {
         (current != Some(target)).then(|| target.to_owned())
     }
 
-    /// The window talks to a computer the fleet lists as E2EE-only through its Connect relay.
-    /// The edge refuses plaintext HTTP there, and the request's path, query and body would
-    /// still reach the relay, so workspace HTTP is not sent at all (React's `E2EE_ONLY` guard).
-    pub(crate) fn relay_refuses_plaintext(&self) -> bool {
+    /// Whether this window's route forwards plaintext workspace HTTP (React's `E2EE_ONLY`
+    /// guard). Off a Connect relay it does. On one, the fleet list decides when it lists the
+    /// computer; when it does not yet (a saved relay host right after start), the route is
+    /// asked with a bare `/health` before workspace HTTP goes (`host_plaintext`).
+    pub(crate) fn relay_plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
+        use crate::host_plaintext::PlaintextHttp;
         let Some(saved) = &self.remote_host else {
-            return false;
+            return PlaintextHttp::Allowed;
         };
         let server = self.server.trim_end_matches('/');
         let on_relay = saved.routes.iter().any(|r| {
@@ -71,13 +74,20 @@ impl State {
                 && model::remote::route_endpoint_base(r, &saved.id)
                     .is_some_and(|base| base.trim_end_matches('/') == server)
         });
-        on_relay
-            && self
-                .troupe_connect
-                .model
-                .fleet_hosts
-                .iter()
-                .any(|h| h.host_id == saved.id && h.e2ee_only)
+        if !on_relay {
+            return PlaintextHttp::Allowed;
+        }
+        match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == saved.id) {
+            Some(listed) if listed.e2ee_only => PlaintextHttp::Refused,
+            Some(_) => PlaintextHttp::Allowed,
+            None => PlaintextHttp::Unknown,
+        }
+    }
+
+    /// The window talks to a computer the fleet lists as E2EE-only through its Connect relay.
+    #[cfg(test)]
+    pub(crate) fn relay_refuses_plaintext(&self) -> bool {
+        self.relay_plaintext_http() == crate::host_plaintext::PlaintextHttp::Refused
     }
 
     pub(crate) fn troupe_connect_device_auth(&mut self) -> client::DeviceAuth {
@@ -562,17 +572,24 @@ impl State {
     }
 
     /// `restorePromptOnAbort`: a cross-computer launch that opened nothing puts its prompt back
-    /// in a launcher on this computer, the launch project's or else the quick chat's.
-    pub(crate) fn troupe_connect_restore_intent_prompt(&mut self, send: &ui::composer::Send) {
+    /// in a launcher on this computer, the launch project's or else the quick chat's. The
+    /// display tokens carry its attached context pills too. False when nothing was put back:
+    /// the prompt was empty, or that launcher already holds text of its own.
+    pub(crate) fn troupe_connect_restore_intent_prompt(&mut self, send: &ui::composer::Send) -> bool {
         let text = send_display_text(send);
         if text.trim().is_empty() {
-            return;
+            return false;
         }
         let project = self.resolve_launch_project().map(|(id, _)| id);
-        log::info!("[troupe-connect] restored the prompt of a cross-computer launch that did not start");
         self.open_new_chat(project.as_deref(), None, "connect-launch-restore");
         let host = crate::composer::Host::Launcher(project.unwrap_or_else(|| QUICK.to_owned()));
-        self.restore_saved_text(&host, text.trim());
+        let restored = self.restore_saved_text(&host, text.trim());
+        if restored {
+            log::info!("[troupe-connect] restored the prompt of a cross-computer launch that did not start");
+        } else {
+            log::warn!("[troupe-connect] could not restore a cross-computer launch prompt: the launcher has text");
+        }
+        restored
     }
 
     /// The prompt of the current launch when a cross-computer intent started it: if the launch
@@ -592,8 +609,8 @@ impl State {
         if now >= intent.expires_at {
             self.troupe_connect.cross_host_intent = None;
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
-            self.troupe_connect_restore_intent_prompt(&intent.send);
-            self.toast_error(LAUNCH_EXPIRED, "");
+            let kept = self.troupe_connect_restore_intent_prompt(&intent.send);
+            self.toast_error(if kept { LAUNCH_EXPIRED_KEPT } else { LAUNCH_EXPIRED }, "");
             return (true, None);
         }
         let on_dest = self

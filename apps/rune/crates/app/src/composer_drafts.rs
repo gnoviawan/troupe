@@ -335,10 +335,11 @@ impl State {
     }
 
     /// Fills `host`'s composer with saved text, if it is still empty.
-    pub(crate) fn restore_saved_text(&mut self, host: &Host, value: &str) {
+    /// Returns false when the composer already had text, which is kept instead.
+    pub(crate) fn restore_saved_text(&mut self, host: &Host, value: &str) -> bool {
         if self.draft(host).is_some_and(|d| !field::doc_of(&d.edit).is_blank() || !d.edit.text.is_empty()) {
             log::info!("[composer] kept a composer that has text over a saved draft");
-            return;
+            return false;
         }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
         let draft = self.draft_mut(host);
@@ -351,6 +352,7 @@ impl State {
         if value.contains(ui::composer::doc::SKILL_START) {
             self.fetch_skills_for(self.root_of(host).unwrap_or_default());
         }
+        true
     }
 
     /// The user edited `host`'s composer (`composer_changed`): before its saved draft is
