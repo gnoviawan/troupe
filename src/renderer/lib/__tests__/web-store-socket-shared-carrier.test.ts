@@ -31,9 +31,10 @@ vi.mock('../saved-hosts', async (importOriginal) => ({
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('../log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 
-import { setActiveHostBaseUrl } from '../active-host-base'
+import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from '../active-host-base'
 import { __resetActiveRemoteRouteForTesting, setActiveRemoteRoute } from '../active-remote-route'
 import { setActiveHostId } from '../host-context'
+import { logFrontendError } from '../log-api'
 import { WebStoreSocket } from '../web-store-socket'
 
 const socketCtor = vi.fn()
@@ -170,6 +171,34 @@ describe('WebStoreSocket shared ACP carrier', () => {
       expect(transport.callHostWs).toHaveBeenCalledWith('store_read', { key: 'k' })
       expect(socketCtor).not.toHaveBeenCalled()
     } finally {
+      setActiveHostId('local')
+    }
+  })
+
+  it('makes one carrier decision on a cold connect to a saved direct host', async () => {
+    __resetActiveHostRouteForTesting()
+    vi.mocked(logFrontendError).mockClear()
+    getHost.mockImplementation(async () => ({
+      id: 'host-2',
+      routes: [{ url: 'https://direct.example', kind: 'tunnel' }]
+    }))
+    setActiveHostId('host-2')
+    try {
+      const socket = new WebStoreSocket()
+      void socket.connect().catch(() => {})
+      await vi.waitFor(() => expect(socketCtor).toHaveBeenCalled())
+      expect(socketCtor).toHaveBeenCalledTimes(1)
+      expect(socketCtor).toHaveBeenCalledWith('wss://direct.example/ws')
+      expect(vi.mocked(logFrontendError)).not.toHaveBeenCalledWith(
+        expect.objectContaining({ source: 'web-store-socket.selectCarrier' })
+      )
+      socket.close()
+    } finally {
+      getHost.mockImplementation(async () => ({
+        id: 'host-2',
+        routes: [{ url: 'https://connect.example', kind: 'relay' }]
+      }))
+      __resetActiveHostRouteForTesting()
       setActiveHostId('local')
     }
   })

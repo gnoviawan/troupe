@@ -67,12 +67,31 @@ subscribeActiveRemoteRoute(() => {
 const MAX_CARRIER_SELECTIONS = 3
 
 /** The route state a carrier choice depends on: selected host, adopted route, winning base. */
-function carrierRouteSnapshot(): string {
-  return [
-    getActiveHostId(),
-    getActiveRemoteRoute()?.endpointBase ?? '',
-    getActiveHostBaseUrl() ?? ''
-  ].join('\n')
+interface CarrierRoute {
+  hostId: string
+  endpoint: string
+  base: string
+}
+
+function carrierRouteSnapshot(): CarrierRoute {
+  return {
+    hostId: getActiveHostId(),
+    endpoint: getActiveRemoteRoute()?.endpointBase ?? '',
+    base: getActiveHostBaseUrl() ?? ''
+  }
+}
+
+/**
+ * Whether the route moved since `before`. The first route resolution fills an
+ * empty base cache; that fill alone is not a change.
+ */
+function carrierRouteChangedSince(before: CarrierRoute): boolean {
+  const now = carrierRouteSnapshot()
+  return (
+    now.hostId !== before.hostId ||
+    now.endpoint !== before.endpoint ||
+    (before.base !== '' && now.base !== before.base)
+  )
 }
 
 function isRouteChanged(err: unknown): boolean {
@@ -283,7 +302,7 @@ export class WebStoreSocket {
     }
   }
 
-  private async connectOwnSocket(snapshot?: string): Promise<void> {
+  private async connectOwnSocket(snapshot?: CarrierRoute): Promise<void> {
     if (this.halted) throw this.halted
     const deviceHalt = this.activeDeviceHalt()
     if (deviceHalt) throw deviceHalt
@@ -308,7 +327,7 @@ export class WebStoreSocket {
                 message: 'Selected host has no usable route from this page'
               } satisfies StoreError
             }
-            if (snapshot !== undefined && carrierRouteSnapshot() !== snapshot) {
+            if (snapshot !== undefined && carrierRouteChangedSince(snapshot)) {
               throw {
                 code: ROUTE_CHANGED_CODE,
                 message: 'The host route changed before the store socket opened'
