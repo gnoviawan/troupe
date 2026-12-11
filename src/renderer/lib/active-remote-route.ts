@@ -134,6 +134,26 @@ export function setActiveRelayPlaintextHttp(
   verdict: Exclude<RelayPlaintextHttp, 'unknown'>
 ): void {
   if (current?.endpointBase === endpointBase) relayPlaintextHttp = verdict
+  relayProbeBackoff.delete(endpointBase)
+}
+
+const RELAY_PROBE_BACKOFF_MIN_MS = 2_000
+const RELAY_PROBE_BACKOFF_MAX_MS = 60_000
+const relayProbeBackoff = new Map<string, { untilMs: number; delayMs: number }>()
+
+/** True while a failed `/health` probe of `endpointBase` is backing off. */
+export function relayProbeBackingOff(endpointBase: string, nowMs = Date.now()): boolean {
+  const entry = relayProbeBackoff.get(endpointBase)
+  return !!entry && entry.untilMs > nowMs
+}
+
+/** A probe of `endpointBase` got no reply (network error or timeout); back off, doubling. */
+export function noteRelayProbeUnreachable(endpointBase: string, nowMs = Date.now()): void {
+  const prev = relayProbeBackoff.get(endpointBase)
+  const delayMs = prev
+    ? Math.min(prev.delayMs * 2, RELAY_PROBE_BACKOFF_MAX_MS)
+    : RELAY_PROBE_BACKOFF_MIN_MS
+  relayProbeBackoff.set(endpointBase, { untilMs: nowMs + delayMs, delayMs })
 }
 
 export function getActiveRemoteHttpBase(): string | null {
@@ -207,4 +227,5 @@ export function __resetActiveRemoteRouteForTesting(): void {
   current = null
   relayPlaintextHttp = 'unknown'
   cachedDeviceSession = null
+  relayProbeBackoff.clear()
 }

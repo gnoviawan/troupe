@@ -202,6 +202,53 @@ describe('workspace HTTP on an E2EE-only relay', () => {
     expect(readCalls()).toBe(0)
   })
 
+  // Adopting a route also primes the server capability with its own `/health`
+  // fetch; count only the ones made once requests start.
+  let healthBaseline = 0
+  const markHealthBaseline = () => {
+    healthBaseline = fetchMock.mock.calls.filter(([i]) => String(i).endsWith('/health')).length
+  }
+  const healthCalls = () =>
+    fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/health')).length -
+    healthBaseline
+
+  it('probes once when /health answers a non-ok status that is not E2EE_ONLY', async () => {
+    adoptRelay(503, { success: false, code: 'HOST_OFFLINE' })
+    markHealthBaseline()
+    await getJson('/fs/read?path=a.txt')
+    await getJson('/fs/read?path=b.txt')
+    await getJson('/fs/read?path=c.txt')
+    expect(healthCalls()).toBe(1)
+    expect(readCalls()).toBe(3)
+  })
+
+  it('treats a 403 without E2EE_ONLY as forwarded and probes once', async () => {
+    adoptRelay(403, { success: false, code: 'FORBIDDEN' })
+    markHealthBaseline()
+    await getJson('/fs/read?path=a.txt')
+    await getJson('/fs/read?path=b.txt')
+    expect(healthCalls()).toBe(1)
+    expect(readCalls()).toBe(2)
+  })
+
+  it('backs off the probe after a network error instead of probing before every request', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/health')) throw new TypeError('network down')
+      return new Response(JSON.stringify({ success: true, data: 'contents' }), { status: 200 })
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+    markHealthBaseline()
+    await getJson('/fs/read?path=a.txt')
+    await getJson('/fs/read?path=b.txt')
+    await getJson('/fs/read?path=c.txt')
+    expect(healthCalls()).toBe(1)
+    expect(readCalls()).toBe(3)
+  })
+
   it('sends file reads to a relay that forwards plaintext HTTP', async () => {
     adoptRelay(200, { status: 'ok' })
     expect(await getJson('/fs/read?path=a.txt')).toEqual({ success: true, data: 'contents' })
