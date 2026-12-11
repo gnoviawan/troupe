@@ -623,6 +623,57 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
     }
   })
 
+  test('deviceBridge clear during an in-flight save keeps the cleared record and key gone', async () => {
+    const idb = makeFakeIndexedDb()
+    const prevIdb = globalThis.indexedDB
+    const prevDevice = (globalThis as Record<string, unknown>).TROUPE_DEVICE
+    try {
+      ;(globalThis as Record<string, unknown>).indexedDB = idb
+      await bridges.installDeviceBridge()
+      const dev = (globalThis as Record<string, unknown>).TROUPE_DEVICE as {
+        snapshotJson: () => string
+        takeKeyJson: () => string | null
+        saveAsync: (hostId: string, metadataJson: string) => Promise<boolean> | null
+        clear: (hostId: string) => void
+        clearAsync: (hostId: string) => Promise<boolean>
+        sign: (publicSpki: string, transcript: string) => Promise<string | null>
+      }
+      const records = () =>
+        (JSON.parse(dev.snapshotJson()) as { records: Record<string, unknown> }).records
+
+      const keyA = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
+      await dev.saveAsync('host-alpha', JSON.stringify({ ...keyA, credential: 'cred-a' }))
+      const inFlight = dev.saveAsync(
+        'host-alpha',
+        JSON.stringify({ ...keyA, credential: 'cred-a2' })
+      )
+      dev.clear('host-alpha')
+      await expect(inFlight).resolves.toBe(true)
+      expect(records()['host-alpha']).toBeUndefined()
+      await expect(dev.sign(keyA.publicSpki, 'transcript')).resolves.toBeNull()
+
+      const keyB = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
+      await dev.saveAsync('host-beta', JSON.stringify({ ...keyB, credential: 'cred-b' }))
+      const inFlightB = dev.saveAsync(
+        'host-beta',
+        JSON.stringify({ ...keyB, credential: 'cred-b2' })
+      )
+      const cleared = dev.clearAsync('host-beta')
+      await inFlightB
+      await cleared
+      expect(records()['host-beta']).toBeUndefined()
+      await expect(dev.sign(keyB.publicSpki, 'transcript')).resolves.toBeNull()
+
+      // A save after the clear is remembered again.
+      const keyC = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
+      await dev.saveAsync('host-alpha', JSON.stringify({ ...keyC, credential: 'cred-c' }))
+      expect(records()['host-alpha']).toBeDefined()
+    } finally {
+      ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
+    }
+  })
+
   // React at `/` upgrades the shared database to its version first. A bridge that asks for
   // an older version gets a VersionError, Rune loses its device key, shows the
   // secure-connection notice on loopback and falls back to the legacy token, which the host

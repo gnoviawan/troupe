@@ -522,6 +522,10 @@ async function installDeviceBridge() {
         keysByPublic.set(record.publicSpki, record.privateKey);
     };
     for (const [hostId, record] of await loadRows()) remember(hostId, record);
+    // Bumped by clear/clearAsync: a save that started before a clear must not put the
+    // cleared record and its private key back when it commits.
+    const generations = new Map();
+    const bump = (hostId) => generations.set(hostId, (generations.get(hostId) ?? 0) + 1);
 
     const makeKey = async () => {
         const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
@@ -566,12 +570,14 @@ async function installDeviceBridge() {
             const privateKey = keysByPublic.get(metadata.publicSpki) || records.get(hostId)?.privateKey;
             if (!privateKey || typeof metadata.publicSpki !== 'string') return null;
             const record = { privateKey, ...metadata };
+            const generation = generations.get(hostId) ?? 0;
             return transact('readwrite', (store) => store.put(record, hostId)).then(() => {
-                remember(hostId, record);
+                if ((generations.get(hostId) ?? 0) === generation) remember(hostId, record);
                 return true;
             });
         },
         clear(hostId) {
+            bump(hostId);
             const record = records.get(hostId);
             records.delete(hostId);
             if (record?.publicSpki) keysByPublic.delete(record.publicSpki);
@@ -580,6 +586,7 @@ async function installDeviceBridge() {
             });
         },
         async clearAsync(hostId) {
+            bump(hostId);
             await transact('readwrite', (store) => store.delete(hostId));
             const record = records.get(hostId);
             records.delete(hostId);
