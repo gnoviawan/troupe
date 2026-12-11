@@ -575,6 +575,14 @@ impl TabRegistry {
         owned.into_iter().map(|(label, _)| label.clone()).collect()
     }
 
+    /// Every session that owns an agent tab.
+    pub fn agent_sessions(&self) -> HashSet<String> {
+        self.tabs
+            .values()
+            .filter_map(|r| r.session_id().map(str::to_string))
+            .collect()
+    }
+
     /// Every tab the session owns, live or not, for teardown.
     pub fn session_tabs(&self, session_id: &str) -> Vec<String> {
         self.tabs

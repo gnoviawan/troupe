@@ -72,6 +72,11 @@ pub const UPLOAD_WATCH: Duration = EVAL_STEP
 /// take. The hide waits two frames at most; a throttled tab skips them.
 pub const OVERLAY_TOGGLE: Duration = Duration::from_millis(750);
 
+/// How long an agent overlay stays on after the session's last browser
+/// call before it switches itself off: the agent has let go of the browser
+/// even when its turn goes on with other work.
+pub const OVERLAY_IDLE: Duration = secs(45);
+
 /// Per-verb action budgets, referenced by the action registry. Each is the
 /// worst case of the steps the verb runs.
 pub const ACTION_INSTANT: Duration = secs(1);

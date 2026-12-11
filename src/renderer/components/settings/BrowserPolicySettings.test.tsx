@@ -139,6 +139,18 @@ describe('BrowserPolicySettings', () => {
     expect(host.app.askBeforeOpeningSites).toBe(false)
   })
 
+  it('shows the agent effect until the user turns it off', async () => {
+    render(<BrowserPolicySettings />)
+    const effect = await screen.findByRole('switch', { name: 'Show the agent effect' })
+    expect(effect).toBeChecked()
+    fireEvent.click(effect)
+    await waitFor(() => expect(effect).not.toBeChecked())
+    expect(host.app.showAgentOverlay).toBe(false)
+    fireEvent.click(effect)
+    await waitFor(() => expect(effect).toBeChecked())
+    expect(host.app.showAgentOverlay).toBe(true)
+  })
+
   it('says when agents browse logged out although the shared profile is requested', async () => {
     host.engineKeepsGlobal = false
     render(<BrowserPolicySettings />)

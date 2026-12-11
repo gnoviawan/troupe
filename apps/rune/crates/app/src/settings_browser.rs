@@ -199,6 +199,9 @@ pub fn app_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>)
         pv::switch(t, k, w, "browser-site-prompt", "Ask before opening new sites", "On: an agent asks you before it opens a site for the first time. Off: agents open public sites and devices on your local network without asking. Sign-ins, payments, uploads and downloads follow their own rules.", policy.ask_before_opening_sites, locked, |enabled| json!({ "op": "set_ask_before_opening_sites", "enabled": enabled })),
         pv::switch(t, k, w, "browser-password-prompt", "Ask before an agent submits a password", "On: an agent asks you before it signs in to a site.", policy.ask_before_password_submit, locked, |enabled| json!({ "op": "set_ask_before_password_submit", "enabled": enabled })),
     ])]));
+    out.push(described(t, "browser-effect", "Agent effect", "", vec![], vec![card(t, "browser-effect-card", vec![
+        pv::switch(t, k, w, "browser-agent-effect", "Show the agent effect", "On: a moving pixel pattern covers an agent's browser tab while the agent works in it, and stops when the agent is done. Off: no pattern; the agent bar and Stop button still show.", policy.show_agent_overlay, locked, |enabled| json!({ "op": "set_show_agent_overlay", "enabled": enabled })),
+    ])]));
     out.push(preapprovals(
         s,
         t,

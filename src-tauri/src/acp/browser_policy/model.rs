@@ -140,6 +140,9 @@ pub struct AppPolicy {
     /// allow-listed. Off by default: public and local-network sites open
     /// without a prompt, but stay unvouched for sensitive actions.
     pub ask_before_opening_sites: bool,
+    /// Show the pixel effect over an agent's browser tab while the agent
+    /// works in it. On by default.
+    pub show_agent_overlay: bool,
     /// Pre-approvals honoured on global-profile tabs ("all projects").
     pub preapprovals: Vec<Preapproval>,
 }
@@ -152,6 +155,7 @@ impl Default for AppPolicy {
             global_profile_enabled: true,
             ask_before_password_submit: false,
             ask_before_opening_sites: false,
+            show_agent_overlay: true,
             preapprovals: Vec::new(),
         }
     }
@@ -171,6 +175,7 @@ pub enum AppPolicyOp {
     SetGlobalProfile(bool),
     SetAskBeforePasswordSubmit(bool),
     SetAskBeforeOpeningSites(bool),
+    SetShowAgentOverlay(bool),
     AddPreapproval(AppPreapproval),
     RemovePreapproval(Preapproval),
 }
@@ -275,6 +280,11 @@ impl AppPolicy {
             AppPolicyOp::SetAskBeforeOpeningSites(ask) => {
                 let changed = self.ask_before_opening_sites != ask;
                 self.ask_before_opening_sites = ask;
+                Ok(changed)
+            }
+            AppPolicyOp::SetShowAgentOverlay(show) => {
+                let changed = self.show_agent_overlay != show;
+                self.show_agent_overlay = show;
                 Ok(changed)
             }
             AppPolicyOp::AddPreapproval(AppPreapproval(item)) => {

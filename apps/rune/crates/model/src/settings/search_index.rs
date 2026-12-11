@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 60] = [
+pub const APP: [Entry; 61] = [
     // Troupe MCP
     e(
         "troupe-mcp",
@@ -189,6 +189,13 @@ pub const APP: [Entry; 60] = [
         "Have agents ask you before they sign in to a site.",
         &["browser", "password", "sign in", "login", "prompt", "ask", "automation"],
         Some("browser-password-prompt"),
+    ),
+    e(
+        "browser",
+        "Show the agent effect",
+        "The pixel pattern over a browser tab while an agent works in it.",
+        &["browser", "effect", "pixel", "animation", "overlay", "agent", "automation"],
+        Some("browser-agent-effect"),
     ),
     e("browser", "Clear agent profile", "Delete the shared agent profile logins and site data.", &["browser", "cookies", "sign out", "logins", "wipe", "reset"], Some("browser-clear")),
     e(

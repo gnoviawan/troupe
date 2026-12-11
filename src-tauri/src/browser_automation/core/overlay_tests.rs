@@ -1,0 +1,218 @@
+//! The agent overlay comes on while the agent works in the browser and
+//! goes off when it lets go: turn end, Stop, idle, or the user's setting.
+
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::super::ports::PolicyStore;
+use super::super::test_support::InMemoryPolicyStore;
+use super::super::tests::{harness_parts, tab_of, webview2_like, FakeEngine, Harness};
+use super::super::HostServices;
+use crate::acp::browser_policy::AppPolicyOp;
+use crate::browser_automation::core::ports::{
+    ConsentOption, PermissionRequest, PortFuture, TicketOutcome, TicketRequest,
+};
+use crate::browser_automation::engine::Support;
+use crate::browser_automation::BrowserHost;
+
+struct AllowAll;
+
+impl PermissionRequest for AllowAll {
+    fn request(
+        &self,
+        _ticket: TicketRequest,
+        _wait: std::time::Duration,
+    ) -> PortFuture<'_, TicketOutcome> {
+        Box::pin(async { TicketOutcome::Answered(ConsentOption::AllowSession) })
+    }
+
+    fn cancel_session(&self, _session_id: &str) {}
+}
+
+fn harness() -> (Harness, Arc<InMemoryPolicyStore>) {
+    let policy = Arc::new(InMemoryPolicyStore::opening_sites_unasked());
+    let services = HostServices {
+        permissions: Arc::new(AllowAll),
+        policy: policy.clone(),
+        project_of: Arc::new(|_| "p1".to_string()),
+        root_of: Arc::new(|_| None),
+    };
+    (
+        harness_parts(
+            FakeEngine::new(webview2_like()),
+            false,
+            services,
+            Support::Trusted,
+        ),
+        policy,
+    )
+}
+
+fn switches(h: &Harness) -> Vec<(String, bool)> {
+    h.engine.overlay_switches.lock().clone()
+}
+
+async fn open_tab(h: &Harness) -> String {
+    let reply = h
+        .call_as("s1", "new_tab", json!({ "url": "https://example.com/" }))
+        .await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    tab_of(&reply)
+}
+
+#[tokio::test]
+async fn a_browser_call_shows_the_overlay_and_the_turn_ending_hides_it() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab.clone(), true)),
+        "the agent's call shows it"
+    );
+
+    let before = switches(&h).len();
+    let again = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(
+        switches(&h).len(),
+        before,
+        "the same document is not switched on twice"
+    );
+
+    h.host.turn_ended("s1");
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab, false)),
+        "the turn ended: off"
+    );
+}
+
+#[tokio::test]
+async fn stop_hides_the_overlay_and_a_refused_call_does_not_bring_it_back() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    h.host.stop("s1");
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab.clone(), false)),
+        "Stop: off"
+    );
+
+    let before = switches(&h).len();
+    let refused = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    h.settle_events().await;
+    assert!(
+        switches(&h)[before..].iter().all(|(_, on)| !on),
+        "a stopped session never switches on: {:?}",
+        switches(&h)
+    );
+}
+
+#[tokio::test]
+async fn the_setting_keeps_the_overlay_off_and_turning_it_off_hides_a_live_one() {
+    let (h, policy) = harness();
+    let tab = open_tab(&h).await;
+    assert_eq!(switches(&h).last(), Some(&(tab.clone(), true)));
+
+    policy
+        .apply_app(0, AppPolicyOp::SetShowAgentOverlay(false))
+        .await
+        .expect("the switch saves");
+    h.host.overlay_policy_changed().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab.clone(), false)),
+        "turned off: hidden at once"
+    );
+
+    let next = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(next["ok"], true, "{next}");
+    assert!(
+        !switches(&h).iter().skip(1).any(|(_, on)| *on),
+        "with the setting off no call switches it on: {:?}",
+        switches(&h)
+    );
+
+    policy
+        .apply_app(1, AppPolicyOp::SetShowAgentOverlay(true))
+        .await
+        .expect("the switch saves");
+    h.host.overlay_policy_changed().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab, true)),
+        "back on while the agent still works"
+    );
+}
+
+#[tokio::test]
+async fn a_loaded_page_shows_the_overlay_only_while_the_agent_works() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    h.host.turn_ended("s1");
+    h.settle_events().await;
+
+    let before = switches(&h).len();
+    h.host.overlay_tab_loaded(&tab);
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h).len(),
+        before,
+        "a reload after the turn stays dark"
+    );
+
+    let call = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(call["ok"], true, "{call}");
+    let before = switches(&h).len();
+    h.host.overlay_tab_loaded(&tab);
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h)[before..],
+        [(tab, true)],
+        "a page loaded mid-work gets it"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_overlay_goes_off_once_the_agent_stops_using_the_browser() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    tokio::time::sleep(crate::browser_automation::budgets::OVERLAY_IDLE / 2).await;
+    let call = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(call["ok"], true, "{call}");
+    tokio::time::sleep(crate::browser_automation::budgets::OVERLAY_IDLE / 2).await;
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab.clone(), true)),
+        "a later call keeps it on"
+    );
+
+    tokio::time::sleep(crate::browser_automation::budgets::OVERLAY_IDLE).await;
+    h.settle_events().await;
+    assert_eq!(switches(&h).last(), Some(&(tab, false)), "idle: off");
+}
+
+#[tokio::test]
+async fn a_late_on_that_raced_the_turn_ending_is_undone() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    // The turn ends while an "on" is in flight.
+    h.engine.overlay_switches.lock().clear();
+    let host = h.host.clone();
+    let racing = tab.clone();
+    let task = tokio::spawn(async move { host.sync_tab(&racing, "s1", true).await });
+    h.host.overlay_release("s1", "turn_ended");
+    task.await.unwrap();
+    h.settle_events().await;
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab, false)),
+        "whatever the order, the last word is off: {:?}",
+        switches(&h)
+    );
+}

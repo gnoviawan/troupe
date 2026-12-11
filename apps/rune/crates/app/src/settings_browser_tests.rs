@@ -79,6 +79,7 @@ fn the_app_page_reads_then_draws_reacts_groups() {
     redraw(&mut rt);
     assert!(present(&rt, "browser-site-prompt-switch"));
     assert!(present(&rt, "browser-password-prompt-switch"));
+    assert!(present(&rt, "browser-agent-effect-switch"));
     assert!(present(&rt, "browser-shared-profile-switch"));
     assert!(present(&rt, "clear-agent-profile"));
     let w = words(&rt);
@@ -94,6 +95,18 @@ fn a_switch_applies_its_op_over_the_loaded_revision() {
     let (path, body) = rt.state.policies.sent.last().cloned().expect("an apply");
     assert_eq!(path, "/host/browser-policy/app");
     assert_eq!(body, Some(json!({ "expectedRevision": 2, "op": { "op": "set_ask_before_password_submit", "enabled": true } })));
+}
+
+#[test]
+fn the_agent_effect_switch_turns_the_effect_off_and_older_hosts_read_as_on() {
+    let mut rt = app_page();
+    rt.state.policies.sent.clear();
+    tap(&mut rt, "browser-agent-effect-switch");
+    let (path, body) = rt.state.policies.sent.last().cloned().expect("an apply");
+    assert_eq!(path, "/host/browser-policy/app");
+    assert_eq!(body, Some(json!({ "expectedRevision": 2, "op": { "op": "set_show_agent_overlay", "enabled": false } })));
+    let older: model::browser::AppBrowserPolicy = serde_json::from_value(app_policy(2)).expect("parses");
+    assert!(older.show_agent_overlay, "a host without the field shows the effect");
 }
 
 #[test]

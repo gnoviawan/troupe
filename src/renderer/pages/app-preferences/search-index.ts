@@ -366,6 +366,13 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
   },
   {
     categoryId: 'browser',
+    label: 'Show the agent effect',
+    description: 'The pixel pattern over a browser tab while an agent works in it.',
+    keywords: ['browser', 'effect', 'pixel', 'animation', 'overlay', 'agent', 'automation'],
+    anchorId: BROWSER_ANCHORS.appAgentEffect
+  },
+  {
+    categoryId: 'browser',
     label: 'Clear agent profile',
     description: 'Delete the shared agent profile logins and site data.',
     keywords: ['browser', 'cookies', 'sign out', 'logins', 'wipe', 'reset'],
