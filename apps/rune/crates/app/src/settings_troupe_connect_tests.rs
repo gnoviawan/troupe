@@ -1032,3 +1032,54 @@ fn an_empty_chat_first_send_into_a_target_repo_bases_its_worktree_on_the_repo_de
     assert!(prep.make_worktree);
     assert_eq!(prep.worktree_base.as_deref(), Some("main"));
 }
+
+#[test]
+fn a_failed_repo_download_keeps_the_empty_chat_draft_its_attachments_and_target_repo() {
+    let mut s = ready();
+    s.install_chat(
+        "chat-old",
+        json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }),
+    );
+    s.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
+    s.composer.launched.insert(
+        "chat-old".into(),
+        crate::composer::Launched { project_id: "p-a".into(), cwd: "/w/alpha".into() },
+    );
+    s.chat.start_morph.borrow_mut().insert("chat-old".into(), Morph::Start);
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/beta"));
+    let chat_host = Host::Chat("chat-old".into());
+    {
+        let draft = s.draft_mut(&chat_host);
+        draft.edit = TextEdit::new("hello beta");
+        draft.attachments.push(ui::composer::Attachment::FileRef {
+            id: "f1".into(),
+            name: "notes.txt".into(),
+            mime_type: "text/plain".into(),
+            path: "/tmp/notes.txt".into(),
+            preview_url: None,
+            app_owned_temp: false,
+        });
+    }
+    s.composer_send(&chat_host);
+    let seq = s.composer.launch_seq;
+    assert!(s.composer.launching.is_some());
+
+    s.troupe_connect_fetched(
+        ConnectFetch::EnsureRepoLaunch { seq },
+        Err(client::http::HttpError::Refused {
+            status: 502,
+            code: "CLONE_FAILED".into(),
+            message: "git clone failed".into(),
+        }),
+    );
+
+    assert!(s.composer.launching.is_none(), "nothing opened");
+    let draft = s.draft(&chat_host).expect("the empty chat's draft");
+    assert_eq!(draft.edit.text, "hello beta");
+    assert_eq!(draft.attachments.len(), 1, "the attachment stays with the draft");
+    assert_eq!(
+        s.troupe_connect.model.composer_target_repo.as_ref().map(|r| r.full_name.as_str()),
+        Some("acme/beta"),
+        "Send again goes to the same repository"
+    );
+}

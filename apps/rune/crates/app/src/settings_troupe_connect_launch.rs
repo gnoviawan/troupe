@@ -3,7 +3,7 @@
 //! and deferred workspace launch resumption (`#2386`).
 
 use client::http::{HttpRequest, Method};
-use model::connect::normalize_connect_url;
+use model::connect::{ConnectRemoteRepo, normalize_connect_url};
 use rune::Tx;
 use serde_json::json;
 
@@ -352,6 +352,7 @@ impl State {
         base_branch: Option<&str>,
         make_worktree: bool,
         worktree_base: Option<String>,
+        composer_repo: Option<ConnectRemoteRepo>,
     ) {
         self.troupe_connect.pending_repo_prep = Some(PendingRepoPrep {
             seq,
@@ -359,6 +360,7 @@ impl State {
             base_branch: base_branch.map(str::to_owned),
             make_worktree,
             worktree_base,
+            composer_repo,
         });
         if let Some(session) = self.troupe_connect.model.session.clone() {
             let base = normalize_connect_url(&session.connect_url);
@@ -406,6 +408,17 @@ impl State {
                 command_id: None,
             },
         );
+    }
+
+    /// The repository could not be downloaded: nothing opened, so the launch ends with the
+    /// composer's text and attachments untouched, and its target repo picked again.
+    pub(crate) fn troupe_connect_repo_prep_failed(&mut self, prep: PendingRepoPrep) {
+        self.launch_ended();
+        if let Some(repo) = prep.composer_repo
+            && self.troupe_connect.model.composer_target_repo.is_none()
+        {
+            self.troupe_connect.model.composer_target_repo = Some(repo);
+        }
     }
 
     pub(crate) fn troupe_connect_clear_pending_launch(&mut self) {
@@ -584,6 +597,7 @@ impl State {
                 Some(&repo.default_branch),
                 intent.make_worktree,
                 intent.base_branch,
+                None,
             );
             return (true, None);
         }

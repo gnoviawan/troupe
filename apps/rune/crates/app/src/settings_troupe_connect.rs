@@ -46,6 +46,10 @@ pub struct PendingRepoPrep {
     pub base_branch: Option<String>,
     pub make_worktree: bool,
     pub worktree_base: Option<String>,
+    /// The composer's target repo this launch took: a failed download puts it back, so the
+    /// kept draft sends to the same repo again (`provisionSelectedComposerRepo` clears it
+    /// only once the project is registered).
+    pub composer_repo: Option<ConnectRemoteRepo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,7 +401,7 @@ impl State {
                             Ok(reply) => reply,
                             Err(err) => {
                                 log::warn!("[troupe-connect] invalid ensure-repo reply: {err}");
-                                self.launch_ended();
+                                self.troupe_connect_repo_prep_failed(prep);
                                 self.toast_error(
                                     "Failed to prepare GitHub repository",
                                     "Invalid server response.",
@@ -441,7 +445,8 @@ impl State {
                     }
                     Err(err) => {
                         let (_, msg) = http_error_parts(&err);
-                        self.launch_ended();
+                        log::warn!("[troupe-connect] ensure-repo failed; the draft stays");
+                        self.troupe_connect_repo_prep_failed(prep);
                         self.toast_error("Failed to prepare GitHub repository", &msg);
                     }
                 }

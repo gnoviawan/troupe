@@ -537,6 +537,7 @@ impl State {
                 Some(target_repo.default_branch.as_str()),
                 make_worktree,
                 worktree_base,
+                Some(target_repo.clone()),
             );
             return StartSend::Restarted;
         }

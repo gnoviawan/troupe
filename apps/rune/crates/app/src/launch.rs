@@ -220,6 +220,7 @@ impl State {
                 Some(repo.default_branch.as_str()),
                 make_worktree,
                 worktree_base,
+                Some(repo.clone()),
             );
             return;
         }
