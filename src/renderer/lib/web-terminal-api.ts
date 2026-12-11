@@ -815,8 +815,12 @@ export class WebTerminalClient {
         }
         // A Connect session can mint an enrollment grant, so the remote
         // DeviceAuth path runs even before this browser holds a credential.
-        // Same-origin hosts without one keep the device-session handshake.
-        return { targetUrl, useDeviceChallengeAuth: connectSessionPresent }
+        // The page's own host keeps its device-session handshake: it may not
+        // be linked to Connect, and then it cannot accept a grant.
+        return {
+          targetUrl,
+          useDeviceChallengeAuth: connectSessionPresent && !isSamePageOrigin(targetUrl)
+        }
       }
       void resolveTargetAndCred()
         .then(({ targetUrl, useDeviceChallengeAuth }) => {
