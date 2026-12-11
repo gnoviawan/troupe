@@ -75,7 +75,8 @@ pub fn fullscreen_fit(t: &Tokens, source: &str, viewport: [f32; 2]) -> f32 {
 /// `source` as a static, self-contained SVG document in the chat's diagram style
 /// (`downloadSVG`'s re-render), or None when it is outside the supported subset.
 pub fn diagram_svg(t: &Tokens, source: &str) -> Option<String> {
-    rune_kit::mermaid::svg(source, &markdown_style(t))
+    // React downloads mermaid's own render of the chart, without the card it sits in.
+    rune_kit::mermaid::svg_bare(source, &markdown_style(t))
 }
 
 /// The width and height an SVG document's root element declares, in px.
