@@ -553,3 +553,35 @@ fn the_overwrite_button_on_the_refused_saves_toast_overwrites() {
     assert_eq!(rt.state.editor_host.writes.last().map(|(_, c, e)| (c.as_str(), e.clone())), Some(("xdisk", None)));
     assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "File changed externally"), "the notice closes");
 }
+
+#[test]
+fn overwrite_on_a_clean_buffer_sends_nothing_so_a_change_right_after_reloads() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    read_at_its_hash(&mut s, "/w/alpha/a.rs");
+    s.now = 20.0;
+    s.toast_save_conflict("/w/alpha/a.rs");
+    let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("notice").id;
+    s.fs_watch_cancel(id);
+    assert!(s.editor_host.writes.is_empty(), "a clean buffer has nothing to write");
+
+    s.now = 21.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs".to_owned()], "no write was sent, so this change is not ours");
+    s.editor_fetched(
+        crate::host::Fetch::FileRefresh("/w/alpha/a.rs".into()),
+        Ok(json!({ "content": "external", "contentHash": model::editor::sha256_hex("external") })),
+    );
+    assert_eq!(s.editors.docs.docs["/w/alpha/a.rs"].editor.text(), "external");
+
+    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    s.editors.save("/w/alpha/a.rs");
+    s.run_editor_effects();
+    assert_eq!(
+        s.editor_host.writes,
+        [("/w/alpha/a.rs".to_owned(), "xexternal".to_owned(), Some(model::editor::sha256_hex("external")))],
+        "the next save keeps the external text and is checked against it"
+    );
+}
