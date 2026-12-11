@@ -979,6 +979,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.note_composer_focus(tx.focused());
     state.notes_tick();
     changed |= state.poll_note_jump(tx);
+    state.settings_rescroll_tick(tx);
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
     // or a frontmatter draft it opened over is not blurred, as with the workspace rename below.

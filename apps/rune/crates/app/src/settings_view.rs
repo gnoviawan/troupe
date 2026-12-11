@@ -37,6 +37,9 @@ pub struct SettingsUi {
     pub search: TextEdit,
     /// The row a search jump marks and when the mark ends (`data-settings-target`).
     pub target: Option<(&'static str, f64)>,
+    /// A row a search jump marks arrived after the jump (its page's data loaded late); the
+    /// next poll scrolls to it again.
+    pub rescroll: bool,
     pub shortcut_filter: TextEdit,
     /// Disclosures the user opened ("terminal-advanced", "agents-limits").
     pub open: Vec<&'static str>,

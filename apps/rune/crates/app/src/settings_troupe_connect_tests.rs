@@ -822,3 +822,20 @@ fn connect_http_response_parser_and_async_inbox_round_trip() {
     assert_eq!(drained[0].0, ask);
     assert!(drain_inbox(&inbox).is_empty());
 }
+
+#[test]
+fn a_search_jump_to_this_computer_scrolls_again_when_the_host_status_arrives() {
+    let mut s = loaded();
+    s.now = 10.0;
+    s.settings_ui.target = Some(("troupe-connect-this-computer", s.now + 2.0));
+    let status_val =
+        serde_json::to_value(sample_host_status("https://connect.usetroupe.dev")).unwrap();
+    s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val.clone()));
+    assert!(s.settings_ui.rescroll, "the row draws only now, so the jump scrolls to it again");
+
+    // Without a live jump mark a late host status scrolls nothing.
+    s.settings_ui.rescroll = false;
+    s.now = 20.0;
+    s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val));
+    assert!(!s.settings_ui.rescroll);
+}

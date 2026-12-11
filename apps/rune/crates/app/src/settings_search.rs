@@ -63,6 +63,25 @@ impl State {
         self.settings_ui.target.filter(|(_, until)| *until > self.now).map(|(key, _)| key)
     }
 
+    /// A row that draws only once its page's data arrives (Troupe Connect's This computer card
+    /// waits for the host status) asks the jump to scroll again while its mark lasts, as React's
+    /// `openResult` waits up to `SETTINGS_ANCHOR_WAIT_FRAMES` for a late row.
+    pub(crate) fn settings_row_arrived(&mut self) {
+        if self.settings_target().is_some() {
+            self.settings_ui.rescroll = true;
+        }
+    }
+
+    /// Each poll: the scroll a late row asked for.
+    pub(crate) fn settings_rescroll_tick(&mut self, tx: &mut rune::Tx) {
+        if !std::mem::take(&mut self.settings_ui.rescroll) {
+            return;
+        }
+        if let Some(key) = self.settings_target() {
+            tx.scroll_into_view_in(PAGE_SCROLL, key);
+        }
+    }
+
     /// Each poll: the mark goes when its two seconds are up. Returns whether it went, and when
     /// to look again.
     pub(crate) fn settings_target_tick(&mut self, now: f64) -> (bool, Option<f64>) {
