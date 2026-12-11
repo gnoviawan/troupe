@@ -83,11 +83,13 @@ export function serverBase(): string {
 
 /**
  * A typed device-trust refusal (`DEVICE_REVOKED`, `REMOTE_POLICY_OFF`, ...)
- * from the active remote host: drop its cached session and apply the same
- * transition `deviceFetch` does, so revoked trust is not kept locally.
+ * from a remote host: drop that host's credential so revoked trust is not kept
+ * locally. Only while `remote` is still the active route does it also drop the
+ * cached session and move the page's auth gate, as `deviceFetch` does; a late
+ * refusal from a host switched away from leaves the new host's state alone.
  */
 async function noteDeviceTrustRefusal(
-  hostId: string,
+  remote: ActiveRemoteRouteState,
   res: Response,
   source: string
 ): Promise<boolean> {
@@ -98,8 +100,9 @@ async function noteDeviceTrustRefusal(
     .catch(() => null)) as { code?: unknown } | null
   const code = typeof body?.code === 'string' ? body.code : null
   if (!isDeviceTrustErrorCode(code)) return false
-  clearActiveRemoteDeviceSession()
-  await handleDeviceSessionRefusal(hostId, code, source)
+  const active = isActiveRemoteRoute(remote)
+  if (active) clearActiveRemoteDeviceSession()
+  await handleDeviceSessionRefusal(remote.hostId, code, source, { pageScoped: active })
   return true
 }
 
@@ -157,7 +160,7 @@ async function mintActiveRemoteDeviceSession(
         signal: controller.signal
       })
       if (!challengeRes.ok) {
-        await noteDeviceTrustRefusal(targetHostId, challengeRes, 'remote-device-session')
+        await noteDeviceTrustRefusal(remote, challengeRes, 'remote-device-session')
         return false
       }
       const challengeBody = (await challengeRes.json()) as {
@@ -191,7 +194,7 @@ async function mintActiveRemoteDeviceSession(
         signal: controller.signal
       })
       if (!sessionRes.ok) {
-        await noteDeviceTrustRefusal(targetHostId, sessionRes, 'remote-device-session')
+        await noteDeviceTrustRefusal(remote, sessionRes, 'remote-device-session')
         return false
       }
       const sessionBody = (await sessionRes.json()) as {
@@ -444,14 +447,14 @@ export async function fetchServerWithAuth(
   if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   await noteE2eeOnlyRefusal(remote, res)
-  if (await noteDeviceTrustRefusal(remote.hostId, res, 'remote-http')) return res
+  if (await noteDeviceTrustRefusal(remote, res, 'remote-http')) return res
   if (res.status === 401) {
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
     clearActiveRemoteDeviceSession()
     if (await mintActiveRemoteDeviceSession(signal, remote)) {
       if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
-      await noteDeviceTrustRefusal(remote.hostId, res, 'remote-http')
+      await noteDeviceTrustRefusal(remote, res, 'remote-http')
     }
   }
   return res

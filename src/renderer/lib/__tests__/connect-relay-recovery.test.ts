@@ -155,4 +155,25 @@ describe('device trust refused on remote HTTP', () => {
     expect(clearDeviceCredential).toHaveBeenCalledWith('host-1')
     expect(flagDeviceTrustRefusal).toHaveBeenCalledWith('DEVICE_REVOKED', 'remote-device-session')
   })
+
+  it("leaves the new host's session and the auth gate alone on a late refusal from the old host", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (!String(input).includes('/fs/read')) return ok()
+      // The user switches to host B while host A's request is in flight.
+      setActiveRemoteRoute({
+        hostId: 'host-2',
+        hostPublicSpki: 'host-2-spki',
+        route: { url: 'https://b.example.ts.net', kind: 'tunnel' }
+      })
+      setActiveRemoteDeviceSession('host-2', 'b-session', Date.now() + 600_000)
+      return revoked()
+    })
+    adopt({ url: 'https://host.example.ts.net', kind: 'tunnel' })
+
+    expect(await getJson('/fs/read?path=a.txt')).toMatchObject({ code: 'DEVICE_REVOKED' })
+    expect(clearDeviceCredential).toHaveBeenCalledWith('host-1')
+    expect(clearDeviceCredential).not.toHaveBeenCalledWith('host-2')
+    expect(flagDeviceTrustRefusal).not.toHaveBeenCalled()
+    expect(getActiveRemoteAuthHeaders().Authorization).toBe('Bearer b-session')
+  })
 })

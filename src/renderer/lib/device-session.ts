@@ -282,12 +282,14 @@ export function isDeviceTrustErrorCode(code: string | null): code is string {
  * invalidate in-flight exchanges via generation bump, drop any cached session,
  * clear the persisted device credential on terminal refusals (`revoked`,
  * `rejected`, `re-pair`), and update the web-auth-gate state without triggering
- * recursive log fetches.
+ * recursive log fetches. `pageScoped: false` (a host the page has switched away
+ * from) cleans up that host only and leaves the page's gate state alone.
  */
 export async function handleDeviceSessionRefusal(
   hostId: string | null,
   code: string,
-  source: string
+  source: string,
+  { pageScoped = true }: { pageScoped?: boolean } = {}
 ): Promise<boolean> {
   if (!isDeviceTrustErrorCode(code)) return false
   bumpGeneration(hostId)
@@ -299,7 +301,7 @@ export async function handleDeviceSessionRefusal(
   const kind = deviceRefusalKind(code)
   if ((kind === 'revoked' || kind === 'rejected' || kind === 're-pair') && hostId) {
     authenticatedChannels.delete(hostId)
-    applySharedTokenMigrationFlag(false)
+    if (pageScoped) applySharedTokenMigrationFlag(false)
     if (discoveredOriginHostId === hostId) discoveredOriginHostId = null
     try {
       await clearDeviceCredential(hostId)
@@ -307,7 +309,7 @@ export async function handleDeviceSessionRefusal(
       // Ignore storage cleanup errors; gate still flips.
     }
   }
-  if (!handlingRefusal) {
+  if (pageScoped && !handlingRefusal) {
     handlingRefusal = true
     try {
       flagDeviceTrustRefusal(code, source)
