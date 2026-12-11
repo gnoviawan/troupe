@@ -226,3 +226,28 @@ fn dont_save_in_the_bulk_close_dialog_drops_the_save_a_rename_holds_even_before_
     s.explorer_fetched(Fetch::ExplorerOp(rename), Ok(Value::Null));
     assert_eq!(s.editor_host.writes, [("/p/lib/b.md".to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
 }
+
+#[test]
+fn closing_the_same_file_in_another_project_keeps_the_save_a_rename_holds_for_the_project_left() {
+    let (mut s, rename) = saves_held_by_a_folder_rename();
+    activate_project(
+        &mut s,
+        "project-b",
+        "/p/src",
+        vec![json!({ "type": "editor", "filePath": "/p/src/c.md" })],
+        vec![file("/p/src/c.md", false)],
+        "edit-/p/src/c.md",
+    );
+    s.sync_editors();
+    assert!(!s.editors.docs.docs.contains_key(SRC_A), "project A's tabs closed with the switch");
+    s.open_file(SRC_A);
+    s.workspace.close("edit-/p/src/a.md");
+    assert_eq!(s.workspace.confirm_close, None, "project B's copy is clean and closes at once");
+    s.sync_editors();
+    s.explorer_fetched(Fetch::ExplorerOp(rename), Ok(Value::Null));
+    let expected = Some(sha256_hex("a"));
+    assert_eq!(
+        s.editor_host.writes,
+        [("/p/lib/a.md".to_owned(), "ab".to_owned(), expected.clone()), ("/p/lib/b.md".to_owned(), "ab".to_owned(), expected)]
+    );
+}
