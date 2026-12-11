@@ -25,6 +25,10 @@ use crate::browser_automation::budgets;
 use crate::browser_automation::budgets::Deadline;
 use crate::browser_automation::engine::assets;
 
+/// How many times one sync decides again after its "on" raced a release or
+/// a setting change. Past the last, the tab is left off.
+const OVERLAY_SYNC_ATTEMPTS: usize = 3;
+
 /// Per-host overlay bookkeeping.
 #[derive(Default)]
 pub(super) struct OverlayState {
@@ -221,51 +225,49 @@ impl DesktopBrowserHost {
         let Some(epoch) = self.live_epoch(label) else {
             return;
         };
-        let (generation, released) = {
-            let state = self.overlay.lock();
-            (
-                state.generation,
-                state.releases.get(session_id).copied().unwrap_or_default(),
-            )
-        };
-        let want = self.overlay_wanted(session_id).await;
-        if !force {
-            let state = self.overlay.lock();
-            let shown = state.shown.get(label);
-            // Already on for this document, or already off: nothing to send.
-            if (want && shown == Some(&epoch)) || (!want && shown.is_none()) {
-                return;
+        // Every "on" is checked once it lands: if this session was released
+        // or the setting changed meanwhile, it is undone and the decision is
+        // taken again. Bounded: past the last attempt the tab is left off.
+        for attempt in 0..OVERLAY_SYNC_ATTEMPTS {
+            let (generation, released) = {
+                let state = self.overlay.lock();
+                (
+                    state.generation,
+                    state.releases.get(session_id).copied().unwrap_or_default(),
+                )
+            };
+            let want = self.overlay_wanted(session_id).await;
+            if attempt == 0 && !force {
+                let state = self.overlay.lock();
+                let shown = state.shown.get(label);
+                // Already on for this document, or already off: nothing to send.
+                if (want && shown == Some(&epoch)) || (!want && shown.is_none()) {
+                    return;
+                }
             }
-        }
-        let found = self.switch(label, want).await;
-        let raced = {
-            let mut state = self.overlay.lock();
-            let raced = want
-                && (state.generation != generation
-                    || state.releases.get(session_id).copied().unwrap_or_default() != released
-                    || !state.live.contains(session_id));
-            if want && !raced && found > 0 {
-                state.shown.insert(label.to_string(), epoch);
-            } else {
+            let found = self.switch(label, want).await;
+            {
+                let mut state = self.overlay.lock();
+                let raced = want
+                    && (state.generation != generation
+                        || state.releases.get(session_id).copied().unwrap_or_default() != released
+                        || !state.live.contains(session_id));
+                if !raced {
+                    if want && found > 0 {
+                        state.shown.insert(label.to_string(), epoch);
+                    } else {
+                        state.shown.remove(label);
+                    }
+                    return;
+                }
                 state.shown.remove(label);
             }
-            raced
-        };
-        if raced {
             // A release of this session or a setting change landed while
-            // this "on" was in flight: undo it, then show it again if the
-            // session still wants it (a setting change that left it on).
+            // this "on" was in flight: undo it, then decide again.
             self.switch(label, false).await;
             // A newer "on" may have recorded the tab meanwhile; this "off"
             // undid it, so the next sync must send it again.
             self.overlay.lock().shown.remove(label);
-            if self.overlay_wanted(session_id).await {
-                let again = self.switch(label, true).await;
-                let mut state = self.overlay.lock();
-                if state.live.contains(session_id) && again > 0 {
-                    state.shown.insert(label.to_string(), epoch);
-                }
-            }
         }
     }
 

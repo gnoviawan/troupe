@@ -341,3 +341,57 @@ async fn with_the_effect_off_calls_send_no_redundant_switches() {
     }
     assert_eq!(switches(&h).len(), before, "{:?}", switches(&h));
 }
+
+/// A retry after a setting change cannot outlive a release that lands while
+/// the retry is in flight: whatever races, the last switch is off.
+#[tokio::test]
+async fn a_retried_on_is_undone_when_the_turn_ends_during_it() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    h.engine.overlay_switches.lock().clear();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *h.engine.overlay_gate.lock() = Some(gate.clone());
+    let host = h.host.clone();
+    let racing = tab.clone();
+    let task = tokio::spawn(async move { host.sync_tab(&racing, "s1", true).await });
+    let wait_for = |n: usize| {
+        let h = &h;
+        async move {
+            while h.engine.overlay_switches.lock().len() < n {
+                tokio::task::yield_now().await;
+            }
+        }
+    };
+    // First "on" in flight: a setting change (still on) invalidates it.
+    wait_for(1).await;
+    h.host.overlay.lock().generation += 1;
+    gate.add_permits(1);
+    // Compensating "off", then the retry "on" in flight: the turn ends,
+    // with its own "off" already landed.
+    wait_for(2).await;
+    gate.add_permits(1);
+    wait_for(3).await;
+    {
+        let mut state = h.host.overlay.lock();
+        *state.releases.entry("s1".to_string()).or_default() += 1;
+        state.live.remove("s1");
+    }
+    gate.add_permits(16);
+    task.await.unwrap();
+    let log = switches(&h);
+    assert_eq!(
+        log[..3],
+        [
+            (tab.clone(), true),
+            (tab.clone(), false),
+            (tab.clone(), true)
+        ],
+        "{log:?}"
+    );
+    assert_eq!(
+        log.last(),
+        Some(&(tab.clone(), false)),
+        "the retry is undone: {log:?}"
+    );
+    assert!(!h.host.overlay.lock().shown.contains_key(&tab));
+}
