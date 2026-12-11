@@ -8,13 +8,13 @@ import type { DeviceCredential } from '@/lib/device-credential'
 import { getJson, postJsonOnce } from '@/lib/ipc/http'
 import { randomUUID } from '@/lib/uuid'
 import { toBase64Url } from './e2ee-ws'
+import { readStoredConnectSession, writeStoredConnectSession } from './session-cache'
 
 const FALLBACK_CONNECT_URL = 'https://connect.usetroupe.dev'
 
 export const DEFAULT_CONNECT_URL =
   (import.meta.env?.VITE_TROUPE_CONNECT_URL as string | undefined)?.trim() || FALLBACK_CONNECT_URL
 
-const SESSION_STORAGE_KEY = 'troupe.connect.session.v1'
 const OAUTH_ORIGIN_STORAGE_KEY = 'troupe.connect.oauthOrigin.v1'
 
 export interface ConnectUserSummary {
@@ -120,43 +120,21 @@ export function buildConnectApiUrl(connectUrl: string, apiPath: `/v1/${string}`)
   return target.href
 }
 
-// Holds the session when localStorage refuses the write (private browsing,
-// quota), so a consumed OAuth fragment still signs this page in.
-let unpersistedSession: ConnectPersistedSession | null = null
-
 export function loadPersistedConnectSession(): ConnectPersistedSession | null {
-  if (unpersistedSession) return unpersistedSession
-  try {
-    const raw = globalThis.localStorage?.getItem(SESSION_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<ConnectPersistedSession>
-    if (typeof parsed.sessionToken !== 'string' || !parsed.sessionToken) return null
-    return {
-      connectUrl: normalizeConnectServerUrl(parsed.connectUrl),
-      sessionToken: parsed.sessionToken,
-      issuerPublicSpki: typeof parsed.issuerPublicSpki === 'string' ? parsed.issuerPublicSpki : '',
-      user: parsed.user ?? null
-    }
-  } catch {
-    return null
+  const stored = readStoredConnectSession()
+  if (!stored) return null
+  return {
+    connectUrl: normalizeConnectServerUrl(
+      typeof stored.connectUrl === 'string' ? stored.connectUrl : null
+    ),
+    sessionToken: stored.sessionToken,
+    issuerPublicSpki: typeof stored.issuerPublicSpki === 'string' ? stored.issuerPublicSpki : '',
+    user: (stored.user as ConnectUserSummary | null | undefined) ?? null
   }
 }
 
 export function savePersistedConnectSession(session: ConnectPersistedSession | null): void {
-  unpersistedSession = null
-  try {
-    if (!session) {
-      globalThis.localStorage?.removeItem(SESSION_STORAGE_KEY)
-      return
-    }
-    if (!globalThis.localStorage) {
-      unpersistedSession = session
-      return
-    }
-    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session))
-  } catch {
-    if (session) unpersistedSession = session
-  }
+  writeStoredConnectSession(session)
 }
 
 /** Consume `#connect_session=<tcs_...>` when returning from GitHub OAuth redirect. */
