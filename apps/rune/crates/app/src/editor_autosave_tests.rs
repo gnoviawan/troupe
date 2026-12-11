@@ -151,3 +151,124 @@ fn pending_auto_saves_write_before_the_project_is_left() {
     s.flush_auto_saves();
     assert_eq!(writing(&s), Some("ab"));
 }
+
+fn ctrl_s(s: &mut State) {
+    s.editors.key(PATH, &KeyEvent { key: Key::Text("s".into()), mods: Mods { ctrl: true, ..Mods::default() } });
+    s.run_editor_effects();
+}
+
+#[test]
+fn ctrl_s_in_the_buffer_behind_an_auto_save_in_flight_toasts_once_its_write_lands() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    assert_eq!(writing(&s), Some("ab"));
+    typed(&mut s, "c");
+    ctrl_s(&mut s);
+    answered(&mut s, "ab", Ok(Value::Null));
+    assert_eq!(writing(&s), Some("abc"), "the queued Ctrl+S writes the newer text");
+    answered(&mut s, "abc", Ok(Value::Null));
+    assert_eq!(titles(&s), ["main.rs saved"]);
+}
+
+#[test]
+fn the_save_shortcut_takes_over_an_auto_save_in_flight() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    s.editors.focused = Some(PATH.into());
+    s.save_file_shortcut();
+    answered(&mut s, "ab", Ok(Value::Null));
+    assert_eq!(titles(&s), ["main.rs saved"]);
+}
+
+#[test]
+fn the_dialogs_save_behind_an_auto_save_in_flight_keeps_its_toast() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    typed(&mut s, "c");
+    s.save_and_close(PATH.into());
+    answered(&mut s, "ab", Ok(Value::Null));
+    answered(&mut s, "abc", Ok(Value::Null));
+    assert_eq!(titles(&s), ["main.rs saved"]);
+}
+
+#[test]
+fn a_failed_dialog_save_behind_a_failed_auto_save_still_says_so() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    answered(&mut s, "ab", refused("WRITE_FAILED"));
+    assert_eq!(titles(&s), ["Auto save failed"]);
+    tick(&mut s, 12.0);
+    assert_eq!(writing(&s), Some("ab"), "the retry");
+    s.save_and_close(PATH.into());
+    answered(&mut s, "ab", refused("WRITE_FAILED"));
+    assert!(!s.editor_host.closing.contains(PATH));
+    assert_eq!(titles(&s), ["Auto save failed", "Failed to save main.rs"], "the close does not fail silently");
+}
+
+#[test]
+fn bulk_save_and_close_behind_an_auto_save_in_flight_keeps_its_toast() {
+    let mut s = opened(Some(1000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    tick(&mut s, 11.0);
+    let tab = model::workspace::Tab::Editor { id: model::workspace::editor_tab_id(PATH), file_path: PATH.into() };
+    s.save_and_close_bulk(1, vec![tab]);
+    assert!(s.editor_host.bulk.is_some());
+    answered(&mut s, "ab", Ok(Value::Null));
+    assert_eq!(titles(&s), ["main.rs saved"]);
+}
+
+#[test]
+fn a_file_edited_in_the_frame_the_project_is_left_saves_its_latest_text() {
+    let mut s = opened(Some(5000));
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    typed(&mut s, "c");
+    s.flush_auto_saves();
+    assert_eq!(writing(&s), Some("abc"));
+}
+
+/// Alpha on screen (`/w/alpha`) with `main.rs` open in a tab, loaded as "a", auto save on.
+fn on_alpha_editing() -> State {
+    let mut s = crate::tests::connected();
+    s.apply(crate::tests::read_reply(2, Value::Null));
+    s.apply(crate::tests::read_reply(3, Value::Null));
+    s.apply(crate::tests::projects_frame());
+    for call in 4..=10 {
+        s.apply(crate::tests::read_reply(call, Value::Null));
+    }
+    assert!(s.workspace.record().is_some(), "alpha's tree is on screen");
+    s.set_setting("editorAutoSaveDelayMs", json!(5000));
+    s.set_setting("editorAutoSave", json!(true));
+    s.open_file(PATH);
+    let read = Read { content: "a".into(), modified_at: 1.0, content_hash: Some(sha256_hex("a")) };
+    s.editors.step(Event::Loaded { path: PATH.into(), result: Ok(read) });
+    s.editors.effects.clear();
+    s
+}
+
+#[test]
+fn switching_projects_writes_the_pending_auto_saves_of_the_project_left() {
+    let mut s = on_alpha_editing();
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    s.select_project("p-b");
+    assert_eq!(s.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+}
+
+#[test]
+fn an_edit_in_the_frame_of_a_project_switch_is_written_before_the_project_is_left() {
+    let mut s = on_alpha_editing();
+    tick(&mut s, 10.0);
+    typed(&mut s, "b");
+    s.select_project("p-b");
+    assert_eq!(s.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+}

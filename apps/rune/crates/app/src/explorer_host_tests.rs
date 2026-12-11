@@ -309,3 +309,81 @@ fn a_match_in_a_file_that_opens_without_a_text_doc_leaves_no_line_waiting() {
     s.sync_editors();
     assert!(s.editors.lines.is_empty(), "no doc will ever take the line");
 }
+
+const A: &str = "/w/alpha/a.rs";
+const B: &str = "/w/alpha/b.rs";
+
+/// `a.rs` holding unsaved edits, on a host that answers nothing by itself.
+fn editing_on_a_host() -> State {
+    let mut s = editing(&[A]);
+    s.host = Some(crate::host::Host::quiet());
+    s
+}
+
+fn rename_asked(s: &mut State) {
+    s.explorer.effects.push(model::explorer::Effect::Run(Op::Rename { from: A.into(), to: B.into() }));
+    s.run_explorer_effects();
+}
+
+fn rename_sent(s: &State) -> bool {
+    s.editor_host.renames.iter().any(|hold| hold.from == A && hold.sent)
+}
+
+fn rename_answered(s: &mut State, result: Result<serde_json::Value, client::http::HttpError>) {
+    s.explorer_fetched(crate::host::Fetch::ExplorerOp(Op::Rename { from: A.into(), to: B.into() }), result);
+}
+
+fn write_answered(s: &mut State, path: &str, content: &str) {
+    s.editor_fetched(crate::host::Fetch::FileWrite { path: path.into(), content: content.into() }, Ok(serde_json::Value::Null));
+}
+
+#[test]
+fn a_rename_waits_for_the_auto_save_in_flight_and_the_file_keeps_saving_under_its_new_name() {
+    let mut s = editing_on_a_host();
+    s.set_setting("editorAutoSaveDelayMs", serde_json::json!(1000));
+    s.set_setting("editorAutoSave", serde_json::json!(true));
+    s.now = 10.0;
+    s.auto_save_tick(10.0);
+    s.now = 11.0;
+    s.auto_save_tick(11.0);
+    assert_eq!(s.editors.docs.docs[A].saving.as_deref(), Some("xdisk"), "the auto save is on the wire");
+
+    rename_asked(&mut s);
+    assert!(!rename_sent(&s), "the rename waits for the write in flight");
+    s.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    write_answered(&mut s, A, "xdisk");
+    assert!(rename_sent(&s), "the write landed, so the rename goes");
+
+    for now in [13.0, 14.0] {
+        s.now = now;
+        s.auto_save_tick(now);
+    }
+    let doc = &s.editors.docs.docs[A];
+    assert!(doc.saving.is_none() && doc.is_dirty(), "a write asked for during the rename waits for it");
+    assert_eq!(s.editor_host.writes.len(), 1);
+
+    rename_answered(&mut s, Ok(serde_json::Value::Null));
+    let doc = &s.editors.docs.docs[B];
+    let text = doc.editor.text();
+    assert_eq!(doc.saving.as_deref(), Some(text.as_str()), "the held save writes the new path");
+    assert_eq!(s.editor_host.writes.last().map(|w| w.0.as_str()), Some(B));
+    write_answered(&mut s, B, &text);
+    let doc = &s.editors.docs.docs[B];
+    assert!(doc.saving.is_none() && !doc.is_dirty(), "the file keeps saving under its new name");
+    assert!(s.toasts.visible().is_empty(), "both writes were auto saves");
+}
+
+#[test]
+fn a_save_asked_for_during_a_rename_that_fails_writes_the_old_path() {
+    let mut s = editing_on_a_host();
+    rename_asked(&mut s);
+    assert!(rename_sent(&s), "nothing in flight: the rename goes at once");
+    s.editors.save(A);
+    s.run_editor_effects();
+    assert!(s.editor_host.writes.is_empty(), "the save waits for the rename");
+    rename_answered(&mut s, Err(client::http::HttpError::Refused { status: 409, code: "EXISTS".into(), message: "taken".into() }));
+    assert!(s.editor_host.renames.is_empty());
+    assert_eq!(s.editor_host.writes.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), [A]);
+    write_answered(&mut s, A, "xdisk");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "a.rs saved"));
+}

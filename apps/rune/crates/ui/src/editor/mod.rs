@@ -289,6 +289,9 @@ pub struct Editors {
     pub saved_until: BTreeMap<String, f64>,
     /// In-progress front matter fields, by file path (`FrontmatterProperties`).
     pub fm: BTreeMap<String, frontmatter::File>,
+    /// Files someone asked to save (Ctrl+S, the toolbar, a dialog's Save) since the app last
+    /// took them: such a save toasts, even when it waits behind an auto save.
+    pub asked: BTreeSet<String>,
 }
 
 /// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the
@@ -528,6 +531,7 @@ impl Editors {
     }
 
     pub fn save(&mut self, path: &str) {
+        self.asked.insert(path.to_owned());
         self.step(Event::Save { path: path.to_owned() });
     }
 

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::editor::Load;
+use model::editor::{Event, Load};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -44,6 +44,12 @@ impl State {
 
     /// Arms a timer for every edited file and saves the files whose timer is up.
     pub(crate) fn auto_save_tick(&mut self, now: f64) {
+        self.auto_save_run(now, false);
+    }
+
+    /// [`State::auto_save_tick`]; with `flush`, a pending timer, or one an edit since the last
+    /// tick arms, is up now.
+    fn auto_save_run(&mut self, now: f64, flush: bool) {
         let on = self.auto_save_on();
         let delay = self.auto_save_delay();
         // Turning auto save on covers buffers that were already dirty (`scheduleAllDirtyAutoSaves`).
@@ -64,6 +70,9 @@ impl State {
                 entry.1 = doc.is_dirty().then_some(now + delay);
             } else if turned_on && doc.is_dirty() {
                 entry.1 = Some(now + delay);
+            }
+            if flush && entry.1.is_some() {
+                entry.1 = Some(now);
             }
             if !on {
                 entry.1 = None;
@@ -88,7 +97,7 @@ impl State {
         for path in due {
             log::info!("[editor] auto save {}", file_name(&path));
             self.editor_host.auto.writing.insert(path.clone());
-            self.editors.save(&path);
+            self.editors.step(Event::Save { path });
         }
         self.run_editor_effects();
     }
@@ -107,13 +116,7 @@ impl State {
         if !self.auto_save_on() {
             return;
         }
-        let now = self.now;
-        for (_, at) in self.editor_host.auto.timers.values_mut() {
-            if at.is_some() {
-                *at = Some(now);
-            }
-        }
-        self.auto_save_tick(now);
+        self.auto_save_run(self.now, true);
     }
 
     /// A save landed: true when it was an auto save, which writes silently.

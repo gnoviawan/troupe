@@ -30,7 +30,6 @@ impl State {
             return;
         };
         log::info!("[keys] save file from the shortcut");
-        self.editor_host.auto.writing.remove(&path);
         self.editors.save(&path);
         self.run_editor_effects();
     }

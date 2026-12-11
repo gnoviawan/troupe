@@ -37,6 +37,30 @@ pub struct EditorHost {
     /// since.
     drafted: std::collections::BTreeMap<String, (u64, f64, bool)>,
     pub(crate) auto: crate::editor_autosave::AutoSave,
+    /// Explorer renames on hold or on the wire (`renamesInFlight`).
+    pub(crate) renames: Vec<RenameHold>,
+    /// Every write sent: its path, text and precondition.
+    #[cfg(test)]
+    pub(crate) writes: Vec<(String, String, Option<String>)>,
+}
+
+/// An explorer rename of `from`, which moves the files at or under it: it is sent once no
+/// write there is in flight, so a write already sent lands before the move, and a write asked
+/// for meanwhile waits for its answer, then goes wherever the file ended up
+/// (`renameBetweenSaves`).
+pub(crate) struct RenameHold {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) sent: bool,
+    /// The files whose write waits, by their path before the rename, and whether the write
+    /// was an Overwrite (no precondition).
+    held: std::collections::BTreeMap<String, bool>,
+}
+
+impl RenameHold {
+    pub(crate) fn new(from: &str, to: &str) -> Self {
+        Self { from: from.to_owned(), to: to.to_owned(), sent: false, held: std::collections::BTreeMap::new() }
+    }
 }
 
 impl State {
@@ -121,10 +145,32 @@ impl State {
     }
 
     pub(crate) fn run_editor_effects(&mut self) {
+        for path in std::mem::take(&mut self.editors.asked) {
+            self.editor_host.auto.writing.remove(&path);
+        }
         // An effect may ask for more (a tab waiting to close saves again).
         while !self.editors.effects.is_empty() {
             self.run_editor_effects_once();
         }
+        self.send_renames();
+    }
+
+    /// The rename of `from` to `to` answered: the saves it held write now, at the new path
+    /// when it moved the file.
+    pub(crate) fn rename_answered(&mut self, from: &str, to: &str, renamed: bool) {
+        let Some(at) = self.editor_host.renames.iter().position(|h| h.sent && h.from == from && h.to == to) else {
+            return;
+        };
+        let hold = self.editor_host.renames.remove(at);
+        for (path, overwrite) in hold.held {
+            let path = match crate::explorer_host::under(&path, from) {
+                Some(rest) if renamed => format!("{to}{rest}"),
+                _ => path,
+            };
+            let event = if overwrite { Event::Overwrite { path } } else { Event::Save { path } };
+            self.editors.step(event);
+        }
+        self.run_editor_effects();
     }
 
     fn run_editor_effects_once(&mut self) {
@@ -138,6 +184,16 @@ impl State {
                     }
                 }
                 Effect::Write { path, content, expected } => {
+                    if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
+                        log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
+                        if let Some(doc) = self.editors.docs.docs.get_mut(&path) {
+                            doc.saving = None;
+                        }
+                        hold.held.insert(path, expected.is_none());
+                        continue;
+                    }
+                    #[cfg(test)]
+                    self.editor_host.writes.push((path.clone(), content.clone(), expected.clone()));
                     self.note_self_save(&path);
                     let mut body = json!({ "path": path, "content": content });
                     if let Some(hash) = expected {
