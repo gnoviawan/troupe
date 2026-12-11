@@ -440,6 +440,23 @@ describe('RouteSwitchPolicy relay upgrade & Troupe Connect client/store contract
     expect(calls.filter((c) => c.url.endsWith('/v1/auth/poll/poll_abc'))).toHaveLength(1)
   })
 
+  it('pollDesktopGithubSignIn aborts a stalled poll request at the deadline with OAUTH_TIMEOUT', async () => {
+    const signals: AbortSignal[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      const signal = init?.signal
+      if (signal) signals.push(signal)
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+
+    await expect(
+      pollDesktopGithubSignIn('https://connect.usetroupe.dev', 'poll_abc', 'sec_xyz', 80, 5)
+    ).rejects.toMatchObject({ name: 'ConnectApiError', code: 'OAUTH_TIMEOUT' })
+    expect(signals).toHaveLength(1)
+    expect(signals[0]?.aborted).toBe(true)
+  })
+
   it('signOut() invalidates an in-flight refresh() via authGeneration and clears composerTargetHostId', async () => {
     let resolveFleet: ((res: Response) => void) | null = null
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {

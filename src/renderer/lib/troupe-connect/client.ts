@@ -329,6 +329,17 @@ export async function startDesktopGithubSignInPoll(connectUrl: string): Promise<
   }
 }
 
+type DesktopGithubPollReply =
+  | { status: 'pending' }
+  | { status: 'failed'; error?: string; code?: string }
+  | {
+      status: 'authenticated'
+      sessionToken: string
+      issuerPublicSpki: string
+      user: ConnectUserSummary
+      entitlement: ConnectEntitlement
+    }
+
 export async function pollDesktopGithubSignIn(
   connectUrl: string,
   pollId: string,
@@ -341,24 +352,30 @@ export async function pollDesktopGithubSignIn(
 }> {
   const normalizedUrl = normalizeConnectServerUrl(connectUrl)
   const deadline = Date.now() + timeoutMs
+  const timedOut = () =>
+    new ConnectApiError('GitHub sign-in timed out in browser.', 'OAUTH_TIMEOUT')
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, intervalMs))
-    const data = await connectFetchJson<
-      | { status: 'pending' }
-      | { status: 'failed'; error?: string; code?: string }
-      | {
-          status: 'authenticated'
-          sessionToken: string
-          issuerPublicSpki: string
-          user: ConnectUserSummary
-          entitlement: ConnectEntitlement
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) break
+    const signal = AbortSignal.timeout(remainingMs)
+    let data: DesktopGithubPollReply
+    try {
+      data = await connectFetchJson<DesktopGithubPollReply>(
+        normalizedUrl,
+        `/v1/auth/poll/${encodeURIComponent(pollId)}`,
+        {
+          method: 'GET',
+          headers: {
+            'X-Troupe-Poll-Secret': pollSecret
+          },
+          signal
         }
-    >(normalizedUrl, `/v1/auth/poll/${encodeURIComponent(pollId)}`, {
-      method: 'GET',
-      headers: {
-        'X-Troupe-Poll-Secret': pollSecret
-      }
-    })
+      )
+    } catch (err) {
+      if (signal.aborted && !(err instanceof ConnectApiError)) throw timedOut()
+      throw err
+    }
     if (data.status === 'failed') {
       throw new ConnectApiError(
         data.error || 'GitHub sign-in failed in browser.',
@@ -376,7 +393,7 @@ export async function pollDesktopGithubSignIn(
       return { session, entitlement: data.entitlement }
     }
   }
-  throw new ConnectApiError('GitHub sign-in timed out in browser.', 'OAUTH_TIMEOUT')
+  throw timedOut()
 }
 
 export async function signInWithTokenOrDev(
