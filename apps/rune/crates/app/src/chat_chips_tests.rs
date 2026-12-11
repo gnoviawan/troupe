@@ -1,13 +1,26 @@
-//! The bubble chips' skill index: read once per project root from `/skills-index`, keyed
-//! case-insensitively with the first path winning, and the note colours by id.
+//! The bubble chips' skill index: read per project root from `/skills-index`, again on a later
+//! mount once stale or failed, keyed case-insensitively with the first path winning, and the
+//! note colours by id.
 
+use rune::Runtime;
 use serde_json::json;
 
-use super::{hooks, index_of};
+use super::{INDEX_TTL_SECS, hooks, index_of};
+use crate::State;
 use crate::composer_accounts_tests::{claude_chat, settle};
 
 const CHAT: &str = "chat-1";
 const ROOT: &str = "/w/alpha";
+
+/// Opens and shows another chat of the same project: a mount of its skill index.
+fn show_chat_of_the_project(rt: &mut Runtime<State>, id: &str) {
+    rt.state.composer.launched.insert(id.into(), crate::composer::Launched { project_id: "p-a".into(), cwd: "/work".into() });
+    rt.state.workspace.step(model::workspace::Event::AddAgentChatTab(id.into(), None));
+}
+
+fn loading(rt: &Runtime<State>) -> bool {
+    rt.state.chat.skill_index.get(ROOT).is_some_and(|entry| entry.loading)
+}
 
 #[test]
 fn the_index_keys_names_case_insensitively_and_keeps_the_first_path() {
@@ -38,14 +51,43 @@ fn the_shown_chat_reads_its_projects_index_once_and_its_chips_resolve() {
 }
 
 #[test]
-fn a_failed_read_leaves_every_chip_static() {
+fn a_failed_read_leaves_every_chip_static_until_a_chat_is_shown_again() {
     let mut rt = claude_chat();
     rt.state.host = Some(crate::host::Host::quiet());
     rt.state.chat_changes_tick();
     rt.state.skill_index_read(ROOT.into(), Ok(json!({ "unexpected": true })));
     let chips = hooks(&rt.state, Some(CHAT));
     assert_eq!((chips.skill_file)("review"), None);
-    assert!(rt.state.chat.skill_index.contains_key(ROOT), "and it is not retried every frame");
+    rt.state.chat_changes_tick();
+    assert!(!loading(&rt), "it is not retried every frame");
+    show_chat_of_the_project(&mut rt, "chat-2");
+    rt.state.chat_changes_tick();
+    assert!(loading(&rt), "showing a chat of the project reads it again");
+    rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/s/review/SKILL.md" }])));
+    assert_eq!((hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(), Some("/s/review/SKILL.md"));
+}
+
+#[test]
+fn a_stale_index_is_read_again_on_the_next_mount_only() {
+    let mut rt = claude_chat();
+    rt.state.host = Some(crate::host::Host::quiet());
+    rt.state.chat_changes_tick();
+    rt.state.skill_index_read(ROOT.into(), Ok(json!([{ "name": "review", "path": "/s/review/SKILL.md" }])));
+    rt.state.now += INDEX_TTL_SECS - 1.0;
+    show_chat_of_the_project(&mut rt, "chat-2");
+    rt.state.chat_changes_tick();
+    assert!(!loading(&rt), "a fresh index is reused");
+    rt.state.now += 2.0;
+    rt.state.chat_changes_tick();
+    assert!(!loading(&rt), "a shown chat does not poll its index");
+    show_chat_of_the_project(&mut rt, "chat-3");
+    rt.state.chat_changes_tick();
+    assert!(loading(&rt), "the next mount reads the stale index again");
+    assert_eq!(
+        (hooks(&rt.state, Some(CHAT)).skill_file)("review").as_deref(),
+        Some("/s/review/SKILL.md"),
+        "the chips keep the last index while the read is out"
+    );
 }
 
 #[test]

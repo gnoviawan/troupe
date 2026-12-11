@@ -10,7 +10,6 @@ use theme::Tokens;
 use ui::markdown::{DIAGRAM_ZOOM, DiagramHooks, Hooks, ZoomedDiagram};
 
 use crate::State;
-use model::workspace::Tab;
 
 /// The transcript's diagram hooks; `session` is the chat a full-window view belongs to.
 pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
@@ -92,13 +91,7 @@ impl State {
             }
             return held;
         }
-        let shown = match &self.new_chat.quick {
-            Some(_) => match self.quick_chat_tab() {
-                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
-                _ => None,
-            },
-            None => crate::view::active_chat_session(self),
-        };
+        let shown = self.shown_chat_session();
         if self.chat.diagram_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window diagram closed: its chat is no longer shown");
             self.close_diagram_zoom();

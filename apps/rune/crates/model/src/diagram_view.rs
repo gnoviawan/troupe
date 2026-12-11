@@ -114,7 +114,7 @@ impl PanZoom {
                     && dy.is_finite()
                 {
                     self.pan = [x + dx, y + dy];
-                    self.touched = true;
+                    self.touched |= dx != 0.0 || dy != 0.0;
                 }
             }
             Action::Release => self.grab = None,
@@ -123,10 +123,10 @@ impl PanZoom {
     }
 
     fn zoom_by(&mut self, delta: f32) {
-        let next = (self.zoom + delta).clamp(self.min_zoom(), MAX_ZOOM);
-        // Two decimals, so ten steps land on whole numbers (0.1 has no exact f32).
-        self.zoom = (next * 100.0).round() / 100.0;
-        self.zoom = self.zoom.clamp(self.min_zoom(), MAX_ZOOM);
+        // Two decimals, so ten steps land on whole numbers (0.1 has no exact f32), rounded
+        // before the clamp so a fit like 0.056 stays reachable.
+        let next = ((self.zoom + delta) * 100.0).round() / 100.0;
+        self.zoom = next.clamp(self.min_zoom(), MAX_ZOOM);
         self.touched = true;
     }
 }

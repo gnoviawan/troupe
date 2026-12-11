@@ -70,9 +70,10 @@ pub struct ChatUi {
     /// The full-window diagram while it is open, and the chat it came from.
     pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,
     pub(crate) diagram_session: Option<String>,
-    /// `SKILL.md` paths by lowercased skill name, per project root; None while the read is out
-    /// or after it failed.
-    pub(crate) skill_index: BTreeMap<String, Option<std::rc::Rc<std::collections::HashMap<String, String>>>>,
+    /// Each project root's skill index (`loadSkillFileIndex`'s cache).
+    pub(crate) skill_index: BTreeMap<String, crate::chat_chips::SkillIndex>,
+    /// The chat the skill index tick saw last: a different one is a mount, which may refresh.
+    pub(crate) skill_index_shown: Option<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
     pub link_confirm: Option<String>,
     /// File links being checked on the host, by request: the link as written and its probe.
@@ -687,6 +688,21 @@ impl State {
         self.chat.copy_ticks.len() != before
     }
 
+    /// The chat the main view shows: a thread window's own chat, else an open quick chat, else
+    /// the active pane's.
+    pub(crate) fn shown_chat_session(&self) -> Option<String> {
+        if let crate::Route::ThreadWindow(id) = &self.route {
+            return Some(id.clone());
+        }
+        match &self.new_chat.quick {
+            Some(_) => match self.quick_chat_tab() {
+                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+                _ => None,
+            },
+            None => crate::view::active_chat_session(self),
+        }
+    }
+
     /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
     /// closes when that chat is no longer the one shown, and a table whose overlay went some
     /// other way is let go. True when a Download menu or the full-window table closed, so the
@@ -697,14 +713,7 @@ impl State {
         if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() {
             return false;
         }
-        // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
-        let shown = match &self.new_chat.quick {
-            Some(_) => match self.quick_chat_tab() {
-                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
-                _ => None,
-            },
-            None => crate::view::active_chat_session(self),
-        };
+        let shown = self.shown_chat_session();
         let mut changed = false;
         if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
             log::info!("[chat] table download menu closed: its chat is no longer shown");

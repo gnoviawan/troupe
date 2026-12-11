@@ -95,3 +95,13 @@ fn switching_to_another_chat_closes_the_diagram() {
     settle(&mut rt);
     let_go(&rt);
 }
+
+#[test]
+fn a_thread_window_keeps_its_own_chats_diagram() {
+    let mut rt = zoomed();
+    rt.state.route = crate::Route::ThreadWindow(CHAT.into());
+    rt.state.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+    rt.state.chat_changes_tick();
+    assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the thread window still shows its chat");
+    assert_eq!(rt.state.chat.diagram_session.as_deref(), Some(CHAT));
+}

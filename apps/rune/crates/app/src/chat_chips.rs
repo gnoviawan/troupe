@@ -1,6 +1,7 @@
 //! What a sent message's chips read: the skill index of the chat's project
-//! (`SkillFilesProvider`: `GET /skills-index`, lowercased name to `SKILL.md`, read once per
-//! project root) and the thread notes' colours (`useNoteColor`).
+//! (`useSkillFileIndex`: `GET /skills-index`, lowercased name to `SKILL.md`, per project root,
+//! read again when a chat is shown after 30 s or after a failed read) and the thread notes'
+//! colours (`useNoteColor`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,6 +12,28 @@ use ui::chat::user_chips::ChipHooks;
 
 use crate::State;
 use crate::composer::Host;
+
+/// `INDEX_TTL_MS`: a fresh index is reused; a staler one is read again the next time a chat
+/// of its project is shown, so newly installed skills become clickable.
+pub(crate) const INDEX_TTL_SECS: f64 = 30.0;
+
+/// One project root's skill index, as `loadSkillFileIndex` caches it.
+#[derive(Default)]
+pub(crate) struct SkillIndex {
+    /// The last good read, None before one lands or after a read failed.
+    pub(crate) index: Option<Rc<HashMap<String, String>>>,
+    /// When the last read went out, on the frame clock.
+    pub(crate) fetched_at: f64,
+    pub(crate) loading: bool,
+}
+
+impl SkillIndex {
+    /// Reused as is: a read is out, or a good one is younger than the TTL. A failed read is
+    /// never fresh, so the next mount retries it.
+    fn fresh(&self, now: f64) -> bool {
+        self.loading || (self.index.is_some() && now - self.fetched_at < INDEX_TTL_SECS)
+    }
+}
 
 /// One `SkillFileEntry`.
 #[derive(Deserialize)]
@@ -39,7 +62,7 @@ pub(crate) fn index_of(value: Value) -> Result<HashMap<String, String>, serde_js
 
 /// The transcript's chip hooks for the chat `session`.
 pub(crate) fn hooks(s: &State, session: Option<&str>) -> ChipHooks {
-    let index = session.map(|id| s.skills_index_root(id)).and_then(|root| s.chat.skill_index.get(&root).cloned().flatten());
+    let index = session.map(|id| s.skills_index_root(id)).and_then(|root| s.chat.skill_index.get(&root).and_then(|e| e.index.clone()));
     let colors: HashMap<String, model::notes::NoteColor> =
         s.chat.notes.by_chat.values().flatten().map(|note| (note.id.clone(), note.color)).collect();
     ChipHooks {
@@ -57,14 +80,28 @@ impl State {
         self.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
     }
 
-    /// Each frame: reads the skill index of the shown chat's project once.
+    /// Each frame: reads the skill index of the shown chat's project on first sight, and again
+    /// when a chat is shown anew (a mount) and its index is stale or failed. Never every frame.
     pub(crate) fn skill_index_tick(&mut self) {
-        let Some(session) = crate::view::active_chat_session(self) else { return };
-        let root = self.skills_index_root(&session);
-        if self.chat.skill_index.contains_key(&root) || self.host.is_none() {
+        let shown = self.shown_chat_session();
+        let mounted = shown != self.chat.skill_index_shown;
+        self.chat.skill_index_shown.clone_from(&shown);
+        let Some(session) = shown else { return };
+        if self.host.is_none() {
             return;
         }
-        self.chat.skill_index.insert(root.clone(), None);
+        let root = self.skills_index_root(&session);
+        let now = self.now;
+        let read = match self.chat.skill_index.get(&root) {
+            None => true,
+            Some(entry) => mounted && !entry.fresh(now),
+        };
+        if !read {
+            return;
+        }
+        let entry = self.chat.skill_index.entry(root.clone()).or_default();
+        entry.loading = true;
+        entry.fetched_at = now;
         let path = if root.is_empty() {
             "/skills-index".to_owned()
         } else {
@@ -77,16 +114,25 @@ impl State {
     }
 
     /// The skill index for `root` is in; a failed read leaves every chip static, as React's
-    /// empty index does.
+    /// empty index does, until a later mount reads it again.
     pub(crate) fn skill_index_read(&mut self, root: String, result: Result<Value, client::http::HttpError>) {
-        match result.map(index_of) {
+        let index = match result.map(index_of) {
             Ok(Ok(index)) => {
                 log::info!("[chat] {} skill files indexed", index.len());
-                self.chat.skill_index.insert(root, Some(Rc::new(index)));
+                Some(Rc::new(index))
             }
-            Ok(Err(e)) => log::warn!("[chat] unreadable skill file index: {e}"),
-            Err(e) => log::warn!("[chat] indexing skill files failed: {e}"),
-        }
+            Ok(Err(e)) => {
+                log::warn!("[chat] unreadable skill file index: {e}");
+                None
+            }
+            Err(e) => {
+                log::warn!("[chat] indexing skill files failed: {e}");
+                None
+            }
+        };
+        let entry = self.chat.skill_index.entry(root).or_default();
+        entry.index = index;
+        entry.loading = false;
     }
 }
 
