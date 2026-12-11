@@ -1,0 +1,174 @@
+//! #2696: what a page reload brings back. React keeps image, PDF and video files in the
+//! workspace record's `openFiles` and the explorer's open folders in `expandedDirs`.
+
+use client::ws::{Command, Output};
+use model::explorer::{Entry, Event as Tree, Listing};
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
+
+use crate::State;
+use crate::tests::{read_reply, showing_alpha};
+
+const MEDIA: [&str; 3] = ["/w/alpha/logo.png", "/w/alpha/spec.pdf", "/w/alpha/demo.mp4"];
+
+/// Alpha shown with no saved record.
+fn fresh() -> State {
+    let mut s = showing_alpha();
+    s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
+    s
+}
+
+/// Alpha shown again after a reload, from `stored` (the value the last write sent).
+fn reloaded(stored: Value) -> State {
+    let mut s = showing_alpha();
+    s.apply(read_reply(8, stored));
+    s.apply(read_reply(9, Value::Null));
+    s.sync_editors();
+    s
+}
+
+/// The value of the last workspace record write for `project`, envelope included.
+fn last_write(s: &State, project: &str) -> Value {
+    let key = model::persistence::key(project);
+    s.sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+                if payload["key"].as_str().is_some_and(|k| k.ends_with(&key)) =>
+            {
+                Some(payload["value"].clone())
+            }
+            _ => None,
+        })
+        .expect("a workspace record was written")
+}
+
+fn tab_ids(s: &State) -> Vec<String> {
+    model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned()))
+        .collect()
+}
+
+fn open_dirs(s: &State) -> Vec<String> {
+    s.explorer.tree.open.iter().cloned().collect()
+}
+
+fn dir(path: &str) -> Entry {
+    Entry { name: path.rsplit('/').next().unwrap().into(), path: path.into(), dir: true, ignored: false }
+}
+
+/// Alpha with `src/` opened in the explorer and the record written.
+fn src_open() -> State {
+    let mut s = fresh();
+    s.sync_explorer();
+    assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/alpha"));
+    s.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
+    s.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.sync_explorer();
+    s.persist_workspace();
+    s
+}
+
+#[test]
+fn image_pdf_and_video_tabs_come_back_after_a_reload() {
+    let mut s = fresh();
+    for path in MEDIA {
+        s.open_file(path);
+    }
+    s.persist_workspace();
+    let stored = last_write(&s, "p-a");
+    let files = &stored["data"]["openFiles"];
+    let paths: Vec<&str> = files.as_array().unwrap().iter().map(|f| f["filePath"].as_str().unwrap()).collect();
+    assert_eq!(paths, MEDIA);
+    assert_eq!(files[0]["viewMode"], json!("code"));
+    assert_eq!(files[0]["isDirty"], json!(false));
+
+    let back = reloaded(stored);
+    assert_eq!(tab_ids(&back), MEDIA.map(|p| format!("edit-{p}")));
+    for path in MEDIA {
+        assert!(back.viewers.files.contains_key(path), "{path} shows in its viewer");
+    }
+}
+
+#[test]
+fn a_record_written_before_media_tabs_were_kept_still_loads() {
+    let old = json!({
+        "openFiles": [{ "filePath": "/w/alpha/a.rs", "cursorPosition": { "line": 1, "col": 1 }, "scrollTop": 0,
+            "viewMode": "code", "isDirty": false, "lastModified": 0 }],
+        "activeFilePath": "/w/alpha/a.rs", "expandedDirs": [], "activeTabId": "edit-/w/alpha/a.rs",
+        "paneLayout": { "type": "leaf", "id": "l1", "activeTabId": "edit-/w/alpha/a.rs", "tabs": [
+            { "type": "editor", "id": "edit-/w/alpha/a.rs", "filePath": "/w/alpha/a.rs" },
+            { "type": "editor", "id": "edit-/w/alpha/logo.png", "filePath": "/w/alpha/logo.png" }
+        ] },
+        "activePaneId": "l1"
+    });
+    let back = reloaded(old);
+    assert_eq!(tab_ids(&back), ["edit-/w/alpha/a.rs"], "a media tab with no entry is dropped as before");
+    assert!(back.editors.docs.docs.contains_key("/w/alpha/a.rs"));
+}
+
+#[test]
+fn open_folders_are_saved_and_open_again_after_a_reload() {
+    let s = src_open();
+    let mut stored = last_write(&s, "p-a");
+    assert_eq!(stored["data"]["expandedDirs"], json!(["/w/alpha/src"]));
+
+    stored["data"]["expandedDirs"] = json!(["/w/alpha", "/w/alpha/src", "/elsewhere"]);
+    let mut back = reloaded(stored);
+    back.sync_explorer();
+    assert_eq!(open_dirs(&back), ["/w/alpha/src"]);
+    assert!(
+        matches!(back.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(m)) if m == "No server"),
+        "the folder was listed"
+    );
+}
+
+#[test]
+fn a_closed_folder_is_saved_closed() {
+    let mut s = src_open();
+    s.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.sync_explorer();
+    s.persist_workspace();
+    assert_eq!(last_write(&s, "p-a")["data"]["expandedDirs"], json!([]));
+}
+
+/// While beta's record is read the tree already shows beta's folder; alpha's saved folders
+/// stay, and open again when alpha shows.
+#[test]
+fn a_project_switch_keeps_the_folders_of_the_project_left() {
+    let mut s = src_open();
+    s.select_project("p-b");
+    s.sync_explorer();
+    assert_eq!(s.workspace.project(), Some("p-a"), "beta's record is not in yet");
+    assert_eq!(s.workspace.files.expanded_dirs, ["/w/alpha/src"]);
+    let mut answered = Vec::new();
+    while s.workspace.project() != Some("p-b") || s.workspace.record().is_none() {
+        let call = s
+            .sync
+            .sent
+            .iter()
+            .find_map(|c| match c {
+                Command::Call { call, payload, .. }
+                    if !answered.contains(call) && payload["key"].as_str().is_some_and(|k| k.ends_with("p-b")) =>
+                {
+                    Some(*call)
+                }
+                _ => None,
+            })
+            .expect("beta's reads");
+        answered.push(call);
+        s.apply(Output::Reply { call, result: Ok(None) });
+    }
+    s.sync_explorer();
+    assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/beta"));
+    assert_eq!(open_dirs(&s), Vec::<String>::new());
+    s.select_project("p-a");
+    s.sync_explorer();
+    s.sync_explorer();
+    assert_eq!(s.workspace.project(), Some("p-a"));
+    assert_eq!(open_dirs(&s), ["/w/alpha/src"]);
+}

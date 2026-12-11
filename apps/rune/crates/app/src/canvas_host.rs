@@ -57,6 +57,9 @@ pub struct CanvasHost {
     opening_project: BTreeSet<String>,
     next_slice_id: u64,
     slices: BTreeMap<u64, PendingSlice>,
+    /// Every `/canvas/*` POST this window sent, route and body. Tests read this.
+    #[cfg(test)]
+    pub(crate) posts: Vec<(&'static str, Value)>,
 }
 
 /// Converts Troupe's semantic theme tokens into the `#rrggbb` `host.theme` payload.
@@ -585,6 +588,8 @@ impl State {
         for effect in effects {
             match effect {
                 Effect::Post { route, body, then } => {
+                    #[cfg(test)]
+                    self.canvas_host.posts.push((route, body.clone()));
                     let project_id = body.get("projectId").and_then(Value::as_str).unwrap_or_default().to_owned();
                     let req = HttpRequest { method: Method::Post, path: route.into(), body: Some(body), command_id: None };
                     if let Some(host) = &mut self.host {
