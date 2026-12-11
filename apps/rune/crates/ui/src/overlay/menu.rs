@@ -160,8 +160,11 @@ impl MenuItem {
         }
         // A menu sizes to its rows (`min-w-8` at least), so a row keeps its whole label: the
         // shortcut or badge beside it must never cut it to "New termi…". React's menu rows
-        // don't truncate either.
-        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).grow(1.0));
+        // don't truncate either. The label is content-sized (not a zero-basis grow item), and
+        // the spacer after it takes the row's free space, so a shortcut sits at the row's end
+        // (`ml-auto`) once the menu has grown past the label.
+        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink));
+        e = e.child(el().key("label-space").grow(1.0));
         if let Some(on) = self.switch {
             let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).build(t).focusable(false);
             e = e.checked(on).child(row().key("switch").pl(16.0).a11y_hidden().child(mark));
