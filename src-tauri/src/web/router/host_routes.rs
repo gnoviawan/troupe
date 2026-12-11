@@ -59,13 +59,12 @@ pub(super) async fn health_check(
     );
     // The durable remote host id, when this host already carries one —
     // `/health` is the route probe's last word on WHO answered, so a saved
-    // host's route wins only when the reply names the pinned identity
-    // (read-only: the probe must never create identity state).
-    let host_id = state
-        .connections
-        .remote_auth_dir()
-        .and_then(|dir| crate::web::auth::identity::HostIdentity::load_existing(dir).ok())
-        .map(|identity| identity.id);
+    // host's route wins only when the reply names the pinned identity. The
+    // runtime caches a loaded id (stable across resets; a not-yet-created
+    // identity is re-checked), so a polled probe does not re-read and
+    // re-validate `remote/identity.json` on every request. Read-only: the
+    // probe must never create identity state.
+    let host_id = state.connections.remote_host_id();
     (
         StatusCode::OK,
         Json(HealthBody {

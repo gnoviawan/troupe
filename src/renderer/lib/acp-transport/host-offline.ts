@@ -24,6 +24,16 @@ export const HOST_GOING_AWAY_CLOSE_CODE = 1001
 /** Cadence of the slow health probe while the host is offline. */
 export const HOST_OFFLINE_PROBE_INTERVAL_MS = 15_000
 
+/**
+ * Cadence of the fast health probe during the first
+ * `INITIAL_UNREACHABLE_BUDGET_MS` of an outage — a routine restart (SIGTERM →
+ * `Close(1001)`, or a refused connect while the service restarts) typically
+ * finishes inside that window, and the client must catch it the moment
+ * `/health` answers instead of waiting out a slow probe or the growing
+ * socket backoff.
+ */
+export const HOST_OFFLINE_FAST_PROBE_INTERVAL_MS = 1_500
+
 /** Budget of one health request. */
 export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
 
@@ -70,7 +80,7 @@ export class HostOfflineMonitor {
 
   constructor(
     private readonly onOnline: () => void,
-    private readonly intervalMs = HOST_OFFLINE_PROBE_INTERVAL_MS,
+    private readonly intervalMs: number | (() => number) = HOST_OFFLINE_PROBE_INTERVAL_MS,
     private readonly probeHealth: () => Promise<boolean> = () => probeHostHealth()
   ) {}
 
@@ -105,10 +115,11 @@ export class HostOfflineMonitor {
 
   private schedule(): void {
     if (!this.running || this.timer) return
+    const interval = typeof this.intervalMs === 'function' ? this.intervalMs() : this.intervalMs
     this.timer = setTimeout(() => {
       this.timer = null
       void this.probe()
-    }, this.intervalMs)
+    }, interval)
   }
 
   private async probe(): Promise<void> {
