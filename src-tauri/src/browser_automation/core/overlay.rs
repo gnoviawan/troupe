@@ -39,20 +39,27 @@ pub(super) struct OverlayState {
     /// Bumped on every release and setting change: a switch that saw a
     /// different value raced one of them and is checked again.
     generation: u64,
+    /// Releases per session (turn end, Stop, idle): a call that started
+    /// before a release must not switch the overlay back on when it ends.
+    releases: HashMap<String, u64>,
 }
 
 impl DesktopBrowserHost {
-    /// A browser call of `session_id` starts.
-    pub(super) fn overlay_call_started(&self, session_id: &str) {
+    /// A browser call of `session_id` starts. Returns the session's release
+    /// count, which [`Self::overlay_call_finished`] takes back.
+    pub(super) fn overlay_call_started(&self, session_id: &str) -> u64 {
         let mut state = self.overlay.lock();
         *state.busy.entry(session_id.to_string()).or_default() += 1;
         *state.activity.entry(session_id.to_string()).or_default() += 1;
+        state.releases.get(session_id).copied().unwrap_or_default()
     }
 
     /// A browser call of `session_id` ended. Unless the user stopped the
-    /// session, its tabs show the overlay, and an idle timer is armed that
-    /// switches them off when no other call follows.
-    pub(super) async fn overlay_call_finished(&self, session_id: &str) {
+    /// session, or its turn ended while the call ran (`released_at` is the
+    /// release count the call started with), its tabs show the overlay, and
+    /// an idle timer is armed that switches them off when no other call
+    /// follows.
+    pub(super) async fn overlay_call_finished(&self, session_id: &str, released_at: u64) {
         let seq = {
             let mut state = self.overlay.lock();
             if let Some(busy) = state.busy.get_mut(session_id) {
@@ -61,7 +68,11 @@ impl DesktopBrowserHost {
                     state.busy.remove(session_id);
                 }
             }
-            if self.gate.is_stopped(session_id) || self.registry.lock().is_closing(session_id) {
+            let released = state.releases.get(session_id).copied().unwrap_or_default();
+            if released != released_at
+                || self.gate.is_stopped(session_id)
+                || self.registry.lock().is_closing(session_id)
+            {
                 return;
             }
             state.live.insert(session_id.to_string());
@@ -77,6 +88,7 @@ impl DesktopBrowserHost {
         let was_live = {
             let mut state = self.overlay.lock();
             state.generation += 1;
+            *state.releases.entry(session_id.to_string()).or_default() += 1;
             state.live.remove(session_id)
         };
         if was_live {
@@ -97,6 +109,7 @@ impl DesktopBrowserHost {
         state.live.remove(session_id);
         state.busy.remove(session_id);
         state.activity.remove(session_id);
+        state.releases.remove(session_id);
     }
 
     /// A tab closed: forget what was shown on it.

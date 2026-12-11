@@ -480,9 +480,9 @@ impl BrowserHost for DesktopBrowserHost {
     > {
         Box::pin(async move {
             let token = self.gate.begin(session_id)?;
-            self.overlay_call_started(session_id);
+            let released_at = self.overlay_call_started(session_id);
             let done = self.execute_admitted(token, session_id, call, deadline).await;
-            self.overlay_call_finished(session_id).await;
+            self.overlay_call_finished(session_id, released_at).await;
             done
         })
     }

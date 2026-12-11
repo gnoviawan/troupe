@@ -216,3 +216,29 @@ async fn a_late_on_that_raced_the_turn_ending_is_undone() {
         switches(&h)
     );
 }
+
+/// A call still running when the turn ends does not switch the overlay
+/// back on when it finishes; the next call does.
+#[tokio::test]
+async fn a_call_that_outlives_the_turn_does_not_bring_the_overlay_back() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    let released_at = h.host.overlay_call_started("s1");
+    h.host.turn_ended("s1");
+    h.settle_events().await;
+    assert_eq!(switches(&h).last(), Some(&(tab.clone(), false)));
+
+    let before = switches(&h).len();
+    h.host.overlay_call_finished("s1", released_at).await;
+    h.settle_events().await;
+    assert_eq!(switches(&h).len(), before, "the late call stays dark");
+    assert!(!h.host.overlay.lock().live.contains("s1"));
+
+    let next = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(next["ok"], true, "{next}");
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab, true)),
+        "a call in the next turn shows it"
+    );
+}
