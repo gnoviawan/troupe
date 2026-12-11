@@ -402,22 +402,24 @@ fn an_overwrite_held_by_a_rename_stays_an_overwrite_when_a_save_follows() {
 }
 
 #[test]
-fn a_save_held_by_a_rename_keeps_its_toast_when_an_auto_save_follows() {
+fn a_save_held_by_a_rename_arms_no_auto_save_and_writes_the_later_edits_with_its_toast() {
     let mut s = editing_on_a_host();
     s.set_setting("editorAutoSaveDelayMs", serde_json::json!(1000));
     s.set_setting("editorAutoSave", serde_json::json!(true));
     rename_asked(&mut s);
     s.editors.save(A);
     s.run_editor_effects();
-    for now in [10.0, 11.0] {
+    s.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    for now in [10.0, 11.0, 12.0] {
         s.now = now;
         s.auto_save_tick(now);
+        assert_eq!(s.next_auto_save(), None, "no auto save timer runs for a held save");
     }
-    assert!(s.editor_host.auto.writing.contains(A), "an auto save came due meanwhile");
+    assert!(!s.editor_host.auto.writing.contains(A), "no auto save came due");
     assert!(s.editor_host.writes.is_empty());
     rename_answered(&mut s, Ok(serde_json::Value::Null));
-    let text = s.editors.docs.docs[B].editor.text();
-    write_answered(&mut s, B, &text);
+    assert_eq!(s.editor_host.writes, [(B.to_owned(), "xydisk".to_owned(), Some(sha256_hex("disk")))]);
+    write_answered(&mut s, B, "xydisk");
     assert!(s.toasts.visible().iter().any(|t| t.title == "b.rs saved"));
 }
 

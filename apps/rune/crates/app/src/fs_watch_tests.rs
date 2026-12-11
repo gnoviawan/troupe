@@ -477,6 +477,9 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
         [("xdisk", true), ("xdisk", false)],
         "the save carried the hash it was read at; Overwrite carries none"
     );
+    s.editor_fetched(crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() }, Ok(serde_json::Value::Null));
+    assert!(!s.editors.docs.docs["/w/alpha/a.rs"].is_dirty());
+    assert!(!s.toasts.visible().iter().any(|t| t.title == "a.rs saved"), "React's Overwrite toasts nothing");
 }
 
 #[test]
