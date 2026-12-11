@@ -134,6 +134,12 @@ impl State {
         for path in &shown {
             if let Some(kind) = ui::viewers::viewer_for_path(path) {
                 self.viewers.open(path, kind);
+                // `persistedFile` keeps an image, PDF or video as a plain entry, so its tab
+                // comes back on reload.
+                if self.workspace.files.get(path).is_none() {
+                    self.workspace.files.open.push(plain_file(path, ViewMode::Code));
+                    self.workspace.revision += 1;
+                }
                 continue;
             }
             if self.editors.docs.docs.contains_key(path) {
@@ -146,15 +152,8 @@ impl State {
                     .map(|content| Draft { content, saved_at: f.last_modified })
             });
             if self.workspace.files.get(path).is_none() {
-                self.workspace.files.open.push(OpenFile {
-                    file_path: path.clone(),
-                    cursor_position: Cursor { line: 1, col: 1 },
-                    scroll_top: 0.0,
-                    view_mode: if ui::editor::is_markdown(path) || ui::editor::is_svg(path) { ViewMode::Preview } else { ViewMode::Code },
-                    is_dirty: false,
-                    draft_content: None,
-                    last_modified: 0.0,
-                });
+                let mode = if ui::editor::is_markdown(path) || ui::editor::is_svg(path) { ViewMode::Preview } else { ViewMode::Code };
+                self.workspace.files.open.push(plain_file(path, mode));
             }
             self.editors.open(path, draft);
             let preview = self.workspace.files.get(path).is_some_and(|f| f.view_mode != ViewMode::Code);
@@ -521,6 +520,19 @@ impl State {
 }
 
 /// An HTTP failure as the host's code and message.
+/// A file's first record entry: top of the file, nothing unsaved.
+fn plain_file(path: &str, view_mode: ViewMode) -> OpenFile {
+    OpenFile {
+        file_path: path.to_owned(),
+        cursor_position: Cursor { line: 1, col: 1 },
+        scroll_top: 0.0,
+        view_mode,
+        is_dirty: false,
+        draft_content: None,
+        last_modified: 0.0,
+    }
+}
+
 fn read_body(result: Result<Value, HttpError>) -> Result<Read, (String, String)> {
     result.map_err(refusal).and_then(|v| {
         let content = v

@@ -35,6 +35,9 @@ impl Editors {
             return self.chord(path, c, m);
         }
         let command = match &key.key {
+            // Alt alone off macOS never types, as in a browser: Alt+, reaches the window's
+            // Settings shortcut instead of putting a comma in the buffer.
+            Key::Text(_) if key.is_command_chord() => return Outcome::Ignored,
             Key::Text(t) if !(m.cmd || m.ctrl) => Command::Insert(t.clone()),
             Key::Enter => Command::Newline,
             Key::Backspace if word => Command::DeleteWordBackward,

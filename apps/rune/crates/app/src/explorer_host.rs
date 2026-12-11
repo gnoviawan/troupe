@@ -32,6 +32,8 @@ pub struct ExplorerHost {
     name_focused: bool,
     /// The new root's git status read, held while a git write runs.
     status_due: bool,
+    /// The project whose saved open folders the tree opened again.
+    restored: Option<String>,
 }
 
 /// The desktop shell's openers for the row menu: a file in its default app, and a row shown
@@ -116,6 +118,7 @@ impl State {
         self.explorer.tree.fold_case = self.server_folds_case(root.as_deref());
         if self.explorer.tree.root != root {
             self.explorer.step(Event::Root(root.clone()));
+            self.explorer_host.restored = None;
             self.explorer_host.decorated = None;
             self.explorer_host.status_due = root.is_some();
         }
@@ -126,6 +129,7 @@ impl State {
                 self.git_step(model::git::Event::RefreshStatus(root.clone()));
             }
         }
+        self.sync_open_folders(root.as_deref());
         self.decorate();
         let now = self.now * 1000.0;
         let typed = self.explorer.query.text.clone();
@@ -135,6 +139,33 @@ impl State {
         }
         self.run_explorer_effects();
         self.explorer.tree.search.due.map(|due| due / 1000.0)
+    }
+
+    /// `restoreExpandedDirs` once the visible project's record is in; from then on the
+    /// record's `expandedDirs` follows the folders opened and closed. Nothing is written while
+    /// the tree shows another project's folder than the workspace (a switch still reading).
+    fn sync_open_folders(&mut self, root: Option<&str>) {
+        let Some(project) = self.workspace.project().map(str::to_owned) else { return };
+        let showing = self.active_project().is_some_and(|p| p.id == project);
+        if !self.workspace.ready || !showing || root.is_none() || self.explorer.tree.root.as_deref() != root {
+            return;
+        }
+        if self.explorer_host.restored.as_deref() != Some(project.as_str()) {
+            self.explorer_host.restored = Some(project);
+            let saved = self.workspace.files.expanded_dirs.clone();
+            if !saved.is_empty() {
+                log::info!("[explorer] opening {} saved folders", saved.len());
+            }
+            let fx = self.explorer.tree.restore_open(&saved);
+            self.explorer.effects.extend(fx);
+            self.workspace.files.expanded_dirs = self.explorer.tree.open_dirs();
+            return;
+        }
+        let open = self.explorer.tree.open_dirs();
+        if open != self.workspace.files.expanded_dirs {
+            self.workspace.files.expanded_dirs = open;
+            self.workspace.revision += 1;
+        }
     }
 
     /// `onBlur={onCancel}` on the inline New File, New Folder and Rename field. The field

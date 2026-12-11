@@ -15,10 +15,13 @@ use serde_json::Value;
 use crate::Level;
 
 pub mod git;
+mod restore;
 pub mod search;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod restore_tests;
 #[cfg(test)]
 mod search_tests;
 
