@@ -160,3 +160,51 @@ describe('remote device-session exchange after a 401', () => {
     expect(challengeCalls()).toBe(1)
   })
 })
+
+describe('workspace HTTP on an E2EE-only relay', () => {
+  const fetchMock = vi.fn<typeof fetch>()
+  const readCalls = () =>
+    fetchMock.mock.calls.filter(([input]) => String(input).includes('/fs/read')).length
+
+  function adoptRelay(healthStatus: number, healthBody: unknown): void {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify(healthBody), { status: healthStatus })
+      }
+      return new Response(JSON.stringify({ success: true, data: 'contents' }), { status: 200 })
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+  }
+
+  beforeEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    vi.unstubAllGlobals()
+  })
+
+  it('never sends a file read to a relay that refuses plaintext HTTP and reports E2EE_ONLY', async () => {
+    adoptRelay(403, { success: false, code: 'E2EE_ONLY', error: 'E2EE only' })
+    expect(await getJson('/fs/read?path=secret.txt')).toMatchObject({
+      success: false,
+      code: 'E2EE_ONLY'
+    })
+    expect(await getJson('/fs/read?path=other.txt')).toMatchObject({ code: 'E2EE_ONLY' })
+    expect(readCalls()).toBe(0)
+  })
+
+  it('sends file reads to a relay that forwards plaintext HTTP', async () => {
+    adoptRelay(200, { status: 'ok' })
+    expect(await getJson('/fs/read?path=a.txt')).toEqual({ success: true, data: 'contents' })
+    expect(readCalls()).toBe(1)
+  })
+})

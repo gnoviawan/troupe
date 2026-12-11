@@ -40,9 +40,11 @@ import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/ty
 import { getActiveHostBaseUrl } from '../active-host-base'
 import {
   clearActiveRemoteDeviceSession,
+  getActiveRelayPlaintextHttp,
   getActiveRemoteAuthHeaders,
   getActiveRemoteHttpBase,
   getActiveRemoteRoute,
+  setActiveRelayPlaintextHttp,
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
 import { runCommand } from '../command-engine'
@@ -188,6 +190,67 @@ export async function resolveRemoteOrLocalAuthHeaders(
   return authHeader()
 }
 
+/** Code the Connect edge answers for plaintext relay HTTP to an E2EE-only host. */
+export const E2EE_ONLY_CODE = 'E2EE_ONLY'
+
+let inFlightRelayProbe: { endpointBase: string; promise: Promise<void> } | null = null
+
+/** Ask the relay once, with a bodyless `GET /health`, whether it forwards plaintext HTTP. */
+async function probeRelayPlaintextHttp(endpointBase: string): Promise<void> {
+  const controller = new AbortController()
+  const deadline = setTimeout(() => controller.abort(), SESSION_EXCHANGE_TIMEOUT_MS)
+  try {
+    const res = await fetch(`${endpointBase}/health`, {
+      method: 'GET',
+      headers: getActiveRemoteAuthHeaders(),
+      signal: controller.signal
+    })
+    if (res.ok) {
+      setActiveRelayPlaintextHttp(endpointBase, 'allowed')
+      return
+    }
+    if (res.status !== 403) return
+    const body = (await res.json().catch(() => null)) as { code?: unknown } | null
+    if (body?.code === E2EE_ONLY_CODE) setActiveRelayPlaintextHttp(endpointBase, 'refused')
+  } catch {
+    // Unknown verdict: the request goes out and the edge decides.
+  } finally {
+    clearTimeout(deadline)
+  }
+}
+
+/**
+ * True when the active route is a Connect relay to an E2EE-only host. Workspace
+ * requests (paths, file bodies) are never sent to such a relay in plaintext.
+ */
+async function relayRefusesPlaintextHttp(signal?: AbortSignal | null): Promise<boolean> {
+  const remote = getActiveRemoteRoute()
+  if (!remote || remote.route.kind !== 'relay') return false
+  const known = getActiveRelayPlaintextHttp()
+  if (known !== 'unknown') return known === 'refused'
+  const endpointBase = remote.endpointBase
+  if (inFlightRelayProbe?.endpointBase !== endpointBase) {
+    const promise: Promise<void> = probeRelayPlaintextHttp(endpointBase).finally(() => {
+      if (inFlightRelayProbe?.promise === promise) inFlightRelayProbe = null
+    })
+    inFlightRelayProbe = { endpointBase, promise }
+  }
+  await awaitWithAbort(inFlightRelayProbe.promise, signal)
+  return getActiveRelayPlaintextHttp() === 'refused'
+}
+
+function e2eeOnlyResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: E2EE_ONLY_CODE,
+      error:
+        'This computer only accepts end-to-end encrypted connections, so file and git actions are unavailable through the Troupe Connect relay'
+    }),
+    { status: 403, headers: { 'content-type': 'application/json' } }
+  )
+}
+
 /**
  * Fetch `path` on `serverBase()`. An active remote route (Connect relay or a
  * raced direct route) uses its own device session plus the Connect edge
@@ -204,6 +267,7 @@ export async function fetchServerWithAuth(
   if (!getActiveRemoteRoute()) {
     return deviceFetch(`${base}${path}`, buildInit, signal)
   }
+  if (await relayRefusesPlaintextHttp(signal)) return e2eeOnlyResponse()
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   if (res.status === 401) {
     clearActiveRemoteDeviceSession()

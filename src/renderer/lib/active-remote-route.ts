@@ -25,7 +25,14 @@ export interface ActiveRemoteRouteState {
 const CONNECT_SESSION_STORAGE_KEY = 'troupe.connect.session.v1'
 export const RELAY_CONNECT_AUTH_HEADER = 'X-Troupe-Connect-Authorization'
 
+/**
+ * Whether the active relay route forwards plaintext HTTP. An E2EE-only host
+ * refuses it at the Connect edge, so workspace HTTP must not be sent there.
+ */
+export type RelayPlaintextHttp = 'unknown' | 'allowed' | 'refused'
+
 let current: ActiveRemoteRouteState | null = null
+let relayPlaintextHttp: RelayPlaintextHttp = 'unknown'
 let cachedDeviceSession: { hostId: string; bearer: string; expiresAtMs: number } | null = null
 const listeners = new Set<() => void>()
 
@@ -78,6 +85,8 @@ export function setActiveRemoteRoute(
   input: { hostId: string; hostPublicSpki: string; route: MinimalHostRoute } | null
 ): void {
   const prevBase = current?.endpointBase ?? null
+  const nextBase = input ? routeEndpointBase(input.route, input.hostId) : null
+  if (nextBase !== prevBase) relayPlaintextHttp = 'unknown'
   if (!input) {
     current = null
     cachedDeviceSession = null
@@ -112,6 +121,18 @@ export function clearActiveRemoteDeviceSession(): void {
 
 export function getActiveRemoteRoute(): ActiveRemoteRouteState | null {
   return current
+}
+
+export function getActiveRelayPlaintextHttp(): RelayPlaintextHttp {
+  return current?.route.kind === 'relay' ? relayPlaintextHttp : 'allowed'
+}
+
+/** Record the verdict for `endpointBase`; ignored once the route has moved on. */
+export function setActiveRelayPlaintextHttp(
+  endpointBase: string,
+  verdict: Exclude<RelayPlaintextHttp, 'unknown'>
+): void {
+  if (current?.endpointBase === endpointBase) relayPlaintextHttp = verdict
 }
 
 export function getActiveRemoteHttpBase(): string | null {
@@ -189,5 +210,6 @@ export function getActiveRemoteWsUrl(subpath: '/ws' | '/terminal/ws'): string | 
 
 export function __resetActiveRemoteRouteForTesting(): void {
   current = null
+  relayPlaintextHttp = 'unknown'
   cachedDeviceSession = null
 }
