@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command as StdCommand;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tempfile::TempDir;
 use troupe_protocol::ws::{EnsureGithubRepoRequest, EphemeralGithubCloneToken};
@@ -9,7 +11,18 @@ use crate::acp::AcpManager;
 use crate::web::project_registry::{ProjectHost, ProjectRegistry};
 use crate::web::sink::WsRelaySink;
 
-use super::*;
+use super::clone::*;
+use super::repo_list::{build_repos_reply, parse_gh_api_repos, parse_gh_list_repos, ListedGhRepo};
+
+/// Fixture git with the host's inherited repository-location variables
+/// cleared, like the production commands.
+fn git() -> StdCommand {
+    let mut cmd = StdCommand::new("git");
+    for key in crate::worktree::git::REPOSITORY_LOCATION_ENV {
+        cmd.env_remove(key);
+    }
+    cmd
+}
 
 fn init_bare_repo_with_commit(dir: &Path) {
     let seed = dir.join("seed-src");
@@ -17,20 +30,20 @@ fn init_bare_repo_with_commit(dir: &Path) {
     std::fs::create_dir_all(&seed).unwrap();
     std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
 
-    assert!(StdCommand::new("git")
+    assert!(git()
         .args(["init", "-b", "main"])
         .current_dir(&seed)
         .status()
         .unwrap()
         .success());
     std::fs::write(seed.join("README.md"), "# Hello Troupe Connect\n").unwrap();
-    assert!(StdCommand::new("git")
+    assert!(git()
         .args(["add", "README.md"])
         .current_dir(&seed)
         .status()
         .unwrap()
         .success());
-    assert!(StdCommand::new("git")
+    assert!(git()
         .args([
             "-c",
             "user.name=Test",
@@ -44,7 +57,7 @@ fn init_bare_repo_with_commit(dir: &Path) {
         .status()
         .unwrap()
         .success());
-    assert!(StdCommand::new("git")
+    assert!(git()
         .args(["clone", "--bare", seed.to_str().unwrap(), bare.to_str().unwrap()])
         .status()
         .unwrap()
@@ -407,4 +420,149 @@ fn gh_api_and_repo_list_parsers_include_org_and_collaborator_repos() {
     assert_eq!(parsed_list.len(), 1);
     assert_eq!(parsed_list[0].full_name, "gnoviawan/troupe");
     assert_eq!(parsed_list[0].default_branch, "dev");
+}
+
+fn test_host<'a>(
+    registry: &'a Arc<ProjectRegistry>,
+    acp: &'a Arc<AcpManager>,
+    pty: &'a Arc<crate::pty::PtyManager>,
+    relay: &'a Arc<WsRelaySink>,
+) -> ProjectHost<'a> {
+    ProjectHost { registry, acp, pty, relay }
+}
+
+fn ensure_req(slug: &str, branch: Option<&str>, create_worktree: bool) -> EnsureGithubRepoRequest {
+    EnsureGithubRepoRequest {
+        repo_full_name: slug.into(),
+        base_branch: branch.map(Into::into),
+        create_worktree,
+        ephemeral_clone_token: None,
+        clone_base_url: None,
+    }
+}
+
+#[test]
+fn git_commands_clear_inherited_repository_location_variables() {
+    let cmd = git_command();
+    let removed: Vec<_> = cmd
+        .as_std()
+        .get_envs()
+        .filter(|(_, value)| value.is_none())
+        .map(|(key, _)| key.to_string_lossy().into_owned())
+        .collect();
+    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] {
+        assert!(removed.iter().any(|k| k == key), "{key} must be cleared, got {removed:?}");
+    }
+}
+
+#[tokio::test]
+async fn stderr_capture_keeps_the_head_and_drains_the_rest() {
+    let (mut reader, mut writer) = tokio::io::duplex(1024);
+    let producer = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        writer.write_all(&vec![b'e'; 200_000]).await.unwrap();
+    });
+    let kept = tokio::time::timeout(Duration::from_secs(5), drain_capped(&mut reader, 16_384))
+        .await
+        .expect("drain finishes");
+    tokio::time::timeout(Duration::from_secs(5), producer)
+        .await
+        .expect("a writer past the cap is never blocked")
+        .unwrap();
+    assert_eq!(kept.len(), 16_384);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ensure_repo_refuses_an_owner_folder_symlinked_outside_the_workspace() {
+    let tmp = TempDir::new().unwrap();
+    let remotes = tmp.path().join("remotes");
+    let workspace = tmp.path().join("workspace");
+    let outside = tmp.path().join("outside");
+    init_bare_repo_with_commit(&remotes);
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, workspace.join("octocat")).unwrap();
+
+    let registry = Arc::new(ProjectRegistry::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+    let (code, _) = ensure_github_repo(
+        ensure_req("octocat/hello-world", Some("main"), false),
+        &workspace,
+        &format!("file://{}", remotes.display()),
+        test_host(&registry, &acp, &pty, &relay),
+    )
+    .await
+    .expect_err("a symlinked owner folder must not be cloned through");
+    assert_eq!(code, "CLONE_TARGET_OUTSIDE_WORKSPACE");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn ensure_repo_starts_a_worktree_from_a_remote_only_base_branch() {
+    let tmp = TempDir::new().unwrap();
+    let remotes = tmp.path().join("remotes");
+    let workspace = tmp.path().join("workspace");
+    init_bare_repo_with_commit(&remotes);
+    let base_url = format!("file://{}", remotes.display());
+
+    let registry = Arc::new(ProjectRegistry::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+    let first = ensure_github_repo(
+        ensure_req("octocat/hello-world", Some("main"), false),
+        &workspace,
+        &base_url,
+        test_host(&registry, &acp, &pty, &relay),
+    )
+    .await
+    .expect("initial clone");
+
+    let seed = remotes.join("seed-src");
+    let bare = remotes.join("octocat").join("hello-world.git");
+    assert!(git().args(["branch", "dev"]).current_dir(&seed).status().unwrap().success());
+    assert!(git()
+        .args(["push", bare.to_str().unwrap(), "dev"])
+        .current_dir(&seed)
+        .status()
+        .unwrap()
+        .success());
+    assert!(git()
+        .args(["fetch", "origin"])
+        .current_dir(&first.project_path)
+        .status()
+        .unwrap()
+        .success());
+
+    let reply = ensure_github_repo(
+        ensure_req("octocat/hello-world", Some("dev"), true),
+        &workspace,
+        &base_url,
+        test_host(&registry, &acp, &pty, &relay),
+    )
+    .await
+    .expect("origin/dev without a local dev branch still starts a worktree");
+    assert!(!reply.cloned);
+    assert!(reply.worktree_path.as_deref().is_some_and(|p| Path::new(p).join("README.md").exists()));
+}
+
+#[test]
+fn repos_reply_login_is_never_guessed_from_repository_owners() {
+    let listed = vec![ListedGhRepo {
+        full_name: "acme/app".into(),
+        owner: "acme".into(),
+        name: "app".into(),
+        default_branch: "main".into(),
+        is_private: false,
+        description: None,
+        user_owned: true,
+    }];
+    let reply = build_repos_reply(&BTreeMap::new(), listed.clone(), None);
+    assert_eq!(reply.login, None, "an unknown gh login stays unset");
+    assert_eq!(reply.repos.len(), 1);
+    let reply = build_repos_reply(&BTreeMap::new(), listed, Some("gnoviawan".into()));
+    assert_eq!(reply.login.as_deref(), Some("gnoviawan"));
 }
