@@ -423,6 +423,29 @@ fn a_save_held_by_a_rename_arms_no_auto_save_and_writes_the_later_edits_with_its
     assert!(s.toasts.visible().iter().any(|t| t.title == "b.rs saved"));
 }
 
+#[test]
+fn auto_save_picks_a_file_up_again_once_its_held_save_is_released_and_fails() {
+    let mut s = editing_on_a_host();
+    s.set_setting("editorAutoSaveDelayMs", serde_json::json!(1000));
+    s.set_setting("editorAutoSave", serde_json::json!(true));
+    rename_asked(&mut s);
+    s.editors.save(A);
+    s.run_editor_effects();
+    s.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    s.now = 10.0;
+    s.auto_save_tick(10.0);
+    assert_eq!(s.next_auto_save(), None, "held");
+    rename_answered(&mut s, Err(client::http::HttpError::Refused { status: 409, code: "EXISTS".into(), message: "taken".into() }));
+    assert_eq!(s.editor_host.writes.iter().map(|w| (w.0.as_str(), w.1.as_str())).collect::<Vec<_>>(), [(A, "xydisk")]);
+    s.editor_fetched(
+        crate::host::Fetch::FileWrite { path: A.into(), content: "xydisk".into() },
+        Err(client::http::HttpError::Refused { status: 500, code: "WRITE_FAILED".into(), message: "disk full".into() }),
+    );
+    s.now = 11.0;
+    s.auto_save_tick(11.0);
+    assert_eq!(s.next_auto_save(), Some(12.0), "the dirty buffer is auto saved again");
+}
+
 /// The explorer's new root reads its git status, but not while a git write holds the index:
 /// the read goes out once, after the write settles.
 #[test]

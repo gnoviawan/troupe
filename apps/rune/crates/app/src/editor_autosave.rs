@@ -26,6 +26,8 @@ pub(crate) struct AutoSave {
     pub(crate) writing: BTreeSet<String>,
     /// Files whose last auto save failed: no further toast until the next edit.
     failed: BTreeSet<String>,
+    /// Files whose save a rename held at the last tick.
+    held: BTreeSet<String>,
     /// Auto save was on at the last tick.
     on: bool,
 }
@@ -76,8 +78,15 @@ impl State {
                 // The save a rename holds writes this buffer once the rename answers, so no
                 // timer runs; a project left takes the latest text into the held save.
                 entry.1 = (flush && doc.is_dirty()).then_some(now);
-            } else if flush && entry.1.is_some() {
-                entry.1 = Some(now);
+            } else {
+                // Released, and still dirty (its write failed, or it is still on the wire):
+                // auto save picks the file up again.
+                if auto.held.contains(path) && doc.is_dirty() && entry.1.is_none() {
+                    entry.1 = Some(now + delay);
+                }
+                if flush && entry.1.is_some() {
+                    entry.1 = Some(now);
+                }
             }
             if !on {
                 entry.1 = None;
@@ -96,6 +105,7 @@ impl State {
             }
             due.push(path.clone());
         }
+        auto.held = held;
         if due.is_empty() {
             return;
         }

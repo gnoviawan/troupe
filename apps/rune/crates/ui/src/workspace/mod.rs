@@ -234,6 +234,8 @@ pub struct Workspace {
     /// Don't Save) or already written, so a save that project still holds for one must not
     /// write. A project switch parks its files instead of closing them.
     pub closed_files: Vec<ClosedFile>,
+    /// Parked projects whose record changed off screen, for the app to write.
+    pub parked_changed: Vec<String>,
     /// Log lines the store produced, for the app to write.
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
@@ -265,6 +267,7 @@ impl Workspace {
             confirm_terminal: None,
             requests: Vec::new(),
             closed_files: Vec::new(),
+            parked_changed: Vec::new(),
             logs: Vec::new(),
             revision: 0,
             seen_active_tabs: BTreeMap::new(),
@@ -484,7 +487,17 @@ impl Workspace {
         }
         files.follow(&parked.tree);
         self.store.parked_trees.insert(project.to_owned(), parked.tree);
-        self.revision += 1;
+        if !self.parked_changed.iter().any(|p| p == project) {
+            self.parked_changed.push(project.to_owned());
+        }
+    }
+
+    /// The record of a parked project, as [`Self::record`] is the visible one's.
+    #[must_use]
+    pub fn parked_record(&self, project: &str) -> Option<Record> {
+        let tree = self.store.parked_trees.get(project)?;
+        let empty = Files::default();
+        Some(persistence::record(tree, self.parked_files.get(project).unwrap_or(&empty)))
     }
 
     /// The unsaved-changes dialog's Discard.
