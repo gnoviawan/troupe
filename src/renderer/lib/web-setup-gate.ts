@@ -34,8 +34,10 @@
  */
 
 import { useEffect, useSyncExternalStore } from 'react'
+import { getActiveRemoteHttpBase } from './active-remote-route'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedWebClient } from './troupe-connect/hosted-mode'
 
 const LOG_SOURCE = 'web-setup-gate'
 
@@ -119,6 +121,13 @@ export function checkWebSetupGate(): void {
     resolve('ok')
     return
   }
+  // Hosted web SPA (`app.usetroupe.dev`) or a cross-origin remote route has no
+  // co-located setup-mode server on `window.location.origin`; same-origin
+  // `troupe-server` deployments still probe `/health` for `setupRequired`.
+  if (isHostedWebClient() || getActiveRemoteHttpBase()) {
+    resolve('ok')
+    return
+  }
   if (gateState.status !== 'checking') return
   if (gateState.inFlight) return
   // A backoff retry is already scheduled — treat it as in-flight so a second
@@ -136,6 +145,10 @@ export function checkWebSetupGate(): void {
     .then((res): Promise<SetupHealthBody> => {
       if (!res.ok) {
         return Promise.reject(new Error(`HTTP ${res.status} ${res.statusText}`))
+      }
+      const contentType = res.headers?.get?.('content-type') ?? ''
+      if (contentType.includes('text/html')) {
+        return Promise.resolve({ setupRequired: false })
       }
       return res.json() as Promise<SetupHealthBody>
     })

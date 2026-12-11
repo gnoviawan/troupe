@@ -1,0 +1,538 @@
+/**
+ * Reactive Troupe Connect state store (`#2386`).
+ *
+ * Owns:
+ * - Signed-in Troupe Connect account + Free/Pro/Team entitlement (3-host Free cap)
+ * - Linked computers fleet synced automatically into `savedHostsStore()`
+ * - Pending 6-digit headless host link requests
+ * - Accessible GitHub repositories (from Troupe Connect + active host)
+ * - Local host Troupe Connect link status
+ * - Pending cross-machine launch intent when starting a GitHub repo on another computer
+ */
+
+import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
+import { create } from 'zustand'
+import type { ContentBlock } from '@/lib/acp-api'
+import { savedHostsStore } from '@/lib/saved-hosts'
+import { openerApi } from '@/lib/tauri-opener-api'
+import {
+  approveHeadlessHostRequest,
+  type ConnectApiError,
+  type ConnectEntitlement,
+  type ConnectMetaReply,
+  type ConnectPersistedSession,
+  type ConnectRemoteRepo,
+  consumeConnectSessionFragment,
+  DEFAULT_CONNECT_URL,
+  deleteConnectFleetHost,
+  type FleetHostRecord,
+  fetchConnectFleet,
+  fetchConnectGithubRepos,
+  fetchConnectMeta,
+  loadPersistedConnectSession,
+  normalizeConnectServerUrl,
+  type PendingHeadlessHostRequest,
+  pollDesktopGithubSignIn,
+  savePersistedConnectSession,
+  signInWithTokenOrDev,
+  signOutFromConnect,
+  startDesktopGithubSignInPoll
+} from './client'
+import {
+  fetchActiveHostGithubRepos,
+  fetchHostConnectStatus,
+  linkThisHostToConnect,
+  unlinkThisHostFromConnect,
+  updateThisHostConnectSettings
+} from './host-calls'
+
+const CROSS_HOST_LAUNCH_KEY = 'troupe.connect.pendingLaunch.v1'
+
+let authGeneration = 0
+/** Start order of `refresh()` calls. */
+let refreshSeq = 0
+/**
+ * Refreshes started before this are stale: a newer refresh published, or a
+ * fleet mutation made what they read out of date. Independent of auth
+ * generation, which only moves on sign-in, sign-out and server changes.
+ */
+let refreshFloor = 0
+
+/** Make every in-flight refresh stale (its fleet read predates a mutation). */
+function invalidateInFlightRefreshes(): void {
+  refreshFloor = refreshSeq + 1
+}
+
+export interface CrossHostLaunchIntent {
+  targetHostId: string
+  repoFullName: string | null
+  baseBranch: string | null
+  createWorktree: boolean
+  promptText: string
+  displayPromptText?: string
+  /** Resolved conversation/note/canvas context blocks appended to the wire prompt. */
+  contextBlocks?: ContentBlock[]
+  configId: string | null
+  createdAtMs: number
+}
+
+export const CROSS_HOST_LAUNCH_TTL_MS = 120_000
+
+/** An expired intent is not launched; its prompt goes back to the composer instead. */
+export function isCrossHostLaunchIntentExpired(
+  intent: CrossHostLaunchIntent,
+  nowMs: number = Date.now()
+): boolean {
+  return nowMs - intent.createdAtMs > CROSS_HOST_LAUNCH_TTL_MS
+}
+
+export function saveCrossHostLaunchIntent(intent: CrossHostLaunchIntent): boolean {
+  try {
+    if (!globalThis.sessionStorage) return false
+    globalThis.sessionStorage.setItem(CROSS_HOST_LAUNCH_KEY, JSON.stringify(intent))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function takeCrossHostLaunchIntent(forHostId: string): CrossHostLaunchIntent | null {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(CROSS_HOST_LAUNCH_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as CrossHostLaunchIntent
+    if (parsed.targetHostId !== forHostId) return null
+    globalThis.sessionStorage?.removeItem(CROSS_HOST_LAUNCH_KEY)
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+export interface TroupeConnectState {
+  initialized: boolean
+  loading: boolean
+  linkingHost: boolean
+  connectUrl: string
+  meta: ConnectMetaReply | null
+  session: ConnectPersistedSession | null
+  entitlement: ConnectEntitlement | null
+  fleetHosts: FleetHostRecord[]
+  pendingRequests: PendingHeadlessHostRequest[]
+  githubRepos: ConnectRemoteRepo[]
+  hostStatus: ConnectLinkStatus | null
+  error: string | null
+  quotaExceeded: { plan: string; maxHosts: number; activeHosts: number; message: string } | null
+  /** Target computer selected in Composer (`null` = current active host). */
+  composerTargetHostId: string | null
+  /** Target GitHub repo selected in Composer (`null` = current open project). */
+  composerTargetRepo: ConnectRemoteRepo | null
+
+  setConnectUrl: (url: string) => void
+  setComposerTargetHostId: (hostId: string | null) => void
+  setComposerTargetRepo: (repo: ConnectRemoteRepo | null) => void
+  clearError: () => void
+  initialize: () => Promise<void>
+  refresh: () => Promise<void>
+  signInDevOrToken: (input: { githubToken?: string; devLogin?: string }) => Promise<boolean>
+  signInViaSystemBrowser: () => Promise<boolean>
+  signOut: () => Promise<void>
+  linkCurrentHost: (options?: {
+    displayName?: string
+    e2eeOnly?: boolean
+    workspaceRoot?: string
+  }) => Promise<boolean>
+  unlinkCurrentHost: () => Promise<void>
+  updateCurrentHostSettings: (input: {
+    displayName?: string
+    e2eeOnly?: boolean
+    workspaceRoot?: string
+    connectUrl?: string
+  }) => Promise<void>
+  approvePendingHost: (requestId: string, code: string) => Promise<boolean>
+  removeFleetHost: (hostId: string) => Promise<void>
+}
+
+async function syncFleetIntoSavedHosts(hosts: readonly FleetHostRecord[]): Promise<void> {
+  const store = savedHostsStore()
+  const now = Date.now()
+  for (const h of hosts) {
+    try {
+      await store.upsertHost(
+        {
+          id: h.hostId,
+          displayName: h.displayName,
+          publicSpki: h.publicSpki,
+          generation: 1
+        },
+        h.routes,
+        now
+      )
+    } catch {
+      // Ignore pinned key mismatch on stale entries; surfaced at connect time.
+    }
+  }
+}
+
+function extractErrorState(err: unknown): {
+  error: string
+  quotaExceeded: TroupeConnectState['quotaExceeded']
+} {
+  const code = (err as { code?: string } | null)?.code
+  const msg = err instanceof Error ? err.message : String(err)
+  if (code === 'HOST_LIMIT_EXCEEDED') {
+    const details = (err as ConnectApiError).details
+    return {
+      error: msg,
+      quotaExceeded: {
+        plan: typeof details?.plan === 'string' ? details.plan : 'free',
+        maxHosts: typeof details?.maxHosts === 'number' ? details.maxHosts : 3,
+        activeHosts: typeof details?.activeHosts === 'number' ? details.activeHosts : 3,
+        message: msg
+      }
+    }
+  }
+  return { error: msg, quotaExceeded: null }
+}
+
+/**
+ * A sign-in succeeded only if its session is still the store's once the
+ * follow-up refresh returns: sign-out, a server change or a refused refresh
+ * during it took the session away.
+ */
+function ownsSession(gen: number, session: ConnectPersistedSession): boolean {
+  return (
+    gen === authGeneration &&
+    useTroupeConnectStore.getState().session?.sessionToken === session.sessionToken
+  )
+}
+
+export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
+  initialized: false,
+  loading: false,
+  linkingHost: false,
+  connectUrl: normalizeConnectServerUrl(DEFAULT_CONNECT_URL),
+  meta: null,
+  session: null,
+  entitlement: null,
+  fleetHosts: [],
+  pendingRequests: [],
+  githubRepos: [],
+  hostStatus: null,
+  error: null,
+  quotaExceeded: null,
+  composerTargetHostId: null,
+  composerTargetRepo: null,
+
+  setConnectUrl: (url) => {
+    const normalized = normalizeConnectServerUrl(url)
+    const prevUrl = get().connectUrl
+    const session = get().session
+    if ((session && session.connectUrl !== normalized) || prevUrl !== normalized) {
+      ++authGeneration
+      savePersistedConnectSession(null)
+      set({
+        loading: false,
+        connectUrl: normalized,
+        session: null,
+        entitlement: null,
+        fleetHosts: [],
+        pendingRequests: [],
+        githubRepos: [],
+        error: null,
+        quotaExceeded: null,
+        composerTargetHostId: null,
+        composerTargetRepo: null
+      })
+      return
+    }
+    set({ connectUrl: normalized })
+  },
+
+  setComposerTargetHostId: (hostId) => set({ composerTargetHostId: hostId }),
+  setComposerTargetRepo: (repo) => set({ composerTargetRepo: repo }),
+  clearError: () => set({ error: null, quotaExceeded: null }),
+
+  initialize: async () => {
+    if (get().initialized) {
+      await get().refresh()
+      return
+    }
+    const fromHash = consumeConnectSessionFragment()
+    const persisted = fromHash ?? loadPersistedConnectSession()
+    set({
+      initialized: true,
+      session: persisted,
+      connectUrl: persisted?.connectUrl ?? get().connectUrl
+    })
+    await get().refresh()
+  },
+
+  refresh: async () => {
+    const gen = authGeneration
+    const seq = ++refreshSeq
+    const storeSessionAtStart = get().session
+    const session = storeSessionAtStart ?? loadPersistedConnectSession()
+    const tokenAtStart = storeSessionAtStart
+      ? storeSessionAtStart.sessionToken
+      : (session?.sessionToken ?? null)
+    const hadStoreSessionAtStart = storeSessionAtStart !== null
+    const isStale = (): boolean => {
+      if (gen !== authGeneration) return true
+      if (seq < refreshFloor) return true
+      const currentToken = get().session?.sessionToken ?? null
+      if (hadStoreSessionAtStart) return currentToken !== tokenAtStart
+      return currentToken !== null && currentToken !== tokenAtStart
+    }
+
+    set({ loading: true })
+    const currentUrl = get().connectUrl
+
+    const [meta, hostStatus, hostRepos] = await Promise.all([
+      fetchConnectMeta(session?.connectUrl ?? currentUrl).catch(() => null),
+      fetchHostConnectStatus().catch(() => null),
+      fetchActiveHostGithubRepos().catch(() => null)
+    ])
+
+    if (isStale()) return
+
+    let fleetHosts: FleetHostRecord[] = get().fleetHosts
+    let pendingRequests: PendingHeadlessHostRequest[] = []
+    let entitlement: ConnectEntitlement | null = get().entitlement
+    let updatedSession = session
+    let remoteRepos: ConnectRemoteRepo[] = []
+    let unauthorized = false
+
+    if (session) {
+      try {
+        const [fleet, repos] = await Promise.all([
+          fetchConnectFleet(session),
+          fetchConnectGithubRepos(session).catch(() => [])
+        ])
+        if (isStale()) return
+        fleetHosts = fleet.hosts
+        pendingRequests = fleet.pendingRequests
+        entitlement = fleet.entitlement
+        remoteRepos = repos
+        updatedSession = {
+          ...session,
+          issuerPublicSpki: fleet.issuerPublicSpki,
+          user: fleet.user
+        }
+        savePersistedConnectSession(updatedSession)
+        await syncFleetIntoSavedHosts(fleet.hosts)
+        if (isStale()) return
+      } catch (err) {
+        if (isStale()) return
+        if ((err as { code?: string } | null)?.code === 'UNAUTHORIZED') {
+          unauthorized = true
+          savePersistedConnectSession(null)
+          updatedSession = null
+          fleetHosts = []
+          entitlement = null
+        }
+      }
+    } else {
+      fleetHosts = []
+      entitlement = null
+    }
+
+    if (isStale()) return
+
+    // Merge Connect GitHub repos with any local host repos so the picker works
+    // both signed-in and local-only.
+    const mergedMap = new Map<string, ConnectRemoteRepo>()
+    for (const r of remoteRepos) {
+      mergedMap.set(r.fullName.toLowerCase(), r)
+    }
+    if (hostRepos?.repos) {
+      for (const hr of hostRepos.repos) {
+        const key = hr.fullName.toLowerCase()
+        if (!mergedMap.has(key)) {
+          mergedMap.set(key, {
+            fullName: hr.fullName,
+            owner: hr.owner,
+            name: hr.name,
+            defaultBranch: hr.defaultBranch,
+            private: hr.isPrivate,
+            description: hr.description
+          })
+        }
+      }
+    }
+
+    const currentTargetHostId = get().composerTargetHostId
+    const nextComposerTargetHostId =
+      unauthorized ||
+      (currentTargetHostId !== null && !fleetHosts.some((h) => h.hostId === currentTargetHostId))
+        ? null
+        : currentTargetHostId
+    const nextComposerTargetRepo = unauthorized ? null : get().composerTargetRepo
+
+    // This is now the newest published fleet; older in-flight reads are stale.
+    refreshFloor = Math.max(refreshFloor, seq)
+    set({
+      loading: false,
+      meta,
+      hostStatus,
+      session: updatedSession,
+      entitlement,
+      fleetHosts,
+      pendingRequests,
+      githubRepos: [...mergedMap.values()],
+      composerTargetHostId: nextComposerTargetHostId,
+      composerTargetRepo: nextComposerTargetRepo
+    })
+  },
+
+  signInDevOrToken: async (input) => {
+    const gen = ++authGeneration
+    set({ loading: true, error: null, quotaExceeded: null })
+    try {
+      const { session, entitlement } = await signInWithTokenOrDev(get().connectUrl, input)
+      if (gen !== authGeneration) {
+        savePersistedConnectSession(get().session)
+        return false
+      }
+      set({ session, entitlement, loading: false })
+      await get().refresh()
+      return ownsSession(gen, session)
+    } catch (err) {
+      if (gen === authGeneration) {
+        set({ loading: false, ...extractErrorState(err) })
+      }
+      return false
+    }
+  },
+
+  signInViaSystemBrowser: async () => {
+    const gen = ++authGeneration
+    const connectUrl = get().connectUrl
+    set({ loading: true, error: null, quotaExceeded: null })
+    try {
+      const { pollId, pollSecret, startUrl } = await startDesktopGithubSignInPoll(connectUrl)
+      if (gen !== authGeneration) return false
+      const opened = await openerApi.openUrlWithSystemBrowser(startUrl)
+      if (!opened.success) {
+        if (gen === authGeneration) {
+          set({ loading: false, error: opened.error })
+        }
+        return false
+      }
+      const { session, entitlement } = await pollDesktopGithubSignIn(connectUrl, pollId, pollSecret)
+      if (gen !== authGeneration) {
+        savePersistedConnectSession(get().session)
+        return false
+      }
+      set({ session, entitlement, loading: false })
+      await get().refresh()
+      return ownsSession(gen, session)
+    } catch (err) {
+      if (gen === authGeneration) {
+        set({ loading: false, ...extractErrorState(err) })
+      }
+      return false
+    }
+  },
+
+  signOut: async () => {
+    ++authGeneration
+    // The account's repositories leave the Composer picker now; the refresh
+    // below brings back the ones the active host provides on its own.
+    set({
+      loading: false,
+      session: null,
+      entitlement: null,
+      fleetHosts: [],
+      pendingRequests: [],
+      githubRepos: [],
+      quotaExceeded: null,
+      error: null,
+      composerTargetHostId: null,
+      composerTargetRepo: null
+    })
+    await signOutFromConnect()
+    await get().refresh()
+  },
+
+  linkCurrentHost: async (options) => {
+    const session = get().session
+    if (!session) {
+      set({ error: 'Sign in with GitHub first to link this computer.' })
+      return false
+    }
+    set({ linkingHost: true, error: null, quotaExceeded: null })
+    try {
+      const status = await linkThisHostToConnect({
+        sessionToken: session.sessionToken,
+        connectUrl: session.connectUrl,
+        displayName: options?.displayName,
+        e2eeOnly: options?.e2eeOnly,
+        workspaceRoot: options?.workspaceRoot
+      })
+      set({ hostStatus: status, linkingHost: false })
+      await get().refresh()
+      return true
+    } catch (err) {
+      set({ linkingHost: false, ...extractErrorState(err) })
+      return false
+    }
+  },
+
+  unlinkCurrentHost: async () => {
+    set({ linkingHost: true, error: null })
+    try {
+      const status = await unlinkThisHostFromConnect()
+      set({ hostStatus: status, linkingHost: false })
+      await get().refresh()
+    } catch (err) {
+      set({ linkingHost: false, ...extractErrorState(err) })
+    }
+  },
+
+  updateCurrentHostSettings: async (input) => {
+    set({ error: null })
+    try {
+      const status = await updateThisHostConnectSettings(input)
+      set({ hostStatus: status })
+      await get().refresh()
+    } catch (err) {
+      set(extractErrorState(err))
+    }
+  },
+
+  approvePendingHost: async (requestId, code) => {
+    const session = get().session
+    if (!session) return false
+    set({ error: null, quotaExceeded: null })
+    try {
+      await approveHeadlessHostRequest(session, requestId, code)
+      await get().refresh()
+      return true
+    } catch (err) {
+      set(extractErrorState(err))
+      return false
+    }
+  },
+
+  removeFleetHost: async (hostId) => {
+    const session = get().session
+    if (!session) return
+    try {
+      await deleteConnectFleetHost(session, hostId)
+      invalidateInFlightRefreshes()
+      const nextHosts = get().fleetHosts.filter((h) => h.hostId !== hostId)
+      const currentTarget = get().composerTargetHostId
+      set({
+        fleetHosts: nextHosts,
+        composerTargetHostId:
+          currentTarget !== null && !nextHosts.some((h) => h.hostId === currentTarget)
+            ? null
+            : currentTarget
+      })
+      await get().refresh()
+    } catch (err) {
+      set(extractErrorState(err))
+    }
+  }
+}))

@@ -4,14 +4,16 @@ import {
   type WsRequestType
 } from '@shared/types/web-protocol.types'
 import { randomUUID } from '@/lib/uuid'
-import { resolveWsUrl } from './acp-transport'
+import { getAcpTransport, resolveWsUrl } from './acp-transport'
 import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/host-offline'
+import type { AcpTransport } from './acp-transport/types'
 import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
 import {
   isSamePageOrigin,
   resolveActiveHostBaseUrl,
   resolveActiveHostWsUrl
 } from './active-host-route'
+import { getActiveRemoteRoute, subscribeActiveRemoteRoute } from './active-remote-route'
 import { getAuthRecoveryGeneration } from './auth-recovery-generation'
 import { buildDeviceCredentialPayload, SocketChallengeWaiter } from './device-auth'
 import {
@@ -24,7 +26,9 @@ import {
 } from './device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from './host-context'
 import { logFrontendError } from './log-api'
+import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedFleetLobbyActive, isHostedWebClient } from './troupe-connect/hosted-mode'
 import { flagDeviceWaiting, flagWebAuthUnauthorized } from './web-auth-gate'
 import { getWebAuthToken } from './web-auth-token'
 import { buildAuthenticatePayload, getDeviceId } from './web-client-identity'
@@ -47,6 +51,16 @@ interface PendingRequest {
  * matched by correlation id. The connect promise settles only after the
  * `auth_required` → `authenticate` handshake completes.
  */
+/**
+ * Whether the selected saved host's winning base is one of its relay routes,
+ * per (host, base), so a request does not read IndexedDB every time. Cleared
+ * when the active remote route changes.
+ */
+let relayVerdict: { hostId: string; base: string; usesRelay: boolean } | null = null
+subscribeActiveRemoteRoute(() => {
+  relayVerdict = null
+})
+
 export class WebStoreSocket {
   private socket: WebSocket | null = null
   private authed = false
@@ -89,6 +103,7 @@ export class WebStoreSocket {
   private readonly deviceId: string | undefined
   private readonly authToken: () => string | null
   private readonly keepAliveMs: number
+  private readonly hasExplicitCarrier: boolean
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(opts?: {
@@ -98,6 +113,7 @@ export class WebStoreSocket {
     authToken?: () => string | null
     keepAliveMs?: number
   }) {
+    this.hasExplicitCarrier = Boolean(opts?.url || opts?.WebSocketImpl)
     this.deviceId = opts?.deviceId
     this.authToken = opts?.authToken ?? (() => getWebAuthToken() ?? 'dev')
     this.keepAliveMs = opts?.keepAliveMs ?? 0
@@ -165,7 +181,67 @@ export class WebStoreSocket {
     return this.deviceHalted.err
   }
 
+  /**
+   * The ACP transport when persistence must ride its socket: on the hosted
+   * client, and on any web build whose selected host is reached through a
+   * Connect relay (the relay serves `/v1/relay/{hostId}/ws`, never root `/ws`).
+   */
+  private async sharedCarrier(): Promise<AcpTransport | null> {
+    if (this.hasExplicitCarrier) return null
+    const hosted = isHostedWebClient()
+    if (hosted && isHostedFleetLobbyActive()) {
+      throw { code: 'HOST_OFFLINE', message: 'no host selected' } satisfies StoreError
+    }
+    if (!hosted && !(await this.selectedHostUsesRelay())) return null
+    const transport = getAcpTransport()
+    return transport.callHostWs ? transport : null
+  }
+
+  private async selectedHostUsesRelay(): Promise<boolean> {
+    if (isTauriContext()) return false
+    const remote = getActiveRemoteRoute()
+    if (remote) return remote.route.kind === 'relay'
+    const activeId = getActiveHostId()
+    if (activeId === 'local') return false
+    const base = normalizeRouteUrl((await resolveActiveHostBaseUrl()) ?? '')
+    if (!base) return false
+    if (relayVerdict?.hostId === activeId && relayVerdict.base === base) {
+      return relayVerdict.usesRelay
+    }
+    const host = await savedHostsStore().getHost(activeId)
+    const usesRelay =
+      host?.routes.some(
+        (route) => route.kind === 'relay' && normalizeRouteUrl(route.url) === base
+      ) ?? false
+    if (getActiveHostId() === activeId) relayVerdict = { hostId: activeId, base, usesRelay }
+    return usesRelay
+  }
+
+  private async connectSharedCarrier(transport: AcpTransport): Promise<void> {
+    await transport.connect()
+    const hostId = transport.getAuthenticatedHostId?.() ?? null
+    const deviceId = transport.getAuthenticatedDeviceId?.() ?? null
+    if (
+      !this.authed ||
+      hostId !== this._authenticatedHostId ||
+      deviceId !== this._authenticatedDeviceId
+    ) {
+      this._authEpoch += 1
+    }
+    this._authenticatedHostId = hostId
+    this._authenticatedDeviceId = deviceId
+    this._authenticatedSignedDevice = deviceId !== null
+    this._allowPageToken = false
+    this.authed = true
+  }
+
   async connect(): Promise<void> {
+    const shared = await this.sharedCarrier()
+    if (shared) return this.connectSharedCarrier(shared)
+    return this.connectOwnSocket()
+  }
+
+  private async connectOwnSocket(): Promise<void> {
     if (this.halted) throw this.halted
     const deviceHalt = this.activeDeviceHalt()
     if (deviceHalt) throw deviceHalt
@@ -201,7 +277,13 @@ export class WebStoreSocket {
   }
 
   async request<T>(type: WsRequestType, payload: unknown): Promise<T> {
-    await this.connect()
+    // One carrier decision for dispatch: `connect()` would decide again, and a
+    // relay adopted in between would leave this request on an unopened socket.
+    const shared = await this.sharedCarrier()
+    if (shared?.callHostWs) {
+      return shared.callHostWs<T>(type, (payload ?? {}) as Record<string, unknown>)
+    }
+    await this.connectOwnSocket()
     return new Promise<T>((resolve, reject) => {
       const id = randomUUID()
       const frame: WsRequest = { id, type, payload }

@@ -26,7 +26,41 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 61] = [
+pub const APP: [Entry; 64] = [
+    // Troupe Connect: the page is listed, but this client draws its rows in the Rune Connect PR.
+    on(
+        e(
+            "troupe-connect",
+            "Troupe Connect account",
+            "Sign in with GitHub to reach your connected computers and repos.",
+            &["troupe connect", "connect", "remote", "relay", "github", "cloud", "computers", "fleet"],
+            Some("troupe-connect-account"),
+        ),
+        Runtime::Unported,
+    ),
+    on(
+        e(
+            "troupe-connect",
+            "Include this computer in Troupe Connect",
+            "Let your signed-in browsers and phones open this computer directly.",
+            &["troupe connect", "link computer", "remote access", "zero qr", "host"],
+            Some("troupe-connect-this-computer"),
+        ),
+        Runtime::Unported,
+    ),
+    inside(
+        on(
+            e(
+                "troupe-connect",
+                "End-to-end encrypted relay only",
+                "Carry every remote message over P-256 + AES-256-GCM relay sockets.",
+                &["troupe connect", "e2ee", "encrypted", "relay", "privacy", "security"],
+                Some("setting-troupe-connect-e2ee-only"),
+            ),
+            Runtime::Unported,
+        ),
+        "troupe-connect-advanced",
+    ),
     // Troupe MCP
     e(
         "troupe-mcp",

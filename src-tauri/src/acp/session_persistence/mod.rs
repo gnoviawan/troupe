@@ -1386,15 +1386,18 @@ impl SessionPersistence {
     /// one is still live, delete the on-disk session directory, drop the
     /// catalog entry, and refresh the index. Unknown ids surface as
     /// [`SessionPersistenceError::SessionNotFound`].
-    /// Set a user-chosen title on a quick chat. Project chats are refused.
-    /// The source is [`TitleSource::LocalAlias`], which later agent titles cannot replace.
+    /// Set a user-chosen title on a chat: a project chat or a quick chat.
+    /// The source is [`TitleSource::LocalAlias`], which later agent and
+    /// background-generated titles cannot replace.
     pub async fn set_local_alias(
         &self,
         session_id: &str,
         raw_title: &str,
     ) -> Result<SessionMetadata> {
-        let title = normalize_title(raw_title);
-        if title == "Untitled Chat" {
+        // Taken as typed: a user's "Title: Q4" or "What should we do?" is
+        // the title they chose, not an agent preamble to strip.
+        let title = normalize_alias(raw_title);
+        if title.is_empty() {
             return Err(SessionPersistenceError::Io(io::Error::other(
                 "title must not be empty",
             )));
@@ -1409,18 +1412,16 @@ impl SessionPersistence {
         };
         let previous = {
             let mut metadata = entry.lock();
-            if metadata.kind != SessionKind::Quick {
-                return Err(SessionPersistenceError::Io(io::Error::other(
-                    "local rename is only available for quick chats",
-                )));
-            }
             let previous = (metadata.title.clone(), metadata.title_source.clone());
             metadata.title = Some(title);
             metadata.title_source = Some(TitleSource::LocalAlias);
             metadata.last_activity_at = now_millis();
             previous
         };
-        drop(registration);
+        // Held until the alias is on disk: `reopen_writer` installs a new
+        // catalog entry under this lock, and `persist_mark_inline` skips an
+        // entry that is no longer the catalog's. Released earlier, a resume in
+        // between would drop the write while the rename still reported success.
         let write_error = match self.runtime(session_id) {
             Ok(runtime) => {
                 if self
@@ -1451,9 +1452,18 @@ impl SessionPersistence {
             metadata.title_source = previous.1;
             return Err(error);
         }
-        self.persist_index().await?;
+        drop(registration);
+        // The session's own metadata now holds the alias, and `recover()`
+        // rebuilds `sessions.json` from it. A failed index write must not
+        // report a rename that is already durable as refused.
+        if let Err(error) = self.persist_index().await {
+            log::warn!(
+                "[chat-rename] index refresh failed after a durable rename session_id={} error={error}",
+                crate::logging::redact_session_id(session_id)
+            );
+        }
         log::info!(
-            "[quick-chat] renamed session_id={}",
+            "[chat-rename] renamed session_id={}",
             crate::logging::redact_session_id(session_id)
         );
         self.metadata(session_id)
@@ -2833,3 +2843,5 @@ mod store_hygiene_tests;
 mod before_page_tests;
 #[cfg(test)]
 mod tail_scan_tests;
+#[cfg(test)]
+mod rename_tests;

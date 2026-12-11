@@ -1142,7 +1142,9 @@ export function mergeSessionIndexEntries(
             // title on every refetch. Keep the host title when ours is a
             // placeholder and theirs is real; a real local rename still wins.
             title:
-              isUntitledTitle(entry.title) && !isUntitledTitle(hostEntry.title)
+              isUntitledTitle(entry.title) &&
+              entry.localAlias !== true &&
+              !isUntitledTitle(hostEntry.title)
                 ? hostEntry.title
                 : entry.title
           }
@@ -1152,7 +1154,9 @@ export function mergeSessionIndexEntries(
         // and the host cannot know yet: the host titles a chat only once its
         // first prompt is durable (a promoted warm session registers
         // untitled), and its index omits `turnActive`.
-        const keepTitle = isUntitledTitle(hostEntry.title)
+        // A title the user chose (`localAlias`) is never a placeholder, even
+        // when it reads "Untitled Chat 2": the host row's title wins then.
+        const keepTitle = isUntitledTitle(hostEntry.title) && hostEntry.localAlias !== true
         const keepTurn = entry.turnActive === true && hostEntry.turnActive === undefined
         // A locally-stamped/healed chain edge (switch just ran, or the
         // payload-install backfill covered a pre-feature chain) survives a

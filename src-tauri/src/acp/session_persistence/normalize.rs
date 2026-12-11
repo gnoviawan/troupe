@@ -719,6 +719,24 @@ pub(crate) fn normalize_title(text: &str) -> String {
     }
 }
 
+/// The longest user-chosen title, in characters. Longer input is cut, not
+/// marked with "…": the user typed every character they see.
+pub(crate) const MAX_ALIAS_CHARS: usize = 120;
+
+/// A user-chosen chat title (`LocalAlias`), taken as typed: the first
+/// non-blank line, trimmed, control characters dropped, at most
+/// [`MAX_ALIAS_CHARS`]. Unlike [`normalize_title`] it strips no "Title:"
+/// preamble and keeps "What should we do?". Empty when nothing is left.
+pub(crate) fn normalize_alias(text: &str) -> String {
+    let line = text
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let cleaned: String = line.chars().filter(|c| !c.is_control()).collect();
+    cleaned.trim().chars().take(MAX_ALIAS_CHARS).collect::<String>().trim_end().to_string()
+}
+
 pub(super) fn derive_title(payload: &Value) -> String {
     // Tool pills become their labels in the title only: automation
     // suggestions read `user_prompt_text` and must keep the instruction.

@@ -40,13 +40,15 @@ import {
   resolveActiveHostBaseUrl,
   resolveActiveHostWsUrl
 } from './active-host-route'
+import { getActiveRemoteRoute, getActiveRemoteWsUrl } from './active-remote-route'
 import { getAuthRecoveryGeneration } from './auth-recovery-generation'
 import {
   createWebCommandEditorTransport,
   type WebSessionRequestContext
 } from './command-editor-transport'
 import { forwardSessionExit, forwardSessionLifecycle } from './command-lifecycle/session-adapter'
-import { buildDeviceCredentialPayload, SocketChallengeWaiter } from './device-auth'
+import { buildDeviceCredentialPayload, type DeviceAuth, SocketChallengeWaiter } from './device-auth'
+import { recordDeviceEnrollment, recordDeviceRefusal } from './device-auth-persist'
 import {
   canUseDeviceSession,
   handleDeviceSessionRefusal,
@@ -67,6 +69,8 @@ import { isTauriContext } from './tauri-runtime'
 import { recoverLostRotation } from './terminal-claim-recovery'
 import { terminalCursorEpoch } from './terminal-cursor'
 import { trackTerminalKill } from './terminal-kill-requests'
+import { hasConnectSession } from './troupe-connect/client'
+import { createE2eeRelayWebSocket } from './troupe-connect/e2ee-ws'
 import { randomUUID } from './uuid'
 import { flagDeviceWaiting, flagWebAuthUnauthorized } from './web-auth-gate'
 import { getWebAuthToken } from './web-auth-token'
@@ -95,11 +99,14 @@ const RECONNECT_MAX_ATTEMPTS = 10
  * server's Ping interval and its Pong-timeout. Tunable. */
 const VISIBILITY_STALE_THRESHOLD_MS = 30_000
 
-export function resolveTerminalWsUrl(
-  locationLike: { protocol: string; host: string } = window.location
-): string {
-  const protocol = locationLike.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${protocol}//${locationLike.host}/terminal/ws`
+export function resolveTerminalWsUrl(locationLike?: { protocol: string; host: string }): string {
+  if (!locationLike) {
+    const remoteWs = getActiveRemoteWsUrl('/terminal/ws')
+    if (remoteWs) return remoteWs
+  }
+  const loc = locationLike ?? window.location
+  const protocol = loc.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${loc.host}/terminal/ws`
 }
 
 type Pending = {
@@ -469,9 +476,18 @@ export class WebTerminalClient {
     // Fast path: an already-open AND authenticated connection (the handshake
     // completed, so `connecting` is null) resolves immediately.
     if (this.socket?.readyState === this.WebSocketImpl.OPEN) return Promise.resolve()
-    const openSocketWithUrl = (targetUrl: string): Promise<void> =>
+    const openSocketWithUrl = (targetUrl: string, useDeviceChallengeAuth: boolean): Promise<void> =>
       new Promise<void>((resolve, reject) => {
-        const socket = new this.WebSocketImpl(targetUrl)
+        const remote = !this.explicitUrl ? getActiveRemoteRoute() : null
+        const isOffOriginTarget = !this.explicitUrl && !isSamePageOrigin(targetUrl)
+        const isRemoteTarget = Boolean(remote || isOffOriginTarget)
+        // A Troupe Connect relay route carries `/terminal/ws` inside the
+        // end-to-end encrypted relay channel pinned to the host's key.
+        const socket =
+          !this.explicitUrl && remote?.route.kind === 'relay' && targetUrl.includes('/v1/relay/')
+            ? createE2eeRelayWebSocket(targetUrl, remote.hostPublicSpki, this.WebSocketImpl)
+            : new this.WebSocketImpl(targetUrl)
+        let remoteDeviceAuth: DeviceAuth | null = null
         this.socket = socket
         this.authed = false
         this.challengeHostId = null
@@ -544,6 +560,13 @@ export class WebTerminalClient {
               timer: authTimer,
               resolve: (reply) => {
                 if (reply.success) {
+                  if (remoteDeviceAuth && reply.data && typeof reply.data === 'object') {
+                    void recordDeviceEnrollment(
+                      remoteDeviceAuth,
+                      reply.data as { credential?: string; device?: { id?: unknown } },
+                      'WebTerminalClient.handshake'
+                    )
+                  }
                   const approval = (reply.data as { device?: { approval?: unknown } } | undefined)
                     ?.device?.approval
                   if (signedHostId && approval === 'pending') {
@@ -605,6 +628,13 @@ export class WebTerminalClient {
                   this.finishConnect(socket, resolve)
                   return
                 }
+                if (remoteDeviceAuth && reply.code) {
+                  void recordDeviceRefusal(
+                    remoteDeviceAuth,
+                    reply.code,
+                    'WebTerminalClient.handshake'
+                  )
+                }
                 if (isDeviceTrustErrorCode(reply.code)) {
                   void handleDeviceSessionRefusal(
                     this.socket === socket ? this.challengeHostId : null,
@@ -642,6 +672,44 @@ export class WebTerminalClient {
           }
 
           const legacyToken = allowPageToken ? getWebAuthToken() : null
+          if (useDeviceChallengeAuth) {
+            // Remote and Troupe Connect routes wait for `authChallenge` and sign
+            // with the host-scoped DeviceAuth (which can mint a Connect
+            // enrollment grant) rather than sending the page's legacy token.
+            void (async () => {
+              try {
+                const challenge = await challengeWaiter.wait()
+                if (this.socket !== socket) return
+                if (!challenge) {
+                  this.failConnect(
+                    socket,
+                    reject,
+                    new Error('Device authentication challenge did not arrive')
+                  )
+                  return
+                }
+                const { DeviceAuth } = await import('./device-auth')
+                const auth = new DeviceAuth()
+                remoteDeviceAuth = auth
+                const payload = await auth.payload(challenge, null, isRemoteTarget)
+                if (this.socket !== socket || socket.readyState !== this.WebSocketImpl.OPEN) return
+                sendAuthenticate(payload, challenge.hostId)
+              } catch (err) {
+                if (this.socket !== socket) return
+                if (err instanceof Error && err.message === 'HostKeyChanged') {
+                  flagWebAuthUnauthorized('HostKeyChanged')
+                  this.haltDeviceHandshake(socket, reject, 'HostKeyChanged', 'HostKeyChanged')
+                  return
+                }
+                this.failConnect(
+                  socket,
+                  reject,
+                  err instanceof Error ? err : new Error(String(err))
+                )
+              }
+            })()
+            return
+          }
           if (!canUseDeviceSession()) {
             sendAuthenticate(buildAuthenticatePayload(legacyToken), null)
             return
@@ -729,14 +797,40 @@ export class WebTerminalClient {
         }
       })
     const attemptGen = ++this.connectGeneration
-    if (this.explicitUrl || getActiveHostId() === 'local') {
-      this.connecting = openSocketWithUrl(this.url)
+    const activeHostId = getActiveHostId()
+    const connectSessionPresent = !isTauriContext() && !this.explicitUrl && hasConnectSession()
+    if (this.explicitUrl || (activeHostId === 'local' && !connectSessionPresent)) {
+      this.connecting = openSocketWithUrl(this.url, false)
       return this.connecting
     }
     const attemptPromise = new Promise<void>((resolve, reject) => {
       this.connectingReject = reject
-      void resolveActiveHostWsUrl('/terminal/ws', this.url)
-        .then((targetUrl) => {
+      const resolveTargetAndCred = async (): Promise<{
+        targetUrl: string | null
+        useDeviceChallengeAuth: boolean
+      }> => {
+        const activeRemoteWs = !this.explicitUrl ? getActiveRemoteWsUrl('/terminal/ws') : null
+        const targetUrl =
+          activeRemoteWs ??
+          (activeHostId === 'local'
+            ? this.url
+            : await resolveActiveHostWsUrl('/terminal/ws', this.url))
+        if (!targetUrl) return { targetUrl: null, useDeviceChallengeAuth: false }
+        const pageToken = this.explicitUrl || isSamePageOrigin(targetUrl) ? getWebAuthToken() : null
+        if (pageToken || isTauriContext() || this.explicitUrl) {
+          return { targetUrl, useDeviceChallengeAuth: false }
+        }
+        // A Connect session can mint an enrollment grant, so the remote
+        // DeviceAuth path runs even before this browser holds a credential.
+        // The page's own host keeps its device-session handshake: it may not
+        // be linked to Connect, and then it cannot accept a grant.
+        return {
+          targetUrl,
+          useDeviceChallengeAuth: connectSessionPresent && !isSamePageOrigin(targetUrl)
+        }
+      }
+      void resolveTargetAndCred()
+        .then(({ targetUrl, useDeviceChallengeAuth }) => {
           if (this.disposed || this.connectGeneration !== attemptGen) {
             throw new Error(
               this.disposed ? 'Terminal client disposed' : 'Terminal connection superseded'
@@ -745,7 +839,7 @@ export class WebTerminalClient {
           if (!targetUrl) {
             throw new Error('Selected host has no usable route from this page')
           }
-          return openSocketWithUrl(targetUrl)
+          return openSocketWithUrl(targetUrl, useDeviceChallengeAuth)
         })
         .then(resolve, (error) => {
           if (this.connecting === attemptPromise) {

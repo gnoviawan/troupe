@@ -235,8 +235,10 @@ export function foldEntries(ix: SessionChainIndex): FoldedSessionEntry[] {
         .concat(entry)
       if (chain.length === 1) return entry
       const title =
-        [...chain].reverse().find((member) => !UNTITLED_PATTERN.test(member.title.trim()))?.title ??
-        entry.title
+        [...chain]
+          .reverse()
+          .find((member) => member.localAlias || !UNTITLED_PATTERN.test(member.title.trim()))
+          ?.title ?? entry.title
       return {
         ...entry,
         title,

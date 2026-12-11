@@ -4,6 +4,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ComuSection } from '@/components/settings/ComuPolicySettings'
 import { SettingsLayout } from '@/components/settings/SettingsLayout'
 import { SettingsWindow } from '@/components/settings/SettingsWindow'
+import { TroupeConnectSection } from '@/components/settings/troupe-connect/TroupeConnectSettings'
 import {
   queueAgentIdleWindowPush,
   useResetAppSettings,
@@ -169,6 +170,7 @@ export function AppPreferencesModal(): React.JSX.Element {
           <McpServersSection />
           <BrowserSection />
           <ComuSection />
+          <TroupeConnectSection />
           <TroupeMcpSection />
           <ShortcutsSection
             shortcuts={shortcuts}

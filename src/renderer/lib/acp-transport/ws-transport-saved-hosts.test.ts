@@ -28,6 +28,7 @@ import {
   setActiveHostId
 } from '../host-context'
 import { handlePushDeepLink, parsePushDeepLinkFromSearch } from '../push-deep-link'
+import { flagDeviceWaiting } from '../web-auth-gate'
 import { AcpTransportError } from './types'
 
 interface Frame {
@@ -52,6 +53,7 @@ class FakeHost {
   partialHostId?: string
   challengeHostId?: string
   authPayloads: Array<Record<string, unknown>> = []
+  approval = 'pending'
   hold = new Set<string>()
   private held: Array<{ conn: HostConn; id: string; type: string }> = []
 
@@ -132,6 +134,9 @@ class FakeHost {
                 : {})
           }
         })
+        return
+      case 'get_auth_status':
+        conn.emit({ id: frame.id, ok: true, payload: { approval: this.approval } })
         return
       case 'subscribe':
         conn.emit({
@@ -300,6 +305,117 @@ describe('WsAcpTransport saved-host routes', () => {
     expect(winnerSends[0].id).not.toBe(firstRouteSends[0].id)
 
     transport.dispose()
+  })
+
+  it('waits for approval on a raced route whose Connect grant is still pending, then adopts the approved socket', async () => {
+    const host = new FakeHost()
+    host.hostId = 'hostB'
+    const lan = route('http://192.168.1.20:8080', 'lan')
+    const savedHost: SavedHost = {
+      id: 'hostB',
+      displayName: 'Host One',
+      publicSpki: 'spki-1',
+      routes: [lan],
+      archived: false
+    }
+    const probe: RouteProbe<WebSocket> = async (candidate) => {
+      const socket = new ProbeSocket(host, candidate.url)
+      const pending = host.approval === 'pending'
+      return {
+        hostId: 'hostB',
+        connection: socket as unknown as WebSocket,
+        historyMode: 'live_only',
+        rawAuthReply: {
+          host: { id: 'hostB' },
+          device: { id: 'device-1', approval: pending ? 'pending' : 'approved' },
+          ...(pending ? { approvalCode: 'ABC-123' } : {})
+        }
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: ProbeSocket as unknown as typeof WebSocket,
+      savedHost,
+      routeProbe: probe
+    })
+
+    await expect(transport.connect()).rejects.toMatchObject({ code: 'DEVICE_PENDING' })
+    expect(flagDeviceWaiting).toHaveBeenCalledWith('ABC-123')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await until(() => host.conns[0].received.some((frame) => frame.type === 'get_auth_status'))
+    expect(host.conns[0].closedByClient).toBe(false)
+
+    // A second connect() while approval is pending keeps the polled socket
+    // instead of re-racing, closing it and restarting the poll.
+    const waitingFlags = vi.mocked(flagDeviceWaiting).mock.calls.length
+    await expect(transport.connect()).rejects.toMatchObject({ code: 'DEVICE_PENDING' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.conns).toHaveLength(1)
+    expect(host.conns[0].closedByClient).toBe(false)
+    expect(vi.mocked(flagDeviceWaiting).mock.calls.length).toBe(waitingFlags)
+
+    host.approval = 'approved'
+    await vi.advanceTimersByTimeAsync(1_000)
+    await until(() => host.conns[0].closedByClient)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await until(() => host.conns.length === 2)
+    await transport.connect()
+    expect(getActiveHostId()).toBe('hostB')
+    expect(transport.getConnectionState()).toBe('connected')
+    expect(transport.getAuthenticatedDeviceId()).toBe('device-1')
+
+    transport.dispose()
+  })
+
+  it('reconnects after a slow approval instead of counting the wait as host downtime', async () => {
+    setActiveHostId('hostB')
+    const host = new FakeHost()
+    host.hostId = 'hostB'
+    const savedHost: SavedHost = {
+      id: 'hostB',
+      displayName: 'Host One',
+      publicSpki: 'spki-1',
+      routes: [route('http://192.168.1.20:8080', 'lan')],
+      archived: false
+    }
+    const probe: RouteProbe<WebSocket> = async (candidate) => {
+      const socket = new ProbeSocket(host, candidate.url)
+      const pending = host.approval === 'pending'
+      return {
+        hostId: 'hostB',
+        connection: socket as unknown as WebSocket,
+        historyMode: 'live_only',
+        rawAuthReply: {
+          host: { id: 'hostB' },
+          device: { id: 'device-1', approval: pending ? 'pending' : 'approved' },
+          ...(pending ? { approvalCode: 'ABC-123' } : {})
+        }
+      }
+    }
+    // No explicit URL: the page-origin client that starts the unreachable clock.
+    const transport = new WsAcpTransport({
+      WebSocketImpl: ProbeSocket as unknown as typeof WebSocket,
+      savedHost,
+      routeProbe: probe
+    })
+    const states: string[] = []
+    transport.setConnectionStateListener((state) => states.push(state))
+    try {
+      await expect(transport.connect()).rejects.toMatchObject({ code: 'DEVICE_PENDING' })
+      // The owner approves well past the 10 s unreachable budget.
+      await vi.advanceTimersByTimeAsync(12_000)
+      host.approval = 'approved'
+      await vi.advanceTimersByTimeAsync(1_000)
+      await until(() => host.conns[0].closedByClient)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await until(() => host.conns.length === 2)
+      await transport.connect()
+      expect(transport.getConnectionState()).toBe('connected')
+      expect(states).not.toContain('host-offline')
+    } finally {
+      transport.dispose()
+      setActiveHostId('local')
+    }
   })
 
   it.each([

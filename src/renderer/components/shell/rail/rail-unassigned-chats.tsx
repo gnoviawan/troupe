@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { openNewQuickChat } from '@/components/chat/new-chat/open-new-chat'
 import { Chat, ChevronDown, ChevronRight, Plus } from '@/components/icons'
@@ -12,12 +12,11 @@ import {
   RAIL_SECTION_BUTTON_CLASS,
   RailSectionHeader
 } from '@/components/sidebar/rail-section-header'
-import { FIELD_FOCUS_CLASS, FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
+import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import type { SessionIndexEntry } from '@/lib/acp-history-persistence'
 import { olderChats, quickSessions, UNTITLED_HOST_TITLE } from '@/lib/acp-history-persistence'
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { leaveQuickChatView, openNoProjectHistoryChat } from '@/lib/no-project-chat'
-import { renameQuickChat } from '@/lib/quick-chat-rename'
 import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
@@ -27,6 +26,13 @@ import { logRailEvent } from '../shell-log'
 import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-menu-actions'
 import { useChatLiveState } from '../use-project-chats'
 import { RailChatMenu } from './rail-chat-menu'
+import {
+  isRenameKey,
+  RAIL_CHAT_ROW_ATTR,
+  type RailChatRename,
+  RailChatRenameField,
+  useRailChatRename
+} from './rail-chat-rename'
 import {
   RailChatGroup,
   RailChatItem,
@@ -81,14 +87,9 @@ interface ChatListProps {
   label: string
   openId: string | null
   peek?: boolean
-  rename?: boolean
-  editingId: string | null
-  draft: string
-  onDraft: (value: string) => void
+  /** The rename state; absent for a list that cannot rename (Older chats). */
+  rename?: RailChatRename
   onOpen: (id: string) => void
-  onRenameStart: (entry: ProjectChatEntry) => void
-  onRenameSave: (id: string) => void
-  onRenameCancel: () => void
   onRequestDelete: (entry: ProjectChatEntry) => void
 }
 
@@ -98,21 +99,15 @@ function ChatList({
   label,
   openId,
   peek = false,
-  rename = false,
-  editingId,
-  draft,
-  onDraft,
+  rename,
   onOpen,
-  onRenameStart,
-  onRenameSave,
-  onRenameCancel,
   onRequestDelete
 }: ChatListProps): React.JSX.Element {
   const collapsed = useRailCollapsed()
   const { onDelete: _deleteAfterConfirm, ...menuActions } = useChatRowMenuActions('')
   const entries = useMemo(() => chats.map(toEntry), [chats])
   const openIndex = entries.findIndex((entry) => entry.id === openId)
-  const showRenameField = (id: string): boolean => editingId === id && (!collapsed || peek)
+  const showRenameField = (id: string): boolean => rename?.editingId === id && (!collapsed || peek)
 
   return (
     <RailChatGroup
@@ -122,32 +117,21 @@ function ChatList({
     >
       <RailChatList aria-label={label}>
         {entries.map((entry, index) => (
-          <RailChatItem key={entry.id} index={index}>
-            {showRenameField(entry.id) ? (
-              <input
-                aria-label={`Rename ${entry.title}`}
-                className={cn(
-                  'mx-2 h-7.5 min-w-0 w-[calc(100%-1rem)] rounded-md border border-border bg-background px-2 text-xs text-foreground pointer-coarse:text-base',
-                  FIELD_FOCUS_CLASS
-                )}
-                value={draft}
-                ref={(node) => node?.focus()}
-                onChange={(event) => onDraft(event.target.value)}
-                onBlur={() => onRenameSave(entry.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') onRenameSave(entry.id)
-                  if (event.key === 'Escape') onRenameCancel()
-                }}
-              />
+          <RailChatItem
+            key={entry.id}
+            index={index}
+            keepShown={rename !== undefined && showRenameField(entry.id)}
+          >
+            {rename && showRenameField(entry.id) ? (
+              <RailChatRenameField id={entry.id} title={entry.title} rename={rename} />
             ) : (
               <UnassignedChatRow
                 entry={entry}
                 open={entry.id === openId}
                 collapsed={collapsed}
-                rename={rename}
                 menuActions={menuActions}
                 onOpen={onOpen}
-                onRenameStart={onRenameStart}
+                onRenameStart={rename?.onStart}
                 onRequestDelete={onRequestDelete}
               />
             )}
@@ -163,7 +147,6 @@ function UnassignedChatRow({
   entry,
   open,
   collapsed,
-  rename,
   menuActions,
   onOpen,
   onRenameStart,
@@ -172,10 +155,10 @@ function UnassignedChatRow({
   entry: ProjectChatEntry
   open: boolean
   collapsed: boolean
-  rename: boolean
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onOpen: (id: string) => void
-  onRenameStart: (entry: ProjectChatEntry) => void
+  /** Opens the inline rename field; absent when the chat cannot be renamed. */
+  onRenameStart?: (entry: ProjectChatEntry) => void
   onRequestDelete: (entry: ProjectChatEntry) => void
 }): React.JSX.Element {
   const { liveState } = useChatLiveState(entry.id)
@@ -185,7 +168,7 @@ function UnassignedChatRow({
     <RailChatMenu
       entry={entry}
       actions={menuActions}
-      onRename={rename ? onRenameStart : undefined}
+      onRename={onRenameStart}
       onRequestDelete={onRequestDelete}
       noProject
     >
@@ -199,7 +182,13 @@ function UnassignedChatRow({
             open={open}
             aria-label={statusWord ? `${entry.title}, ${statusWord}` : entry.title}
             onClick={() => onOpen(entry.id)}
+            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
+              if (onRenameStart && isRenameKey(event)) {
+                event.preventDefault()
+                onRenameStart(entry)
+                return
+              }
               if (!isContextMenuKey(event)) return
               event.preventDefault()
               openContextMenuFrom(event.currentTarget)
@@ -274,8 +263,14 @@ function UnassignedSection({
   const collapsed = useRailCollapsed()
   const [open, setOpen] = useState(!startClosed)
   const [peekOpen, setPeekOpen] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
+  const storedTitleOf = useCallback(
+    (id: string) => {
+      const chat = chats.find((entry) => entry.id === id)
+      return chat ? (chat.title ?? '') : undefined
+    },
+    [chats]
+  )
+  const renameState = useRailChatRename(storedTitleOf)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const openId = useQuickChatStore((state) => {
     if (state.view.mode !== 'chat') return null
@@ -295,34 +290,19 @@ function UnassignedSection({
     openNoProjectHistoryChat(id, readOnly ? 'older' : 'quick', 'rail.no-project-chats')
   }
 
-  const saveRename = (sessionId: string): void => {
-    setEditingId(null)
-    const previous = chats.find((chat) => chat.id === sessionId)?.title ?? ''
-    renameQuickChat(sessionId, draft, previous)
-  }
-
   const listProps = {
     chats,
     label,
     openId,
-    rename,
-    editingId,
-    draft,
-    onDraft: setDraft,
+    rename: rename ? renameState : undefined,
     onOpen,
-    onRenameStart: (entry: ProjectChatEntry) => {
-      setEditingId(entry.id)
-      setDraft(entry.title)
-    },
-    onRenameSave: saveRename,
-    onRenameCancel: () => setEditingId(null),
     onRequestDelete: (entry: ProjectChatEntry) => setDeleteId(entry.id)
   }
 
   const rows = open && chats.length > 0 ? <ChatList {...listProps} /> : null
   // A rename started from a collapsed icon has to stay in the expanded peek.
   const peek = open ? (
-    <RailHoverPanel open={peekOpen || editingId !== null} onOpenChange={setPeekOpen}>
+    <RailHoverPanel open={peekOpen || renameState.editingId !== null} onOpenChange={setPeekOpen}>
       <RailHoverPanelTrigger asChild>
         <div id={listId}>{rows}</div>
       </RailHoverPanelTrigger>

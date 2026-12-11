@@ -26,9 +26,11 @@ vi.mock('@/lib/log-api', () => ({
   logFrontendError: vi.fn(() => Promise.resolve())
 }))
 
+import { __resetActiveRemoteRouteForTesting, setActiveRemoteRoute } from '../active-remote-route'
 import {
   __resetServerCapabilityCache,
   getServerCapabilitySnapshot,
+  isStandaloneServer,
   primeServerCapability,
   retryServerRemotePolicy,
   serverAdmitsRemoteWrites,
@@ -322,6 +324,74 @@ describe('server write-admission capability cache (web branch)', () => {
       retryTimer: null,
       retryCount: 0
     })
+  })
+})
+
+describe('relay /health probe authentication (web branch)', () => {
+  beforeEach(() => {
+    __resetServerCapabilityCache()
+    __resetActiveRemoteRouteForTesting()
+    mockFetch.mockReset()
+    mockFetch.mockReturnValue(new Promise(() => {}))
+    setTauriContext(false)
+    localStorage.setItem(
+      'troupe.connect.session.v1',
+      JSON.stringify({ connectUrl: 'https://connect.example', sessionToken: 'tcs_abc' })
+    )
+  })
+
+  afterEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    __resetServerCapabilityCache()
+    localStorage.clear()
+  })
+
+  it('sends the Connect session header when the active route is a Connect relay', () => {
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+    __resetServerCapabilityCache()
+    mockFetch.mockClear()
+    primeServerCapability()
+    expect(mockFetch).toHaveBeenCalledWith('https://connect.example/v1/relay/host-1/health', {
+      method: 'GET',
+      headers: { 'X-Troupe-Connect-Authorization': 'Bearer tcs_abc' }
+    })
+  })
+
+  it('drops every capability of the previous host when the route changes', async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({
+        status: 'ok',
+        allowRemoteWrites: false,
+        caseInsensitivePaths: false,
+        standaloneServer: true,
+        remotePolicy: 'view-only'
+      })
+    )
+    primeServerCapability()
+    await flushMicrotasks()
+    expect(serverRemotePolicy()).toBe('view-only')
+    expect(serverPathsCaseInsensitive()).toBe(false)
+    expect(isStandaloneServer()).toBe(true)
+
+    mockFetch.mockReturnValue(new Promise(() => {}))
+    setActiveRemoteRoute({
+      hostId: 'host-2',
+      hostPublicSpki: 'spki',
+      route: { url: 'https://other.example', kind: 'direct' }
+    })
+    expect(serverRemotePolicy()).toBe('unresolved')
+    expect(serverPathsCaseInsensitive()).toBe(true)
+    expect(isStandaloneServer()).toBe(false)
+    expect(serverAdmitsRemoteWrites()).toBe(false)
+  })
+
+  it('keeps the same-origin /health probe unauthenticated', () => {
+    primeServerCapability()
+    expect(mockFetch).toHaveBeenCalledWith(`${window.location.origin}/health`, { method: 'GET' })
   })
 })
 

@@ -41,7 +41,13 @@ import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pai
 import { getJson } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
+import { isHostedFleetLobbyActive } from './troupe-connect/hosted-mode'
+import { readStoredConnectSession } from './troupe-connect/session-cache'
 import { setWebAuthToken } from './web-auth-token'
+
+function hasStoredConnectSession(): boolean {
+  return readStoredConnectSession() !== null
+}
 
 export type WebAuthGateStatus =
   | 'checking'
@@ -190,6 +196,14 @@ export function checkWebAuthGate(): void {
   if (!initialPairingConsumed && getInitialDevicePairing()) {
     initialPairingConsumed = true
     setState({ status: 'ok' })
+    return
+  }
+  if (hasStoredConnectSession()) {
+    setState({ status: 'ok' })
+    return
+  }
+  if (isHostedFleetLobbyActive()) {
+    setState({ status: 'unauthorized' })
     return
   }
   if (probeInFlight) return
@@ -496,4 +510,14 @@ export function flagDeviceAuthenticated(): void {
   probeInFlight = false
   probeGeneration += 1
   setState({ status: 'ok', submitting: false, approvalCode: null, reason: undefined })
+}
+
+/**
+ * Mark the web auth gate satisfied once the user signs into Troupe Connect,
+ * letting the `/ws` transport enroll this browser via a DPoP-bound `connectGrant`.
+ */
+export function satisfyWebAuthWithConnect(): void {
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'ok', submitting: false })
 }

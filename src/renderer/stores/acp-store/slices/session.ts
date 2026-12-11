@@ -2193,12 +2193,15 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
           launchingSessionIds: { ...s.launchingSessionIds, [sessionId]: true }
         }
       })
-      // Re-send the failed launch's first prompt: the optimistic user message
-      // is still in the transcript, and finalizeChatLaunch's hadOptimisticUser
-      // check skips the duplicate append (same as the original launch). A
-      // launch whose first turn was never painted (a GitHub hand-off) re-sends
-      // the recorded first turn instead (gh-1741). A launch without a first
-      // prompt relaunches without re-sending.
+      // Re-send the failed launch's first prompt. The recorded wire turn
+      // (`launchFirstTurnBlocks`) wins: a hand-off paints display text but
+      // sends that text plus its conversation context, and the transcript
+      // only holds the display copy. finalizeChatLaunch's hadOptimisticUser
+      // check skips the duplicate append, so the transcript keeps the display
+      // blocks. A launch whose first turn was never painted (a GitHub
+      // hand-off) also re-sends the recorded turn (gh-1741). Without a record
+      // (an older index row) the optimistic user message is re-sent. A launch
+      // without a first prompt relaunches without re-sending.
       const msgs = get().messages[sessionId] ?? []
       let lastUserBlocks: ContentBlock[] | null = null
       for (let i = msgs.length - 1; i >= 0; i--) {
@@ -2222,7 +2225,7 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
         // registry defaults.
         pending: failed.pendingLauncherOptions ?? null,
         initialText: null,
-        initialBlocks: lastUserBlocks ?? failed.launchFirstTurnBlocks ?? null,
+        initialBlocks: failed.launchFirstTurnBlocks ?? lastUserBlocks ?? null,
         adoptSession: (from, to) => {
           // A quick chat lives in the quick view, not a pane: the view (and
           // its route) follows the placeholder, as on its first launch.

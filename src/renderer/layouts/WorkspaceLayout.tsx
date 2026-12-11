@@ -7,7 +7,9 @@ import { OfflineHostScreen } from '@/components/OfflineHostScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
 import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
+import { HostedFleetLobby } from '@/components/settings/troupe-connect/HostedFleetLobby'
 import { ShellFrame } from '@/components/shell/ShellFrame'
+import { Button } from '@/components/ui/button'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
 import { useEditorPersistence } from '@/hooks/use-editor-persistence'
@@ -37,13 +39,14 @@ import { WorkspaceLoadingScreen } from '@/layouts/workspace-layout/WorkspaceLoad
 import { WorkspaceMain } from '@/layouts/workspace-layout/WorkspaceMain'
 import { WorkspaceModals } from '@/layouts/workspace-layout/WorkspaceModals'
 import { startCanvasGateway } from '@/lib/canvas-gateway'
-import { getActiveHostId } from '@/lib/host-context'
+import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { LOCAL_HOST_ID } from '@/lib/host-management'
 import {
   getPendingOfflineCachedChat,
   subscribePendingOfflineCachedChat
 } from '@/lib/push-deep-link'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { isHostedFleetLobbyActive, isHostedWebClient } from '@/lib/troupe-connect/hosted-mode'
 import { useWebAuthGate } from '@/lib/web-auth-gate'
 import { isWorkspaceRoutePath } from '@/lib/workspace-route'
 import { useShownConnectionStore } from '@/stores/connection-status-store'
@@ -58,6 +61,23 @@ import {
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useTerminals } from '@/stores/terminal-store'
 import { useActiveTab, useWorkspaceStore } from '@/stores/workspace-store'
+
+function HostedReturnToFleetBar(): React.JSX.Element | null {
+  if (!isHostedWebClient() || getActiveHostId() === 'local') return null
+  return (
+    <div className="fixed bottom-6 inset-x-0 flex justify-center pointer-events-none z-50">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="pointer-events-auto"
+        onClick={() => switchHost('local')}
+      >
+        Switch computer
+      </Button>
+    </div>
+  )
+}
 
 export default function WorkspaceLayout(): React.JSX.Element {
   const location = useLocation()
@@ -261,19 +281,36 @@ export default function WorkspaceLayout(): React.JSX.Element {
     else if (controlChannel === 'connected') setLoadedOfflineLatched(false)
   }, [hostUnreachable, controlChannel])
 
+  if (isHostedFleetLobbyActive()) {
+    if (webAuthGate.status === 'unauthorized') {
+      return <WebTokenGateScreen />
+    }
+    return <HostedFleetLobby />
+  }
+
   // Show loading state while projects are loading.
   if (!isLoaded) {
     if (webAuthGate.status === 'policy-off') {
       return <RemotePolicyOffScreen />
     }
     if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
-      return <DevicePendingScreen />
+      return (
+        <>
+          <DevicePendingScreen />
+          <HostedReturnToFleetBar />
+        </>
+      )
     }
     // #854: a token-gated server refusing our (absent/rotated) token shows
     // the token-entry screen INSTEAD of the Loading state — the missing UX
     // that made the web client hang forever on an installed PWA.
     if (webAuthGate.status === 'unauthorized') {
-      return <WebTokenGateScreen />
+      return (
+        <>
+          <WebTokenGateScreen />
+          <HostedReturnToFleetBar />
+        </>
+      )
     }
     const offlineFallbackHostId = !isTauriContext()
       ? pendingOfflineChat && pendingOfflineChat.hostId !== LOCAL_HOST_ID
@@ -285,7 +322,20 @@ export default function WorkspaceLayout(): React.JSX.Element {
       (offlineScreenLatched && !isTauriContext() && activeHostId !== LOCAL_HOST_ID) ||
       offlineFallbackHostId
     ) {
-      return <OfflineHostScreen hostId={offlineFallbackHostId ?? activeHostId} />
+      return (
+        <>
+          <OfflineHostScreen hostId={offlineFallbackHostId ?? activeHostId} />
+          <HostedReturnToFleetBar />
+        </>
+      )
+    }
+    if (isHostedWebClient() && activeHostId !== 'local') {
+      return (
+        <div className="relative h-full w-full">
+          <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
+          <HostedReturnToFleetBar />
+        </div>
+      )
     }
     return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
   }
@@ -365,6 +415,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
         ) : (
           <DevicePendingScreen />
         )}
+        <HostedReturnToFleetBar />
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )
@@ -375,18 +426,32 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // preserve, so the offline screen simply replaces it.
   const offlineOverlay = hostUnreachable || loadedOfflineLatched
   if (offlineOverlay && (onboarding.state === 'pending' || onboarding.state === 'show')) {
-    return <OfflineHostScreen hostId={activeHostId} />
+    return (
+      <>
+        <OfflineHostScreen hostId={activeHostId} />
+        <HostedReturnToFleetBar />
+      </>
+    )
   }
 
   // First run replaces the shell on every surface, after the token screen and
   // before the phone branch. It mounts no canvas layer: with no projects
   // there is no canvas to keep alive.
   if (onboarding.state === 'pending') {
-    return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
+    return (
+      <>
+        <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
+        <HostedReturnToFleetBar />
+      </>
+    )
   }
   if (onboarding.state === 'show') {
     return <Onboarding onClose={onboarding.close} />
   }
+
+  const showHostedDisconnectBar =
+    isHostedWebClient() &&
+    (offlineOverlay || controlChannel === 'host-offline' || controlChannel === 'disconnected')
 
   const shell = isMobileWebShell ? (
     <MobileWorkspaceShell
@@ -444,6 +509,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
     <>
       <div className={offlineOverlay ? 'hidden' : 'contents'}>{shell}</div>
       {offlineOverlay ? <OfflineHostScreen hostId={activeHostId} /> : null}
+      {showHostedDisconnectBar && <HostedReturnToFleetBar />}
       <CanvasMountLayer key="canvas-mount-layer" />
     </>
   )

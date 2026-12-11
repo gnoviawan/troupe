@@ -65,6 +65,7 @@ function RouteFallback(): React.JSX.Element {
 
 import { isWindows } from '@/lib/platform'
 import { isTauriContext, primeServerCapability } from '@/lib/tauri-runtime'
+import { consumeConnectSessionFragment } from '@/lib/troupe-connect/client'
 import { getWebAuthToken } from '@/lib/web-auth-token'
 import { ensureClientIdentity } from '@/lib/web-client-identity'
 import { checkWebSetupGate } from '@/lib/web-setup-gate'
@@ -85,6 +86,7 @@ import { usePushDeepLink } from './hooks/use-push-deep-link'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
+import { useTroupeConnectBoot } from './hooks/use-troupe-connect-boot'
 import { useAppliedUiZoomSync } from './hooks/use-ui-zoom'
 import { useUpdateCheck } from './hooks/use-updater'
 import { useVisibilityState } from './hooks/use-visibility-state'
@@ -234,6 +236,7 @@ function AppEffects(): null {
   // inert under prefers-reduced-motion. Wheel input only — touch, keyboard,
   // and scrollbar drags stay native. Mounted on both roots for parity.
   useSmoothWheelScroll()
+  useTroupeConnectBoot()
 
   // Notification permission is NOT requested at web load (issue #843):
   // `Notification.requestPermission()` outside a user gesture is blocked or
@@ -253,6 +256,7 @@ function AppEffects(): null {
 // `getWebAuthToken` persists the token and removes it from the URL in one
 // call; the module-scope call must stay above the router creation below.
 getWebAuthToken()
+consumeConnectSessionFragment()
 
 const router = createHashRouter(
   [

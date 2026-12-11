@@ -287,6 +287,8 @@ export interface SubagentSettingsInput {
 export type EmptySessionDelete = 'deleted' | 'kept' | 'absent'
 
 export interface AcpTransport {
+  /** Generic host `/ws` request bridge used by Troupe Connect and ensure-repo across desktop, LAN, and E2EE relay. */
+  callHostWs?<T>(type: string, payload?: Record<string, unknown>): Promise<T>
   installRegistryBinary(
     request: InstallAcpRegistryBinaryRequest
   ): Promise<InstallAcpRegistryBinaryOutcome>
@@ -569,7 +571,7 @@ export interface AcpTransport {
    * both leave no record.
    */
   deleteEmptySession?(sessionId: SessionId): Promise<EmptySessionDelete>
-  /** Quick-chat local rename. Sets the host `LocalAlias` title. */
+  /** Chat rename (project or quick). Sets the host `LocalAlias` title. */
   renameSession?(sessionId: SessionId, title: string): Promise<{ title?: string | null }>
   newSession(
     agentId: AgentId,

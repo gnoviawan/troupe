@@ -47,7 +47,7 @@ pub struct PhoneUi {
     /// Numbers the quick chat renames, so only the newest one rolls back.
     pub rename_seq: u64,
     /// Renames in flight: the newest request's number and the title the host last stored.
-    pub renaming: std::collections::HashMap<String, (u64, String)>,
+    pub renaming: std::collections::HashMap<String, (u64, crate::phone_recents::Confirmed)>,
 }
 
 pub(crate) fn glyph(name: &str) -> &'static rune::Icon {

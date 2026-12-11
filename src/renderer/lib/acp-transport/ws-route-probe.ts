@@ -11,7 +11,8 @@ import {
   WsEventTypeValues
 } from '@shared/types/generated/protocol'
 import type { RouteProbeResult } from '@/lib/route-racer'
-import { normalizeRouteUrl, type SavedHostRoute } from '@/lib/saved-hosts'
+import { routeEndpointBase, type SavedHostRoute } from '@/lib/saved-hosts'
+import { createE2eeRelayWebSocket } from '@/lib/troupe-connect/e2ee-ws'
 import { randomUUID } from '@/lib/uuid'
 import { AcpTransportError } from './types'
 
@@ -21,12 +22,12 @@ export type RouteAuthenticatePayloadFactory = (input: {
 }) => Record<string, unknown> | Promise<Record<string, unknown>>
 
 /** Convert a saved base route (`http(s)://host`) into its multiplexed socket URL. */
-export function socketUrlForRoute(route: SavedHostRoute): string | null {
-  const normalized = normalizeRouteUrl(route.url)
-  if (!normalized) return null
-  const url = new URL(normalized)
+export function socketUrlForRoute(route: SavedHostRoute, hostId?: string): string | null {
+  const endpointBase = routeEndpointBase(route, hostId)
+  if (!endpointBase) return null
+  const url = new URL(endpointBase)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  url.pathname = '/ws'
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/ws`
   url.search = ''
   url.hash = ''
   return url.toString()
@@ -84,7 +85,7 @@ export function probeWebSocketRoute(
     expectedPublicSpki?: string
   }
 ): Promise<RouteProbeResult<WebSocket>> {
-  const socketUrl = socketUrlForRoute(route)
+  const socketUrl = socketUrlForRoute(route, options.expectedHostId)
   if (!socketUrl) return Promise.reject(new Error('invalid route URL'))
   if (signal.aborted) {
     const reason = signal.reason instanceof Error ? signal.reason : new Error('route probe aborted')
@@ -93,7 +94,10 @@ export function probeWebSocketRoute(
   const Ctor = options.WebSocketImpl ?? WebSocket
 
   return new Promise((resolve, reject) => {
-    const ws = new Ctor(socketUrl)
+    const ws =
+      route.kind === 'relay' && options.expectedPublicSpki
+        ? createE2eeRelayWebSocket(socketUrl, options.expectedPublicSpki, Ctor)
+        : new Ctor(socketUrl)
     let settled = false
     let authRequestId: string | null = null
     let challenge: unknown | null = null
@@ -143,6 +147,7 @@ export function probeWebSocketRoute(
       resolve({
         hostId: fields.hostId,
         connection: ws,
+        rawAuthReply: payload,
         ...(fields.advertisedRoutes ? { advertisedRoutes: fields.advertisedRoutes } : {}),
         ...(fields.historyMode ? { historyMode: fields.historyMode } : {}),
         ...(fields.runtimePolicy ? { runtimePolicy: fields.runtimePolicy } : {})

@@ -38,23 +38,364 @@ import {
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/types'
 import { getActiveHostBaseUrl } from '../active-host-base'
+import {
+  type ActiveRemoteRouteState,
+  clearActiveRemoteDeviceSession,
+  getActiveRelayPlaintextHttp,
+  getActiveRemoteAuthHeaders,
+  getActiveRemoteHttpBase,
+  getActiveRemoteRoute,
+  getRemoteRouteConnectHeaders,
+  isActiveRemoteRoute,
+  noteRelayProbeUnreachable,
+  type RelayPlaintextHttp,
+  relayProbeBackingOff,
+  setActiveRelayPlaintextHttp,
+  setActiveRemoteDeviceSession
+} from '../active-remote-route'
 import { runCommand } from '../command-engine'
-import { deviceFetch } from '../device-session'
+import { awaitWithAbort, deviceFetch, SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
+import { authHeader } from '../web-auth-token'
 
 /**
  * Base URL for the web server. In web/remote mode returns the active saved
- * host's winning route when switched away from the page origin, else
- * `window.location.origin`. Returns the empty string under Tauri (desktop
- * build) so a misconfigured call fails fast rather than hitting a phantom origin.
+ * host's winning route (including Troupe Connect relay endpoint bases) when
+ * switched away from the page origin, else `window.location.origin`. Returns
+ * the empty string under Tauri (desktop build) so a misconfigured call fails
+ * fast rather than hitting a phantom origin.
  */
 export function serverBase(): string {
   if (isTauriContext()) return ''
-  const activeRoute = getActiveHostBaseUrl()
-  if (activeRoute) return activeRoute
+  const remoteBase = getActiveRemoteHttpBase() ?? getActiveHostBaseUrl()
+  if (remoteBase) return remoteBase
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
+}
+
+/** The in-flight exchange and the route it mints for; only that route joins it. */
+let inFlightDeviceSession: { route: ActiveRemoteRouteState; promise: Promise<boolean> } | null =
+  null
+
+/**
+ * Mint a memory-only device session for the active remote route (a Troupe
+ * Connect relay endpoint or a raced direct route to a saved host). The page
+ * origin and same-origin saved hosts use `deviceFetch` from `device-session`
+ * instead; this path exists because relayed requests also carry the Connect
+ * edge header and target the relay endpoint base, not the page origin.
+ */
+async function mintActiveRemoteDeviceSession(
+  signal?: AbortSignal | null,
+  route: ActiveRemoteRouteState | null = getActiveRemoteRoute()
+): Promise<boolean> {
+  const remote = route
+  if (!remote || !isActiveRemoteRoute(remote)) return false
+  const joined = inFlightDeviceSession
+  if (
+    joined &&
+    joined.route.hostId === remote.hostId &&
+    joined.route.endpointBase === remote.endpointBase
+  ) {
+    return awaitWithAbort(joined.promise, signal)
+  }
+  const targetHostId = remote.hostId
+  const endpointBase = remote.endpointBase
+  if (!targetHostId || !endpointBase) return false
+
+  const controller = new AbortController()
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<boolean>((resolve) => {
+    deadline = setTimeout(() => {
+      controller.abort(new Error('Remote device session exchange timed out'))
+      resolve(false)
+    }, SESSION_EXCHANGE_TIMEOUT_MS)
+  })
+  const exchange = (async () => {
+    try {
+      const [{ loadDeviceCredential }, { signDeviceChallenge }] = await Promise.all([
+        import('../device-credential-store'),
+        import('../device-credential')
+      ])
+      const record = await loadDeviceCredential(targetHostId)
+      if (!record?.credential || !record.deviceId) return false
+      const hostPublicSpki = remote.hostPublicSpki ?? record.hostPublicSpki ?? ''
+      // Headers for this exchange's route, never a route adopted meanwhile.
+      const relayHeaders = getRemoteRouteConnectHeaders(remote)
+      const challengeRes = await fetch(`${endpointBase}/api/auth/session/challenge`, {
+        method: 'POST',
+        headers: relayHeaders,
+        signal: controller.signal
+      })
+      if (!challengeRes.ok) return false
+      const challengeBody = (await challengeRes.json()) as {
+        hostId?: string
+        nonce?: string
+        expiresAt?: number
+      }
+      if (!challengeBody.nonce || typeof challengeBody.expiresAt !== 'number') return false
+      const signature = await signDeviceChallenge(
+        record,
+        {
+          version: 2,
+          hostId: challengeBody.hostId ?? targetHostId,
+          publicSpki: hostPublicSpki,
+          carrier: 'http',
+          nonce: challengeBody.nonce,
+          expiresAt: challengeBody.expiresAt
+        },
+        record.credential
+      )
+      const sessionRes = await fetch(`${endpointBase}/api/auth/session`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...relayHeaders },
+        body: JSON.stringify({
+          deviceId: record.deviceId,
+          credential: record.credential,
+          publicSpki: record.publicSpki,
+          signature,
+          nonce: challengeBody.nonce
+        }),
+        signal: controller.signal
+      })
+      if (!sessionRes.ok) return false
+      const sessionBody = (await sessionRes.json()) as {
+        session?: string
+        expiresAt?: number
+      }
+      if (!sessionBody.session || typeof sessionBody.expiresAt !== 'number') return false
+      if (controller.signal.aborted) return false
+      // A route switch during the exchange discards the result.
+      if (!isActiveRemoteRoute(remote)) return false
+      setActiveRemoteDeviceSession(targetHostId, sessionBody.session, sessionBody.expiresAt)
+      return true
+    } catch {
+      return false
+    }
+  })()
+  const shared: Promise<boolean> = Promise.race([exchange, timedOut]).finally(() => {
+    clearTimeout(deadline)
+    if (inFlightDeviceSession?.promise === shared) inFlightDeviceSession = null
+  })
+  inFlightDeviceSession = { route: remote, promise: shared }
+  return awaitWithAbort(shared, signal)
+}
+
+/**
+ * Resolve HTTP auth headers for `serverBase()`. Never forwards the page
+ * origin's `termul.webAuthToken` to an alternate host.
+ */
+export function currentHttpAuthHeaders(): Record<string, string> | undefined {
+  if (getActiveRemoteHttpBase()) {
+    const headers = getActiveRemoteAuthHeaders()
+    return Object.keys(headers).length > 0 ? headers : undefined
+  }
+  return authHeader()
+}
+
+/**
+ * Like {@link currentHttpAuthHeaders}, but mints a remote device session first
+ * when `ensureDeviceSession` is set and the active remote route has none yet.
+ */
+export async function resolveRemoteOrLocalAuthHeaders(
+  ensureDeviceSession = false
+): Promise<Record<string, string> | undefined> {
+  if (getActiveRemoteHttpBase()) {
+    let headers = getActiveRemoteAuthHeaders()
+    if (ensureDeviceSession && !headers.Authorization) {
+      await mintActiveRemoteDeviceSession()
+      headers = getActiveRemoteAuthHeaders()
+    }
+    return Object.keys(headers).length > 0 ? headers : undefined
+  }
+  return authHeader()
+}
+
+/** Code the Connect edge answers for plaintext relay HTTP to an E2EE-only host. */
+export const E2EE_ONLY_CODE = 'E2EE_ONLY'
+
+let inFlightRelayProbe: { endpointBase: string; promise: Promise<void> } | null = null
+
+/**
+ * Ask the relay once, with a bodyless `GET /health`, whether it forwards
+ * plaintext HTTP. Only evidence of admission (a 2xx, which the edge returns
+ * only after forwarding to the host) records `allowed`, and only a 403
+ * `E2EE_ONLY` records `refused`. Everything else (a 401 for an expired Connect
+ * session, another 403, a 5xx, an unreadable body, a network error, a
+ * timeout) leaves it `unknown` and backs off for that relay.
+ */
+async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<void> {
+  const endpointBase = remote.endpointBase
+  const controller = new AbortController()
+  const deadline = setTimeout(() => controller.abort(), SESSION_EXCHANGE_TIMEOUT_MS)
+  try {
+    const res = await fetch(`${endpointBase}/health`, {
+      method: 'GET',
+      headers: getRemoteRouteConnectHeaders(remote),
+      signal: controller.signal
+    })
+    if (res.ok) {
+      setActiveRelayPlaintextHttp(endpointBase, 'allowed')
+      return
+    }
+    if (res.status === 403) {
+      const body = (await res.json().catch(() => null)) as { code?: unknown } | null
+      if (body?.code === E2EE_ONLY_CODE) {
+        setActiveRelayPlaintextHttp(endpointBase, 'refused')
+        return
+      }
+    }
+    noteRelayProbeUnreachable(endpointBase)
+  } catch {
+    // Unknown verdict: workspace requests stay local until a probe succeeds.
+    noteRelayProbeUnreachable(endpointBase)
+  } finally {
+    clearTimeout(deadline)
+  }
+}
+
+/**
+ * Whether `remote` admits plaintext workspace requests (paths, file bodies).
+ * Non-relay routes are always `allowed`. On a relay, `refused` means an
+ * E2EE-only host and `unknown` means no evidence of admission yet; neither
+ * sends the body. An `allowed` verdict expires
+ * (`RELAY_PLAINTEXT_ALLOWED_TTL_MS`) and an `E2EE_ONLY` refusal of a real
+ * request flips it, so turning E2EE-only on is honored without a route change.
+ */
+async function relayPlaintextAdmission(
+  remote: ActiveRemoteRouteState,
+  signal?: AbortSignal | null
+): Promise<RelayPlaintextHttp> {
+  if (remote.route.kind !== 'relay') return 'allowed'
+  const known = getActiveRelayPlaintextHttp()
+  if (known !== 'unknown') return known
+  const endpointBase = remote.endpointBase
+  if (inFlightRelayProbe?.endpointBase !== endpointBase) {
+    if (relayProbeBackingOff(endpointBase)) return 'unknown'
+    const promise: Promise<void> = probeRelayPlaintextHttp(remote).finally(() => {
+      if (inFlightRelayProbe?.promise === promise) inFlightRelayProbe = null
+    })
+    inFlightRelayProbe = { endpointBase, promise }
+  }
+  await awaitWithAbort(inFlightRelayProbe.promise, signal)
+  return getActiveRelayPlaintextHttp()
+}
+
+/** Code for a relay request held back because plaintext admission is not yet known. */
+export const RELAY_ADMISSION_UNKNOWN_CODE = 'RELAY_ADMISSION_UNKNOWN'
+
+function relayAdmissionUnknownResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: RELAY_ADMISSION_UNKNOWN_CODE,
+      error:
+        'Could not confirm that the Troupe Connect relay accepts this request yet; try again in a moment'
+    }),
+    { status: 503, headers: { 'content-type': 'application/json' } }
+  )
+}
+
+function e2eeOnlyResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: E2EE_ONLY_CODE,
+      error:
+        'This computer only accepts end-to-end encrypted connections, so file and git actions are unavailable through the Troupe Connect relay'
+    }),
+    { status: 403, headers: { 'content-type': 'application/json' } }
+  )
+}
+
+/** Code for a request stopped before dispatch because the active route changed. */
+export const ROUTE_CHANGED_CODE = 'ROUTE_CHANGED'
+
+function routeChangedResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: ROUTE_CHANGED_CODE,
+      error: 'The connection to this computer changed before the request was sent; try again'
+    }),
+    { status: 503, headers: { 'content-type': 'application/json' } }
+  )
+}
+
+/** Thrown by {@link fetchServerWithAuth} when `requireSecureTransport` refuses the base. */
+export class InsecureTransportError extends Error {
+  constructor() {
+    super('Refusing to send a secret over plaintext HTTP to a non-loopback host')
+    this.name = 'InsecureTransportError'
+  }
+}
+
+/** HTTPS, or plain HTTP to this machine's loopback address. */
+export function isSecureOrLoopbackUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw, typeof window === 'undefined' ? undefined : window.location.origin)
+    return (
+      url.protocol === 'https:' ||
+      url.hostname === 'localhost' ||
+      url.hostname === '127.0.0.1' ||
+      url.hostname === '[::1]'
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Learn E2EE-only from a real request the edge refused, so later ones stay local. */
+async function noteE2eeOnlyRefusal(remote: ActiveRemoteRouteState, res: Response): Promise<void> {
+  if (res.status !== 403 || remote.route.kind !== 'relay') return
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { code?: unknown } | null
+  if (body?.code === E2EE_ONLY_CODE) setActiveRelayPlaintextHttp(remote.endpointBase, 'refused')
+}
+
+/**
+ * Fetch `path` on `serverBase()`. An active remote route (Connect relay or a
+ * raced direct route) uses its own device session plus the Connect edge
+ * header and refreshes once on 401; every other target goes through
+ * `deviceFetch`, which prefers the page host's device session and falls back
+ * to the legacy shared token.
+ *
+ * The base, the relay verdict and the auth headers all come from one route
+ * snapshot: when another route is adopted before the request or its 401 retry
+ * goes out, nothing is sent and the reply is a retryable `ROUTE_CHANGED`.
+ * `requireSecureTransport` checks that same base, right before dispatch.
+ */
+export async function fetchServerWithAuth(
+  path: string,
+  buildInit: (headers: Record<string, string> | undefined) => RequestInit,
+  signal?: AbortSignal | null,
+  opts?: { requireSecureTransport?: boolean }
+): Promise<Response> {
+  const remote = getActiveRemoteRoute()
+  const base = serverBase()
+  if (opts?.requireSecureTransport && !isSecureOrLoopbackUrl(`${base}${path}`)) {
+    throw new InsecureTransportError()
+  }
+  if (!remote) {
+    return deviceFetch(`${base}${path}`, buildInit, signal)
+  }
+  const admission = await relayPlaintextAdmission(remote, signal)
+  if (admission === 'refused') return e2eeOnlyResponse()
+  if (admission === 'unknown') return relayAdmissionUnknownResponse()
+  if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+  let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
+  await noteE2eeOnlyRefusal(remote, res)
+  if (res.status === 401) {
+    if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    clearActiveRemoteDeviceSession()
+    if (await mintActiveRemoteDeviceSession(signal, remote)) {
+      if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+      res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
+    }
+  }
+  return res
 }
 
 /** Shape of the HTTP response body mirroring `IpcResult<T>`. */
@@ -134,11 +475,11 @@ export async function parseBody<T>(
 /** GET and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<IpcResult<T>> {
   try {
-    const res = await deviceFetch(
-      `${serverBase()}${path}`,
-      (auth) => ({
+    const res = await fetchServerWithAuth(
+      path,
+      (headers) => ({
         method: 'GET',
-        headers: auth,
+        headers,
         signal
       }),
       signal
@@ -165,13 +506,13 @@ export async function postJsonOnce<T>(
     }
   }
   try {
-    const res = await deviceFetch(
-      `${serverBase()}${path}`,
-      (auth) => ({
+    const res = await fetchServerWithAuth(
+      path,
+      (headers) => ({
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          ...auth,
+          ...headers,
           ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
         },
         body: JSON.stringify(body),
@@ -188,9 +529,9 @@ export async function postJsonOnce<T>(
 /** PUT JSON and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function putJson<T>(path: string, body: unknown): Promise<IpcResult<T>> {
   try {
-    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await fetchServerWithAuth(path, (headers) => ({
       method: 'PUT',
-      headers: { 'content-type': 'application/json', ...auth },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body)
     }))
     return await parseBody<T>(res)
@@ -202,9 +543,9 @@ export async function putJson<T>(path: string, body: unknown): Promise<IpcResult
 /** DELETE and return the typed `IpcResult` body (or NETWORK_ERROR). */
 export async function deleteJson<T>(path: string): Promise<IpcResult<T>> {
   try {
-    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
+    const res = await fetchServerWithAuth(path, (headers) => ({
       method: 'DELETE',
-      headers: auth
+      headers
     }))
     return await parseBody<T>(res)
   } catch (err) {

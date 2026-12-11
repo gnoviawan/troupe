@@ -12,7 +12,7 @@ pub enum PersistedSessionStatus {
 /// (AD-1): `LocalAlias > BackgroundGenerated > AgentSupplied >
 /// DerivedFirstMessage > Untitled`. Once `title_source ==
 /// BackgroundGenerated`, subsequent `session_info_update` events do NOT
-/// overwrite the title. `LocalAlias` is a user rename of a quick chat; it is
+/// overwrite the title. `LocalAlias` is a user rename of a chat (project or quick); it is
 /// the highest precedence so a user-chosen name always wins.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

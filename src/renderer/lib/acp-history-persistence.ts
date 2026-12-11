@@ -129,6 +129,11 @@ export interface SessionIndexEntry {
    * not this flag.
    */
   kind?: 'quick'
+  /**
+   * The user chose this title (host `titleSource: local_alias`). A chain fold
+   * shows it even when it reads like the host's "Untitled Chat N" placeholder.
+   */
+  localAlias?: true
 }
 
 /** The failure behind a failed turn's terminator, as the host recorded it. */
@@ -637,7 +642,8 @@ export function fromPersistedSessionSummary(entry: PersistedSessionSummary): Ses
     modelName: entry.modelName,
     continuedFrom: entry.continuedFrom,
     startedBy: entry.startedBy,
-    kind: entry.kind === 'quick' ? 'quick' : undefined
+    kind: entry.kind === 'quick' ? 'quick' : undefined,
+    localAlias: entry.titleSource === 'local_alias' ? true : undefined
   }
 }
 

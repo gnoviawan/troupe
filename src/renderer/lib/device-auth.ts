@@ -13,6 +13,7 @@ import {
   saveDeviceCredential
 } from './device-credential-store'
 import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pairing'
+import { hasConnectSession, requestConnectEnrollmentGrant } from './troupe-connect/client'
 import { buildAuthenticatePayload } from './web-client-identity'
 
 export type DeviceRefusalKind = 'revoked' | 'rejected' | 're-pair' | 'pending'
@@ -145,8 +146,65 @@ export class DeviceAuth {
   private pairing =
     (typeof location === 'undefined' ? null : consumePairingFragment()) ?? getInitialDevicePairing()
   private record?: DeviceCredential
+  private recordInit?: Promise<DeviceCredential>
   private hostId?: string
   private lastPayloadUsedCredential = false
+  /** Host whose in-memory record differs from IndexedDB after a failed write. */
+  private unsavedHostId: string | null = null
+
+  private async persist(hostId: string, record: DeviceCredential): Promise<void> {
+    try {
+      await saveDeviceCredential(hostId, record)
+    } catch (err) {
+      this.unsavedHostId = hostId
+      throw err
+    }
+    if (this.unsavedHostId === hostId && this.record === record) this.unsavedHostId = null
+  }
+
+  /**
+   * Retry a credential write that failed earlier. The memory record already
+   * holds the issued credential and the pairing code is spent, so losing the
+   * write would strand the device after a reload.
+   */
+  async flushUnsaved(): Promise<void> {
+    const hostId = this.unsavedHostId
+    if (!hostId || !this.record || this.hostId !== hostId) return
+    await this.persist(hostId, this.record)
+  }
+
+  private async ensureRecord(
+    challenge: DeviceChallenge,
+    alternate: boolean,
+    canMintConnectGrant: boolean
+  ): Promise<DeviceCredential> {
+    if (this.record) return this.record
+    if (this.recordInit) return this.recordInit
+    const init = (async () => {
+      const loaded = await loadDeviceCredential(challenge.hostId)
+      if (loaded) {
+        this.record ??= loaded
+        return this.record
+      }
+      if (alternate && !canMintConnectGrant) throw new Error('Device credential required')
+      const generated = await generateDeviceKey()
+      generated.hostPublicSpki = challenge.publicSpki
+      if (!this.record) {
+        this.record = generated
+        await saveDeviceCredential(challenge.hostId, generated)
+      }
+      return this.record
+    })()
+    this.recordInit = init
+    try {
+      return await init
+    } catch (err) {
+      this.recordInit = undefined
+      throw err
+    } finally {
+      if (this.recordInit === init) this.recordInit = undefined
+    }
+  }
 
   async payload(
     challenge: DeviceChallenge,
@@ -160,36 +218,38 @@ export class DeviceAuth {
     }
     if (this.hostId && this.hostId !== challenge.hostId) throw new Error('HostKeyChanged')
     this.hostId = challenge.hostId
-    this.record ??= await loadDeviceCredential(challenge.hostId)
+    // Still failing keeps the flag set for the next handshake; the memory
+    // record authenticates this one either way.
+    await this.flushUnsaved().catch(() => {})
     if (
       this.pairing &&
       (this.pairing.hostId !== challenge.hostId ||
         this.pairing.fingerprint !== (await hostFingerprint(challenge.publicSpki)))
     )
       throw new Error('HostKeyChanged')
-    if (!this.record) {
-      if (alternate) throw new Error('Device credential required')
-      this.record = await generateDeviceKey()
-      this.record.hostPublicSpki = challenge.publicSpki
-      await saveDeviceCredential(challenge.hostId, this.record)
+    const canMintConnectGrant = hasConnectSession()
+    const record = await this.ensureRecord(challenge, alternate, canMintConnectGrant)
+    let connectGrant: string | null = null
+    if (!record.credential && !this.pairing?.code && canMintConnectGrant) {
+      connectGrant = await requestConnectEnrollmentGrant(record, challenge.hostId).catch(() => null)
     }
-    const secret = this.record.credential ?? this.pairing?.code ?? (alternate ? null : token)
+    const secret =
+      record.credential ?? this.pairing?.code ?? connectGrant ?? (alternate ? null : token)
     if (!secret) throw new Error('Device credential required')
-    const signature = await signDeviceChallenge(this.record, challenge, secret)
-    this.lastPayloadUsedCredential = Boolean(this.record.credential)
+    const signature = await signDeviceChallenge(record, challenge, secret)
+    this.lastPayloadUsedCredential = Boolean(record.credential)
     return {
-      ...buildAuthenticatePayload(
-        undefined,
-        this.record.credential ? this.record.deviceId : undefined
-      ),
+      ...buildAuthenticatePayload(undefined, record.credential ? record.deviceId : undefined),
       version: 2,
-      publicSpki: this.record.publicSpki,
+      publicSpki: record.publicSpki,
       signature,
-      ...(this.record.credential
+      ...(record.credential
         ? { credential: secret }
         : this.pairing
           ? { pairingCode: secret }
-          : { token: secret })
+          : connectGrant
+            ? { connectGrant: secret }
+            : { token: secret })
     }
   }
 
@@ -199,6 +259,11 @@ export class DeviceAuth {
 
   async restore(hostId: string): Promise<boolean> {
     if (deviceSecurityState() !== 'ready' || typeof indexedDB === 'undefined') return false
+    if (this.unsavedHostId === hostId && this.record && this.hostId === hostId) {
+      // IndexedDB holds an older record than memory; keep memory and retry.
+      await this.flushUnsaved().catch(() => {})
+      return this.hasCredential
+    }
     this.record = await loadDeviceCredential(hostId)
     this.hostId = hostId
     return this.hasCredential
@@ -217,6 +282,7 @@ export class DeviceAuth {
       await clearDeviceCredential(this.hostId)
     }
     this.record = undefined
+    this.unsavedHostId = null
     this.pairing = null
     clearInitialDevicePairing()
   }
@@ -225,6 +291,7 @@ export class DeviceAuth {
     const kind = deviceRefusalKind(code)
     if (kind === 'revoked' || kind === 'rejected' || kind === 're-pair') {
       if (this.hostId) {
+        this.unsavedHostId = null
         await clearDeviceCredential(this.hostId)
         this.record = undefined
       }
@@ -247,7 +314,8 @@ export class DeviceAuth {
       bumpAuthRecoveryGeneration()
       changed = true
     }
-    if (changed) await saveDeviceCredential(this.hostId, this.record)
+    if (changed) await this.persist(this.hostId, this.record)
+    else await this.flushUnsaved()
   }
 }
 

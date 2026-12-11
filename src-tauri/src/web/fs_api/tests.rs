@@ -640,6 +640,132 @@ async fn write_admitted_from_non_loopback_peer_when_opt_in() {
     assert!(target.exists(), "file written");
 }
 
+/// A remote write into the linked Connect scaffolding workspace is checked at
+/// the file it lands on: a dangling symlink leaf that points outside every
+/// allowed root is refused, while a plain new file in the workspace still writes.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_remote_refuses_scaffolding_symlink_to_outside() {
+    let state_dir = TempDir::new("write-scaffold-state");
+    let project_root = TempDir::new("write-scaffold-root");
+    let workspace = TempDir::new("write-scaffold-ws");
+    let outside = TempDir::new("write-scaffold-outside");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(state_dir.path(), fs::Permissions::from_mode(0o700))
+            .expect("restrict state dir");
+    }
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        workspace_root: workspace.path().to_string_lossy().into_owned(),
+        ..Default::default()
+    }
+    .save(state_dir.path())
+    .expect("save connect config");
+    let mut state = test_state_remote_writes_with_root(project_root.path());
+    state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(state_dir.path().to_path_buf());
+    let remote = SocketAddr::from(([10, 0, 0, 5], 50000));
+
+    let escaped = outside.path().join("x");
+    let link = workspace.path().join("new");
+    std::os::unix::fs::symlink(&escaped, &link).expect("create dangling symlink");
+    let resp = post_json_from(
+        state.clone(),
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "pwned" }),
+        remote,
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        !body.success,
+        "write through a symlink to outside must be refused"
+    );
+    assert_eq!(body.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
+    assert!(
+        !escaped.exists(),
+        "the link target outside the workspace must not be created"
+    );
+
+    let plain = workspace.path().join("README.md");
+    let resp = post_json_from(
+        state,
+        "/fs/write",
+        &serde_json::json!({ "path": plain.to_string_lossy(), "content": "ok" }),
+        remote,
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        body.success,
+        "plain new file in the workspace must write: {:?}",
+        body.error
+    );
+    assert_eq!(fs::read_to_string(&plain).expect("read written file"), "ok");
+}
+
+/// A loopback write through a relative dangling symlink whose target climbs
+/// out with `..` (`link -> ../other/x`) lands on the target: loopback has no
+/// containment check, so the link target is not resolved and refused.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_loopback_follows_relative_dangling_symlink_with_parent_dir() {
+    let dir = TempDir::new("write-loopback-link");
+    let project = dir.path().join("project");
+    let other = dir.path().join("other");
+    fs::create_dir(&project).expect("create project dir");
+    fs::create_dir(&other).expect("create other dir");
+    let link = project.join("link");
+    std::os::unix::fs::symlink("../other/x", &link).expect("create dangling symlink");
+    let resp = post_json(
+        test_state(),
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "through link" }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        body.success,
+        "loopback write through the link must succeed: {:?}",
+        body.error
+    );
+    assert_eq!(
+        fs::read_to_string(other.join("x")).expect("link target written"),
+        "through link"
+    );
+}
+
+/// A loopback write through a dangling project link to an absent host
+/// credential is refused: the credential check runs on the link's target for
+/// every peer, so the write cannot create the protected file.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_loopback_refuses_dangling_symlink_to_absent_host_credential() {
+    let dir = TempDir::new("write-loopback-secret-link");
+    let project = dir.path().join("project");
+    let remote_dir = dir.path().join("state").join("remote");
+    fs::create_dir(&project).expect("create project dir");
+    fs::create_dir_all(&remote_dir).expect("create state dir");
+    let secret = remote_dir.join("connect_pending_request.json");
+    crate::web::host_secrets::protect(&secret);
+    let link = project.join("notes.json");
+    std::os::unix::fs::symlink("../state/remote/connect_pending_request.json", &link)
+        .expect("create dangling symlink");
+    let resp = post_json(
+        test_state(),
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "{}" }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(!body.success, "write to a host credential must be refused");
+    assert_eq!(body.code.as_deref(), Some("FORBIDDEN"));
+    assert!(!secret.exists(), "the protected file must not be created");
+}
+
 /// Shared-live deployment mode: a loopback peer is REFUSED (the
 /// cloudflared-bypass mitigation — writes denied before peer eval).
 #[tokio::test]
@@ -1879,5 +2005,148 @@ async fn real_write_consumes_legacy_and_host_local_proofs_separately() {
         let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["success"], true);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "proof consumed");
+    }
+}
+
+/// Linked Connect scaffolding state: a project root, a linked workspace and
+/// an outside directory, with the Connect config saved in a private state dir.
+#[cfg(unix)]
+fn scaffolding_state(
+    label: &str,
+    remote_writes: bool,
+) -> (AppState, TempDir, TempDir, TempDir, TempDir) {
+    use std::os::unix::fs::PermissionsExt;
+    let state_dir = TempDir::new(&format!("{label}-state"));
+    let project_root = TempDir::new(&format!("{label}-root"));
+    let workspace = TempDir::new(&format!("{label}-ws"));
+    let outside = TempDir::new(&format!("{label}-outside"));
+    fs::set_permissions(state_dir.path(), fs::Permissions::from_mode(0o700))
+        .expect("restrict state dir");
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        workspace_root: workspace.path().to_string_lossy().into_owned(),
+        ..Default::default()
+    }
+    .save(state_dir.path())
+    .expect("save connect config");
+    let mut state = if remote_writes {
+        test_state_remote_writes_with_root(project_root.path())
+    } else {
+        test_state_with_root(project_root.path())
+    };
+    state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(state_dir.path().to_path_buf());
+    (state, state_dir, project_root, workspace, outside)
+}
+
+/// A symlink target is filesystem data, not request traversal: `link ->
+/// sub/../target` inside the workspace resolves to `workspace/target` and the
+/// remote write lands there instead of failing with PATH_TRAVERSAL.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_remote_resolves_symlink_target_with_parent_dir_inside_workspace() {
+    let (state, _state_dir, _root, workspace, _outside) =
+        scaffolding_state("write-link-dotdot", true);
+    fs::create_dir(workspace.path().join("sub")).expect("create sub");
+    let link = workspace.path().join("link");
+    std::os::unix::fs::symlink("sub/../target", &link).expect("create dangling symlink");
+    let remote = SocketAddr::from(([10, 0, 0, 5], 50000));
+    let resp = post_json_from(
+        state,
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "inside" }),
+        remote,
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        body.success,
+        "write through an in-workspace link must succeed: {:?}",
+        body.error
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.path().join("target")).expect("link target written"),
+        "inside"
+    );
+}
+
+/// `git init` in a scaffolding repo whose `.git` symlink points outside every
+/// allowed root is refused before git writes HEAD/config through it.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_init_refuses_scaffolding_dot_git_symlink_to_outside() {
+    let (state, _state_dir, _root, workspace, outside) = scaffolding_state("gitinit-link", false);
+    let repo = workspace.path().join("repo");
+    fs::create_dir(&repo).expect("create repo");
+    std::os::unix::fs::symlink(outside.path(), repo.join(".git")).expect("symlink .git");
+    let resp = post_json(
+        state,
+        "/git/init",
+        &serde_json::json!({ "cwd": repo.to_string_lossy() }),
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(!body.success, "redirected .git must be refused");
+    assert_eq!(body.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
+    assert!(
+        !outside.path().join("HEAD").exists(),
+        "nothing written outside"
+    );
+}
+
+/// Same for a `.git` file whose `gitdir:` names an outside directory.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_init_refuses_scaffolding_gitfile_to_outside() {
+    let (state, _state_dir, _root, workspace, outside) =
+        scaffolding_state("gitinit-gitfile", false);
+    let repo = workspace.path().join("repo");
+    fs::create_dir(&repo).expect("create repo");
+    let gitdir = outside.path().join("meta");
+    fs::write(repo.join(".git"), format!("gitdir: {}\n", gitdir.display())).expect("write gitfile");
+    let resp = post_json(
+        state,
+        "/git/init",
+        &serde_json::json!({ "cwd": repo.to_string_lossy() }),
+    )
+    .await;
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(!body.success, "redirected gitdir must be refused");
+    assert_eq!(body.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
+    assert!(!gitdir.join("HEAD").exists(), "nothing written outside");
+}
+
+/// Ordinary scaffolding init still works: no `.git` yet, and a `.git` symlink
+/// that stays inside the workspace.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_init_allows_scaffolding_repo_with_local_metadata() {
+    let (state, _state_dir, _root, workspace, _outside) = scaffolding_state("gitinit-local", false);
+    let plain = workspace.path().join("plain");
+    fs::create_dir(&plain).expect("create plain");
+    let linked = workspace.path().join("linked");
+    fs::create_dir(&linked).expect("create linked");
+    fs::create_dir(workspace.path().join("meta")).expect("create meta");
+    std::os::unix::fs::symlink(workspace.path().join("meta"), linked.join(".git"))
+        .expect("symlink .git");
+    for cwd in [&plain, &linked] {
+        let resp = post_json(
+            state.clone(),
+            "/git/init",
+            &serde_json::json!({ "cwd": cwd.to_string_lossy() }),
+        )
+        .await;
+        let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+        if body.success {
+            assert!(cwd.join(".git").join("HEAD").exists(), "repo initialized");
+        } else {
+            // Only when git is unavailable on the host.
+            assert_eq!(
+                body.code.as_deref(),
+                Some("GIT_INIT_ERROR"),
+                "{:?}",
+                body.error
+            );
+        }
     }
 }

@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { launchChat, writesRef, toastError, persistWrite, deleteEmpty } = vi.hoisted(() => ({
-  deleteEmpty: vi.fn(async (): Promise<'deleted' | 'kept' | 'absent'> => 'deleted'),
-  launchChat: vi.fn(),
-  writesRef: { current: true },
-  toastError: vi.fn(),
-  persistWrite: vi.fn(async () => ({ success: true }))
-}))
+const { launchChat, writesRef, toastError, persistWrite, deleteEmpty, ensureRepo } = vi.hoisted(
+  () => ({
+    ensureRepo: vi.fn(),
+    deleteEmpty: vi.fn(async (): Promise<'deleted' | 'kept' | 'absent'> => 'deleted'),
+    launchChat: vi.fn(),
+    writesRef: { current: true },
+    toastError: vi.fn(),
+    persistWrite: vi.fn(async () => ({ success: true }))
+  })
+)
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(async () => {}) }))
 vi.mock('@/lib/api', () => ({
@@ -18,6 +21,10 @@ vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   serverAdmitsRemoteWrites: () => writesRef.current
 }))
 vi.mock('@/components/agents/launcher/launch-chat', () => ({ launchChat }))
+vi.mock('@/lib/troupe-connect/host-calls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/troupe-connect/host-calls')>()),
+  ensureGithubRepoOnActiveHost: ensureRepo
+}))
 vi.mock('@/lib/acp-history-persistence', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/acp-history-persistence')>()),
   deleteEmptySessionPayload: deleteEmpty
@@ -25,6 +32,7 @@ vi.mock('@/lib/acp-history-persistence', async (importOriginal) => ({
 
 import type { ContentBlock } from '@/lib/acp-api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useAcpStore } from '@/stores/acp-store'
 import { type ChatStartPick, useChatStartPickStore } from '@/stores/chat-start-pick-store'
 import { useProjectStore } from '@/stores/project-store'
@@ -95,6 +103,11 @@ beforeEach(() => {
     deleteHistorySession
   } as never)
   useChatStartPickStore.setState({ picks: {} })
+  useTroupeConnectStore.setState({
+    session: null,
+    composerTargetHostId: null,
+    composerTargetRepo: null
+  })
   launchChat.mockImplementation(() => ({
     placeholderId: 'launch-1',
     started: new Promise<string>((resolve, reject) => {
@@ -270,5 +283,58 @@ describe('sendFromChatStart', () => {
     expect(send()).toBe('blocked')
     expect(launchChat).not.toHaveBeenCalled()
     expect(toastError).toHaveBeenCalledWith('Pick a base branch for the new worktree.')
+  })
+
+  it('refuses a cross-computer handoff that would drop a file mention, keeping the draft', () => {
+    useTroupeConnectStore.setState({ composerTargetHostId: 'host-b' } as never)
+    const mention: ContentBlock[] = [
+      { type: 'text', text: 'read (notes.md)' },
+      { type: 'resource_link', uri: 'file:///work/notes.md', name: 'notes.md' }
+    ]
+    const result = sendFromChatStart({ sessionId: 's1', blocks: mention, displayBlocks: display })
+    expect(result).toBe('blocked')
+    expect(toastError).toHaveBeenCalledWith(
+      'Switch to the destination computer before attaching local files so attachments are not lost.'
+    )
+    expect(globalThis.sessionStorage?.getItem('troupe.connect.pendingLaunch.v1') ?? null).toBeNull()
+  })
+
+  describe('with a GitHub target repository', () => {
+    const repo = {
+      fullName: 'acme/other',
+      owner: 'acme',
+      name: 'other',
+      defaultBranch: 'main',
+      private: false,
+      description: null
+    }
+
+    it('keeps the send pending and leaves the draft in the composer when the download fails', async () => {
+      useTroupeConnectStore.setState({ composerTargetRepo: repo } as never)
+      ensureRepo.mockRejectedValueOnce(new Error('clone failed: 403'))
+
+      const result = send()
+      expect(result).toBeInstanceOf(Promise)
+      await expect(result).resolves.toBe('blocked')
+      expect(launchChat).not.toHaveBeenCalled()
+      expect(toastError).toHaveBeenCalledWith('clone failed: 403')
+    })
+
+    it("clones and branches the target with its own default branch, not the source pick's", async () => {
+      useTroupeConnectStore.setState({ composerTargetRepo: repo } as never)
+      useChatStartPickStore
+        .getState()
+        .setPick('s1', pick({ isolationMode: 'worktree', baseBranch: 'feature-a' }))
+      ensureRepo.mockResolvedValueOnce({ projectId: 'p1', projectPath: '/work', cloned: true })
+
+      await expect(send()).resolves.toBe('restarted')
+      expect(ensureRepo).toHaveBeenCalledWith(
+        expect.objectContaining({ repoFullName: 'acme/other', baseBranch: 'main' })
+      )
+      expect(launchChat.mock.calls[0]?.[0].newWorktree).toEqual({
+        projectRoot: '/work',
+        baseBranch: 'main'
+      })
+    })
   })
 })

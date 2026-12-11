@@ -8,8 +8,10 @@
 //! public origin does not match that `Host`. Clients that omit `Origin`
 //! (scripts, other non-browser callers) are unchanged.
 //!
-//! The server does not emit `Access-Control-Allow-Origin`. Read-only methods
-//! other than the WebSocket upgrade routes are not checked here.
+//! Cross-origin `Access-Control-Allow-Origin` headers are emitted only for
+//! origins explicitly permitted by [`OriginPolicy`] or an active Troupe Connect
+//! host link. Read-only methods other than the WebSocket upgrade routes are not
+//! rejected here.
 
 use std::collections::BTreeSet;
 
@@ -123,12 +125,35 @@ async fn enforce_origin(
 ) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
-    if !requires_check(method.as_str(), &path) {
+    let (origin, host, invalid) = origin_and_host(request.headers());
+    if invalid {
+        if requires_check(method.as_str(), &path) || method == axum::http::Method::OPTIONS {
+            return forbidden(&path, None);
+        }
         return next.run(request).await;
     }
-    let (origin, host, invalid) = origin_and_host(request.headers());
-    if invalid
-        || !origin_allowed(
+
+    let allowlisted_origin = origin
+        .as_deref()
+        .map(str::trim)
+        .filter(|val| {
+            !val.is_empty()
+                && (policy.contains(val)
+                    || crate::remote::connect_service::is_linked_connect_app_origin(val))
+        })
+        .map(str::to_owned);
+
+    if method == axum::http::Method::OPTIONS {
+        if let Some(allowed) = allowlisted_origin {
+            let mut res = StatusCode::NO_CONTENT.into_response();
+            attach_cors_headers(res.headers_mut(), &allowed, true);
+            return res;
+        }
+        return next.run(request).await;
+    }
+
+    if requires_check(method.as_str(), &path)
+        && !origin_allowed(
             method.as_str(),
             &path,
             origin.as_deref(),
@@ -138,7 +163,33 @@ async fn enforce_origin(
     {
         return forbidden(&path, origin.as_deref());
     }
-    next.run(request).await
+
+    let mut response = next.run(request).await;
+    if let Some(allowed) = allowlisted_origin {
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            attach_cors_headers(response.headers_mut(), &allowed, false);
+        }
+    }
+    response
+}
+
+fn attach_cors_headers(headers: &mut HeaderMap, origin: &str, preflight: bool) {
+    if let Ok(val) = axum::http::HeaderValue::from_str(origin) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+        headers.insert(header::VARY, axum::http::HeaderValue::from_static("Origin"));
+    }
+    if preflight {
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            axum::http::HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            axum::http::HeaderValue::from_static(
+                "Content-Type, Authorization, X-Command-Id, Idempotency-Key",
+            ),
+        );
+    }
 }
 
 /// `true` when the header block cannot be read as a single origin.
@@ -210,7 +261,10 @@ pub(crate) fn origin_allowed(
     let Some(parsed) = parse_origin(origin) else {
         return false;
     };
-    if policy.extra.contains(&canonical(&parsed)) {
+    let canon = canonical(&parsed);
+    if policy.extra.contains(&canon)
+        || crate::remote::connect_service::is_linked_connect_app_origin(&canon)
+    {
         return true;
     }
     host.is_some_and(|host| matches_request_host(&parsed, host))

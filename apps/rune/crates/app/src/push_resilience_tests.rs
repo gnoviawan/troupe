@@ -793,6 +793,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
         worktree_branch: None,
         started_by: None,
         continued_from: None,
+        title_source: None,
         absorbed: Vec::new(),
     });
     assert!(!cold.chat.loaded.contains("s-react"));

@@ -332,6 +332,12 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let _ = menu.build(t, layer, el());
 }
 
+/// A chat the user can rename (a host local alias): a project chat or a quick chat. An older
+/// (legacy no-project) chat is read-only.
+pub(crate) fn can_rename(chat: &Chat) -> bool {
+    chat.is_quick() || chat.project().is_some()
+}
+
 /// The chat row's menu, opened from its "More actions" button (a dropdown under it) or a
 /// secondary press (at the pointer).
 fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
@@ -345,8 +351,9 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let cwd = chat.cwd.clone().filter(|c| !c.is_empty());
     // A quick or older chat has no project pane: no split, no terminal there.
     let project = chat.project().map(str::to_owned);
-    // Only a quick chat takes a local title (`rename_session`); React's quick list passes `onRename`.
-    let rename = chat.is_quick().then(|| chat.session_id.clone());
+    // Project and quick chats take a local title (`rename_session`); React's project and quick
+    // lists pass `onRename`, the read-only Older list does not.
+    let rename = can_rename(&chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -452,9 +459,9 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         )
         .separator();
     let menu = match rename {
-        Some(rename) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+        Some((rename, shown)) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
             s.close(CHAT_MENU);
-            s.start_rename(Paint::Chat(rename.clone()), tx);
+            s.start_chat_rename(&rename, &shown, tx);
         })),
         None => menu,
     };

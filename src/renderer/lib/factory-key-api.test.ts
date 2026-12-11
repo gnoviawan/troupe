@@ -105,6 +105,31 @@ describe('factoryKeyApi', () => {
     fetchSpy.mockRestore()
   })
 
+  it('refuses to send the key when the route moves to plaintext HTTP after the early check', async () => {
+    isTauriContext.mockReturnValue(false)
+    setActiveHostId('host-b')
+    // The early check passes on the loopback page origin; the route then
+    // moves to a plaintext LAN address while auth is resolved.
+    authHeader.mockImplementationOnce(() => {
+      setActiveHostBaseUrl('host-b', 'http://192.168.1.5:8080')
+      return { Authorization: 'Bearer test-host-token' }
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true })
+    } as Response)
+    try {
+      await expect(factoryKeyApi.save(config, 'fk-example')).rejects.toThrow(
+        'Connect to Troupe over HTTPS to send a Factory API key.'
+      )
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      __resetActiveHostRouteForTesting()
+      __resetHostAuthenticationForTesting()
+      fetchSpy.mockRestore()
+    }
+  })
+
   it('targets the active saved host route instead of window.location.origin when switched to host B', async () => {
     isTauriContext.mockReturnValue(false)
     setActiveHostId('host-b')

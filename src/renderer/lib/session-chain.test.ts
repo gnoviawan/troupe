@@ -69,6 +69,14 @@ describe('foldSessionChains', () => {
     expect(folded[0].title).toBe('Debugging the deploy')
   })
 
+  it('shows a title the user chose even when it reads like the placeholder', () => {
+    const folded = foldSessionChains([
+      entry('src', { title: 'Plans' }),
+      entry('dst', { continuedFrom: 'src', title: 'Untitled Chat 2', localAlias: true })
+    ])
+    expect(folded[0].title).toBe('Untitled Chat 2')
+  })
+
   it('keeps the terminal title when no member has a real title', () => {
     const folded = foldSessionChains([
       entry('src', { title: 'Untitled Chat' }),

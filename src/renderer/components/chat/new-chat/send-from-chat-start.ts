@@ -11,6 +11,14 @@ import type { ContentBlock, SessionId } from '@/lib/acp-api'
 import { moveSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import { logFrontendError } from '@/lib/log-api'
 import { serverAdmitsRemoteWrites } from '@/lib/tauri-runtime'
+import {
+  handoffLaunchToComputer,
+  launchBaseBranch,
+  paneInVisibleTree,
+  provisionSelectedComposerRepo,
+  resolveDifferentTargetHostId
+} from '@/lib/troupe-connect/launch-handoff'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { workingCopyOf } from '@/lib/working-copy'
 import { type AcpSession, type AcpState, configIdForAgentId, useAcpStore } from '@/stores/acp-store'
 import { type ChatStartPick, useChatStartPickStore } from '@/stores/chat-start-pick-store'
@@ -141,10 +149,87 @@ export function sendFromChatStart(args: {
   sessionId: SessionId
   blocks: ContentBlock[]
   displayBlocks?: ContentBlock[]
-}): ChatStartSend {
+}): ChatStartSend | Promise<ChatStartSend> {
   const { sessionId, blocks } = args
   const displayBlocks = args.displayBlocks ?? blocks
   const pick = useChatStartPickStore.getState().picks[sessionId]
+  const differentHostId = resolveDifferentTargetHostId()
+  const targetRepo = useTroupeConnectStore.getState().composerTargetRepo
+
+  if ((differentHostId || targetRepo) && isEmptyStartChat(sessionId)) {
+    const state = useAcpStore.getState()
+    const session = state.sessions[sessionId]
+    const configId = session ? chatConfigId(state, session) : null
+    if (differentHostId) {
+      // A `resource_link` is a host-local file mention: the handoff carries
+      // text only, so it would arrive as a bare filename. Refuse like a file.
+      const hasAttachments =
+        blocks.some((b) => b.type !== 'text') || displayBlocks.some((b) => b.type !== 'text')
+      const handedOff = handoffLaunchToComputer({
+        targetHostId: differentHostId,
+        baseBranch: launchBaseBranch(targetRepo, pick?.baseBranch ?? null),
+        createWorktree: pick?.isolationMode === 'worktree',
+        promptText: textOf(blocks),
+        displayPromptText: textOf(displayBlocks),
+        configId,
+        hasAttachments
+      })
+      return handedOff ? 'restarted' : 'blocked'
+    }
+    if (targetRepo && session && configId) {
+      const paneId = findPaneContainingTab(
+        useWorkspaceStore.getState().root,
+        agentChatTabId(sessionId)
+      )?.id
+      const { shown, pending } = shownOptions(state, session, configId)
+      const makeWorktree = pick?.isolationMode === 'worktree' && serverAdmitsRemoteWrites()
+      const baseBranch = launchBaseBranch(targetRepo, null)
+      // The send stays pending while the repository downloads: a failure here
+      // opened nothing, so 'blocked' leaves the text and attachments in the composer.
+      return (async (): Promise<ChatStartSend> => {
+        let reply: Awaited<ReturnType<typeof provisionSelectedComposerRepo>>
+        try {
+          reply = await provisionSelectedComposerRepo()
+        } catch (err) {
+          toast.error(err instanceof Error ? err.message : 'Failed to prepare GitHub repository')
+          return 'blocked'
+        }
+        if (!reply) return 'blocked'
+        // Provisioning switched to the target's project; the chat's pane may
+        // belong to the previous tree.
+        const launchPaneId = paneInVisibleTree(paneId)
+        const { started } = launchChat({
+          configId,
+          projectId: reply.projectId,
+          surface: { kind: 'pane', paneId: launchPaneId },
+          checkout: { launchCwd: reply.projectPath },
+          newWorktree: makeWorktree ? { projectRoot: reply.projectPath, baseBranch } : undefined,
+          placeholder: { ...shown, initialUserBlocks: displayBlocks },
+          onOpened: (id) =>
+            useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, launchPaneId),
+          onRollback: (id) =>
+            useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, launchPaneId),
+          beforeStart: async () => ({
+            blocks,
+            pending: hasPendingLauncherOptions(pending) ? pending : null
+          })
+        })
+        void started.then(
+          (realId) => {
+            moveSessionTempFiles(sessionId, realId)
+            void discardEmptyChat(sessionId)
+          },
+          (err: unknown) => {
+            toast.error(err instanceof Error ? err.message : 'Failed to start the chat')
+            const text = textOf(displayBlocks)
+            if (text) seedComposerDraft(session.projectId, sessionId, text)
+          }
+        )
+        return 'restarted'
+      })()
+    }
+  }
+
   if (!pick) return 'normal'
   if (!isEmptyStartChat(sessionId)) {
     // The chat already started: the pick no longer applies.

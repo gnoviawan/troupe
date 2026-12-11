@@ -412,7 +412,8 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/acp_factory_key_status/)
       expect(content).toMatch(/acp_factory_key_save/)
       expect(content).toMatch(/\/acp\/factory-key/)
-      expect(content).toMatch(/deviceFetch\(/)
+      // fetchServerWithAuth delegates to deviceFetch off the Connect relay route.
+      expect(content).toMatch(/deviceFetch\(|fetchServerWithAuth\(/)
       expect(content).not.toMatch(/localStorage|sessionStorage/)
     })
 

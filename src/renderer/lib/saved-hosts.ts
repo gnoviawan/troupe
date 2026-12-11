@@ -7,8 +7,11 @@
  * store, never secret material.
  */
 import type { AuthHost, Route } from '@shared/types/generated/protocol'
+import { normalizeRouteUrl, routeEndpointBase } from './active-remote-route'
 import { logFrontendError } from './log-api'
 import { openRemoteDb, REMOTE_DB_NAME } from './remote-db'
+
+export { normalizeRouteUrl, routeEndpointBase }
 
 export const SAVED_HOSTS_DB_NAME = REMOTE_DB_NAME
 export const SAVED_HOSTS_STORE_NAME = 'hosts'
@@ -59,21 +62,7 @@ export interface SavedHostsBackend {
   clear(): Promise<void>
 }
 
-const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'custom'])
-
-/** Canonical base URL used for route identity: scheme + host + effective port. */
-export function normalizeRouteUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw)
-    if (url.protocol === 'ws:') url.protocol = 'http:'
-    else if (url.protocol === 'wss:') url.protocol = 'https:'
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    if (url.username || url.password) return null
-    return url.origin
-  } catch {
-    return null
-  }
-}
+const ROUTE_KINDS = new Set<Route['kind']>(['lan', 'tailnet', 'tunnel', 'relay', 'custom'])
 
 function isFiniteTime(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
