@@ -67,6 +67,28 @@ describe('renameChat', () => {
     await vi.waitFor(() => expect(title()).toBe('A'))
   })
 
+  it("marks a pending title as the user's own and puts the old flag back on refusal", async () => {
+    const entry = () => useAcpStore.getState().sessionIndex.find((e) => e.id === 'q')
+    rename.mockRejectedValue(new Error('no'))
+    renameChat('q', 'Untitled Chat 2', 'A')
+    expect(entry()?.localAlias).toBe(true)
+    await vi.waitFor(() => expect(title()).toBe('A'))
+    expect(entry()?.localAlias).toBeUndefined()
+  })
+
+  it('keeps the alias flag of a stored rename that a refused newer one goes back to', async () => {
+    const first = deferred()
+    const second = deferred()
+    rename.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    renameChat('q', 'Untitled Chat 2', 'A')
+    renameChat('q', 'C', 'Untitled Chat 2')
+    first.resolve()
+    await first.promise
+    second.reject(new Error('no'))
+    await vi.waitFor(() => expect(title()).toBe('Untitled Chat 2'))
+    expect(useAcpStore.getState().sessionIndex[0]?.localAlias).toBe(true)
+  })
+
   it('rolls back to the old title when the host refuses', async () => {
     rename.mockRejectedValue(new Error('no'))
     renameChat('q', 'B', 'A')

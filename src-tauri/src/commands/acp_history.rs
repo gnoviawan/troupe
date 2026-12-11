@@ -48,6 +48,9 @@ pub(crate) fn host_entry_to_desktop(
         kind: (entry.kind == crate::acp::session_persistence::SessionKind::Quick)
             .then(|| "quick".to_string()),
         started_by: entry.started_by,
+        local_alias: (entry.title_source
+            == Some(crate::acp::session_persistence::TitleSource::LocalAlias))
+        .then_some(true),
     }
 }
 

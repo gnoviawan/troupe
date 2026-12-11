@@ -149,10 +149,24 @@ async fn a_closed_chat_is_renamed_on_disk_before_the_reply() {
         .await
         .unwrap();
     // No writer now: the rename takes the inline write.
-    persistence
+    let renamed = persistence
         .set_local_alias("session-1", "Closed name")
         .await
         .unwrap();
+    // On disk before anything else runs: no later shutdown or reopen may be
+    // what writes it.
+    let on_disk: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            root.path()
+                .join("store")
+                .join(&renamed.storage_key)
+                .join(METADATA_FILE),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(on_disk["title"], "Closed name");
+    assert_eq!(on_disk["titleSource"], "local_alias");
     // A resume after the rename reopens on the stored alias.
     persistence.reopen_writer("session-1").await.unwrap();
     assert_eq!(
