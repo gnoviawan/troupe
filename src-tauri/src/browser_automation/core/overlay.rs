@@ -12,10 +12,16 @@
 //!   and on every tab when the user turns the app's "Show the agent effect"
 //!   setting off.
 //!
-//! A switch that races the opposite decision is checked again once it
-//! lands, so a late "on" can never outlive an "off".
+//! Switches on one tab run one at a time. Each sync sends what is wanted
+//! now and, once the switch lands, checks that nothing it decided on
+//! changed meanwhile (the session's releases, the setting, whether the
+//! session works); if something did, it decides again. So a late "on" never
+//! outlives an "off", and a late "off" never hides a working session.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use tokio::sync::oneshot;
 
 use serde_json::Value;
 
@@ -25,9 +31,29 @@ use crate::browser_automation::budgets;
 use crate::browser_automation::budgets::Deadline;
 use crate::browser_automation::engine::assets;
 
-/// How many times one sync decides again after its "on" raced a release or
-/// a setting change. Past the last, the tab is left off.
+/// How many times one sync decides again after what it decided on changed
+/// while its switch was in flight. Past the last, the tab is left off.
 const OVERLAY_SYNC_ATTEMPTS: usize = 3;
+
+/// What the host knows of a tab's overlay. A tab with no mark is known off
+/// (every document starts dormant, and a confirmed "off" clears the mark).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabMark {
+    /// Switched on and confirmed for this document epoch.
+    On(u64),
+    /// A switch failed, timed out, or found no overlay listening yet: the
+    /// next sync sends what is wanted whatever it is.
+    Unknown,
+}
+
+/// What a sync decided on: if any of it changed while its switch was in
+/// flight, the decision is taken again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DecisionKey {
+    generation: u64,
+    released: u64,
+    live: bool,
+}
 
 /// Per-host overlay bookkeeping.
 #[derive(Default)]
@@ -38,9 +64,10 @@ pub(super) struct OverlayState {
     busy: HashMap<String, u32>,
     /// Bumped on every browser call of the session, for the idle release.
     activity: HashMap<String, u64>,
-    /// Tabs whose overlay was switched on and confirmed, at the document
-    /// epoch it was confirmed for.
-    shown: HashMap<String, u64>,
+    /// What is known of each tab's overlay; no entry is known off.
+    tabs: HashMap<String, TabMark>,
+    /// One lock per tab: its switches run one at a time.
+    locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     /// Bumped on every setting change: an "on" that saw a different value
     /// raced one and is checked again.
     generation: u64,
@@ -64,9 +91,9 @@ impl DesktopBrowserHost {
     /// session, or its turn ended while the call ran (`released_at` is the
     /// release count the call started with), its tabs show the overlay, and
     /// an idle timer is armed that switches them off when no other call
-    /// follows. The switches are decoration: they never hold the call's
-    /// reply past its deadline (a tab they did not reach is switched at the
-    /// next call or page load).
+    /// follows. The switches are decoration: the reply waits for them at most
+    /// until the call's deadline, but they are never cut short, so a sync
+    /// that has to undo a raced "on" always finishes.
     pub(super) async fn overlay_call_finished(
         &self,
         session_id: &str,
@@ -92,13 +119,17 @@ impl DesktopBrowserHost {
             state.activity.get(session_id).copied().unwrap_or_default()
         };
         self.arm_idle_release(session_id, seq);
+        let Some(me) = self.me.upgrade() else { return };
+        let (done, synced) = oneshot::channel();
+        let session = session_id.to_string();
+        spawn(async move {
+            me.sync_session(&session, false).await;
+            let _ = done.send(());
+        });
         let budget = deadline.clamp(budgets::OVERLAY_TOGGLE);
-        if tokio::time::timeout(budget, self.sync_session(session_id, false))
-            .await
-            .is_err()
-        {
+        if tokio::time::timeout(budget, synced).await.is_err() {
             log::info!(
-                "[browser-agent] overlay sync cut short by the call deadline session={}",
+                "[browser-agent] overlay sync outlived the call's reply session={}",
                 crate::logging::redact_session_id(session_id)
             );
         }
@@ -133,9 +164,11 @@ impl DesktopBrowserHost {
         *state.releases.entry(session_id.to_string()).or_default() += 1;
     }
 
-    /// A tab closed: forget what was shown on it.
+    /// A tab closed: forget what was known of it.
     pub(super) fn overlay_tab_closed(&self, label: &str) {
-        self.overlay.lock().shown.remove(label);
+        let mut state = self.overlay.lock();
+        state.tabs.remove(label);
+        state.locks.remove(label);
     }
 
     /// An agent tab finished loading a page: a working session's overlay
@@ -162,7 +195,6 @@ impl DesktopBrowserHost {
         let sessions: HashSet<String> = {
             let mut state = self.overlay.lock();
             state.generation += 1;
-            state.shown.clear();
             state.live.clone()
         };
         let mut all = self.registry.lock().agent_sessions();
@@ -225,49 +257,63 @@ impl DesktopBrowserHost {
         let Some(epoch) = self.live_epoch(label) else {
             return;
         };
-        // Every "on" is checked once it lands: if this session was released
-        // or the setting changed meanwhile, it is undone and the decision is
-        // taken again. Bounded: past the last attempt the tab is left off.
+        let lock = self
+            .overlay
+            .lock()
+            .locks
+            .entry(label.to_string())
+            .or_default()
+            .clone();
+        let _one_at_a_time = lock.lock().await;
         for attempt in 0..OVERLAY_SYNC_ATTEMPTS {
-            let (generation, released) = {
-                let state = self.overlay.lock();
-                (
-                    state.generation,
-                    state.releases.get(session_id).copied().unwrap_or_default(),
-                )
-            };
+            let key = self.decision_key(session_id);
             let want = self.overlay_wanted(session_id).await;
             if attempt == 0 && !force {
-                let state = self.overlay.lock();
-                let shown = state.shown.get(label);
-                // Already on for this document, or already off: nothing to send.
-                if (want && shown == Some(&epoch)) || (!want && shown.is_none()) {
+                let mark = self.overlay.lock().tabs.get(label).copied();
+                // Known on for this document, or known off: nothing to send.
+                if (want && mark == Some(TabMark::On(epoch))) || (!want && mark.is_none()) {
                     return;
                 }
             }
             let found = self.switch(label, want).await;
-            {
-                let mut state = self.overlay.lock();
-                let raced = want
-                    && (state.generation != generation
-                        || state.releases.get(session_id).copied().unwrap_or_default() != released
-                        || !state.live.contains(session_id));
-                if !raced {
-                    if want && found > 0 {
-                        state.shown.insert(label.to_string(), epoch);
-                    } else {
-                        state.shown.remove(label);
-                    }
-                    return;
+            let mut state = self.overlay.lock();
+            match (want, found) {
+                (true, Some(n)) if n > 0 => {
+                    state.tabs.insert(label.to_string(), TabMark::On(epoch));
                 }
-                state.shown.remove(label);
+                (false, Some(_)) => {
+                    state.tabs.remove(label);
+                }
+                _ => {
+                    state.tabs.insert(label.to_string(), TabMark::Unknown);
+                }
             }
-            // A release of this session or a setting change landed while
-            // this "on" was in flight: undo it, then decide again.
-            self.switch(label, false).await;
-            // A newer "on" may have recorded the tab meanwhile; this "off"
-            // undid it, so the next sync must send it again.
-            self.overlay.lock().shown.remove(label);
+            if Self::key_of(&state, session_id) == key {
+                return;
+            }
+            // A release of this session, a setting change, or a call that
+            // made the session work again landed while this switch was in
+            // flight: decide again.
+        }
+        // Still changing after the last attempt: leave the tab off.
+        let found = self.switch(label, false).await;
+        let mut state = self.overlay.lock();
+        if found.is_some() {
+            state.tabs.remove(label);
+        } else {
+            state.tabs.insert(label.to_string(), TabMark::Unknown);
+        }
+    }
+
+    fn decision_key(&self, session_id: &str) -> DecisionKey {
+        Self::key_of(&self.overlay.lock(), session_id)
+    }
+
+    fn key_of(state: &OverlayState, session_id: &str) -> DecisionKey {
+        DecisionKey {
+            generation: state.generation,
+            released: state.releases.get(session_id).copied().unwrap_or_default(),
+            live: state.live.contains(session_id),
         }
     }
 
@@ -278,8 +324,8 @@ impl DesktopBrowserHost {
     }
 
     /// Send one switch; returns how many overlays hang off the page after
-    /// it (0 on failure). Best effort: a failed or slow switch is logged.
-    async fn switch(&self, label: &str, on: bool) -> u64 {
+    /// it, or `None` when it failed or timed out (logged).
+    async fn switch(&self, label: &str, on: bool) -> Option<u64> {
         let action = if on { "on" } else { "off" };
         let sent = tokio::time::timeout(
             budgets::OVERLAY_TOGGLE,
@@ -287,21 +333,21 @@ impl DesktopBrowserHost {
         )
         .await;
         match sent {
-            Ok(Ok(out)) => out.get("found").and_then(Value::as_u64).unwrap_or(0),
+            Ok(Ok(out)) => Some(out.get("found").and_then(Value::as_u64).unwrap_or(0)),
             Ok(Err(e)) => {
                 log::warn!(
                     "[browser-agent] overlay {action} failed on tab {} ({:?})",
                     label_prefix(label),
                     e.kind
                 );
-                0
+                None
             }
             Err(_) => {
                 log::warn!(
                     "[browser-agent] overlay {action} timed out on tab {}",
                     label_prefix(label)
                 );
-                0
+                None
             }
         }
     }

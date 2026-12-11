@@ -230,7 +230,7 @@ async fn a_late_on_that_raced_the_turn_ending_is_undone() {
         "after the late on, only offs: {log:?}"
     );
     assert_eq!(log.last(), Some(&(tab.clone(), false)), "{log:?}");
-    assert!(!h.host.overlay.lock().shown.contains_key(&tab));
+    assert!(!h.host.overlay.lock().tabs.contains_key(&tab), "known off");
 }
 
 /// A call still running when the turn ends does not switch the overlay
@@ -366,11 +366,9 @@ async fn a_retried_on_is_undone_when_the_turn_ends_during_it() {
     wait_for(1).await;
     h.host.overlay.lock().generation += 1;
     gate.add_permits(1);
-    // Compensating "off", then the retry "on" in flight: the turn ends,
-    // with its own "off" already landed.
+    // The retry "on" in flight: the turn ends, with its own "off" already
+    // landed.
     wait_for(2).await;
-    gate.add_permits(1);
-    wait_for(3).await;
     {
         let mut state = h.host.overlay.lock();
         *state.releases.entry("s1".to_string()).or_default() += 1;
@@ -380,12 +378,8 @@ async fn a_retried_on_is_undone_when_the_turn_ends_during_it() {
     task.await.unwrap();
     let log = switches(&h);
     assert_eq!(
-        log[..3],
-        [
-            (tab.clone(), true),
-            (tab.clone(), false),
-            (tab.clone(), true)
-        ],
+        log[..2],
+        [(tab.clone(), true), (tab.clone(), true)],
         "{log:?}"
     );
     assert_eq!(
@@ -393,5 +387,100 @@ async fn a_retried_on_is_undone_when_the_turn_ends_during_it() {
         Some(&(tab.clone(), false)),
         "the retry is undone: {log:?}"
     );
-    assert!(!h.host.overlay.lock().shown.contains_key(&tab));
+    assert!(!h.host.overlay.lock().tabs.contains_key(&tab), "known off");
+}
+
+/// The reply does not wait past its deadline, but the sync it started is
+/// never cut short: an "on" that lands after the turn ended is still undone.
+#[tokio::test]
+async fn a_sync_that_outlives_the_reply_still_undoes_a_late_on() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    h.host.turn_ended("s1");
+    h.settle_events().await;
+    h.engine.overlay_switches.lock().clear();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *h.engine.overlay_gate.lock() = Some(gate.clone());
+
+    let released_at = h.host.overlay_call_started("s1");
+    let deadline =
+        crate::browser_automation::budgets::Deadline::after(std::time::Duration::from_millis(1));
+    h.host
+        .overlay_call_finished("s1", released_at, deadline)
+        .await;
+    assert_eq!(
+        switches(&h),
+        [(tab.clone(), true)],
+        "the reply returned with the on in flight"
+    );
+    {
+        let mut state = h.host.overlay.lock();
+        *state.releases.entry("s1".to_string()).or_default() += 1;
+        state.live.remove("s1");
+    }
+    gate.add_permits(16);
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab.clone(), false)),
+        "{:?}",
+        switches(&h)
+    );
+    assert!(!h.host.overlay.lock().tabs.contains_key(&tab));
+}
+
+/// An "off" that failed is not taken for a known off: the next call sends
+/// it again.
+#[tokio::test]
+async fn a_failed_off_is_sent_again() {
+    let (h, policy) = harness();
+    let tab = open_tab(&h).await;
+    policy
+        .apply_app(0, AppPolicyOp::SetShowAgentOverlay(false))
+        .await
+        .expect("the switch saves");
+    *h.engine.overlay_fail_next.lock() = true;
+    h.host.overlay_policy_changed().await;
+    assert_eq!(switches(&h).last(), Some(&(tab.clone(), false)));
+
+    let before = switches(&h).len();
+    let call = h.call_as("s1", "snapshot", json!({})).await;
+    assert_eq!(call["ok"], true, "{call}");
+    assert_eq!(
+        switches(&h)[before..],
+        [(tab.clone(), false)],
+        "the off goes out again"
+    );
+    assert!(!h.host.overlay.lock().tabs.contains_key(&tab));
+}
+
+/// An "off" that lands after the session started working again does not
+/// leave its overlay hidden.
+#[tokio::test]
+async fn a_late_off_does_not_hide_a_session_that_works_again() {
+    let (h, _) = harness();
+    let tab = open_tab(&h).await;
+    h.engine.overlay_switches.lock().clear();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *h.engine.overlay_gate.lock() = Some(gate.clone());
+    h.host.turn_ended("s1");
+    while !switches(&h).contains(&(tab.clone(), false)) {
+        tokio::task::yield_now().await;
+    }
+    // A call of the next turn finished while the "off" was in flight.
+    h.host.overlay.lock().live.insert("s1".to_string());
+    gate.add_permits(16);
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        switches(&h).last(),
+        Some(&(tab.clone(), true)),
+        "{:?}",
+        switches(&h)
+    );
+    let mark = h.host.overlay.lock().tabs.get(&tab).copied();
+    assert!(matches!(mark, Some(super::TabMark::On(_))), "{mark:?}");
 }

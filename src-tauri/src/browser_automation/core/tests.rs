@@ -237,6 +237,8 @@ pub(super) struct FakeEngine {
     /// When set, every `overlay_active` switch waits for a permit here, so
     /// a test can hold a switch in flight.
     pub(super) overlay_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// When set, the next `overlay_active` switch fails.
+    pub(super) overlay_fail_next: Mutex<bool>,
     /// What the frame-sources helper reports: where the page's frames point.
     pub(super) frame_sources: Mutex<Vec<String>>,
     /// Every local file the host loaded, with the read access it gave. The
@@ -311,6 +313,7 @@ impl FakeEngine {
             overlay_log: Mutex::new(Vec::new()),
             overlay_switches: Mutex::new(Vec::new()),
             overlay_gate: Mutex::new(None),
+            overlay_fail_next: Mutex::new(false),
             frame_sources: Mutex::new(Vec::new()),
             file_loads: Mutex::new(Vec::new()),
             fail_screenshot: Mutex::new(false),
@@ -411,12 +414,15 @@ impl BrowserEngine for FakeEngine {
             }
             _ => json!({ "ok": true }),
         };
-        let gate = (script.helper.name == "overlay_active")
-            .then(|| self.overlay_gate.lock().clone())
-            .flatten();
+        let overlay = script.helper.name == "overlay_active";
+        let gate = overlay.then(|| self.overlay_gate.lock().clone()).flatten();
+        let fail = overlay && std::mem::take(&mut *self.overlay_fail_next.lock());
         Box::pin(async move {
             if let Some(gate) = gate {
                 gate.acquire().await.expect("gate open").forget();
+            }
+            if fail {
+                return Err(EngineError::new(EngineErrorKind::Dispatch));
             }
             Ok(out)
         })
