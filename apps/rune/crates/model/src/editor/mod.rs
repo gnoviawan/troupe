@@ -246,8 +246,8 @@ pub enum Effect {
     /// `POST /fs/write`; `expected` is the sha256 precondition.
     Write { path: String, content: String, expected: Option<String> },
     /// A save landed (or there was nothing to write). `clean`: the buffer still equals what
-    /// is on disk, so a tab waiting to close may close. `wrote`: a write landed (false: nothing to write), so
-    /// the watcher's next change to this path is this client's own.
+    /// is on disk, so a tab waiting to close may close. `wrote`: a write landed (false when
+    /// there was nothing to write), so the watcher's next change to this path is our own.
     Saved { path: String, clean: bool, wrote: bool },
     /// A save failed; the buffer stays dirty.
     SaveFailed { path: String, message: String },
