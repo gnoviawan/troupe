@@ -44,7 +44,7 @@ fn hooks(s: &S) -> Hooks<S> {
             }),
         }),
         on_download: Some(Rc::new(|s: &mut S, file: super::Download, _tx: &mut rune::Tx| s.saved.push((file.filename, file.contents)))),
-        on_mermaid_download_menu: s.menu_hook.then(|| -> super::OnMermaidDownloadMenu<S> { Rc::new(|s: &mut S, menu| s.menu = Some(menu)) }),
+        on_mermaid_download_menu: s.menu_hook.then(|| -> super::OnMermaidDownloadMenu<S> { Rc::new(|s: &mut S, menu: super::MermaidDownload| s.menu = Some(menu)) }),
         ..Hooks::default()
     }
 }
