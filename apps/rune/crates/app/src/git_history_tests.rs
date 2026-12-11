@@ -155,3 +155,12 @@ fn an_empty_log_and_a_failed_log_use_reacts_empty_copy() {
     assert!(shown.iter().any(|l| l.contains("may not be a Git repository")), "{shown:?}");
     assert!(!shown.iter().any(|l| l.contains("Make your first commit")));
 }
+
+#[test]
+fn a_commit_date_is_the_full_local_time_and_its_age() {
+    let now = parse_iso("2026-11-25T12:00:00Z").unwrap();
+    let iso = "2026-11-25T10:00:00Z";
+    let full = crate::ids::long_datetime(parse_iso(iso).unwrap());
+    assert_eq!(commit_date(iso, now), format!("{full} · 2h"));
+    assert_eq!(commit_date("not a date", now), "not a date", "an unreadable date stays as it came");
+}

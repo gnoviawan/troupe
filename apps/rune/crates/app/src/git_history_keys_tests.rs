@@ -266,3 +266,17 @@ fn the_filter_centres_its_line_in_its_28_px_field() {
     assert_eq!(f[3], 28.0, "{f:?}");
     assert_eq!((c[1] - f[1], f[1] + f[3] - (c[1] + c[3])), (6.0, 6.0), "centred: {f:?} {c:?}");
 }
+
+#[test]
+fn the_toolbar_toggle_hides_and_shows_the_details() {
+    use crate::tests::present;
+    let (mut rt, _) = history();
+    tap(&mut rt, &row_key(A));
+    assert!(present(&rt, "git-commit-detail"));
+    tap(&mut rt, "git-history-details");
+    assert!(rt.state.history_filters(CWD).detail_hidden);
+    assert!(!present(&rt, "git-commit-detail"), "the pane closes");
+    tap(&mut rt, "git-history-details");
+    assert!(!rt.state.history_filters(CWD).detail_hidden);
+    assert!(present(&rt, "git-commit-detail"), "the pane comes back");
+}

@@ -177,7 +177,9 @@ pub fn split_heading(t: &Tokens, heading: Heading<'_>, actions: Vec<El>) -> El {
         left = left.child(help(t, heading.description));
     }
     if !actions.is_empty() {
-        left = left.child(row().key("actions").pt(6.0).gap(8.0).items_center().children(actions));
+        // React's heading column wraps its actions (`flex-wrap`): two wide buttons (Sync from
+        // .gitignore / Add directory) stack instead of running over the card beside them.
+        left = left.child(row().key("actions").w_full().min_w(0.0).pt(6.0).gap(8.0).items_center().flex_wrap().children(actions));
     }
     left
 }
@@ -192,3 +194,7 @@ pub fn split_row(t: &Tokens, key: &str, label: &str, left: El, right: El) -> El 
     }
     out.child(row().key("split").w_full().gap(SPLIT_GAP).items_start().child(left).child(right))
 }
+
+#[cfg(test)]
+#[path = "group_tests.rs"]
+mod tests;

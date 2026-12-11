@@ -143,6 +143,27 @@ pub fn short_date_with_year(ms: f64) -> String {
     }
 }
 
+/// A date and time as `toLocaleString(undefined, { year: 'numeric', month: 'short',
+/// day: 'numeric', hour: '2-digit', minute: '2-digit' })` prints it
+/// (`Dec 10, 2026, 02:16 PM`), in the user's local time zone.
+pub fn long_datetime(ms: f64) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&options, &"year".into(), &"numeric".into());
+        let _ = js_sys::Reflect::set(&options, &"month".into(), &"short".into());
+        let _ = js_sys::Reflect::set(&options, &"day".into(), &"numeric".into());
+        let _ = js_sys::Reflect::set(&options, &"hour".into(), &"2-digit".into());
+        let _ = js_sys::Reflect::set(&options, &"minute".into(), &"2-digit".into());
+        default_locale_string(&date, "toLocaleString", &options)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        long_datetime_in(ms, &chrono::Local)
+    }
+}
+
 /// `date[method](undefined, options)`: the browser's default locale, as React passes no
 /// locale. js-sys's typed bindings only take a locale string, so the call goes through
 /// `Reflect`.
@@ -199,6 +220,23 @@ pub(crate) fn short_date_with_year_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) ->
     let Some(at) = local(ms, tz) else { return String::new() };
     let name = MONTHS[at.month0() as usize];
     format!("{name} {}, {}", at.day(), at.year())
+}
+
+/// [`long_datetime`] in the zone `tz` (`Dec 10, 2026, 02:16 PM`, the en-US form).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn long_datetime_in<Tz: chrono::TimeZone>(ms: f64, tz: &Tz) -> String {
+    use chrono::{Datelike, Timelike};
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let Some(at) = local(ms, tz) else { return String::new() };
+    let (pm, h12) = at.hour12();
+    format!(
+        "{} {}, {}, {h12:02}:{:02} {}",
+        MONTHS[at.month0() as usize],
+        at.day(),
+        at.year(),
+        at.minute(),
+        if pm { "PM" } else { "AM" }
+    )
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

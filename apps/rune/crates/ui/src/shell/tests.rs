@@ -106,3 +106,30 @@ fn the_traffic_lights_centre_on_the_top_row() {
     assert_eq!(mac_titlebar().traffic_lights_origin(), Some(TRAFFIC_LIGHTS));
     assert_eq!(mac_titlebar().height(), TOP_ROW);
 }
+
+/// A project row with a picked worktree keeps the project name, then the branch, as React's
+/// `ProjectItem` does (`RailWorktreeBranch` sits after the name). A grown name starts from a
+/// zero basis and would vanish, leaving only the branch.
+fn worktree_row_texts() -> Vec<(String, [f32; 4])> {
+    fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        let icon = el().w(16.0).h(16.0);
+        project_row(t, "alpha", icon, true, false, None, Some("chat/alpha"), |_: &mut ()| {})
+    }
+    let mut rt = Runtime::new((), view, (248.0, ROW), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.elements()
+        .into_iter()
+        .filter_map(|e| e.text.map(|text| (text, e.rect)))
+        .collect()
+}
+
+#[test]
+fn a_picked_worktree_row_keeps_the_project_name_before_the_branch() {
+    let texts = worktree_row_texts();
+    let (_, name) = texts.iter().find(|(text, _)| text == "alpha").expect("the project name");
+    let (_, branch) = texts.iter().find(|(text, _)| text == "chat/alpha").expect("the branch");
+    assert!(name[2] > 0.0, "the name keeps a width: {texts:?}");
+    assert!(branch[2] > 0.0, "the branch keeps a width: {texts:?}");
+    assert!(name[0] + name[2] <= branch[0], "the name sits before the branch: {texts:?}");
+}

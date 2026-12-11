@@ -450,6 +450,14 @@ pub fn relative_time(iso: &str, now_ms: f64) -> String {
     format!("{} {d}, {y}", MONTHS[(m.clamp(1, 12)) - 1])
 }
 
+/// The detail pane's `Date` row: React's `formatFullDate(date) · formatRelativeTime(date)`
+/// (`Dec 10, 2026, 02:16 PM · 16m`). An unparseable date stays as it came.
+pub fn commit_date(iso: &str, now_ms: f64) -> String {
+    let full = parse_iso(iso).map_or_else(|| iso.to_owned(), crate::ids::long_datetime);
+    let relative = relative_time(iso, now_ms);
+    if relative.is_empty() { full } else { format!("{full} · {relative}") }
+}
+
 /// `commitCountLabel`.
 pub fn count_label(count: usize) -> String {
     let plus = if count >= LOG_LIMIT { "+" } else { "" };
