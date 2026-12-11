@@ -308,9 +308,11 @@ fn the_delete_confirm_closes_once_its_chat_leaves_the_list() {
         s.chats.list.retain(|c| c.session_id != "q0");
         true
     });
+    rt.update_if(|s, _| s.close_gone_chat_overlays());
     rt.frame(0.3);
     assert!(rt.state.menu_row().is_none(), "a gone chat has no row to act on");
     assert!(!present(&rt, "confirm"), "the confirm closed with its chat");
+    assert!(!rt.state.overlays.is_open(DELETE_CHAT), "Back never lands on a confirm nobody sees");
 }
 
 #[test]
@@ -327,6 +329,8 @@ fn a_row_menu_closes_once_its_chat_leaves_the_list() {
         s.chats.list.retain(|c| c.session_id != "q1");
         true
     });
+    rt.update_if(|s, _| s.close_gone_chat_overlays());
     rt.frame(0.3);
     assert_eq!(items(&rt), 0, "the menu closed with its chat");
+    assert!(!rt.state.overlays.is_open(CHAT_MENU), "Back never lands on a menu nobody sees");
 }

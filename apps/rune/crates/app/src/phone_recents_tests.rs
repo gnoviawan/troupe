@@ -866,6 +866,9 @@ fn the_recents_sheet_closes_once_its_chat_leaves_the_list() {
         s.chats.list.retain(|c| c.session_id != "q1");
         true
     });
+    rt.update_if(|s, _| s.close_gone_chat_overlays());
     rt.frame(0.3);
     assert!(rt.state.recents_row().is_none(), "a gone chat has no row to act on");
+    assert!(!rt.state.overlays.is_open(crate::phone::RECENTS), "Back never lands on a sheet nobody sees");
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "the drawer under it stays");
 }

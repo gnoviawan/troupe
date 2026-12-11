@@ -215,6 +215,23 @@ impl State {
         Some(Cow::Borrowed(row.filter(|r| r.session_id == session_id).unwrap_or(listed)))
     }
 
+    /// A row menu, delete confirm or Recents sheet whose chat left the list closes, as React
+    /// unmounts it with its entry, so Back never lands on an overlay nobody sees.
+    pub(crate) fn close_gone_chat_overlays(&mut self) -> bool {
+        let mut closed = false;
+        for key in [crate::rail::CHAT_MENU, crate::rail::DELETE_CHAT] {
+            if self.overlays.is_open(key) && self.menu_row().is_none() {
+                self.close(key);
+                closed = true;
+            }
+        }
+        if self.overlays.is_open(crate::phone::RECENTS) && self.recents_row().is_none() {
+            self.close(crate::phone::RECENTS);
+            closed = true;
+        }
+        closed
+    }
+
     /// The desktop chat menu's (and chat delete confirm's) row.
     pub(crate) fn menu_row(&self) -> Option<Cow<'_, Chat>> {
         self.listed_row(self.rail.chat.as_deref()?, self.rail.chat_row.as_ref())

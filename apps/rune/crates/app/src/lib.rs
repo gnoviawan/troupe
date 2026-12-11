@@ -944,6 +944,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.focus_new_terminal(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
+    changed |= state.close_gone_chat_overlays();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
     changed |= state.run_workspace_requests();
     state.sync_new_chat(tx);
