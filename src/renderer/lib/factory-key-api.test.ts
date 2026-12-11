@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { invoke, authHeader, isTauriContext } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -10,6 +10,11 @@ vi.mock('@/lib/web-auth-token', () => ({ authHeader }))
 vi.mock('@/lib/tauri-runtime', () => ({ isTauriContext }))
 
 import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from './active-host-base'
+import {
+  __resetActiveRemoteRouteForTesting,
+  setActiveRemoteDeviceSession,
+  setActiveRemoteRoute
+} from './active-remote-route'
 import { factoryKeyApi } from './factory-key-api'
 import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 
@@ -154,5 +159,58 @@ describe('factoryKeyApi', () => {
       __resetHostAuthenticationForTesting()
       fetchSpy.mockRestore()
     }
+  })
+
+  describe('through a Troupe Connect relay', () => {
+    function adoptRelay(health: () => Response): ReturnType<typeof vi.spyOn> {
+      isTauriContext.mockReturnValue(false)
+      setActiveRemoteRoute({
+        hostId: 'host-1',
+        hostPublicSpki: 'spki',
+        route: { url: 'https://connect.example', kind: 'relay' }
+      })
+      setActiveRemoteDeviceSession('host-1', 'device-session', Date.now() + 600_000)
+      return vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (input) =>
+          String(input).endsWith('/health')
+            ? health()
+            : new Response(JSON.stringify({ configured: true }), { status: 200 })
+        )
+    }
+
+    afterEach(() => {
+      __resetActiveRemoteRouteForTesting()
+      vi.restoreAllMocks()
+    })
+
+    const e2eeOnly = () =>
+      new Response(JSON.stringify({ success: false, code: 'E2EE_ONLY', error: 'E2EE only' }), {
+        status: 403
+      })
+
+    it('explains an E2EE-only computer instead of asking to sign in, and sends no key', async () => {
+      const fetchSpy = adoptRelay(e2eeOnly)
+      await expect(factoryKeyApi.save(config, 'fk-example')).rejects.toThrow(
+        'only accepts end-to-end encrypted connections'
+      )
+      expect(
+        fetchSpy.mock.calls.filter(([input]) => String(input).includes('/acp/factory-key'))
+      ).toHaveLength(0)
+    })
+
+    it('does not report an E2EE-only computer as having no key configured', async () => {
+      adoptRelay(e2eeOnly)
+      await expect(factoryKeyApi.status()).rejects.toThrow(
+        'only accepts end-to-end encrypted connections'
+      )
+    })
+
+    it('asks to try again while relay admission is not confirmed', async () => {
+      adoptRelay(() => new Response('{}', { status: 502 }))
+      await expect(factoryKeyApi.save(config, 'fk-example')).rejects.toThrow(
+        'Could not confirm that the Troupe Connect relay accepts this request yet'
+      )
+    })
   })
 })
