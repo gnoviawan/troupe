@@ -27,6 +27,8 @@ pub enum ConnectControlAsk {
     },
     Fleet {
         connect_url: String,
+        /// Send order; a reply older than `TroupeConnectUi::fleet_floor` is stale.
+        seq: u64,
     },
     GithubRepos {
         connect_url: String,
@@ -478,9 +480,11 @@ impl State {
                 "Authorization".to_owned(),
                 format!("Bearer {}", session.session_token),
             )];
+            self.troupe_connect.fleet_seq += 1;
             self.troupe_connect_control_send(
                 ConnectControlAsk::Fleet {
                     connect_url: base.clone(),
+                    seq: self.troupe_connect.fleet_seq,
                 },
                 Method::Get,
                 format!("{base}/v1/fleet"),

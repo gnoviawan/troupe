@@ -97,6 +97,11 @@ pub struct TroupeConnectUi {
     pub intent_launch_seq: Option<u64>,
     pub cross_host_intent: Option<CrossHostLaunchIntent>,
     pub switch_seq: u64,
+    /// Send order of fleet reads (`ConnectControlAsk::Fleet`).
+    pub fleet_seq: u64,
+    /// Fleet replies sent before this are stale: a newer read applied, or a removal made what
+    /// they read out of date (the lobby refreshes while older reads are still out).
+    pub fleet_floor: u64,
     pub(crate) remote_device_auth: Option<client::DeviceAuth>,
     pub(crate) orig_local_config: Option<client::Config>,
     pub(crate) orig_local_host_id: Option<String>,
@@ -131,6 +136,8 @@ impl Default for TroupeConnectUi {
             intent_launch_seq: None,
             cross_host_intent: None,
             switch_seq: 0,
+            fleet_seq: 0,
+            fleet_floor: 0,
             remote_device_auth: None,
             orig_local_config: None,
             orig_local_host_id: None,
@@ -475,10 +482,15 @@ impl State {
                     self.troupe_connect.model.meta = Some(meta);
                 }
             }
-            ConnectControlAsk::Fleet { connect_url } => {
+            ConnectControlAsk::Fleet { connect_url, seq } => {
                 if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
                     return;
                 }
+                if seq < self.troupe_connect.fleet_floor {
+                    log::info!("[troupe-connect] dropped a stale fleet reply (seq={seq})");
+                    return;
+                }
+                self.troupe_connect.fleet_floor = seq;
                 self.troupe_connect.model.loading = false;
                 match result {
                     Ok(value) => {
@@ -558,7 +570,16 @@ impl State {
                     ),
                 }
             }
-            ConnectControlAsk::Logout => {}
+            ConnectControlAsk::Logout => {
+                // Local sign-out already happened; record the failure without the token or body.
+                if let Err(err) = result {
+                    log::warn!(
+                        "[troupe-connect] logout request failed: status={} code={}",
+                        err.status,
+                        err.code.as_deref().unwrap_or("none")
+                    );
+                }
+            }
             ConnectControlAsk::StartOAuthPoll { connect_url } => {
                 if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
                     return;
@@ -695,6 +716,8 @@ impl State {
                 self.troupe_connect.removing_hosts.remove(&host_id);
                 match result {
                     Ok(_) => {
+                        // Fleet reads still out were taken before the removal.
+                        self.troupe_connect.fleet_floor = self.troupe_connect.fleet_seq + 1;
                         self.troupe_connect
                             .model
                             .fleet_hosts

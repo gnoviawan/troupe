@@ -1323,3 +1323,63 @@ fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
     );
     assert!(host.fetched().is_empty(), "the request is sent, not refused");
 }
+
+fn fleet_host(host_id: &str) -> FleetHostRecord {
+    FleetHostRecord {
+        host_id: host_id.into(),
+        display_name: host_id.into(),
+        public_spki: format!("spki-{host_id}"),
+        e2ee_only: false,
+        online: true,
+        relay_connected: true,
+        last_seen_at_ms: 100,
+        managed_hostname: None,
+        routes: vec![],
+        repos: vec![],
+    }
+}
+
+fn fleet_reply(hosts: &[&str]) -> Value {
+    json!({
+        "user": { "githubUserId": 1, "githubLogin": "me", "avatarUrl": null },
+        "entitlement": { "plan": "free", "maxHosts": 3, "activeHosts": hosts.len() },
+        "issuerPublicSpki": "",
+        "hosts": hosts.iter().map(|id| serde_json::to_value(fleet_host(id)).unwrap()).collect::<Vec<_>>(),
+        "pendingRequests": [],
+    })
+}
+
+/// The lobby refreshes while an older fleet read is still out. A removal makes that read
+/// stale: when it lands after the removal, the removed computer does not come back.
+#[test]
+fn a_fleet_read_sent_before_a_removal_does_not_restore_the_removed_computer() {
+    let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
+    rt.state.troupe_connect.model.session = Some(sample_session());
+    rt.state.troupe_connect.model.fleet_hosts = vec![fleet_host("host-a"), fleet_host("host-b")];
+    let url = rt.state.troupe_connect.model.connect_url.clone();
+
+    rt.state.troupe_connect_fetch_control_plane();
+    let older = rt.state.troupe_connect.fleet_seq;
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::RemoveFleetHost { host_id: "host-b".into() },
+        Ok(json!({ "deleted": true })),
+    );
+    let newer = rt.state.troupe_connect.fleet_seq;
+    assert!(newer > older, "the removal reads the fleet again");
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::Fleet { connect_url: url.clone(), seq: older },
+        Ok(fleet_reply(&["host-a", "host-b"])),
+    );
+    let ids = |rt: &rune::Runtime<crate::State>| {
+        rt.state.troupe_connect.model.fleet_hosts.iter().map(|h| h.host_id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&rt), vec!["host-a".to_owned()]);
+
+    rt.state.troupe_connect_control_replied(
+        ConnectControlAsk::Fleet { connect_url: url, seq: newer },
+        Ok(fleet_reply(&["host-a"])),
+    );
+    assert_eq!(ids(&rt), vec!["host-a".to_owned()]);
+}
