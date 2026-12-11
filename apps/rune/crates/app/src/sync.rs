@@ -1247,8 +1247,13 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
+        let active = self.projects.store.active_project_id.clone();
         let out = projects::step(&mut self.projects, event, &mut Uuid);
         self.run(out.effects);
+        if self.projects.store.active_project_id != active {
+            // `useAcpAgents` runs again on a project switch.
+            self.sync_selected_agent();
+        }
         self.show_active_project();
         self.project_settings_check_target();
     }

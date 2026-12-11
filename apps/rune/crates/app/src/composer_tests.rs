@@ -361,6 +361,7 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
         })
         .collect();
     assert_eq!(saved, [json!({ "agentId": "cfg-b", "mode": "acp" })]);
+    assert_eq!(rt.state.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the selector's pick is the selected agent");
     // `openAgent` with `selectAgent`: the panel stays open on the picked agent's models.
     assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open && d.selector.view.is_none()));
 }
@@ -856,4 +857,55 @@ fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
     };
     s.install_launched_chat("chat-w", "agent-1", &launch);
     assert_eq!(s.foot(&Host::Chat("chat-w".into())), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });
+}
+
+/// `deleteAgentConfig` leaves `selectedAgentConfigId` alone: the removed agent stays selected
+/// (so Generate message asks for an agent) until `useAcpAgents` runs again on a project switch.
+#[test]
+fn a_removed_selected_agent_stays_selected_until_the_project_switches() {
+    let mut s = loaded();
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
+    s.last_agent_loaded(Some(json!({ "agentId": "cfg-b", "mode": "acp" })));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"));
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }])));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the removed agent stays selected");
+    assert!(!s.git_has_usable_agent(), "but it is not usable");
+    s.select_project("p-b");
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-a"), "a project switch selects the first agent");
+}
+
+/// `useAcpAgents`: a project with no folder selects no agent; one with a folder selects again.
+/// A quick chat's launcher pick selects its agent all the same (`useLauncherPlace`'s warm).
+#[test]
+fn a_project_with_no_folder_selects_no_agent() {
+    let mut s = loaded();
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
+    s.last_agent_loaded(Some(json!({ "agentId": "cfg-b", "mode": "acp" })));
+    s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").expect("beta").path = None;
+    s.select_project("p-b");
+    assert_eq!(s.chat.acp.selected_agent_config_id, None, "no folder, no agent");
+    s.composer_pick_agent(&Host::Launcher("p-b".into()), "cfg-a", &mut rune::Tx::default());
+    assert_eq!(s.chat.acp.selected_agent_config_id, None, "a folderless project's launcher does not warm");
+    s.composer_pick_agent(&Host::Launcher(crate::new_chat::QUICK.into()), "cfg-b", &mut rune::Tx::default());
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "a quick chat's pick selects");
+    s.select_project("p-a");
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "a project with a folder selects the pick");
+}
+
+/// `landOnboarding`'s `rememberNewChatAgent`: the onboarding pick, once saved, is the agent new
+/// chats start on and the selected one, even after a later agent list change.
+#[test]
+fn the_onboarding_pick_is_remembered_and_selected_once_saved() {
+    let mut s = loaded();
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }])));
+    s.last_agent_loaded(None);
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-a"));
+    s.first_run.agents_step.remember_after_save = Some("cfg-b".into());
+    s.onboarding_saved(&Ok(()));
+    s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A" }, { "id": "cfg-b", "name": "B" }])));
+    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is selected");
+    let saved = s.sync.sent.iter().any(|c| matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, .. }
+        if payload["key"].as_str().is_some_and(|k| k.ends_with("/agents/last-selected")) && payload["value"]["data"] == json!({ "agentId": "cfg-b", "mode": "acp" })));
+    assert!(saved, "and saved");
 }

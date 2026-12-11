@@ -154,7 +154,7 @@ impl State {
         // The agent the launcher shows (the first one before any pick), not only the saved pick.
         let changed = self.shown_agent(host).map(|a| a.id.as_str()) != Some(id);
         self.composer.picked = Some(id.to_owned());
-        self.sync_selected_agent();
+        self.launcher_selects(host, id);
         if changed && let Host::Launcher(project) = host {
             // The new agent's saved worktree choice replaces the last one's.
             self.reset_launch_workspace(project);
@@ -189,6 +189,7 @@ impl State {
 
     /// The agent configs (`acp/agents`) as read.
     pub(crate) fn agents_loaded(&mut self, data: Option<Value>) {
+        let first = !self.composer.agents_read;
         self.composer.agents_read = true;
         self.composer.agents = data
             .and_then(|v| v.as_array().cloned())
@@ -203,7 +204,11 @@ impl State {
         log::info!("[composer] {} agent configs", self.composer.agents.len());
         let configs = self.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
-        self.sync_selected_agent();
+        // `useAcpAgents` selects once the configs load; a later change (a removed agent) keeps
+        // the selection until the next project switch or pick.
+        if first {
+            self.sync_selected_agent();
+        }
         self.import_agents_changed();
     }
 
@@ -235,10 +240,34 @@ impl State {
         if !self.composer.picked_read {
             return;
         }
-        let selected = self.shown_agent_id(&Host::Launcher(String::new()));
+        // A project with no folder selects nothing (`useAcpAgents`' empty cwd).
+        let folder = self.active_project().and_then(|p| p.path.as_deref()).is_some_and(|p| !p.trim().is_empty());
+        let selected = if folder { self.shown_agent_id(&Host::Launcher(String::new())) } else { None };
+        self.select_agent(selected);
+    }
+
+    /// `setSelectedAgentConfigId`.
+    pub(crate) fn select_agent(&mut self, selected: Option<String>) {
         if self.chat.acp.selected_agent_config_id != selected {
             log::info!("[composer] selected agent: {}", selected.as_deref().unwrap_or("none"));
             self.acp_step(model::acp::Event::SetSelectedAgentConfigId(selected));
         }
+    }
+
+    /// The launcher's `warm`: a quick chat's launcher selects its pick; a project's does once
+    /// the project has a folder (`useLauncherPlace`).
+    pub(crate) fn launcher_selects(&mut self, host: &Host, id: &str) {
+        match host {
+            Host::Launcher(project) if project == crate::new_chat::QUICK => self.select_agent(Some(id.to_owned())),
+            _ => self.sync_selected_agent(),
+        }
+    }
+
+    /// `rememberNewChatAgent`: the launcher starts new chats on this agent, which is selected.
+    pub(crate) fn remember_new_chat_agent(&mut self, id: &str) {
+        self.composer.picked = Some(id.to_owned());
+        self.select_agent(Some(id.to_owned()));
+        let key = "agents/last-selected";
+        self.write(key, serde_json::json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
     }
 }

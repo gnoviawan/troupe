@@ -387,6 +387,10 @@ impl State {
                 self.composer.restart_shown.remove(session);
             }
         }
+        if self.chat_config_id(session).as_deref() != Some(config_id.as_str()) {
+            // The empty chat moves to another agent (`replaceEmptyChat`): new chats start on it.
+            self.remember_new_chat_agent(&config_id);
+        }
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(
             "[chat-start] an empty chat starts again ({})",

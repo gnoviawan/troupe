@@ -541,3 +541,31 @@ fn an_older_host_gets_the_plain_delete() {
     let forgets = calls(&s, WsRequestType::DeleteAgentSession).len() + calls(&s, WsRequestType::DeleteSession).len();
     assert!(forgets > 1, "the rest of the delete runs");
 }
+
+fn last_selected_writes(s: &State) -> Vec<Value> {
+    calls(s, WsRequestType::StoreWrite)
+        .into_iter()
+        .filter(|c| c["key"].as_str().is_some_and(|k| k.ends_with("/agents/last-selected")))
+        .map(|c| c["value"]["data"].clone())
+        .collect()
+}
+
+/// `replaceEmptyChat` (`rememberNewChatAgent`): an empty chat that starts again on another
+/// agent makes it the agent new chats start on; starting again on its own agent does not.
+#[test]
+fn an_empty_chat_moved_to_another_agent_remembers_it() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    s.acp_step(model::acp::Event::ArmAgentSwitch("chat-1".into(), "cfg-b".into(), 0));
+    send(&mut s);
+    assert_eq!(calls(&s, WsRequestType::SpawnAgent)[0]["config"]["configId"], "cfg-b", "it starts again on the armed agent");
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
+    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "and it is saved");
+
+    let mut same = empty_chat("/w/alpha");
+    same.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut same);
+    assert!(last_selected_writes(&same).is_empty(), "the chat's own agent is not remembered");
+}
