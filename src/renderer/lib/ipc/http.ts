@@ -40,13 +40,15 @@ import { AcpTransportError, COMMAND_IN_PROGRESS_CODE } from '../acp-transport/ty
 import { getActiveHostBaseUrl } from '../active-host-base'
 import {
   clearActiveRemoteDeviceSession,
+  getActiveRelayPlaintextHttp,
   getActiveRemoteAuthHeaders,
   getActiveRemoteHttpBase,
   getActiveRemoteRoute,
+  setActiveRelayPlaintextHttp,
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
 import { runCommand } from '../command-engine'
-import { deviceFetch } from '../device-session'
+import { awaitWithAbort, deviceFetch, SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 import { authHeader } from '../web-auth-token'
@@ -75,15 +77,23 @@ let inFlightDeviceSession: Promise<boolean> | null = null
  * instead; this path exists because relayed requests also carry the Connect
  * edge header and target the relay endpoint base, not the page origin.
  */
-async function mintActiveRemoteDeviceSession(): Promise<boolean> {
-  if (inFlightDeviceSession) return inFlightDeviceSession
+async function mintActiveRemoteDeviceSession(signal?: AbortSignal | null): Promise<boolean> {
+  if (inFlightDeviceSession) return awaitWithAbort(inFlightDeviceSession, signal)
   const remote = getActiveRemoteRoute()
   if (!remote) return false
   const targetHostId = remote.hostId
   const endpointBase = remote.endpointBase
   if (!targetHostId || !endpointBase) return false
 
-  inFlightDeviceSession = (async () => {
+  const controller = new AbortController()
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<boolean>((resolve) => {
+    deadline = setTimeout(() => {
+      controller.abort(new Error('Remote device session exchange timed out'))
+      resolve(false)
+    }, SESSION_EXCHANGE_TIMEOUT_MS)
+  })
+  const exchange = (async () => {
     try {
       const [{ loadDeviceCredential }, { signDeviceChallenge }] = await Promise.all([
         import('../device-credential-store'),
@@ -95,7 +105,8 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
       const relayHeaders = getActiveRemoteAuthHeaders()
       const challengeRes = await fetch(`${endpointBase}/api/auth/session/challenge`, {
         method: 'POST',
-        headers: relayHeaders
+        headers: relayHeaders,
+        signal: controller.signal
       })
       if (!challengeRes.ok) return false
       const challengeBody = (await challengeRes.json()) as {
@@ -125,7 +136,8 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
           publicSpki: record.publicSpki,
           signature,
           nonce: challengeBody.nonce
-        })
+        }),
+        signal: controller.signal
       })
       if (!sessionRes.ok) return false
       const sessionBody = (await sessionRes.json()) as {
@@ -133,15 +145,19 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
         expiresAt?: number
       }
       if (!sessionBody.session || typeof sessionBody.expiresAt !== 'number') return false
+      if (controller.signal.aborted) return false
       setActiveRemoteDeviceSession(targetHostId, sessionBody.session, sessionBody.expiresAt)
       return true
     } catch {
       return false
-    } finally {
-      inFlightDeviceSession = null
     }
   })()
-  return inFlightDeviceSession
+  const shared: Promise<boolean> = Promise.race([exchange, timedOut]).finally(() => {
+    clearTimeout(deadline)
+    if (inFlightDeviceSession === shared) inFlightDeviceSession = null
+  })
+  inFlightDeviceSession = shared
+  return awaitWithAbort(shared, signal)
 }
 
 /**
@@ -174,6 +190,67 @@ export async function resolveRemoteOrLocalAuthHeaders(
   return authHeader()
 }
 
+/** Code the Connect edge answers for plaintext relay HTTP to an E2EE-only host. */
+export const E2EE_ONLY_CODE = 'E2EE_ONLY'
+
+let inFlightRelayProbe: { endpointBase: string; promise: Promise<void> } | null = null
+
+/** Ask the relay once, with a bodyless `GET /health`, whether it forwards plaintext HTTP. */
+async function probeRelayPlaintextHttp(endpointBase: string): Promise<void> {
+  const controller = new AbortController()
+  const deadline = setTimeout(() => controller.abort(), SESSION_EXCHANGE_TIMEOUT_MS)
+  try {
+    const res = await fetch(`${endpointBase}/health`, {
+      method: 'GET',
+      headers: getActiveRemoteAuthHeaders(),
+      signal: controller.signal
+    })
+    if (res.ok) {
+      setActiveRelayPlaintextHttp(endpointBase, 'allowed')
+      return
+    }
+    if (res.status !== 403) return
+    const body = (await res.json().catch(() => null)) as { code?: unknown } | null
+    if (body?.code === E2EE_ONLY_CODE) setActiveRelayPlaintextHttp(endpointBase, 'refused')
+  } catch {
+    // Unknown verdict: the request goes out and the edge decides.
+  } finally {
+    clearTimeout(deadline)
+  }
+}
+
+/**
+ * True when the active route is a Connect relay to an E2EE-only host. Workspace
+ * requests (paths, file bodies) are never sent to such a relay in plaintext.
+ */
+async function relayRefusesPlaintextHttp(signal?: AbortSignal | null): Promise<boolean> {
+  const remote = getActiveRemoteRoute()
+  if (!remote || remote.route.kind !== 'relay') return false
+  const known = getActiveRelayPlaintextHttp()
+  if (known !== 'unknown') return known === 'refused'
+  const endpointBase = remote.endpointBase
+  if (inFlightRelayProbe?.endpointBase !== endpointBase) {
+    const promise: Promise<void> = probeRelayPlaintextHttp(endpointBase).finally(() => {
+      if (inFlightRelayProbe?.promise === promise) inFlightRelayProbe = null
+    })
+    inFlightRelayProbe = { endpointBase, promise }
+  }
+  await awaitWithAbort(inFlightRelayProbe.promise, signal)
+  return getActiveRelayPlaintextHttp() === 'refused'
+}
+
+function e2eeOnlyResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: E2EE_ONLY_CODE,
+      error:
+        'This computer only accepts end-to-end encrypted connections, so file and git actions are unavailable through the Troupe Connect relay'
+    }),
+    { status: 403, headers: { 'content-type': 'application/json' } }
+  )
+}
+
 /**
  * Fetch `path` on `serverBase()`. An active remote route (Connect relay or a
  * raced direct route) uses its own device session plus the Connect edge
@@ -190,10 +267,11 @@ export async function fetchServerWithAuth(
   if (!getActiveRemoteRoute()) {
     return deviceFetch(`${base}${path}`, buildInit, signal)
   }
+  if (await relayRefusesPlaintextHttp(signal)) return e2eeOnlyResponse()
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   if (res.status === 401) {
     clearActiveRemoteDeviceSession()
-    if (await mintActiveRemoteDeviceSession()) {
+    if (await mintActiveRemoteDeviceSession(signal)) {
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
     }
   }

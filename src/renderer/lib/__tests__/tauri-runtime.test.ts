@@ -26,6 +26,7 @@ vi.mock('@/lib/log-api', () => ({
   logFrontendError: vi.fn(() => Promise.resolve())
 }))
 
+import { __resetActiveRemoteRouteForTesting, setActiveRemoteRoute } from '../active-remote-route'
 import {
   __resetServerCapabilityCache,
   getServerCapabilitySnapshot,
@@ -322,6 +323,46 @@ describe('server write-admission capability cache (web branch)', () => {
       retryTimer: null,
       retryCount: 0
     })
+  })
+})
+
+describe('relay /health probe authentication (web branch)', () => {
+  beforeEach(() => {
+    __resetServerCapabilityCache()
+    __resetActiveRemoteRouteForTesting()
+    mockFetch.mockReset()
+    mockFetch.mockReturnValue(new Promise(() => {}))
+    setTauriContext(false)
+    localStorage.setItem(
+      'troupe.connect.session.v1',
+      JSON.stringify({ connectUrl: 'https://connect.example', sessionToken: 'tcs_abc' })
+    )
+  })
+
+  afterEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    __resetServerCapabilityCache()
+    localStorage.clear()
+  })
+
+  it('sends the Connect session header when the active route is a Connect relay', () => {
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+    __resetServerCapabilityCache()
+    mockFetch.mockClear()
+    primeServerCapability()
+    expect(mockFetch).toHaveBeenCalledWith('https://connect.example/v1/relay/host-1/health', {
+      method: 'GET',
+      headers: { 'X-Troupe-Connect-Authorization': 'Bearer tcs_abc' }
+    })
+  })
+
+  it('keeps the same-origin /health probe unauthenticated', () => {
+    primeServerCapability()
+    expect(mockFetch).toHaveBeenCalledWith(`${window.location.origin}/health`, { method: 'GET' })
   })
 })
 

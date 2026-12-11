@@ -1,7 +1,13 @@
 import type { RemotePolicy } from '@shared/types/ipc.types'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { logFrontendError } from '@/lib/log-api'
-import { getActiveRemoteHttpBase, subscribeActiveRemoteRoute } from './active-remote-route'
+import {
+  getActiveRemoteAuthHeaders,
+  getActiveRemoteHttpBase,
+  getActiveRemoteRoute,
+  RELAY_CONNECT_AUTH_HEADER,
+  subscribeActiveRemoteRoute
+} from './active-remote-route'
 import { isTauriContext } from './tauri-context'
 import { isHostedWebClient } from './troupe-connect/hosted-mode'
 
@@ -205,7 +211,15 @@ export function primeServerCapability(): void {
   notifyServerCapabilitySubscribers()
   const generation = ++capabilityProbeGeneration
   const baseUrl = remoteBase ?? window.location.origin
-  void fetch(`${baseUrl}/health`, { method: 'GET' })
+  // The Connect edge answers relayed `/health` only for the signed-in owner.
+  const relayAuth =
+    remoteBase && getActiveRemoteRoute()?.route.kind === 'relay'
+      ? getActiveRemoteAuthHeaders()[RELAY_CONNECT_AUTH_HEADER]
+      : undefined
+  void fetch(`${baseUrl}/health`, {
+    method: 'GET',
+    ...(relayAuth ? { headers: { [RELAY_CONNECT_AUTH_HEADER]: relayAuth } } : {})
+  })
     .then((res): Promise<HealthBody | null> => {
       if (generation !== capabilityProbeGeneration) return Promise.resolve(null)
       // Trust only a 2xx JSON body with status === "ok" — a misconfigured
