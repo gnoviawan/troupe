@@ -13,6 +13,7 @@ import { logFrontendError } from '@/lib/log-api'
 import { serverAdmitsRemoteWrites } from '@/lib/tauri-runtime'
 import {
   handoffLaunchToComputer,
+  launchBaseBranch,
   provisionSelectedComposerRepo,
   resolveDifferentTargetHostId
 } from '@/lib/troupe-connect/launch-handoff'
@@ -147,7 +148,7 @@ export function sendFromChatStart(args: {
   sessionId: SessionId
   blocks: ContentBlock[]
   displayBlocks?: ContentBlock[]
-}): ChatStartSend {
+}): ChatStartSend | Promise<ChatStartSend> {
   const { sessionId, blocks } = args
   const displayBlocks = args.displayBlocks ?? blocks
   const pick = useChatStartPickStore.getState().picks[sessionId]
@@ -164,7 +165,7 @@ export function sendFromChatStart(args: {
         displayBlocks.some((b) => b.type !== 'text')
       const handedOff = handoffLaunchToComputer({
         targetHostId: differentHostId,
-        baseBranch: pick?.baseBranch ?? targetRepo?.defaultBranch ?? null,
+        baseBranch: launchBaseBranch(targetRepo, pick?.baseBranch ?? null),
         createWorktree: pick?.isolationMode === 'worktree',
         promptText: textOf(blocks),
         displayPromptText: textOf(displayBlocks),
@@ -180,37 +181,47 @@ export function sendFromChatStart(args: {
       )?.id
       const { shown, pending } = shownOptions(state, session, configId)
       const makeWorktree = pick?.isolationMode === 'worktree' && serverAdmitsRemoteWrites()
-      const baseBranch = pick?.baseBranch ?? targetRepo.defaultBranch
-      void (async () => {
+      const baseBranch = launchBaseBranch(targetRepo, null)
+      // The send stays pending while the repository downloads: a failure here
+      // opened nothing, so 'blocked' leaves the text and attachments in the composer.
+      return (async (): Promise<ChatStartSend> => {
+        let reply: Awaited<ReturnType<typeof provisionSelectedComposerRepo>>
         try {
-          const reply = await provisionSelectedComposerRepo({ baseBranch })
-          if (!reply) return
-          const { started } = launchChat({
-            configId,
-            projectId: reply.projectId,
-            surface: { kind: 'pane', paneId },
-            checkout: { launchCwd: reply.projectPath },
-            newWorktree: makeWorktree ? { projectRoot: reply.projectPath, baseBranch } : undefined,
-            placeholder: { ...shown, initialUserBlocks: displayBlocks },
-            onOpened: (id) =>
-              useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, paneId),
-            onRollback: (id) =>
-              useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, paneId),
-            beforeStart: async () => ({
-              blocks,
-              pending: hasPendingLauncherOptions(pending) ? pending : null
-            })
-          })
-          const realId = await started
-          moveSessionTempFiles(sessionId, realId)
-          void discardEmptyChat(sessionId)
+          reply = await provisionSelectedComposerRepo()
         } catch (err) {
           toast.error(err instanceof Error ? err.message : 'Failed to prepare GitHub repository')
-          const text = textOf(displayBlocks)
-          if (text) seedComposerDraft(session.projectId, sessionId, text)
+          return 'blocked'
         }
+        if (!reply) return 'blocked'
+        const { started } = launchChat({
+          configId,
+          projectId: reply.projectId,
+          surface: { kind: 'pane', paneId },
+          checkout: { launchCwd: reply.projectPath },
+          newWorktree: makeWorktree ? { projectRoot: reply.projectPath, baseBranch } : undefined,
+          placeholder: { ...shown, initialUserBlocks: displayBlocks },
+          onOpened: (id) =>
+            useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, paneId),
+          onRollback: (id) =>
+            useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, paneId),
+          beforeStart: async () => ({
+            blocks,
+            pending: hasPendingLauncherOptions(pending) ? pending : null
+          })
+        })
+        void started.then(
+          (realId) => {
+            moveSessionTempFiles(sessionId, realId)
+            void discardEmptyChat(sessionId)
+          },
+          (err: unknown) => {
+            toast.error(err instanceof Error ? err.message : 'Failed to start the chat')
+            const text = textOf(displayBlocks)
+            if (text) seedComposerDraft(session.projectId, sessionId, text)
+          }
+        )
+        return 'restarted'
       })()
-      return 'restarted'
     }
   }
 

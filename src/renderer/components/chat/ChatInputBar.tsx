@@ -98,6 +98,8 @@ import { useComposerPromptHistory } from './use-composer-prompt-history'
 import { useComposerSendLock } from './use-composer-send-lock'
 import { useScrollEditorOnOsk } from './use-scroll-editor-on-osk'
 
+export type ComposerSendResult = false | undefined | Promise<false | undefined>
+
 interface ChatInputBarProps {
   /** Active session — drives selector chips. */
   session: AcpSession
@@ -118,8 +120,11 @@ interface ChatInputBarProps {
   imageCapable?: boolean
   /** Whether the agent accepts embedded `resource` blocks (drag/paste text files). */
   embedCapable?: boolean
-  /** Returns `false` when nothing was sent: the composer keeps its draft. */
-  onSend: (text: string) => false | undefined
+  /**
+   * Returns `false` (or a promise of it) when nothing was sent: the composer
+   * keeps its draft. A promise holds the composer until the send settles.
+   */
+  onSend: (text: string) => ComposerSendResult
   /**
    * Send a prompt carrying structured content blocks (text + attachments).
    * The first arg is the wire text dispatched to the agent; the optional second
@@ -128,7 +133,7 @@ interface ChatInputBarProps {
    * receives the path-based wire framing. When omitted, the wire blocks are
    * also used for display.
    */
-  onSendBlocks: (blocks: ContentBlock[], displayBlocks?: ContentBlock[]) => false | undefined
+  onSendBlocks: (blocks: ContentBlock[], displayBlocks?: ContentBlock[]) => ComposerSendResult
   onCancel: () => void
   /** Slash-menu data sources from the active session. */
   commands: AvailableCommand[]
@@ -467,12 +472,11 @@ export function ChatInputBar({
       }
       const send = buildComposerSend(parts, attachments)
       if (!send) return
-      const sent =
-        send.kind === 'text'
-          ? onSend(send.text)
-          : send.display
-            ? onSendBlocks(send.wire, send.display)
-            : onSendBlocks(send.wire)
+      const sent = await (send.kind === 'text'
+        ? onSend(send.text)
+        : send.display
+          ? onSendBlocks(send.wire, send.display)
+          : onSendBlocks(send.wire))
       if (sent === false) return
       // Register app-owned temp files (pasted screenshots) with the session so
       // they are deleted when the session closes; clearAttachments drops state

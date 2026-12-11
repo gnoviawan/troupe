@@ -133,6 +133,7 @@ import { platform as osPlatform } from '@/lib/tauri-os'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import {
   handoffLaunchToComputer,
+  launchBaseBranch,
   provisionSelectedComposerRepo,
   resolveDifferentTargetHostId
 } from '@/lib/troupe-connect/launch-handoff'
@@ -1300,10 +1301,20 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     const targetRepo = place.quick ? null : useTroupeConnectStore.getState().composerTargetRepo
     if (differentHostId) {
       if (!prompt.trim() && attachments.length === 0) return
+      let contexts: Awaited<ReturnType<typeof conversationContexts>> | undefined
+      try {
+        const pending = conversationContexts()
+        contexts = pending ? await holdComposer(() => pending) : undefined
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : 'Could not attach the mentioned conversations'
+        )
+        return
+      }
       let wirePromptText = replaceCommandTokensInline(prompt).trim()
       let displayPromptText = prompt.trim()
       try {
-        const parts = buildPromptParts()
+        const parts = buildPromptParts(contexts ?? undefined)
         wirePromptText = parts.wireTrimmed
         displayPromptText = parts.displayTrimmed
       } catch {
@@ -1311,10 +1322,11 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
       }
       const handedOff = handoffLaunchToComputer({
         targetHostId: differentHostId,
-        baseBranch: baseBranch ?? targetRepo?.defaultBranch ?? null,
+        baseBranch: launchBaseBranch(targetRepo, baseBranch),
         createWorktree: isolationMode === 'worktree',
         promptText: wirePromptText,
         displayPromptText,
+        contextBlocks: contexts?.blocks ?? [],
         configId: selectedConfig?.id ?? null,
         hasAttachments: attachments.length > 0
       })
@@ -1329,10 +1341,11 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     }
     let resolvedProjectId = activeProjectId
     let resolvedLaunchCwd = place.launchCwd
+    const resolvedBaseBranch = launchBaseBranch(targetRepo, baseBranch)
     if (targetRepo) {
       if (!selectedConfig || selectedEntry?.status !== 'ready' || launchInFlightRef.current) return
       try {
-        const reply = await holdComposer(() => provisionSelectedComposerRepo({ baseBranch }))
+        const reply = await holdComposer(() => provisionSelectedComposerRepo())
         if (reply) {
           resolvedProjectId = reply.projectId
           resolvedLaunchCwd = reply.projectPath
@@ -1525,7 +1538,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
         surface: surfaceSnapshot,
         checkout,
         newWorktree: makeWorktree
-          ? { projectRoot: projectRootSnapshot, baseBranch: baseBranch ?? null }
+          ? { projectRoot: projectRootSnapshot, baseBranch: resolvedBaseBranch }
           : undefined,
         placeholder: {
           models: modelsSnapshot,
