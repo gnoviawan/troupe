@@ -192,7 +192,7 @@ impl State {
     }
 
     /// The open panels, for a reply that may unblock their lists.
-    fn open_selector_hosts(&self) -> Vec<Host> {
+    pub(crate) fn open_selector_hosts(&self) -> Vec<Host> {
         self.composer
             .drafts
             .iter()
