@@ -570,3 +570,21 @@ fn an_empty_chat_moved_to_another_agent_remembers_it() {
     send(&mut same);
     assert!(last_selected_writes(&same).is_empty(), "the chat's own agent is not remembered");
 }
+
+/// An empty chat switched to another agent and sent where it already runs: the switch runs in
+/// place, and the agent is remembered all the same, as React moves the chat at the pick
+/// (`replaceEmptyChat`). A plain send in place remembers nothing.
+#[test]
+fn an_empty_chat_switched_in_place_remembers_its_new_agent() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.acp_step(model::acp::Event::ArmAgentSwitch("chat-1".into(), "cfg-b".into(), 0));
+    send(&mut s);
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
+    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "and it is saved");
+
+    let mut plain = empty_chat("/w/alpha");
+    send(&mut plain);
+    assert!(last_selected_writes(&plain).is_empty(), "a send with no switch remembers nothing");
+}
