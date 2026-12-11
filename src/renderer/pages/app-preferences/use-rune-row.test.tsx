@@ -21,7 +21,7 @@ vi.mock('@/stores/chat-activity-store', () => ({
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
 
 import { ExperimentalSection } from './experimental-section'
-import { runeSwitchPrompt } from './use-rune-row'
+import { installingLabel, runeSwitchPrompt } from './use-rune-row'
 
 function status(available: boolean, client: 'react' | 'rune' = 'react') {
   return { available, client, installedVersion: null }
@@ -61,8 +61,28 @@ describe('Settings → Experimental on desktop', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Use Rune' }))
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_switch'))
     expect(confirm.mock.calls[0][0]).toContain('terminal sessions close')
-    const order = invoke.mock.calls.map(([command]) => command)
+    const order = invoke.mock.calls
+      .map(([command]) => command)
+      .filter((command) => command !== 'rune_handoff_progress')
     expect(order).toEqual(['rune_handoff_status', 'rune_handoff_install', 'rune_handoff_switch'])
+  })
+
+  it('shows the download percent while it installs', async () => {
+    let finish: (version: string) => void = () => {}
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'rune_handoff_status') return status(true)
+      if (command === 'rune_handoff_progress') return { received: 58_043_013, total: 116_086_026 }
+      if (command === 'rune_handoff_install') return new Promise<string>((done) => (finish = done))
+      return undefined
+    })
+    confirm.mockResolvedValue(true)
+    render(<ExperimentalSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Use Rune' }))
+    expect(
+      await screen.findByRole('button', { name: 'Installing Rune… 50%' }, { timeout: 2000 })
+    ).toBeTruthy()
+    finish('0.7.117')
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_switch'))
   })
 
   it('does nothing when the confirm is declined', async () => {
@@ -96,5 +116,16 @@ describe('runeSwitchPrompt', () => {
     expect(runeSwitchPrompt(true, false)).toContain('terminal sessions close')
     expect(runeSwitchPrompt(false, true)).toContain('chats that are working stop')
     expect(runeSwitchPrompt(true, true)).toContain('terminal sessions close and the chats')
+  })
+})
+
+describe('installingLabel', () => {
+  it('shows the percent once the size is known', () => {
+    expect(installingLabel(null)).toBe('Installing Rune…')
+    expect(installingLabel({ received: 10, total: 0 })).toBe('Installing Rune…')
+    expect(installingLabel({ received: 48_756_131, total: 116_086_026 })).toBe(
+      'Installing Rune… 42%'
+    )
+    expect(installingLabel({ received: 200, total: 100 })).toBe('Installing Rune… 100%')
   })
 })

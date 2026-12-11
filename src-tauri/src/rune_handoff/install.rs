@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -43,15 +44,39 @@ pub fn public_key() -> Result<PublicKey> {
     resolve_public_key(outer)
 }
 
+/// How long a download may go without a byte before it is cut off. A slow download that keeps
+/// arriving runs to the end: the archive is over 100 MB, which a total limit cut off on slow
+/// links (#2731).
+const STALL: Duration = Duration::from_secs(60);
+
+pub(super) fn client(stall: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent("troupe-rune-handoff")
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(stall)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .user_agent("troupe-rune-handoff")
-            .timeout(Duration::from_secs(600))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+    CLIENT.get_or_init(|| client(STALL))
+}
+
+/// The archive download's bytes so far and its size (0 when unknown), for the Settings row.
+static RECEIVED: AtomicU64 = AtomicU64::new(0);
+static TOTAL: AtomicU64 = AtomicU64::new(0);
+
+pub fn progress() -> (u64, u64) {
+    (
+        RECEIVED.load(Ordering::Relaxed),
+        TOTAL.load(Ordering::Relaxed),
+    )
+}
+
+fn report(received: u64, total: u64) {
+    RECEIVED.store(received, Ordering::Relaxed);
+    TOTAL.store(total, Ordering::Relaxed);
 }
 
 /// Where the manifest comes from: the nightly release, or the `TROUPE_RUNE_MANIFEST_URL`
@@ -76,7 +101,17 @@ impl Source {
 }
 
 async fn get(url: &str, cap: usize) -> Result<Vec<u8>> {
-    let response = http_client()
+    get_with(http_client(), url, cap, |_, _| {}).await
+}
+
+/// Reads `url` into memory, at most `cap` bytes, reporting `(received, total)` as it goes.
+pub(super) async fn get_with(
+    client: &reqwest::Client,
+    url: &str,
+    cap: usize,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<Vec<u8>> {
+    let response = client
         .get(url)
         .send()
         .await
@@ -90,6 +125,7 @@ async fn get(url: &str, cap: usize) -> Result<Vec<u8>> {
     {
         bail!("the download is larger than {cap} bytes");
     }
+    let total = response.content_length().unwrap_or(0);
     let mut buf = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -98,6 +134,7 @@ async fn get(url: &str, cap: usize) -> Result<Vec<u8>> {
             bail!("the download is larger than {cap} bytes");
         }
         buf.extend_from_slice(&chunk);
+        progress(buf.len() as u64, total);
     }
     Ok(buf)
 }
@@ -115,9 +152,19 @@ pub async fn fetch_archive(source: &Source, asset: &Asset) -> Result<Vec<u8>> {
     match source {
         Source::Release => {
             validate_binary_url(&asset.url)?;
-            get(&asset.url, MAX_ARCHIVE_BYTES).await
+            report(0, asset.size);
+            get_with(http_client(), &asset.url, MAX_ARCHIVE_BYTES, |got, len| {
+                report(got, if len > 0 { len } else { asset.size })
+            })
+            .await
         }
-        Source::Url(_) => get(&asset.url, MAX_ARCHIVE_BYTES).await,
+        Source::Url(_) => {
+            report(0, asset.size);
+            get_with(http_client(), &asset.url, MAX_ARCHIVE_BYTES, |got, len| {
+                report(got, if len > 0 { len } else { asset.size })
+            })
+            .await
+        }
         // A local manifest's archives sit beside it, under the names it gives.
         Source::File(path) => {
             let dir = path.parent().unwrap_or(Path::new("."));
