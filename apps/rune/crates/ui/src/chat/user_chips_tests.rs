@@ -55,7 +55,7 @@ fn each_chip_wears_its_react_glyph_and_ink() {
         Pill::Tool { id: "browser".into() },
         Pill::Conversation { title: "Earlier chat".into(), session_id: "s-2".into() },
         Pill::Note { title: "Todo".into(), note_id: "n-1".into() },
-        Pill::Canvas { label: "Hero frame".into(), ids: vec!["1:2".into()] },
+        Pill::Canvas { label: "Hero frame".into(), ids: vec!["12".into()] },
     ]);
     let out = inline(t, &shown, &Hooks::<()>::default());
     let seen: Vec<(&str, &str)> = out.chips.iter().map(|chip| (label(&out, chip), glyph(chip))).collect();
