@@ -23,6 +23,25 @@ import { useWorkspaceStore } from '@/stores/workspace-store'
 
 const SOURCE = 'use-troupe-connect-boot'
 
+/** What an aborted launch put back: the prompt text, its attached context. */
+interface KeptLaunch {
+  text: boolean
+  context: boolean
+}
+
+/** Toast copy for a launch that timed out, saying only what was really kept. */
+export function expiredLaunchMessage(kept: KeptLaunch, hadContext: boolean): string {
+  const base = 'The chat launch timed out and was not started.'
+  const contextLost = hadContext && !kept.context
+  if (kept.text && contextLost) {
+    return `${base} Your prompt was kept, but its attached context was not; add it again.`
+  }
+  if (kept.text) return `${base} Your prompt was kept.`
+  if (kept.context) return `${base} Its attached context was kept.`
+  if (contextLost) return `${base} Its attached context could not be kept; add it again.`
+  return base
+}
+
 /**
  * Boot-time Troupe Connect synchronization mounted on both renderer roots
  * (`App.tsx` and `TauriApp.tsx`):
@@ -60,10 +79,15 @@ export function useTroupeConnectBoot(): void {
       const fallbackProject = resolveLaunchProject(projects, activeProjectId)
       let resolvedProjectId: string | null = fallbackProject?.projectId ?? null
 
-      const restorePromptOnAbort = async (): Promise<void> => {
+      // The launcher composer keeps only text, so attached context blocks
+      // cannot be put back; a re-queued intent keeps everything. An expired
+      // intent is never re-queued: it would only time out again.
+      const restorePromptOnAbort = async (requeue = true): Promise<KeptLaunch> => {
         const draft = (intent.displayPromptText ?? intent.promptText).trim()
-        if (draft.length === 0) return
+        const hasContext = (intent.contextBlocks?.length ?? 0) > 0
+        if (draft.length === 0 && !hasContext) return { text: false, context: false }
         if (resolvedProjectId) {
+          if (draft.length === 0) return { text: false, context: false }
           try {
             await persistenceApi.write(PersistenceKeys.lastLaunchDraft(resolvedProjectId), draft)
           } catch {
@@ -76,15 +100,17 @@ export function useTroupeConnectBoot(): void {
           if (activePaneId) {
             useWorkspaceStore.getState().showAgentLauncher(activePaneId)
           }
-        } else {
-          saveCrossHostLaunchIntent(intent)
-          consumedRef.current = false
+          return { text: true, context: false }
         }
+        if (!requeue) return { text: false, context: false }
+        saveCrossHostLaunchIntent(intent)
+        consumedRef.current = false
+        return { text: draft.length > 0, context: hasContext }
       }
 
       if (isCrossHostLaunchIntentExpired(intent)) {
-        await restorePromptOnAbort()
-        toast.error('The chat launch timed out and was not started. Your prompt was kept.')
+        const kept = await restorePromptOnAbort(false)
+        toast.error(expiredLaunchMessage(kept, (intent.contextBlocks?.length ?? 0) > 0))
         return
       }
 
