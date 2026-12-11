@@ -13,7 +13,7 @@ import {
   resolveActiveHostBaseUrl,
   resolveActiveHostWsUrl
 } from './active-host-route'
-import { getActiveRemoteRoute } from './active-remote-route'
+import { getActiveRemoteRoute, subscribeActiveRemoteRoute } from './active-remote-route'
 import { getAuthRecoveryGeneration } from './auth-recovery-generation'
 import { buildDeviceCredentialPayload, SocketChallengeWaiter } from './device-auth'
 import {
@@ -51,6 +51,16 @@ interface PendingRequest {
  * matched by correlation id. The connect promise settles only after the
  * `auth_required` → `authenticate` handshake completes.
  */
+/**
+ * Whether the selected saved host's winning base is one of its relay routes,
+ * per (host, base), so a request does not read IndexedDB every time. Cleared
+ * when the active remote route changes.
+ */
+let relayVerdict: { hostId: string; base: string; usesRelay: boolean } | null = null
+subscribeActiveRemoteRoute(() => {
+  relayVerdict = null
+})
+
 export class WebStoreSocket {
   private socket: WebSocket | null = null
   private authed = false
@@ -195,12 +205,16 @@ export class WebStoreSocket {
     if (activeId === 'local') return false
     const base = normalizeRouteUrl((await resolveActiveHostBaseUrl()) ?? '')
     if (!base) return false
+    if (relayVerdict?.hostId === activeId && relayVerdict.base === base) {
+      return relayVerdict.usesRelay
+    }
     const host = await savedHostsStore().getHost(activeId)
-    return (
+    const usesRelay =
       host?.routes.some(
         (route) => route.kind === 'relay' && normalizeRouteUrl(route.url) === base
       ) ?? false
-    )
+    if (getActiveHostId() === activeId) relayVerdict = { hostId: activeId, base, usesRelay }
+    return usesRelay
   }
 
   private async connectSharedCarrier(transport: AcpTransport): Promise<void> {
