@@ -322,6 +322,37 @@ install_macos() {
   )
 }
 
+# Copies the icons the AppImage bundles into the user's icon theme so the
+# desktop entry's Icon= resolves; without them the dock and app grid show a
+# generic icon. --appimage-extract needs no FUSE. Any failure only warns: the
+# app still runs, just with the generic icon.
+install_linux_icons() {
+  local appimage="$1"
+  local workdir="$2"
+  local icon_name="$3"
+  local icon_root="$4"
+  local hicolor="${workdir}/squashfs-root/usr/share/icons/hicolor"
+  local icon
+  local size
+  local installed=0
+
+  if (cd "$workdir" && "$appimage" --appimage-extract "usr/share/icons/hicolor/*/apps/${icon_name}.png") >/dev/null 2>&1; then
+    for icon in "$hicolor"/*/apps/"${icon_name}.png"; do
+      [[ -f "$icon" ]] || continue
+      size="${icon#"${hicolor}/"}"
+      size="${size%%/*}"
+      if mkdir -p "${icon_root}/${size}/apps" && cp "$icon" "${icon_root}/${size}/apps/${icon_name}.png"; then
+        installed=1
+      fi
+    done
+  fi
+
+  if ((installed == 0)); then
+    printf 'Warning: could not install the %s icon from the AppImage; the app menu and dock will show a generic icon.\n' "$icon_name" >&2
+  fi
+  return 0
+}
+
 install_linux() {
   local version="$1"
   local arch="${2:-$(detect_arch)}"
@@ -339,7 +370,9 @@ install_linux() {
   local target_path="${bin_dir}/troupe"
   local appimage_target="${bin_dir}/troupe.AppImage"
   local desktop_path="${desktop_dir}/troupe.desktop"
+  local icon_root="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor"
   local name
+  local icon_name
 
   if [[ "$arch" != "x86_64" ]]; then
     die "Unsupported Linux architecture: ${arch}"
@@ -348,6 +381,9 @@ install_linux() {
 
   normalized_version="$(asset_version "$version")"
   name="$(product_name "$version")"
+  # The bundled binary, its icon and its Wayland app_id / X11 WM_CLASS all use
+  # this name: troupe, or termul-manager before the 0.5.0 rename.
+  icon_name="$(printf '%s' "$name" | tr 'A-Z ' 'a-z-')"
   asset_name="${name// /.}_${normalized_version}_amd64.AppImage"
   tmpdir="$(mktemp -d)"
   appimage_path="${tmpdir}/${asset_name}"
@@ -368,6 +404,7 @@ install_linux() {
     mkdir -p "$bin_dir" "$desktop_dir" || exit 1
     cp "$appimage_path" "$appimage_target" || exit 1
     chmod 755 "$appimage_target" || exit 1
+    install_linux_icons "$appimage_target" "$tmpdir" "$icon_name" "$icon_root"
     cat >"$target_path" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -e
@@ -423,6 +460,8 @@ LAUNCHER
 Type=Application
 Name=${name}
 Exec=${target_path}
+Icon=${icon_name}
+StartupWMClass=${icon_name}
 Terminal=false
 Categories=Development;Utility;
 DESKTOP
@@ -437,6 +476,8 @@ DESKTOP
 Type=Application
 Name=${name}
 Exec=${target_path}
+Icon=${icon_name}
+StartupWMClass=${icon_name}
 Terminal=false
 NoDisplay=true
 Categories=Development;Utility;
