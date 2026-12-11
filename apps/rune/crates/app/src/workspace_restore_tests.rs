@@ -172,3 +172,51 @@ fn a_project_switch_keeps_the_folders_of_the_project_left() {
     assert_eq!(s.workspace.project(), Some("p-a"));
     assert_eq!(open_dirs(&s), ["/w/alpha/src"]);
 }
+
+/// Answers every read sent for `project` until it is the one shown.
+fn show_after_reads(s: &mut State, project: &str) {
+    let mut answered = Vec::new();
+    while s.workspace.project() != Some(project) || s.workspace.record().is_none() {
+        let call = s
+            .sync
+            .sent
+            .iter()
+            .find_map(|c| match c {
+                Command::Call { call, payload, .. }
+                    if !answered.contains(call) && payload["key"].as_str().is_some_and(|k| k.ends_with(project)) =>
+                {
+                    Some(*call)
+                }
+                _ => None,
+            })
+            .expect("the project's reads");
+        answered.push(call);
+        s.apply(Output::Reply { call, result: Ok(None) });
+    }
+}
+
+/// A folder opened in the frame the user switches projects is in the record saved on leaving.
+#[test]
+fn a_folder_opened_just_before_a_switch_is_saved() {
+    let mut s = fresh();
+    s.sync_explorer();
+    s.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
+    s.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.select_project("p-b");
+    assert_eq!(last_write(&s, "p-a")["data"]["expandedDirs"], json!(["/w/alpha/src"]));
+}
+
+/// Two projects on one folder: the second shows its own (no) saved folders.
+#[test]
+fn a_project_on_the_same_folder_does_not_inherit_open_folders() {
+    let mut s = src_open();
+    s.projects.store.projects.iter_mut().find(|p| p.id == "p-b").unwrap().path = Some("/w/alpha".into());
+    s.select_project("p-b");
+    show_after_reads(&mut s, "p-b");
+    s.sync_explorer();
+    assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/alpha"));
+    assert_eq!(open_dirs(&s), Vec::<String>::new());
+    s.select_project("p-a");
+    s.sync_explorer();
+    assert_eq!(open_dirs(&s), ["/w/alpha/src"]);
+}

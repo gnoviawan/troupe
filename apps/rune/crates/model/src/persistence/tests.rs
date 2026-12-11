@@ -105,3 +105,13 @@ fn no_record_is_a_fresh_single_leaf() {
         })
     );
 }
+
+#[test]
+fn saved_folders_under_a_filesystem_root_are_kept() {
+    let dirs = ["/tmp".to_owned(), "/".to_owned()];
+    assert_eq!(super::filter_expanded_dirs(&dirs, Some("/")), ["/tmp", "/"]);
+    let dirs = ["C:/src".to_owned(), "D:/x".to_owned()];
+    assert_eq!(super::filter_expanded_dirs(&dirs, Some(r"C:\")), ["C:/src"]);
+    let dirs = ["/pp/src".to_owned(), "/p/src".to_owned()];
+    assert_eq!(super::filter_expanded_dirs(&dirs, Some("/p")), ["/p/src"]);
+}
