@@ -210,7 +210,13 @@ impl<M: Machine> WebDriver<M> {
             self.abort_socket(socket);
             return;
         };
+        let commit = browser_device::pending_commit(&public_spki);
         wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = browser_device::committed(commit).await {
+                log::warn!("[client] {e}; closing the socket before authenticating");
+                let _ = websocket.close();
+                return;
+            }
             let signed = JsFuture::from(promise).await.ok().and_then(|value| value.as_string());
             let valid = signed
                 .as_ref()
@@ -270,11 +276,16 @@ impl<M: Machine> WebDriver<M> {
                     };
                     let queue = self.queue.clone();
                     let notify = self.notify.clone();
+                    let commit = browser_device::pending_commit(&public_spki);
                     wasm_bindgen_futures::spawn_local(async move {
-                        let signed = JsFuture::from(promise)
-                            .await
-                            .ok()
-                            .and_then(|value| value.as_string());
+                        let durable = browser_device::committed(commit).await;
+                        let signed = match durable {
+                            Ok(()) => JsFuture::from(promise).await.ok().and_then(|value| value.as_string()),
+                            Err(e) => {
+                                log::warn!("[client] {e}; refusing to sign the route challenge");
+                                None
+                            }
+                        };
                         let signature = signed.filter(|sig| {
                             base64::engine::general_purpose::URL_SAFE_NO_PAD
                                 .decode(sig)

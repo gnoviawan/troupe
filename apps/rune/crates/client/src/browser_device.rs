@@ -1,9 +1,13 @@
 //! The browser's non-extractable device keys. The page bridge in
 //! `crates/web/index.html` owns IndexedDB and the `CryptoKey` objects; this
 //! module keeps the synchronous metadata copy the transport machine needs and
-//! write-behind persistence in the React client's `troupe-remote-v1` store.
+//! persistence in the React client's `troupe-remote-v1` store. A save reports
+//! success only once its IndexedDB transaction commits: the web transport waits
+//! for [`pending_commit`] before an authenticate signed by that key may leave.
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use wasm_bindgen::JsCast;
@@ -30,6 +34,28 @@ fn call2(name: &str, first: &str, second: &str) -> Option<JsValue> {
     function
         .call2(&bridge, &JsValue::from_str(first), &JsValue::from_str(second))
         .ok()
+}
+
+thread_local! {
+    /// The newest in-flight IndexedDB save by public SPKI.
+    static PENDING: RefCell<HashMap<String, js_sys::Promise>> = RefCell::new(HashMap::new());
+}
+
+/// The save still committing for `public_spki`, if any. Callers await it before
+/// sending anything signed by that key.
+#[must_use]
+pub fn pending_commit(public_spki: &str) -> Option<js_sys::Promise> {
+    PENDING.with(|pending| pending.borrow().get(public_spki).cloned())
+}
+
+/// Wait for `public_spki`'s in-flight save. `Err` means IndexedDB refused it and
+/// the key is not durable.
+pub async fn committed(promise: Option<js_sys::Promise>) -> Result<(), String> {
+    let Some(promise) = promise else { return Ok(()) };
+    wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map(|_| ())
+        .map_err(|_| "IndexedDB failed to save the device credential".to_owned())
 }
 
 fn metadata(record: &DeviceKeyRecord) -> Value {
@@ -105,6 +131,8 @@ pub async fn clear_async(host_id: &str) -> Result<(), String> {
 #[derive(Default)]
 pub struct BrowserDeviceStore {
     memory: MemoryDeviceStore,
+    /// Hosts whose last save IndexedDB refused after `try_save` had started it.
+    failed: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl BrowserDeviceStore {
@@ -138,10 +166,34 @@ impl DeviceCredentialStore for BrowserDeviceStore {
 
     fn try_save(&self, host_id: &str, record: &DeviceKeyRecord) -> Result<(), String> {
         let metadata = metadata(record).to_string();
-        if call2("save", host_id, &metadata).and_then(|value| value.as_bool()) != Some(true) {
+        let Some(promise) = call2("saveAsync", host_id, &metadata).and_then(|value| value.dyn_into::<js_sys::Promise>().ok())
+        else {
             log::warn!("[client] browser device credential persistence is unavailable");
             return Err("browser device credential persistence is unavailable".to_owned());
-        }
+        };
+        let spki = record.public_spki.clone();
+        PENDING.with(|pending| pending.borrow_mut().insert(spki.clone(), promise.clone()));
+        let failed = self.failed.clone();
+        let host = host_id.to_owned();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = committed(Some(promise.clone())).await;
+            PENDING.with(|pending| {
+                let mut pending = pending.borrow_mut();
+                if pending.get(&spki).is_some_and(|current| js_sys::Object::is(current, &promise)) {
+                    pending.remove(&spki);
+                }
+            });
+            let mut failed = failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match result {
+                Ok(()) => {
+                    failed.remove(&host);
+                }
+                Err(e) => {
+                    log::warn!("[client] {e}; retrying on the next handshake");
+                    failed.insert(host);
+                }
+            }
+        });
         self.memory.save(host_id, record);
         Ok(())
     }
@@ -159,6 +211,10 @@ impl DeviceCredentialStore for BrowserDeviceStore {
 
     fn clear_memory(&self, host_id: &str) {
         self.memory.clear(host_id);
+    }
+
+    fn take_write_failure(&self, host_id: &str) -> bool {
+        self.failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(host_id)
     }
 
     fn external_signing(&self) -> bool {

@@ -330,6 +330,54 @@ fn a_failed_enrollment_write_is_retried_on_the_next_handshake() {
     assert_eq!(store.writes.load(Ordering::SeqCst), writes, "saved records are not rewritten");
 }
 
+/// The browser's shape: `try_save` starts the write and returns, and IndexedDB
+/// reports a refused commit later.
+#[derive(Default)]
+struct WriteBehindStore {
+    started: Mutex<Vec<DeviceKeyRecord>>,
+    refused: Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl DeviceCredentialStore for WriteBehindStore {
+    fn load(&self, _host_id: &str) -> Option<DeviceKeyRecord> {
+        None
+    }
+
+    fn save(&self, host_id: &str, record: &DeviceKeyRecord) {
+        let _ = self.try_save(host_id, record);
+    }
+
+    fn try_save(&self, _host_id: &str, record: &DeviceKeyRecord) -> Result<(), String> {
+        self.started.lock().unwrap().push(record.clone());
+        Ok(())
+    }
+
+    fn clear(&self, _host_id: &str) {}
+
+    fn take_write_failure(&self, host_id: &str) -> bool {
+        self.refused.lock().unwrap().remove(host_id)
+    }
+}
+
+#[test]
+fn a_credential_write_that_fails_to_commit_after_starting_is_retried_on_the_next_handshake() {
+    let store = Arc::new(WriteBehindStore::default());
+    let auth = DeviceAuth::new(store.clone());
+    auth.ensure_key_record("host", Some(PUBLIC_SPKI)).unwrap();
+    auth.set_connect_grant("host", Some("grant-jwt".into()));
+    auth.enrolled("host", &json!({"credential":"enrolled-cred","device":{"id":"dev-1"}}));
+    assert_eq!(store.started.lock().unwrap().len(), 2);
+
+    store.refused.lock().unwrap().insert("host".into());
+    auth.payload(&challenge(), None, true).unwrap();
+    let started = store.started.lock().unwrap().clone();
+    assert_eq!(started.len(), 3, "the refused write is started again");
+    assert_eq!(started[2].credential.as_deref(), Some("enrolled-cred"));
+
+    auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(store.started.lock().unwrap().len(), 3, "a committed write is not repeated");
+}
+
 #[test]
 fn connect_grant_enables_alternate_route_authentication_until_enrolled() {
     let store = Arc::new(MemoryDeviceStore::new());

@@ -551,14 +551,17 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
       const dev = (globalThis as Record<string, unknown>).TROUPE_DEVICE as {
         snapshotJson: () => string
         takeKeyJson: () => string | null
-        save: (hostId: string, metadataJson: string) => boolean
+        saveAsync: (hostId: string, metadataJson: string) => Promise<boolean> | null
         clearAsync: (hostId: string) => Promise<boolean>
       }
       const keyA = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
       const keyB = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
-      expect(dev.save('host-alpha', JSON.stringify({ ...keyA, credential: 'cred-a' }))).toBe(true)
-      expect(dev.save('host-beta', JSON.stringify({ ...keyB, credential: 'cred-b' }))).toBe(true)
-      await tick()
+      await expect(
+        dev.saveAsync('host-alpha', JSON.stringify({ ...keyA, credential: 'cred-a' }))
+      ).resolves.toBe(true)
+      await expect(
+        dev.saveAsync('host-beta', JSON.stringify({ ...keyB, credential: 'cred-b' }))
+      ).resolves.toBe(true)
 
       // Failing IDB delete rejects and preserves in-memory record so user can retry.
       idb.setFailWrite(new Error('idb locked'))
@@ -575,6 +578,45 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
       expect(afterOk.records['host-beta']).toBeDefined()
       expect(idb.stores.get('keys')?.has('"host-alpha"')).toBe(false)
       expect(idb.stores.get('keys')?.has('"host-beta"')).toBe(true)
+    } finally {
+      ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
+      ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice
+    }
+  })
+
+  test('deviceBridge saveAsync reports a saved device key only after IndexedDB commits', async () => {
+    const idb = makeFakeIndexedDb()
+    const prevIdb = globalThis.indexedDB
+    const prevDevice = (globalThis as Record<string, unknown>).TROUPE_DEVICE
+    try {
+      ;(globalThis as Record<string, unknown>).indexedDB = idb
+      await bridges.installDeviceBridge()
+      const dev = (globalThis as Record<string, unknown>).TROUPE_DEVICE as {
+        snapshotJson: () => string
+        takeKeyJson: () => string | null
+        saveAsync: (hostId: string, metadataJson: string) => Promise<boolean> | null
+      }
+      expect(dev.saveAsync('host-alpha', 'not json')).toBeNull()
+      expect(dev.saveAsync('host-alpha', JSON.stringify({ publicSpki: 'unknown-key' }))).toBeNull()
+
+      const key = JSON.parse(dev.takeKeyJson()!) as { publicSpki: string }
+      idb.setFailWrite(new Error('idb locked'))
+      await expect(
+        dev.saveAsync('host-alpha', JSON.stringify({ ...key, credential: 'cred-a' }))
+      ).rejects.toThrow('idb locked')
+      expect(idb.stores.get('keys')?.has('"host-alpha"')).toBe(false)
+      const afterFail = JSON.parse(dev.snapshotJson()) as { records: Record<string, unknown> }
+      expect(afterFail.records['host-alpha']).toBeUndefined()
+
+      idb.setFailWrite(undefined)
+      const pending = dev.saveAsync('host-alpha', JSON.stringify({ ...key, credential: 'cred-a' }))
+      expect(idb.stores.get('keys')?.has('"host-alpha"')).toBe(false)
+      await expect(pending).resolves.toBe(true)
+      expect(idb.stores.get('keys')?.has('"host-alpha"')).toBe(true)
+      const afterOk = JSON.parse(dev.snapshotJson()) as {
+        records: Record<string, { credential?: string }>
+      }
+      expect(afterOk.records['host-alpha']?.credential).toBe('cred-a')
     } finally {
       ;(globalThis as Record<string, unknown>).indexedDB = prevIdb
       ;(globalThis as Record<string, unknown>).TROUPE_DEVICE = prevDevice

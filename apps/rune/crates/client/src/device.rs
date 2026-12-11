@@ -99,6 +99,12 @@ pub trait DeviceCredentialStore: Send + Sync {
     /// has already committed (used by `BrowserDeviceStore` after `clear_async`).
     fn clear_memory(&self, _host_id: &str) {}
 
+    /// True once, after a save that `try_save` started later failed to commit
+    /// (the browser's IndexedDB write). The caller retries that host's write.
+    fn take_write_failure(&self, _host_id: &str) -> bool {
+        false
+    }
+
     /// Whether records carry a non-extractable platform key rather than PKCS#8.
     fn external_signing(&self) -> bool {
         false
@@ -556,7 +562,8 @@ impl DeviceAuth {
 
     /// Retry a credential write that failed earlier for `host_id`.
     fn flush_unsaved(&self, host_id: &str) {
-        if !self.unsaved().contains(host_id) {
+        let failed_commit = self.inner.store.take_write_failure(host_id);
+        if !failed_commit && !self.unsaved().contains(host_id) {
             return;
         }
         if let Some(record) = self.record(host_id) {

@@ -557,17 +557,19 @@ async function installDeviceBridge() {
             replenish();
             return JSON.stringify({ publicSpki: key.publicSpki });
         },
-        save(hostId, metadataJson) {
+        // Resolves true once the IndexedDB transaction commits and rejects when it fails, so
+        // nothing reports a device key as saved before it is durable. `null` means the
+        // metadata or its private key is unusable and no write started.
+        saveAsync(hostId, metadataJson) {
             let metadata;
-            try { metadata = JSON.parse(metadataJson); } catch { return false; }
+            try { metadata = JSON.parse(metadataJson); } catch { return null; }
             const privateKey = keysByPublic.get(metadata.publicSpki) || records.get(hostId)?.privateKey;
-            if (!privateKey || typeof metadata.publicSpki !== 'string') return false;
+            if (!privateKey || typeof metadata.publicSpki !== 'string') return null;
             const record = { privateKey, ...metadata };
-            remember(hostId, record);
-            void transact('readwrite', (store) => store.put(record, hostId)).catch((error) => {
-                console.warn('troupe: could not persist the device credential', error);
+            return transact('readwrite', (store) => store.put(record, hostId)).then(() => {
+                remember(hostId, record);
+                return true;
             });
-            return true;
         },
         clear(hostId) {
             const record = records.get(hostId);
