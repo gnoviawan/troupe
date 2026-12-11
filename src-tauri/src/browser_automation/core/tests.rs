@@ -234,6 +234,9 @@ pub(super) struct FakeEngine {
     pub(super) overlay_log: Mutex<Vec<&'static str>>,
     /// Every `overlay_active` switch: (tab, on).
     pub(super) overlay_switches: Mutex<Vec<(String, bool)>>,
+    /// When set, every `overlay_active` switch waits for a permit here, so
+    /// a test can hold a switch in flight.
+    pub(super) overlay_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     /// What the frame-sources helper reports: where the page's frames point.
     pub(super) frame_sources: Mutex<Vec<String>>,
     /// Every local file the host loaded, with the read access it gave. The
@@ -307,6 +310,7 @@ impl FakeEngine {
             files_set: Mutex::new(Vec::new()),
             overlay_log: Mutex::new(Vec::new()),
             overlay_switches: Mutex::new(Vec::new()),
+            overlay_gate: Mutex::new(None),
             frame_sources: Mutex::new(Vec::new()),
             file_loads: Mutex::new(Vec::new()),
             fail_screenshot: Mutex::new(false),
@@ -407,7 +411,15 @@ impl BrowserEngine for FakeEngine {
             }
             _ => json!({ "ok": true }),
         };
-        Box::pin(async move { Ok(out) })
+        let gate = (script.helper.name == "overlay_active")
+            .then(|| self.overlay_gate.lock().clone())
+            .flatten();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.expect("gate open").forget();
+            }
+            Ok(out)
+        })
     }
     fn pointer_click<'a>(&'a self, _tab: &'a str, at: Point, mode: InputMode) -> EngineFuture<'a, ()> {
         self.clicks.lock().push((at, mode));

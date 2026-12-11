@@ -242,3 +242,42 @@ async fn a_call_that_outlives_the_turn_does_not_bring_the_overlay_back() {
         "a call in the next turn shows it"
     );
 }
+
+/// One session's turn ending leaves another working session's overlay on.
+#[tokio::test]
+async fn another_session_s_release_does_not_hide_a_working_session() {
+    let (h, _) = harness();
+    let a = open_tab(&h).await;
+    let reply = h
+        .call_as("s2", "new_tab", json!({ "url": "https://example.org/" }))
+        .await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    let b = tab_of(&reply);
+
+    h.engine.overlay_switches.lock().clear();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *h.engine.overlay_gate.lock() = Some(gate.clone());
+    let host = h.host.clone();
+    let racing = a.clone();
+    let task = tokio::spawn(async move { host.sync_tab(&racing, "s1", true).await });
+    // s1's "on" is in flight when s2's turn ends.
+    while !switches(&h).contains(&(a.clone(), true)) {
+        tokio::task::yield_now().await;
+    }
+    h.host.overlay_release("s2", "turn_ended");
+    gate.add_permits(16);
+    task.await.unwrap();
+    h.settle_events().await;
+    let log = switches(&h);
+    assert!(log.contains(&(b, false)), "s2's tab goes dark: {log:?}");
+    assert!(
+        !log.contains(&(a.clone(), false)),
+        "s1's tab is never switched off: {log:?}"
+    );
+    assert_eq!(
+        log.iter().filter(|(t, _)| *t == a).last(),
+        Some(&(a, true)),
+        "{log:?}"
+    );
+    assert!(h.host.overlay.lock().live.contains("s1"));
+}

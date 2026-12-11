@@ -36,11 +36,12 @@ pub(super) struct OverlayState {
     /// Tabs whose overlay was switched on and confirmed, at the document
     /// epoch it was confirmed for.
     shown: HashMap<String, u64>,
-    /// Bumped on every release and setting change: a switch that saw a
-    /// different value raced one of them and is checked again.
+    /// Bumped on every setting change: an "on" that saw a different value
+    /// raced one and is checked again.
     generation: u64,
-    /// Releases per session (turn end, Stop, idle): a call that started
-    /// before a release must not switch the overlay back on when it ends.
+    /// Releases per session (turn end, Stop, idle): a call or an "on" that
+    /// started before one of its own session's releases must not leave the
+    /// overlay on. Another session's release does not count.
     releases: HashMap<String, u64>,
 }
 
@@ -87,7 +88,6 @@ impl DesktopBrowserHost {
     pub(super) fn overlay_release(&self, session_id: &str, why: &'static str) {
         let was_live = {
             let mut state = self.overlay.lock();
-            state.generation += 1;
             *state.releases.entry(session_id.to_string()).or_default() += 1;
             state.live.remove(session_id)
         };
@@ -105,7 +105,6 @@ impl DesktopBrowserHost {
     /// The session is gone: forget it.
     pub(super) fn overlay_forget(&self, session_id: &str) {
         let mut state = self.overlay.lock();
-        state.generation += 1;
         state.live.remove(session_id);
         state.busy.remove(session_id);
         state.activity.remove(session_id);
@@ -204,7 +203,13 @@ impl DesktopBrowserHost {
         let Some(epoch) = self.live_epoch(label) else {
             return;
         };
-        let generation = self.overlay.lock().generation;
+        let (generation, released) = {
+            let state = self.overlay.lock();
+            (
+                state.generation,
+                state.releases.get(session_id).copied().unwrap_or_default(),
+            )
+        };
         let want = self.overlay_wanted(session_id).await;
         if want && !force && self.overlay.lock().shown.get(label) == Some(&epoch) {
             return;
@@ -212,8 +217,10 @@ impl DesktopBrowserHost {
         let found = self.switch(label, want).await;
         let raced = {
             let mut state = self.overlay.lock();
-            let raced =
-                want && (state.generation != generation || !state.live.contains(session_id));
+            let raced = want
+                && (state.generation != generation
+                    || state.releases.get(session_id).copied().unwrap_or_default() != released
+                    || !state.live.contains(session_id));
             if want && !raced && found > 0 {
                 state.shown.insert(label.to_string(), epoch);
             } else {
@@ -222,9 +229,17 @@ impl DesktopBrowserHost {
             raced
         };
         if raced {
-            // A release or a setting change landed while this "on" was in
-            // flight: undo it.
+            // A release of this session or a setting change landed while
+            // this "on" was in flight: undo it, then show it again if the
+            // session still wants it (a setting change that left it on).
             self.switch(label, false).await;
+            if self.overlay_wanted(session_id).await {
+                let again = self.switch(label, true).await;
+                let mut state = self.overlay.lock();
+                if state.live.contains(session_id) && again > 0 {
+                    state.shown.insert(label.to_string(), epoch);
+                }
+            }
         }
     }
 
