@@ -415,7 +415,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
 
     let mut prompt = col().w_full().gap(6.0).px(if phone { 16.0 } else { 20.0 }).pt(if phone { 12.0 } else { 14.0 }).pb(6.0);
     if title != heading {
-        prompt = prompt.child(text(title.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).a11y_hidden());
+        prompt = prompt.child(text(title.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).wrap().a11y_hidden());
     }
     prompt = prompt.child(text(heading.clone()).key("elicitation-q-heading").font(sans(16.0, 600.0, 22.0)).color(c.foreground).wrap());
     if let Some(note) = note {
