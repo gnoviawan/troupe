@@ -7,31 +7,19 @@ use model::connect::{ConnectRemoteRepo, normalize_connect_url};
 use rune::Tx;
 use serde_json::json;
 
-use crate::new_chat::QUICK;
 use crate::settings_troupe_connect::{
     ConnectFetch, PendingRepoPrep, WaitingWorkspaceLaunch,
 };
 use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox};
+use crate::settings_troupe_connect_restore::{expired_launch_message, send_had_context};
 #[cfg(target_arch = "wasm32")]
 use crate::settings_troupe_connect_api::{
     ConnectApiError, parse_connect_response, push_inbox,
 };
 use crate::{Route, State};
 
-const LAUNCH_EXPIRED: &str = "The chat launch timed out and was not started.";
-const LAUNCH_EXPIRED_KEPT: &str = "The chat launch timed out and was not started. Your prompt was kept.";
 const LAUNCH_NO_AGENT: &str = "Configure an agent on this computer to start the chat.";
 const LAUNCH_NO_PROJECT: &str = "Select a GitHub repository or open a folder on this computer first.";
-
-/// The text a launch's prompt showed (`displayPromptText ?? promptText`).
-fn send_display_text(send: &ui::composer::Send) -> String {
-    match send {
-        ui::composer::Send::Text { text } => text.clone(),
-        ui::composer::Send::Blocks { wire, display } => {
-            ui::composer::send::display_token_text(display.as_deref().unwrap_or(wire))
-        }
-    }
-}
 
 impl State {
     /// True target computer id only when the user picked a fleet computer different from this window's.
@@ -60,27 +48,21 @@ impl State {
     }
 
     /// Whether this window's route forwards plaintext workspace HTTP (React's `E2EE_ONLY`
-    /// guard). Off a Connect relay it does. On one, the fleet list decides when it lists the
-    /// computer; when it does not yet (a saved relay host right after start), the route is
-    /// asked with a bare `/health` before workspace HTTP goes (`host_plaintext`).
+    /// guard). Off a Connect relay it does. On one, a computer the fleet lists as E2EE-only
+    /// refuses it; any other relay computer is asked with a bare `/health` before workspace
+    /// HTTP goes, and that answer lapses after `ALLOWED_TTL_MS` (`host_plaintext`). A fleet
+    /// listing alone is never lasting evidence of admission: the owner can turn E2EE-only on.
     pub(crate) fn relay_plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
         use crate::host_plaintext::PlaintextHttp;
+        if !self.on_connect_relay() {
+            return PlaintextHttp::Allowed;
+        }
         let Some(saved) = &self.remote_host else {
             return PlaintextHttp::Allowed;
         };
-        let server = self.server.trim_end_matches('/');
-        let on_relay = saved.routes.iter().any(|r| {
-            r.kind == troupe_protocol::ws::RouteKind::Relay
-                && model::remote::route_endpoint_base(r, &saved.id)
-                    .is_some_and(|base| base.trim_end_matches('/') == server)
-        });
-        if !on_relay {
-            return PlaintextHttp::Allowed;
-        }
         match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == saved.id) {
             Some(listed) if listed.e2ee_only => PlaintextHttp::Refused,
-            Some(_) => PlaintextHttp::Allowed,
-            None => PlaintextHttp::Unknown,
+            _ => PlaintextHttp::Unknown,
         }
     }
 
@@ -554,6 +536,11 @@ impl State {
         let (intent_changed, next_intent) = self.troupe_connect_cross_host_tick(now);
         changed |= intent_changed;
         self.troupe_connect_check_waiting_launch();
+        if let Some(text) = self.troupe_connect.pending_copy.take() {
+            changed = true;
+            log::info!("[troupe-connect] copied an unsaved launch prompt to the clipboard (Copy prompt)");
+            tx.copy(text);
+        }
         let next = match (next_oauth, next_intent) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -571,65 +558,6 @@ impl State {
             .map(|p| (p.id.clone(), p.path.clone().unwrap_or_default()))
     }
 
-    /// Where an aborted cross-computer launch's prompt goes back: the project it launched in,
-    /// or, for a repository whose project never resolved, no project (the quick chat
-    /// launcher), never the unrelated fallback project.
-    pub(crate) fn troupe_connect_intent_restore_project(&self, repo_targeted: bool) -> Option<String> {
-        if repo_targeted {
-            return None;
-        }
-        self.resolve_launch_project().map(|(id, _)| id)
-    }
-
-    /// `restorePromptOnAbort`: a cross-computer launch that opened nothing puts its prompt back
-    /// in a launcher on this computer, `project`'s or else the quick chat's. The display tokens
-    /// carry its attached context pills too. False when nothing was put back: the prompt was
-    /// empty, or that launcher already holds text of its own.
-    pub(crate) fn troupe_connect_restore_intent_prompt(
-        &mut self,
-        send: &ui::composer::Send,
-        project: Option<String>,
-    ) -> bool {
-        let text = send_display_text(send);
-        if text.trim().is_empty() {
-            return false;
-        }
-        match project.as_deref() {
-            Some(project) => self.open_new_chat(Some(project), None, "connect-launch-restore"),
-            None => self.open_new_quick_chat("connect-launch-restore"),
-        }
-        let host = crate::composer::Host::Launcher(project.unwrap_or_else(|| QUICK.to_owned()));
-        let restored = self.restore_saved_text(&host, text.trim());
-        if restored {
-            log::info!("[troupe-connect] restored the prompt of a cross-computer launch that did not start");
-        } else {
-            log::warn!("[troupe-connect] could not restore a cross-computer launch prompt: the launcher has text");
-        }
-        restored
-    }
-
-    /// The prompt of the current launch when a cross-computer intent started it, with the
-    /// project it goes back to: if the launch ends without a chat, it goes back to a launcher
-    /// here.
-    pub(crate) fn troupe_connect_take_intent_launch_send(
-        &mut self,
-    ) -> Option<(ui::composer::Send, Option<String>)> {
-        let seq = self.troupe_connect.intent_launch_seq.take()?;
-        let repo_pending = std::mem::take(&mut self.troupe_connect.intent_launch_repo_pending);
-        if seq != self.composer.launch_seq {
-            return None;
-        }
-        let launch = self.composer.launching.as_ref()?;
-        let project = if repo_pending {
-            None
-        } else if launch.project_id.is_empty() {
-            self.troupe_connect_intent_restore_project(false)
-        } else {
-            Some(launch.project_id.clone())
-        };
-        Some((launch.send.clone(), project))
-    }
-
     pub(crate) fn troupe_connect_cross_host_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let Some(intent) = self.troupe_connect.cross_host_intent.clone() else {
             return (false, None);
@@ -639,7 +567,8 @@ impl State {
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
             let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
             let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project);
-            self.toast_error(if kept { LAUNCH_EXPIRED_KEPT } else { LAUNCH_EXPIRED }, "");
+            let message = expired_launch_message(&kept, send_had_context(&intent.send));
+            self.troupe_connect_abort_toast(&message, &kept, true);
             return (true, None);
         }
         let on_dest = self
@@ -682,8 +611,8 @@ impl State {
         let Some((config_id, config)) = chosen else {
             log::warn!("[troupe-connect] cross-computer launch found no agent on this computer");
             let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
-            self.troupe_connect_restore_intent_prompt(&intent.send, project);
-            self.toast_error(LAUNCH_NO_AGENT, "");
+            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project);
+            self.troupe_connect_abort_toast(LAUNCH_NO_AGENT, &kept, false);
             return (true, None);
         };
 
@@ -691,8 +620,8 @@ impl State {
         if intent.repo.is_none() && project.is_none() {
             log::warn!("[troupe-connect] cross-computer launch has no repo and no project folder here");
             let project = self.troupe_connect_intent_restore_project(false);
-            self.troupe_connect_restore_intent_prompt(&intent.send, project);
-            self.toast_error(LAUNCH_NO_PROJECT, "");
+            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project);
+            self.troupe_connect_abort_toast(LAUNCH_NO_PROJECT, &kept, false);
             return (true, None);
         }
         self.composer.launch_seq += 1;

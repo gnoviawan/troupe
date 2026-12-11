@@ -37,9 +37,14 @@ pub enum ConnectControlAsk {
         connect_url: String,
         /// Send order; a reply older than `TroupeConnectUi::fleet_floor` is stale.
         seq: u64,
+        /// `TroupeConnectModel::sign_in_generation` at send: a reply for an older session
+        /// (its token's 401 included) is dropped instead of touching the current one.
+        generation: u64,
     },
     GithubRepos {
         connect_url: String,
+        /// As `Fleet::generation`.
+        generation: u64,
     },
     TokenLogin {
         connect_url: String,
@@ -509,15 +514,24 @@ impl State {
                 connect_url,
             } => {
                 log::info!("[troupe-connect] consumed Connect OAuth session from launch fragment");
+                let existing = self.troupe_connect.model.session.clone();
                 self.troupe_connect.model.set_connect_url(&connect_url);
                 self.troupe_connect.url_edit =
                     rune::TextEdit::new(&self.troupe_connect.model.connect_url);
                 self.troupe_connect.url_customized = true;
+                // The saved session's issuer key and account carry over from the same issuer
+                // until the next fleet read (`consumeConnectSessionFragment`).
+                let same_issuer = existing.filter(|e| {
+                    normalize_connect_url(&e.connect_url) == self.troupe_connect.model.connect_url
+                });
                 let session = ConnectSession {
                     connect_url: self.troupe_connect.model.connect_url.clone(),
                     session_token,
-                    issuer_public_spki: String::new(),
-                    user: None,
+                    issuer_public_spki: same_issuer
+                        .as_ref()
+                        .map(|e| e.issuer_public_spki.clone())
+                        .unwrap_or_default(),
+                    user: same_issuer.and_then(|e| e.user),
                 };
                 save_persisted_session(&session);
                 self.troupe_connect.model.session = Some(session);
@@ -561,10 +575,12 @@ impl State {
                 format!("Bearer {}", session.session_token),
             )];
             self.troupe_connect.fleet_seq += 1;
+            let generation = self.troupe_connect.model.sign_in_generation;
             self.troupe_connect_control_send(
                 ConnectControlAsk::Fleet {
                     connect_url: base.clone(),
                     seq: self.troupe_connect.fleet_seq,
+                    generation,
                 },
                 Method::Get,
                 format!("{base}/v1/fleet"),
@@ -574,6 +590,7 @@ impl State {
             self.troupe_connect_control_send(
                 ConnectControlAsk::GithubRepos {
                     connect_url: base.clone(),
+                    generation,
                 },
                 Method::Get,
                 format!("{base}/v1/github/repos"),

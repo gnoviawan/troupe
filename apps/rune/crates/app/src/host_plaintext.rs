@@ -48,7 +48,7 @@ pub(crate) fn e2ee_only_refusal() -> HttpError {
     HttpError::Refused {
         status: 403,
         code: E2EE_ONLY_CODE.to_owned(),
-        message: "This computer only accepts end-to-end encrypted connections.".to_owned(),
+        message: "This computer only accepts end-to-end encrypted connections, so file and git actions are unavailable through the Troupe Connect relay".to_owned(),
     }
 }
 
@@ -68,13 +68,17 @@ pub(crate) enum Held {
     Stream(HttpRequest, Fetch),
     /// A `GET /fs/raw` of this path.
     Media(String),
+    /// A chat image's address, fetched through the host's image proxy
+    /// (`GET /chat/image?url=...`): the address is workspace data the relay would see.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    WebImage(String),
 }
 
 impl Held {
     fn is_bare_health(&self) -> bool {
         match self {
             Held::Request(_, tag) | Held::Stream(_, tag) => bare_health(tag),
-            Held::Media(_) => false,
+            Held::Media(_) | Held::WebImage(_) => false,
         }
     }
 }
@@ -101,6 +105,9 @@ pub(crate) struct PlaintextGate {
     /// After an inconclusive probe: no new probe before this, and requests are refused.
     backoff_until_ms: Option<f64>,
     backoff_delay_ms: f64,
+    /// The edge itself refused plaintext (`E2EE_ONLY`): a fleet list read earlier, or not yet
+    /// up to date, does not lift it.
+    refused_by_edge: bool,
 }
 
 impl Default for PlaintextGate {
@@ -112,6 +119,7 @@ impl Default for PlaintextGate {
             allowed_until_ms: None,
             backoff_until_ms: None,
             backoff_delay_ms: 0.0,
+            refused_by_edge: false,
         }
     }
 }
@@ -141,6 +149,7 @@ impl PlaintextGate {
     /// verdict when one is known.
     pub(crate) fn set(&mut self, verdict: PlaintextHttp) -> Vec<Held> {
         self.verdict = verdict;
+        self.refused_by_edge = false;
         self.allowed_until_ms = None;
         self.backoff_until_ms = None;
         self.backoff_delay_ms = 0.0;
@@ -149,6 +158,25 @@ impl PlaintextGate {
         }
         self.probing = false;
         std::mem::take(&mut self.held)
+    }
+
+    /// A fleet list read while the route is in use. E2EE-only turned on refuses from here on;
+    /// a listing without it only returns a fleet-made refusal to `Unknown` (the next request
+    /// asks the relay). It never overrides what the edge answered: a refusal the edge gave
+    /// stands, and a probe's `Allowed` stands until its TTL lapses. `None` when nothing changes.
+    pub(crate) fn fleet_update(&mut self, verdict: PlaintextHttp) -> Option<Vec<Held>> {
+        if verdict == self.verdict {
+            return None;
+        }
+        if self.verdict == PlaintextHttp::Refused && self.refused_by_edge {
+            log::info!("[app] kept the relay's own E2EE-only refusal over the fleet list");
+            return None;
+        }
+        if verdict != PlaintextHttp::Refused && self.verdict == PlaintextHttp::Allowed {
+            return None;
+        }
+        log::info!("[app] relay plaintext HTTP now {verdict:?} from the fleet list");
+        Some(self.set(verdict))
     }
 
     pub(crate) fn admit(&mut self, held: Held) -> Admit {
@@ -197,6 +225,7 @@ impl PlaintextGate {
             Some(verdict) => {
                 log::info!("[app] relay plaintext HTTP probe settled: {verdict:?}");
                 self.verdict = verdict;
+                self.refused_by_edge = verdict == PlaintextHttp::Refused;
                 self.backoff_until_ms = None;
                 self.backoff_delay_ms = 0.0;
                 if verdict == PlaintextHttp::Allowed {
@@ -222,9 +251,12 @@ impl PlaintextGate {
 
     /// Any reply on the route: an `E2EE_ONLY` refusal settles it as refused.
     pub(crate) fn learn(&mut self, result: &Result<Value, HttpError>) {
-        if self.verdict != PlaintextHttp::Refused && is_e2ee_only_refusal(result) {
-            log::warn!("[app] the relay refused plaintext HTTP; keeping workspace HTTP off it");
+        if is_e2ee_only_refusal(result) {
+            if self.verdict != PlaintextHttp::Refused {
+                log::warn!("[app] the relay refused plaintext HTTP; keeping workspace HTTP off it");
+            }
             self.verdict = PlaintextHttp::Refused;
+            self.refused_by_edge = true;
             self.allowed_until_ms = None;
         }
     }
@@ -237,6 +269,8 @@ pub(crate) trait GatedHost {
     fn send_request(&mut self, request: HttpRequest, tag: Fetch);
     fn send_stream(&mut self, request: HttpRequest, tag: Fetch);
     fn send_media(&mut self, path: String);
+    /// Fetch a chat image's address through the host's image proxy.
+    fn send_web_image(&mut self, url: String);
     fn push_refused(&mut self, tag: Fetch, refusal: HttpError);
     fn push_media_refused(&mut self, path: String, refusal: HttpError);
 }
@@ -247,11 +281,12 @@ pub(crate) fn admit<H: GatedHost>(host: &mut H, held: Held) {
         Admit::Send(Held::Request(request, tag)) => host.send_request(request, tag),
         Admit::Send(Held::Stream(request, tag)) => host.send_stream(request, tag),
         Admit::Send(Held::Media(path)) => host.send_media(path),
+        Admit::Send(Held::WebImage(url)) => host.send_web_image(url),
         Admit::Refuse(held, refusal) => {
             log::warn!("[app] kept workspace HTTP off the relay: {refusal}");
             match held {
                 Held::Request(_, tag) | Held::Stream(_, tag) => host.push_refused(tag, refusal),
-                Held::Media(path) => host.push_media_refused(path, refusal),
+                Held::Media(path) | Held::WebImage(path) => host.push_media_refused(path, refusal),
             }
         }
         Admit::Hold { probe } => {
@@ -259,6 +294,15 @@ pub(crate) fn admit<H: GatedHost>(host: &mut H, held: Held) {
                 log::info!("[app] asking the relay whether it forwards plaintext HTTP");
                 host.send_request(HttpRequest::get("/health"), Fetch::RelayPlaintextProbe);
             }
+        }
+    }
+}
+
+/// A fleet list's verdict for the live route (`PlaintextGate::fleet_update`).
+pub(crate) fn fleet_verdict<H: GatedHost>(host: &mut H, verdict: PlaintextHttp) {
+    if let Some(released) = host.gate().fleet_update(verdict) {
+        for held in released {
+            admit(host, held);
         }
     }
 }

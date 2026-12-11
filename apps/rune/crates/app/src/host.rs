@@ -10,122 +10,7 @@ use client::{Config, ws};
 use rune::Waker;
 use serde_json::Value;
 
-/// What an HTTP read is for.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Fetch {
-    /// `/skills` for a project folder.
-    Skills(String),
-    /// `/skills-index` for a project root (the chat bubble's skill chips).
-    SkillIndex(String),
-    /// `/acp/catalog`: the agents the host can run or install (the selector's tabs).
-    AcpCatalog,
-    /// `GET /acp/factory-key`: whether the host stores a Factory API key.
-    FactoryKey,
-    /// `POST /link/preview` for one bare chat URL.
-    LinkPreview(String),
-    /// `/fs/ls` of a folder the mention menu's Explorer shows, under a project root.
-    Listing { dir: String, root: String },
-    /// A mention menu's debounced `/search/file-names`, by composer and generation.
-    MentionSearch {
-        host: crate::composer::Host,
-        id: u64,
-        root: String,
-    },
-    /// `/host/release-notes/{version}` for the desktop What's New modal.
-    ReleaseNotes,
-    /// `/fs/read` of a file an editor tab opened.
-    FileRead(String),
-    /// `/fs/read` of a clean editor file the filesystem watch saw change.
-    FileRefresh(String),
-    /// `/fs/info` or `/fs/read` of a chat file link's candidate, by request.
-    FileLink(u64),
-    /// `/fs/write` of an editor's buffer.
-    FileWrite { path: String, content: String },
-    /// `/fs/read` after a write whose reply was lost: does the file hold `content`?
-    FileReadBack { path: String, content: String },
-    /// `/fs/ls` of a folder the explorer opened.
-    ExplorerList(String),
-    /// An explorer change (`/fs/write`, `/fs/mkdir`, `/fs/rename`, `/fs/delete`).
-    ExplorerOp(model::explorer::Op),
-    /// The explorer search's `/search/content` or `/search/file-names`.
-    ExplorerSearch(model::explorer::search::Request),
-    /// A `gitApi` call of a `model::git` task.
-    Git(model::git::TaskId),
-    /// A history read (`/git/log`, `/git/commit-detail`, `/git/commit-file-diff`).
-    History(crate::git_history::HistoryFetch),
-    /// A `githubApi` call of a `model::github` task.
-    Github(model::github::TaskId),
-    /// A GitHub hand-off's PR checkout or check-log read, before its agent starts.
-    GithubHandoff(crate::github_handoff_pr::HandoffFetch),
-    /// A settings route (`/host/agent-idle-window`).
-    Settings(crate::settings::IdleFetch),
-    /// A browser or Computer Use policy read or edit.
-    Policy(crate::settings_policy::PolicyFetch),
-    /// The Computer Use OS permissions check or request.
-    ComuPermissions(crate::settings_comu::PermissionsFetch),
-    /// A chat strip's call: Computer Use Stop or an automation suggestion route.
-    Strip(crate::chat_strips::StripFetch),
-    /// A Settings → Troupe Connect or Composer auto-clone call.
-    TroupeConnect(crate::settings_troupe_connect::ConnectFetch),
-    /// A Settings → Troupe MCP read or change.
-    TroupeMcp(crate::settings_troupe_mcp::McpFetch),
-    /// `/shells`: the shells the host found.
-    Shells,
-    /// `/fs/read` of a project's `.env` for the project settings import, with what makes it stale.
-    ProjectEnv {
-        request: u64,
-        project: String,
-        root: String,
-    },
-    /// `/host/project-secrets`: store, delete, or load one project env secret.
-    ProjectSecret(crate::project_secrets::SecretCall),
-    /// `/worktree/parse-gitignore` for a project's worktree symlinks.
-    Gitignore {
-        project: String,
-        why: crate::project_settings::GitignoreRead,
-    },
-    /// An MCP effect of the acp model on its `/mcp-servers/*` route.
-    Mcp(Box<model::acp::Effect>),
-    /// A web sign-in's token poll (`/mcp-servers/oauth/status`), by server URL.
-    McpPoll(String),
-    /// A Report a Bug collect or submit (`/log/*`).
-    BugReport(crate::bug_report::Step),
-    /// `POST /acp/factory-key` for the composer's inline Factory key form.
-    /// Distinct from `FactoryKey`, which is the status read on `dev`.
-    FactoryKeySave {
-        host: crate::composer::Host,
-        config_id: String,
-    },
-    /// A Settings → About read or save (`/server/config`, the log row's `/log/diagnostics`).
-    About(crate::settings_server::AboutFetch),
-    /// About's `GET /server/config`, by request generation so a superseded reply is ignored.
-    AboutServerConfig(u64),
-    /// A catalog read on the MCP servers page.
-    Catalog(crate::mcp_catalog::CatalogFetch),
-    /// An `/api/automations` route.
-    Automation(crate::automations::AutoFetch),
-    /// A `/canvas/*` route or `/fs/ls` for opening a project's canvas.
-    Canvas(crate::canvas_host::CanvasFetch),
-    /// A `/worktree/*` route of a worktree create.
-    Worktree(crate::worktrees::WorktreeFetch),
-    /// `/fs/browse` of the folder picker's listing, tagged with its session.
-    Browse { session: u64, path: String },
-    /// `/fs/ls` of the new project's folder: is it empty?
-    FolderEmpty(String),
-    /// A step of a new project's creation run.
-    NewProject(u64),
-    /// An `/html-preview/*` call of an HTML file's preview.
-    HtmlPreview(crate::html_preview_host::HtmlFetch),
-    /// `POST /project/icon` for a project's logo, with the path it was asked for.
-    ProjectIcon { project: String, path: String },
-    /// `GET /health` while a socket is host-offline.
-    HostHealth,
-    /// `GET /health` asking a relay whether it forwards plaintext HTTP. Answered inside
-    /// [`Host::fetched`]; the app never sees it.
-    RelayPlaintextProbe,
-    /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
-    McpIcons(String),
-}
+pub use crate::host_fetch::Fetch;
 
 /// `/health` is bare JSON. [`client::http::parse_body`] rejects it as "not a Troupe body".
 pub(crate) fn bare_health(tag: &Fetch) -> bool {
@@ -168,7 +53,7 @@ mod imp {
     /// How long the link thread waits for an output before it takes new commands.
     const SLICE: Duration = Duration::from_millis(15);
 
-    type PreviewJob = (HttpRequest, Fetch);
+    type PreviewJob = (HttpRequest, Fetch, Vec<(String, String)>);
     type PreviewShared = Arc<(Mutex<PreviewQueue>, Condvar)>;
 
     #[derive(Default)]
@@ -202,10 +87,10 @@ mod imp {
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                 }
             };
-            let Some((request, tag)) = job else {
+            let Some((request, tag, extra)) = job else {
                 return;
             };
-            let result = client::native::http_send(&config, &request);
+            let result = client::native::http_send_with(&config, &request, &extra);
             if done.send((tag, result)).is_ok() {
                 wake();
             }
@@ -226,6 +111,8 @@ mod imp {
         live: bool,
         /// Whether workspace HTTP may go in plaintext on this route (`host_plaintext`).
         plaintext: crate::host_plaintext::PlaintextGate,
+        /// The Connect edge header every HTTP request on a relay route carries (`relay_auth`).
+        relay_auth: Option<crate::relay_auth::HeaderPair>,
     }
 
     impl Host {
@@ -240,6 +127,24 @@ mod imp {
 
         pub fn plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
             self.plaintext.verdict()
+        }
+
+        /// A fleet list's verdict for this live route (`PlaintextGate::fleet_update`).
+        pub fn fleet_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
+            crate::host_plaintext::fleet_verdict(self, verdict);
+        }
+
+        /// The Connect edge header for this route, `None` off a relay or for another issuer.
+        pub fn set_relay_auth(&mut self, auth: Option<crate::relay_auth::HeaderPair>) {
+            self.relay_auth = auth;
+        }
+
+        pub fn relay_auth(&self) -> Option<&crate::relay_auth::HeaderPair> {
+            self.relay_auth.as_ref()
+        }
+
+        fn extra_headers(&self) -> Vec<(String, String)> {
+            self.relay_auth.iter().cloned().collect()
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
@@ -321,6 +226,7 @@ mod imp {
                 previews,
                 live: true,
                 plaintext: Default::default(),
+                relay_auth: None,
             }
         }
 
@@ -349,6 +255,7 @@ mod imp {
                 previews,
                 live: false,
                 plaintext: Default::default(),
+                relay_auth: None,
             }
         }
 
@@ -467,7 +374,7 @@ mod imp {
                     ));
                     (self.wake)();
                 } else {
-                    queue.jobs.push_back((request, tag));
+                    queue.jobs.push_back((request, tag, self.extra_headers()));
                     notify.notify_all();
                 }
                 return;
@@ -478,12 +385,13 @@ mod imp {
                 self.fetched.0.clone(),
             );
             let failed = tag.clone();
+            let extra = self.extra_headers();
             let spawned = thread::Builder::new().name("troupe-http".into()).spawn(move || {
                 let result = if bare_health(&tag) {
-                    client::native::http_get_bytes(&config, "/health")
+                    client::native::http_get_bytes_with(&config, "/health", &extra)
                         .and_then(|bytes| decode_bare_health(&bytes))
                 } else {
-                    client::native::http_send(&config, &request)
+                    client::native::http_send_with(&config, &request, &extra)
                 };
                 if done.send((tag, result)).is_ok() {
                     wake();
@@ -509,6 +417,7 @@ mod imp {
             );
             let frames = self.streamed.0.clone();
             let failed = tag.clone();
+            let extra = self.extra_headers();
             let spawned = thread::Builder::new()
                 .name("troupe-http-stream".into())
                 .spawn(move || {
@@ -519,7 +428,8 @@ mod imp {
                             frame_wake();
                         }
                     };
-                    let result = client::native::http_send_ndjson(&config, &request, &mut on_frame);
+                    let result =
+                        client::native::http_send_ndjson_with(&config, &request, &extra, &mut on_frame);
                     if done.send((tag, result)).is_ok() {
                         wake();
                     }
@@ -542,10 +452,11 @@ mod imp {
             let (config, wake, done) =
                 (self.config.clone(), self.wake.clone(), self.media.0.clone());
             let asked = path.clone();
+            let extra = self.extra_headers();
             let spawned = thread::Builder::new()
                 .name("troupe-media".into())
                 .spawn(move || {
-                    let result = client::native::http_get_bytes(&config, &raw_path(&path));
+                    let result = client::native::http_get_bytes_with(&config, &raw_path(&path), &extra);
                     if done.send((path, result)).is_ok() {
                         wake();
                     }
@@ -558,6 +469,10 @@ mod imp {
                 ));
                 (self.wake)();
             }
+        }
+        fn send_web_image(&mut self, url: String) {
+            // Native fetches a chat image's address directly, never through the relay.
+            self.fetch_web(url, client::native::MAX_IMAGE_BYTES);
         }
         fn push_refused(&mut self, tag: Fetch, refusal: HttpError) {
             let _ = self.fetched.0.send((tag, Err(refusal)));
@@ -604,6 +519,8 @@ mod imp {
         streamed: Rc<RefCell<Vec<Streamed>>>,
         /// Whether workspace HTTP may go in plaintext on this route (`host_plaintext`).
         plaintext: crate::host_plaintext::PlaintextGate,
+        /// The Connect edge header every HTTP request on a relay route carries (`relay_auth`).
+        relay_auth: Option<crate::relay_auth::HeaderPair>,
     }
 
     impl Host {
@@ -618,6 +535,24 @@ mod imp {
 
         pub fn plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
             self.plaintext.verdict()
+        }
+
+        /// A fleet list's verdict for this live route (`PlaintextGate::fleet_update`).
+        pub fn fleet_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
+            crate::host_plaintext::fleet_verdict(self, verdict);
+        }
+
+        /// The Connect edge header for this route, `None` off a relay or for another issuer.
+        pub fn set_relay_auth(&mut self, auth: Option<crate::relay_auth::HeaderPair>) {
+            self.relay_auth = auth;
+        }
+
+        pub fn relay_auth(&self) -> Option<&crate::relay_auth::HeaderPair> {
+            self.relay_auth.as_ref()
+        }
+
+        fn extra_headers(&self) -> Vec<(String, String)> {
+            self.relay_auth.iter().cloned().collect()
         }
 
         pub fn connect(config: Config, wake: Waker) -> Host {
@@ -645,6 +580,7 @@ mod imp {
                 media: Rc::default(),
                 streamed: Rc::default(),
                 plaintext: Default::default(),
+                relay_auth: None,
             }
         }
 
@@ -685,12 +621,18 @@ mod imp {
         }
 
         /// Fetches a chat image's `https:` address through the server, so the page's `fetch`
-        /// stays same-origin and an image host without CORS headers still shows.
+        /// stays same-origin and an image host without CORS headers still shows. The address
+        /// is workspace data, so on a relay it waits for the plaintext verdict like any read.
         pub fn fetch_web_image(&mut self, url: String) {
+            crate::host_plaintext::admit(self, Held::WebImage(url));
+        }
+
+        fn proxy_web_image(&mut self, url: String) {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
             let path = crate::chat_images::image_proxy_path(&url);
+            let extra = self.extra_headers();
             wasm_bindgen_futures::spawn_local(async move {
-                let result = client::web::http_get_bytes(&config, &path).await;
+                let result = client::web::http_get_bytes_with(&config, &path, &extra).await;
                 if result.is_err() {
                     log::info!("[chat] a web image did not load");
                 }
@@ -746,13 +688,14 @@ mod imp {
         fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
             let (config, wake, done) =
                 (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            let extra = self.extra_headers();
             wasm_bindgen_futures::spawn_local(async move {
                 let result = if bare_health(&tag) {
-                    client::web::http_get_bytes(&config, "/health")
+                    client::web::http_get_bytes_with(&config, "/health", &extra)
                         .await
                         .and_then(|bytes| decode_bare_health(&bytes))
                 } else {
-                    client::web::http_send(&config, &request).await
+                    client::web::http_send_with(&config, &request, &extra).await
                 };
                 done.borrow_mut().push((tag, result));
                 wake();
@@ -762,6 +705,7 @@ mod imp {
             let (config, wake, done) =
                 (self.config.clone(), self.wake.clone(), self.fetched.clone());
             let frames = self.streamed.clone();
+            let extra = self.extra_headers();
             wasm_bindgen_futures::spawn_local(async move {
                 let frame_tag = tag.clone();
                 let frame_wake = wake.clone();
@@ -769,18 +713,23 @@ mod imp {
                     frames.borrow_mut().push((frame_tag.clone(), frame));
                     frame_wake();
                 };
-                let result = client::web::http_send_ndjson(&config, &request, on_frame).await;
+                let result =
+                    client::web::http_send_ndjson_with(&config, &request, &extra, on_frame).await;
                 done.borrow_mut().push((tag, result));
                 wake();
             });
         }
         fn send_media(&mut self, path: String) {
             let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+            let extra = self.extra_headers();
             wasm_bindgen_futures::spawn_local(async move {
-                let result = client::web::http_get_bytes(&config, &raw_path(&path)).await;
+                let result = client::web::http_get_bytes_with(&config, &raw_path(&path), &extra).await;
                 done.borrow_mut().push((path, result));
                 wake();
             });
+        }
+        fn send_web_image(&mut self, url: String) {
+            self.proxy_web_image(url);
         }
         fn push_refused(&mut self, tag: Fetch, refusal: HttpError) {
             self.fetched.borrow_mut().push((tag, Err(refusal)));

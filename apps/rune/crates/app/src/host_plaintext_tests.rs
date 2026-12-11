@@ -145,11 +145,86 @@ fn a_probed_allowed_verdict_expires_so_e2ee_only_turned_on_later_is_honored() {
 }
 
 #[test]
-fn an_allowed_verdict_set_from_the_fleet_does_not_expire_on_its_own() {
+fn a_route_off_the_relay_stays_allowed() {
+    // Only routes off a Connect relay are set `Allowed` directly; a relay is always asked.
     let mut gate = PlaintextGate::default();
     gate.set(PlaintextHttp::Allowed);
     assert!(matches!(
         gate.admit_at(read("/a"), ALLOWED_TTL_MS * 10.0),
         Admit::Send(_)
     ));
+}
+
+#[test]
+fn a_fleet_listing_never_lifts_a_refusal_the_edge_gave() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    let _ = gate.admit_at(read("/a"), 0.0);
+    let _ = gate.settle_at(&refused(403, "E2EE_ONLY"), 0.0);
+    assert!(gate.fleet_update(PlaintextHttp::Unknown).is_none());
+    assert!(gate.fleet_update(PlaintextHttp::Allowed).is_none());
+    assert_eq!(refusal_code(&gate.admit_at(read("/b"), 1.0)), Some(E2EE_ONLY_CODE));
+
+    // The same for a refusal learned from a real request on a probed-allowed route.
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    let _ = gate.admit_at(read("/a"), 0.0);
+    let _ = gate.settle_at(&Ok(json!({ "ok": true })), 0.0);
+    gate.learn(&refused(403, "E2EE_ONLY"));
+    assert!(gate.fleet_update(PlaintextHttp::Unknown).is_none());
+    assert_eq!(refusal_code(&gate.admit_at(read("/b"), 1.0)), Some(E2EE_ONLY_CODE));
+
+    // A refusal the fleet made is lifted when the owner turns E2EE-only off: ask again.
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Refused);
+    assert!(gate.fleet_update(PlaintextHttp::Unknown).is_some());
+    assert!(matches!(gate.admit_at(read("/c"), 1.0), Admit::Hold { probe: true }));
+}
+
+#[test]
+fn a_fleet_listing_does_not_extend_a_probed_allowed_past_its_ttl() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    let _ = gate.admit_at(read("/a"), 0.0);
+    let _ = gate.settle_at(&Ok(json!({ "ok": true })), 0.0);
+    assert!(gate.fleet_update(PlaintextHttp::Unknown).is_none(), "the probe's answer stands");
+    assert!(matches!(gate.admit_at(read("/b"), 1.0), Admit::Send(_)));
+    assert!(
+        matches!(gate.admit_at(read("/c"), ALLOWED_TTL_MS), Admit::Hold { probe: true }),
+        "the TTL still lapses"
+    );
+    // E2EE-only turned on in the fleet refuses at once.
+    let released = gate.fleet_update(PlaintextHttp::Refused).expect("changed");
+    assert_eq!(released.len(), 1, "the held request goes by the new verdict");
+}
+
+#[test]
+fn a_web_image_through_the_relay_waits_for_the_plaintext_verdict() {
+    let image = || Held::WebImage("https://example.com/cat.png".into());
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    assert!(matches!(gate.admit_at(image(), 0.0), Admit::Hold { probe: true }));
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Refused);
+    match gate.admit_at(image(), 0.0) {
+        Admit::Refuse(Held::WebImage(url), HttpError::Refused { code, .. }) => {
+            assert_eq!(url, "https://example.com/cat.png");
+            assert_eq!(code, E2EE_ONLY_CODE);
+        }
+        other => panic!("expected the image kept off the relay, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_e2ee_only_refusal_says_what_is_unavailable() {
+    match e2ee_only_refusal() {
+        HttpError::Refused { status, message, .. } => {
+            assert_eq!(status, 403);
+            assert_eq!(
+                message,
+                "This computer only accepts end-to-end encrypted connections, so file and git actions are unavailable through the Troupe Connect relay"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }

@@ -5,9 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::connect::{
-    self, ConnectEntitlement, ConnectFleetReply, ConnectMetaReply, ConnectRemoteRepo,
-    ConnectSession, ConnectUserSummary, DEFAULT_CONNECT_URL, TroupeConnectModel,
-    normalize_connect_url,
+    self, ConnectRemoteRepo, DEFAULT_CONNECT_URL, TroupeConnectModel, normalize_connect_url,
 };
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -16,8 +14,7 @@ use troupe_protocol::ws::{
 };
 
 use crate::settings_troupe_connect_api::{
-    ConnectApiError, ConnectControlAsk, ConnectInbox, OAUTH_POLL_INTERVAL_S, OAUTH_POLL_MAX_S,
-    OAuthPollState, clear_persisted_session, encode_component, save_persisted_session,
+    ConnectControlAsk, ConnectInbox, OAuthPollState, clear_persisted_session,
 };
 use crate::State;
 use crate::host::Fetch;
@@ -100,6 +97,11 @@ pub struct TroupeConnectUi {
     /// and an aborted launch must not put the prompt in that unrelated launcher.
     pub intent_launch_repo_pending: bool,
     pub cross_host_intent: Option<CrossHostLaunchIntent>,
+    /// A prompt whose Copy prompt action was pressed: copied to the clipboard on the next
+    /// tick (`settings_troupe_connect_restore`).
+    pub pending_copy: Option<String>,
+    /// Abort toasts holding a prompt that found no launcher, by toast id.
+    pub recovery_toasts: BTreeMap<u64, String>,
     pub switch_seq: u64,
     /// Send order of fleet reads (`ConnectControlAsk::Fleet`).
     pub fleet_seq: u64,
@@ -140,6 +142,8 @@ impl Default for TroupeConnectUi {
             intent_launch_seq: None,
             intent_launch_repo_pending: false,
             cross_host_intent: None,
+            pending_copy: None,
+            recovery_toasts: BTreeMap::new(),
             switch_seq: 0,
             fleet_seq: 0,
             fleet_floor: 0,
@@ -205,6 +209,7 @@ impl State {
         if self.troupe_connect.model.host_status.is_some() {
             self.troupe_connect_update_settings(json!({ "connectUrl": normalized }));
         }
+        self.troupe_connect_sync_relay_auth();
         self.troupe_connect_fetch_control_plane();
     }
 
@@ -309,6 +314,7 @@ impl State {
         self.troupe_connect
             .model
             .merge_github_repos(Vec::new(), &self.troupe_connect.local_host_repos);
+        self.troupe_connect_sync_relay_auth();
     }
 
     pub(crate) fn troupe_connect_sign_out(&mut self) {
@@ -473,402 +479,6 @@ impl State {
             }
         }
     }
-
-    pub(crate) fn troupe_connect_control_replied(
-        &mut self,
-        ask: ConnectControlAsk,
-        result: Result<Value, ConnectApiError>,
-    ) {
-        match ask {
-            ConnectControlAsk::Meta { connect_url } => {
-                if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
-                    return;
-                }
-                self.troupe_connect.model.loading = false;
-                if let Ok(value) = result
-                    && let Ok(meta) = serde_json::from_value::<ConnectMetaReply>(value)
-                {
-                    self.troupe_connect.model.meta = Some(meta);
-                }
-            }
-            ConnectControlAsk::Fleet { connect_url, seq } => {
-                if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
-                    return;
-                }
-                if seq < self.troupe_connect.fleet_floor {
-                    log::info!("[troupe-connect] dropped a stale fleet reply (seq={seq})");
-                    return;
-                }
-                self.troupe_connect.fleet_floor = seq;
-                self.troupe_connect.model.loading = false;
-                match result {
-                    Ok(value) => {
-                        if let Ok(fleet) = serde_json::from_value::<ConnectFleetReply>(value) {
-                            let now_ms = crate::ids::now_ms() as u64;
-                            self.troupe_connect
-                                .model
-                                .apply_fleet(fleet, &mut self.remote_hosts, now_ms);
-                            // The fleet carries the computer's current E2EE-only setting: a
-                            // switch made since this route connected applies from here on.
-                            let verdict = self.relay_plaintext_http();
-                            if let Some(host) = &mut self.host
-                                && host.plaintext_http() != verdict
-                            {
-                                log::info!(
-                                    "[troupe-connect] relay plaintext HTTP now {verdict:?} from the fleet list"
-                                );
-                                host.set_plaintext_http(verdict);
-                            }
-                            // Fleet sync only upserts, so persisting each host covers native (whole file)
-                            // and web (per-host IndexedDB rows).
-                            for host in self.remote_hosts.hosts() {
-                                crate::remote_hosts::save_host(&self.remote_hosts, &host);
-                            }
-                            if let Some(session) = &self.troupe_connect.model.session {
-                                save_persisted_session(session);
-                            }
-                        }
-                    }
-                    Err(err) if err.status == 401 => {
-                        log::info!("[troupe-connect] Connect session expired (401); clearing session");
-                        self.troupe_connect_clear_session_state();
-                    }
-                    Err(err) => self.troupe_connect.model.record_failure(
-                        err.code.as_deref(),
-                        &err.message,
-                        err.details.as_ref(),
-                    ),
-                }
-            }
-            ConnectControlAsk::GithubRepos { connect_url } => {
-                if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
-                    return;
-                }
-                self.troupe_connect.model.loading = false;
-                match result {
-                    Ok(value) => {
-                        let repos_val = value.get("repos").cloned().unwrap_or(value);
-                        if let Ok(repos) = serde_json::from_value::<Vec<ConnectRemoteRepo>>(repos_val) {
-                            self.troupe_connect.remote_connect_repos = repos.clone();
-                            self.troupe_connect
-                                .model
-                                .merge_github_repos(repos, &self.troupe_connect.local_host_repos);
-                        }
-                    }
-                    Err(err) if err.status == 401 => self.troupe_connect_clear_session_state(),
-                    Err(_) => {}
-                }
-            }
-            ConnectControlAsk::TokenLogin {
-                connect_url,
-                generation,
-            } => {
-                if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
-                    return;
-                }
-                if generation != self.troupe_connect.model.sign_in_generation {
-                    log::info!("[troupe-connect] dropped a token-login reply from before sign-out");
-                    return;
-                }
-                self.troupe_connect.model.loading = false;
-                match result {
-                    Ok(value) => {
-                        if let Some((session, entitlement)) =
-                            extract_authenticated_session(&connect_url, &value)
-                        {
-                            save_persisted_session(&session);
-                            self.troupe_connect.model.session = Some(session);
-                            if let Some(ent) = entitlement {
-                                self.troupe_connect.model.entitlement = Some(ent);
-                            }
-                            self.troupe_connect.model.clear_error();
-                            self.troupe_connect_refresh();
-                        } else {
-                            self.troupe_connect.model.error = Some(
-                                "Troupe Connect login response did not include a session token."
-                                    .into(),
-                            );
-                        }
-                    }
-                    Err(err) => self.troupe_connect.model.record_failure(
-                        err.code.as_deref(),
-                        &err.message,
-                        err.details.as_ref(),
-                    ),
-                }
-            }
-            ConnectControlAsk::Logout => {
-                // Local sign-out already happened; record the failure without the token or body.
-                if let Err(err) = result {
-                    log::warn!(
-                        "[troupe-connect] logout request failed: status={} code={}",
-                        err.status,
-                        err.code.as_deref().unwrap_or("none")
-                    );
-                }
-            }
-            ConnectControlAsk::StartOAuthPoll {
-                connect_url,
-                generation,
-            } => {
-                if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
-                    return;
-                }
-                if generation != self.troupe_connect.model.sign_in_generation {
-                    log::info!("[troupe-connect] dropped an OAuth poll start from before sign-out");
-                    return;
-                }
-                self.troupe_connect.model.loading = false;
-                match result {
-                    Ok(value) => {
-                        let poll_id = value.get("pollId").and_then(Value::as_str);
-                        let poll_secret = value.get("pollSecret").and_then(Value::as_str);
-                        let start_ticket = value.get("startTicket").and_then(Value::as_str);
-                        let Some(((poll_id, poll_secret), start_ticket)) =
-                            poll_id.zip(poll_secret).zip(start_ticket)
-                        else {
-                            self.troupe_connect.model.error = Some(
-                                "Troupe Connect server returned an incomplete OAuth poll ticket."
-                                    .into(),
-                            );
-                            return;
-                        };
-                        let now_ms = crate::ids::now_ms() as u64;
-                        let server_ttl_s = value
-                            .get("expiresAtMs")
-                            .and_then(Value::as_u64)
-                            .and_then(|exp| exp.checked_sub(now_ms))
-                            .map(|ms| (ms as f64 / 1_000.0).clamp(5.0, OAUTH_POLL_MAX_S))
-                            .unwrap_or(OAUTH_POLL_MAX_S);
-                        let base = normalize_connect_url(&connect_url);
-                        self.troupe_connect.pending_open_url = Some(format!(
-                            "{base}/v1/auth/github/start?poll_ticket={}",
-                            encode_component(start_ticket)
-                        ));
-                        self.troupe_connect.oauth_poll = Some(OAuthPollState {
-                            connect_url: base,
-                            poll_id: poll_id.to_owned(),
-                            poll_secret: poll_secret.to_owned(),
-                            started_at: self.now,
-                            expires_at: self.now + server_ttl_s,
-                            next_poll_at: self.now + OAUTH_POLL_INTERVAL_S,
-                            in_flight: false,
-                            generation,
-                        });
-                    }
-                    Err(err) => self.troupe_connect.model.record_failure(
-                        err.code.as_deref(),
-                        &err.message,
-                        err.details.as_ref(),
-                    ),
-                }
-            }
-            ConnectControlAsk::CheckOAuthPoll { poll_id } => {
-                let Some(active) = self.troupe_connect.oauth_poll.as_mut() else {
-                    return;
-                };
-                if active.poll_id != poll_id {
-                    return;
-                }
-                if active.generation != self.troupe_connect.model.sign_in_generation {
-                    log::info!("[troupe-connect] dropped an OAuth poll reply from an older sign-in");
-                    self.troupe_connect.oauth_poll = None;
-                    return;
-                }
-                if active.expired(self.now) {
-                    // The deadline passed while this request was out: its answer is too late.
-                    self.troupe_connect_oauth_timed_out();
-                    return;
-                }
-                active.in_flight = false;
-                let connect_url = active.connect_url.clone();
-                match result {
-                    Ok(value) => match value.get("status").and_then(Value::as_str).unwrap_or("pending") {
-                        "pending" => {
-                            if let Some(poll) = self.troupe_connect.oauth_poll.as_mut() {
-                                poll.next_poll_at = self.now + OAUTH_POLL_INTERVAL_S;
-                            }
-                        }
-                        "authenticated" => {
-                            self.troupe_connect.oauth_poll = None;
-                            if let Some((session, entitlement)) =
-                                extract_authenticated_session(&connect_url, &value)
-                            {
-                                save_persisted_session(&session);
-                                self.troupe_connect.model.session = Some(session);
-                                if let Some(ent) = entitlement {
-                                    self.troupe_connect.model.entitlement = Some(ent);
-                                }
-                                self.troupe_connect.model.clear_error();
-                                self.troupe_connect_refresh();
-                            } else {
-                                self.troupe_connect.model.error = Some(
-                                    "GitHub sign-in finished without returning a session token."
-                                        .into(),
-                                );
-                            }
-                        }
-                        _ => {
-                            self.troupe_connect.oauth_poll = None;
-                            let msg = value
-                                .get("message")
-                                .or_else(|| value.get("error"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("GitHub sign-in failed or expired.");
-                            self.troupe_connect.model.error = Some(msg.to_owned());
-                        }
-                    },
-                    Err(err) if (400..500).contains(&err.status) => {
-                        self.troupe_connect.oauth_poll = None;
-                        self.troupe_connect.model.record_failure(
-                            err.code.as_deref(),
-                            &err.message,
-                            err.details.as_ref(),
-                        );
-                    }
-                    Err(_) => {
-                        if let Some(poll) = self.troupe_connect.oauth_poll.as_mut() {
-                            poll.next_poll_at = self.now + OAUTH_POLL_INTERVAL_S;
-                        }
-                    }
-                }
-            }
-            ConnectControlAsk::ApproveHostRequest { request_id } => {
-                self.troupe_connect.approving_requests.remove(&request_id);
-                match result {
-                    Ok(_) => {
-                        self.troupe_connect
-                            .model
-                            .pending_requests
-                            .retain(|r| r.request_id != request_id);
-                        self.troupe_connect.approval_codes.remove(&request_id);
-                        self.troupe_connect.model.clear_error();
-                        self.troupe_connect_fetch_control_plane();
-                    }
-                    Err(err) => self.troupe_connect.model.record_failure(
-                        err.code.as_deref(),
-                        &err.message,
-                        err.details.as_ref(),
-                    ),
-                }
-            }
-            ConnectControlAsk::RemoveFleetHost { host_id } => {
-                self.troupe_connect.removing_hosts.remove(&host_id);
-                match result {
-                    Ok(_) => {
-                        // Fleet reads still out were taken before the removal.
-                        self.troupe_connect.fleet_floor = self.troupe_connect.fleet_seq + 1;
-                        self.troupe_connect
-                            .model
-                            .fleet_hosts
-                            .retain(|h| h.host_id != host_id);
-                        if self.troupe_connect.model.composer_target_host_id.as_deref()
-                            == Some(host_id.as_str())
-                        {
-                            self.troupe_connect.model.composer_target_host_id = None;
-                        }
-                        self.troupe_connect.model.clear_error();
-                        self.troupe_connect_fetch_control_plane();
-                    }
-                    Err(err) => self.troupe_connect.model.record_failure(
-                        err.code.as_deref(),
-                        &err.message,
-                        err.details.as_ref(),
-                    ),
-                }
-            }
-            ConnectControlAsk::MintHostGrant { seq, host_id } => {
-                if seq != self.troupe_connect.switch_seq {
-                    return;
-                }
-                match result {
-                    Ok(value) => {
-                        let grant = value
-                            .get("grant")
-                            .or_else(|| value.get("connectGrant"))
-                            .or_else(|| value.get("token"))
-                            .and_then(Value::as_str)
-                            .filter(|g| !g.is_empty());
-                        let Some(grant) = grant else {
-                            self.toast_error(
-                                "Failed to connect to computer",
-                                "Troupe Connect did not return a valid enrollment grant.",
-                            );
-                            self.troupe_connect.cross_host_intent = None;
-                            return;
-                        };
-                        let device = self.troupe_connect_device_auth();
-                        device.set_connect_grant(&host_id, Some(grant.to_owned()));
-                        self.troupe_connect_finish_host_switch(&host_id, device);
-                    }
-                    Err(err) => {
-                        self.troupe_connect.model.record_failure(
-                            err.code.as_deref(),
-                            &err.message,
-                            err.details.as_ref(),
-                        );
-                        self.toast_error("Failed to connect to computer", &err.message);
-                        self.troupe_connect.cross_host_intent = None;
-                    }
-                }
-            }
-            ConnectControlAsk::MintRepoToken {
-                seq,
-                repo_full_name,
-                base_branch,
-            } => {
-                if seq != self.composer.launch_seq || self.composer.launching.is_none() {
-                    return;
-                }
-                let clone_token = result.ok().and_then(|v| {
-                    v.get("token")
-                        .or_else(|| v.get("ephemeralCloneToken"))
-                        .and_then(Value::as_str)
-                        .filter(|t| !t.is_empty())
-                        .map(str::to_owned)
-                });
-                self.troupe_connect_send_ensure_repo(
-                    seq,
-                    &repo_full_name,
-                    base_branch.as_deref(),
-                    clone_token.as_deref(),
-                );
-            }
-        }
-    }
-}
-
-fn extract_authenticated_session(
-    connect_url: &str,
-    value: &Value,
-) -> Option<(ConnectSession, Option<ConnectEntitlement>)> {
-    let token = value
-        .get("sessionToken")
-        .or_else(|| value.get("token"))
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())?;
-    let issuer = value
-        .get("issuerPublicSpki")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let user = value
-        .get("user")
-        .cloned()
-        .and_then(|u| serde_json::from_value::<ConnectUserSummary>(u).ok());
-    let entitlement = value
-        .get("entitlement")
-        .cloned()
-        .and_then(|e| serde_json::from_value::<ConnectEntitlement>(e).ok());
-    Some((
-        ConnectSession {
-            connect_url: normalize_connect_url(connect_url),
-            session_token: token.to_owned(),
-            issuer_public_spki: issuer,
-            user,
-        },
-        entitlement,
-    ))
 }
 
 fn http_error_parts(err: &HttpError) -> (Option<String>, String) {

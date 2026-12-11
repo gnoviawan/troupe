@@ -50,7 +50,7 @@ fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
     }
 }
 
-fn sample_session() -> ConnectSession {
+pub(crate) fn sample_session() -> ConnectSession {
     ConnectSession {
         connect_url: "https://connect.usetroupe.dev".into(),
         session_token: "tok_1".into(),
@@ -63,7 +63,7 @@ fn sample_session() -> ConnectSession {
     }
 }
 
-fn sample_repo(full_name: &str) -> ConnectRemoteRepo {
+pub(crate) fn sample_repo(full_name: &str) -> ConnectRemoteRepo {
     let (owner, name) = full_name.split_once('/').unwrap_or(("acme", full_name));
     ConnectRemoteRepo {
         full_name: full_name.into(),
@@ -949,7 +949,7 @@ fn pick_new_worktree_on_alpha(s: &mut crate::State, base: &str) {
     );
 }
 
-fn with_remote_fleet_target(s: &mut crate::State) {
+pub(crate) fn with_remote_fleet_target(s: &mut crate::State) {
     let dev_key = client::device::generate_device_key().unwrap();
     s.troupe_connect.model.session = Some(sample_session());
     s.troupe_connect.model.fleet_hosts = vec![FleetHostRecord {
@@ -1087,7 +1087,7 @@ fn a_failed_repo_download_keeps_the_empty_chat_draft_its_attachments_and_target_
     );
 }
 
-fn intent_here(text: &str, repo: Option<ConnectRemoteRepo>, expires_at: f64) -> crate::settings_troupe_connect::CrossHostLaunchIntent {
+pub(crate) fn intent_here(text: &str, repo: Option<ConnectRemoteRepo>, expires_at: f64) -> crate::settings_troupe_connect::CrossHostLaunchIntent {
     crate::settings_troupe_connect::CrossHostLaunchIntent {
         target_host_id: "host-here".into(),
         send: ui::composer::Send::Text { text: text.into() },
@@ -1101,7 +1101,7 @@ fn intent_here(text: &str, repo: Option<ConnectRemoteRepo>, expires_at: f64) -> 
 }
 
 /// A window that has arrived on the intent's computer, with everything a launch waits for read.
-fn arrived_with(s: &mut crate::State, intent: crate::settings_troupe_connect::CrossHostLaunchIntent) {
+pub(crate) fn arrived_with(s: &mut crate::State, intent: crate::settings_troupe_connect::CrossHostLaunchIntent) {
     s.troupe_connect.orig_local_host_id = Some("host-here".into());
     s.troupe_connect.cross_host_intent = Some(intent);
 }
@@ -1112,7 +1112,7 @@ fn without_folder(s: &mut crate::State, ids: &[&str]) {
     }
 }
 
-fn launcher_text(s: &crate::State, project: &str) -> String {
+pub(crate) fn launcher_text(s: &crate::State, project: &str) -> String {
     s.draft(&Host::Launcher(project.into())).map(|d| d.edit.text.clone()).unwrap_or_default()
 }
 
@@ -1128,7 +1128,7 @@ fn an_expired_cross_computer_launch_puts_its_prompt_back_in_the_launcher() {
     assert_eq!(launcher_text(&s, "p-a"), "ship the release notes", "the prompt was kept");
 }
 
-fn toast_titles(s: &crate::State) -> Vec<String> {
+pub(crate) fn toast_titles(s: &crate::State) -> Vec<String> {
     s.toasts.visible().iter().map(|t| t.title.clone()).collect()
 }
 
@@ -1160,9 +1160,13 @@ fn an_expired_cross_computer_launch_says_its_prompt_was_kept_only_when_it_was() 
     s.troupe_connect_cross_host_tick(200.0);
     assert_eq!(launcher_text(&s, "p-a"), "my own draft");
     assert_eq!(
+        launcher_text(&s, crate::new_chat::QUICK),
+        "ship the release notes",
+        "the project launcher kept its own text, so the prompt went to the quick chat launcher"
+    );
+    assert_eq!(
         toast_titles(&s),
-        vec!["The chat launch timed out and was not started.".to_owned()],
-        "the launcher kept its own text, so the prompt was not put back"
+        vec!["The chat launch timed out and was not started. Your prompt was kept.".to_owned()]
     );
 }
 
@@ -1252,7 +1256,7 @@ fn the_ensure_repo_request_outlasts_the_host_clone_budget() {
     assert_eq!(client::http::HttpRequest::get("/connect/status").budget_ms(), 30_000);
 }
 
-fn on_relay_of(s: &mut crate::State, e2ee_only: bool) {
+pub(crate) fn on_relay_of(s: &mut crate::State, e2ee_only: bool) {
     with_remote_fleet_target(s);
     s.troupe_connect.model.fleet_hosts[0].e2ee_only = e2ee_only;
     s.remote_host = Some(model::remote::SavedHost {
@@ -1333,9 +1337,15 @@ fn a_saved_relay_host_the_fleet_does_not_list_yet_is_asked_before_workspace_http
 
 #[test]
 fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
+    use crate::host_plaintext::PlaintextHttp;
     let mut s = loaded();
     on_relay_of(&mut s, false);
     assert!(!s.relay_refuses_plaintext());
+    assert_eq!(
+        s.relay_plaintext_http(),
+        PlaintextHttp::Unknown,
+        "a fleet listing is not lasting evidence: the relay is asked, and its answer lapses"
+    );
     s.connect(crate::host::Host::quiet());
     let host = s.host.as_mut().expect("host");
     let _ = host.fetched();
@@ -1343,10 +1353,13 @@ fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
         client::http::HttpRequest::get("/connect/status"),
         crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),
     );
-    assert!(host.fetched().is_empty(), "the request is sent, not refused");
+    assert!(host.fetched().is_empty(), "held for the probe, not refused");
+    host.answer((crate::host::Fetch::RelayPlaintextProbe, Ok(json!({ "status": "ok" }))));
+    assert!(host.fetched().is_empty(), "the probe's 2xx sends the held request");
+    assert_eq!(host.plaintext_http(), PlaintextHttp::Allowed);
 }
 
-fn fleet_host(host_id: &str) -> FleetHostRecord {
+pub(crate) fn fleet_host(host_id: &str) -> FleetHostRecord {
     FleetHostRecord {
         host_id: host_id.into(),
         display_name: host_id.into(),
@@ -1361,7 +1374,7 @@ fn fleet_host(host_id: &str) -> FleetHostRecord {
     }
 }
 
-fn fleet_reply(hosts: &[&str]) -> Value {
+pub(crate) fn fleet_reply(hosts: &[&str]) -> Value {
     json!({
         "user": { "githubUserId": 1, "githubLogin": "me", "avatarUrl": null },
         "entitlement": { "plan": "free", "maxHosts": 3, "activeHosts": hosts.len() },
@@ -1391,7 +1404,7 @@ fn a_fleet_read_sent_before_a_removal_does_not_restore_the_removed_computer() {
     assert!(newer > older, "the removal reads the fleet again");
 
     rt.state.troupe_connect_control_replied(
-        ConnectControlAsk::Fleet { connect_url: url.clone(), seq: older },
+        ConnectControlAsk::Fleet { connect_url: url.clone(), seq: older, generation: 0 },
         Ok(fleet_reply(&["host-a", "host-b"])),
     );
     let ids = |rt: &rune::Runtime<crate::State>| {
@@ -1400,7 +1413,7 @@ fn a_fleet_read_sent_before_a_removal_does_not_restore_the_removed_computer() {
     assert_eq!(ids(&rt), vec!["host-a".to_owned()]);
 
     rt.state.troupe_connect_control_replied(
-        ConnectControlAsk::Fleet { connect_url: url, seq: newer },
+        ConnectControlAsk::Fleet { connect_url: url, seq: newer, generation: 0 },
         Ok(fleet_reply(&["host-a"])),
     );
     assert_eq!(ids(&rt), vec!["host-a".to_owned()]);
@@ -1422,7 +1435,8 @@ fn e2ee_only_turned_on_in_a_fleet_refresh_keeps_workspace_http_off_the_live_rela
         "hosts": [serde_json::to_value(&listed).unwrap()],
     });
     let connect_url = s.troupe_connect.model.connect_url.clone();
-    s.troupe_connect_control_replied(ConnectControlAsk::Fleet { connect_url, seq: s.troupe_connect.fleet_seq }, Ok(fleet));
+    let generation = s.troupe_connect.model.sign_in_generation;
+    s.troupe_connect_control_replied(ConnectControlAsk::Fleet { connect_url, seq: s.troupe_connect.fleet_seq, generation }, Ok(fleet));
 
     let host = s.host.as_mut().expect("host");
     host.request(

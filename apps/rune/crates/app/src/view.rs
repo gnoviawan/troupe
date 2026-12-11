@@ -287,6 +287,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens) -> El {
                         s.run_bug_issue_toast(id);
                         s.fs_watch_action(id);
                         s.popout_toast_action(id);
+                        s.run_copy_prompt_toast(id);
                     }) as Box<dyn Fn(&mut State)>)
                 },
                 |id| Some(Box::new(move |s: &mut State| s.fs_watch_cancel(id)) as Box<dyn Fn(&mut State)>),

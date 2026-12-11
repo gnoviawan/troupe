@@ -413,7 +413,10 @@ impl State {
         }
         // A launch another computer handed over left no draft here: its prompt comes back.
         if let Some((send, project)) = handed_off {
-            self.troupe_connect_restore_intent_prompt(&send, project);
+            let kept = self.troupe_connect_restore_intent_prompt(&send, project);
+            if kept.recovery.is_some() {
+                self.troupe_connect_abort_toast(crate::settings_troupe_connect_restore::COPY_HINT, &kept, true);
+            }
         }
     }
 

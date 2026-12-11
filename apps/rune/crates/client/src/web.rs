@@ -341,11 +341,23 @@ const HTTP_BUDGET_MS: u32 = 30_000;
 
 /// `GET path` for a raw body (`/fs/raw`): the bytes on success, else the Troupe refusal.
 pub async fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError> {
+    http_get_bytes_with(config, path, &[]).await
+}
+
+/// [`http_get_bytes`] with `extra` headers (the Connect edge's own credential on a relay route).
+pub async fn http_get_bytes_with(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+) -> Result<Vec<u8>, HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let headers = Headers::new().map_err(js)?;
     if let Some(token) = &config.token {
         headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    }
+    for (name, value) in extra {
+        headers.set(name, value).map_err(js)?;
     }
     let init = RequestInit::new();
     init.set_method("GET");
@@ -365,6 +377,15 @@ pub async fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, Http
 
 /// Send one HTTP request with `fetch` and read the Troupe body.
 pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpError> {
+    http_send_with(config, request, &[]).await
+}
+
+/// [`http_send`] with `extra` headers.
+pub async fn http_send_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+) -> Result<Value, HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let headers = Headers::new().map_err(js)?;
@@ -373,6 +394,9 @@ pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, 
         headers
             .set("Authorization", &format!("Bearer {token}"))
             .map_err(js)?;
+    }
+    for (name, value) in extra {
+        headers.set(name, value).map_err(js)?;
     }
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;
@@ -421,6 +445,16 @@ const STREAM_BUDGET_MS: u32 = 600_000;
 pub async fn http_send_ndjson(
     config: &Config,
     request: &HttpRequest,
+    on_frame: impl FnMut(Value),
+) -> Result<Value, HttpError> {
+    http_send_ndjson_with(config, request, &[], on_frame).await
+}
+
+/// [`http_send_ndjson`] with `extra` headers.
+pub async fn http_send_ndjson_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
     mut on_frame: impl FnMut(Value),
 ) -> Result<Value, HttpError> {
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
@@ -432,6 +466,9 @@ pub async fn http_send_ndjson(
     headers.set("Content-Type", "application/json").map_err(js)?;
     if let Some(token) = &config.token {
         headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    }
+    for (name, value) in extra {
+        headers.set(name, value).map_err(js)?;
     }
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;

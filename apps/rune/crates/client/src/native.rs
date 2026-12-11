@@ -360,6 +360,15 @@ pub fn http_send_raw(
 
 /// Send one HTTP request and read the Troupe body.
 pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpError> {
+    http_send_with(config, request, &[])
+}
+
+/// [`http_send`] with `extra` headers (the Connect edge's own credential on a relay route).
+pub fn http_send_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+) -> Result<Value, HttpError> {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -382,6 +391,9 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             };
             if let Some(bearer) = &bearer {
                 builder = builder.header("Authorization", bearer);
+            }
+            for (name, value) in extra {
+                builder = builder.header(name, value);
             }
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
@@ -406,6 +418,9 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             };
             if let Some(bearer) = &bearer {
                 builder = builder.header("Authorization", bearer);
+            }
+            for (name, value) in extra {
+                builder = builder.header(name, value);
             }
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
@@ -443,6 +458,16 @@ pub fn http_send_ndjson(
     request: &HttpRequest,
     on_frame: &mut dyn FnMut(Value),
 ) -> Result<Value, HttpError> {
+    http_send_ndjson_with(config, request, &[], on_frame)
+}
+
+/// [`http_send_ndjson`] with `extra` headers.
+pub fn http_send_ndjson_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+    on_frame: &mut dyn FnMut(Value),
+) -> Result<Value, HttpError> {
     use std::io::Read;
 
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
@@ -462,6 +487,9 @@ pub fn http_send_ndjson(
     let mut builder = agent.post(&url);
     if let Some(token) = &config.token {
         builder = builder.header("Authorization", &format!("Bearer {token}"));
+    }
+    for (name, value) in extra {
+        builder = builder.header(name, value);
     }
     if let Some(id) = &request.command_id {
         builder = builder.header(COMMAND_ID_HEADER, id);
@@ -525,6 +553,15 @@ pub const MAX_RAW_BYTES: u64 = 100 * 1024 * 1024;
 
 /// `GET path` for a raw body (`/fs/raw`): the bytes on success, else the Troupe refusal.
 pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError> {
+    http_get_bytes_with(config, path, &[])
+}
+
+/// [`http_get_bytes`] with `extra` headers.
+pub fn http_get_bytes_with(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+) -> Result<Vec<u8>, HttpError> {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -540,6 +577,9 @@ pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError>
     let mut builder = agent.get(&url);
     if let Some(token) = &config.token {
         builder = builder.header("Authorization", &format!("Bearer {token}"));
+    }
+    for (name, value) in extra {
+        builder = builder.header(name, value);
     }
     let mut response = builder.call().map_err(network)?;
     let status = response.status().as_u16();

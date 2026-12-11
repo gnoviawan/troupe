@@ -218,6 +218,7 @@ mod history_host;
 mod history_host_tests;
 mod host;
 mod host_motion;
+mod host_fetch;
 mod host_plaintext;
 mod html_preview_host;
 #[cfg(test)]
@@ -327,9 +328,16 @@ mod settings_browser_tests;
 mod settings_comu;
 #[cfg(test)]
 mod settings_comu_tests;
+mod relay_auth;
 mod settings_troupe_connect;
 mod settings_troupe_connect_api;
+mod settings_troupe_connect_control;
+#[cfg(test)]
+mod settings_troupe_connect_control_tests;
 mod settings_troupe_connect_launch;
+mod settings_troupe_connect_restore;
+#[cfg(test)]
+mod settings_troupe_connect_restore_tests;
 #[cfg(test)]
 mod settings_troupe_connect_tests;
 mod settings_troupe_connect_view;
