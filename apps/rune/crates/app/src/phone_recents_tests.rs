@@ -30,8 +30,8 @@ fn seeded(chats: &[(&str, Option<&str>, f64)], activity: Value) -> State {
         result: Ok(Some(json!(list))),
     });
     // Alpha's workspace record and terminal layout: none saved.
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.apply(Output::WatchState {
         watch: WsWatchName::ChatActivity,
         scope: String::new(),
@@ -541,8 +541,8 @@ fn an_open_chat_row_leaves_another_pane_fullscreen() {
 #[test]
 fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     let mut rt = runtime_with(s, PHONE);
     tap(&mut rt, "phone-more-button");
     assert!(

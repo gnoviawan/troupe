@@ -311,7 +311,7 @@ function currentDesktopEpoch(): number {
 async function probeRouteHealth(
   route: SavedHostRoute,
   signal: AbortSignal,
-  _host: Pick<SavedHost, 'id' | 'publicSpki'>
+  host: Pick<SavedHost, 'id' | 'publicSpki'>
 ): Promise<{ hostId: string; connection: string }> {
   if (typeof fetch !== 'function') throw new Error('fetch unavailable')
   const res = await fetch(`${route.url}/health`, {
@@ -320,11 +320,26 @@ async function probeRouteHealth(
     signal
   })
   if (!res.ok) throw new Error(`route health returned ${res.status}`)
-  // The route wins only when the host itself reports the pinned id: a 200
-  // from a DIFFERENT troupe-server (stale DNS, repurposed port forward) must
-  // never open in the browser as if it were the saved host (#2380 v1a).
-  const body = (await res.json().catch(() => null)) as { hostId?: unknown } | null
-  const hostId = typeof body?.hostId === 'string' ? body.hostId : ''
+  // A host that reports a DIFFERENT id (or an explicit null) must never win:
+  // stale DNS or a repurposed port forward must not open in the browser as if
+  // it were the saved host (#2380 v1a). A JSON OBJECT with no `hostId` key at
+  // all is a legacy host that predates the field — accept it like a matching
+  // id. A non-JSON 200 (or a JSON scalar/array) is not a troupe answer at all
+  // — every troupe-server, legacy included, answered a JSON object — so it
+  // must not be accepted as "legacy" (#2380 v1a).
+  const body = (await res.json().catch(() => null)) as unknown
+  const record =
+    body !== null && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null
+  const hostId =
+    record === null
+      ? ''
+      : !('hostId' in record)
+        ? host.id
+        : typeof record.hostId === 'string'
+          ? record.hostId
+          : ''
   return { hostId, connection: route.url }
 }
 

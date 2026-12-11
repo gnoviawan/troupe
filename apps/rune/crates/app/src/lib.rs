@@ -227,6 +227,8 @@ mod link_previews;
 mod launch;
 #[cfg(test)]
 mod launch_claim_tests;
+#[cfg(test)]
+mod launch_tests;
 mod limits;
 #[cfg(test)]
 mod limits_tests;

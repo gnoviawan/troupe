@@ -333,8 +333,8 @@ fn reads_lost_before_the_link_are_asked_again_on_connect() {
 fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     // As `new_chat_tests`: alpha shown, its reads answered, one agent picked.
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     s.open_new_chat(None, None, "test");
@@ -348,7 +348,7 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetModel);
     assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("opus"))));
@@ -365,8 +365,8 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
 #[test]
 fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     let modes = json!({ "currentModeId": "default", "availableModes": [
@@ -390,7 +390,7 @@ fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "modes": modes }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "modes": modes }))));
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetMode);
     assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modeId"].clone())), Some((json!("chat-9"), json!("bypassPermissions"))));
@@ -713,8 +713,8 @@ fn the_launcher_shows_the_warm_sessions_effort_with_no_cached_options() {
 #[test]
 fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
@@ -1028,8 +1028,8 @@ fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
 /// A live chat (not armed) with Thinking at High, its selector open on a 1280 × 800 window.
 fn live_chat_panel() -> (rune::Runtime<crate::State>, Host) {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.install_new_chat("chat-1", "agent-a");

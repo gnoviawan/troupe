@@ -14,8 +14,8 @@ use crate::tests::{present, tap};
 /// input caused animates only because the host's update asked for it (`host_motion`).
 fn chat(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat("chat-1", "agent-1");
     s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     let mut slot = Some(s);

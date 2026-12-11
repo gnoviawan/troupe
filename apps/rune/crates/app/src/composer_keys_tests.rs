@@ -28,8 +28,8 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
 /// A chat tab showing chat-1, at `size` (a phone below 768 points).
 fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {

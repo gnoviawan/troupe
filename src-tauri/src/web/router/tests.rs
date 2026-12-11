@@ -475,6 +475,93 @@ async fn health_reports_admitted_for_non_loopback_with_opt_in() {
     );
 }
 
+/// A `/health`-only router on an injectable `ConnectionRuntime`, for the
+/// `hostId` coverage below — `router_with_static` always builds a default
+/// runtime with no remote-auth dir.
+fn health_probe_router(connections: ConnectionRuntime) -> Router {
+    let pty = crate::web::test_pty_manager();
+    Router::new()
+        .route("/health", get(host_routes::health_check))
+        .with_state(AppState {
+            acp: Arc::new(AcpManager::new(vec![])),
+            terminal_events: pty.terminal_events(),
+            cwd_tracker: pty.cwd_tracker(),
+            git_tracker: pty.git_tracker(),
+            exit_code_tracker: pty.exit_code_tracker(),
+            pty,
+            relay: Arc::new(WsRelaySink::new()),
+            registry: Arc::new(crate::web::project_registry::ProjectRegistry::new()),
+            history_mode: HistoryMode::LiveOnly,
+            acp_catalog: None,
+            acp_install: None,
+            store: None,
+            allow_remote_writes: false,
+            shared_live_writes_denied: false,
+            pending_oauth_flows: std::sync::Arc::new(parking_lot::RwLock::new(
+                std::collections::HashMap::new(),
+            )),
+            oauth_base_url: "http://127.0.0.1".to_string(),
+            web_auth: None,
+            server_admin: None,
+            connections,
+        })
+}
+
+async fn health_body(app: Router) -> serde_json::Value {
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("read body");
+    serde_json::from_slice(&body).expect("health body is JSON")
+}
+
+/// A host that never created remote identity state answers `hostId:null`
+/// (remote-access v1a review) — and the probe stays read-only: no `remote/`
+/// directory materializes as a side effect.
+#[tokio::test]
+async fn health_reports_null_host_id_without_remote_identity() {
+    let dir = TempDir::new("health-host-id-absent");
+    let app = health_probe_router(
+        ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf()),
+    );
+    let parsed = health_body(app).await;
+    assert!(parsed["hostId"].is_null(), "{parsed}");
+    assert!(
+        !dir.path().join("remote").exists(),
+        "a /health probe must never create remote identity state"
+    );
+}
+
+/// A host with remote identity reports its durable id on `/health`, and the
+/// runtime caches it: the next probe answers the same id even after the
+/// identity file is gone — a polled probe does not hit the filesystem every
+/// request (remote-access v1a review).
+#[tokio::test]
+async fn health_reports_and_caches_the_remote_host_id() {
+    let dir = TempDir::new("health-host-id");
+    let identity =
+        crate::web::auth::identity::HostIdentity::load_or_create(dir.path(), "Test host")
+            .expect("create identity");
+    let app = health_probe_router(
+        ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf()),
+    );
+    let parsed = health_body(app.clone()).await;
+    assert_eq!(parsed["hostId"].as_str(), Some(identity.id.as_str()));
+    fs::remove_file(dir.path().join("remote/identity.json")).expect("remove identity");
+    let cached = health_body(app).await;
+    assert_eq!(cached["hostId"].as_str(), Some(identity.id.as_str()));
+}
+
 /// Bug-report routes (spec-bug-report-dialog): both are registered in the
 /// test-variant router and guarded as `/log/` mutations — a denied peer gets
 /// the `FORBIDDEN` IpcBody and never reaches the collect/submit work (an

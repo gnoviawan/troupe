@@ -387,3 +387,21 @@ fn a_save_asked_for_during_a_rename_that_fails_writes_the_old_path() {
     write_answered(&mut s, A, "xdisk");
     assert!(s.toasts.visible().iter().any(|t| t.title == "a.rs saved"));
 }
+
+/// The explorer's new root reads its git status, but not while a git write holds the index:
+/// the read goes out once, after the write settles.
+#[test]
+fn a_new_roots_status_read_waits_for_a_git_write_to_settle() {
+    let mut s = crate::git_tests::on_alpha();
+    crate::git_tests::answer_all(&mut s, crate::git_tests::host);
+    s.explorer.step(Tree::Root(None));
+    s.git.mutating = true;
+    let status = |s: &State| s.git.unsent.iter().filter(|(_, r)| r.path == "/git/status").count();
+    s.sync_explorer();
+    assert_eq!(status(&s), 0, "no read during the write");
+    s.git.mutating = false;
+    s.sync_explorer();
+    assert_eq!(status(&s), 1, "the read once the write settles");
+    s.sync_explorer();
+    assert_eq!(status(&s), 1, "and only once");
+}

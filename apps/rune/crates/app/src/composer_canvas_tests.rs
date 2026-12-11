@@ -435,8 +435,8 @@ fn a_reopened_launcher_does_not_run_the_send_it_left_waiting() {
     for reopened in [false, true] {
         let mut s = crate::tests::showing_alpha();
         // The shown project's tree and chats read back: alpha is on screen.
-        s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
         s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+        s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
         open_canvas(&mut s);
         s.composer.picked_read = true;
         let host = Host::Launcher(PROJECT.into());
@@ -511,8 +511,8 @@ fn a_second_send_reads_the_canvas_again() {
 #[test]
 fn a_launcher_dismissed_and_reopened_in_one_frame_does_not_send() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
     s.composer.picked_read = true;
     s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
@@ -572,8 +572,8 @@ fn a_retry_read_is_bound_to_its_turn() {
 #[test]
 fn a_launcher_send_keeps_the_agent_it_was_pressed_with() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
     s.composer.picked_read = true;
     let host = Host::Launcher(PROJECT.into());
@@ -660,8 +660,8 @@ fn a_stopped_retry_drops_the_live_retry_left_waiting() {
 /// runtime and the editor call's id.
 fn launcher_waiting(size: (f32, f32)) -> (rune::Runtime<State>, u64) {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
     s.composer.picked_read = true;
     s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
@@ -721,8 +721,8 @@ fn the_phone_close_button_drops_the_launchers_send() {
 #[test]
 fn a_launcher_send_waiting_on_a_transcript_keeps_its_agent() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
     s.composer.picked_read = true;
     let host = Host::Launcher(PROJECT.into());

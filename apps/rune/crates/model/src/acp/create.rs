@@ -156,6 +156,16 @@ fn is_absolute(path: &str) -> bool {
 }
 
 impl State {
+    /// The enabled registry servers a new chat on `agent_id` starts with, as
+    /// `createSession` picks them when its caller names none.
+    pub fn registry_mcp_servers(&self, agent_id: &str) -> Vec<Value> {
+        let capabilities = self
+            .agents
+            .get(agent_id)
+            .and_then(|agent| agent.get("capabilities"));
+        select_mcp_servers(&self.mcp_servers, capabilities).0
+    }
+
     /// `additionalWorkspaceRoots`: the Project's folder and its worktrees,
     /// for an agent that advertises `additionalDirectories`.
     pub(crate) fn additional_workspace_roots(
@@ -401,6 +411,7 @@ impl State {
             models: advertised("models"),
             config_options: advertised("configOptions")
                 .and_then(|options| options.as_array().cloned()),
+            registry_mcp_servers: None,
         };
         add_advertised_options(&mut session, &created);
         let defaults = carried("creationOptionDefaults").unwrap_or_else(|| {

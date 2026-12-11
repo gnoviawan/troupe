@@ -64,8 +64,8 @@ pub(crate) fn claude_snapshot(chat_accounts: Value, project_accounts: Value) -> 
 /// A launched Claude chat in `/work` with its tab open, and its account list read.
 pub(crate) fn claude_chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.agents_loaded(Some(json!([
         { "id": CLAUDE, "name": "Claude Code", "command": "claude-acp" },
         { "id": ANTIGRAVITY, "name": "Antigravity", "command": "antigravity" },

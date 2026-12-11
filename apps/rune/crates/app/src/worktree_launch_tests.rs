@@ -29,8 +29,8 @@ fn worktree(id: &str, branch: &str) -> Worktree {
 /// Alpha on screen, a git repo, with its launcher's agent read.
 fn ready(worktrees: Option<Vec<Worktree>>) -> State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
     project.client.git_branch = Some("main".into());
@@ -156,11 +156,11 @@ fn a_new_worktree_launch_makes_the_worktree_then_starts_the_agent_in_it() {
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));
     assert_eq!(
         creates(&s),
-        [json!({ "agentId": "agent-1", "cwd": path, "projectId": "p-a", "worktreePath": path, "worktreeBranch": format!("chat/{}", c.id) })]
+        [json!({ "agentId": "agent-1", "cwd": path, "projectId": "p-a", "worktreePath": path, "worktreeBranch": format!("chat/{}", c.id), "mcpServers": [] })]
     );
 
     // The chat keeps the done card after its first message.
-    s.launch_created("agent-1".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-1".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     assert_eq!(s.worktrees.session_cards.get("chat-9"), Some(&c.progress));
     assert!(s.session_worktree_card(t, "chat-9").is_some());
 }
@@ -267,7 +267,7 @@ fn closing_the_chat_drops_its_worktree_card() {
     let mut s = ready(None);
     let (c, _) = made(&mut s);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));
-    s.launch_created("agent-1".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-1".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     s.run_agent_command(model::acp::Effect::RemapChatTab { from: "chat-9".into(), to: "chat-10".into() });
     assert_eq!(s.worktrees.session_cards.get("chat-10"), Some(&c.progress), "the card follows its tab");
     s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-10".into() });
@@ -291,6 +291,7 @@ fn an_existing_worktree_launch_runs_in_its_folder() {
             "projectId": "p-a",
             "worktreePath": "/w/alpha/.termul/worktrees/feat",
             "worktreeBranch": "feat",
+            "mcpServers": [],
         })]
     );
 }
@@ -300,7 +301,7 @@ fn a_current_checkout_launch_links_no_worktree() {
     let mut s = ready(None);
     send(&mut s, "go");
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));
-    assert_eq!(creates(&s), [json!({ "agentId": "agent-1", "cwd": "/w/alpha", "projectId": "p-a" })]);
+    assert_eq!(creates(&s), [json!({ "agentId": "agent-1", "cwd": "/w/alpha", "projectId": "p-a", "mcpServers": [] })]);
 }
 
 #[test]

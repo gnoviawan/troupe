@@ -281,6 +281,9 @@ function makeFakeIndexedDb(
   const fakeIdb = {
     stores,
     writes,
+    get version() {
+      return version
+    },
     setFailWrite(err: Error | undefined) {
       failWrite = err
     },
@@ -588,6 +591,11 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
       'utf8'
     ).match(/export const REMOTE_DB_VERSION = (\d+)/)?.[1]
   )
+  // A NaN here would make every existingVersion below NaN, which the fake opens without a
+  // VersionError, so the drift tests would pass without testing anything.
+  if (!Number.isInteger(classicDbVersion) || classicDbVersion < 1) {
+    throw new Error('REMOTE_DB_VERSION not found in src/renderer/lib/remote-db.ts')
+  }
   const withDeviceBridge = async (
     idb: ReturnType<typeof makeFakeIndexedDb>,
     run: (dev: { snapshotJson: () => string } | undefined) => void
@@ -606,7 +614,6 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
   }
 
   test('deviceBridge installs on a page the classic client already opened, so loopback pairing is offered', async () => {
-    expect(classicDbVersion).toBeGreaterThan(0)
     await withDeviceBridge(makeFakeIndexedDb({ existingVersion: classicDbVersion }), (dev) => {
       expect(dev).toBeDefined()
     })
@@ -633,6 +640,60 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
         deviceId: 'dev-a'
       })
     })
+  })
+
+  test('savedHostsBridge reads the hosts the classic client saved at its schema version', async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: classicDbVersion })
+    const reactHost = {
+      id: 'host-alpha',
+      displayName: 'React Studio',
+      publicSpki: 'spki-alpha',
+      routes: [
+        {
+          url: 'https://alpha.example.com',
+          kind: 'tunnel',
+          source: 'advertised',
+          firstSeenAt: 1,
+          lastSeenAt: 2
+        }
+      ],
+      archived: false
+    }
+    idb.stores.set('hosts', new Map([['"host-alpha"', reactHost]]))
+    idb.stores.set('keys', new Map())
+    idb.stores.set('chats', new Map())
+    const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
+    try {
+      const bridge = await bridges.installSavedHostsBridge({
+        indexedDB: idb,
+        localStorage: { getItem: () => null, removeItem: () => {} }
+      })
+      expect(bridge.isMemoryOnly()).toBe(false)
+      expect(JSON.parse(bridge.snapshotJson()).hosts['host-alpha']).toEqual(reactHost)
+      expect(idb.version).toBe(classicDbVersion)
+    } finally {
+      ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
+    }
+  })
+
+  test('offlineChatsBridge reads the chats the classic client cached at its schema version', async () => {
+    const idb = makeFakeIndexedDb({ existingVersion: classicDbVersion })
+    const payload = JSON.stringify({ metadata: { title: 'Cached' }, messages: [] })
+    idb.stores.set('hosts', new Map())
+    idb.stores.set('keys', new Map())
+    idb.stores.set(
+      'chats',
+      new Map([
+        [
+          JSON.stringify(['host-alpha', 'chat-1']),
+          { hostId: 'host-alpha', chatId: 'chat-1', json: payload, accessed: 10 }
+        ]
+      ])
+    )
+    const bridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+    expect(bridge.isMemoryOnly()).toBe(false)
+    expect(bridge.getJson('host-alpha', 'chat-1')).toBe(payload)
+    expect(idb.version).toBe(classicDbVersion)
   })
 
   // The bridges open `troupe-remote-v1` without pinning a version, so a schema bump
@@ -678,18 +739,28 @@ describe('Rune web IndexedDB saved hosts, offline chat cache, and device clearAs
   })
 
   test('offlineChatsBridge and savedHostsBridge create the missing stores on a v1 database', async () => {
-    const idb = makeFakeIndexedDb({ existingVersion: 1 })
-    idb.stores.set('hosts', new Map())
+    const v1Db = () => {
+      const idb = makeFakeIndexedDb({ existingVersion: 1 })
+      idb.stores.set('hosts', new Map())
+      return idb
+    }
     const prevHosts = (globalThis as Record<string, unknown>).TROUPE_HOSTS
     try {
-      const chatsBridge = await bridges.installOfflineChatsBridge({ indexedDB: idb })
+      const chatsDb = v1Db()
+      const chatsBridge = await bridges.installOfflineChatsBridge({ indexedDB: chatsDb })
       expect(chatsBridge.isMemoryOnly()).toBe(false)
+      const hostsDb = v1Db()
       const hostsBridge = await bridges.installSavedHostsBridge({
-        indexedDB: idb,
+        indexedDB: hostsDb,
         localStorage: { getItem: () => null, removeItem: () => {} }
       })
       expect(hostsBridge.isMemoryOnly()).toBe(false)
-      expect([...idb.stores.keys()].sort()).toEqual(['chats', 'hosts', 'keys'])
+      for (const idb of [chatsDb, hostsDb]) {
+        expect([...idb.stores.keys()].sort()).toEqual(['chats', 'hosts', 'keys'])
+        // A repair upgrade past the classic version would make the classic client's
+        // pinned open fail with VersionError.
+        expect(idb.version).toBeLessThanOrEqual(classicDbVersion)
+      }
     } finally {
       ;(globalThis as Record<string, unknown>).TROUPE_HOSTS = prevHosts
     }

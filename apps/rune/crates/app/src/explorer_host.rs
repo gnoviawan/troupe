@@ -30,6 +30,8 @@ pub struct ExplorerHost {
     decorated: Option<(String, Vec<model::git::StatusDetail>)>,
     /// The inline name field has held focus, so the next focus elsewhere cancels it.
     name_focused: bool,
+    /// The new root's git status read, held while a git write runs.
+    status_due: bool,
 }
 
 /// The desktop shell's openers for the row menu: a file in its default app, and a row shown
@@ -115,6 +117,11 @@ impl State {
         if self.explorer.tree.root != root {
             self.explorer.step(Event::Root(root.clone()));
             self.explorer_host.decorated = None;
+            self.explorer_host.status_due = root.is_some();
+        }
+        // A git write in flight holds the index; the read runs once it settles.
+        if self.explorer_host.status_due && !self.git.mutating {
+            self.explorer_host.status_due = false;
             if let Some(root) = &root {
                 self.git_step(model::git::Event::RefreshStatus(root.clone()));
             }

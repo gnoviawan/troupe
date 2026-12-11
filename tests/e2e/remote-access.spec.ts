@@ -107,6 +107,11 @@ class WsClient {
     this.frames.push(frame)
   }
 
+  /** Every buffered frame no waiter claimed — used to prove a socket saw no pushed data. */
+  drainFrames(): Frame[] {
+    return this.frames.splice(0, this.frames.length)
+  }
+
   /** First buffered-or-future frame matching `pred` (a frame goes to one waiter). */
   waitFrame(pred: (frame: Frame) => boolean, timeoutMs = 15_000): Promise<Frame> {
     const index = this.frames.findIndex(pred)
@@ -571,7 +576,11 @@ test('two paired devices: revoking one disconnects only it', async () => {
 })
 
 test('a pending device gets no host data until the operator approves', async () => {
-  const server = await RemoteHost.start({ policy: 'allow', requireApproval: true })
+  const server = await RemoteHost.start({
+    policy: 'allow',
+    requireApproval: true,
+    projects: [{ id: 'e2e-pending', name: 'proj-remote-pending', path: '/tmp', color: 'blue' }]
+  })
   let operator: WsClient | null = null
   try {
     operator = await operatorSocket(server)
@@ -593,6 +602,38 @@ test('a pending device gets no host data until the operator approves', async () 
     expect((pendingChats as Error & { code?: string }).code).toBe('DEVICE_PENDING')
     const status = await socket.request('get_auth_status', {})
     expect(status?.approval).toBe('pending')
+
+    // And nothing is pushed to a pending socket either — not even while the
+    // operator's own socket is actively fed: inside the window the operator
+    // watches `projects` and mutates the registry, and it must see the pushed
+    // frames while the pending socket's buffer stays empty (a session event
+    // would carry a string `sid`; auth-protocol frames do not).
+    await operator.request('watch', { watch: 'projects' })
+    const operatorReset = await operator.waitFrame(
+      (frame) => frame.type === 'watch' && frame.watch === 'projects' && frame.reset === true,
+      10_000
+    )
+    expect(operatorReset.state?.projects).toContainEqual(
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending' })
+    )
+    const operatorDelta = operator.waitFrame(
+      (frame) => frame.type === 'watch' && frame.watch === 'projects' && !frame.reset,
+      10_000
+    )
+    await operator.request('update_project', {
+      projectId: 'e2e-pending',
+      name: 'proj-remote-pending-renamed'
+    })
+    const delta = await operatorDelta
+    expect(delta.delta?.projects).toContainEqual(
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending-renamed' })
+    )
+
+    await sleep(250)
+    const leaked = socket
+      .drainFrames()
+      .filter((frame) => frame.type === 'watch' || typeof frame.sid === 'string')
+    expect(leaked).toEqual([])
 
     // Operator approves with the six-digit code the pairing reply carried.
     await operator.request('devices.approve', {
@@ -619,7 +660,11 @@ test('a pending device gets no host data until the operator approves', async () 
       (frame) => frame.type === 'watch' && frame.watch === 'projects',
       10_000
     )
+    expect(reset.reset).toBe(true)
     expect(reset.revision?.n).toBeGreaterThan(0)
+    expect(reset.state?.projects).toContainEqual(
+      expect.objectContaining({ id: 'e2e-pending', name: 'proj-remote-pending-renamed' })
+    )
     await socket2.request('list_persisted_sessions', {})
     socket2.close()
   } finally {
@@ -629,7 +674,7 @@ test('a pending device gets no host data until the operator approves', async () 
 })
 
 for (const restored of ['allow', 'view-only'] as const) {
-  test(`remote policy off refuses remote auth; "Try again" opens the app after restore to ${restored}`, async ({
+  test(`remote policy off refuses remote auth; recovers by itself after restore to ${restored}`, async ({
     page
   }) => {
     const server = await RemoteHost.start({
@@ -675,8 +720,10 @@ for (const restored of ['allow', 'view-only'] as const) {
       ).toBeVisible()
 
       await server.restart(restored)
-      await page.getByRole('button', { name: 'Try again' }).click()
-      await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible()
+      // No click: the transport's own host-offline `/health` probe (or a /ws
+      // retry landing inside the quiet window) must drive the recovery — the
+      // workspace appears by itself once access is restored.
+      await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible({ timeout: 30_000 })
       await expect(page.locator('[aria-label^="Project: proj-remote"]').first()).toBeVisible()
     } finally {
       await proxy.close()
@@ -684,6 +731,60 @@ for (const restored of ['allow', 'view-only'] as const) {
     }
   })
 }
+
+test('remote policy off: "Try again" opens the app once access is restored', async ({ page }) => {
+  const server = await RemoteHost.start({
+    policy: 'off',
+    projects: [{ id: 'e2e-remote', name: 'proj-remote', path: '/tmp', color: 'blue' }]
+  })
+  const proxy = await startXffProxy(server.port)
+  try {
+    await page.addInitScript((token) => {
+      localStorage.setItem('termul.deviceId', 'e2e-device')
+      localStorage.setItem('termul.renameNotice', 'dismissed')
+      localStorage.setItem('termul.webAuthToken', token)
+    }, E2E_TOKEN)
+    // Hold the transport's auto-recovery off: it recovers only once a /ws
+    // authenticate answers, so refusing every page-side socket keeps the gate
+    // screen up across the restore — the explicit retry (a plain GET
+    // /projects probe) is then the only way out.
+    let blockWs = true
+    await page.routeWebSocket(/\/ws$/, (ws) => {
+      if (blockWs) {
+        void ws.close()
+        return
+      }
+      // connectToServer() forwards messages (and closes) both ways by default.
+      ws.connectToServer()
+    })
+    await page.goto(`${proxy.baseUrl}/`)
+    await expect(
+      page.getByRole('heading', { name: 'Turned off by your administrator' })
+    ).toBeVisible()
+
+    await server.restart('allow')
+    // A settled window later no channel could have authenticated: still gated.
+    await sleep(2_000)
+    await expect(
+      page.getByRole('heading', { name: 'Turned off by your administrator' })
+    ).toBeVisible()
+
+    // The explicit retry's own /projects probe flips the gate — at that
+    // instant no /ws could have authenticated, so the click is provably the
+    // driver. Releasing the socket route then lets the workspace load (and
+    // the reconnecting transport reload the page onto the restored host).
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Turned off by your administrator' })
+    ).not.toBeVisible()
+    blockWs = false
+    await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[aria-label^="Project: proj-remote"]').first()).toBeVisible()
+  } finally {
+    await proxy.close()
+    await server.stop()
+  }
+})
 
 test('a paired device re-authenticates with its device key across three host restarts', async () => {
   const server = await RemoteHost.start({ policy: 'allow' })
@@ -693,6 +794,11 @@ test('a paired device re-authenticates with its device key across three host res
     const pairing = await createPairingCode(operator)
     const { device, socket } = await pairDevice(server, pairing, 'e2e-device-restart')
     expect(device.authReply?.device?.approval).toBe('approved')
+    // The authenticate reply carries the addresses the host advertises to a
+    // paired device — the external tunnel URL `createPairingCode` configured.
+    expect(device.authReply?.routes).toContainEqual(
+      expect.objectContaining({ url: 'https://remote-access.e2e.test' })
+    )
     expect(device.credential).toBeTruthy()
     const hostId = device.authReply?.host?.id as string
     socket.terminate()

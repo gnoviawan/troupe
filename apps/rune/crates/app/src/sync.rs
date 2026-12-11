@@ -167,8 +167,8 @@ pub(crate) enum Pending {
     Agent(Box<model::acp::Effect>),
     /// The launcher's `spawn_agent`, by the launch's number (`ComposerUi::launch_seq`).
     LaunchSpawn(u64),
-    /// Then its `create_session`, on that agent.
-    LaunchSession(String, u64),
+    /// Then its `create_session`, on that agent, with the registry servers it starts.
+    LaunchSession(String, u64, Vec<Value>),
     /// A project's saved commands, for the command history modal.
     ReadHistory(String),
     /// The acp model's MCP registry read.
@@ -392,6 +392,12 @@ impl State {
         // submenu and the terminal menus share that list.
         self.fetch_shells();
         self.ssh_begin();
+        // A new chat starts with the registry's servers, so it is read with the connection
+        // (`useAcpMcp`), not only once Connectors or Settings opens.
+        if !self.chat.acp.mcp_servers_loaded {
+            log::info!("[app] reading the MCP registry");
+            self.acp_step(model::acp::Event::LoadMcpServers(Vec::new()));
+        }
         self.layout_step(LayoutEvent::StartHydrate);
         self.palette_link_reset();
     }
@@ -1044,11 +1050,11 @@ impl State {
             Pending::LaunchSpawn(seq) if seq == self.composer.launch_seq => {
                 self.launch_spawned(result)
             }
-            Pending::LaunchSession(agent_id, seq) if seq == self.composer.launch_seq => {
-                self.launch_created(agent_id, result)
+            Pending::LaunchSession(agent_id, seq, servers) if seq == self.composer.launch_seq => {
+                self.launch_created(agent_id, servers, result)
             }
             Pending::LaunchSpawn(_) => self.cancelled_launch_replied(None, result),
-            Pending::LaunchSession(agent_id, _) => {
+            Pending::LaunchSession(agent_id, ..) => {
                 self.cancelled_launch_replied(Some(agent_id), result)
             }
             Pending::ReadHistory(project) => self.history_read(project, result),

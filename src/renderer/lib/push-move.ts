@@ -253,7 +253,13 @@ function liveSubscriptionKeyMatches(
 /** Best-effort marker phase update: the marker already exists, so a failure is not fatal. */
 function persistRecoveryPhase(storage: PushStorage | null, move: PushMoveInProgress): void {
   try {
-    writePushMoveInProgress(storage, { ...move, phase: 'restoring' })
+    // A `restored-revoked` tombstone names a row the old host already dropped:
+    // keep the phase — rewriting it to `restoring` would let a later boot
+    // adopt that dead row as a live restore.
+    writePushMoveInProgress(storage, {
+      ...move,
+      phase: move.phase === 'restored-revoked' ? 'restored-revoked' : 'restoring'
+    })
   } catch (error: unknown) {
     void logFrontendError({
       level: 'warn',
@@ -401,8 +407,10 @@ export async function recoverPushMove(input: {
     // endpoint is still live, but the page died before the local record
     // write: finish the record now rather than re-registering a second row.
     // Only a `restoring` marker is adopted — a `restored-revoked` tombstone
-    // names a row the old host already dropped and must never be revived.
+    // names a row the old host already dropped and must never be revived, and
+    // a `recoveryDisabled` tombstone must only finish bookkeeping.
     if (
+      !move.recoveryDisabled &&
       move.phase === 'restoring' &&
       move.restoredSubscriptionId &&
       move.restoredEndpoint &&
