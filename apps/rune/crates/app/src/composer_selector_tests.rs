@@ -366,8 +366,8 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
 /// (current) and opus. Returns the state and the `set_model` calls.
 fn launch_with_saved(saved: Value, pick: Option<SelectorAct>, options: Value) -> (crate::State, Vec<(u64, Value)>) {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(saved));
@@ -382,7 +382,7 @@ fn launch_with_saved(saved: Value, pick: Option<SelectorAct>, options: Value) ->
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "models": models, "configOptions": options }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "models": models, "configOptions": options }))));
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetModel);
     (s, set)
@@ -439,8 +439,8 @@ fn a_permission_saved_per_model_does_not_undo_the_agent_wide_one() {
 #[test]
 fn the_launcher_saves_only_model_scoped_options_per_model() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     let models = json!({ "currentModelId": "opus", "availableModels": [{ "modelId": "opus", "name": "Opus" }] });

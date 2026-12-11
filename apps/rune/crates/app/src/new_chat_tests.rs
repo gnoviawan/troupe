@@ -303,7 +303,7 @@ fn a_quick_chat_starts_on_the_agents_saved_model() {
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
-    s.launch_created("agent-q".into(), Ok(Some(json!({ "sessionId": "chat-q", "models": models }))));
+    s.launch_created("agent-q".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-q", "models": models }))));
     s.flush_chat();
     let set = calls(&s, WsRequestType::SetModel);
     assert_eq!(set.last().map(|p| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-q"), json!("opus"))));
