@@ -192,6 +192,13 @@ impl Ids for Uuids {
     }
 }
 
+/// A file closed in `project`, which may share the path with a file another project has open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedFile {
+    pub project: String,
+    pub path: String,
+}
+
 pub struct Workspace {
     pub store: store::State,
     pub files: Files,
@@ -223,10 +230,10 @@ pub struct Workspace {
     /// The terminal tab whose close waits for "Close Terminal" (`closeConfirmTerminal`).
     pub confirm_terminal: Option<String>,
     pub requests: Vec<Request>,
-    /// Files closed in the visible project since the app last took them. Their unsaved text
-    /// was discarded (Discard, Don't Save) or already written, so a save still held for one
-    /// must not write. A project switch parks its files instead of closing them.
-    pub closed_files: Vec<String>,
+    /// Files closed since the app last took them. Their unsaved text was discarded (Discard,
+    /// Don't Save) or already written, so a save that project still holds for one must not
+    /// write. A project switch parks its files instead of closing them.
+    pub closed_files: Vec<ClosedFile>,
     /// Log lines the store produced, for the app to write.
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
@@ -437,7 +444,7 @@ impl Workspace {
 
     fn close_file(&mut self, path: &str) {
         self.files.close(path);
-        self.closed_files.push(path.to_owned());
+        self.closed_files.push(ClosedFile { project: self.store.active_project_id.clone(), path: path.to_owned() });
     }
 
     /// The unsaved-changes dialog's Discard.
