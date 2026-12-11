@@ -205,7 +205,7 @@ impl State {
             if project != visible || !self.editors.docs.docs.contains_key(&path) {
                 // Its project was left: the write goes as one already sent would have, even
                 // when the project on screen has the same file open.
-                self.write(project, path, held.content, held.expected, held.asked);
+                self.write_file(project, path, held.content, held.expected, held.asked);
                 continue;
             }
             if held.asked {
@@ -245,7 +245,7 @@ impl State {
                 Effect::Write { path, content, expected } => {
                     let asked = !self.editor_host.auto.writing.contains(&path);
                     let project = self.workspace.store.active_project_id.clone();
-                    self.write(project, path, content, expected, asked);
+                    self.write_file(project, path, content, expected, asked);
                 }
                 Effect::ReadBack { path, content } => {
                     let url = format!("/fs/read?path={}", ui::composer::encode_query(&path));
@@ -340,7 +340,7 @@ impl State {
 
     /// Sends a write `project` asked for, or holds it while a rename moves its file. `asked`:
     /// the user asked for it, so it toasts.
-    fn write(&mut self, project: String, path: String, content: String, expected: Option<String>, asked: bool) {
+    fn write_file(&mut self, project: String, path: String, content: String, expected: Option<String>, asked: bool) {
         if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
             log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
             if let Some(doc) = self.editors.docs.docs.get_mut(&path)
