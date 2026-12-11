@@ -120,7 +120,10 @@ fn worktree_row_texts() -> Vec<(String, [f32; 4])> {
     rt.frame(0.0);
     rt.elements()
         .into_iter()
-        .filter_map(|e| e.text.map(|text| (text, e.rect)))
+        .filter_map(|e| {
+            let rect = e.rect;
+            e.text.map(|text| (text, rect))
+        })
         .collect()
 }
 
