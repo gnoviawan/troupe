@@ -379,6 +379,13 @@ impl State {
             );
             self.messages.entry(id.clone()).or_default();
         }
+        if let (Some(servers), Some(session)) =
+            (&event.registry_mcp_servers, self.sessions.get_mut(&id))
+        {
+            session
+                .rest
+                .insert("mcpServerCount".into(), json!(servers.len()));
+        }
         self.cache_options_from_session(&id, env, fx);
         self.refresh_index(env, fx);
     }

@@ -335,8 +335,13 @@ impl State {
             return;
         }
         // The chat starts with the registry's enabled servers, as `createSession` picks them.
-        let servers = self.chat.acp.registry_mcp_servers(&agent_id);
+        let (servers, skipped) = self.chat.acp.registry_mcp_servers(&agent_id);
         log::info!("[launch] {agent_id} starts with {} registry MCP servers", servers.len());
+        if !skipped.is_empty() {
+            log::warn!("[launch] the agent can't take {} enabled MCP servers", skipped.len());
+            let detail = format!("{} require HTTP or SSE support from this agent.", skipped.join(", "));
+            self.toasts.push(self.now, ui::overlay::ToastKind::Warning, model::acp::MCP_SKIPPED, Some(&detail));
+        }
         // `kind: "quick"` asks the host for the chat's folder; the client sends none.
         let create = create_payload(&agent_id, &launch, &servers);
         self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.composer.launch_seq, servers));
