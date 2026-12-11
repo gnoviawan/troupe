@@ -1,17 +1,9 @@
 /**
- * Client for Troupe Connect (`connect.usetroupe.dev` / self-hosted) and
- * host-side Troupe Connect operations (`connect.*` over `/ws` + HTTP fallback).
+ * Client for Troupe Connect (`connect.usetroupe.dev` / self-hosted). Host-side
+ * `connect.*` operations live in `host-calls.ts`.
  */
 
-import type {
-  ConnectLinkStatus,
-  EnsureGithubRepoReply,
-  EnsureGithubRepoRequest,
-  EphemeralGithubCloneToken,
-  GithubReposReply,
-  Route
-} from '@shared/types/generated/protocol'
-import { getAcpTransport } from '@/lib/acp-transport'
+import type { EphemeralGithubCloneToken, Route } from '@shared/types/generated/protocol'
 import type { DeviceCredential } from '@/lib/device-credential'
 import { getJson, postJsonOnce } from '@/lib/ipc/http'
 import { randomUUID } from '@/lib/uuid'
@@ -502,91 +494,4 @@ export async function deleteConnectFleetHost(
     { method: 'DELETE' },
     session.sessionToken
   )
-}
-
-// ---------------------------------------------------------------------------
-// Host-side calls (run over /ws across Tauri desktop, LAN, Tunnel, and E2EE
-// relay, falling back to HTTP if /ws transport does not expose callHostWs).
-// ---------------------------------------------------------------------------
-
-export async function fetchHostConnectStatus(): Promise<ConnectLinkStatus | null> {
-  const transport = getAcpTransport()
-  if (transport.callHostWs) {
-    try {
-      return await transport.callHostWs<ConnectLinkStatus>('connect.status', {})
-    } catch {
-      // Fall through to HTTP if applicable
-    }
-  }
-  const res = await getJson<ConnectLinkStatus>('/connect/status')
-  return res.success ? res.data : null
-}
-
-export async function linkThisHostToConnect(input: {
-  sessionToken: string
-  connectUrl?: string
-  displayName?: string
-  e2eeOnly?: boolean
-  workspaceRoot?: string
-}): Promise<ConnectLinkStatus> {
-  const transport = getAcpTransport()
-  if (transport.callHostWs) {
-    return transport.callHostWs<ConnectLinkStatus>('connect.link', input)
-  }
-  const res = await postJsonOnce<ConnectLinkStatus>('/connect/link', input)
-  if (!res.success) throw new ConnectApiError(res.error, res.code ?? 'LINK_FAILED')
-  return res.data
-}
-
-export async function unlinkThisHostFromConnect(): Promise<ConnectLinkStatus> {
-  const transport = getAcpTransport()
-  if (transport.callHostWs) {
-    return transport.callHostWs<ConnectLinkStatus>('connect.unlink', {})
-  }
-  const res = await postJsonOnce<ConnectLinkStatus>('/connect/unlink', {})
-  if (!res.success) throw new ConnectApiError(res.error, res.code ?? 'UNLINK_FAILED')
-  return res.data
-}
-
-export async function updateThisHostConnectSettings(input: {
-  displayName?: string
-  e2eeOnly?: boolean
-  workspaceRoot?: string
-  connectUrl?: string
-}): Promise<ConnectLinkStatus> {
-  const transport = getAcpTransport()
-  if (transport.callHostWs) {
-    return transport.callHostWs<ConnectLinkStatus>('connect.settings', input)
-  }
-  const res = await postJsonOnce<ConnectLinkStatus>('/connect/settings', input)
-  if (!res.success) throw new ConnectApiError(res.error, res.code ?? 'SETTINGS_FAILED')
-  return res.data
-}
-
-export async function fetchActiveHostGithubRepos(): Promise<GithubReposReply | null> {
-  const transport = getAcpTransport()
-  if (transport.callHostWs) {
-    try {
-      return await transport.callHostWs<GithubReposReply>('connect.github_repos', {})
-    } catch {
-      return null
-    }
-  }
-  const res = await postJsonOnce<GithubReposReply>('/github/repos', {})
-  return res.success ? res.data : null
-}
-
-export async function ensureGithubRepoOnActiveHost(
-  request: EnsureGithubRepoRequest
-): Promise<EnsureGithubRepoReply> {
-  const transport = getAcpTransport()
-  if (transport.callHostWs) {
-    return transport.callHostWs<EnsureGithubRepoReply>(
-      'projects.ensure_repo',
-      request as unknown as Record<string, unknown>
-    )
-  }
-  const res = await postJsonOnce<EnsureGithubRepoReply>('/projects/ensure-repo', request)
-  if (!res.success) throw new ConnectApiError(res.error, res.code ?? 'ENSURE_REPO_FAILED')
-  return res.data
 }

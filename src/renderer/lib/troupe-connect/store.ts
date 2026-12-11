@@ -25,12 +25,9 @@ import {
   DEFAULT_CONNECT_URL,
   deleteConnectFleetHost,
   type FleetHostRecord,
-  fetchActiveHostGithubRepos,
   fetchConnectFleet,
   fetchConnectGithubRepos,
   fetchConnectMeta,
-  fetchHostConnectStatus,
-  linkThisHostToConnect,
   loadPersistedConnectSession,
   normalizeConnectServerUrl,
   type PendingHeadlessHostRequest,
@@ -38,10 +35,15 @@ import {
   savePersistedConnectSession,
   signInWithTokenOrDev,
   signOutFromConnect,
-  startDesktopGithubSignInPoll,
+  startDesktopGithubSignInPoll
+} from './client'
+import {
+  fetchActiveHostGithubRepos,
+  fetchHostConnectStatus,
+  linkThisHostToConnect,
   unlinkThisHostFromConnect,
   updateThisHostConnectSettings
-} from './client'
+} from './host-calls'
 
 const CROSS_HOST_LAUNCH_KEY = 'troupe.connect.pendingLaunch.v1'
 
