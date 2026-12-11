@@ -32,6 +32,7 @@ import {
 } from '../active-remote-route'
 import { SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
 import { getJson } from '../ipc/http'
+import { worktreeApi } from '../worktree-api'
 
 const CONNECT_SESSION_KEY = 'troupe.connect.session.v1'
 
@@ -247,6 +248,23 @@ describe('workspace HTTP on an E2EE-only relay', () => {
     await getJson('/fs/read?path=c.txt')
     expect(healthCalls()).toBe(1)
     expect(readCalls()).toBe(3)
+  })
+
+  it('never sends a streamed worktree create to an E2EE-only relay', async () => {
+    adoptRelay(403, { success: false, code: 'E2EE_ONLY', error: 'E2EE only' })
+    const onProgress = vi.fn()
+    const result = await worktreeApi.create({
+      projectPath: '/project',
+      name: 'wt',
+      branch: 'chat/wt',
+      isNewBranch: true,
+      progressId: 'prog-1',
+      onProgress
+    })
+    expect(result).toMatchObject({ success: false, code: 'E2EE_ONLY' })
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes('/worktree/create'))
+    ).toHaveLength(0)
   })
 
   it('sends file reads to a relay that forwards plaintext HTTP', async () => {

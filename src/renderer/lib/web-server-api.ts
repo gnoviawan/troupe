@@ -45,9 +45,9 @@ import type {
   WorktreeInfo,
   WorktreeProgressEvent
 } from '@shared/types/worktree.types'
-import { deviceFetch } from './device-session'
 import {
   bodyToResult,
+  fetchServerWithAuth,
   getJson,
   ipcFailureError,
   networkError,
@@ -75,7 +75,9 @@ async function postNdjsonStream<T>(
   commandId?: string
 ): Promise<IpcResult<T>> {
   try {
-    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
+    // Same guarded path as other workspace HTTP: relay bearer, active remote
+    // device session, and the refusal of plaintext relay HTTP to E2EE-only hosts.
+    const res = await fetchServerWithAuth(path, (auth) => ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',
