@@ -668,7 +668,7 @@ fn socket_event_attempt(event: &SocketEvent) -> Attempt {
     }
 }
 
-fn authenticated_payload(success: &ProbeSuccess) -> serde_json::Value {
+pub(crate) fn authenticated_payload(success: &ProbeSuccess) -> serde_json::Value {
     let mut payload = serde_json::Map::new();
     if let Ok(host) = serde_json::to_value(&success.host) {
         payload.insert("host".into(), host);
@@ -698,6 +698,9 @@ fn authenticated_payload(success: &ProbeSuccess) -> serde_json::Value {
     }
     if let Some(credential) = &success.credential {
         payload.insert("credential".into(), credential.clone().into());
+    }
+    if let Some(code) = &success.approval_code {
+        payload.insert("approvalCode".into(), code.clone().into());
     }
     serde_json::Value::Object(payload)
 }

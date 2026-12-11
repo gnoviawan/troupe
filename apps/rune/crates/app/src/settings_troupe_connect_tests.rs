@@ -772,6 +772,7 @@ fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpo
         ConnectControlAsk::MintHostGrant {
             seq: switch_seq,
             host_id: "host-remote-2".into(),
+            generation: s.troupe_connect.model.sign_in_generation,
         },
         Ok(json!({ "grant": "connect_grant_jwt_1" })),
     );
@@ -1091,6 +1092,7 @@ pub(crate) fn intent_here(text: &str, repo: Option<ConnectRemoteRepo>, expires_a
     crate::settings_troupe_connect::CrossHostLaunchIntent {
         target_host_id: "host-here".into(),
         send: ui::composer::Send::Text { text: text.into() },
+        source: None,
         repo,
         preferred_agent_id: None,
         preferred_agent_name: None,
@@ -1316,8 +1318,9 @@ fn a_saved_relay_host_the_fleet_does_not_list_yet_is_asked_before_workspace_http
         Fetch::TroupeConnect(ConnectFetch::HostStatus),
     );
     assert!(host.fetched().is_empty(), "held until the relay answers the probe");
+    let tag = host.probe_tag();
     host.answer((
-        Fetch::RelayPlaintextProbe,
+        tag,
         Err(client::http::HttpError::Refused {
             status: 403,
             code: "E2EE_ONLY".into(),
@@ -1354,7 +1357,7 @@ fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
         crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),
     );
     assert!(host.fetched().is_empty(), "held for the probe, not refused");
-    host.answer((crate::host::Fetch::RelayPlaintextProbe, Ok(json!({ "status": "ok" }))));
+    host.answer((host.probe_tag(), Ok(json!({ "status": "ok" }))));
     assert!(host.fetched().is_empty(), "the probe's 2xx sends the held request");
     assert_eq!(host.plaintext_http(), PlaintextHttp::Allowed);
 }

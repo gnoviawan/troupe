@@ -195,7 +195,8 @@ pub enum DeviceAuthError {
 struct Inner {
     store: Arc<dyn DeviceCredentialStore>,
     pairing: Mutex<Option<Pairing>>,
-    connect_grants: Mutex<BTreeMap<String, String>>,
+    /// Troupe Connect enrollment grants by host, with when each expires (ms since epoch).
+    connect_grants: Mutex<BTreeMap<String, (String, Option<u64>)>>,
     records: Mutex<BTreeMap<String, DeviceKeyRecord>>,
     /// Hosts whose cached record holds a credential the store failed to write.
     unsaved: Mutex<BTreeSet<String>>,
@@ -257,6 +258,12 @@ impl DeviceAuth {
 
     /// Stashes or clears a short-lived Troupe Connect account enrollment grant for `host_id`.
     pub fn set_connect_grant(&self, host_id: &str, grant: Option<String>) {
+        self.set_connect_grant_until(host_id, grant, None);
+    }
+
+    /// [`Self::set_connect_grant`] with the grant's `expiresAtMs`: past it the grant counts as
+    /// absent, so a retry mints a new one instead of offering the host an expired grant.
+    pub fn set_connect_grant_until(&self, host_id: &str, grant: Option<String>, expires_at_ms: Option<u64>) {
         let mut grants = self
             .inner
             .connect_grants
@@ -264,7 +271,7 @@ impl DeviceAuth {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match grant {
             Some(token) if !token.is_empty() => {
-                grants.insert(host_id.to_owned(), token);
+                grants.insert(host_id.to_owned(), (token, expires_at_ms));
             }
             _ => {
                 grants.remove(host_id);
@@ -272,15 +279,35 @@ impl DeviceAuth {
         }
     }
 
+    /// The unexpired grant for `host_id` at `now_ms`; an expired one is dropped.
+    fn live_connect_grant(&self, host_id: &str, now_ms: u64) -> Option<String> {
+        let mut grants = self
+            .inner
+            .connect_grants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match grants.get(host_id) {
+            Some((grant, expires)) if !grant.is_empty() && expires.is_none_or(|at| now_ms < at) => {
+                Some(grant.clone())
+            }
+            Some(_) => {
+                grants.remove(host_id);
+                None
+            }
+            None => None,
+        }
+    }
+
     /// True while a fresh Troupe Connect enrollment grant is stashed for `host_id`.
     #[must_use]
     pub fn has_connect_grant(&self, host_id: &str) -> bool {
-        self.inner
-            .connect_grants
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(host_id)
-            .is_some_and(|grant| !grant.is_empty())
+        self.has_connect_grant_at(host_id, now_ms())
+    }
+
+    /// [`Self::has_connect_grant`] at `now_ms`.
+    #[must_use]
+    pub fn has_connect_grant_at(&self, host_id: &str, now_ms: u64) -> bool {
+        self.live_connect_grant(host_id, now_ms).is_some()
     }
 
     /// True when this device holds an enrolled credential or a fresh Troupe Connect grant for `host_id`.
@@ -398,13 +425,7 @@ impl DeviceAuth {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let connect_grant = self
-            .inner
-            .connect_grants
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&challenge.host_id)
-            .cloned();
+        let connect_grant = self.live_connect_grant(&challenge.host_id, now_ms());
         if let Some(pairing) = &pairing {
             let fingerprint = host_fingerprint(&challenge.public_spki)
                 .map_err(|_| DeviceAuthError::CryptoUnavailable)?;
@@ -601,6 +622,12 @@ impl DeviceAuth {
         self.inner.store.clear_memory(host_id);
         self.records().remove(host_id);
         self.unsaved().remove(host_id);
+        // A grant is bound to the key just dropped: the next key cannot use it.
+        self.inner
+            .connect_grants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(host_id);
         let mut pairing = self
             .inner
             .pairing
@@ -832,6 +859,20 @@ fn percent_decode(value: &str) -> Result<String, String> {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "device_native_file.rs"]
 pub mod native_file;
+
+/// Wall-clock milliseconds since the epoch, for grant expiry.
+fn now_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    }
+}
 
 #[cfg(test)]
 #[path = "device_tests.rs"]

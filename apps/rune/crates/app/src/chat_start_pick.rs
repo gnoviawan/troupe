@@ -403,6 +403,10 @@ impl State {
         }
         let chat_host = crate::composer::Host::Chat(session.to_owned());
         if let Some(dest_host_id) = self.resolve_different_target_host_id() {
+            if self.troupe_connect.cross_host_intent.is_some() {
+                self.toast_error(crate::settings_troupe_connect::HANDOFF_PENDING, "");
+                return StartSend::Blocked;
+            }
             let has_local_file = self.draft(&chat_host).is_some_and(|d| {
                 d.attachments
                     .iter()
@@ -433,6 +437,11 @@ impl State {
                 None => (false, None),
             };
             let draft = self.draft_mut(&chat_host);
+            let source = crate::settings_troupe_connect::SourceDraft {
+                host: chat_host.clone(),
+                edit: draft.edit.clone(),
+                attachments: draft.attachments.clone(),
+            };
             draft.edit.clear();
             draft.attachments.clear();
             self.worktrees.start_picks.remove(session);
@@ -442,6 +451,7 @@ impl State {
                 Some(crate::settings_troupe_connect::CrossHostLaunchIntent {
                     target_host_id: dest_host_id.clone(),
                     send,
+                    source: Some(source),
                     repo: target_repo,
                     preferred_agent_id,
                     preferred_agent_name,

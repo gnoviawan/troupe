@@ -141,6 +141,11 @@ impl State {
         };
 
         if let Some(dest_host_id) = target_host_id {
+            if self.troupe_connect.cross_host_intent.is_some() {
+                // Another Send is still on its way to a computer: it is not replaced.
+                self.toast_error(crate::settings_troupe_connect::HANDOFF_PENDING, "");
+                return;
+            }
             if has_local_file_attachment || sends_block(&send, "resource_link") {
                 self.toast_error(
                     "Remove local file attachments before switching computers",
@@ -160,6 +165,11 @@ impl State {
                 },
             };
             let draft = self.draft_mut(host);
+            let source = crate::settings_troupe_connect::SourceDraft {
+                host: host.clone(),
+                edit: draft.edit.clone(),
+                attachments: draft.attachments.clone(),
+            };
             draft.edit.clear();
             draft.attachments.clear();
             self.troupe_connect.model.composer_target_host_id = None;
@@ -168,6 +178,7 @@ impl State {
                 Some(crate::settings_troupe_connect::CrossHostLaunchIntent {
                     target_host_id: dest_host_id.clone(),
                     send,
+                    source: Some(source),
                     repo: target_repo,
                     preferred_agent_id,
                     preferred_agent_name,
@@ -339,10 +350,15 @@ impl State {
     /// ([`Self::cancelled_launch_replied`]).
     pub(crate) fn cancel_launch(&mut self, reason: &str) {
         self.composer.launch_chats = None;
+        // A launch another computer handed over left no draft anywhere: keep its Send.
+        let handed_off = self.troupe_connect_take_intent_launch_send();
         self.troupe_connect_clear_pending_launch();
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
+        if let Some((send, _, attachments)) = handed_off {
+            self.troupe_connect_keep_cancelled_handoff(&send, attachments);
+        }
         // `launch_ended` drops these only while `launching` is still set. A cancel has already
         // taken it, so the on-screen picks would stay and a later restart with none would
         // apply them.
@@ -412,8 +428,8 @@ impl State {
             self.new_chat.quick = Some(QuickView::Launcher);
         }
         // A launch another computer handed over left no draft here: its prompt comes back.
-        if let Some((send, project)) = handed_off {
-            let kept = self.troupe_connect_restore_intent_prompt(&send, project);
+        if let Some((send, project, attachments)) = handed_off {
+            let kept = self.troupe_connect_restore_intent_prompt(&send, project, attachments);
             if kept.recovery.is_some() {
                 self.troupe_connect_abort_toast(crate::settings_troupe_connect_restore::COPY_HINT, &kept, true);
             }

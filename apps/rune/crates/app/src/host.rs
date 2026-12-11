@@ -17,7 +17,7 @@ pub(crate) fn bare_health(tag: &Fetch) -> bool {
     matches!(
         tag,
         Fetch::HostHealth
-            | Fetch::RelayPlaintextProbe
+            | Fetch::RelayPlaintextProbe(_)
             | Fetch::About(crate::settings_server::AboutFetch::TunnelHealth)
     )
 }
@@ -339,7 +339,20 @@ mod imp {
         }
 
         pub fn media_fetched(&mut self) -> Vec<MediaFetched> {
-            self.media.1.try_iter().collect()
+            let media = self.media.1.try_iter().collect();
+            crate::host_plaintext::receive_media(self, media)
+        }
+
+        /// Hands `media` to the next [`Host::media_fetched`]. Tests answer media reads with it.
+        #[cfg(test)]
+        pub fn answer_media(&self, media: MediaFetched) {
+            let _ = self.media.0.send(media);
+        }
+
+        /// The tag the current relay probe's answer carries. Tests answer the probe with it.
+        #[cfg(test)]
+        pub fn probe_tag(&self) -> Fetch {
+            Fetch::RelayPlaintextProbe(self.plaintext.probe_generation())
         }
 
         pub fn send(&mut self, command: ws::Command) {
@@ -617,7 +630,8 @@ mod imp {
         }
 
         pub fn media_fetched(&mut self) -> Vec<MediaFetched> {
-            std::mem::take(&mut *self.media.borrow_mut())
+            let media = std::mem::take(&mut *self.media.borrow_mut());
+            crate::host_plaintext::receive_media(self, media)
         }
 
         /// Fetches a chat image's `https:` address through the server, so the page's `fetch`

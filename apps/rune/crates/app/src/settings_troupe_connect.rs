@@ -26,6 +26,17 @@ pub const ADVANCED_DISCLOSURE: &str = "troupe-connect-advanced";
 
 pub(crate) const CROSS_HOST_INTENT_TTL_S: f64 = 120.0;
 
+/// Sign-out could not delete the saved session and the server has not confirmed the logout.
+pub(crate) const SIGN_OUT_NOT_SAVED: &str =
+    "Could not remove the Troupe Connect session from this device. Sign out again to retry.";
+/// How long a launch waits for its project to be listed and active after the repository is
+/// ready or the computer is reached, before it ends with its prompt kept.
+pub(crate) const WORKSPACE_WAIT_S: f64 = 120.0;
+
+/// A second cross-computer Send while one is still on its way.
+pub(crate) const HANDOFF_PENDING: &str =
+    "A chat is still on its way to another computer. Send again once it starts.";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectFetch {
     HostStatus,
@@ -49,19 +60,32 @@ pub struct PendingRepoPrep {
     pub composer_repo: Option<ConnectRemoteRepo>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WaitingWorkspaceLaunch {
     pub seq: u64,
     pub project_id: String,
     pub project_path: String,
     pub make_worktree: bool,
     pub worktree_base: Option<String>,
+    /// Past this (app clock seconds) the launch ends with its prompt kept.
+    pub deadline: f64,
+}
+
+/// The composer a cross-computer Send left, as it was: put back when the switch fails before
+/// the destination takes the launch, and the source of the attachments an aborted launch
+/// restores.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceDraft {
+    pub host: crate::composer::Host,
+    pub edit: TextEdit,
+    pub attachments: Vec<ui::composer::Attachment>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrossHostLaunchIntent {
     pub target_host_id: String,
     pub send: ui::composer::Send,
+    pub source: Option<SourceDraft>,
     pub repo: Option<ConnectRemoteRepo>,
     pub preferred_agent_id: Option<String>,
     pub preferred_agent_name: Option<String>,
@@ -108,6 +132,12 @@ pub struct TroupeConnectUi {
     /// Fleet replies sent before this are stale: a newer read applied, or a removal made what
     /// they read out of date (the lobby refreshes while older reads are still out).
     pub fleet_floor: u64,
+    /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
+    /// launch puts them back with its prompt.
+    pub intent_launch_attachments: Vec<ui::composer::Attachment>,
+    /// Sign-out could not delete the saved session: it stays until the server confirms the
+    /// logout, so a retained token is never left valid.
+    pub sign_out_unconfirmed: bool,
     pub(crate) remote_device_auth: Option<client::DeviceAuth>,
     pub(crate) orig_local_config: Option<client::Config>,
     pub(crate) orig_local_host_id: Option<String>,
@@ -147,6 +177,8 @@ impl Default for TroupeConnectUi {
             switch_seq: 0,
             fleet_seq: 0,
             fleet_floor: 0,
+            intent_launch_attachments: Vec::new(),
+            sign_out_unconfirmed: false,
             remote_device_auth: None,
             orig_local_config: None,
             orig_local_host_id: None,
@@ -299,8 +331,9 @@ impl State {
         self.troupe_connect_start_token_login(json!({ "githubToken": token }));
     }
 
-    pub(crate) fn troupe_connect_clear_session_state(&mut self) {
-        clear_persisted_session();
+    /// Ends the session here. False when its saved copy could not be deleted.
+    pub(crate) fn troupe_connect_clear_session_state(&mut self) -> bool {
+        let removed = clear_persisted_session();
         self.troupe_connect.model.session = None;
         self.troupe_connect.model.entitlement = None;
         self.troupe_connect.model.fleet_hosts.clear();
@@ -315,6 +348,7 @@ impl State {
             .model
             .merge_github_repos(Vec::new(), &self.troupe_connect.local_host_repos);
         self.troupe_connect_sync_relay_auth();
+        removed
     }
 
     pub(crate) fn troupe_connect_sign_out(&mut self) {
@@ -335,6 +369,16 @@ impl State {
         // A token-login or OAuth reply still in flight belongs to the signed-out attempt.
         self.troupe_connect.model.bump_sign_in_generation();
         self.troupe_connect.model.loading = false;
+        // A pending computer switch belonged to the session that is ending.
+        self.troupe_connect_abort_switch("signed out");
+        if !clear_persisted_session() {
+            // The token would sign in again on restart: keep the session until the server
+            // confirms the logout, and say so (retry with Sign out).
+            self.troupe_connect.sign_out_unconfirmed = true;
+            self.troupe_connect.model.error = Some(SIGN_OUT_NOT_SAVED.into());
+            return;
+        }
+        self.troupe_connect.sign_out_unconfirmed = false;
         self.troupe_connect_clear_session_state();
         self.troupe_connect.model.clear_error();
     }
@@ -466,6 +510,8 @@ impl State {
                                 project_path: reply.project_path,
                                 make_worktree: prep.make_worktree,
                                 worktree_base: prep.worktree_base,
+                                deadline: self.now
+                                    + crate::settings_troupe_connect::WORKSPACE_WAIT_S,
                             });
                         self.troupe_connect_check_waiting_launch();
                     }

@@ -54,12 +54,12 @@ fn a_launch_aborted_for_no_agent_keeps_the_prompt_when_launchers_are_taken() {
 
 #[test]
 fn the_expired_launch_message_names_lost_context() {
-    let kept = KeptPrompt { text: true, recovery: None };
+    let kept = KeptPrompt { text: true, context: false, recovery: None };
     assert_eq!(
         expired_launch_message(&kept, true),
         "The chat launch timed out and was not started. Your prompt was kept, but its attached context was not; add it again."
     );
-    let copied = KeptPrompt { text: false, recovery: Some("x".into()) };
+    let copied = KeptPrompt { text: false, context: false, recovery: Some("x".into()) };
     assert_eq!(
         expired_launch_message(&copied, true),
         format!("The chat launch timed out and was not started. {COPY_HINT} Its attached context could not be kept; add it again.")
@@ -93,4 +93,84 @@ fn an_expired_launch_with_an_image_says_the_image_was_not_kept() {
         toast_titles(&s),
         vec!["The chat launch timed out and was not started. Your prompt was kept, but its attached context was not; add it again.".to_owned()]
     );
+}
+
+fn image() -> ui::composer::Attachment {
+    ui::composer::Attachment::Image {
+        id: "img-1".into(),
+        name: "shot.png".into(),
+        mime_type: "image/png".into(),
+        base64: "AAAA".into(),
+    }
+}
+
+fn intent_with_image(text: &str, expires_at: f64) -> crate::settings_troupe_connect::CrossHostLaunchIntent {
+    let mut intent = intent_here(text, None, expires_at);
+    intent.send = ui::composer::Send::Blocks {
+        wire: vec![json!({ "type": "image", "data": "AAAA", "mimeType": "image/png" })],
+        display: None,
+    };
+    if !text.is_empty() {
+        if let ui::composer::Send::Blocks { wire, .. } = &mut intent.send {
+            wire.insert(0, json!({ "type": "text", "text": text }));
+        }
+    }
+    intent.source = Some(crate::settings_troupe_connect::SourceDraft {
+        host: Host::Launcher("p-a".into()),
+        edit: rune::TextEdit::new(""),
+        attachments: vec![image()],
+    });
+    intent
+}
+
+#[test]
+fn an_image_only_launch_that_fails_to_start_puts_the_image_back() {
+    let mut s = ready();
+    arrived_with(&mut s, intent_with_image("", 1.0e9));
+    s.troupe_connect_cross_host_tick(10.0);
+    assert!(s.composer.launching.is_some(), "the launch started");
+    s.launch_ended();
+    let draft = s.draft(&Host::Launcher("p-a".into())).expect("launcher draft");
+    assert_eq!(draft.attachments, vec![image()]);
+}
+
+#[test]
+fn an_expired_launch_keeps_its_text_and_its_image() {
+    let mut s = ready();
+    s.now = 200.0;
+    arrived_with(&mut s, intent_with_image("describe this", 120.0));
+    s.troupe_connect_cross_host_tick(200.0);
+    let draft = s.draft(&Host::Launcher("p-a".into())).expect("launcher draft");
+    assert_eq!(draft.edit.text, "describe this");
+    assert_eq!(draft.attachments, vec![image()]);
+    assert_eq!(
+        toast_titles(&s),
+        vec!["The chat launch timed out and was not started. Your prompt was kept.".to_owned()]
+    );
+}
+
+#[test]
+fn a_handed_over_launch_cancelled_by_another_switch_keeps_its_send() {
+    let mut s = ready();
+    arrived_with(&mut s, intent_with_image("ship the release notes", 1.0e9));
+    s.troupe_connect_cross_host_tick(10.0);
+    assert!(s.composer.launching.is_some());
+    s.cancel_launch("host-switch");
+    let draft = s.draft(&Host::Launcher(QUICK.into())).expect("quick launcher draft");
+    assert_eq!(draft.edit.text, "ship the release notes");
+    assert_eq!(draft.attachments, vec![image()]);
+}
+
+#[test]
+fn a_second_cross_computer_send_never_replaces_the_pending_one() {
+    let mut s = ready();
+    crate::settings_troupe_connect_tests::with_remote_fleet_target(&mut s);
+    let pending = intent_here("first prompt", None, 1.0e9);
+    s.troupe_connect.cross_host_intent = Some(pending.clone());
+    let host = Host::Launcher("p-a".into());
+    s.draft_mut(&host).edit.insert("second prompt");
+    s.composer_send(&host);
+    assert_eq!(s.troupe_connect.cross_host_intent, Some(pending), "the first Send stays on its way");
+    assert_eq!(launcher_text(&s, "p-a"), "second prompt", "the new draft is untouched");
+    assert_eq!(toast_titles(&s), vec![crate::settings_troupe_connect::HANDOFF_PENDING.to_owned()]);
 }

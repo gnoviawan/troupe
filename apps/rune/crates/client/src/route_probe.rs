@@ -59,6 +59,9 @@ pub struct ProbeSuccess {
     /// Newly enrolled device credential returned when authenticating with a
     /// one-time pairing code or Troupe Connect grant. Redacted in `Debug`.
     pub credential: Option<String>,
+    /// The six-digit comparison code an approval-required host returns with a pending
+    /// enrollment (`approvalCode`). Redacted in `Debug`.
+    pub approval_code: Option<String>,
 }
 
 impl std::fmt::Debug for ProbeSuccess {
@@ -74,6 +77,7 @@ impl std::fmt::Debug for ProbeSuccess {
             .field("runtime_policy", &self.runtime_policy)
             .field("device", &self.device)
             .field("credential", &self.credential.as_ref().map(|_| "[REDACTED]"))
+            .field("approval_code", &self.approval_code.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
@@ -296,6 +300,11 @@ impl RouteProbe {
             .and_then(Value::as_str)
             .filter(|cred| !cred.is_empty())
             .map(str::to_owned);
+        let approval_code = payload
+            .get("approvalCode")
+            .and_then(Value::as_str)
+            .filter(|code| !code.is_empty())
+            .map(str::to_owned);
         self.state = State::Done;
         Effects::one(Effect::Output(Output::Authenticated(ProbeSuccess {
             socket,
@@ -308,6 +317,7 @@ impl RouteProbe {
             runtime_policy,
             device,
             credential,
+            approval_code,
         })))
     }
 

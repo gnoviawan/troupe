@@ -228,3 +228,25 @@ fn the_e2ee_only_refusal_says_what_is_unavailable() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn a_probe_answer_superseded_by_a_newer_verdict_settles_nothing() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    assert!(matches!(gate.admit_at(read("/a"), 0.0), Admit::Hold { probe: true }));
+    let asked = gate.probe_generation();
+    // The fleet turns E2EE-only on while /health is out.
+    let released = gate.fleet_update(PlaintextHttp::Refused).expect("changed");
+    assert_eq!(released.len(), 1);
+    // The late 2xx must not reopen plaintext.
+    assert!(gate.settle_probe_at(asked, &Ok(json!({ "ok": true })), 1.0).is_empty());
+    assert_eq!(refusal_code(&gate.admit_at(read("/b"), 2.0)), Some(E2EE_ONLY_CODE));
+
+    // An uninterrupted probe still releases its own waiters.
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    let _ = gate.admit_at(read("/a"), 0.0);
+    let asked = gate.probe_generation();
+    assert_eq!(gate.settle_probe_at(asked, &Ok(json!({ "ok": true })), 1.0).len(), 1);
+    assert_eq!(gate.verdict(), PlaintextHttp::Allowed);
+}

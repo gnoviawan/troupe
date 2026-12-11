@@ -18,6 +18,7 @@ use crate::settings_troupe_connect_api::{
 };
 use crate::{Route, State};
 
+const LAUNCH_NOT_READY: &str = "The chat launch timed out and was not started.";
 const LAUNCH_NO_AGENT: &str = "Configure an agent on this computer to start the chat.";
 const LAUNCH_NO_PROJECT: &str = "Select a GitHub repository or open a folder on this computer first.";
 
@@ -111,7 +112,7 @@ impl State {
                 "Sign in required",
                 "Sign in to Troupe Connect first to open this computer.",
             );
-            self.troupe_connect.cross_host_intent = None;
+            self.troupe_connect_abort_switch("the switch failed");
             return;
         };
         let base = normalize_connect_url(&session.connect_url);
@@ -131,7 +132,7 @@ impl State {
                 Err(err) => {
                     log::warn!("[troupe-connect] failed to sign DPoP grant proof: {err:?}");
                     self.toast_error("Failed to sign device grant request", "");
-                    self.troupe_connect.cross_host_intent = None;
+                    self.troupe_connect_abort_switch("the switch failed");
                     return;
                 }
             };
@@ -146,6 +147,7 @@ impl State {
                 ConnectControlAsk::MintHostGrant {
                     seq,
                     host_id: host_id.to_owned(),
+                    generation: self.troupe_connect.model.sign_in_generation,
                 },
                 Method::Post,
                 url,
@@ -162,6 +164,7 @@ impl State {
             let ask = ConnectControlAsk::MintHostGrant {
                 seq,
                 host_id: host_id_owned.clone(),
+                generation: self.troupe_connect.model.sign_in_generation,
             };
             wasm_bindgen_futures::spawn_local(async move {
                 let dpop = match client::e2ee::sign_connect_dpop_header_browser(
@@ -268,7 +271,7 @@ impl State {
                 "Computer unavailable",
                 "Refresh Troupe Connect and try opening the computer again.",
             );
-            self.troupe_connect.cross_host_intent = None;
+            self.troupe_connect_abort_switch("the switch failed");
             return;
         };
 
@@ -288,7 +291,7 @@ impl State {
                     "[troupe-connect] could not initialize device key for {host_id}: {err:?}"
                 );
                 self.toast_error("Failed to prepare device key", "");
-                self.troupe_connect.cross_host_intent = None;
+                self.troupe_connect_abort_switch("the switch failed");
                 return;
             }
         };
@@ -303,7 +306,7 @@ impl State {
         let now_ms = crate::ids::now_ms() as u64;
         let Some(saved) = self.remote_hosts.get(host_id, now_ms) else {
             self.toast_error("Computer unavailable", "");
-            self.troupe_connect.cross_host_intent = None;
+            self.troupe_connect_abort_switch("the switch failed");
             return;
         };
         let page_proto = crate::remote_hosts::page_protocol();
@@ -320,7 +323,7 @@ impl State {
             model::remote::route_endpoint_base(r, host_id).or_else(|| Some(r.url.clone()))
         }) else {
             self.toast_error("Computer has no reachable routes", "");
-            self.troupe_connect.cross_host_intent = None;
+            self.troupe_connect_abort_switch("the switch failed");
             return;
         };
 
@@ -354,7 +357,7 @@ impl State {
         }
     }
 
-    fn reset_for_host_switch(&mut self) {
+    pub(crate) fn reset_for_host_switch(&mut self) {
         self.cancel_launch("host-switch");
         self.projects = Default::default();
         self.chats = Default::default();
@@ -366,6 +369,9 @@ impl State {
         self.composer.picked_read = false;
         self.troupe_connect.local_host_repos.clear();
         self.troupe_connect.model.host_status = None;
+        // The next computer's status seeds its own name and download folder.
+        self.troupe_connect.workspace_edit = rune::TextEdit::new("");
+        self.troupe_connect.name_edit = rune::TextEdit::new("");
         self.troupe_connect.model.merge_github_repos(
             self.troupe_connect.remote_connect_repos.clone(),
             &self.troupe_connect.local_host_repos,
@@ -465,6 +471,16 @@ impl State {
             self.troupe_connect.waiting_workspace_launch = None;
             return;
         }
+        if self.now >= waiting.deadline {
+            log::warn!("[troupe-connect] the launch's project never became ready; ending it");
+            self.troupe_connect.waiting_workspace_launch = None;
+            if self.sync.select_when_listed.as_deref() == Some(waiting.project_id.as_str()) {
+                self.sync.select_when_listed = None;
+            }
+            self.launch_ended();
+            self.toast_error(LAUNCH_NOT_READY, "");
+            return;
+        }
         if !self
             .projects
             .store
@@ -477,6 +493,11 @@ impl State {
         }
         if self.active_project().map(|p| p.id.as_str()) != Some(waiting.project_id.as_str()) {
             self.select_project(&waiting.project_id);
+            // Activating a parked workspace runs this check again; if that run took the wait,
+            // the launch already went on there.
+            if self.troupe_connect.waiting_workspace_launch.as_ref().map(|w| w.seq) != Some(waiting.seq) {
+                return;
+            }
         }
         if !self.launcher_ready(&waiting.project_id) {
             return;
@@ -541,10 +562,8 @@ impl State {
             log::info!("[troupe-connect] copied an unsaved launch prompt to the clipboard (Copy prompt)");
             tx.copy(text);
         }
-        let next = match (next_oauth, next_intent) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let next_wait = self.troupe_connect.waiting_workspace_launch.as_ref().map(|w| w.deadline);
+        let next = [next_oauth, next_intent, next_wait].into_iter().flatten().reduce(f64::min);
         (changed, next)
     }
 
@@ -566,8 +585,10 @@ impl State {
             self.troupe_connect.cross_host_intent = None;
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
             let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
-            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project);
-            let message = expired_launch_message(&kept, send_had_context(&intent.send));
+            let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
+            let had_context = send_had_context(&intent.send) || !attachments.is_empty();
+            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments);
+            let message = expired_launch_message(&kept, had_context);
             self.troupe_connect_abort_toast(&message, &kept, true);
             return (true, None);
         }
@@ -611,7 +632,8 @@ impl State {
         let Some((config_id, config)) = chosen else {
             log::warn!("[troupe-connect] cross-computer launch found no agent on this computer");
             let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
-            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project);
+            let attachments = intent.source.map(|s| s.attachments).unwrap_or_default();
+            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments);
             self.troupe_connect_abort_toast(LAUNCH_NO_AGENT, &kept, false);
             return (true, None);
         };
@@ -620,7 +642,8 @@ impl State {
         if intent.repo.is_none() && project.is_none() {
             log::warn!("[troupe-connect] cross-computer launch has no repo and no project folder here");
             let project = self.troupe_connect_intent_restore_project(false);
-            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project);
+            let attachments = intent.source.map(|s| s.attachments).unwrap_or_default();
+            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments);
             self.troupe_connect_abort_toast(LAUNCH_NO_PROJECT, &kept, false);
             return (true, None);
         }
@@ -628,6 +651,8 @@ impl State {
         let seq = self.composer.launch_seq;
         self.troupe_connect.intent_launch_seq = Some(seq);
         self.troupe_connect.intent_launch_repo_pending = intent.repo.is_some();
+        self.troupe_connect.intent_launch_attachments =
+            intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
         self.troupe_connect.launch_source_project_id = None;
         if let Some(repo) = intent.repo {
             let fallback_proj = project.map_or_else(String::new, |(id, _)| id);
@@ -675,6 +700,7 @@ impl State {
             project_path: proj_path,
             make_worktree: intent.make_worktree,
             worktree_base: intent.base_branch,
+            deadline: self.now + crate::settings_troupe_connect::WORKSPACE_WAIT_S,
         });
         self.troupe_connect_check_waiting_launch();
         (true, None)

@@ -108,6 +108,9 @@ pub(crate) struct PlaintextGate {
     /// The edge itself refused plaintext (`E2EE_ONLY`): a fleet list read earlier, or not yet
     /// up to date, does not lift it.
     refused_by_edge: bool,
+    /// The probe a reply must answer: a new probe or newer verdict evidence moves it, so a
+    /// superseded probe's late answer settles nothing.
+    probe_generation: u64,
 }
 
 impl Default for PlaintextGate {
@@ -120,6 +123,7 @@ impl Default for PlaintextGate {
             backoff_until_ms: None,
             backoff_delay_ms: 0.0,
             refused_by_edge: false,
+            probe_generation: 0,
         }
     }
 }
@@ -151,6 +155,8 @@ impl PlaintextGate {
         self.verdict = verdict;
         self.refused_by_edge = false;
         self.allowed_until_ms = None;
+        // A probe still out was asked under the old evidence.
+        self.probe_generation += 1;
         self.backoff_until_ms = None;
         self.backoff_delay_ms = 0.0;
         if verdict == PlaintextHttp::Unknown {
@@ -205,6 +211,9 @@ impl PlaintextGate {
             PlaintextHttp::Unknown => {
                 self.held.push(held);
                 let probe = !self.probing;
+                if probe {
+                    self.probe_generation += 1;
+                }
                 self.probing = true;
                 Admit::Hold { probe }
             }
@@ -214,8 +223,42 @@ impl PlaintextGate {
     /// The probe answered: settle the verdict and hand back what was held. An inconclusive
     /// answer keeps the verdict unknown and starts the back-off, so the held requests are
     /// refused when admitted again.
+    #[cfg(test)]
     pub(crate) fn settle(&mut self, result: &Result<Value, HttpError>) -> Vec<Held> {
         self.settle_at(result, crate::ids::now_ms())
+    }
+
+    /// The probe the next `/health` answers.
+    pub(crate) fn probe_generation(&self) -> u64 {
+        self.probe_generation
+    }
+
+    /// A probe's answer: only the current probe settles the verdict. A superseded one (a newer
+    /// verdict was set, or a newer probe went out) is ignored, except that its `E2EE_ONLY`
+    /// refusal is still learned.
+    pub(crate) fn settle_probe(&mut self, generation: u64, result: &Result<Value, HttpError>) -> Vec<Held> {
+        self.settle_probe_at(generation, result, crate::ids::now_ms())
+    }
+
+    pub(crate) fn settle_probe_at(
+        &mut self,
+        generation: u64,
+        result: &Result<Value, HttpError>,
+        now_ms: f64,
+    ) -> Vec<Held> {
+        if generation != self.probe_generation || !self.probing {
+            log::info!("[app] ignored a superseded relay plaintext probe answer");
+            self.learn(result);
+            return Vec::new();
+        }
+        self.settle_at(result, now_ms)
+    }
+
+    /// A media reply (`/fs/raw`, the image proxy): its `E2EE_ONLY` refusal settles the route.
+    pub(crate) fn learn_media(&mut self, result: &Result<Vec<u8>, HttpError>) {
+        if let Err(err) = result {
+            self.learn(&Err(err.clone()));
+        }
     }
 
     pub(crate) fn settle_at(&mut self, result: &Result<Value, HttpError>, now_ms: f64) -> Vec<Held> {
@@ -292,10 +335,22 @@ pub(crate) fn admit<H: GatedHost>(host: &mut H, held: Held) {
         Admit::Hold { probe } => {
             if probe {
                 log::info!("[app] asking the relay whether it forwards plaintext HTTP");
-                host.send_request(HttpRequest::get("/health"), Fetch::RelayPlaintextProbe);
+                let generation = host.gate().probe_generation();
+                host.send_request(HttpRequest::get("/health"), Fetch::RelayPlaintextProbe(generation));
             }
         }
     }
+}
+
+/// Learn from media replies before the app sees them; each key and result is kept.
+pub(crate) fn receive_media<H: GatedHost>(
+    host: &mut H,
+    media: Vec<crate::host::MediaFetched>,
+) -> Vec<crate::host::MediaFetched> {
+    for (_, result) in &media {
+        host.gate().learn_media(result);
+    }
+    media
 }
 
 /// A fleet list's verdict for the live route (`PlaintextGate::fleet_update`).
@@ -322,8 +377,8 @@ pub(crate) fn receive<H: GatedHost>(
 ) -> Vec<crate::host::Fetched> {
     let mut released = Vec::new();
     fetched.retain(|(tag, result)| {
-        if *tag == Fetch::RelayPlaintextProbe {
-            released.extend(host.gate().settle(result));
+        if let Fetch::RelayPlaintextProbe(generation) = *tag {
+            released.extend(host.gate().settle_probe(generation, result));
             false
         } else {
             host.gate().learn(result);

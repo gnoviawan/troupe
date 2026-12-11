@@ -9,9 +9,12 @@ use serde_json::Value;
 
 use crate::State;
 use crate::settings_troupe_connect_api::{
-    ConnectApiError, ConnectControlAsk, OAUTH_POLL_INTERVAL_S, OAUTH_POLL_MAX_S, OAuthPollState,
-    encode_component, save_persisted_session,
+    ConnectApiError, ConnectControlAsk, OAUTH_POLL_INTERVAL_S, OAUTH_POLL_MAX_S, OAUTH_TIMEOUT,
+    OAuthPollState, encode_component, save_persisted_session,
 };
+
+const OAUTH_TICKET_EXPIRED_MESSAGE: &str =
+    "The GitHub sign-in ticket expired before the browser opened. Try signing in again.";
 
 impl State {
     /// A sign-in finished: replies still out for any earlier session (its fleet, its
@@ -172,13 +175,22 @@ impl State {
                 }
             }
             ConnectControlAsk::Logout => {
-                // Local sign-out already happened; record the failure without the token or body.
-                if let Err(err) = result {
-                    log::warn!(
+                // Record a failure without the token or body.
+                match result {
+                    Err(err) => log::warn!(
                         "[troupe-connect] logout request failed: status={} code={}",
                         err.status,
                         err.code.as_deref().unwrap_or("none")
-                    );
+                    ),
+                    Ok(_) if self.troupe_connect.sign_out_unconfirmed => {
+                        // The server revoked the token: the copy this device could not delete
+                        // no longer signs anyone in.
+                        log::info!("[troupe-connect] logout confirmed; finishing a sign-out whose local delete failed");
+                        self.troupe_connect.sign_out_unconfirmed = false;
+                        self.troupe_connect_clear_session_state();
+                        self.troupe_connect.model.clear_error();
+                    }
+                    Ok(_) => {}
                 }
             }
             ConnectControlAsk::StartOAuthPoll {
@@ -208,12 +220,21 @@ impl State {
                             return;
                         };
                         let now_ms = crate::ids::now_ms() as u64;
-                        let server_ttl_s = value
-                            .get("expiresAtMs")
-                            .and_then(Value::as_u64)
-                            .and_then(|exp| exp.checked_sub(now_ms))
-                            .map(|ms| (ms as f64 / 1_000.0).clamp(5.0, OAUTH_POLL_MAX_S))
-                            .unwrap_or(OAUTH_POLL_MAX_S);
+                        // An absent expiry gets the client's budget; a known one is kept as
+                        // is, and a ticket already expired never opens the browser.
+                        let server_ttl_s = match value.get("expiresAtMs").and_then(Value::as_u64) {
+                            None => OAUTH_POLL_MAX_S,
+                            Some(exp) if exp <= now_ms => {
+                                log::warn!("[troupe-connect] the GitHub sign-in ticket expired before the browser opened");
+                                self.troupe_connect.model.record_failure(
+                                    Some(OAUTH_TIMEOUT),
+                                    OAUTH_TICKET_EXPIRED_MESSAGE,
+                                    None,
+                                );
+                                return;
+                            }
+                            Some(exp) => ((exp - now_ms) as f64 / 1_000.0).min(OAUTH_POLL_MAX_S),
+                        };
                         let base = normalize_connect_url(&connect_url);
                         self.troupe_connect.pending_open_url = Some(format!(
                             "{base}/v1/auth/github/start?poll_ticket={}",
@@ -311,6 +332,8 @@ impl State {
                             .retain(|r| r.request_id != request_id);
                         self.troupe_connect.approval_codes.remove(&request_id);
                         self.troupe_connect.model.clear_error();
+                        // Fleet reads still out were taken before the approval.
+                        self.troupe_connect.fleet_floor = self.troupe_connect.fleet_seq + 1;
                         self.troupe_connect_fetch_control_plane();
                     }
                     Err(err) => self.troupe_connect.model.record_failure(
@@ -345,8 +368,17 @@ impl State {
                     ),
                 }
             }
-            ConnectControlAsk::MintHostGrant { seq, host_id } => {
+            ConnectControlAsk::MintHostGrant {
+                seq,
+                host_id,
+                generation,
+            } => {
                 if seq != self.troupe_connect.switch_seq {
+                    return;
+                }
+                if generation != self.troupe_connect.model.sign_in_generation {
+                    log::info!("[troupe-connect] dropped a computer grant from an ended Connect session");
+                    self.troupe_connect_abort_switch("the Connect session ended");
                     return;
                 }
                 match result {
@@ -362,11 +394,12 @@ impl State {
                                 "Failed to connect to computer",
                                 "Troupe Connect did not return a valid enrollment grant.",
                             );
-                            self.troupe_connect.cross_host_intent = None;
+                            self.troupe_connect_abort_switch("no grant in the reply");
                             return;
                         };
+                        let expires_at_ms = value.get("expiresAtMs").and_then(Value::as_u64);
                         let device = self.troupe_connect_device_auth();
-                        device.set_connect_grant(&host_id, Some(grant.to_owned()));
+                        device.set_connect_grant_until(&host_id, Some(grant.to_owned()), expires_at_ms);
                         self.troupe_connect_finish_host_switch(&host_id, device);
                     }
                     Err(err) => {
@@ -376,7 +409,7 @@ impl State {
                             err.details.as_ref(),
                         );
                         self.toast_error("Failed to connect to computer", &err.message);
-                        self.troupe_connect.cross_host_intent = None;
+                        self.troupe_connect_abort_switch("the grant request failed");
                     }
                 }
             }

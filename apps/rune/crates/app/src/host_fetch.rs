@@ -112,7 +112,7 @@ pub enum Fetch {
     HostHealth,
     /// `GET /health` asking a relay whether it forwards plaintext HTTP. Answered inside
     /// [`Host::fetched`]; the app never sees it.
-    RelayPlaintextProbe,
+    RelayPlaintextProbe(u64),
     /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
     McpIcons(String),
 }

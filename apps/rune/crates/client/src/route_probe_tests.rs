@@ -377,3 +377,35 @@ fn webcrypto_pending_signature_completes_before_sealing_e2ee_relay_authenticate(
     assert!(debug_str.contains("[REDACTED]"));
     assert!(!debug_str.contains("enrolled-cred-99"));
 }
+
+fn authenticated_with(extra: Value) -> ProbeSuccess {
+    let mut probe = RouteProbe::new(config(json!({"version":2})));
+    start(&mut probe);
+    probe.step(text(1, challenge("host-1", "spki-1")), 0.1);
+    let mut payload = json!({
+        "host":{"id":"host-1","displayName":"Host","publicSpki":"spki-1","generation":1},
+        "device":{"id":"dev-1","approval":"pending"}
+    });
+    if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
+        p.extend(e.clone());
+    }
+    let reply = json!({ "id":"route-probe-authenticate", "ok":true, "payload": payload }).to_string();
+    let fx = probe.step(text(1, reply), 0.2).into_iter().collect::<Vec<_>>();
+    let Effect::Output(Output::Authenticated(success)) = fx.into_iter().next().expect("output") else {
+        panic!("probe authenticated")
+    };
+    success
+}
+
+#[test]
+fn a_pending_approval_code_survives_route_adoption_and_stays_out_of_debug() {
+    let success = authenticated_with(json!({ "approvalCode": "482913" }));
+    assert_eq!(success.approval_code.as_deref(), Some("482913"));
+    assert!(!format!("{success:?}").contains("482913"), "the code is redacted in Debug");
+    let replayed = crate::raced_ws::authenticated_payload(&success);
+    assert_eq!(replayed["approvalCode"], json!("482913"), "the racer's synthetic reply keeps it");
+
+    let success = authenticated_with(json!({}));
+    assert_eq!(success.approval_code, None);
+    assert!(crate::raced_ws::authenticated_payload(&success).get("approvalCode").is_none());
+}

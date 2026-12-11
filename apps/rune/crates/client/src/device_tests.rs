@@ -467,3 +467,25 @@ mod native {
         assert_eq!(store.load("host-alpha").and_then(|r| r.credential), Some("cred-alpha".into()));
     }
 }
+
+#[test]
+fn an_expired_connect_grant_counts_as_absent_so_a_retry_mints_again() {
+    let auth = DeviceAuth::new(Arc::new(MemoryDeviceStore::new()));
+    auth.set_connect_grant_until("host-1", Some("grant-1".into()), Some(1_000));
+    assert!(auth.has_connect_grant_at("host-1", 999));
+    assert!(!auth.has_connect_grant_at("host-1", 1_000), "past expiresAtMs the grant is gone");
+    assert!(!auth.has_connect_grant_at("host-1", 0), "and it was dropped, not just hidden");
+
+    auth.set_connect_grant("host-2", Some("grant-2".into()));
+    assert!(auth.has_connect_grant_at("host-2", u64::MAX), "a grant without an expiry stays");
+}
+
+#[test]
+fn cancelling_device_auth_for_a_host_drops_its_connect_grant_only() {
+    let auth = DeviceAuth::new(Arc::new(MemoryDeviceStore::new()));
+    auth.set_connect_grant("host-1", Some("grant-1".into()));
+    auth.set_connect_grant("host-2", Some("grant-2".into()));
+    auth.clear_host("host-1");
+    assert!(!auth.has_connect_grant("host-1"), "the grant was bound to the cleared key");
+    assert!(auth.has_connect_grant("host-2"));
+}
