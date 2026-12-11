@@ -423,10 +423,11 @@ impl State {
             let (make_worktree, base_branch) = match self.project_of(&chat_host) {
                 Some(project) => {
                     let (pick, _) = self.start_pick(session, &project);
-                    if pick.mode == Mode::New {
-                        (true, pick.base)
-                    } else {
-                        (false, None)
+                    match (&target_repo, pick.mode == Mode::New) {
+                        (_, false) => (false, None),
+                        // `launchBaseBranch`: the picked base names a branch of the open project.
+                        (Some(repo), true) => (true, Some(repo.default_branch.clone()).filter(|b| !b.is_empty())),
+                        (None, true) => (true, pick.base),
                     }
                 }
                 None => (false, None),
@@ -492,8 +493,9 @@ impl State {
                 return StartSend::Blocked;
             }
             let (pick, _) = self.start_pick(session, &project);
+            // `launchBaseBranch`: the picked base names a branch of the open project, not the repo.
             let (make_worktree, worktree_base) = if pick.mode == Mode::New {
-                (true, pick.base)
+                (true, Some(target_repo.default_branch.clone()).filter(|b| !b.is_empty()))
             } else {
                 (false, None)
             };

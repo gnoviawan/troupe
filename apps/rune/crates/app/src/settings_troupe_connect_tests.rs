@@ -933,3 +933,102 @@ fn oauth_poll_reply_landing_after_the_deadline_times_out_instead_of_signing_in()
         Some("GitHub sign-in timed out in browser.")
     );
 }
+
+fn pick_new_worktree_on_alpha(s: &mut crate::State, base: &str) {
+    s.worktrees.picks.insert(
+        "p-a".into(),
+        crate::worktree_launch::LaunchPick {
+            touched: true,
+            mode: ui::composer::view::Mode::New,
+            base: Some(base.into()),
+            ..Default::default()
+        },
+    );
+}
+
+fn with_remote_fleet_target(s: &mut crate::State) {
+    let dev_key = client::device::generate_device_key().unwrap();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.troupe_connect.model.fleet_hosts = vec![FleetHostRecord {
+        host_id: "host-remote-3".into(),
+        display_name: "Remote Box".into(),
+        public_spki: dev_key.public_spki,
+        e2ee_only: true,
+        online: true,
+        relay_connected: true,
+        last_seen_at_ms: 100,
+        managed_hostname: None,
+        routes: vec![Route {
+            kind: RouteKind::Relay,
+            url: "https://connect.usetroupe.dev".into(),
+            source: RouteSource::Advertised,
+        }],
+        repos: vec![],
+    }];
+    s.troupe_connect.model.composer_target_host_id = Some("host-remote-3".into());
+}
+
+#[test]
+fn a_launch_into_a_target_repo_bases_its_new_worktree_on_the_repo_default_branch() {
+    let mut s = ready();
+    pick_new_worktree_on_alpha(&mut s, "feature-x");
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/new-service"));
+    let host_a = Host::Launcher("p-a".into());
+    s.draft_mut(&host_a).edit.insert("scaffold the API endpoint");
+    s.composer_send(&host_a);
+
+    let prep = s.troupe_connect.pending_repo_prep.clone().expect("repo prep started");
+    assert!(prep.make_worktree);
+    assert_eq!(
+        prep.worktree_base.as_deref(),
+        Some("main"),
+        "feature-x is a branch of the open project, not of acme/new-service"
+    );
+}
+
+#[test]
+fn a_cross_computer_launch_into_a_target_repo_hands_off_the_repo_default_branch() {
+    let mut s = ready();
+    pick_new_worktree_on_alpha(&mut s, "feature-x");
+    with_remote_fleet_target(&mut s);
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/new-service"));
+    let host_a = Host::Launcher("p-a".into());
+    s.draft_mut(&host_a).edit.insert("deploy on remote");
+    s.composer_send(&host_a);
+
+    let intent = s.troupe_connect.cross_host_intent.clone().expect("handed off");
+    assert!(intent.make_worktree);
+    assert_eq!(intent.base_branch.as_deref(), Some("main"));
+}
+
+#[test]
+fn an_empty_chat_first_send_into_a_target_repo_bases_its_worktree_on_the_repo_default_branch() {
+    let mut s = ready();
+    s.install_chat(
+        "chat-old",
+        json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }),
+    );
+    s.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
+    s.composer.launched.insert(
+        "chat-old".into(),
+        crate::composer::Launched { project_id: "p-a".into(), cwd: "/w/alpha".into() },
+    );
+    s.chat.start_morph.borrow_mut().insert("chat-old".into(), Morph::Start);
+    s.worktrees.start_picks.insert(
+        "chat-old".into(),
+        crate::chat_start_pick::StartPick {
+            mode: ui::composer::view::Mode::New,
+            base: Some("feature-x".into()),
+            base_picked: true,
+            ..Default::default()
+        },
+    );
+    s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/beta"));
+    let chat_host = Host::Chat("chat-old".into());
+    s.draft_mut(&chat_host).edit = TextEdit::new("hello beta");
+    s.composer_send(&chat_host);
+
+    let prep = s.troupe_connect.pending_repo_prep.clone().expect("repo prep started");
+    assert!(prep.make_worktree);
+    assert_eq!(prep.worktree_base.as_deref(), Some("main"));
+}

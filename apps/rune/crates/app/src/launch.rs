@@ -152,9 +152,12 @@ impl State {
                 Some(agent) => (Some(agent.id.clone()), Some(agent.name.clone())),
                 None => (None, None),
             };
-            let (make_worktree, base_branch) = match self.launch_checkout(project_id) {
-                Ok(crate::worktree_launch::Checkout::New(base)) => (true, Some(base)),
-                _ => (false, None),
+            let (make_worktree, base_branch) = match &target_repo {
+                Some(repo) => self.target_repo_checkout(project_id, repo),
+                None => match self.launch_checkout(project_id) {
+                    Ok(crate::worktree_launch::Checkout::New(base)) => (true, Some(base)),
+                    _ => (false, None),
+                },
             };
             let draft = self.draft_mut(host);
             draft.edit.clear();
@@ -188,14 +191,7 @@ impl State {
         };
 
         if let Some(repo) = target_repo {
-            let (make_worktree, worktree_base) = match self.launch_checkout(project_id) {
-                Ok(crate::worktree_launch::Checkout::New(base)) => (true, Some(base)),
-                Ok(_) => (false, None),
-                Err(why) => {
-                    self.toast_error(&why, "");
-                    return;
-                }
-            };
+            let (make_worktree, worktree_base) = self.target_repo_checkout(project_id, &repo);
             self.clear_failed_launch_card(project_id);
             self.troupe_connect.model.composer_target_repo = None;
             self.composer.launch_seq += 1;
@@ -315,6 +311,20 @@ impl State {
         self.composer.launch_chats = None;
         self.open_launched_chat(session_id, launch);
         true
+    }
+
+    /// `launchBaseBranch`: a launch into a GitHub target repo makes a worktree when the
+    /// Workspace pick says New worktree, based on the target's default branch. The branch
+    /// picker lists the open project's branches, so its pick belongs to another repository.
+    pub(crate) fn target_repo_checkout(
+        &self,
+        project_id: &str,
+        repo: &model::connect::ConnectRemoteRepo,
+    ) -> (bool, Option<String>) {
+        if project_id == QUICK || self.effective_pick(project_id).0 != ui::composer::view::Mode::New {
+            return (false, None);
+        }
+        (true, Some(repo.default_branch.clone()).filter(|b| !b.is_empty()))
     }
 
     /// Starts the launch's agent once its checkout is ready.
