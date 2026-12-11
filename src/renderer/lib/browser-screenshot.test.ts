@@ -14,7 +14,7 @@ vi.mock('@/lib/composer-attachments-io', () => ({
 import {
   computeCropSourceRect,
   copyBase64PngToClipboard,
-  formatBatchAnnotationsForChat
+  formatAnnotationsForClipboard
 } from './browser-screenshot'
 import { normalizeBrowserInputUrl } from './browser-url'
 
@@ -45,9 +45,9 @@ describe('computeCropSourceRect', () => {
   })
 })
 
-describe('formatBatchAnnotationsForChat', () => {
+describe('formatAnnotationsForClipboard', () => {
   it('includes guide metadata, delta, and persisted cropPath when available', () => {
-    const md = formatBatchAnnotationsForChat('http://localhost:3000', [
+    const md = formatAnnotationsForClipboard('http://localhost:3000', [
       {
         id: 'ann-1',
         num: 1,
@@ -68,7 +68,7 @@ describe('formatBatchAnnotationsForChat', () => {
   })
 
   it('renders gapPx for ruler measurement annotations', () => {
-    const md = formatBatchAnnotationsForChat('http://localhost:3000', [
+    const md = formatAnnotationsForClipboard('http://localhost:3000', [
       {
         id: 'ann-2',
         num: 1,
@@ -81,6 +81,52 @@ describe('formatBatchAnnotationsForChat', () => {
       }
     ])
     expect(md).toContain('[Ruler vertical 24px]')
+  })
+
+  it('copies placed ruler guides without comments, plus spacing between parallel guides', () => {
+    const md = formatAnnotationsForClipboard(
+      'http://localhost:3000',
+      [],
+      [
+        { id: 'g1', axis: 'vertical', positionPx: 32, commented: false },
+        {
+          id: 'g2',
+          axis: 'vertical',
+          positionPx: 120,
+          deltaPx: -4,
+          targetSelector: 'main > h1',
+          commented: false
+        },
+        { id: 'g3', axis: 'horizontal', positionPx: 64, commented: false }
+      ]
+    )
+    expect(md).toContain('Page annotations (3 items)')
+    expect(md).toContain('Ruler guides:')
+    expect(md).toContain('1. [Guide vertical x = 32px]')
+    expect(md).toContain('2. [Guide vertical x = 120px] near `main > h1` (-4px off)')
+    expect(md).toContain('3. [Guide horizontal y = 64px]')
+    expect(md).toContain('- x 32px → 120px: 88px')
+  })
+
+  it('does not list a commented guide twice', () => {
+    const md = formatAnnotationsForClipboard(
+      'http://localhost:3000',
+      [
+        {
+          id: 'ann-1',
+          num: 1,
+          kind: 'guide',
+          element: 'Vertical guide',
+          elementPath: 'Vertical guide',
+          comment: 'Align here',
+          axis: 'vertical',
+          positionPx: 40
+        }
+      ],
+      [{ id: 'g1', axis: 'vertical', positionPx: 40, commented: true }]
+    )
+    expect(md).toContain('Page annotations (1 item)')
+    expect(md).not.toContain('Ruler guides:')
   })
 })
 

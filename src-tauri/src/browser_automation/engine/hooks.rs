@@ -139,6 +139,8 @@ pub async fn close(webview: &Webview) {
         super::webview2::observe::release_tab(&label);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         super::file_chooser::release_tab(&label);
+        #[cfg(target_os = "macos")]
+        super::wkwebview::url_watch::release_tab(&label);
     });
     let _ = webview.close();
     let (tx, rx) = oneshot::channel::<()>();

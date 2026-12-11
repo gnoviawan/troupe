@@ -64,6 +64,9 @@ impl State {
     /// `deleteHistorySession`: the agent forgets the session when it can,
     /// then the durable history goes, and only then the chat.
     pub(crate) fn delete_history_session(&mut self, session_id: String, fx: &mut Vec<Effect>) {
+        // An open in flight stops at its next step, so its late answer cannot bring back a
+        // chat the index never held (`invalidateSessionReopen` at the delete's start).
+        self.invalidate_session_reopen(&session_id);
         self.book
             .host_reports
             .retain(|(reported, _), _| *reported != session_id);

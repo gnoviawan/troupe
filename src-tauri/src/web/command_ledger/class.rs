@@ -212,6 +212,18 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("kill_agent", CommandClass::idempotent()),
     ("list_agents", CommandClass::read()),
     ("authenticate", CommandClass::read()),
+    ("get_auth_status", CommandClass::read()),
+    // The reply carries the one-time plaintext pairing code, so not even a
+    // receipt may retain it; the redemption itself remains single-use.
+    ("pairing.create", CommandClass::command(Replay::Never)),
+    ("push.config", CommandClass::read()),
+    ("push.subscribe", CommandClass::idempotent()),
+    ("push.unsubscribe", CommandClass::idempotent()),
+    ("devices.list", CommandClass::read()),
+    ("devices.revoke", CommandClass::idempotent()),
+    // The approval comparison code must not be retained even in a receipt.
+    ("devices.approve", CommandClass::command(Replay::Never)),
+    ("devices.reject", CommandClass::idempotent()),
     (
         "authenticate_agent",
         CommandClass::command(Replay::ReceiptOnly),
@@ -232,6 +244,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("recover_session_snapshot", CommandClass::read()),
     ("get_session_cursor", CommandClass::read()),
     ("get_session_payload_tail", CommandClass::read()),
+    ("get_session_payload_before", CommandClass::read()),
     ("list_acp_catalog", CommandClass::read()),
     ("set_catalog_opt_in", CommandClass::idempotent()),
     ("fetch_acp_registry_snapshot", CommandClass::read()),
@@ -254,6 +267,10 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("store_read", CommandClass::read()),
     ("store_write", CommandClass::idempotent()),
     ("store_delete", CommandClass::idempotent()),
+    // Write operation (Requirement::Write in capabilities.rs); naturally
+    // idempotent via the host's single-claim marker, and kept out of the ledger
+    // because the payload carries `legacyToken`.
+    ("store_migrate_legacy_device", CommandClass::idempotent()),
     ("add_project", CommandClass::idempotent()),
     ("update_project", CommandClass::idempotent()),
     ("remove_project", CommandClass::idempotent()),
@@ -300,6 +317,12 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("listeners_set_lan", CommandClass::idempotent()),
     ("listeners_set_tunnel", CommandClass::idempotent()),
     ("listeners_rotate_token", CommandClass::command(Replay::ReceiptOnly)),
+    ("connect.status", CommandClass::read()),
+    ("connect.link", CommandClass::idempotent()),
+    ("connect.unlink", CommandClass::idempotent()),
+    ("connect.settings", CommandClass::idempotent()),
+    ("connect.github_repos", CommandClass::read()),
+    ("projects.ensure_repo", CommandClass::command(Replay::Payload)),
 ];
 
 /// The class of a `/ws` request type; `None` for a type the host does not
@@ -319,7 +342,9 @@ pub fn class_of(request_type: &str) -> Option<(&'static str, CommandClass)> {
 /// The payload fields that identify WHAT a request of this type acts on:
 /// entity names only (dotted paths reach into objects). Never args, env, text,
 /// urls, tokens or any other content, so a fingerprint derives from nothing
-/// secret.
+/// secret. The one url is `projects.ensure_repo`'s `cloneBaseUrl`: it names
+/// which Git host the repository lives on, and a url carrying credentials is
+/// refused before any clone.
 fn identifying_fields(request_type: &str) -> &'static [&'static str] {
     match request_type {
         "create_session" => &["agentId", "cwd", "projectId", "kind"],
@@ -368,6 +393,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["request.connectionId", "request.remotePath"]
         }
         "sftp_rename" => &["request.connectionId", "request.oldPath", "request.newPath"],
+        "projects.ensure_repo" => &["repoFullName", "baseBranch", "createWorktree", "cloneBaseUrl"],
         _ => &[],
     }
 }

@@ -3,6 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolCall, ToolCallStatus } from '@/lib/acp-api'
 import { ToolCallCard } from './ToolCallCard'
 
+const mcpIcons = vi.hoisted(() => ({
+  byId: (_id: string): string | undefined => undefined,
+  byName: (_name: string): string | undefined => undefined
+}))
+
+vi.mock('@/hooks/use-mcp-server-icons', () => ({
+  useMcpServerIcons: () => mcpIcons
+}))
+
 vi.mock('framer-motion', async () => {
   const actual = await vi.importActual<typeof import('framer-motion')>('framer-motion')
   return {
@@ -441,5 +450,122 @@ describe('ToolCallCard read results', () => {
       'plaintext'
     )
     expect(container.querySelector('pre span')).toBeNull()
+  })
+})
+
+describe('ToolCallCard MCP tools', () => {
+  const mcp = (partial: Partial<ToolCall>): ToolCall => ({
+    toolCallId: 'mcp-1',
+    title: 'troupe: subagent_list_agents',
+    kind: 'other',
+    status: 'completed',
+    ...partial
+  })
+
+  it('uses the GitHub logo on a GitHub tool row even when a host icon exists', () => {
+    mcpIcons.byName = () => 'data:image/png;base64,QQ'
+    const { container } = render(<Card toolCall={mcp({ title: 'mcp__github__create_issue' })} />)
+    expect(container.querySelector('[data-connector-logo="github"]')).not.toBeNull()
+    expect(container.querySelector('[data-mcp-icon]')).toBeNull()
+    mcpIcons.byName = () => undefined
+  })
+
+  it('uses the server icon for another MCP server and keeps the plug for a miss', () => {
+    mcpIcons.byName = (name) => (name === 'wonder' ? 'data:image/png;base64,QQ' : undefined)
+    const { container, rerender } = render(
+      <Card toolCall={mcp({ title: 'mcp__wonder__get_element_tree' })} />
+    )
+    expect(screen.getByText('wonder')).toBeInTheDocument()
+    expect(container.querySelector('[data-mcp-icon="wonder"]')).toHaveAttribute(
+      'src',
+      'data:image/png;base64,QQ'
+    )
+    expect(container.querySelector('[data-termul-icon="Plug"]')).not.toBeInTheDocument()
+    mcpIcons.byName = () => undefined
+    rerender(<Card toolCall={mcp({ title: 'mcp__wonder__get_element_tree' })} />)
+    expect(container.querySelector('[data-termul-icon="Plug"]')).toBeInTheDocument()
+  })
+
+  it('titles a Troupe tool in words with its own icon', () => {
+    const { container } = render(
+      <Card
+        toolCall={mcp({ title: 'mcp__troupe__ask_user', rawInput: { question: 'Which branch?' } })}
+      />
+    )
+    expect(screen.getByText('Asked')).toBeInTheDocument()
+    expect(screen.getByText('Which branch?')).toBeInTheDocument()
+    expect(screen.queryByText(/mcp__troupe__ask_user/)).not.toBeInTheDocument()
+    expect(container.querySelector('[data-termul-icon="HelpCircle"]')).toBeInTheDocument()
+  })
+
+  it('keeps an answered ask_user question and its answers on the row', () => {
+    render(
+      <Card
+        toolCall={mcp({
+          title: 'mcp__troupe__ask_user',
+          rawInput: { question: 'Which branch?' },
+          rawOutput: [
+            { type: 'text', text: '{"answers":["main"],"free_text":"and dev","cancelled":false}' }
+          ]
+        })}
+      />
+    )
+    expect(screen.getByText('Which branch?')).toBeInTheDocument()
+    const answer = screen.getByTestId('ask-user-answer')
+    expect(answer).toHaveTextContent('Answered main, and dev')
+  })
+
+  it('says a dismissed ask_user was dismissed, and shows nothing while it waits', () => {
+    const result = '{"answers":[],"free_text":null,"cancelled":true}'
+    const { rerender } = render(
+      <Card
+        toolCall={mcp({
+          title: 'mcp__troupe__ask_user',
+          status: 'in_progress',
+          rawInput: { question: 'Go?' }
+        })}
+      />
+    )
+    expect(screen.queryByTestId('ask-user-answer')).not.toBeInTheDocument()
+    rerender(
+      <Card
+        toolCall={mcp({
+          title: 'mcp__troupe__ask_user',
+          rawInput: { question: 'Go?' },
+          rawOutput: result
+        })}
+      />
+    )
+    expect(screen.getByTestId('ask-user-answer')).toHaveTextContent('Dismissed')
+  })
+
+  it('pretty-prints a JSON text result in the monospace result box', () => {
+    const { container } = render(
+      <Card
+        toolCall={mcp({
+          content: [
+            { type: 'content', content: { type: 'text', text: '{"agents":[{"id":"codex"}]}' } }
+          ]
+        })}
+      />
+    )
+    fireEvent.click(screen.getByRole('button'))
+    const block = container.querySelector('pre')
+    expect(block?.textContent).toBe('{\n  "agents": [\n    {\n      "id": "codex"\n    }\n  ]\n}')
+  })
+
+  it('keeps a command output that happens to be JSON as the command printed it', () => {
+    const { container } = render(
+      <Card
+        toolCall={mcp({
+          title: 'Run',
+          kind: 'execute',
+          content: [{ type: 'content', content: { type: 'text', text: '{"a":1}' } }]
+        })}
+      />
+    )
+    fireEvent.click(screen.getByRole('button'))
+    expect(container.querySelector('pre')).not.toBeInTheDocument()
+    expect(screen.getByText('{"a":1}')).toBeInTheDocument()
   })
 })

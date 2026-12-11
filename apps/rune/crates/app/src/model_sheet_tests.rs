@@ -23,8 +23,8 @@ fn phone_chat() -> Runtime<State> {
 /// The same chat on the agent config `claude`.
 fn phone_chat_on(claude: &str) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.agents_loaded(Some(json!([
         { "id": claude, "name": "Claude", "command": "claude-acp" },
         { "id": "gemini", "name": "Gemini", "command": "gemini-acp" },
@@ -36,7 +36,7 @@ fn phone_chat_on(claude: &str) -> Runtime<State> {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None, worktree: None,
+            worktree_progress: None, worktree: None, handoff: None, replaces: None,
             config_id: claude.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },

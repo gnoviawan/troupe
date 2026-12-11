@@ -52,6 +52,26 @@ fn register_returns_valid_port_token_provisional() {
 }
 
 #[test]
+fn dropping_the_server_stops_its_listener() {
+    let server = HostPlanServer::start(vec![], None);
+    let port = server.port();
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    assert!(crate::host_perimeter::is_owned_port(port));
+
+    drop(server);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "port {port} still accepts after the server dropped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!crate::host_perimeter::is_owned_port(port));
+}
+
+#[test]
 fn unbound_call_is_rejected_before_bind() {
     // Before `bind_session` is called, the real session_id is unknown — a
     // call arriving in that window is rejected (the agent can't legally

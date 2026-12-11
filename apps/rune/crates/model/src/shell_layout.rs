@@ -69,16 +69,18 @@ pub enum Tab {
     Explorer,
     Changes,
     Github,
+    Notes,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Explorer, Tab::Changes, Tab::Github];
+    pub const ALL: [Tab; 4] = [Tab::Explorer, Tab::Changes, Tab::Github, Tab::Notes];
 
     fn parse(value: &Value) -> Option<Tab> {
         match value.as_str()? {
             "explorer" => Some(Tab::Explorer),
             "changes" => Some(Tab::Changes),
             "github" => Some(Tab::Github),
+            "notes" => Some(Tab::Notes),
             _ => None,
         }
     }
@@ -89,6 +91,7 @@ impl Tab {
             Tab::Explorer => "Explorer",
             Tab::Changes => "Changes",
             Tab::Github => "GitHub",
+            Tab::Notes => "Notes",
         }
     }
 }

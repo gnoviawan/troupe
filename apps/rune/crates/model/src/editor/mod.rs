@@ -18,6 +18,7 @@ pub mod html_preview;
 pub mod images;
 pub mod markdown;
 pub mod media;
+pub mod outline;
 
 /// A draft the record kept for a file.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,6 +226,9 @@ pub enum Event {
     ResolveDraft { path: String, keep_draft: bool },
     /// "Reload" after a refused save: read the disk version again.
     Reload { path: String },
+    /// A filesystem watch read the file again. A clean buffer takes the disk text. A dirty
+    /// buffer, a draft conflict, or a failed read stays as it is.
+    Refreshed { path: String, result: Result<Read, (String, String)> },
     /// "Overwrite" after a refused save: write without a precondition.
     Overwrite { path: String },
     /// The file read back after a write whose reply was lost: its text, or `None` when the
@@ -351,6 +355,24 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             doc.external_conflict = false;
             doc.load = Load::Loading;
             vec![Effect::Read { path }]
+        }
+        Event::Refreshed { path, result } => {
+            let Some(doc) = docs.docs.get_mut(&path) else {
+                return Vec::new();
+            };
+            if doc.is_dirty() || doc.draft_conflict.is_some() || doc.saving.is_some() || doc.load == Load::Loading {
+                return Vec::new();
+            }
+            match result {
+                Ok(read) => {
+                    doc.external_conflict = false;
+                    doc.load = Load::Loading;
+                    load(doc, read)
+                }
+                Err((code, message)) => {
+                    vec![log(Level::Warn, format!("editor refresh of {} failed ({code}): {message}", name(&path)))]
+                }
+            }
         }
         Event::Close { path } => {
             docs.docs.remove(&path);

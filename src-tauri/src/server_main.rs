@@ -38,6 +38,21 @@ use termul_manager_lib::{
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
+fn effective_bind_mode_for_start(
+    setup_required: bool,
+    host_explicit: bool,
+    configured: Option<BindMode>,
+) -> Option<BindMode> {
+    if setup_required && !host_explicit {
+        Some(BindMode::All)
+    } else {
+        configured
+    }
+}
+
+#[cfg(test)]
+mod server_main_tests;
+
 fn main() -> ExitCode {
     // Marks this process as the headless server. Windows agent spawns read it
     // to hide browser login (`NO_BROWSER=1`). Desktop builds never set it.
@@ -82,6 +97,16 @@ fn main() -> ExitCode {
         init_tracing();
         return termul_manager_lib::server_qr::run(&raw_args[1..]);
     }
+    // `devices`: owner-only local trust administration. Like `qr`, this is a
+    // pre-bind control path and must not be parsed as server startup flags.
+    if raw_args.first().is_some_and(|arg| arg == "devices") {
+        init_tracing();
+        return termul_manager_lib::server_devices::run(&raw_args[1..]);
+    }
+    if raw_args.first().is_some_and(|arg| arg == "connect") {
+        init_tracing();
+        return termul_manager_lib::server_connect::run(&raw_args[1..]);
+    }
     // `--internal-mcp-plan-server`: self-spawned child of the host-injected
     // `plan` MCP tool. The agent spawns `current_exe()` with this flag
     // (the injected `McpServer::Stdio`); the child runs an rmcp MCP server over
@@ -91,6 +116,15 @@ fn main() -> ExitCode {
     // `spec-acp-host-todo-plan-tool.md`.
     if termul_manager_lib::host_mcp::is_child_invocation() {
         return ExitCode::from(termul_manager_lib::host_mcp::child::run() as u8);
+    }
+    // `--troupe-mcp <file>`: the Troupe MCP helper Rune desktop's launcher
+    // runs; relays stdio MCP to this host's local `/mcp`.
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(discovery_file) = termul_manager_lib::web::troupe_mcp::shim::invocation(&args) {
+            let code = termul_manager_lib::web::troupe_mcp::shim::run(&discovery_file);
+            return ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
     }
 
     // `openapi`: prints the API spec. Needs no state dir or config, so
@@ -134,6 +168,18 @@ fn main() -> ExitCode {
         }
     };
 
+    // Stable public tunnel flags belong to this binary's operator surface.
+    // Split them off and validate them before the shared server parser sees argv.
+    let (cli_tunnel_mode, raw_args) = match termul_manager_lib::TunnelMode::take_cli_args(raw_args) {
+        Ok(split) => split,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            eprintln!();
+            eprintln!("{}", usage());
+            return ExitCode::from(2);
+        }
+    };
+
     // Parse CLI BEFORE any tokio / app setup (AC2).
     let cfg = match ServerConfig::from_args(raw_args) {
         Ok(cfg) => cfg,
@@ -150,6 +196,11 @@ fn main() -> ExitCode {
     };
 
     init_tracing();
+    let remote_policy = termul_manager_lib::web::host_policy::load_at_startup();
+    info!(
+        policy = remote_policy.as_str(),
+        "troupe-server: administrator remote-access policy active"
+    );
     // Tracing is only live now, so removed-flag warnings queued during
     // `ServerConfig::from_args` are emitted here, one per flag.
     for warning in &cfg.deprecation_warnings {
@@ -181,12 +232,25 @@ fn main() -> ExitCode {
     // `/setup/apply` reply hands to the browser (`webAuthToken`). An
     // explicit --host keeps its choice.
     let state_dir = cfg.service_account_state_dir();
+    if let Some(mode) = cli_tunnel_mode {
+        if let Err(error) = mode.save(&state_dir) {
+            error!("troupe-server: tunnel configuration could not be saved: {error}");
+            eprintln!("troupe-server: {error}");
+            return ExitCode::from(1);
+        }
+        info!("troupe-server: public tunnel mode saved");
+    }
     let setup_required = cfg.setup_required();
-    let effective_bind_mode = if setup_required && !cfg.host_explicit {
-        Some(BindMode::All)
-    } else {
-        cfg.bind_mode()
-    };
+    let effective_bind_mode =
+        effective_bind_mode_for_start(setup_required, cfg.host_explicit, cfg.bind_mode());
+    if let Err(error) = termul_manager_lib::web::host_policy::ensure_bind_allowed(
+        remote_policy,
+        effective_bind_mode == Some(BindMode::All),
+    ) {
+        error!("troupe-server: administrator policy refused a non-loopback bind: {error}");
+        eprintln!("troupe-server: {error}");
+        return ExitCode::from(1);
+    }
     // The desktop app reaches its server over loopback only; remote access
     // is a separate, explicit opt-in. Refuse rather than widen the bind.
     if launch.desktop && (setup_required || effective_bind_mode != Some(BindMode::Localhost)) {
@@ -272,9 +336,6 @@ fn main() -> ExitCode {
                     );
                     warn_plaintext_transport();
                 }
-            }
-            if launch.desktop {
-                issue_host_local_credential(&auth, &data_paths.state_dir);
             }
             Some(auth)
         }
@@ -422,6 +483,10 @@ fn main() -> ExitCode {
             );
             tokio::task::spawn_blocking(desktop_mode::keychain_self_test);
         }
+        // MCP server icons (gh-2533) persist next to the catalog's icons.
+        termul_manager_lib::mcp_server_icon::init(
+            data_paths.state_dir.join("mcp-catalog").join("server-icons"),
+        );
         tokio::spawn(termul_manager_lib::mcp_catalog::McpCatalogService::run(
             data_paths.state_dir.join("mcp-catalog"),
         ));
@@ -532,6 +597,18 @@ fn main() -> ExitCode {
             &ws_relay,
             &tokio::runtime::Handle::current(),
         );
+        termul_manager_lib::thread_control::install(
+            &acp,
+            &ws_relay,
+            &tokio::runtime::Handle::current(),
+        );
+        // Rune desktop (`--desktop`) is a desktop host: like the Tauri app it
+        // serves Troupe MCP on its own fixed loopback port when it is on.
+        termul_manager_lib::web::troupe_mcp::control::install(
+            &cfg.service_account_state_dir(),
+            launch.desktop,
+        );
+        tokio::spawn(termul_manager_lib::web::troupe_mcp::control::sync());
         // Attach the permission and question rendezvous. The relay snapshots
         // `acp:permission_request` and `acp:question_request` events into them
         // (at-most-one per session, first-response-wins, TOCTOU). A ticket has
@@ -584,7 +661,6 @@ fn main() -> ExitCode {
             Arc::new(ProjectRegistry::new())
         };
         // `--browser-host`: agent browser tabs on a Chromium of this host.
-        #[cfg(unix)]
         if let Some(options) = launch.browser_host {
             if let Err(error) = termul_manager_lib::web::hosted_browser::install(
                 options,
@@ -597,10 +673,6 @@ fn main() -> ExitCode {
             {
                 warn!("troupe-server: browser host not started: {error}");
             }
-        }
-        #[cfg(not(unix))]
-        if launch.browser_host.is_some() {
-            warn!("troupe-server: --browser-host is not available on this OS yet");
         }
         // The MCP server list is one host-wide store value; a host that kept
         // one list per project file merges them into it once.
@@ -692,24 +764,6 @@ fn main() -> ExitCode {
             }
         }
     })
-}
-
-/// The Rune desktop app proves it runs on this host, as this user, by
-/// reading the owner-only credential file `web::host_local` writes here.
-fn issue_host_local_credential(
-    auth: &termul_manager_lib::web::auth::WebAuth,
-    state_dir: &Path,
-) {
-    match termul_manager_lib::web::host_local::issue(state_dir) {
-        Ok((credential, path)) => {
-            auth.set_host_local_credential(credential);
-            info!(
-                "troupe-server: host-local credential written to {}",
-                path.display()
-            );
-        }
-        Err(error) => warn!("troupe-server: no host-local clients this run: {error}"),
-    }
 }
 
 /// Durable plaintext-transport warning for gated public binds (AGENTS.md
@@ -1083,6 +1137,7 @@ USAGE:
     troupe-server [OPTIONS]
     troupe-server onboard          Guided setup + background launch
     troupe-server qr [OPTIONS]     Show a scannable QR code for connecting a phone
+    troupe-server devices <cmd>    List, approve, reject, revoke, or reset devices
     troupe-server openapi          Print the OpenAPI spec to stdout
     troupe-server --check-update   One-shot self-update
 
@@ -1135,6 +1190,17 @@ OPTIONS:
                                   pinning sessions and projects with their flags.
                                   [default: <state dir> resolution below]
 
+  Public tunnel:
+    --tunnel-name <ID>            Cloudflare named tunnel id or name. Requires
+                                  --tunnel-credentials and --tunnel-hostname.
+    --tunnel-credentials <FILE>   Cloudflare tunnel credentials JSON file.
+                                  The file contents are read only by cloudflared.
+    --tunnel-hostname <HOST>      Public hostname routed by the named tunnel;
+                                  the share URL is https://<HOST>.
+    --public-url <URL>            Externally-hosted HTTPS public URL. Must not
+                                  contain userinfo, a query or a fragment.
+                                  Cannot be combined with the named-tunnel flags.
+
   Tuning:
     --event-log-capacity <N>      Per-session event-log ring capacity.
                                   [default: 4096]
@@ -1184,7 +1250,7 @@ OPTIONS:
   Experimental:
     --browser-host                Serve the agent browser tool from a Chrome,
                                   Edge or Chromium on this host (headless,
-                                  driven over a pipe). Off by default. Tabs
+                                  driven over CDP). Off by default. Tabs
                                   cannot reach loopback or private addresses.
                                   [env: TROUPE_CHROMIUM_PATH picks the binary]
     --browser-host-allow-internal Let browser-host tabs reach loopback and
@@ -1194,7 +1260,7 @@ OPTIONS:
     --experimental-rune-client    Serve the Rune web client preview at /rune/
                                   even when TROUPE_EXPERIMENTAL_RUNE_CLIENT is
                                   false. The client is on whenever a bundle
-                                  exists (--rune-web-dir, or the one a nightly
+                                  exists (--rune-web-dir, or the one a release
                                   build embeds); /?ui=rune then switches this
                                   device to it and /?ui=react switches back.
                                   [env: TROUPE_EXPERIMENTAL_RUNE_CLIENT=true|1,
@@ -1269,6 +1335,9 @@ OPTIONS:
                                   Embeds #token=... when auth is active (TTY
                                   only; pass --no-token for non-TTY output).
                                   Run `troupe-server qr --help` for options.
+    devices <cmd>                 Manage paired remote devices through
+                                  owner-only local control. Run
+                                  `troupe-server devices --help` for options.
     openapi [OPTIONS]             Print the OpenAPI 3.1 spec to stdout.
                                   Default yaml; `--format json` for JSON.
                                   Needs no running server.

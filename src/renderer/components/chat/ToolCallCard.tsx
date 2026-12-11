@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from 'framer-motion'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { ConnectorLogo, connectorBrand } from '@/components/chat/composer/connector-logos'
 import {
   AlertCircle,
   Bot,
@@ -11,8 +12,12 @@ import {
   FileText,
   FolderInput,
   Globe,
+  HelpCircle,
+  MessageSquare,
+  Plug,
   Search,
   Shuffle,
+  Sparkles,
   TerminalSquare,
   Trash2,
   Wrench
@@ -21,6 +26,7 @@ import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { IconActionButton } from '@/components/ui/icon-action-button'
 import { ShimmerText } from '@/components/ui/shimmer-text'
 import { Spinner } from '@/components/ui/spinner'
+import { useMcpServerIcons } from '@/hooks/use-mcp-server-icons'
 import type { ContentBlock, DiffContent, ToolCall, ToolCallContent } from '@/lib/acp-api'
 import { resolveDiffLanguage } from '@/lib/diff-highlight'
 import { type FilePathResolutionContext, openFilePathFromTerminal } from '@/lib/file-path-links'
@@ -35,7 +41,14 @@ import { EditDiffBlock } from './EditDiffBlock'
 import { HighlightedCode } from './highlighted-code'
 import { useSubagentSurface } from './subagent-surface-context'
 import { BackgroundCommandElapsed } from './subagent-time'
-import { type ToolIconName, toolIconName } from './tool-call-format'
+import {
+  prettyJsonResult,
+  prettyPrintsJson,
+  type ToolIconName,
+  toolIconName
+} from './tool-call-format'
+import { humanToolTitle } from './tool-call-names'
+import { askUserAnswer, askUserAnswerLine } from './tool-call-results'
 import {
   describeToolCall,
   firstString,
@@ -59,18 +72,26 @@ const ICONS: Record<ToolIconName, ToolIconComponent> = {
   fetch: Globe,
   switch: Shuffle,
   agent: Bot,
+  question: HelpCircle,
+  chat: MessageSquare,
+  mcp: Plug,
+  skill: Sparkles,
   tool: Wrench
 }
 
 function renderContentBlock(
   block: ContentBlock,
   key: number,
-  language?: string
+  language?: string,
+  jsonResults = false
 ): React.JSX.Element {
   if (block.type === 'text' && language) {
     return <ResultBlock key={key} text={block.text ?? ''} language={language} />
   }
   if (block.type === 'text') {
+    // A JSON result (an MCP tool's response) reads as indented code, not prose.
+    const json = jsonResults ? prettyJsonResult(block.text ?? '') : null
+    if (json !== null) return <ResultBlock key={key} text={json} />
     return (
       <div key={key} className="whitespace-pre-wrap break-words text-xs text-foreground/90">
         {block.text ?? ''}
@@ -112,14 +133,15 @@ export function renderContentItem(
   item: ToolCallContent,
   key: number,
   language?: string,
-  stream?: { terminalOutput?: string; terminalExitCode?: number | null }
+  stream?: { terminalOutput?: string; terminalExitCode?: number | null },
+  jsonResults = false
 ): React.JSX.Element | null {
   if (item.type === 'diff') {
     return <DiffPreview key={key} diff={diffContent(item)} />
   }
   if (item.type === 'content') {
     const c = item as { content?: ContentBlock }
-    return c.content ? renderContentBlock(c.content, key, language) : null
+    return c.content ? renderContentBlock(c.content, key, language, jsonResults) : null
   }
   if (item.type === 'terminal') {
     const terminalId = (item as { terminalId?: string }).terminalId
@@ -205,13 +227,78 @@ function toolCallFilePath(toolCall: ToolCall): string | undefined {
   return toolCallPath(toolCall)
 }
 
+/** One empty list, so a card with no content keeps a stable `content` across renders. */
+const NO_CONTENT: ToolCallContent[] = []
+
+interface ToolCallDetailProps {
+  detailItems: ToolCallContent[]
+  language: string | undefined
+  jsonResults: boolean
+  resultText: string
+  terminalOutput: string
+  terminalExitCode: number | undefined
+}
+
+/**
+ * The open card's body. A component of its own, so a collapsed card never
+ * builds it: the JSON pretty-printer runs once the card opens, and again only
+ * when the result changes (#2473).
+ */
+function ToolCallDetail({
+  detailItems,
+  language,
+  jsonResults,
+  resultText,
+  terminalOutput,
+  terminalExitCode
+}: ToolCallDetailProps): React.JSX.Element {
+  const items = useMemo(() => {
+    const stream = {
+      ...(terminalOutput ? { terminalOutput } : {}),
+      ...(terminalExitCode !== undefined ? { terminalExitCode } : {})
+    }
+    return detailItems.map((item, i) => renderContentItem(item, i, language, stream, jsonResults))
+  }, [detailItems, language, terminalOutput, terminalExitCode, jsonResults])
+  const prettyResult = useMemo(
+    () => (jsonResults && resultText ? prettyJsonResult(resultText) : null),
+    [jsonResults, resultText]
+  )
+  return (
+    <div
+      data-testid="tool-call-detail"
+      className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5"
+    >
+      {detailItems.length > 0 ? (
+        items
+      ) : resultText ? (
+        <ResultBlock text={prettyResult ?? resultText} language={language} />
+      ) : terminalOutput ? (
+        <ResultBlock
+          text={
+            terminalExitCode === undefined
+              ? terminalOutput
+              : `${terminalOutput}\nexit ${terminalExitCode}`
+          }
+          language={language}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 function ToolCallCardComponent({
   toolCall,
   filePathContext
 }: ToolCallCardProps): React.JSX.Element {
   const reduced = useReducedMotion() ?? false
   const Icon = ICONS[toolIconName(toolCall)]
-  const content = toolCall.content ?? []
+  const icons = useMcpServerIcons()
+  const mcpServer = humanToolTitle(toolCall, false)
+  const mcpDetail = mcpServer?.icon === 'mcp' ? mcpServer.detail : null
+  const mcpBrand = mcpDetail ? connectorBrand(mcpDetail) : null
+  const mcpSrc = mcpDetail && !mcpBrand ? icons.byName(mcpDetail) : undefined
+  const [brokenMcpSrc, setBrokenMcpSrc] = useState<string | null>(null)
+  const content = toolCall.content ?? NO_CONTENT
   const hasContent = content.length > 0
   const hasDiff = content.some((item) => item.type === 'diff')
   const terminalOutput = typeof toolCall.terminalOutput === 'string' ? toolCall.terminalOutput : ''
@@ -229,7 +316,11 @@ function ToolCallCardComponent({
   // Diffs render as inline blocks. Anything else the call carries (text,
   // terminal output) stays behind the collapsible row.
   const inlineDiff = hasDiff
-  const detailItems = inlineDiff ? content.filter((item) => item.type !== 'diff') : content
+  // Kept across renders, so an open card's body formats its results once per change.
+  const detailItems = useMemo(
+    () => (inlineDiff ? content.filter((item) => item.type !== 'diff') : content),
+    [inlineDiff, content]
+  )
   const hasDetail =
     detailItems.length > 0 || (!inlineDiff && resultText.length > 0) || terminalOutput.length > 0
 
@@ -270,7 +361,11 @@ function ToolCallCardComponent({
 
   const { verb, primary, detail, diffStat } = describeToolCall(toolCall)
   const language = readLanguage(toolCall)
+  const jsonResults = prettyPrintsJson(toolCall)
   const label = `${verb} ${primary}`.trim()
+  // An answered `ask_user` keeps what the user chose under its question.
+  const answer = askUserAnswer(toolCall)
+  const answerLine = askUserAnswerLine(answer)
 
   const openFilePath = filePathContext ? toolCallFilePath(toolCall) : undefined
   const openFileAt = useCallback(
@@ -335,10 +430,25 @@ function ToolCallCardComponent({
     </>
   ) : (
     <>
-      <Icon
-        size={13}
-        className={cn('shrink-0', failed ? 'text-destructive' : 'text-muted-foreground')}
-      />
+      {mcpBrand ? (
+        <ConnectorLogo brand={mcpBrand} size={13} />
+      ) : mcpSrc && brokenMcpSrc !== mcpSrc ? (
+        <img
+          src={mcpSrc}
+          alt=""
+          width={13}
+          height={13}
+          draggable={false}
+          data-mcp-icon={mcpDetail ?? ''}
+          onError={() => setBrokenMcpSrc(mcpSrc)}
+          className="size-[13px] shrink-0 rounded-sm object-contain"
+        />
+      ) : (
+        <Icon
+          size={13}
+          className={cn('shrink-0', failed ? 'text-destructive' : 'text-muted-foreground')}
+        />
+      )}
       <span className="min-w-0 flex-1 truncate" title={label}>
         {running ? (
           <ShimmerText text={`${label}…`} className="block truncate" />
@@ -439,24 +549,33 @@ function ToolCallCardComponent({
               </IconActionButton>
             ) : null}
           </div>
+          {answerLine !== null && (
+            <div
+              data-testid="ask-user-answer"
+              className="ml-4 border-l border-border/50 px-2 pb-1.5 text-xs"
+            >
+              {answer?.cancelled ? (
+                <span className="text-muted-foreground">{answerLine}</span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">Answered </span>
+                  <span className="whitespace-pre-wrap break-words font-medium text-foreground">
+                    {answerLine}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
           {hasDetail && (
             <CollapseExpandMotion open={open} motion="chat">
-              <div className="ml-4 flex flex-col gap-1.5 border-l border-border/50 px-2 pb-2 pt-1.5">
-                {detailItems.length > 0 ? (
-                  detailItems.map((item, i) => renderContentItem(item, i, language, stream))
-                ) : resultText ? (
-                  <ResultBlock text={resultText} language={language} />
-                ) : terminalOutput ? (
-                  <ResultBlock
-                    text={
-                      terminalExitCode === undefined
-                        ? terminalOutput
-                        : `${terminalOutput}\nexit ${terminalExitCode}`
-                    }
-                    language={language}
-                  />
-                ) : null}
-              </div>
+              <ToolCallDetail
+                detailItems={detailItems}
+                language={language}
+                jsonResults={jsonResults}
+                resultText={resultText}
+                terminalOutput={terminalOutput}
+                terminalExitCode={terminalExitCode}
+              />
             </CollapseExpandMotion>
           )}
         </div>

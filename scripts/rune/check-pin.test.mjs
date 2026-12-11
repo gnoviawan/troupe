@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { check } from './check-pin.mjs'
+import { check, checkMember } from './check-pin.mjs'
 
 const PIN = '9d4b4636f1f7e6d172053a0b6469a334c0bfc227'
 const OTHER = '0123456789abcdef0123456789abcdef01234567'
@@ -25,17 +25,34 @@ parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "${patchR
 wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['wgpu-hal'] ?? PIN}" }
 accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_windows ?? PIN}" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_macos ?? PIN}" }
+naga = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.naga ?? PIN}" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_atspi_common ?? PIN}" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_unix ?? PIN}" }
 `
 
-const fixture = (tomlText, pin) => {
+const member = (rev) =>
+  `
+[package]
+name = "desktop"
+
+[dependencies]
+rune = { workspace = true }
+rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "${rev}" }
+`
+
+const fixture = (tomlText, pin, memberToml = null) => {
   const dir = mkdtempSync(join(tmpdir(), 'check-pin-'))
   mkdirSync(join(dir, 'apps/rune'), { recursive: true })
   writeFileSync(join(dir, 'apps/rune/Cargo.toml'), tomlText)
   writeFileSync(join(dir, 'apps/rune/rune.pin'), `${pin}\n`)
+  if (memberToml) {
+    mkdirSync(join(dir, 'apps/rune/crates/desktop'), { recursive: true })
+    writeFileSync(join(dir, 'apps/rune/crates/desktop/Cargo.toml'), memberToml)
+  }
   return dir
 }
 
-test('passes when the dependency and all six patch revs equal rune.pin', () => {
+test('passes when the dependency and all nine patch revs equal rune.pin', () => {
   assert.deepEqual(check(toml(PIN), PIN), [])
 })
 
@@ -72,4 +89,93 @@ test('the script exits 0 on a matching tree and 1 on a differing patch rev', () 
       ),
     (error) => error.status === 1
   )
+})
+
+test('a member crate passes when its Rune git dependency rev equals rune.pin', () => {
+  assert.deepEqual(checkMember(member(PIN), PIN, 'desktop'), [])
+})
+
+test('a member crate fails when its Rune git dependency rev differs', () => {
+  const errors = checkMember(member(OTHER), PIN, 'desktop')
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /rune-notify/)
+})
+
+test('the script exits 1 when a member crate pins another Rune rev', () => {
+  execFileSync(process.execPath, [SCRIPT, '--root', fixture(toml(PIN), PIN, member(PIN))], {
+    stdio: 'pipe'
+  })
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, [SCRIPT, '--root', fixture(toml(PIN), PIN, member(OTHER))], {
+        stdio: 'pipe'
+      }),
+    (error) => error.status === 1
+  )
+})
+
+test('a member crate fails on a short Rune rev or a branch, and passes on the full pin', () => {
+  const dep = (spec) =>
+    `[dependencies]\nrune-notify = { git = "https://github.com/anomalyco/rune.git", ${spec} }\n`
+  assert.match(checkMember(dep('rev = "9d4b463"'), PIN, 'desktop')[0], /rev 9d4b463 != rune.pin/)
+  assert.match(checkMember(dep('branch = "dev"'), PIN, 'desktop')[0], /has no rev/)
+  assert.deepEqual(checkMember(dep(`rev = "${PIN}"`), PIN, 'desktop'), [])
+})
+
+test('a member crate reads single-quoted inline Rune deps', () => {
+  const dep = (spec) =>
+    `[dependencies]\nrune-notify = { git = 'https://github.com/anomalyco/rune.git', ${spec} }\n`
+  assert.deepEqual(checkMember(dep(`rev = '${PIN}'`), PIN, 'desktop'), [])
+  assert.match(
+    checkMember(dep(`rev = '${OTHER}'`), PIN, 'desktop')[0],
+    /rev 0123456789ab.* != rune.pin/
+  )
+  assert.match(checkMember(dep("branch = 'dev'"), PIN, 'desktop')[0], /has no rev/)
+})
+
+test('a member crate reads a Rune dep written as a dependency subtable', () => {
+  const sub = (rev, quote = '"') =>
+    `[package]\nname = "x"\n\n[target.'cfg(unix)'.dependencies.rune-notify]\n` +
+    `git = ${quote}https://github.com/anomalyco/rune.git${quote}\n` +
+    (rev ? `rev = ${quote}${rev}${quote}\n` : '') +
+    `features = ["x"]\n\n[dev-dependencies]\nserde = "1"\n`
+  assert.deepEqual(checkMember(sub(PIN), PIN, 'desktop'), [])
+  assert.deepEqual(checkMember(sub(PIN, "'"), PIN, 'desktop'), [])
+  assert.match(checkMember(sub(OTHER), PIN, 'desktop')[0], /rune-notify rev 0123.* != rune.pin/)
+  assert.match(checkMember(sub(null), PIN, 'desktop')[0], /rune-notify has no rev/)
+  assert.deepEqual(
+    checkMember(`[dependencies.other]\ngit = "https://github.com/x/y"\n`, PIN, 'desktop'),
+    []
+  )
+})
+
+test('a member crate reads quoted keys and dotted keys', () => {
+  const git = 'https://github.com/anomalyco/rune'
+  const quotedSub = (rev) => `[dependencies.rune-notify]\n'git' = '${git}'\n"rev" = '${rev}'\n`
+  assert.deepEqual(checkMember(quotedSub(PIN), PIN, 'desktop'), [])
+  assert.match(
+    checkMember(quotedSub(OTHER), PIN, 'desktop')[0],
+    /rune-notify rev 0123.* != rune.pin/
+  )
+  const quotedInline = (rev) =>
+    `[dependencies]\n"rune-notify" = { "git" = "${git}", 'rev' = "${rev}" }\n`
+  assert.deepEqual(checkMember(quotedInline(PIN), PIN, 'desktop'), [])
+  assert.match(checkMember(quotedInline(OTHER), PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
+  const dotted = (rev) =>
+    `[target.'cfg(unix)'.dependencies]\nrune-notify.git = "${git}"\n` +
+    (rev ? `rune-notify.rev = "${rev}"\n` : '')
+  assert.deepEqual(checkMember(dotted(PIN), PIN, 'desktop'), [])
+  assert.match(checkMember(dotted(OTHER), PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
+  assert.match(checkMember(dotted(null), PIN, 'desktop')[0], /has no rev/)
+  const urlWithHash = `[dependencies]\nrune-notify = { git = "${git}", rev = "${OTHER}" } # note\n`
+  assert.match(checkMember(urlWithHash, PIN, 'desktop')[0], /rev 0123.* != rune.pin/)
+})
+
+test('a member crate decodes escapes in basic-string keys and values', () => {
+  const escapedKey = `[dependencies.rune-notify]\n"g\\u0069t" = "https://github.com/anomalyco/rune"\nrev = "${OTHER}"\n`
+  assert.match(checkMember(escapedKey, PIN, 'desktop')[0], /rune-notify rev 0123.* != rune.pin/)
+  const escapedValue = `[dependencies]\nrune-notify = { git = "https://github.com/anomalyco/r\\u0075ne", "r\\U00000065v" = "${PIN}" }\n`
+  assert.deepEqual(checkMember(escapedValue, PIN, 'desktop'), [])
+  const literalKeepsBackslash = `[dependencies.rune-notify]\n'g\\u0069t' = "https://github.com/anomalyco/rune"\nrev = "${OTHER}"\n`
+  assert.deepEqual(checkMember(literalKeepsBackslash, PIN, 'desktop'), [])
 })

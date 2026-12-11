@@ -76,6 +76,8 @@ type PlacedGuide = PopoverGuideRef
 const HOST_ID = 'termul-agentation-host'
 const PAUSE_STYLE_ID = 'troupe-annotate-pause-animations'
 export const GUIDE_POPOVER_REOPEN_DELAY_MS = 2000
+/** Wait before re-sending guides the host did not acknowledge. */
+export const GUIDE_SYNC_RETRY_MS = 1500
 
 class TroupeAnnotationOverlay {
   private host: HTMLDivElement
@@ -109,6 +111,12 @@ class TroupeAnnotationOverlay {
   private shiftHeld = false
   private draggingGuideId: string | null = null
   private guideReopenTimer: number | null = null
+  /** Identifies this overlay's guide snapshots; a new document starts a new stream. */
+  private readonly guideStream = `gs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  /** Monotonic revision of the guide snapshot, so the host ignores one overtaken in flight. */
+  private guideRevision = 0
+  private guideSyncRetryTimer: number | null = null
+  private destroyed = false
   private activeGuideDragCleanup: (() => void) | null = null
   private onWindowKeyDown: ((e: KeyboardEvent) => void) | null = null
   private onWindowKeyUp: ((e: KeyboardEvent) => void) | null = null
@@ -121,7 +129,7 @@ class TroupeAnnotationOverlay {
     this.host.id = HOST_ID
     document.body.appendChild(this.host)
     this.shadow = this.host.attachShadow({ mode: 'open' })
-    this.transport = new OverlayTransport(this.host, bridgeNonce)
+    this.transport = new OverlayTransport(bridgeNonce)
 
     const style = document.createElement('style')
     style.textContent = OVERLAY_CSS
@@ -165,6 +173,11 @@ class TroupeAnnotationOverlay {
 
   public setBridgeNonce(nonce: string | null | undefined): void {
     this.transport.setBridgeNonce(nonce)
+  }
+
+  /** Queued host-bridge envelopes; see `OverlayTransport.drainOutbox`. */
+  public drainOutbox(): Array<Record<string, unknown>> {
+    return this.transport.drainOutbox()
   }
 
   private syncHostVisibility(): void {
@@ -325,9 +338,17 @@ class TroupeAnnotationOverlay {
         this.clearGuideReopenTimer()
         if (cmd.ids && cmd.ids.length > 0) {
           const drop = new Set(cmd.ids)
+          // Ids may name ruler guides (removed from the host's copy queue)
+          // as well as saved annotation pins.
+          const guidesBefore = this.guides.length
+          const droppedGuidePin = this.pins.some((p) => drop.has(p.id) && p.guideId)
+          this.guides = this.guides.filter((g) => !drop.has(g.id))
           this.pins = this.pins
             .filter((p) => !drop.has(p.id))
             .map((p, idx) => ({ ...p, num: idx + 1 }))
+          if (this.guides.length !== guidesBefore || droppedGuidePin) {
+            this.syncGuides()
+          }
         } else {
           this.pins = []
           this.guides = []
@@ -562,7 +583,47 @@ class TroupeAnnotationOverlay {
     }
     this.guides.push(guide)
     this.renderPinsAndGuides()
+    this.syncGuides()
     return guide
+  }
+
+  /**
+   * Report the placed ruler guides to the host so the toolbar can copy them
+   * even when no comment was written on a guide. Guides that already carry a
+   * saved comment are flagged so the copy does not list them twice.
+   */
+  private syncGuides(): void {
+    if (this.destroyed) return
+    if (this.guideSyncRetryTimer !== null) {
+      window.clearTimeout(this.guideSyncRetryTimer)
+      this.guideSyncRetryTimer = null
+    }
+    this.guideRevision += 1
+    const revision = this.guideRevision
+    const guides = this.guides.map((g) => ({
+      id: g.id,
+      axis: g.axis,
+      positionPx: g.pos,
+      deltaPx: g.deltaPx,
+      targetSelector: g.targetSelector,
+      commented: this.pins.some((p) => p.guideId === g.id)
+    }))
+    void this.transport
+      .postAction({
+        kind: 'guides_changed',
+        stream: this.guideStream,
+        revision,
+        viewportHeight: window.innerHeight,
+        guides
+      })
+      .then((delivered) => {
+        // Retry the latest snapshot only; a newer sync supersedes this one.
+        if (delivered || this.destroyed || revision !== this.guideRevision) return
+        this.guideSyncRetryTimer = window.setTimeout(() => {
+          this.guideSyncRetryTimer = null
+          if (revision === this.guideRevision) this.syncGuides()
+        }, GUIDE_SYNC_RETRY_MS)
+      })
   }
 
   private startGuideDrag(
@@ -632,6 +693,7 @@ class TroupeAnnotationOverlay {
       guide.deltaPx = hit?.deltaPx
       guide.targetSelector = hit?.selector
       this.renderPinsAndGuides()
+      this.syncGuides()
 
       this.clearGuideReopenTimer()
       const reopenX = guide.axis === 'vertical' ? guide.pos : ev.clientX
@@ -785,6 +847,7 @@ class TroupeAnnotationOverlay {
         this.guides = this.guides.filter((g) => g.id !== guideId)
         this.closePopover()
         this.renderPinsAndGuides()
+        this.syncGuides()
       },
       onSwitchToSpacing: (nextOpts) => this.openCommentPopover(nextOpts),
       onHideSelectionForCapture: () => {
@@ -826,6 +889,7 @@ class TroupeAnnotationOverlay {
         }
         if (this.popoverEl === popoverEl) this.closePopover()
         this.renderPinsAndGuides()
+        if (opts.guide) this.syncGuides()
       }
     })
 
@@ -842,6 +906,11 @@ class TroupeAnnotationOverlay {
   }
 
   public destroy(): void {
+    this.destroyed = true
+    if (this.guideSyncRetryTimer !== null) {
+      window.clearTimeout(this.guideSyncRetryTimer)
+      this.guideSyncRetryTimer = null
+    }
     this.clearGuideReopenTimer()
     this.activeGuideDragCleanup?.()
     this.transport.destroy()
@@ -866,10 +935,23 @@ class TroupeAnnotationOverlay {
   }
 }
 
+function isOverlayInstance(value: unknown): value is TroupeAnnotationOverlay {
+  const candidate = value as Partial<Record<'isConnected' | 'destroy' | 'dispatch', unknown>> | null
+  return (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    typeof candidate.isConnected === 'function' &&
+    typeof candidate.destroy === 'function' &&
+    typeof candidate.dispatch === 'function'
+  )
+}
+
 function mountOverlay(bridgeNonce?: string | null): TroupeAnnotationOverlay {
   const win = window as unknown as {
     __TROUPE_ANNOTATE__?: {
       dispatch: (cmd: OverlayCommand) => void
+      drain: () => Array<Record<string, unknown>>
+      mounted: () => boolean
       unmount: () => void
     }
     __TROUPE_ANNOTATE_INSTANCE__?: TroupeAnnotationOverlay
@@ -879,14 +961,25 @@ function mountOverlay(bridgeNonce?: string | null): TroupeAnnotationOverlay {
     }
   }
   const existing = win.__TROUPE_ANNOTATE_INSTANCE__
-  if (win.__TROUPE_ANNOTATE__ && existing?.isConnected()) {
-    existing.setBridgeNonce(bridgeNonce)
-    return existing
+  // A page element named like a window global shows through in every script
+  // world, so only a real overlay instance counts as already mounted. The
+  // check is structural: an instance from an earlier evaluation of this
+  // bundle has a different class.
+  if (isOverlayInstance(existing)) {
+    if (existing.isConnected()) {
+      existing.setBridgeNonce(bridgeNonce)
+      return existing
+    }
+    // The page replaced <body>: drop the detached overlay with its window
+    // listeners and pending host requests before building a fresh one.
+    existing.destroy()
   }
   const overlay = new TroupeAnnotationOverlay(bridgeNonce)
   win.__TROUPE_ANNOTATE_INSTANCE__ = overlay
   win.__TROUPE_ANNOTATE__ = {
     dispatch: (cmd) => overlay.dispatch(cmd),
+    drain: () => overlay.drainOutbox(),
+    mounted: () => overlay.isConnected(),
     unmount: () => overlay.destroy()
   }
   win.TermulAgentation = {

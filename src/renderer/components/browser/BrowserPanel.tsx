@@ -19,7 +19,11 @@ import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { openTerminalAtCwd } from '@/lib/terminal-spawn'
 import { cn } from '@/lib/utils'
-import { resolveViewportDimensions, useBrowserSessionStore } from '@/stores/browser-session-store'
+import {
+  type RulerGuideItem,
+  resolveViewportDimensions,
+  useBrowserSessionStore
+} from '@/stores/browser-session-store'
 import { useProjectStore } from '@/stores/project-store'
 import { BrowserConsentStrip } from './BrowserConsentStrip'
 import { BrowserControls } from './BrowserControls'
@@ -30,6 +34,31 @@ import { ResponsiveViewportBar } from './ResponsiveViewportBar'
 interface BrowserPanelProps {
   browserTabId: string
   isVisible: boolean
+}
+
+function parseRulerGuides(raw: unknown): RulerGuideItem[] {
+  if (!Array.isArray(raw)) return []
+  const guides: RulerGuideItem[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const g = entry as Record<string, unknown>
+    if (typeof g.id !== 'string' || !g.id) continue
+    if (g.axis !== 'vertical' && g.axis !== 'horizontal') continue
+    if (typeof g.positionPx !== 'number' || !Number.isFinite(g.positionPx)) continue
+    guides.push({
+      id: g.id,
+      axis: g.axis,
+      positionPx: Math.round(g.positionPx),
+      deltaPx:
+        typeof g.deltaPx === 'number' && Number.isFinite(g.deltaPx)
+          ? Math.round(g.deltaPx)
+          : undefined,
+      targetSelector:
+        typeof g.targetSelector === 'string' && g.targetSelector ? g.targetSelector : undefined,
+      commented: g.commented === true
+    })
+  }
+  return guides
 }
 
 function sameOriginAndPath(a: string | undefined, b: string): boolean {
@@ -61,6 +90,7 @@ export function BrowserPanel({ browserTabId, isVisible }: BrowserPanelProps): Re
   const addPendingAnnotation = useBrowserSessionStore((s) => s.addPendingAnnotation)
   const removePendingAnnotation = useBrowserSessionStore((s) => s.removePendingAnnotation)
   const removePendingAnnotations = useBrowserSessionStore((s) => s.removePendingAnnotations)
+  const setRulerGuides = useBrowserSessionStore((s) => s.setRulerGuides)
   const setAnnotateMode = useBrowserSessionStore((s) => s.setAnnotateMode)
   const setAnnotateTool = useBrowserSessionStore((s) => s.setAnnotateTool)
   const setStandaloneScreenshotArea = useBrowserSessionStore((s) => s.setStandaloneScreenshotArea)
@@ -73,6 +103,7 @@ export function BrowserPanel({ browserTabId, isVisible }: BrowserPanelProps): Re
   const stageRef = useRef<HTMLDivElement>(null)
   const gripCleanupRef = useRef<(() => void) | null>(null)
   const removedAnnotationIdsRef = useRef<Set<string>>(new Set())
+  const guideRevisionRef = useRef<{ stream: string; revision: number } | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [measuredViewport, setMeasuredViewport] = useState<{
     width: number
@@ -260,11 +291,30 @@ export function BrowserPanel({ browserTabId, isVisible }: BrowserPanelProps): Re
           kind?: string
           tabId?: string
           ids?: unknown[]
+          guides?: unknown
+          stream?: unknown
+          revision?: unknown
           rect?: { x: number; y: number; width: number; height: number }
           dpr?: number
           viewportWidth?: number
         }
         if (parsed.tabId && parsed.tabId !== browserTabId) return
+
+        if (parsed.kind === 'guides_changed') {
+          // Snapshots can overtake each other in flight: within one overlay
+          // stream, apply only revisions newer than the last applied one.
+          const stream = typeof parsed.stream === 'string' ? parsed.stream : ''
+          const revision = typeof parsed.revision === 'number' ? parsed.revision : null
+          const seen = guideRevisionRef.current
+          if (revision !== null && stream && seen?.stream === stream && revision <= seen.revision) {
+            return
+          }
+          if (revision !== null && stream) {
+            guideRevisionRef.current = { stream, revision }
+          }
+          setRulerGuides(browserTabId, parseRulerGuides(parsed.guides))
+          return
+        }
 
         if (parsed.kind === 'annotations_removed' && Array.isArray(parsed.ids)) {
           const ids = parsed.ids.filter(
@@ -377,6 +427,7 @@ export function BrowserPanel({ browserTabId, isVisible }: BrowserPanelProps): Re
     removePendingAnnotations,
     setAnnotateMode,
     setAnnotateTool,
+    setRulerGuides,
     setStandaloneScreenshotArea,
     url
   ])

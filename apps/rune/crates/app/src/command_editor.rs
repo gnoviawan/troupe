@@ -83,6 +83,8 @@ pub struct EditorUi {
     pub columns: BTreeMap<String, usize>,
     /// An editor that mounted since the last frame; it takes focus when its terminal had it.
     focus: Option<String>,
+    /// The editor whose field has keyboard focus: only then does the window take a paste.
+    pub has_focus: Option<String>,
     /// What each session showed last, to tell a new prompt from the same one.
     seen: BTreeMap<String, Prompt>,
 }
@@ -238,6 +240,9 @@ impl State {
 
     fn unmount_command_editor(&mut self, id: &str) {
         self.terms.editor.preedit.remove(id);
+        if self.terms.editor.has_focus.as_deref() == Some(id) {
+            self.terms.editor.has_focus = None;
+        }
         if self.terms.editor.lines.remove(id).is_some() {
             log::info!("[CommandEditor] Command editor unmounted from {id}");
         }
@@ -756,3 +761,7 @@ impl State {
 #[cfg(test)]
 #[path = "command_editor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "command_editor_paste_tests.rs"]
+mod paste_tests;

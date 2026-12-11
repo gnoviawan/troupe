@@ -150,7 +150,15 @@ pub(super) async fn dispatch(
     }
 }
 
-async fn isolated_context(tabs: &Tabs, tab_id: &str) -> Result<i64, (WsErrorCode, String)> {
+/// The isolated world the pane-control helpers run in.
+const PANE_CONTROLS_WORLD: &str = "troupe-pane-controls";
+
+/// A fresh lookup of the main frame's `world_name` isolated world context.
+pub(super) async fn isolated_world_context(
+    tabs: &Tabs,
+    tab_id: &str,
+    world_name: &str,
+) -> Result<i64, (WsErrorCode, String)> {
     let tree = CdpTransport::call(tabs, tab_id, CdpMethod::PageGetFrameTree, json!({}))
         .await
         .map_err(|e| (WsErrorCode::Unsupported, format!("frame tree failed ({:?})", e.kind)))?;
@@ -161,7 +169,7 @@ async fn isolated_context(tabs: &Tabs, tab_id: &str) -> Result<i64, (WsErrorCode
         tabs,
         tab_id,
         CdpMethod::PageCreateIsolatedWorld,
-        json!({ "frameId": frame_id, "worldName": "troupe-pane-controls" }),
+        json!({ "frameId": frame_id, "worldName": world_name }),
     )
     .await
     .map_err(|e| (WsErrorCode::Unsupported, format!("isolated world failed ({:?})", e.kind)))?;
@@ -169,13 +177,25 @@ async fn isolated_context(tabs: &Tabs, tab_id: &str) -> Result<i64, (WsErrorCode
         .ok_or_else(|| (WsErrorCode::Unsupported, "isolated context unavailable".to_string()))
 }
 
-async fn isolated_eval(
+pub(super) async fn isolated_eval(
     tabs: &Tabs,
     tab_id: &str,
     function_declaration: &str,
     arg: Value,
 ) -> Result<Value, (WsErrorCode, String)> {
-    let context_id = isolated_context(tabs, tab_id).await?;
+    let context_id = isolated_world_context(tabs, tab_id, PANE_CONTROLS_WORLD).await?;
+    call_in_context(tabs, tab_id, context_id, function_declaration, arg).await
+}
+
+/// Call `function_declaration` with `arg` in one known execution context.
+/// Fails when that context no longer exists (the document navigated).
+pub(super) async fn call_in_context(
+    tabs: &Tabs,
+    tab_id: &str,
+    context_id: i64,
+    function_declaration: &str,
+    arg: Value,
+) -> Result<Value, (WsErrorCode, String)> {
     let out = CdpTransport::call(
         tabs,
         tab_id,
@@ -245,11 +265,21 @@ async fn history(
         .await
         .map(|_| ())
         .map_err(|e| format!("hard reload failed ({:?})", e.kind)),
+        "stop" => CdpTransport::call(
+            tabs.as_ref(),
+            &payload.tab_id,
+            CdpMethod::PageStopLoading,
+            json!({}),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("stop failed ({:?})", e.kind)),
         "query" => Ok(()),
         _ => {
             return Err((
                 WsErrorCode::Unsupported,
-                "history action must be back, forward, reload, hardReload or query".to_string(),
+                "history action must be back, forward, reload, hardReload, stop or query"
+                    .to_string(),
             ))
         }
     };
@@ -567,7 +597,7 @@ async fn file_chooser(
         payload.project_id.as_deref(),
         env,
     )?;
-    let context_id = isolated_context(&tabs, &payload.tab_id).await?;
+    let context_id = isolated_world_context(&tabs, &payload.tab_id, PANE_CONTROLS_WORLD).await?;
     let out = CdpTransport::call(
         tabs.as_ref(),
         &payload.tab_id,

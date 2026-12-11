@@ -26,11 +26,11 @@ type IconComponent = ComponentType<SVGProps<SVGSVGElement>>
 
 const CLAUDE_ACP_PACKAGE =
   REGISTRY_AGENTS.find((agent) => agent.id === 'claude-acp')?.distribution.npx?.package ??
-  '@agentclientprotocol/claude-agent-acp@0.78.0'
+  '@agentclientprotocol/claude-agent-acp@0.115.0'
 
 const CODEX_ACP_PACKAGE =
   REGISTRY_AGENTS.find((agent) => agent.id === 'codex-acp')?.distribution.npx?.package ??
-  '@agentclientprotocol/codex-acp@1.12.0'
+  '@agentclientprotocol/codex-acp@2.13.0'
 
 export interface AgentTemplate {
   id: string

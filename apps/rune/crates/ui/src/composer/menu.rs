@@ -4,8 +4,12 @@
 //! categories, its Conversations panel the project's other chats, and its Explorer panel one
 //! folder of the project (`/fs/ls`).
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use model::persistence::terminal_layout::{STORE_VALUE_MAX_BYTES, stored_value_bytes};
+use model::selector as sel;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// A skill from the host's `/skills` route (`AgentSkillSummary`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -18,12 +22,22 @@ pub struct Skill {
     pub path: String,
 }
 
+/// A thread note the mention menu offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteRef {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+}
+
 /// A chat the mention menu offers (`ConversationMatch`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatRef {
     pub title: String,
     pub session_id: String,
     pub agent: Option<String>,
+    /// `formatRelativeTimeFromMs` of the chat's last activity.
+    pub age: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,14 +49,63 @@ pub enum Row {
         hint: Option<String>,
     },
     Conversations,
+    Notes,
     Explorer,
+    /// The Canvas category: the open canvas's selection and page layers.
+    Canvas,
+    /// A layer, or the selection, on the open canvas.
+    CanvasLayer(CanvasPick),
     Chat(ChatRef),
+    Note(NoteRef),
     /// A folder to drill into.
     Dir(Entry),
     File(Entry),
     /// The Explorer folder itself, as a folder pill.
     UseFolder(Entry),
+    /// A session config option's value (`SlashConfigItem`): picking it sets the option.
+    Config {
+        config_id: String,
+        value_id: String,
+        selected: bool,
+    },
+    /// A legacy session mode (`SlashModeItem`), listed when the agent has no config options.
+    Mode { mode_id: String, selected: bool },
 }
+
+impl Row {
+    /// A config or mode row the agent runs on now (`item.selected`).
+    pub fn selected(&self) -> bool {
+        matches!(self, Row::Config { selected: true, .. } | Row::Mode { selected: true, .. })
+    }
+}
+
+/// A canvas row's pill: its label and node ids; `selection` for the Selection row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasPick {
+    pub label: String,
+    pub ids: Vec<String>,
+    pub selection: bool,
+}
+
+/// What the Canvas panel lists (`CanvasListing`), read when the panel opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanvasListing {
+    Loading,
+    Ready(CanvasPage),
+    Error,
+}
+
+/// The current page: its name, the selection (with its detail line) and its top-level layers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CanvasPage {
+    pub page_name: Option<String>,
+    pub selection: Option<(CanvasPick, String)>,
+    pub layers: Vec<(CanvasPick, String)>,
+}
+
+pub const CANVAS_ERROR: &str = "Couldn't read the canvas";
+pub const CANVAS_EMPTY: &str = "Nothing on this canvas page yet.";
+pub const CANVAS_NO_MATCH: &str = "No layers match. Try another name.";
 
 /// A file or folder of the project (`MentionMatch`); a folder's `abs_path` ends in `/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +141,15 @@ pub const LISTING_LOADING: &str = "Loading…";
 pub const LISTING_ERROR: &str = "Couldn't list this folder";
 pub const LISTING_EMPTY: &str = "This folder is empty";
 const MAX_LISTING_ENTRIES: usize = 200;
+/// A project file-name search lists at most this many files (`MAX_RESULTS`).
+const MAX_SEARCH_FILES: usize = 100;
+/// Folders are capped independently so files never crowd them out (`MAX_FOLDER_RESULTS`).
+const MAX_SEARCH_FOLDERS: usize = 20;
+/// Stored recents keep the newest twenty picks (`MENTION_RECENTS_CAP`).
+const MAX_RECENTS: usize = 20;
+
+pub const MENTION_SEARCHING: &str = "Searching files and folders…";
+pub const MENTION_EMPTY: &str = "No files or folders match. Try another name.";
 
 /// `relativeDir`: `dir` under `root` with a trailing `/`, or empty for the root.
 pub fn relative_dir(root: &str, dir: &str) -> String {
@@ -85,6 +157,122 @@ pub fn relative_dir(root: &str, dir: &str) -> String {
         Some(rest) if dir != root => format!("{rest}/"),
         _ => String::new(),
     }
+}
+
+/// `normalizeRoot`: forward slashes, without the one trailing slash React strips.
+pub fn normalize_root(root: &str) -> String {
+    let root = root.replace('\\', "/");
+    root.strip_suffix('/').map_or(root.clone(), str::to_owned)
+}
+
+fn path_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn abs_path(root: &str, rel_path: &str, dir: bool) -> String {
+    let path = format!("{root}/{rel_path}");
+    if dir { format!("{path}/") } else { path }
+}
+
+/// `listingPath`: the logical empty root means `/`, and a normalized Windows drive root
+/// (`C:`) means `C:/`.
+pub fn listing_path(dir: &str) -> String {
+    if dir.is_empty() {
+        "/".to_owned()
+    } else if dir.len() == 2 && dir.ends_with(':') && dir.as_bytes()[0].is_ascii_alphabetic() {
+        format!("{dir}/")
+    } else {
+        dir.to_owned()
+    }
+}
+
+/// `toMentionMatch` over a `GET /search/file-names` answer, capped and deduplicated as the
+/// composer's stream accumulator does (`capMatches`): 100 files, then 20 folders.
+pub fn file_name_entries(root: &str, value: &Value) -> Option<Vec<Entry>> {
+    let root = normalize_root(root);
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    for hit in value.get("files")?.as_array()? {
+        let rel_path = hit.get("path")?.as_str()?.to_owned();
+        let dir = hit.get("kind").and_then(Value::as_str) == Some("dir");
+        let entry = Entry {
+            name: path_name(&rel_path).to_owned(),
+            abs_path: abs_path(&root, &rel_path, dir),
+            rel_path,
+            dir,
+            ignored: hit.get("ignored").and_then(Value::as_bool).unwrap_or(false),
+        };
+        if !seen.insert(entry.abs_path.clone()) {
+            continue;
+        }
+        if entry.dir {
+            if dirs.len() < MAX_SEARCH_FOLDERS {
+                dirs.push(entry);
+            }
+        } else if files.len() < MAX_SEARCH_FILES {
+            files.push(entry);
+        }
+    }
+    files.extend(dirs);
+    Some(files)
+}
+
+/// `fromStoredRecent` over a stored recents array. The cwd is only joined back onto the
+/// stored relative path; it is not itself persisted.
+pub fn parse_recent_entries(value: &Value, cwd: &str) -> Option<Vec<Entry>> {
+    let root = normalize_root(cwd);
+    value
+        .as_array()?
+        .iter()
+        .map(|stored| {
+            let rel_path = stored.get("relPath")?.as_str()?.to_owned();
+            let dir = stored.get("kind").and_then(Value::as_str) == Some("dir");
+            Some(Entry {
+                name: stored.get("name")?.as_str()?.to_owned(),
+                abs_path: abs_path(&root, &rel_path, dir),
+                rel_path,
+                dir,
+                ignored: stored.get("ignored").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+/// `toStoredRecent` over the recents list: files omit `kind`, folders carry `"dir"`. Past the
+/// host's value cap the oldest recents go (`trimListToCap(..., 'head')`).
+pub fn recents_value(entries: &[Entry]) -> Value {
+    recents_value_capped(entries, STORE_VALUE_MAX_BYTES)
+}
+
+fn recents_value_capped(entries: &[Entry], cap: usize) -> Value {
+    let mut stored: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            let mut stored = json!({ "relPath": e.rel_path, "name": e.name, "ignored": e.ignored });
+            if e.dir {
+                stored["kind"] = Value::from("dir");
+            }
+            stored
+        })
+        .collect();
+    while !stored.is_empty() && stored_value_bytes(&Value::Array(stored.clone())) > cap {
+        stored.pop();
+    }
+    Value::Array(stored)
+}
+
+#[cfg(test)]
+pub(crate) fn recents_value_with_cap(entries: &[Entry], cap: usize) -> Value {
+    recents_value_capped(entries, cap)
+}
+
+/// `pushRecent`: newest first, deduplicated by relative path and kind, capped at twenty.
+pub fn push_recent(entries: &[Entry], entry: &Entry) -> Vec<Entry> {
+    std::iter::once(entry.clone())
+        .chain(entries.iter().filter(|e| e.rel_path != entry.rel_path || e.dir != entry.dir).cloned())
+        .take(MAX_RECENTS)
+        .collect()
 }
 
 /// `toListingMatch` over an `/fs/ls` answer. Paths come from `dir`, not the entry's `path`,
@@ -135,8 +323,11 @@ pub enum Panel {
     #[default]
     Root,
     Conversations,
+    Notes,
     /// One folder of the project, by absolute path without a trailing `/`.
     Explorer(String),
+    /// The open canvas's selection and page layers.
+    Canvas,
 }
 
 fn matches(filter: &str, fields: &[&str]) -> bool {
@@ -144,8 +335,8 @@ fn matches(filter: &str, fields: &[&str]) -> bool {
     f.is_empty() || fields.iter().any(|x| x.to_lowercase().contains(&f))
 }
 
-/// `buildSlashSections` without the config and mode rows: skills, then the agent's commands
-/// that do not name an installed skill.
+/// `buildSlashSections`' skills and commands: skills, then the agent's commands that do not
+/// name an installed skill. [`option_sections`] adds the config and mode rows after them.
 pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec<Section> {
     let installed: Vec<String> = skills
         .iter()
@@ -197,6 +388,71 @@ pub fn slash_sections(commands: &[Value], skills: &[Skill], filter: &str) -> Vec
     sections
 }
 
+/// `KNOWN_CATEGORY_HEADINGS`, else the option's own name.
+fn heading_for(option: &Value) -> String {
+    match option.get("category").and_then(Value::as_str) {
+        Some(sel::MODE_CATEGORY) => "Mode".to_owned(),
+        Some(sel::MODEL_CATEGORY) => "Model".to_owned(),
+        Some(sel::THOUGHT_LEVEL_CATEGORY) => "Thinking Level".to_owned(),
+        _ => option.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(),
+    }
+}
+
+/// `buildSlashSections`' config and mode rows: each config option as its own section (Model,
+/// Thinking Level, ...), in the agent's order; with no config options, the legacy modes as one
+/// Mode section. `live` holds each option's current value (a pending pick over the advertised
+/// one), which marks the selected row.
+pub fn option_sections(options: &[Value], live: &BTreeMap<String, String>, modes: Option<&Value>, filter: &str) -> Vec<Section> {
+    let options = sel::drop_duplicate_singleton_config_options(options);
+    let mut sections = Vec::new();
+    if !options.is_empty() {
+        for option in &options {
+            let Some(id) = option.get("id").and_then(Value::as_str) else { continue };
+            let name = option.get("name").and_then(Value::as_str).unwrap_or_default();
+            let current = live.get(id).cloned().or_else(|| sel::stored_config_value(option));
+            let items: Vec<Item> = sel::flatten_config_option_values(option)
+                .into_iter()
+                .filter(|v| matches(filter, &[&v.name, v.description.as_deref().unwrap_or(""), name]))
+                .map(|v| Item {
+                    label: v.name,
+                    description: v.description,
+                    row: Row::Config {
+                        config_id: id.to_owned(),
+                        selected: current.as_deref() == Some(v.value.as_str()),
+                        value_id: v.value,
+                    },
+                })
+                .collect();
+            if !items.is_empty() {
+                sections.push(Section::of(Some(heading_for(option)), items));
+            }
+        }
+        return sections;
+    }
+    let Some(modes) = modes else { return sections };
+    let current = modes.get("currentModeId").and_then(Value::as_str);
+    let items: Vec<Item> = modes
+        .get("availableModes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let mode_id = m.get("id").and_then(Value::as_str)?.to_owned();
+            let label = m.get("name").and_then(Value::as_str).unwrap_or(&mode_id).to_owned();
+            let description = m.get("description").and_then(Value::as_str).map(str::to_owned);
+            matches(filter, &[&label, description.as_deref().unwrap_or("")]).then(|| Item {
+                label,
+                description,
+                row: Row::Mode { selected: current == Some(mode_id.as_str()), mode_id },
+            })
+        })
+        .collect();
+    if !items.is_empty() {
+        sections.push(Section::of(Some("Mode".into()), items));
+    }
+    sections
+}
+
 /// The folder name `basename` shows for a project path.
 fn folder_name(root: &str) -> &str {
     root.trim_end_matches(['/', '\\'])
@@ -226,35 +482,130 @@ fn filter_chats<'a>(chats: &'a [ChatRef], filter: &str) -> impl Iterator<Item = 
     })
 }
 
-/// `buildMentionSections`. The Explorer lists `listing`; Rune has no file search yet, so a
-/// query filters that folder's entries by name instead of searching the project.
-pub fn mention_sections(panel: &Panel, root: &str, chats: &[ChatRef], filter: &str, listing: Option<&Listing>) -> Vec<Section> {
+/// File and folder search hits (`searchSections`): files first, then folders, each with its
+/// project-relative path as the description.
+fn search_sections(matches: &[Entry]) -> Vec<Section> {
+    let mut seen = BTreeSet::new();
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    for entry in matches {
+        if !seen.insert(entry.abs_path.clone()) {
+            continue;
+        }
+        let item = entry_item(entry, Some(entry.rel_path.clone()));
+        if entry.dir {
+            if folders.len() < MAX_SEARCH_FOLDERS {
+                folders.push(item);
+            }
+        } else {
+            files.push(item);
+        }
+    }
+    let mut sections = Vec::new();
+    if !files.is_empty() {
+        sections.push(Section::of(Some("Files".into()), files));
+    }
+    if !folders.is_empty() {
+        sections.push(Section::of(Some("Folders".into()), folders));
+    }
+    sections
+}
+
+/// `buildMentionSections`. A query on the root or Explorer searches the whole project's file
+/// names; the Conversations and Notes panels keep filtering their own rows. `root` is the
+/// normalized project folder, `None` with no project; a project at `/` is `Some("")`. `canvas`
+/// is set while the project's canvas is open (the root lists a Canvas category), with the
+/// Canvas panel's listing once it was read.
+#[allow(clippy::too_many_arguments)]
+pub fn mention_sections(
+    panel: &Panel,
+    root: Option<&str>,
+    chats: &[ChatRef],
+    notes: &[NoteRef],
+    filter: &str,
+    listing: Option<&Listing>,
+    matches: &[Entry],
+    recents: &[Entry],
+    canvas: Option<Option<&CanvasListing>>,
+) -> Vec<Section> {
     let searching = !super::js_trim(filter).is_empty();
+    let has_root = root.is_some();
+    let root = root.unwrap_or_default();
     match panel {
+        // The canvas closed while its panel is open: no read can finish, so say it failed.
+        Panel::Canvas if canvas.is_none() => vec![Section { heading: None, notice: Some(CANVAS_ERROR.to_owned()), items: Vec::new() }],
+        Panel::Canvas => canvas_sections(canvas.flatten(), filter),
         Panel::Conversations => {
             let items: Vec<Item> = filter_chats(chats, filter).map(chat_item).collect();
             if items.is_empty() { vec![] } else { vec![Section::of(None, items)] }
         }
-        Panel::Explorer(dir) => explorer_sections(dir, root, listing, filter),
+        Panel::Notes => {
+            let q = super::js_trim(filter).to_lowercase();
+            let items: Vec<Item> = notes
+                .iter()
+                .filter(|n| q.is_empty() || n.title.to_lowercase().contains(&q) || n.kind.to_lowercase().contains(&q))
+                .map(|n| Item {
+                    label: n.title.clone(),
+                    description: (!n.kind.is_empty()).then(|| n.kind.clone()),
+                    row: Row::Note(n.clone()),
+                })
+                .collect();
+            if items.is_empty() { vec![] } else { vec![Section::of(None, items)] }
+        }
         Panel::Root if searching => {
+            let mut sections = Vec::new();
             let items: Vec<Item> = filter_chats(chats, filter)
                 .take(MAX_ROOT_CHATS)
                 .map(chat_item)
                 .collect();
-            if items.is_empty() { vec![] } else { vec![Section::of(Some("Conversations".into()), items)] }
+            if !items.is_empty() {
+                sections.push(Section::of(Some("Conversations".into()), items));
+            }
+            let q = super::js_trim(filter).to_lowercase();
+            let notes_items: Vec<Item> = notes
+                .iter()
+                .filter(|n| n.title.to_lowercase().contains(&q) || n.kind.to_lowercase().contains(&q))
+                .take(MAX_ROOT_CHATS)
+                .map(|n| Item {
+                    label: n.title.clone(),
+                    description: (!n.kind.is_empty()).then(|| n.kind.clone()),
+                    row: Row::Note(n.clone()),
+                })
+                .collect();
+            if !notes_items.is_empty() {
+                sections.push(Section::of(Some("Notes".into()), notes_items));
+            }
+            sections.extend(search_sections(matches));
+            sections
         }
+        Panel::Explorer(_) if searching => search_sections(matches),
+        Panel::Explorer(dir) => explorer_sections(dir, root, recents, listing),
         Panel::Root => {
             let mut items = vec![Item {
                 label: "Conversations".into(),
                 description: Some(format!("{} in this project", chats.len())),
                 row: Row::Conversations,
             }];
+            if !notes.is_empty() {
+                items.push(Item {
+                    label: "Notes".into(),
+                    description: Some(format!("{} in this chat", notes.len())),
+                    row: Row::Notes,
+                });
+            }
             // With no folder to read (`!rootPath`) there is nothing to explore.
-            if !root.is_empty() {
+            if has_root {
                 items.push(Item {
                     label: "Explorer".into(),
                     description: Some(format!("Files and folders in {}/", folder_name(root))),
                     row: Row::Explorer,
+                });
+            }
+            if canvas.is_some() {
+                items.push(Item {
+                    label: "Canvas".into(),
+                    description: Some("Selection and layers on the current page".into()),
+                    row: Row::Canvas,
                 });
             }
             vec![Section::of(None, items)]
@@ -262,19 +613,40 @@ pub fn mention_sections(panel: &Panel, root: &str, chats: &[ChatRef], filter: &s
     }
 }
 
-fn entry_item(e: &Entry) -> Item {
+/// `canvasSections`: the Selection row, then the page's layers under the page's name.
+fn canvas_sections(listing: Option<&CanvasListing>, filter: &str) -> Vec<Section> {
+    let notice = |text: &str| vec![Section { heading: None, notice: Some(text.to_owned()), items: Vec::new() }];
+    let page = match listing {
+        None | Some(CanvasListing::Loading) => return notice(LISTING_LOADING),
+        Some(CanvasListing::Error) => return notice(CANVAS_ERROR),
+        Some(CanvasListing::Ready(page)) => page,
+    };
+    let q = super::js_trim(filter).to_lowercase();
+    let hit = |name: &str| q.is_empty() || name.to_lowercase().contains(&q);
+    let item = |(pick, detail): &(CanvasPick, String)| Item { label: pick.label.clone(), description: Some(detail.clone()), row: Row::CanvasLayer(pick.clone()) };
+    let mut sections = Vec::new();
+    if let Some(selection) = page.selection.as_ref().filter(|(pick, _)| hit(&pick.label) || hit("selection")) {
+        sections.push(Section::of(Some("Selection".into()), vec![item(selection)]));
+    }
+    let layers: Vec<Item> = page.layers.iter().filter(|(pick, _)| hit(&pick.label)).map(item).collect();
+    if !layers.is_empty() {
+        sections.push(Section::of(Some(page.page_name.clone().unwrap_or_else(|| "Page".into())), layers));
+    }
+    sections
+}
+
+fn entry_item(e: &Entry, description: Option<String>) -> Item {
     Item {
         label: e.name.clone(),
-        description: None,
+        description,
         row: if e.dir { Row::Dir(e.clone()) } else { Row::File(e.clone()) },
     }
 }
 
-/// `explorerSections`, without the root's Recent section (Rune keeps no recents yet).
-fn explorer_sections(dir: &str, root: &str, listing: Option<&Listing>, filter: &str) -> Vec<Section> {
-    let q = super::js_trim(filter).to_lowercase();
+/// `explorerSections`: at the project root the Recent section sits above the root listing.
+fn explorer_sections(dir: &str, root: &str, recents: &[Entry], listing: Option<&Listing>) -> Vec<Section> {
     let all: Vec<&Entry> = match listing {
-        Some(Listing::Ready(entries)) => entries.iter().filter(|e| e.name.to_lowercase().contains(&q)).collect(),
+        Some(Listing::Ready(entries)) => entries.iter().collect(),
         _ => Vec::new(),
     };
     let notice = match listing {
@@ -283,10 +655,16 @@ fn explorer_sections(dir: &str, root: &str, listing: Option<&Listing>, filter: &
         Some(Listing::Ready(_)) if all.is_empty() => Some(LISTING_EMPTY.to_owned()),
         Some(Listing::Ready(_)) => None,
     };
-    let items: Vec<Item> = all.iter().take(MAX_LISTING_ENTRIES).map(|e| entry_item(e)).collect();
+    let items: Vec<Item> = all.iter().take(MAX_LISTING_ENTRIES).map(|e| entry_item(e, None)).collect();
     let hidden = all.len() - items.len();
     let mut sections = Vec::new();
     let heading = if dir == root {
+        if !recents.is_empty() {
+            sections.push(Section::of(
+                Some("Recent".into()),
+                recents.iter().map(|e| entry_item(e, Some(e.rel_path.clone()))).collect(),
+            ));
+        }
         Some(format!("{}/", folder_name(root)))
     } else {
         let rel = relative_dir(root, dir);

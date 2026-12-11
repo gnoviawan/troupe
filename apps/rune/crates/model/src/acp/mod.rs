@@ -13,13 +13,27 @@ mod agent_commands_tests;
 pub mod agents;
 pub mod answer;
 #[cfg(test)]
+mod browser_open_tests;
+#[cfg(test)]
 mod answer_tests;
 pub mod approvals;
+pub mod asking;
+#[cfg(test)]
+mod asking_tests;
 mod auth_retry;
 #[cfg(test)]
 mod auth_retry_tests;
+mod chain;
+#[cfg(test)]
+mod chain_tests;
 mod clamp;
 mod close;
+pub mod codex_auth;
+#[cfg(test)]
+mod codex_auth_tests;
+mod comu_consent;
+#[cfg(test)]
+mod close_tests;
 pub mod controls;
 mod create;
 pub mod changed_files;
@@ -31,6 +45,9 @@ mod effect;
 mod ensure;
 mod event;
 mod handoff;
+pub mod mention_transcript;
+#[cfg(test)]
+mod mention_transcript_tests;
 mod history;
 mod history_install;
 mod host_error;
@@ -70,6 +87,8 @@ mod reopen_switch;
 mod restart;
 #[cfg(test)]
 mod restart_tests;
+#[cfg(test)]
+mod reopen_prompt_tests;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -84,6 +103,11 @@ mod setup_error_tests;
 mod spawn_env;
 mod splice;
 pub mod subagent;
+#[cfg(test)]
+mod subagent_tests;
+pub mod subagent_update;
+#[cfg(test)]
+mod subagent_update_tests;
 mod switch;
 mod switch_run;
 #[cfg(test)]
@@ -109,6 +133,9 @@ pub use create::{CreateOptions, CreateRequest};
 pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
+pub use oneshot::BugReportInput;
+pub use chain::{fold_rows, index_entry_from_summary};
+pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};
 pub use history::{OpenHistoryOptions, OpenHistoryRequest};
@@ -116,9 +143,10 @@ pub use restart::{RetryWire, reload_confirm_text};
 pub use import::{ImportRequest, RequestId};
 pub(crate) use import::date_parse;
 use mcp::{McpBook, RegistryOp};
-pub use plan::is_plan_tool;
+pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
+pub use launcher_options::launch_picks;
 pub use restore::RunId;
 pub use transcript::{
     CommandsUpdateEvent, CompactionNotice, HistoryPayload, MessageChunkEvent, PayloadMetadata,
@@ -148,6 +176,13 @@ pub struct State {
     pub pending_elicitations: BTreeMap<String, PendingElicitation>,
     /// The host's browser consent tickets, keyed by request id.
     pub pending_browser_consents: BTreeMap<String, Value>,
+    /// The host's Computer Use consent tickets, keyed by request id (`pendingConsents`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pending_comu_consents: BTreeMap<String, Value>,
+    /// Host tickets closed lately, newest last: an answer still out for one must not bring its
+    /// card back (`ticketGenerations`).
+    #[serde(skip)]
+    pub closed_consents: std::collections::VecDeque<String>,
     /// Per agent: `idle`, `spawning`, `connected` or `error`.
     pub agent_status: BTreeMap<String, Value>,
     /// Per session, the count and stop reason of the turns that closed.
@@ -223,6 +258,10 @@ pub struct State {
     /// Per server id, the redacted reason a probe could not connect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mcp_probe_error: BTreeMap<String, Value>,
+    /// Per server id, the trimmed `serverInfo` from a connected probe.
+    /// The icon route wants it back. Empty until a probe reports one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mcp_server_info: BTreeMap<String, Value>,
     #[serde(
         default,
         rename = "mcpOAuthConnecting",
@@ -289,6 +328,11 @@ pub struct Book {
     /// Send-nows waiting for the turn they stopped, by session.
     #[serde(skip)]
     pub send_now: BTreeMap<String, SendNow>,
+    /// The CAP-6 guard of each read-only GitHub chat (Ask, Review) this
+    /// client linked (`readOnlyGuardOfSession`): every turn carries it, the
+    /// first included. The app fills it from the project's chat links.
+    #[serde(skip)]
+    pub read_only_guards: BTreeMap<String, String>,
     /// Sessions a chat tab shows, in any project's tree. The app keeps this
     /// equal to the workspace; a closed session it lists keeps its transcript.
     #[serde(skip)]
@@ -300,7 +344,7 @@ pub struct Book {
     pub own_account_chats: BTreeSet<String>,
     /// Browser-open URLs caught before their agent registered, oldest first.
     #[serde(skip)]
-    pub early_browser_opens: VecDeque<(String, String)>,
+    pub early_browser_opens: VecDeque<(String, agents::EarlyBrowserOpen)>,
     /// The app shows native panes, such as an agent's browser tab
     /// (`isTauriContext`). The app sets it once.
     #[serde(skip)]
@@ -356,6 +400,9 @@ pub struct Book {
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
+    /// Sessions whose last older-page read failed. The chat offers Try again.
+    #[serde(skip)]
+    pub(crate) older_error: BTreeSet<String>,
     /// Per session, the window head that paging found no older history before. A load at
     /// the same head does nothing until the window trims, so each streamed row seen with the
     /// top on screen does not read the payload again.
@@ -416,6 +463,26 @@ pub struct Book {
     pub mcp_shared_sync: bool,
     #[serde(skip)]
     pub(crate) mcp: McpBook,
+}
+
+impl State {
+    /// `isHistoryHeadLoaded`: the loaded window starts at the session's durable head.
+    pub fn history_complete(&self, session_id: &str) -> bool {
+        let Some(head) = self.messages.get(session_id).and_then(|m| m.first()) else {
+            return false;
+        };
+        self.book.at_oldest.get(session_id) == Some(&head.id)
+    }
+
+    /// Whether an older-history page is in flight for `session_id`.
+    pub fn loading_older(&self, session_id: &str) -> bool {
+        self.book.loading_older.contains(session_id)
+    }
+
+    /// Whether the last older-page read failed. Cleared when the next page starts.
+    pub fn older_failed(&self, session_id: &str) -> bool {
+        self.book.older_error.contains(session_id)
+    }
 }
 
 impl Book {
@@ -507,6 +574,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::SessionInfoUpdate(event) => state.on_session_info_update(event, &mut fx),
         Event::UsageUpdate(event) => state.on_usage_update(event, env),
         Event::PermissionRequest(event, seq) => state.on_permission_request(event, seq, &mut fx),
+        Event::PermissionResolved(event) => state.on_permission_resolved(event),
         Event::QuestionRequest(event, seq) => state.on_question_request(event, seq),
         Event::QuestionCancelled(event) => state.on_question_cancelled(event),
         Event::ElicitationRequest(event, seq) => state.on_elicitation_request(event, seq),

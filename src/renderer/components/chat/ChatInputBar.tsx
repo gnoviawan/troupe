@@ -9,11 +9,11 @@ import { ClaudeLimitWarning } from '@/components/chat/claude-account/ClaudeLimit
 import { CodexAccountChip } from '@/components/chat/codex-account/CodexAccountChip'
 import { CodexLimitWarning } from '@/components/chat/codex-account/CodexLimitWarning'
 import { Paperclip } from '@/components/icons'
+import { useAcpStoreVisible } from '@/hooks/use-acp-visible-store'
 import { useAgentSkills } from '@/hooks/use-agent-skills'
 import { useAttachmentDropZone } from '@/hooks/use-attachment-drop-zone'
 import { useMentionRecents } from '@/hooks/use-mention-recents'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
-import { useVisibleSnapshot } from '@/hooks/use-visible-snapshot'
 import type {
   AvailableCommand,
   ContentBlock,
@@ -26,9 +26,9 @@ import { isComposerOpensOnFocusEnabled } from '@/lib/composer-fold-flag'
 import { cn } from '@/lib/utils'
 import {
   type AcpSession,
+  type ChatMessage,
   type PendingPermission,
   type QueuedPrompt,
-  useAcpMessages,
   useSessionUsage
 } from '@/stores/acp-store'
 import type { OptionValues } from '@/stores/acp-store/composer-options'
@@ -68,6 +68,7 @@ import { ChatComposerEditor, focusComposerFromRowPress } from './composer/ChatCo
 import { ComposerAddMenu } from './composer/ComposerAddMenu'
 import { ComposerAddSheet } from './composer/ComposerAddSheet'
 import { ComposerConnectorsButton, ComposerFootRow, ComposerRaised } from './composer/ComposerFoot'
+import { ComposerHistoryHint } from './composer/ComposerHistoryHint'
 import { ComposerSendButton } from './composer/ComposerSendButton'
 import { blurComposerEditor, insertComposerTrigger } from './composer/insert-composer-trigger'
 import { insertComposerTool } from './composer/insert-pill'
@@ -93,6 +94,7 @@ import { useComposerCaretRestore, useComposerMentionSelect } from './use-compose
 import { useComposerDraft } from './use-composer-draft'
 import { useComposerDraftStart } from './use-composer-draft-start'
 import { useComposerMentions } from './use-composer-mentions'
+import { useComposerPromptHistory } from './use-composer-prompt-history'
 import { useComposerSendLock } from './use-composer-send-lock'
 import { useScrollEditorOnOsk } from './use-scroll-editor-on-osk'
 
@@ -201,6 +203,7 @@ interface ChatInputBarProps {
 }
 
 const NO_CONFIG_OPTIONS: SessionConfigOption[] = []
+const EMPTY_COMPOSER_MESSAGES: ChatMessage[] = []
 
 export function ChatInputBar({
   session,
@@ -274,10 +277,14 @@ export function ChatInputBar({
     }),
     [session.status, session.activeTurn, session.opencodeNotice?.compaction]
   )
-  // Render gate (multi-project perf): the live subscription stays, but the
-  // derived value freezes while the host panel is hidden (the composer only
-  // reads `messages` for the context-usage ring's bootstrap filter).
-  const messages = useVisibleSnapshot(isVisible, useAcpMessages(session.id))
+  // Render gate (multi-project perf): while the host panel is hidden the store
+  // does not notify this selector at all, so a background stream costs the
+  // hidden composer no render (the composer only reads `messages` for the
+  // context-usage ring's bootstrap filter).
+  const messages = useAcpStoreVisible(
+    (s) => s.messages?.[session.id] ?? EMPTY_COMPOSER_MESSAGES,
+    isVisible
+  )
   const {
     currentAgentConfigId,
     agentName: modeAgentName,
@@ -427,6 +434,18 @@ export function ChatInputBar({
     handlePaste
   })
 
+  const { onHistoryKeyDown, position: historyPosition } = useComposerPromptHistory({
+    sessionId: session.id,
+    messages,
+    value,
+    setValue,
+    editorRef,
+    scheduleRestoreCaret,
+    onRecall: (text) => updateMentionsStable(text, text.length),
+    menuOpen: slashOpen || mentionMenuOpen,
+    enabled: !disabled && !sending && draftHydrated && !isMobileShell
+  })
+
   const canSend = !disabled && !sending && (value.trim().length > 0 || attachments.length > 0)
   const showStop = busy && !canSend
 
@@ -498,6 +517,7 @@ export function ChatInputBar({
       // surface-specific (the running chatbox cancels a busy turn on Escape
       // and morphs send/stop). Ctrl/Cmd+Enter is part of the frozen
       // accessibility baseline (parity with `AgentLauncher`).
+      if (onHistoryKeyDown(event) === true) return true
       if (onSlashOrMentionKeyDown(event) === true) return true
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
@@ -530,7 +550,7 @@ export function ChatInputBar({
       }
       return undefined
     },
-    [onSlashOrMentionKeyDown, busy, showStop, onCancel, submit, isMobileShell]
+    [onSlashOrMentionKeyDown, onHistoryKeyDown, busy, showStop, onCancel, submit, isMobileShell]
   )
 
   // Load externally-seeded text (edit a message, pick a starter prompt), then
@@ -744,6 +764,7 @@ export function ChatInputBar({
                   onRemove={removeAttachmentKeepFocus}
                   removeDisabled={disabled || sending}
                 />
+                {historyPosition && <ComposerHistoryHint {...historyPosition} />}
                 {/* Opens on focus: the body's height and the editor's place are
                   set by useComposerFold; the toolbar sits on the body's bottom. */}
                 <div

@@ -267,3 +267,123 @@ fn the_launcher_offers_the_update_for_its_agent() {
     edit(&mut rt, |s| s.agents_update(DROID, model::settings::agents::Origin::Launcher));
     assert!(rt.state.agents_ui.updates.running(DROID), "Updating… while the run goes");
 }
+
+fn paste(rt: &mut Runtime<State>, text: &str) {
+    edit(rt, move |s| s.settings_ui.custom_agent.json = rune::TextEdit::new(text));
+}
+
+fn finish_add(rt: &mut Runtime<State>) -> (u64, Value) {
+    tap(rt, "save");
+    assert!(present(rt, "custom-agent-add-dialog"), "the dialog stays open while the write is out");
+    assert!(rt.state.settings_ui.custom_agent.saving);
+    agent_writes(rt).pop().expect("the custom agent write")
+}
+
+#[test]
+fn adding_a_custom_agent_confirms_once_then_writes_the_normalized_config() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    assert!(present(&rt, "custom-agent-add-dialog"));
+    paste(&mut rt, r#"{"name":"Internal Helper","command":"node","args":["agent.js"],"env":{"TOKEN":"$TOKEN"}}"#);
+    tap(&mut rt, "save");
+    assert!(present(&rt, "config-details"));
+    let (write, payload) = finish_add(&mut rt);
+    let data = payload["value"]["data"].as_array().expect("agents");
+    let added = data.iter().find(|a| a["name"] == "Internal Helper").expect("added");
+    assert!(added["id"].as_str().is_some_and(|id| id.starts_with("custom-") && id.len() == 15));
+    assert_eq!(added["configId"], added["id"]);
+    assert_eq!(added["command"], "node");
+    assert_eq!(added["args"], json!(["agent.js"]));
+    assert_eq!(added["env"], json!({"TOKEN":"$TOKEN"}));
+    assert_eq!(added["allowTerminal"], false);
+    assert!(added.get("icon").is_none());
+    reply(&mut rt, write, Ok(json!({"revision":4})));
+    assert!(!present(&rt, "custom-agent-add-dialog"), "a successful save closes the dialog");
+    assert!(toasted(&rt, "Agent \"Internal Helper\" saved"));
+}
+
+#[test]
+fn terminal_access_confirms_twice_and_zed_wrapper_fields_are_dropped() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    paste(
+        &mut rt,
+        r#"{"agent_servers":{"Zed Mine":{"command":"/bin/mine","allowTerminal":true,"type":"custom","default_mode":"yolo","icon":"<svg viewBox=\"0 0 1 1\" width=\"9\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>"}}}"#,
+    );
+    tap(&mut rt, "save");
+    assert!(present(&rt, "config-details"));
+    tap(&mut rt, "save");
+    assert!(present(&rt, "second-warning"), "the terminal confirmation is the second step");
+    let (_, payload) = finish_add(&mut rt);
+    let added = payload["value"]["data"].as_array().unwrap().iter().find(|a| a["name"] == "Zed Mine").unwrap().clone();
+    assert_eq!(added["allowTerminal"], true);
+    assert!(added.get("type").is_none());
+    assert!(added.get("default_mode").is_none());
+    assert_eq!(added["icon"], "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>");
+}
+
+#[test]
+fn a_pasted_configid_updates_the_existing_agent_instead_of_duplicating_it() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    paste(&mut rt, r#"{"configId":"mine","name":"Mine Renamed","command":"/bin/mine2"}"#);
+    tap(&mut rt, "save");
+    let (_, payload) = finish_add(&mut rt);
+    let data = payload["value"]["data"].as_array().expect("agents");
+    assert_eq!(data.len(), 2, "the existing row is replaced, not duplicated");
+    let mine = data.iter().find(|a| a["configId"] == "mine").expect("mine");
+    assert_eq!(mine["id"], "mine");
+    assert_eq!(mine["name"], "Mine Renamed");
+    assert_eq!(mine["command"], "/bin/mine2");
+}
+
+#[test]
+fn invalid_paste_shows_the_validation_error_and_writes_nothing() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    paste(&mut rt, r#"{"name":"Mine","command":"mine","unknown":true}"#);
+    tap(&mut rt, "save");
+    assert!(present(&rt, "error"));
+    assert!(agent_writes(&rt).is_empty());
+}
+
+#[test]
+fn the_icon_picker_selects_a_bundled_icon_and_can_clear_it() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    tap(&mut rt, "icon-trigger");
+    assert!(present(&rt, "custom-agent-icon-picker-dialog"));
+    assert!(present(&rt, "upload-svg"));
+    assert!(present(&rt, "icon-none"));
+    if present(&rt, "icon-choice-factory-droid") {
+        tap(&mut rt, "icon-choice-factory-droid");
+        assert!(rt.state.settings_ui.custom_agent.icon_touched);
+        assert!(!rt.state.settings_ui.custom_agent.icon.is_empty());
+    } else {
+        panic!("the bundled catalog lists factory-droid");
+    }
+    tap(&mut rt, "icon-trigger");
+    tap(&mut rt, "icon-none");
+    assert_eq!(rt.state.settings_ui.custom_agent.icon.as_str(), "");
+    assert!(rt.state.settings_ui.custom_agent.icon_touched);
+}
+
+#[test]
+fn uploaded_svgs_are_size_checked_and_sanitized() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    tap(&mut rt, "icon-trigger");
+    edit(&mut rt, |s| {
+        s.custom_agent_icon_file(Ok("<svg viewBox=\"0 0 2 2\"><script>alert(1)</script></svg>".into()));
+    });
+    assert_eq!(rt.state.settings_ui.custom_agent.icon_error.as_deref(), Some("Invalid SVG: must be a single `<svg>` with a `viewBox`."));
+    edit(&mut rt, |s| {
+        s.custom_agent_icon_file(Ok(format!("<svg viewBox=\"0 0 1 1\">{}</svg>", "x".repeat(70_000))));
+    });
+    assert_eq!(rt.state.settings_ui.custom_agent.icon_error.as_deref(), Some("Icon file too large (max 64KB)."));
+    edit(&mut rt, |s| {
+        s.custom_agent_icon_file(Ok("<svg viewBox=\"0 0 1 1\" width=\"4\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>".into()));
+    });
+    assert_eq!(rt.state.settings_ui.custom_agent.icon, "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>");
+    assert!(!present(&rt, "custom-agent-icon-picker-dialog"), "a valid upload selects and closes");
+}

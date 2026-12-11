@@ -159,21 +159,54 @@ fn values_of(value: Option<&Value>) -> Values {
         .unwrap_or_default()
 }
 
-/// `savedModelValues`.
-fn saved_model_values(saved: &Value, model_id: Option<&str>) -> Values {
+/// Whether a session lists `model_id`: in its model config option when it has one, else in
+/// its native `models` state.
+pub(super) fn lists_model(options: &[Value], native: Option<&Value>, model_id: &str) -> bool {
+    match options
+        .iter()
+        .find(|option| category(option) == Some(MODEL_CATEGORY))
+    {
+        Some(option) => flatten(option).iter().any(|value| value.value == model_id),
+        None => native
+            .and_then(|models| models.get("availableModels"))
+            .and_then(Value::as_array)
+            .is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|model| model.get("modelId").and_then(Value::as_str) == Some(model_id))
+            }),
+    }
+}
+
+/// `savedModelValues`, without the values of options `options` lists as the
+/// model or a mode: those are agent-wide, and an older launcher also saved
+/// them per model, where they would undo a later agent-wide pick.
+pub(super) fn saved_model_values(
+    saved: &Value,
+    model_id: Option<&str>,
+    options: &[Value],
+) -> Values {
     let Some(model_id) = model_id.filter(|id| !id.is_empty()) else {
         return Values::new();
     };
-    values_of(
+    let agent_wide = |id: &str| {
+        options.iter().any(|option| {
+            option_id(option) == Some(id)
+                && matches!(category(option), Some(MODEL_CATEGORY | MODE_CATEGORY))
+        })
+    };
+    let mut values = values_of(
         saved
             .get("modelValues")
             .and_then(|values| values.get(model_id)),
-    )
+    );
+    values.retain(|id, _| !agent_wide(id));
+    values
 }
 
 /// `savedAgentWideValues`: the saved values that do not follow the model.
 /// With no option known yet, the kinds are guessed from the record.
-fn saved_agent_wide_values(saved: &Value, options: &[Value]) -> Values {
+pub(super) fn saved_agent_wide_values(saved: &Value, options: &[Value]) -> Values {
     let model_values = values_of(saved.get("modelValues"));
     let scoped = |id: &str| {
         model_values
@@ -308,7 +341,12 @@ impl State {
         }
         match &mut entry.kind {
             Kind::Pick { model_id, restore } => {
-                *restore = saved_model_values(&saved, Some(model_id));
+                let options = self
+                    .sessions
+                    .get(&entry.session_id)
+                    .map(config_options)
+                    .unwrap_or_default();
+                *restore = saved_model_values(&saved, Some(model_id), options);
                 self.pick_set_model(run, fx);
             }
             Kind::Heal { .. } => self.heal_after_read(run, saved, fx),
@@ -502,25 +540,17 @@ impl State {
             .filter(|target| !target.is_empty() && Some(*target) != current.as_deref())
             .map(str::to_owned);
         let Some(target) = target else {
-            let values = merged(agent_wide, saved_model_values(&saved, current.as_deref()));
+            let values = merged(
+                agent_wide,
+                saved_model_values(&saved, current.as_deref(), options),
+            );
             return self.start_apply(run, values, baseline, current, fx);
         };
         let model_option = options
             .iter()
             .find(|option| category(option) == Some(MODEL_CATEGORY));
         let native = live.and_then(|session| session.rest.get("models"));
-        let advertised = match model_option {
-            Some(option) => flatten(option).iter().any(|value| value.value == target),
-            None => native
-                .and_then(|models| models.get("availableModels"))
-                .and_then(Value::as_array)
-                .is_some_and(|models| {
-                    models
-                        .iter()
-                        .any(|model| model.get("modelId").and_then(Value::as_str) == Some(&target))
-                }),
-        };
-        if !advertised {
+        if !lists_model(options, native, &target) {
             self.warn_once(
                 &session_id,
                 &format!("model\0{target}"),
@@ -537,7 +567,7 @@ impl State {
             .filter(|_| !native.is_some_and(super::js::truthy))
             .map(|option| super::js::string_of(option.get("id")));
         let before = (via_option.is_none()
-            && !saved_model_values(&saved, Some(&target)).is_empty())
+            && !saved_model_values(&saved, Some(&target), options).is_empty())
         .then(|| options_key(live));
         if let Some(entry) = self.book.runs.get_mut(&run) {
             entry.kind = Kind::Heal {
@@ -580,7 +610,11 @@ impl State {
         let live = self.sessions.get(&session_id);
         let baseline = baseline(live);
         let model = current_model(live);
-        let values = merged(agent_wide, saved_model_values(&saved, model.as_deref()));
+        let options = live.map(config_options).unwrap_or_default();
+        let values = merged(
+            agent_wide,
+            saved_model_values(&saved, model.as_deref(), options),
+        );
         self.start_apply(run, values, baseline, model, fx);
     }
 

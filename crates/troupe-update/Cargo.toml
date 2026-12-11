@@ -1,0 +1,31 @@
+[package]
+name = "troupe-update"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+description = "Shared update logic: Rune archive manifest, verify, unpack and install; SemVer compare; minisign verify; atomic binary swap"
+license = "MIT"
+publish = false
+
+# `fetch` adds a blocking ureq download for clients without an async runtime (Rune desktop).
+# The classic app downloads with its own reqwest client and leaves it off.
+[features]
+default = []
+fetch = ["dep:serde_json", "dep:ureq"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+flate2 = "1"
+minisign-verify = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", optional = true }
+sha2 = "0.10"
+tar = "0.4"
+url = "2"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"

@@ -9,8 +9,8 @@ use crate::tests::{present, tap};
 
 fn chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
@@ -53,7 +53,12 @@ fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
 #[test]
 fn a_stopped_chat_docks_resume_and_new_chat_over_a_disabled_composer() {
     let mut rt = chat();
-    set(&mut rt, |s| s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Closed);
+    // A failed resume: a clean stop would keep its composer instead (`isResumableStop`).
+    set(&mut rt, |s| {
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.status = SessionStatus::Closed;
+        session.last_error = Some(Some(format!("Resume failed: {}", crate::chat_lifecycle::RESUME_FAILED_REASON)));
+    });
     assert!(present(&rt, "chat-stopped-chat-1"), "the stopped dock shows");
     assert!(present(&rt, "chat-stopped-chat-1-new-chat"));
     let before = calls(&rt.state, WsRequestType::GetSessionPayload).len();
@@ -143,6 +148,18 @@ fn the_reconnect_pill_and_the_prompt_recheck_wait_out_the_grace() {
 }
 
 #[test]
+fn a_host_offline_link_says_host_offline_not_reconnecting() {
+    let mut rt = chat();
+    set(&mut rt, |s| s.status = client::link::Status::HostOffline);
+    let (changed, _) = tick(&mut rt, 10.0);
+    assert!(changed, "host offline shows the pill at once");
+    assert!(present(&rt, "chat-transport-chat-1"));
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Host offline"), "{tree}");
+    assert!(!tree.contains("Reconnecting"), "{tree}");
+}
+
+#[test]
 fn a_chat_on_a_replaced_agent_version_offers_a_new_chat() {
     let mut rt = chat();
     set(&mut rt, |s| {
@@ -217,6 +234,23 @@ fn retry_resends_a_last_prompt_with_pills_on_its_rebuilt_wire() {
     let text = serde_json::to_string(sent).expect("json");
     assert!(text.contains("fix (a.rs)"), "the pill goes as its wire text: {text}");
     assert!(text.contains("file:///w/a.rs"), "the file goes as a resource link: {text}");
+}
+
+#[test]
+fn retry_resends_the_last_user_prompt_not_a_subagent_wake() {
+    let mut rt = chat();
+    set(&mut rt, |s| {
+        let item = json!({ "kind": "settled", "runId": "r1", "title": "Task", "agentName": "Codex", "state": "completed" });
+        let wake = json!({ "type": "text", "text": "Subagent finished", "_meta": { "troupe.dev/subagentUpdate": { "version": 1, "items": [item] } } });
+        for message in [
+            json!({ "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": "build it" }], "streaming": false, "timestamp": 1.0 }),
+            json!({ "id": "turn:t1", "role": "user", "blocks": [wake], "streaming": false, "timestamp": 2.0 }),
+        ] {
+            s.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(message).expect("a message"));
+        }
+    });
+    let blocks = rt.state.last_user_blocks("chat-1").expect("a prompt to send again");
+    assert_eq!(blocks[0]["text"], "build it", "the wake is not the user's turn");
 }
 
 #[test]

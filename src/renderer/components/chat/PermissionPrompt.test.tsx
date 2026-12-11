@@ -4,12 +4,15 @@ import type { ToolCall } from '@/lib/acp-api'
 import { orchestratedSubagentRecord } from '@/lib/test-utils/subagent'
 import type { PendingPermission } from '@/stores/acp-store'
 
-const { mobileRef, respondPermission, toastError, logFrontendError } = vi.hoisted(() => ({
-  mobileRef: { current: false },
-  respondPermission: vi.fn(async (_requestId: string, _optionId?: string) => {}),
-  toastError: vi.fn(),
-  logFrontendError: vi.fn(async () => {})
-}))
+const { mobileRef, respondPermission, toastError, toastInfo, logFrontendError } = vi.hoisted(
+  () => ({
+    mobileRef: { current: false },
+    respondPermission: vi.fn(async (_requestId: string, _optionId?: string) => {}),
+    toastError: vi.fn(),
+    toastInfo: vi.fn(),
+    logFrontendError: vi.fn(async () => {})
+  })
+)
 
 const toolCallsRef = { current: {} as Record<string, ToolCall[]> }
 
@@ -17,7 +20,7 @@ vi.mock('@/hooks/use-mobile-web-shell', () => ({
   useMobileWebShell: () => mobileRef.current
 }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError }))
-vi.mock('sonner', () => ({ toast: { error: toastError } }))
+vi.mock('sonner', () => ({ toast: { error: toastError, info: toastInfo } }))
 vi.mock('@/stores/acp-store', () => ({
   useAcpStore: (
     selector: (s: {
@@ -411,6 +414,27 @@ describe('PermissionPrompt', () => {
       expect(screen.getByTestId('permission-prompt')).toHaveTextContent(
         'The agent is waiting for permission to run'
       )
+    })
+
+    it('informs the user when a late click hits an already-answered request', async () => {
+      const { AcpTransportError } = await import('@/lib/acp-transport')
+      toastInfo.mockReset()
+      toastError.mockReset()
+      respondPermission.mockRejectedValueOnce(
+        new AcpTransportError(
+          'already_resolved',
+          'This permission request was already answered by my-agent.'
+        )
+      )
+      render(<PermissionPrompt permission={permission()} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(toastInfo).toHaveBeenCalledWith(
+        'This permission request was already answered by my-agent.'
+      )
+      expect(toastError).not.toHaveBeenCalled()
     })
   })
 })

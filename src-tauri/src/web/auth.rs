@@ -90,6 +90,8 @@ pub struct BearerVerified;
 /// host-local credential (`web::host_local`) when the server issued one.
 pub struct WebAuth {
     token: WebAuthToken,
+    pub challenge_dir: OnceLock<PathBuf>,
+    pub sessions: session::Sessions,
     host_local: OnceLock<WebAuthToken>,
 }
 
@@ -98,6 +100,8 @@ impl WebAuth {
     pub fn new(token: WebAuthToken) -> Self {
         Self {
             token,
+            challenge_dir: OnceLock::new(),
+            sessions: session::Sessions::default(),
             host_local: OnceLock::new(),
         }
     }
@@ -121,6 +125,13 @@ impl WebAuth {
     #[must_use]
     pub fn accepts(&self, presented: &str) -> bool {
         self.token.0.as_bytes().ct_eq(presented.as_bytes()).into()
+    }
+
+    /// The token itself, for the local Troupe MCP discovery file (owner-only).
+    /// Never log it or send it to a client.
+    #[must_use]
+    pub(crate) fn token(&self) -> &WebAuthToken {
+        &self.token
     }
 
     /// `base` with this gate's token in the URL fragment (`#token=<token>`,
@@ -192,9 +203,10 @@ pub fn resolve(
     configured: Option<WebAuthToken>,
     state_dir: &Path,
 ) -> Result<WebAuthResolution, String> {
+    crate::web::host_secrets::protect(&state_dir.join(WEB_AUTH_TOKEN_FILE));
     if let Some(token) = configured {
         return Ok(WebAuthResolution::Gated {
-            auth: Arc::new(WebAuth::new(token)),
+            auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
             origin: WebAuthOrigin::Configured,
         });
     }
@@ -214,7 +226,7 @@ pub fn resolve(
                 )
             })?;
             Ok(WebAuthResolution::Gated {
-                auth: Arc::new(WebAuth::new(token)),
+                auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
                 origin: WebAuthOrigin::Loaded(path),
             })
         }
@@ -231,7 +243,7 @@ pub fn resolve(
             let token = generate_token()?;
             match persist_token(&path, &token) {
                 Ok(()) => Ok(WebAuthResolution::Gated {
-                    auth: Arc::new(WebAuth::new(token)),
+                    auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
                     origin: WebAuthOrigin::Generated(path),
                 }),
                 // Lost a first-boot race with another termul-server instance:
@@ -252,7 +264,7 @@ pub fn resolve(
                         )
                     })?;
                     Ok(WebAuthResolution::Gated {
-                        auth: Arc::new(WebAuth::new(token)),
+                        auth: { let auth = WebAuth::new(token); let _ = auth.challenge_dir.set(state_dir.to_path_buf()); Arc::new(auth) },
                         origin: WebAuthOrigin::Loaded(path),
                     })
                 }
@@ -347,18 +359,16 @@ pub(crate) fn generate_token() -> Result<WebAuthToken, String> {
         .ok_or_else(|| "generated web auth token was empty (internal error)".to_string())
 }
 
-/// Persist `token` to `path` with owner-only permissions, creating the parent
-/// state dir if needed. Unix: `create_new` with mode 0600. Windows: no
-/// create-time mode bits exist and a new file INHERITS the parent
-/// directory's ACL (often readable by other local principals), so the file
-/// is created via `CreateFileW` with an explicit owner-only
-/// `SECURITY_ATTRIBUTES` — the restrictive DACL exists BEFORE any token
-/// bytes are written (no post-write restriction window). Fails closed: any
-/// I/O or security-descriptor error is surfaced so the caller aborts
-/// startup rather than running a public-bind server with an unpersisted or
-/// world-readable token. `AlreadyExists` is returned verbatim so the caller
-/// can adopt the winner of a first-boot race.
-pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Result<()> {
+/// Write owner-only contents at `path`, creating the parent state dir if
+/// needed. Unix: `create_new` with mode 0600. Windows: no create-time mode
+/// bits exist and a new file INHERITS the parent directory's ACL (often
+/// readable by other local principals), so the file is created via
+/// `CreateFileW` with an explicit owner-only `SECURITY_ATTRIBUTES` — the
+/// restrictive DACL exists BEFORE any bytes are written (no post-write
+/// restriction window). Fails closed: any I/O or security-descriptor error
+/// is surfaced. `AlreadyExists` is returned verbatim so first-boot callers
+/// can adopt the winner of a creation race.
+pub(crate) fn persist_owner_only_file(path: &Path, contents: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         // A failure here is a state-dir problem (permissions / not a
         // directory) — never a first-boot race. Force a non-`AlreadyExists`
@@ -388,9 +398,12 @@ pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Resul
         .write(true)
         .create_new(true)
         .open(path)?;
-    file.write_all(token.as_str().as_bytes())
-        .and_then(|()| file.write_all(b"\n"))?;
+    file.write_all(contents.as_bytes())?;
     Ok(())
+}
+
+pub(crate) fn persist_token(path: &Path, token: &WebAuthToken) -> std::io::Result<()> {
+    persist_owner_only_file(path, &format!("{}\n", token.as_str()))
 }
 
 /// Windows: create the token file with an owner-only DACL AT CREATION TIME
@@ -504,7 +517,7 @@ fn open_token_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| {
             if e.raw_os_error() == Some(libc::ELOOP) {
@@ -758,3 +771,20 @@ fn well_known_sid(
 
 #[cfg(test)]
 mod tests;
+
+pub mod challenge;
+pub mod identity;
+pub(crate) mod legacy;
+pub mod registry;
+pub mod devices;
+pub mod persistence;
+pub mod pairing;
+pub mod principal;
+
+pub mod session;
+
+pub mod routes;
+#[cfg(test)]
+mod routes_tests;
+
+pub mod connect_grant;

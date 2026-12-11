@@ -17,11 +17,12 @@ const EXPECTED_SYNTAX: Record<
   }>
 > = {
   termul: {
-    keyword: '#95d0cd',
-    string: '#d898d8',
-    function: '#e6b387',
-    variable: '#94c2fa',
-    type: '#e6b387'
+    keyword: '#f75f8f',
+    string: '#62c073',
+    function: '#bf7af0',
+    variable: '#ededed',
+    property: '#ff990a',
+    type: '#bf7af0'
   },
   cursor: {
     keyword: '#82d2ce',
@@ -79,11 +80,12 @@ const EXPECTED_SYNTAX: Record<
     property: '#39c5cf'
   },
   'termul-light': {
-    keyword: '#3e7875',
-    string: '#945995',
-    function: '#94653b',
-    variable: '#4570a3',
-    type: '#94653b'
+    keyword: '#c41562',
+    string: '#107d32',
+    function: '#7820bc',
+    variable: '#171717',
+    property: '#a84e00',
+    type: '#7820bc'
   },
   'github-light': {
     keyword: '#cf222e',
@@ -111,15 +113,15 @@ describe('resolveSyntaxColors', () => {
     expect(syntax.tag).toBe(syntax.keyword)
   })
 
-  it('paints termul tags and declarations in lavender', () => {
+  it('paints termul declarations indigo, tags teal and attributes like properties', () => {
     const dark = resolveSyntaxColors(BUNDLED_COLOR_THEMES.termul)
     const light = resolveSyntaxColors(BUNDLED_COLOR_THEMES['termul-light'])
-    expect(dark.definition).toBe('#a9a1f4')
-    expect(dark.tag).toBe(dark.definition)
-    expect(dark.attributeName).toBe(dark.definition)
-    expect(light.definition).toBe('#6e64b2')
-    expect(light.tag).toBe(light.definition)
-    expect(light.attributeName).toBe(light.definition)
+    expect(dark.definition).toBe('#8f9fff')
+    expect(dark.tag).toBe('#0ac7b4')
+    expect(dark.attributeName).toBe(dark.property)
+    expect(light.definition).toBe('#414fd2')
+    expect(light.tag).toBe('#067a6e')
+    expect(light.attributeName).toBe(light.property)
   })
 
   it('keeps other themes from splitting declaration color', () => {

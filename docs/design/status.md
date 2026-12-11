@@ -7,6 +7,7 @@ Status colour is a role, not a hue. Always pair it with a word or an icon. Colou
 | `success` | `text-success` | `bg-success/10` | Connected lamp, completed, added (outside a diff) |
 | `warning` | `text-warning` | `bg-warning/10` | Needs you, conflict, caution |
 | `destructive` | `text-destructive` | `bg-destructive/10` | Failed, delete, error, removed diff line |
+| `done` | `text-done` | `bg-done-fill text-done-foreground` (solid) | GitHub only: a merged PR, an issue closed as completed (github.com's purple) |
 | `connection` | `text-connection` | `bg-connection/15` | Remote access and agent connection (lamp, banner) — never "success" |
 | `muted` | `text-muted-foreground` | `bg-muted-foreground/50` (lamp) | Idle, offline, disconnected |
 | spinner | `Spinner` in `text-muted-foreground` | none | In progress: a subagent or a background command is running |
@@ -27,6 +28,10 @@ What is the status?
  ├── Connected / completed → success (lamp or icon), word stays muted
  └── Idle, offline → muted
 ```
+
+## GitHub items
+
+The GitHub tabs mirror github.com's state colours so nothing drifts from the web: open `success`, a PR closed unmerged `destructive`, merged and completed `done`, drafts and "not planned" `muted-foreground`. `components/github/github-status.tsx` (`itemStateLook`) is the one source. State pills there are solid fills (`*-fill` + `*-foreground`), as on github.com; this is the one place a status is a solid pill. Do not use `done` outside GitHub surfaces.
 
 ## SSH hosts
 

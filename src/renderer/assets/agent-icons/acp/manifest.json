@@ -25,6 +25,11 @@
     "file": "autohand.svg"
   },
   {
+    "id": "bob",
+    "name": "Bob",
+    "file": "bob.svg"
+  },
+  {
     "id": "claude-acp",
     "name": "Claude Agent",
     "file": "claude-acp.svg"
@@ -150,6 +155,16 @@
     "file": "kimi.svg"
   },
   {
+    "id": "kimi-code",
+    "name": "Kimi Code",
+    "file": "kimi-code.svg"
+  },
+  {
+    "id": "kiro",
+    "name": "Kiro CLI",
+    "file": "kiro.svg"
+  },
+  {
     "id": "minimax-code",
     "name": "MiniMax Code",
     "file": "minimax-code.svg"
@@ -163,6 +178,11 @@
     "id": "mistral-vibe",
     "name": "Mistral Vibe",
     "file": "mistral-vibe.svg"
+  },
+  {
+    "id": "muse-code",
+    "name": "Muse Code",
+    "file": "muse-code.svg"
   },
   {
     "id": "nova",

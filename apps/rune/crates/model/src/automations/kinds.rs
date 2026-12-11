@@ -143,3 +143,34 @@ pub fn new_node(kind: NodeKind, graph: &Graph) -> AutomationNode {
         spec: fresh_spec(kind),
     }
 }
+
+/// The kinds with no chain port (`NO_CHAIN`): a step split into an edge must pass the run on,
+/// so the add menu leaves these out there.
+pub fn no_chain() -> Vec<NodeKind> {
+    NodeKind::ALL
+        .into_iter()
+        .filter(|k| chain_port(*k).is_none())
+        .collect()
+}
+
+/// The add menu's rows (`groupsMatching`): each group's kinds whose label holds the trimmed,
+/// lower-cased `query`, less `exclude`; groups left empty drop out.
+pub fn groups_matching(query: &str, exclude: &[NodeKind]) -> Vec<(Group, Vec<NodeKind>)> {
+    let q = query.trim().to_lowercase();
+    Group::ALL
+        .into_iter()
+        .map(|g| {
+            let kinds = NodeKind::ALL
+                .into_iter()
+                .filter(|k| group(*k) == g && !exclude.contains(k))
+                .filter(|k| q.is_empty() || label(*k).to_lowercase().contains(&q))
+                .collect::<Vec<_>>();
+            (g, kinds)
+        })
+        .filter(|(_, kinds)| !kinds.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "kinds_tests.rs"]
+mod tests;

@@ -166,3 +166,62 @@ fn a_snapshot_of_another_project_restores_nothing() {
     assert!(!s.snapshots.restoring);
     assert!(!s.overlays.is_open(RESTORE));
 }
+
+#[test]
+fn a_signed_socket_reads_device_keys_under_the_id_the_host_gave() {
+    use client::ws::AuthenticatedReply;
+    use troupe_protocol::ws::{AuthDevice, DeviceAccess, DeviceApproval};
+    let mut s = showing_alpha();
+    let claimed = s.device_id.clone();
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        device: Some(AuthDevice { id: "host-given".into(), approval: DeviceApproval::Approved, access: DeviceAccess::FullControl }),
+        ..Default::default()
+    }));
+    assert_ne!(claimed, "host-given");
+    s.route = Route::Snapshots;
+    s.load_snapshots();
+    let (_, payload) = last_store_call(&s, WsRequestType::StoreRead);
+    assert_eq!(payload["key"], "device/host-given/snapshots/p-a");
+}
+
+#[test]
+fn an_unsigned_socket_keeps_the_claimed_device_id() {
+    let mut s = showing_alpha();
+    let claimed = s.device_id.clone();
+    s.apply(Output::Authenticated(client::ws::AuthenticatedReply::default()));
+    assert_eq!(s.device_id, claimed);
+}
+
+#[test]
+fn the_first_device_reads_go_again_under_the_id_the_host_gave() {
+    use client::ws::AuthenticatedReply;
+    use troupe_protocol::ws::{AuthDevice, DeviceAccess, DeviceApproval};
+    let mut s = State::default();
+    s.device_id = "claimed".into();
+    s.begin();
+    let keys = |s: &State| -> Vec<(u64, String)> {
+        s.sync
+            .sent
+            .iter()
+            .filter_map(|c| match c {
+                Command::Call { call, kind: WsRequestType::StoreRead, payload, .. } => {
+                    payload["key"].as_str().filter(|k| k.starts_with("device/")).map(|k| (*call, k.to_owned()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let before = keys(&s);
+    assert!(before.iter().all(|(_, k)| k.starts_with("device/claimed/")), "{before:?}");
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        device: Some(AuthDevice { id: "host-given".into(), approval: DeviceApproval::Approved, access: DeviceAccess::FullControl }),
+        ..Default::default()
+    }));
+    let again: Vec<_> = keys(&s).into_iter().skip(before.len()).collect();
+    let rename = |k: &str| k.replacen("device/claimed/", "device/host-given/", 1);
+    assert_eq!(again.iter().map(|(_, k)| k.clone()).collect::<Vec<_>>(), before.iter().map(|(_, k)| rename(k)).collect::<Vec<_>>());
+    // The refused first reads land after: they are dropped, so nothing reads as missing.
+    let (stale, _) = before[0].clone();
+    s.apply(Output::Reply { call: stale, result: Err(troupe_protocol::ws::WsError { code: "STORE_KEY_SCOPE".into(), message: "refused".into(), details: None }) });
+    assert!(s.sync.pending.contains_key(&again[0].0), "the read under the new id is still awaited");
+}

@@ -70,10 +70,6 @@ import { BrowserZoomControl } from './BrowserZoomControl'
 interface BrowserControlsProps {
   browserTabId: string
   isVisible?: boolean
-  onSendAnnotationsToChat?: (
-    markdown: string,
-    crops: Array<{ name: string; base64: string; dataUrl: string; path?: string }>
-  ) => Promise<boolean> | boolean
 }
 
 const visibleCapturesInFlight = new Set<string>()
@@ -105,8 +101,7 @@ async function waitForOcclusionClear(): Promise<void> {
 
 export function BrowserControls({
   browserTabId,
-  isVisible = true,
-  onSendAnnotationsToChat
+  isVisible = true
 }: BrowserControlsProps): React.JSX.Element {
   const tab = useBrowserSessionStore((state) => state.tabs.get(browserTabId))
   const tabUrl = tab?.url ?? ''
@@ -135,12 +130,15 @@ export function BrowserControls({
   const [screenshotOpen, setScreenshotOpen] = useState(false)
   const [stopPending, setStopPending] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  // True once the user typed into the address bar since it took focus. Until
+  // then the bar keeps following the page's live URL, like a browser omnibox.
+  const urlEditedRef = useRef(false)
   const annotateReqIdRef = useRef(0)
   const copyTimerRef = useRef<number | null>(null)
   const screenshotCopyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
-    if (!urlFocused) {
+    if (!urlFocused || !urlEditedRef.current) {
       setInputUrl(tabUrl)
     }
   }, [tabUrl, urlFocused])
@@ -174,6 +172,7 @@ export function BrowserControls({
     const normalized = normalizeBrowserInputUrl(inputUrl)
     if (!normalized) return
     useBrowserSessionStore.getState().updateUrl(browserTabId, normalized)
+    urlEditedRef.current = false
     setUrlFocused(false)
     inputRef.current?.blur()
   }, [browserTabId, inputUrl])
@@ -185,6 +184,7 @@ export function BrowserControls({
         handleNavigate()
       } else if (e.key === 'Escape') {
         e.preventDefault()
+        urlEditedRef.current = false
         setInputUrl(tabUrl)
         inputRef.current?.blur()
       }
@@ -193,6 +193,7 @@ export function BrowserControls({
   )
 
   const handleUrlBlur = useCallback(() => {
+    urlEditedRef.current = false
     setUrlFocused(false)
     setInputUrl(tabUrl)
   }, [tabUrl])
@@ -276,36 +277,6 @@ export function BrowserControls({
     setAnnotateMode(browserTabId, false)
     void browserTabAnnotationCmd(browserTabId, { type: 'set_active', active: false })
   }, [browserTabId, setAnnotateMode])
-
-  const handleDefaultSendToChat = useCallback(
-    async (
-      markdown: string,
-      crops: Array<{ name: string; base64: string; dataUrl: string; path?: string }>
-    ): Promise<boolean> => {
-      if (onSendAnnotationsToChat) {
-        return await onSendAnnotationsToChat(markdown, crops)
-      }
-      if (!navigator.clipboard?.writeText) {
-        toast.error('Clipboard is unavailable; annotations kept in batch.')
-        return false
-      }
-      try {
-        await navigator.clipboard.writeText(markdown)
-        const savedCount = crops.filter((c) => Boolean(c.path)).length
-        toast.success(
-          savedCount > 0
-            ? `Copied annotations and ${savedCount} saved crop ${savedCount === 1 ? 'path' : 'paths'} to clipboard for chat.`
-            : 'Copied annotations to clipboard for chat.'
-        )
-        return true
-      } catch (e) {
-        logControlError('clipboard.writeText', e)
-        toast.error('Could not write annotations to clipboard.')
-        return false
-      }
-    },
-    [onSendAnnotationsToChat]
-  )
 
   const handleCaptureVisible = useCallback(async () => {
     if (visibleCapturesInFlight.has(browserTabId)) return
@@ -504,7 +475,6 @@ export function BrowserControls({
                   copiedScreenshot={copiedScreenshot}
                   onExit={handleExitAnnotate}
                   onCaptureVisible={handleCaptureVisible}
-                  onSendToChat={handleDefaultSendToChat}
                 />
               </motion.div>
             ) : (
@@ -628,9 +598,15 @@ export function BrowserControls({
                       ref={inputRef}
                       type="text"
                       value={inputUrl}
-                      onFocus={() => setUrlFocused(true)}
+                      onFocus={() => {
+                        urlEditedRef.current = false
+                        setUrlFocused(true)
+                      }}
                       onBlur={handleUrlBlur}
-                      onChange={(e) => setInputUrl(e.target.value)}
+                      onChange={(e) => {
+                        urlEditedRef.current = true
+                        setInputUrl(e.target.value)
+                      }}
                       onKeyDown={handleUrlKeyDown}
                       placeholder={hasUrl ? 'Enter URL…' : ''}
                       aria-label="Address bar"

@@ -73,6 +73,67 @@ fn option_id(option: &Value) -> String {
     super::js::string_of(option.get("id"))
 }
 
+/// The picks a launched chat starts with (`restoredLauncherOptions`, then
+/// `mergeRestoredPending`): the launcher's own picks over the agent's saved
+/// record. The saved model and mode go only where the new session lists
+/// them; the apply skips values it does not list.
+#[must_use]
+pub fn launch_picks(
+    pending: Option<LauncherPicks>,
+    saved: Option<&Value>,
+    models: Option<&Value>,
+    modes: Option<&Value>,
+    options: &[Value],
+) -> Option<LauncherPicks> {
+    let Some(saved) = saved.filter(|saved| super::js::truthy(saved)) else {
+        return pending;
+    };
+    let text = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let model_id =
+        text(saved, "modelId").filter(|id| super::restore::lists_model(options, models, id));
+    let shown = options
+        .iter()
+        .find(|option| category(option) == Some(MODEL_CATEGORY))
+        .and_then(|option| text(option, "currentValue"))
+        .or_else(|| models.and_then(|models| text(models, "currentModelId")));
+    let mode_id = text(saved, "modeId").filter(|id| {
+        modes
+            .and_then(|modes| modes.get("availableModes"))
+            .and_then(Value::as_array)
+            .is_some_and(|listed| {
+                listed
+                    .iter()
+                    .any(|mode| text(mode, "id").as_ref() == Some(id))
+            })
+    });
+    let agent_wide = super::restore::saved_agent_wide_values(saved, options);
+    let prev = pending.unwrap_or_default();
+    // A model picked in the launcher keeps its own values: only the agent-wide ones join it.
+    let mut config_values = if prev.model_id.is_some() && prev.model_id != model_id {
+        agent_wide
+    } else {
+        let scoped = super::restore::saved_model_values(
+            saved,
+            model_id.as_deref().or(shown.as_deref()),
+            options,
+        );
+        agent_wide.into_iter().chain(scoped).collect()
+    };
+    config_values.extend(prev.config_values.unwrap_or_default());
+    let picks = LauncherPicks {
+        model_id: prev.model_id.or(model_id),
+        mode_id: prev.mode_id.or(mode_id),
+        config_values: (!config_values.is_empty()).then_some(config_values),
+    };
+    (picks != LauncherPicks::default()).then_some(picks)
+}
+
 impl State {
     /// `applyPendingLauncherOptions`.
     pub(crate) fn apply_pending_launcher_options(

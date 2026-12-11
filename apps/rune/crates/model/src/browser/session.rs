@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::annotation::{
+    AnnotateTool, PendingAnnotationItem, RulerAxis, RulerGuideItem,
+};
 use super::{display_host, same_origin_and_path, split_display_url};
 
 pub const MIN_BROWSER_ZOOM: f64 = 0.5;
@@ -243,10 +246,46 @@ pub struct BrowserTab {
     /// Pending file chooser shown over the pane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_chooser: Option<BrowserFileChooser>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub annotate_mode: bool,
+    #[serde(default, skip_serializing_if = "is_comment_tool")]
+    pub annotate_tool: AnnotateTool,
+    #[serde(default, skip_serializing_if = "is_vertical_axis")]
+    pub ruler_axis: RulerAxis,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub standalone_screenshot_area: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub screenshot_area_token: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_screenshot_copied_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub animations_paused: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pins_hidden: bool,
+    #[serde(default, skip_serializing_if = "vec_empty")]
+    pub pending_annotations: Vec<PendingAnnotationItem>,
+    #[serde(default, skip_serializing_if = "vec_empty")]
+    pub ruler_guides: Vec<RulerGuideItem>,
 }
 
 fn is_false(v: &bool) -> bool {
     !*v
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+fn is_comment_tool(v: &AnnotateTool) -> bool {
+    *v == AnnotateTool::Comment
+}
+
+fn is_vertical_axis(v: &RulerAxis) -> bool {
+    *v == RulerAxis::Vertical
+}
+
+fn vec_empty<T>(v: &[T]) -> bool {
+    v.is_empty()
 }
 
 impl BrowserTab {
@@ -272,6 +311,16 @@ impl BrowserTab {
             crashed: false,
             dialog: None,
             file_chooser: None,
+            annotate_mode: false,
+            annotate_tool: AnnotateTool::Comment,
+            ruler_axis: RulerAxis::Vertical,
+            standalone_screenshot_area: false,
+            screenshot_area_token: 0,
+            last_screenshot_copied_at: None,
+            animations_paused: false,
+            pins_hidden: false,
+            pending_annotations: Vec::new(),
+            ruler_guides: Vec::new(),
         }
     }
 
@@ -315,6 +364,18 @@ pub enum SessionEvent {
     SetLoadError(String, Option<BrowserLoadError>),
     BumpStopGeneration(String),
     SetCrashed(String, bool),
+    SetAnnotateMode(String, bool),
+    SetAnnotateTool(String, AnnotateTool),
+    SetRulerAxis(String, RulerAxis),
+    SetStandaloneScreenshotArea(String, bool),
+    BumpScreenshotAreaToken(String),
+    MarkScreenshotCopied(String),
+    ToggleAnimationsPaused(String),
+    TogglePinsHidden(String),
+    AddPendingAnnotation(String, PendingAnnotationItem),
+    RemovePendingAnnotations(String, Vec<String>),
+    ClearPendingAnnotations(String),
+    SetRulerGuides(String, Vec<RulerGuideItem>),
     ClearRecentUrls,
 }
 
@@ -364,12 +425,16 @@ pub fn step_session(state: &mut SessionState, event: SessionEvent, now_ms: u64) 
                 if !tab.url.is_empty() && tab.url != url && tab.load_error.is_none() {
                     tab.previous_url = Some(tab.url.clone());
                 }
-                let _page_changed =
+                let page_changed =
                     !tab.url.is_empty() && !url.is_empty() && !same_origin_and_path(&tab.url, &url);
                 tab.url = url.clone();
                 tab.load_error = None;
                 tab.crashed = false;
                 tab.loading = !url.is_empty();
+                if page_changed {
+                    tab.pending_annotations.clear();
+                    tab.ruler_guides.clear();
+                }
                 if !url.is_empty() {
                     record_recent(&mut state.recent_urls, &url, now_ms);
                 }
@@ -378,6 +443,10 @@ pub fn step_session(state: &mut SessionState, event: SessionEvent, now_ms: u64) 
         }
         SessionEvent::ApplyView(view) => {
             if let Some(tab) = state.tabs.get_mut(&view.tab_id) {
+                let page_changed = !tab.url.is_empty()
+                    && !view.url.is_empty()
+                    && !same_origin_and_path(&tab.url, &view.url);
+                let epoch_changed = view.epoch != tab.epoch;
                 tab.url = view.url.clone();
                 tab.title = view.title;
                 tab.loading = view.loading;
@@ -385,6 +454,12 @@ pub fn step_session(state: &mut SessionState, event: SessionEvent, now_ms: u64) 
                 tab.epoch = view.epoch;
                 tab.crashed = false;
                 tab.dialog = view.dialog.filter(BrowserDialog::is_open);
+                if page_changed {
+                    tab.pending_annotations.clear();
+                }
+                if page_changed || epoch_changed {
+                    tab.ruler_guides.clear();
+                }
                 if view.loading {
                     tab.load_error = None;
                 }
@@ -485,6 +560,96 @@ pub fn step_session(state: &mut SessionState, event: SessionEvent, now_ms: u64) 
                 if crashed {
                     tab.loading = false;
                 }
+            }
+            None
+        }
+        SessionEvent::SetAnnotateMode(id, active) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.annotate_mode = active;
+                if !active {
+                    tab.annotate_tool = AnnotateTool::Comment;
+                    tab.standalone_screenshot_area = false;
+                }
+            }
+            None
+        }
+        SessionEvent::SetAnnotateTool(id, tool) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.annotate_tool = tool;
+            }
+            None
+        }
+        SessionEvent::SetRulerAxis(id, axis) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.ruler_axis = axis;
+            }
+            None
+        }
+        SessionEvent::SetStandaloneScreenshotArea(id, active) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.standalone_screenshot_area = active;
+            }
+            None
+        }
+        SessionEvent::BumpScreenshotAreaToken(id) => {
+            let next = state
+                .tabs
+                .get(&id)
+                .map_or(0, |tab| tab.screenshot_area_token)
+                + 1;
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.screenshot_area_token = next;
+            }
+            Some(Value::from(next))
+        }
+        SessionEvent::MarkScreenshotCopied(id) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.last_screenshot_copied_at = Some(now_ms);
+            }
+            None
+        }
+        SessionEvent::ToggleAnimationsPaused(id) => {
+            let next = !state.tabs.get(&id).is_some_and(|tab| tab.animations_paused);
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.animations_paused = next;
+            }
+            Some(Value::from(next))
+        }
+        SessionEvent::TogglePinsHidden(id) => {
+            let next = !state.tabs.get(&id).is_some_and(|tab| tab.pins_hidden);
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.pins_hidden = next;
+            }
+            Some(Value::from(next))
+        }
+        SessionEvent::AddPendingAnnotation(id, item) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                let mut item = item;
+                item.num = tab.pending_annotations.len() as u32 + 1;
+                tab.pending_annotations.push(item);
+            }
+            None
+        }
+        SessionEvent::RemovePendingAnnotations(id, ids) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.pending_annotations
+                    .retain(|item| !ids.contains(&item.id));
+                for (idx, item) in tab.pending_annotations.iter_mut().enumerate() {
+                    item.num = idx as u32 + 1;
+                }
+            }
+            None
+        }
+        SessionEvent::ClearPendingAnnotations(id) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.pending_annotations.clear();
+                tab.ruler_guides.clear();
+            }
+            None
+        }
+        SessionEvent::SetRulerGuides(id, guides) => {
+            if let Some(tab) = state.tabs.get_mut(&id) {
+                tab.ruler_guides = guides;
             }
             None
         }

@@ -21,6 +21,7 @@ use std::net::SocketAddr;
 
 use axum::http::HeaderMap;
 
+use crate::web::host_policy::{self, RemotePolicy};
 use crate::web::ws::{AppState, ClientIdentity};
 
 /// Which WebSocket carrier a connection arrived on.
@@ -79,6 +80,9 @@ pub enum WriteDecision {
     DeniedSharedLive,
     /// Non-loopback peer without the opt-in.
     DeniedRemotePeer,
+    /// Administrator policy caps remote access at view-only and this
+    /// connection did not prove it is the host-local desktop channel.
+    DeniedAdminPolicy,
 }
 
 impl WriteDecision {
@@ -99,6 +103,9 @@ impl WriteDecision {
             Self::DeniedRemotePeer => Some(format!(
                 "write routes are localhost-only (peer {peer} is not loopback)"
             )),
+            Self::DeniedAdminPolicy => {
+                Some("administrator policy makes this connection read-only".to_string())
+            }
         }
     }
 }
@@ -106,11 +113,33 @@ impl WriteDecision {
 /// THE remote-write predicate. Deployment-mode deny comes first: the desktop
 /// shared-live host binds localhost and a cloudflared quick-tunnel forwards
 /// public traffic to it from a loopback source, so `is_loopback()` cannot
-/// tell a tunnelled browser from a genuine local caller.
+/// tell a tunnelled browser from a genuine local caller. The administrator
+/// policy is part of the decision itself: under `view-only` (or the stronger
+/// `off`) a loopback peer is not enough — only a connection that proved the
+/// host-local desktop credential may write.
 #[must_use]
 pub fn write_decision(peer: SocketAddr, flags: WriteFlags) -> WriteDecision {
+    write_decision_with_policy(peer, flags, host_policy::current(), false)
+}
+
+/// The write predicate with the policy and host-local proof explicit. Production
+/// callers use [`write_decision`]; socket authentication uses this after it has
+/// verified the host-local credential, and tests use it to exercise policies
+/// without mutating the process-wide startup value. `host_local_proof` is
+/// honored only for a loopback peer, never as a way to admit a remote address.
+#[must_use]
+pub(crate) fn write_decision_with_policy(
+    peer: SocketAddr,
+    flags: WriteFlags,
+    remote_policy: RemotePolicy,
+    host_local_proof: bool,
+) -> WriteDecision {
     if flags.shared_live_writes_denied {
         return WriteDecision::DeniedSharedLive;
+    }
+    let host_local_proof = host_local_proof && peer.ip().is_loopback();
+    if remote_policy.forces_view_only() && !host_local_proof {
+        return WriteDecision::DeniedAdminPolicy;
     }
     if peer.ip().is_loopback() {
         WriteDecision::Allowed
@@ -149,7 +178,21 @@ impl Capabilities {
     /// carrier only — never a token).
     #[must_use]
     pub fn resolve(carrier: Carrier, peer: SocketAddr, flags: WriteFlags) -> Self {
-        let decision = write_decision(peer, flags);
+        Self::resolve_with_policy(carrier, peer, flags, host_policy::current(), false)
+    }
+
+    fn resolve_with_policy(
+        carrier: Carrier,
+        peer: SocketAddr,
+        flags: WriteFlags,
+        remote_policy: RemotePolicy,
+        host_local_proof: bool,
+    ) -> Self {
+        // The Tauri `ipc::Channel` never crosses a network socket; it is the
+        // desktop host channel by construction. Network carriers need the
+        // host-local credential proof instead.
+        let host_local_proof = host_local_proof || carrier == Carrier::Ipc;
+        let decision = write_decision_with_policy(peer, flags, remote_policy, host_local_proof);
         match decision {
             WriteDecision::Allowed => {}
             WriteDecision::AdmittedByOptIn => tracing::warn!(
@@ -158,7 +201,9 @@ impl Capabilities {
                 peer = %peer,
                 "connection granted write capability (--allow-remote-writes)",
             ),
-            WriteDecision::DeniedSharedLive | WriteDecision::DeniedRemotePeer => tracing::info!(
+            WriteDecision::DeniedSharedLive
+            | WriteDecision::DeniedRemotePeer
+            | WriteDecision::DeniedAdminPolicy => tracing::info!(
                 target: "termul::web::capabilities",
                 carrier = carrier.as_str(),
                 peer = %peer,
@@ -198,6 +243,35 @@ pub fn names_a_proxy(headers: &HeaderMap) -> bool {
     PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
 }
 
+/// The identity used for pairing-attempt rate limits. A managed cloudflared
+/// tunnel reaches the host from loopback, so the socket address alone shares
+/// one bucket across every tunnel client. Only while that child is attached
+/// may a loopback request's `cf-connecting-ip` be treated as edge-supplied;
+/// without the tunnel the header is client-controlled, and the generic
+/// forwarding headers (`x-forwarded-for`, `x-real-ip`) are never edge proof
+/// here. A non-loopback peer is already the real client and its spoofed
+/// forwarding headers are ignored.
+#[must_use]
+pub fn rate_limit_peer(
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    cloudflared_tunnel_active: bool,
+) -> String {
+    if peer.ip().is_loopback() && cloudflared_tunnel_active {
+        let header_ip = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.split(',').next())
+                .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok())
+        };
+        if let Some(ip) = header_ip("cf-connecting-ip") {
+            return ip.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
 /// Everything needed to resolve [`Capabilities`] at `authenticate`, captured
 /// when the socket upgrades.
 #[derive(Debug, Clone, Copy)]
@@ -209,6 +283,8 @@ pub struct CapabilityPolicy {
     pub token_gated: bool,
     /// The upgrade carried a [`PROXY_HEADERS`] header.
     pub proxied: bool,
+    /// The administrator policy pinned for this connection.
+    pub remote_policy: RemotePolicy,
 }
 
 impl CapabilityPolicy {
@@ -221,6 +297,7 @@ impl CapabilityPolicy {
             flags: WriteFlags::from_state(state),
             token_gated: state.web_auth.is_some(),
             proxied: false,
+            remote_policy: host_policy::current(),
         }
     }
 
@@ -236,18 +313,48 @@ impl CapabilityPolicy {
     /// `host_credential`: the client presented the host-local credential.
     #[must_use]
     pub fn resolve(&self, host_credential: bool) -> Capabilities {
-        let mut capabilities = Capabilities::resolve(self.carrier, self.peer, self.flags);
-        if !host_credential {
+        self.resolve_with_policy(host_credential, self.remote_policy)
+    }
+
+    /// Whether `host_credential` proves the desktop channel on this socket:
+    /// a token-gated direct loopback peer, with no proxy header and no
+    /// shared-live write denial. A remote address never qualifies, even when
+    /// the credential matches.
+    #[must_use]
+    pub(crate) fn direct_desktop(&self, host_credential: bool) -> bool {
+        host_credential
+            && self.token_gated
+            && !self.proxied
+            && self.peer.ip().is_loopback()
+            && !self.flags.shared_live_writes_denied
+    }
+
+    /// Resolve with an explicit administrator policy. The host-local credential
+    /// is proof of the desktop channel for WRITE purposes on either socket
+    /// carrier; the narrower `host_local` privilege still exists only on `/ws`.
+    #[must_use]
+    pub(crate) fn resolve_with_policy(
+        &self,
+        host_credential: bool,
+        remote_policy: RemotePolicy,
+    ) -> Capabilities {
+        let host_proof = self.direct_desktop(host_credential);
+        let mut capabilities = Capabilities::resolve_with_policy(
+            self.carrier,
+            self.peer,
+            self.flags,
+            remote_policy,
+            host_proof,
+        );
+        if !host_credential || self.carrier != Carrier::Ws {
             return capabilities;
         }
-        let refusal = if self.carrier != Carrier::Ws {
-            Some("not the /ws carrier")
-        } else if !self.token_gated {
+        let refusal = if !self.token_gated {
             Some("the host is not token-gated")
         } else if self.proxied {
             Some("the upgrade carried a proxy header")
-        } else if write_decision(self.peer, self.flags) != WriteDecision::Allowed {
-            Some("the peer is not a loopback writer")
+        } else if !host_proof {
+            Some("the peer is not a direct loopback writer")
         } else {
             None
         };
@@ -308,6 +415,18 @@ pub enum Requirement {
 pub fn ws_requirement(request_type: &str) -> Requirement {
     match request_type {
         "authenticate"
+        | "get_auth_status"
+        // Trust administration is narrower than write and is authorized
+        // explicitly by its handler (approved full-control or host-local).
+        | "pairing.create"
+        | "push.config"
+        | "push.subscribe"
+        | "push.unsubscribe"
+        | "devices.list"
+        | "devices.revoke"
+        | "devices.approve"
+        | "devices.reject"
+        | "connect.status"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store
@@ -319,6 +438,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "open_persisted_session"
         | "get_session_payload"
         | "get_session_payload_tail"
+        | "get_session_payload_before"
         | "recover_session_snapshot"
         | "get_session_cursor"
         | "list_sessions"
@@ -340,6 +460,9 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
+        // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
+        // host migration metadata; it requires write / full-control access.
+        "store_migrate_legacy_device" => Requirement::Write,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
             || crate::web::ws::LISTENERS_WS_REQUESTS.contains(&t) =>
         {
@@ -397,6 +520,7 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
     matches!(
         request_type,
         "authenticate"
+            | "get_auth_status"
             | "attach"
             | "detach"
             | "get_cwd"
@@ -408,3 +532,21 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// Classify forwarded loopback traffic conservatively without trusting a claimed IP.
+#[must_use]
+pub(crate) fn effective_peer(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
+    if peer.ip().is_loopback() && names_a_proxy(headers) {
+        SocketAddr::from(([0, 0, 0, 0], peer.port()))
+    } else {
+        peer
+    }
+}
+
+/// Socket identity retained only for admission to ungated read surfaces.
+#[derive(Clone, Copy)]
+pub(crate) struct TransportPeer(pub SocketAddr);
+
+pub(crate) fn transport_peer(parts: &axum::http::request::Parts, fallback: SocketAddr) -> SocketAddr {
+    parts.extensions.get::<TransportPeer>().map_or(fallback, |peer| peer.0)
+}

@@ -33,6 +33,11 @@ pub(crate) fn chat_data(s: &State, session_id: &str) -> AgentIconData {
 /// A profile/provider reference: exact config id first, then the canonical
 /// registry id behind it (`agentId` in sub-agent settings).
 pub(crate) fn agent_ref_data(s: &State, agent_id: &str, name: Option<&str>) -> AgentIconData {
+    // A running agent's id names no config: `selectAgentIdentity` finds the config it was
+    // started from, so a native subagent wears its chat's icon rather than `Bot`.
+    if let Some(config) = live_config_id(s, agent_id).and_then(|id| s.composer.agents.iter().find(|config| config.id == id)) {
+        return config_data(config);
+    }
     let canonical = model::selector::aliases::canonical_agent_id(agent_id);
     let registry = model::selector::aliases::registry_config_id(canonical);
     let config = s.composer.agents.iter().find(|config| {
@@ -47,6 +52,28 @@ pub(crate) fn agent_ref_data(s: &State, agent_id: &str, name: Option<&str>) -> A
         icon: None,
         definition_icon: None,
     })
+}
+
+/// `selectAgentIdentity`: the config a live agent was started from, by its reuse key, else by
+/// a chat index row it runs.
+fn live_config_id(s: &State, agent_id: &str) -> Option<String> {
+    if agent_id.is_empty() {
+        return None;
+    }
+    let acp = &s.chat.acp;
+    acp.config_to_live_agent
+        .iter()
+        .find(|(_, live)| live.as_str() == Some(agent_id))
+        .and_then(|(key, _)| key.split('\0').next())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            acp.session_index
+                .iter()
+                .filter(|row| row.get("agentId").and_then(serde_json::Value::as_str) == Some(agent_id))
+                .find_map(|row| row.get("agentConfigId").and_then(serde_json::Value::as_str).filter(|id| !id.is_empty()))
+                .map(str::to_owned)
+        })
 }
 
 /// A launcher/chat composer chip's current agent. An armed switch advertises
@@ -78,4 +105,9 @@ pub(crate) fn shown_data(s: &State, host: &crate::composer::Host) -> Option<Agen
 /// Rasterize at 2× once; Rune's mip chain keeps smaller or lower-scale draws crisp.
 pub(crate) fn view(s: &State, t: &Tokens, data: &AgentIconData, size: f32) -> El {
     s.agent_icons.view(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
+}
+
+/// `AgentGlyph`: `view`, ending at `Bot` instead of the letter tile when the agent has no icon.
+pub(crate) fn glyph(s: &State, t: &Tokens, data: &AgentIconData, size: f32) -> El {
+    s.agent_icons.view_or_bot(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
 }

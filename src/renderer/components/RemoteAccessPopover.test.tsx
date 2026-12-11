@@ -1,7 +1,9 @@
+import type { DeviceAccess, PairingCreateReply } from '@shared/types/generated/protocol'
 import type { RemoteStatus } from '@shared/types/ipc.types'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { AcpTransportError } from '@/lib/acp-transport/types'
 import { RemoteAccessPopover } from './RemoteAccessPopover'
 
 // QR mock: expose the encoded value so tests assert the URL the QR would draw,
@@ -10,8 +12,32 @@ vi.mock('qrcode.react', () => ({
   QRCodeSVG: ({ value }: { value: string }) => <div data-testid="qr" data-value={value} />
 }))
 
+const createPairingMock = vi.hoisted(() =>
+  vi.fn<(access: DeviceAccess) => Promise<PairingCreateReply>>()
+)
+
+vi.mock('@/lib/acp-transport', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-transport')>()),
+  getAcpTransport: () => ({
+    createPairing: createPairingMock
+  })
+}))
+
+vi.mock('@/lib/log-api', () => ({
+  logFrontendError: vi.fn(() => Promise.resolve())
+}))
+
 // Remote status store: `useRemoteStatus` is configurable per test; `getState`
 // is used only on the toggle-success path.
+vi.mock('@/hooks/use-server-remote-policy', () => ({
+  remotePolicyAdminText: (policy: string) =>
+    policy === 'off'
+      ? 'Turned off by your administrator'
+      : policy === 'view-only'
+        ? 'Limited to view-only by your administrator'
+        : null
+}))
+
 const setStatus = vi.fn()
 vi.mock('@/stores/remote-status-store', () => ({
   useRemoteStatus: vi.fn((): RemoteStatus | null => null),
@@ -46,7 +72,14 @@ const RUNNING: RemoteStatus = {
   // The host appends the bearer token as a `#token=` fragment (the form
   // web-auth-token.ts reads); the QR and copy-link carry it verbatim.
   tunnelUrl: 'https://foo-bar.trycloudflare.com#token=abc123',
-  allowWrites: false
+  allowWrites: false,
+  remotePolicy: 'unrestricted'
+}
+
+const STOPPED: RemoteStatus = {
+  ...RUNNING,
+  running: false,
+  tunnelUrl: null
 }
 
 function renderPopover(): ReturnType<typeof render> {
@@ -70,9 +103,14 @@ const FULL_CONTROL_LABEL = 'Allow remote devices full control'
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(useRemoteStatus).mockReturnValue(null)
+  createPairingMock.mockImplementation(async (access: DeviceAccess) => ({
+    url: `https://foo-bar.trycloudflare.com/#pair=desktop-${access}&host=host-desktop&key=fp-desktop`,
+    expiresAt: Date.now() + 120_000
+  }))
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.mocked(useRemoteStatus).mockReturnValue(null)
 })
 
@@ -86,20 +124,125 @@ describe('RemoteAccessPopover', () => {
     expect(screen.queryByText('Copy link')).toBeNull()
   })
 
-  it('renders a QR from tunnelUrl when running (no bind selector, no URL row)', async () => {
+  it('renders a single-use pairing QR from pairing.create (never the legacy #token= link)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     vi.mocked(useRemoteStatus).mockReturnValue(RUNNING)
     renderPopover()
     await openPopover()
 
-    const qr = screen.getByTestId('qr')
-    expect(qr.getAttribute('data-value')).toBe(RUNNING.tunnelUrl)
+    const qr = await screen.findByTestId('qr')
+    expect(createPairingMock).toHaveBeenCalledWith('view-only')
+    expect(qr.getAttribute('data-value')).toBe(
+      'https://foo-bar.trycloudflare.com/#pair=desktop-view-only&host=host-desktop&key=fp-desktop'
+    )
+    expect(qr.getAttribute('data-value')).not.toContain('#token=')
+    expect(screen.getByText(/Expires in \d+:\d{2}/)).toBeDefined()
     // The simplify goal: no bind selector, no open-in-browser text row.
     expect(screen.queryByText('Listen on')).toBeNull()
     expect(screen.queryByText('Open in browser')).toBeNull()
-    expect(screen.getByText('Copy link')).toBeDefined()
+    const copyButton = screen.getByRole('button', { name: 'Copy server link' })
+    fireEvent.click(copyButton)
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        'https://foo-bar.trycloudflare.com/#pair=desktop-view-only&host=host-desktop&key=fp-desktop'
+      )
+    )
+  })
+
+  it('lets the desktop host switch Full control / View only and regenerates the pairing QR on expiry', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const startMs = 1_750_000_000_000
+    vi.setSystemTime(startMs)
+    let call = 0
+    createPairingMock.mockImplementation(async (access: DeviceAccess) => {
+      call += 1
+      return {
+        url: `https://foo-bar.trycloudflare.com/#pair=code-${call}-${access}&host=host-desktop&key=fp-desktop`,
+        expiresAt: Date.now() + 2_000
+      }
+    })
+
+    vi.mocked(useRemoteStatus).mockReturnValue({ ...RUNNING, allowWrites: true })
+    renderPopover()
+    await openPopover()
+
+    await waitFor(() => expect(createPairingMock).toHaveBeenCalledWith('full-control'))
+    expect(screen.getByTestId('qr').getAttribute('data-value')).toContain(
+      '#pair=code-1-full-control'
+    )
+    expect(screen.getByText('Expires in 0:02')).toBeDefined()
+
+    // Switch access to View only
+    fireEvent.click(screen.getByRole('radio', { name: 'View only' }))
+    await waitFor(() => expect(createPairingMock).toHaveBeenCalledWith('view-only'))
+    await waitFor(() =>
+      expect(screen.getByTestId('qr').getAttribute('data-value')).toContain(
+        '#pair=code-2-view-only'
+      )
+    )
+
+    // Advance past expiry and verify automatic regeneration
+    await act(async () => {
+      vi.advanceTimersByTime(3_000)
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(createPairingMock).toHaveBeenCalledTimes(3))
+    expect(screen.getByTestId('qr').getAttribute('data-value')).toContain('#pair=code-3-view-only')
+  })
+
+  it('fails closed in a loading state until remote_server_status resolves, then unlocks on unrestricted', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue(null)
+    const { rerender } = renderPopover()
+
+    const toggle = await openPopover()
+    expect(toggle).toBeDisabled()
+    expect(screen.getByRole('switch', { name: FULL_CONTROL_LABEL })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
+    expect(screen.getByText('Checking remote access status…')).toBeInTheDocument()
+    expect(screen.queryByText('Turned off by your administrator')).toBeNull()
+    expect(createPairingMock).not.toHaveBeenCalled()
+
+    vi.mocked(useRemoteStatus).mockReturnValue(STOPPED)
+    rerender(
+      <TooltipProvider>
+        <RemoteAccessPopover />
+      </TooltipProvider>
+    )
+    expect(screen.getByRole('switch', { name: 'Toggle remote terminal access' })).toBeEnabled()
+    expect(screen.getByRole('switch', { name: FULL_CONTROL_LABEL })).toBeEnabled()
+    expect(screen.queryByText('Checking remote access status…')).toBeNull()
+  })
+
+  it('calls pairing.create even when tunnelUrl is missing and renders server LAN route or PAIRING_UNAVAILABLE', async () => {
+    createPairingMock.mockResolvedValueOnce({
+      url: 'http://192.168.1.42:5123/#pair=lan-code&host=host-desktop&key=fp-desktop',
+      expiresAt: Date.now() + 120_000
+    })
+    vi.mocked(useRemoteStatus).mockReturnValue({ ...RUNNING, tunnelUrl: null })
+    const first = renderPopover()
+    await openPopover()
+
+    const qr = await screen.findByTestId('qr')
+    expect(createPairingMock).toHaveBeenCalledWith('view-only')
+    expect(qr.getAttribute('data-value')).toBe(
+      'http://192.168.1.42:5123/#pair=lan-code&host=host-desktop&key=fp-desktop'
+    )
+    first.unmount()
+
+    createPairingMock.mockRejectedValueOnce(
+      new AcpTransportError('PAIRING_UNAVAILABLE', 'no LAN listener or tunnel')
+    )
+    renderPopover()
+    await openPopover()
+    expect(
+      await screen.findByText('Pairing is unavailable until a LAN listener or tunnel is running.')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
   it('shows an inline error when start fails (no QR)', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue(STOPPED)
     startMock.mockResolvedValueOnce({ success: false, error: 'tunnel down' })
     renderPopover()
 
@@ -111,6 +254,7 @@ describe('RemoteAccessPopover', () => {
   })
 
   it('wraps a long unbroken error path inside the popover instead of overflowing', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue(STOPPED)
     const longPath =
       "failed to read web auth token file 'C:\\Users\\User\\AppData\\Roaming\\com.termul-manager.app\\web-auth-token'"
     startMock.mockResolvedValueOnce({ success: false, error: longPath })
@@ -124,6 +268,7 @@ describe('RemoteAccessPopover', () => {
   })
 
   it('starts remote access with no bind-mode arg on toggle on', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue(STOPPED)
     startMock.mockResolvedValueOnce({ success: true, data: RUNNING })
     renderPopover()
 
@@ -153,6 +298,7 @@ describe('RemoteAccessPopover', () => {
   })
 
   it('starts with full control when the user opts in first', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue(STOPPED)
     startMock.mockResolvedValueOnce({ success: true, data: { ...RUNNING, allowWrites: true } })
     renderPopover()
 
@@ -177,7 +323,36 @@ describe('RemoteAccessPopover', () => {
     expect(fullControl.getAttribute('aria-checked')).toBe('true')
     expect(fullControl).toBeDisabled()
     expect(screen.getByText('Turn remote access off to change this.')).toBeDefined()
-    expect(screen.getByText(/Anyone who has it can control this machine/)).toBeDefined()
+    expect(
+      await screen.findByText(/grants full control: prompt agents, run commands, and edit files/)
+    ).toBeDefined()
+  })
+
+  it('disables remote access with the exact administrator text when policy is off', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue({ ...RUNNING, running: false, remotePolicy: 'off' })
+    renderPopover()
+    await openPopover()
+
+    expect(screen.getAllByText('Turned off by your administrator')[0]).toBeDefined()
+    expect(screen.getByRole('switch', { name: 'Toggle remote terminal access' })).toBeDisabled()
+    expect(screen.getByRole('switch', { name: FULL_CONTROL_LABEL })).toBeDisabled()
+    expect(createPairingMock).not.toHaveBeenCalled()
+  })
+
+  it('disables full control with the exact administrator text when policy is view-only', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue({
+      ...RUNNING,
+      running: false,
+      remotePolicy: 'view-only'
+    })
+    renderPopover()
+    await openPopover()
+
+    expect(screen.getAllByText('Limited to view-only by your administrator')[0]).toBeDefined()
+    expect(screen.getByRole('switch', { name: 'Toggle remote terminal access' })).toBeDisabled()
+    const fullControl = screen.getByRole('switch', { name: FULL_CONTROL_LABEL })
+    expect(fullControl).toBeDisabled()
+    expect(fullControl.getAttribute('aria-checked')).toBe('false')
   })
 
   it('warns that a view-only link lets the holder watch, not control', async () => {
@@ -185,7 +360,26 @@ describe('RemoteAccessPopover', () => {
     renderPopover()
     await openPopover()
 
-    expect(screen.getByText(/Anyone who has it can watch your live sessions/)).toBeDefined()
-    expect(screen.queryByText(/can control this machine/)).toBeNull()
+    expect(await screen.findByText(/grants view-only access to live sessions/)).toBeDefined()
+    expect(screen.queryByText(/prompt agents, run commands, and edit files/)).toBeNull()
   })
+})
+
+it.each([
+  ['off', 'Turned off by your administrator'],
+  ['view-only', 'Limited to view-only by your administrator']
+] as const)('locks tunnel administration for %s', async (policy, copy) => {
+  vi.mocked(useRemoteStatus).mockReturnValue({ ...RUNNING, running: false, remotePolicy: policy })
+  renderPopover()
+  await openPopover()
+  expect(screen.getByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
+  expect(screen.getAllByText(copy).length).toBeGreaterThan(0)
+})
+
+it('locks unresolved tunnel administration without an administrator message', async () => {
+  vi.mocked(useRemoteStatus).mockReturnValue(null)
+  renderPopover()
+  await openPopover()
+  expect(screen.getByRole('button', { name: 'Save and start tunnel' })).toBeDisabled()
+  expect(screen.queryByText('Turned off by your administrator')).toBeNull()
 })

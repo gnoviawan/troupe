@@ -175,9 +175,12 @@ impl State {
         self.run_prompt_turn(session_id, turn, env, fx);
     }
 
-    /// The guard of a read-only GitHub chat, from the newest turn that
-    /// carried it. The chat's link (`github-chat-links-store`) is not ported.
+    /// The guard of a read-only GitHub chat: its link's when this client
+    /// linked it, else the newest turn that carried it (`readOnlyGuardOf`).
     fn read_only_guard(&self, session_id: &str) -> Option<String> {
+        if let Some(guard) = self.book.read_only_guards.get(session_id) {
+            return Some(guard.clone());
+        }
         self.messages
             .get(session_id)?
             .iter()
@@ -196,7 +199,12 @@ impl State {
     ) {
         let refused = match self.sessions.get(session_id) {
             None => Some(format!("unknown session {session_id}")),
-            Some(session) if session.status == SessionStatus::Closed => {
+            // A history reopen keeps the record closed until the load lands: a send typed in
+            // that window queues and flushes onto the live agent when the open ends.
+            Some(session)
+                if session.status == SessionStatus::Closed
+                    && !self.book.history.opening(session_id) =>
+            {
                 Some("session is closed".into())
             }
             Some(_) if turn.blocks.is_empty() => Some("prompt content must not be empty".into()),
@@ -216,7 +224,10 @@ impl State {
         };
         let turn_id = env.ids.next_id();
         let busy = session.turn_busy();
-        let awaiting_agent = session.agent_id.is_empty();
+        // A mid-reopen session waits too: until the open repoints its agent, a dispatch
+        // would reach the old (possibly dead) one.
+        let awaiting_agent =
+            session.agent_id.is_empty() || self.book.history.opening(session_id);
         let retry_armed = self
             .book
             .busy_retries
@@ -688,6 +699,10 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         if session.status == SessionStatus::Closed {
+            // A reopen in flight (a stopped chat's automatic resume) flushes the item.
+            if self.book.history.opening(session_id) {
+                return;
+            }
             return fx.push(Effect::rejected("session is closed"));
         }
         let busy = session.turn_busy();

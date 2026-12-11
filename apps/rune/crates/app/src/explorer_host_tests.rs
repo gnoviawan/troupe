@@ -232,10 +232,98 @@ fn shift_with_an_arrow_leaves_the_tree_alone() {
     assert_eq!(rt.state.explorer.tree.selected, Some(format!("{root}/b.rs")));
 }
 
+/// `poll`'s blur check, with the focus as the frame left it. The test runtime does not run `poll`.
+fn name_blur(rt: &mut rune::Runtime<State>) -> bool {
+    let mut cancelled = false;
+    rt.update(|s, tx| {
+        let focused = tx.focused().map(str::to_owned);
+        cancelled = s.explorer_name_blur(focused.as_deref());
+    });
+    rt.frame(0.016);
+    cancelled
+}
+
+#[test]
+fn blur_cancels_an_inline_name_after_the_field_has_had_focus() {
+    let mut rt = listed_tree();
+    rt.update_if(|s, _| {
+        s.explorer.step(model::explorer::Event::StartCreate { parent: None, kind: model::explorer::Kind::File });
+        true
+    });
+    rt.frame(0.05);
+    rt.frame(0.08);
+    assert!(crate::tests::present(&rt, ui::explorer::NAME_KEY), "New File draws the name field");
+    rt.update_if(|_, tx| {
+        tx.focus(ui::explorer::NAME_KEY, false);
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.12);
+    assert!(!name_blur(&mut rt), "focus on the field keeps the input");
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.14);
+    assert!(name_blur(&mut rt), "focus leaving the field cancels it");
+    assert!(rt.state.explorer.tree.inline.is_none());
+}
+
+#[test]
+fn a_create_stays_on_screen_while_a_search_hides_the_tree() {
+    let mut rt = listed_tree();
+    rt.update_if(|s, _| {
+        s.explorer.step(model::explorer::Event::StartCreate { parent: None, kind: model::explorer::Kind::Folder });
+        s.explorer.query = rune::TextEdit::new("main");
+        let search = &mut s.explorer.tree.search;
+        search.query = "main".into();
+        search.completed = "main".into();
+        search.due = None;
+        true
+    });
+    rt.frame(0.2);
+    assert!(!rt.state.explorer.tree.search.shows_tree(), "the query hides the tree");
+    assert!(rt.find(ui::explorer::NAME_KEY).is_some(), "the name field stays above the results");
+    assert!(rt.state.explorer.tree.inline.is_some());
+}
+
+#[test]
+fn a_live_link_retries_a_failed_root_and_leaves_a_listed_one() {
+    use client::link::Status;
+    use client::ws::Output;
+    let mut s = State::default();
+    s.status = Status::Reconnecting { tries: 1, delay_s: 1.0 };
+    s.explorer.step(model::explorer::Event::Root(Some("/w/alpha".into())));
+    s.explorer.step(model::explorer::Event::Listed { dir: "/w/alpha".into(), result: Err("nope".into()) });
+    s.explorer.effects.clear();
+    s.apply(Output::Status(Status::Live));
+    assert!(matches!(s.explorer.tree.listings.get("/w/alpha"), Some(model::explorer::Listing::Loading)));
+    assert!(s.explorer.effects.iter().any(|e| matches!(e, model::explorer::Effect::List(d) if d == "/w/alpha")));
+    s.explorer.effects.clear();
+    s.explorer.step(model::explorer::Event::Listed { dir: "/w/alpha".into(), result: Ok(vec![]) });
+    s.apply(Output::Status(Status::Live));
+    assert!(s.explorer.effects.is_empty(), "a link that is already live does not list the root again");
+}
+
 #[test]
 fn a_match_in_a_file_that_opens_without_a_text_doc_leaves_no_line_waiting() {
     let mut s = editing(&[]);
     s.editors.reveal_line("/w/alpha/logo.png", 4);
     s.sync_editors();
     assert!(s.editors.lines.is_empty(), "no doc will ever take the line");
+}
+
+/// The explorer's new root reads its git status, but not while a git write holds the index:
+/// the read goes out once, after the write settles.
+#[test]
+fn a_new_roots_status_read_waits_for_a_git_write_to_settle() {
+    let mut s = crate::git_tests::on_alpha();
+    crate::git_tests::answer_all(&mut s, crate::git_tests::host);
+    s.explorer.step(Tree::Root(None));
+    s.git.mutating = true;
+    let status = |s: &State| s.git.unsent.iter().filter(|(_, r)| r.path == "/git/status").count();
+    s.sync_explorer();
+    assert_eq!(status(&s), 0, "no read during the write");
+    s.git.mutating = false;
+    s.sync_explorer();
+    assert_eq!(status(&s), 1, "the read once the write settles");
+    s.sync_explorer();
+    assert_eq!(status(&s), 1, "and only once");
 }

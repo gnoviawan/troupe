@@ -31,6 +31,19 @@ export interface PendingAnnotationItem {
   cropPath?: string
 }
 
+/** A ruler guide placed on the page by the annotation overlay. */
+export interface RulerGuideItem {
+  id: string
+  axis: 'horizontal' | 'vertical'
+  /** Guide position in CSS px from the viewport's left (vertical) or top (horizontal). */
+  positionPx: number
+  /** Offset of the nearest misaligned element edge, when one was found. */
+  deltaPx?: number
+  targetSelector?: string
+  /** True when the guide already has a saved comment in `pendingAnnotations`. */
+  commented: boolean
+}
+
 export interface RecentBrowserUrl {
   url: string
   host: string
@@ -63,6 +76,8 @@ export interface BrowserTab {
   animationsPaused: boolean
   pinsHidden: boolean
   pendingAnnotations: PendingAnnotationItem[]
+  /** Ruler guides currently placed on the page (mirrored from the overlay). */
+  rulerGuides?: RulerGuideItem[]
   loadError: BrowserLoadError | null
   previousUrl?: string
   stopGeneration?: number
@@ -178,6 +193,7 @@ export interface BrowserSessionState {
   removePendingAnnotation: (id: string, annotationId: string) => void
   removePendingAnnotations: (id: string, annotationIds: string[]) => void
   clearPendingAnnotations: (id: string) => void
+  setRulerGuides: (id: string, guides: RulerGuideItem[]) => void
   setLoadError: (id: string, error: BrowserLoadError | null) => void
   bumpStopGeneration: (id: string) => void
   clearRecentUrls: () => void
@@ -232,6 +248,7 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
       animationsPaused: false,
       pinsHidden: false,
       pendingAnnotations: [],
+      rulerGuides: [],
       loadError: null
     }
     set((state) => {
@@ -270,7 +287,8 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
         previousUrl,
         loadError: null,
         loading: Boolean(url),
-        pendingAnnotations: pageChanged ? [] : existing.pendingAnnotations
+        pendingAnnotations: pageChanged ? [] : existing.pendingAnnotations,
+        rulerGuides: pageChanged ? [] : existing.rulerGuides
       })
       return {
         tabs: next,
@@ -294,7 +312,9 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
         agentControlled: view.agentControlled,
         epoch: view.epoch,
         loadError: view.loading ? null : t.loadError,
-        pendingAnnotations: pageChanged ? [] : t.pendingAnnotations
+        pendingAnnotations: pageChanged ? [] : t.pendingAnnotations,
+        // A new document drops the overlay, and the guides drawn on it.
+        rulerGuides: pageChanged || view.epoch !== t.epoch ? [] : t.rulerGuides
       })
       return {
         tabs: next,
@@ -426,7 +446,12 @@ export const useBrowserSessionStore = create<BrowserSessionState>((set, get) => 
     }),
 
   clearPendingAnnotations: (id) =>
-    set((state) => updateTab(state, id, (t) => ({ ...t, pendingAnnotations: [] }))),
+    set((state) =>
+      updateTab(state, id, (t) => ({ ...t, pendingAnnotations: [], rulerGuides: [] }))
+    ),
+
+  setRulerGuides: (id, guides) =>
+    set((state) => updateTab(state, id, (t) => ({ ...t, rulerGuides: guides }))),
 
   setLoadError: (id, loadError) =>
     set((state) => updateTab(state, id, (t) => ({ ...t, loadError, loading: false }))),

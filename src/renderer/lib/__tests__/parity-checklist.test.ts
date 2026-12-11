@@ -412,7 +412,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/acp_factory_key_status/)
       expect(content).toMatch(/acp_factory_key_save/)
       expect(content).toMatch(/\/acp\/factory-key/)
-      expect(content).toMatch(/authHeader\(\)/)
+      expect(content).toMatch(/deviceFetch\(/)
       expect(content).not.toMatch(/localStorage|sessionStorage/)
     })
 
@@ -1451,7 +1451,7 @@ describe('Parity Checklist Automation', () => {
       expect(content).toMatch(/isTauriContext\(\)/)
       expect(content).toMatch(/invoke<ArrayBuffer>\('read_media_bytes'/)
       expect(content).toMatch(/\/fs\/raw\?path=/)
-      expect(content).toMatch(/authHeader\(\)/)
+      expect(content).toMatch(/deviceFetch\(/)
       expect(content).toMatch(/boundedFsRequest\(/)
     })
 
@@ -1845,8 +1845,10 @@ describe('Parity Checklist Automation', () => {
         readFileSync(join(RENDERER, 'components', 'canvas', 'CanvasMountLayer.tsx'), 'utf-8')
       ).toMatch(/CanvasShell/)
       const layout = readFileSync(join(RENDERER, 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')
-      // Both shells and the mid-session token screen keep the layer.
-      expect(layout.match(/<CanvasMountLayer /g)?.length).toBe(3)
+      // The mid-session token screen renders its own copy; the single
+      // top-level copy in the loaded tail covers both shells and survives
+      // the mid-session offline screen's hidden-shell swap.
+      expect(layout.match(/<CanvasMountLayer /g)?.length).toBe(2)
       expect(
         readFileSync(join(RENDERER, 'components', 'canvas', 'CanvasShell.tsx'), 'utf-8')
       ).toMatch(/createCanvasBridge/)
@@ -2120,7 +2122,7 @@ describe('Client identity boot parity (AD-4)', () => {
     for (const client of [
       join('acp-transport', 'ws-transport.ts'),
       'web-terminal-api.ts',
-      'web-persistence-api.ts'
+      'web-store-socket.ts'
     ]) {
       const content = readFileSync(join(LIB_DIR, client), 'utf-8')
       expect(content, client).toMatch(/buildAuthenticatePayload\(/)
@@ -3410,7 +3412,7 @@ describe('MCP catalog icon parity (spine AD-1, AD-15)', () => {
     expect(desktop).toMatch(/getAcpTransport\(\)\.getMcpCatalogIcon\(name\)/)
     const web = readFileSync(join(LIB_DIR, 'web-mcp-catalog-api.ts'), 'utf-8')
     expect(web).toMatch(/\/mcp-catalog\/icon\/\$\{encodeURIComponent\(name\)\}/)
-    expect(web).toMatch(/headers: authHeader\(\)/)
+    expect(web).toMatch(/deviceFetch\(/)
     const transport = readTsModule(join(LIB_DIR, 'acp-transport'))
     expect(transport).toMatch(/'get_mcp_catalog_icon'/)
     const types = readFileSync(join(SHARED_TYPES, 'mcp-catalog.types.ts'), 'utf-8')
@@ -4019,5 +4021,167 @@ describe('Troupe Comu parity (desktop, web, shared-live, standalone server)', ()
     expect(readFileSync(LibRust, 'utf-8')).toContain('comu::set_comu_host(')
     expect(readFileSync(ServerMainRust, 'utf-8')).not.toContain('comu::set_comu_host(')
     expect(readFileSync(PolicyFacade, 'utf-8')).toContain("from './log-api'")
+  })
+})
+
+describe('Troupe MCP settings parity', () => {
+  const SRC_TAURI = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
+  const Facade = join(LIB_DIR, 'troupe-mcp-api.ts')
+  const RouterRust = join(SRC_TAURI, 'web', 'router', 'mod.rs')
+  const RouteRust = join(SRC_TAURI, 'web', 'troupe_mcp', 'api.rs')
+  const CommandsRust = join(SRC_TAURI, 'commands', 'troupe_mcp.rs')
+  const LibRust = join(SRC_TAURI, 'lib.rs')
+
+  const OPERATIONS = [
+    {
+      method: 'getStatus',
+      command: 'troupe_mcp_get_status',
+      route: '/host/troupe-mcp',
+      service: 'status'
+    },
+    {
+      method: 'updateSettings',
+      command: 'troupe_mcp_update_settings',
+      route: '/host/troupe-mcp/settings',
+      service: 'apply'
+    },
+    {
+      method: 'forgetClient',
+      command: 'troupe_mcp_forget_client',
+      route: '/host/troupe-mcp/clients/forget',
+      service: 'forget_client'
+    }
+  ] as const
+
+  for (const op of OPERATIONS) {
+    it(`${op.method} goes through ${op.command} on desktop and ${op.route} on web`, () => {
+      const facade = readFileSync(Facade, 'utf-8')
+      expect(facade).toContain(`${op.method}:`)
+      expect(facade).toContain(`'${op.command}'`)
+      expect(facade).toMatch(/isTauriContext\(\) \? desktopTroupeMcpApi : webTroupeMcpApi/)
+      expect(readFileSync(RouteRust, 'utf-8')).toContain(`"${op.route}"`)
+    })
+
+    it(`${op.command} is registered and both transports call control::${op.service}`, () => {
+      const commands = readFileSync(CommandsRust, 'utf-8')
+      expect(commands).toContain(`pub async fn ${op.command}(`)
+      expect(commands).toContain(`control::${op.service}(`)
+      expect(readFileSync(LibRust, 'utf-8')).toContain(`commands::${op.command},`)
+      expect(readFileSync(RouteRust, 'utf-8')).toContain(`control::${op.service}(`)
+    })
+  }
+
+  it('router.rs merges the settings router in BOTH router variants', () => {
+    const content = readFileSync(RouterRust, 'utf-8')
+    expect(content.split('troupe_mcp_settings_router(').length - 1).toBe(2)
+  })
+
+  it('routes are bearer-gated and changes take the remote-write guard', () => {
+    const gate = readFileSync(join(SRC_TAURI, 'web', 'router', 'gate.rs'), 'utf-8')
+    expect(gate).toMatch(/const GATED_PREFIXES[^;]*"\/host\/"/s)
+    const route = readFileSync(RouteRust, 'utf-8')
+    expect(route).toContain('check_local_only_with_policy_and_proof(')
+    expect(route).toContain('Some(SETTINGS_ROUTE)')
+    expect(route).toContain('Some(FORGET_ROUTE)')
+  })
+
+  it('commands run only from the main webview', () => {
+    expect(readFileSync(CommandsRust, 'utf-8')).toMatch(/webview\.label\(\) == "main"/)
+  })
+})
+
+describe('Saved host switcher parity (desktop, web, mobile)', () => {
+  const components = join(LIB_DIR, '..', 'components')
+  const readUi = (...parts: string[]): string => readFileSync(join(components, ...parts), 'utf-8')
+
+  it('mounts HostSwitcher in the shared tool strip (both roots) and mobile drawer without killing PTYs', () => {
+    expect(readUi('shell', 'tool-strip', 'ShellToolStrip.tsx')).toMatch(/<HostSwitcher \/>/)
+    expect(readUi('mobile', 'MobileShellDrawer.tsx')).toMatch(/<HostSwitcher variant="row" \/>/)
+
+    const switcher = readUi('HostSwitcher.tsx')
+    expect(switcher).toContain("from '@/lib/host-context'")
+    expect(switcher).toContain('switchHost(')
+    expect(switcher).not.toContain('terminalApi')
+    expect(switcher).not.toContain('.kill(')
+
+    const management = readFileSync(join(LIB_DIR, 'host-management.ts'), 'utf-8')
+    expect(management).toContain("export const LOCAL_HOST_LABEL = 'This computer'")
+    expect(management).toContain(
+      "export const OFFLINE_SAVED_CHATS_LABEL = 'Offline - showing saved chats'"
+    )
+  })
+})
+
+describe('Device trust parity (desktop, web, shared-live, standalone server)', () => {
+  const SRC_TAURI = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
+
+  it('protocol and transport declare pairing.create, devices.* requests, and device.* events', () => {
+    const protocol = readWsProtocol()
+    for (const name of [
+      'pairing.create',
+      'devices.list',
+      'devices.approve',
+      'devices.reject',
+      'devices.revoke',
+      'device.paired',
+      'device.approved',
+      'device.revoked'
+    ]) {
+      expect(protocol, name).toContain(`'${name}'`)
+    }
+    const transport = readTsModule(join(LIB_DIR, 'acp-transport'))
+    for (const method of [
+      'createPairing',
+      'listDevices',
+      'approveDevice',
+      'rejectDevice',
+      'revokeDevice',
+      'getAuthenticatedDeviceId',
+      'cancelPendingDevice'
+    ]) {
+      expect(transport, method).toMatch(new RegExp(`\\b${method}\\b`))
+    }
+    expect(readFileSync(join(SRC_TAURI, 'web', 'ws', 'pairing.rs'), 'utf-8')).toContain(
+      'handle_pairing_create'
+    )
+    expect(readFileSync(join(SRC_TAURI, 'web', 'ws', 'devices.rs'), 'utf-8')).toContain(
+      'handle_devices_list'
+    )
+  })
+
+  it('mounts device trust listeners in both renderer roots and pending screen in WorkspaceLayout', () => {
+    expect(readFileSync(join(LIB_DIR, '..', 'App.tsx'), 'utf-8')).toContain(
+      'useDeviceTrustEvents()'
+    )
+    expect(readFileSync(join(LIB_DIR, '..', 'TauriApp.tsx'), 'utf-8')).toContain(
+      'useDeviceTrustEvents()'
+    )
+    const layout = readFileSync(join(LIB_DIR, '..', 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')
+    expect(layout).toContain('<DevicePendingScreen />')
+    expect(layout).toContain(
+      "webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected'"
+    )
+  })
+
+  it('mounts DevicesSection in AboutSection for both desktop and web and uses pairing.create across all QR surfaces', () => {
+    const about = readFileSync(
+      join(LIB_DIR, '..', 'pages', 'app-preferences', 'about-section.tsx'),
+      'utf-8'
+    )
+    expect(about).toContain('<DevicesSection />')
+    const qrPanel = readFileSync(join(LIB_DIR, '..', 'components', 'ServerQrPanel.tsx'), 'utf-8')
+    expect(qrPanel).toContain('useDevicePairing')
+    const remotePopover = readFileSync(
+      join(LIB_DIR, '..', 'components', 'RemoteAccessPopover.tsx'),
+      'utf-8'
+    )
+    expect(remotePopover).toContain('<ServerQrPanel')
+    expect(remotePopover).not.toContain('QRCodeSVG')
+    const devicesSection = readFileSync(
+      join(LIB_DIR, '..', 'pages', 'app-preferences', 'devices-section.tsx'),
+      'utf-8'
+    )
+    expect(devicesSection).toContain('<ServerQrPanel')
+    expect(devicesSection).toContain('isApprovedFullControlDevice')
   })
 })

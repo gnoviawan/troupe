@@ -1,4 +1,4 @@
-//! Rows, option flyouts, status blocks, agent setup and sign-in widgets for the
+//! Rows, status blocks, agent setup and sign-in widgets for the
 //! desktop `SelectorPanelV2` (`DenseModelRow.tsx`, `SelectorRows.tsx`,
 //! `SelectorOptionRows.tsx`, `PanelAgentSetup.tsx`, `SignInActions.tsx`).
 
@@ -8,13 +8,13 @@ use model::selector::{
     AgentTab, ChoiceSection, edit_button_accessible_name,
     row_accessible_name, sections_label, thinking_label,
 };
-use rune::{Color, El, Tx, col, el, icon, row, text};
+use rune::{Color, El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::options::{FlyoutList, edit_flyout_id, first_choice, open_choices, option_flyout};
 use super::{ContextSummaryView, SelectorAct, SelectorHooks};
 use crate::agent_icon::{AgentIconData, AgentIcons};
-use crate::base::switch::{Switch, SwitchSize};
 use crate::composer::controls::token_count;
 use crate::type_::sans;
 use crate::Spinner;
@@ -93,6 +93,17 @@ pub(super) fn agent_glyph(t: &Tokens, icons: Option<&AgentIcons>, data: &AgentIc
     }
 }
 
+/// `PICKER_EDIT_MOTION`: a pick brings Edit onto its new row 6 points from the right as it fades
+/// in (200 ms), and the old row's Edit slides 4 points right as it fades out (150 ms); Rune's
+/// smooth springs stand in for the CSS curves, as `flyout_motion` does. Reduced motion: neither.
+fn edit_motion() -> Transition {
+    if crate::base::shimmer_text::reduced_motion() {
+        return Transition::none();
+    }
+    let slide = |x: f32| Transition::offset(x, 0.0).combined(Transition::opacity());
+    Transition::asymmetric(slide(6.0), slide(4.0)).springs(SpringPair::new(Spring::smooth(0.2, 0.0), Spring::smooth(0.15, 0.0)))
+}
+
 /// The agent, model and option values a star toggles.
 pub(super) type FavoriteTarget = (String, String, Option<BTreeMap<String, String>>);
 
@@ -109,25 +120,32 @@ pub(super) struct DenseRowArgs<'a> {
     pub favorite_key: Option<FavoriteTarget>,
     pub starred: bool,
     pub edit_sections: Option<&'a [ChoiceSection]>,
-    pub flyout_open: bool,
+    /// The panel's open flyout; the row's Edit flyout shows when it is [`edit_flyout_id`].
+    pub open_flyout: Option<&'a str>,
     pub pick_config: Option<String>,
     pub pick_model: String,
     pub pick_values: Option<BTreeMap<String, String>>,
 }
 
-/// `DenseModelRow`: 28px (44px touch) model row with agent glyph, name, star toggle,
-/// and inline Edit button + expandable flyout for Thinking / Context / Fast mode.
+/// `DenseModelRow`: 28px (44px touch) model row with agent glyph, name, star toggle, and
+/// on the active model an Edit button whose flyout (Thinking, Context and Fast mode) opens
+/// beside the row into `layer` (`EditableRow`).
 pub(super) fn dense_model_row<S: 'static>(
     t: &'static Tokens,
     glyphs: Glyphs<'_>,
     args: DenseRowArgs<'_>,
     hooks: &SelectorHooks<S>,
+    layer: &mut Vec<El>,
 ) -> El {
     let c = &t.colors;
     let h = if args.touch { 44.0 } else { 28.0 };
     let label = row_accessible_name(&args.name, args.agent_name.as_deref());
     let editable = args.edit_sections.is_some_and(|s| !s.is_empty());
     let thinking = args.edit_sections.and_then(thinking_label);
+    let fly_id = edit_flyout_id(&args.key);
+    let flyout_open = editable && args.open_flyout == Some(fly_id.as_str());
+    let list_key = format!("{}-flyout", args.key);
+    let first = args.edit_sections.and_then(|s| first_choice(&list_key, s, args.disabled));
     let glyph = args
         .pick_config
         .as_deref()
@@ -173,9 +191,22 @@ pub(super) fn dense_model_row<S: 'static>(
         );
     }
     if !args.disabled {
-        main_btn = main_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        main_btn = main_btn.on_press(move |s: &mut S, tx: &mut Tx| {
             on_pick(s, pick_act.clone(), tx);
         });
+        // Right on the active model's row opens its Edit flyout, as Edit does (not on touch).
+        if editable && !args.touch {
+            let on_open = hooks.act.clone();
+            let open_id = fly_id.clone();
+            let open_first = first.clone();
+            main_btn = main_btn.on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
+                if k.key != Key::Right {
+                    return false;
+                }
+                open_choices(&on_open, s, open_id.clone(), open_first.as_deref(), true, tx);
+                true
+            });
+        }
     }
 
     let mut box_row = row()
@@ -190,7 +221,7 @@ pub(super) fn dense_model_row<S: 'static>(
 
     if args.selected {
         box_row = box_row.fill(c.foreground.alpha(0.10));
-    } else if args.highlighted {
+    } else if args.highlighted || flyout_open {
         box_row = box_row.fill(c.foreground.alpha(0.06));
     }
 
@@ -228,7 +259,7 @@ pub(super) fn dense_model_row<S: 'static>(
             star = star.group_opacity(0.0, 1.0);
         }
         if !args.disabled {
-            star = star.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            star = star.on_press(move |s: &mut S, tx: &mut Tx| {
                 on_fav(s, fav_act.clone(), tx);
             });
         }
@@ -244,44 +275,52 @@ pub(super) fn dense_model_row<S: 'static>(
             &sec_label,
             args.in_favorites,
         );
-        let face = thinking.unwrap_or_else(|| "Edit".to_owned());
         let on_fly = hooks.act.clone();
-        let next_fly = if args.flyout_open {
-            None
-        } else {
-            Some("edit".to_owned())
-        };
+        let next_fly = if flyout_open { None } else { Some(fly_id.clone()) };
+        // `EditableRow`'s Edit: the level (or "Edit") and a right chevron; open, it is raised
+        // like the open tab (`keycap`).
+        let ink = if flyout_open || args.selected { c.foreground } else { c.muted_foreground };
         let mut edit_btn = row()
             .key(format!("{}-edit", args.key))
             .role("button")
             .label(aria)
-            .h(if args.touch { 44.0 } else { 22.0 })
-            .px(6.0)
-            .mr(4.0)
-            .gap(4.0)
-            .center()
-            .radius(5.0)
-            .fill(if args.flyout_open {
-                c.foreground.alpha(0.14)
-            } else {
-                c.foreground.alpha(0.07)
-            })
-            .hover(c.foreground.alpha(0.12))
+            .expanded(flyout_open)
+            .h(if args.touch { 44.0 } else { 28.0 })
+            .pl(6.0)
+            .pr(4.0)
+            .gap(2.0)
+            .items_center()
+            .radius(6.0)
             .focusable(!args.disabled)
             .disabled(args.disabled)
+            .transition(edit_motion())
             .child(
-                text(face)
-                    .font(sans(11.0, 500.0, 14.0))
-                    .color(c.foreground)
+                text(thinking.unwrap_or_else(|| "Edit".to_owned()))
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(ink)
                     .single_line(),
             )
-            .child(icon(&i::CHEVRON_DOWN, 11.0).color(c.muted_foreground).a11y_hidden());
+            .child(icon(&i::CHEVRON_RIGHT, 12.0).color(ink).a11y_hidden());
+        if flyout_open {
+            edit_btn = crate::paint::shadows(edit_btn.fill(c.keycap_fill), &t.shadows.keycap_shadow);
+        }
         if !args.disabled {
-            edit_btn = edit_btn.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                on_fly(s, SelectorAct::ToggleFlyout(next_fly.clone()), tx);
+            edit_btn = edit_btn.on_press(move |s: &mut S, tx: &mut Tx| match &next_fly {
+                Some(id) => open_choices(&on_fly, s, id.clone(), first.as_deref(), false, tx),
+                None => on_fly(s, SelectorAct::ToggleFlyout(None), tx),
             });
         }
         box_row = box_row.child(edit_btn);
+        if flyout_open {
+            let list = FlyoutList {
+                key: list_key,
+                label: sec_label,
+                title: args.name.trim().to_owned(),
+                sections,
+                back_to: format!("{}-btn", args.key),
+            };
+            option_flyout(t, &args.key, list, args.disabled, args.touch, hooks, layer);
+        }
     } else if args.selected {
         box_row = box_row.child(
             row()
@@ -292,316 +331,7 @@ pub(super) fn dense_model_row<S: 'static>(
         );
     }
 
-    if editable && args.flyout_open {
-        let sections = args.edit_sections.unwrap_or(&[]);
-        col()
-            .key(format!("{}-wrap", args.key))
-            .w_full()
-            .gap(2.0)
-            .child(box_row)
-            .child(choice_list(t, &format!("{}-flyout", args.key), sections, args.disabled, args.touch, hooks))
-    } else {
-        box_row
-    }
-}
-
-/// `ChoiceList`: inline drawer for the active model's Edit options or a footer radio option.
-pub(super) fn choice_list<S: 'static>(
-    t: &'static Tokens,
-    key: &str,
-    sections: &[ChoiceSection],
-    disabled: bool,
-    touch: bool,
-    hooks: &SelectorHooks<S>,
-) -> El {
-    let c = &t.colors;
-    let row_h = if touch { 44.0 } else { 26.0 };
-    let mut box_el = col()
-        .key(key.to_owned())
-        .role("menu")
-        .label("Model options")
-        .w_full()
-        .padding(4.0)
-        .gap(2.0)
-        .radius(8.0)
-        .fill(c.muted.alpha(0.6))
-        .border(0.5, c.border);
-
-    for (idx, section) in sections.iter().enumerate() {
-        if idx > 0 {
-            box_el = box_el.child(el().w_full().h(0.5).my(2.0).fill(c.border));
-        }
-        match section {
-            ChoiceSection::Radio {
-                id,
-                option_id,
-                label,
-                value,
-                choices,
-            } => {
-                if sections.len() > 1 {
-                    box_el = box_el.child(
-                        text(label.clone())
-                            .font(sans(11.0, 500.0, 14.0))
-                            .color(c.muted_foreground)
-                            .px(6.0)
-                            .py(2.0),
-                    );
-                }
-                for choice in choices {
-                    let selected = value.as_deref() == Some(choice.value.as_str());
-                    let on = hooks.act.clone();
-                    let opt_id = option_id.clone();
-                    let val = choice.value.clone();
-                    let mut item = row()
-                        .key(format!("{key}-{id}-{}", choice.value))
-                        .role("menuitemradio")
-                        .label(choice.name.clone())
-                        .w_full()
-                        .min_h(row_h)
-                        .px(6.0)
-                        .gap(6.0)
-                        .items_center()
-                        .radius(5.0)
-                        .hover(c.foreground.alpha(0.06))
-                        .focusable(!disabled && !choice.unavailable)
-                        .disabled(disabled || choice.unavailable)
-                        .child(
-                            text(choice.name.clone())
-                                .font(sans(12.0, 400.0, 16.0))
-                                .color(if choice.unavailable {
-                                    c.muted_foreground
-                                } else {
-                                    c.foreground
-                                })
-                                .single_line()
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        );
-                    if choice.unavailable {
-                        item = item.child(
-                            text("Not available")
-                                .font(sans(10.0, 400.0, 14.0))
-                                .color(c.muted_foreground),
-                        );
-                    } else if selected {
-                        item = item
-                            .fill(c.foreground.alpha(0.10))
-                            .child(icon(&i::CHECK, 12.0).color(c.foreground).a11y_hidden());
-                    }
-                    if !disabled && !choice.unavailable {
-                        item = item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                            on(
-                                s,
-                                SelectorAct::SetOption {
-                                    option_id: opt_id.clone(),
-                                    value: val.clone(),
-                                },
-                                tx,
-                            );
-                        });
-                    }
-                    box_el = box_el.child(item);
-                }
-            }
-            ChoiceSection::Toggle {
-                id,
-                option_id,
-                label,
-                checked,
-            } => {
-                let on = hooks.act.clone();
-                let opt_id = option_id.clone();
-                let next = !*checked;
-                let sw = Switch::new(*checked)
-                    .size(SwitchSize::Sm)
-                    .disabled(disabled)
-                    .label(label.clone())
-                    .build(t);
-                let mut item = row()
-                    .key(format!("{key}-{id}"))
-                    .role("menuitemcheckbox")
-                    .label(label.clone())
-                    .w_full()
-                    .min_h(row_h)
-                    .px(6.0)
-                    .gap(6.0)
-                    .items_center()
-                    .radius(5.0)
-                    .hover(c.foreground.alpha(0.06))
-                    .focusable(!disabled)
-                    .disabled(disabled)
-                    .child(
-                        text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(c.foreground)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    );
-                if id == "fast" {
-                    item = item.child(
-                        icon(&i::ZAP, 12.0)
-                            .color(if *checked {
-                                c.warning
-                            } else {
-                                c.muted_foreground
-                            })
-                            .a11y_hidden(),
-                    );
-                }
-                item = item.child(sw);
-                if !disabled {
-                    item = item.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                        on(
-                            s,
-                            SelectorAct::ToggleOption {
-                                option_id: opt_id.clone(),
-                                checked: next,
-                            },
-                            tx,
-                        );
-                    });
-                }
-                box_el = box_el.child(item);
-            }
-        }
-    }
-    box_el
-}
-
-/// Footer `SessionOptions` for generic non-edit options (`rest_sections`).
-pub(super) fn session_options<S: 'static>(
-    t: &'static Tokens,
-    key: &str,
-    sections: &[ChoiceSection],
-    open_flyout: Option<&str>,
-    disabled: bool,
-    touch: bool,
-    hooks: &SelectorHooks<S>,
-) -> Option<El> {
-    if sections.is_empty() {
-        return None;
-    }
-    let c = &t.colors;
-    let row_h = if touch { 44.0 } else { 28.0 };
-    let mut out = col()
-        .key(format!("{key}-options"))
-        .w_full()
-        .padding(4.0)
-        .gap(2.0)
-        .border_sides([0.5, 0.0, 0.0, 0.0], c.border);
-
-    for section in sections {
-        match section {
-            ChoiceSection::Toggle {
-                id,
-                option_id,
-                label,
-                checked,
-            } => {
-                let on = hooks.act.clone();
-                let opt_id = option_id.clone();
-                let next = !*checked;
-                let sw = Switch::new(*checked)
-                    .size(SwitchSize::Sm)
-                    .disabled(disabled)
-                    .label(label.clone())
-                    .build(t);
-                let mut r = row()
-                    .key(format!("{key}-opt-{id}"))
-                    .role("button")
-                    .label(label.clone())
-                    .w_full()
-                    .min_h(row_h)
-                    .px(8.0)
-                    .gap(8.0)
-                    .items_center()
-                    .radius(6.0)
-                    .hover(c.foreground.alpha(0.06))
-                    .child(
-                        text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(c.foreground)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(sw);
-                if !disabled {
-                    r = r.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                        on(
-                            s,
-                            SelectorAct::ToggleOption {
-                                option_id: opt_id.clone(),
-                                checked: next,
-                            },
-                            tx,
-                        );
-                    });
-                }
-                out = out.child(r);
-            }
-            ChoiceSection::Radio {
-                id,
-                label,
-                value,
-                choices,
-                ..
-            } => {
-                let is_open = open_flyout == Some(id.as_str());
-                let current_name = value
-                    .as_deref()
-                    .and_then(|v| choices.iter().find(|ch| ch.value == v))
-                    .map(|ch| ch.name.clone())
-                    .unwrap_or_default();
-                let on = hooks.act.clone();
-                let next = if is_open { None } else { Some(id.clone()) };
-                let mut r = row()
-                    .key(format!("{key}-opt-{id}"))
-                    .role("button")
-                    .label(format!("{label}: {current_name}"))
-                    .w_full()
-                    .min_h(row_h)
-                    .px(8.0)
-                    .gap(8.0)
-                    .items_center()
-                    .radius(6.0)
-                    .hover(c.foreground.alpha(0.06))
-                    .child(
-                        text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(c.foreground)
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(
-                        text(current_name)
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(c.muted_foreground)
-                            .single_line()
-                            .truncate(),
-                    )
-                    .child(icon(&i::CHEVRON_RIGHT, 12.0).color(c.muted_foreground).a11y_hidden());
-                if !disabled {
-                    r = r.on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                        on(s, SelectorAct::ToggleFlyout(next.clone()), tx);
-                    });
-                }
-                out = out.child(r);
-                if is_open {
-                    out = out.child(choice_list(
-                        t,
-                        &format!("{key}-opt-flyout-{id}"),
-                        std::slice::from_ref(section),
-                        disabled,
-                        touch,
-                        hooks,
-                    ));
-                }
-            }
-        }
-    }
-    Some(out)
+    box_row
 }
 
 /// `AgentRow`: an agent in "More" or search results.
@@ -662,7 +392,7 @@ pub(super) fn agent_row<S: 'static>(
         );
     }
     if !disabled {
-        r = r.on_press_tx(on_pick);
+        r = r.on_press(on_pick);
     }
     r
 }
@@ -722,6 +452,8 @@ pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView, touch: boo
     let c = &t.colors;
     let h = if touch { 44.0 } else { 32.0 };
     row()
+        .key("selector-context-summary")
+        .help(usage.title())
         .w_full()
         .min_h(h)
         .px(12.0)

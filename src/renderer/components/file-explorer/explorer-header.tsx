@@ -78,7 +78,7 @@ export function ExplorerHeader({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuItem onSelect={onRefresh} disabled={actionsDisabled}>
-              <RefreshCw className="mr-2 h-3.5 w-3.5" /> Refresh
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

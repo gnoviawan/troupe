@@ -479,6 +479,8 @@ fn emit_browser_open(sinks: &[Arc<dyn EventSink>], agent_id: &AgentId, url: &str
     let event = BrowserOpenRequestEvent {
         agent_id: agent_id.clone(),
         url: url.to_string(),
+        agent_opened: false,
+        agent_name: None,
     };
     events::fan_out(sinks, None, events::EVENT_BROWSER_OPEN_REQUEST, &event);
 }

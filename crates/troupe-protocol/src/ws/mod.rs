@@ -15,3 +15,13 @@ pub use names::*;
 pub use payloads::*;
 pub use ssh::*;
 pub use watch::*;
+
+mod push;
+pub use push::*;
+#[cfg(test)]
+mod push_tests;
+
+mod connect;
+pub use connect::*;
+#[cfg(test)]
+mod connect_tests;

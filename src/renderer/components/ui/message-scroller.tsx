@@ -46,6 +46,15 @@ interface MessageScrollerContextValue {
    * list must own it: it knows the real end before every row is measured.
    */
   setEndScroller: (scroller: EndScroller | null) => void
+  /**
+   * Calls `listener` whenever the content (the viewport's first child) changes
+   * size; returns the unsubscribe. Use it instead of a ResizeObserver on the
+   * content, which a list that sizes its content inside its own resize
+   * observer would trip into "ResizeObserver loop" errors.
+   */
+  onContentResize: (listener: () => void) => () => void
+  /** Reports a content resize, when the provider runs with `contentResize="reported"`. */
+  notifyContentResize: () => void
 }
 
 const MessageScrollerContext = React.createContext<MessageScrollerContextValue | null>(null)
@@ -61,6 +70,7 @@ function useMessageScroller(): MessageScrollerContextValue {
 function MessageScrollerProvider({
   autoScroll = true,
   followContent = true,
+  contentResize = 'observed',
   children
 }: {
   autoScroll?: boolean
@@ -73,6 +83,15 @@ function MessageScrollerProvider({
    * not follow (it does not anchor at `scrollTop` 0).
    */
   followContent?: boolean
+  /**
+   * How content resizes are learned. `observed` (default) watches the content
+   * with a ResizeObserver. `reported` leaves it to the list, through
+   * `notifyContentResize`: a virtualizer that writes the content's height from
+   * its rows' resize observer would otherwise resize an observed ancestor
+   * mid-delivery, which the browser reports as a ResizeObserver loop error and
+   * delivers a frame late.
+   */
+  contentResize?: 'observed' | 'reported'
   children: React.ReactNode
 }): React.JSX.Element {
   const [viewportEl, setViewportEl] = React.useState<HTMLDivElement | null>(null)
@@ -88,6 +107,25 @@ function MessageScrollerProvider({
   const releasedRef = React.useRef(false)
   const setEndScroller = React.useCallback((scroller: EndScroller | null) => {
     endScrollerRef.current = scroller
+  }, [])
+  const contentListenersRef = React.useRef(new Set<() => void>())
+  const onContentResize = React.useCallback((listener: () => void) => {
+    const listeners = contentListenersRef.current
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }, [])
+  // Reports coalesce into one microtask: listeners read layout and may scroll,
+  // which must not run inside the reporter's own callback.
+  const contentReportQueuedRef = React.useRef(false)
+  const notifyContentResize = React.useCallback(() => {
+    if (contentReportQueuedRef.current) return
+    contentReportQueuedRef.current = true
+    queueMicrotask(() => {
+      contentReportQueuedRef.current = false
+      for (const listener of contentListenersRef.current) listener()
+    })
   }, [])
 
   // While pinned to the live edge, everything is "seen". Unread is whatever
@@ -190,10 +228,8 @@ function MessageScrollerProvider({
 
     const ro = new ResizeObserver(follow)
     ro.observe(viewportEl)
-    const content = viewportEl.firstElementChild
     // Without content following, a content resize only refreshes the pinned state.
-    const contentRo = new ResizeObserver(followContent ? follow : anchoring ? catchUp : update)
-    if (content) contentRo.observe(content)
+    const offContentResize = onContentResize(followContent ? follow : anchoring ? catchUp : update)
 
     update()
 
@@ -204,9 +240,20 @@ function MessageScrollerProvider({
       viewportEl.removeEventListener('touchstart', onTouchStart)
       viewportEl.removeEventListener('touchmove', onTouchMove)
       ro.disconnect()
-      contentRo.disconnect()
+      offContentResize()
     }
-  }, [viewportEl, autoScroll, followContent, anchoring])
+  }, [viewportEl, autoScroll, followContent, anchoring, onContentResize])
+
+  React.useEffect(() => {
+    const content = viewportEl?.firstElementChild
+    if (contentResize !== 'observed' || !content) return
+    const listeners = contentListenersRef.current
+    const contentRo = new ResizeObserver(() => {
+      for (const listener of listeners) listener()
+    })
+    contentRo.observe(content)
+    return () => contentRo.disconnect()
+  }, [viewportEl, contentResize])
 
   const value = React.useMemo<MessageScrollerContextValue>(
     () => ({
@@ -219,9 +266,22 @@ function MessageScrollerProvider({
       newCount,
       setItemCount,
       scrollToEnd,
-      setEndScroller
+      setEndScroller,
+      onContentResize,
+      notifyContentResize
     }),
-    [viewportEl, pinned, autoScroll, anchoring, showButton, newCount, scrollToEnd, setEndScroller]
+    [
+      viewportEl,
+      pinned,
+      autoScroll,
+      anchoring,
+      showButton,
+      newCount,
+      scrollToEnd,
+      setEndScroller,
+      onContentResize,
+      notifyContentResize
+    ]
   )
 
   return <MessageScrollerContext.Provider value={value}>{children}</MessageScrollerContext.Provider>
@@ -285,22 +345,26 @@ function MessageScrollerAnchor(): React.JSX.Element {
   )
 }
 
-function MessageScrollerContent({
-  className,
-  live = true,
-  ...props
-}: React.ComponentProps<'div'> & {
-  /**
-   * Whether the log announces additions. The default keeps the polite log.
-   * `false` renders `aria-live="off"` with no `aria-relevant`: `role="log"`
-   * implies polite, so omitting the attribute would not silence it. The mobile
-   * shell turns it off because its own live region announces turn events, and
-   * a virtualised list re-announces history as rows mount while scrolling.
-   */
-  live?: boolean
-}): React.JSX.Element {
+/**
+ * The log that holds the rows. Forwards its ref so a windowed list can hand
+ * it to the virtualizer, which then sizes it directly.
+ */
+const MessageScrollerContent = React.forwardRef<
+  HTMLDivElement,
+  React.ComponentProps<'div'> & {
+    /**
+     * Whether the log announces additions. The default keeps the polite log.
+     * `false` renders `aria-live="off"` with no `aria-relevant`: `role="log"`
+     * implies polite, so omitting the attribute would not silence it. The mobile
+     * shell turns it off because its own live region announces turn events, and
+     * a virtualised list re-announces history as rows mount while scrolling.
+     */
+    live?: boolean
+  }
+>(function MessageScrollerContent({ className, live = true, ...props }, ref) {
   return (
     <div
+      ref={ref}
       data-slot="message-scroller-content"
       role="log"
       {...(live ? { 'aria-relevant': 'additions', 'aria-live': 'polite' } : { 'aria-live': 'off' })}
@@ -308,7 +372,7 @@ function MessageScrollerContent({
       {...props}
     />
   )
-}
+})
 
 /**
  * Single timeline row. Forwards its ref so the TanStack Virtual virtualizer

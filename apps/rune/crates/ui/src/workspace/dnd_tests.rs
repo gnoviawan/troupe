@@ -41,6 +41,11 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             title: &|_| None,
             badge: &|_| 0,
             glyph: &|_| None,
+            chat_tab: &|_| super::ChatTab::default(),
+            editor_busy: &|_| false,
+            editor_slot: &|_| crate::editor::EditorSlot::Idle,
+            terminal_closing: &|_| false,
+            reload_blocked: &|_| None,
             dark: true,
             caption: 0.0,
         },
@@ -207,6 +212,32 @@ fn a_press_without_travel_selects_the_tab_and_its_pane() {
     let written = record(&rt);
     assert_eq!(written["activeTabId"], json!("git-/p"));
     assert_eq!(written["paneLayout"]["type"], json!("leaf"), "no split");
+}
+
+#[test]
+fn a_diagonal_nudge_within_the_click_slop_selects_the_tab_and_lights_nothing() {
+    // 4.95 pt of travel, under 4 pt on each axis: rune counts the release as a click, so the
+    // tab must not drag (it used to light a drop target under the same click).
+    let mut rt = seeded();
+    let before = record(&rt);
+    let (x, y) = rt.find("tab-git-/p").expect("git tab");
+    drag(&mut rt, (x, y), (x + 3.5, y + 3.5), |rt| {
+        assert!(!rt.state.ws.drag.as_ref().is_some_and(|d| d.moving), "no drag within the per-axis slop");
+        assert_eq!(rt.state.ws.drop_target(), None, "no drop target lit");
+        assert!(!present(rt, "drop-zones-left"));
+    });
+    assert!(rt.state.ws.drag.is_none());
+    let written = record(&rt);
+    assert_eq!(written["activeTabId"], json!("git-/p"), "the click selects the tab");
+    assert_eq!(written["paneLayout"]["tabs"], before["paneLayout"]["tabs"], "the tabs stay in order");
+
+    // Past the slop on one axis it drags.
+    let mut rt = seeded();
+    let (x, y) = rt.find("tab-git-/p").expect("git tab");
+    drag(&mut rt, (x, y), (x + 5.0, y), |rt| {
+        assert!(rt.state.ws.drag.as_ref().is_some_and(|d| d.moving), "5 pt across drags");
+    });
+    assert!(rt.state.ws.drag.is_none());
 }
 
 #[test]

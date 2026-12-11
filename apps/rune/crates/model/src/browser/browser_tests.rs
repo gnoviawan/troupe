@@ -102,7 +102,10 @@ fn session_and_control_stores_handle_lifecycle() {
     assert!(s.tabs["t1"].crashed);
 
     let mut c = ControlState::default();
-    step_control(&mut c, ControlEvent::TrackAgentTab("t1".into(), "s1".into()));
+    step_control(
+        &mut c,
+        ControlEvent::TrackAgentTab("t1".into(), "s1".into()),
+    );
     assert!(c.session_drives_browser("s1"));
     step_control(&mut c, ControlEvent::SetStopped("s1".into(), true));
     assert!(c.is_session_stopped("s1"));
@@ -121,7 +124,11 @@ fn policy_failure_copy_matches_known_reasons() {
 #[test]
 fn tab_view_carries_an_open_page_dialog_and_drops_answered_ones() {
     let mut state = SessionState::default();
-    step_session(&mut state, SessionEvent::CreateTab("t".into(), "https://a.test/".into()), 1);
+    step_session(
+        &mut state,
+        SessionEvent::CreateTab("t".into(), "https://a.test/".into()),
+        1,
+    );
     let view = |dialog: serde_json::Value| {
         serde_json::from_value::<BrowserTabView>(serde_json::json!({
             "tabId": "t", "url": "https://a.test/", "title": "", "loading": false,
@@ -138,15 +145,25 @@ fn tab_view_carries_an_open_page_dialog_and_drops_answered_ones() {
     assert_eq!(dialog.kind, BrowserDialogKind::Prompt);
     assert_eq!(dialog.default_text, "Ada");
 
-    let answered = view(serde_json::json!({ "kind": "prompt", "message": "Name?", "state": "accepted" }));
+    let answered =
+        view(serde_json::json!({ "kind": "prompt", "message": "Name?", "state": "accepted" }));
     step_session(&mut state, SessionEvent::ApplyView(answered), 3);
     assert!(state.tabs["t"].dialog.is_none());
 
     let before_unload = view(serde_json::json!({ "kind": "beforeunload", "message": "" }));
     step_session(&mut state, SessionEvent::ApplyView(before_unload), 4);
-    assert_eq!(state.tabs["t"].dialog.as_ref().unwrap().kind, BrowserDialogKind::BeforeUnload);
-    assert_eq!(dialog_title(BrowserDialogKind::BeforeUnload, "a.test"), "Leave this page?");
-    assert_eq!(dialog_title(BrowserDialogKind::Confirm, "a.test"), "a.test says");
+    assert_eq!(
+        state.tabs["t"].dialog.as_ref().unwrap().kind,
+        BrowserDialogKind::BeforeUnload
+    );
+    assert_eq!(
+        dialog_title(BrowserDialogKind::BeforeUnload, "a.test"),
+        "Leave this page?"
+    );
+    assert_eq!(
+        dialog_title(BrowserDialogKind::Confirm, "a.test"),
+        "a.test says"
+    );
     assert_eq!(dialog_title(BrowserDialogKind::Alert, ""), "This page says");
 }
 
@@ -169,4 +186,203 @@ fn chosen_files_resolve_against_the_project_root() {
         vec![r"C:\work\demo\a.txt", r"D:\x.txt"]
     );
     assert!(resolve_chosen_files("/work", " , \n").is_empty());
+}
+
+#[test]
+fn recent_age_matches_start_page_buckets() {
+    let now = 10 * 24 * 60 * 60 * 1000;
+    assert_eq!(super::format_recent_age(now, now - 20_000), "now");
+    assert_eq!(super::format_recent_age(now, now - 5 * 60_000), "5m ago");
+    assert_eq!(super::format_recent_age(now, now - 3 * 3_600_000), "3h ago");
+    assert_eq!(
+        super::format_recent_age(now, now - 2 * 86_400_000),
+        "2d ago"
+    );
+}
+
+#[test]
+fn debug_console_keeps_the_newest_rows() {
+    let mut rows = Vec::new();
+    for n in 0..100 {
+        super::push_debug_row(&mut rows, n);
+    }
+    assert_eq!(rows.len(), super::DEBUG_CONSOLE_ROWS);
+    assert_eq!(rows.first(), Some(&20));
+    assert_eq!(rows.last(), Some(&99));
+}
+
+#[test]
+fn annotate_state_and_numbering_match_react() {
+    let mut s = SessionState::default();
+    step_session(
+        &mut s,
+        SessionEvent::CreateTab("t".into(), "https://a.test/".into()),
+        1,
+    );
+    step_session(&mut s, SessionEvent::SetAnnotateMode("t".into(), true), 2);
+    step_session(
+        &mut s,
+        SessionEvent::SetAnnotateTool("t".into(), AnnotateTool::ScreenshotArea),
+        3,
+    );
+    step_session(
+        &mut s,
+        SessionEvent::SetStandaloneScreenshotArea("t".into(), true),
+        4,
+    );
+    assert!(s.tabs["t"].annotate_mode);
+    assert_eq!(s.tabs["t"].annotate_tool, AnnotateTool::ScreenshotArea);
+    assert!(s.tabs["t"].standalone_screenshot_area);
+    step_session(&mut s, SessionEvent::SetAnnotateMode("t".into(), false), 5);
+    assert_eq!(s.tabs["t"].annotate_tool, AnnotateTool::Comment);
+    assert!(!s.tabs["t"].standalone_screenshot_area);
+
+    assert_eq!(
+        step_session(&mut s, SessionEvent::BumpScreenshotAreaToken("t".into()), 6),
+        Some(serde_json::json!(1))
+    );
+    assert_eq!(
+        step_session(&mut s, SessionEvent::ToggleAnimationsPaused("t".into()), 7),
+        Some(serde_json::json!(true))
+    );
+    assert_eq!(
+        step_session(&mut s, SessionEvent::TogglePinsHidden("t".into()), 8),
+        Some(serde_json::json!(true))
+    );
+
+    let item = |id: &str, comment: &str| PendingAnnotationItem {
+        id: id.into(),
+        kind: AnnotationKind::Feedback,
+        element: "button".into(),
+        element_path: "main > button".into(),
+        comment: comment.into(),
+        ..Default::default()
+    };
+    step_session(
+        &mut s,
+        SessionEvent::AddPendingAnnotation("t".into(), item("a", "first")),
+        9,
+    );
+    step_session(
+        &mut s,
+        SessionEvent::AddPendingAnnotation("t".into(), item("b", "second")),
+        10,
+    );
+    step_session(
+        &mut s,
+        SessionEvent::RemovePendingAnnotations("t".into(), vec!["a".into()]),
+        11,
+    );
+    assert_eq!(s.tabs["t"].pending_annotations.len(), 1);
+    assert_eq!(s.tabs["t"].pending_annotations[0].num, 1);
+    assert_eq!(s.tabs["t"].pending_annotations[0].id, "b");
+}
+
+#[test]
+fn annotations_clear_on_page_change_and_epoch_change() {
+    let mut s = SessionState::default();
+    step_session(
+        &mut s,
+        SessionEvent::CreateTab("t".into(), "https://a.test/one".into()),
+        1,
+    );
+    step_session(
+        &mut s,
+        SessionEvent::AddPendingAnnotation(
+            "t".into(),
+            PendingAnnotationItem {
+                id: "a".into(),
+                kind: AnnotationKind::Feedback,
+                element: "button".into(),
+                element_path: "button".into(),
+                comment: "note".into(),
+                ..Default::default()
+            },
+        ),
+        2,
+    );
+    step_session(
+        &mut s,
+        SessionEvent::SetRulerGuides(
+            "t".into(),
+            vec![RulerGuideItem {
+                id: "g".into(),
+                axis: RulerAxis::Vertical,
+                position_px: 10.0,
+                delta_px: None,
+                target_selector: None,
+                commented: false,
+            }],
+        ),
+        3,
+    );
+    step_session(
+        &mut s,
+        SessionEvent::UpdateUrl("t".into(), "https://a.test/two".into()),
+        4,
+    );
+    assert!(s.tabs["t"].pending_annotations.is_empty());
+    assert!(s.tabs["t"].ruler_guides.is_empty());
+}
+
+#[test]
+fn annotation_clipboard_markdown_matches_react() {
+    let items = vec![
+        PendingAnnotationItem {
+            id: "a".into(),
+            num: 1,
+            kind: AnnotationKind::Feedback,
+            element: "button.primary".into(),
+            element_path: "main > button.primary".into(),
+            comment: "Move this left".into(),
+            delta_px: Some(-2.0),
+            ..Default::default()
+        },
+        PendingAnnotationItem {
+            id: "r".into(),
+            num: 2,
+            kind: AnnotationKind::Measurement,
+            element: "Spacing".into(),
+            element_path: "main".into(),
+            comment: "Use this gap".into(),
+            axis: Some(RulerAxis::Vertical),
+            gap_px: Some(24.0),
+            ..Default::default()
+        },
+    ];
+    let guides = vec![
+        RulerGuideItem {
+            id: "g1".into(),
+            axis: RulerAxis::Vertical,
+            position_px: 100.0,
+            delta_px: Some(3.0),
+            target_selector: Some("main".into()),
+            commented: false,
+        },
+        RulerGuideItem {
+            id: "g2".into(),
+            axis: RulerAxis::Vertical,
+            position_px: 140.0,
+            delta_px: None,
+            target_selector: None,
+            commented: false,
+        },
+        RulerGuideItem {
+            id: "g3".into(),
+            axis: RulerAxis::Vertical,
+            position_px: 200.0,
+            delta_px: None,
+            target_selector: None,
+            commented: true,
+        },
+    ];
+    let md = format_annotations_for_clipboard("http://localhost:3000", &items, &guides);
+    assert!(md.contains("Page annotations (4 items) on http://localhost:3000:"));
+    assert!(md.contains("1. [Element] `main > button.primary` (-2px off)\n   Move this left"));
+    assert!(md.contains("2. [Ruler vertical 24px] `main`\n   Use this gap"));
+    assert!(md.contains("3. [Guide vertical x = 100px] near `main` (+3px off)"));
+    assert!(md.contains("4. [Guide vertical x = 140px]"));
+    assert!(!md.contains("200px]"));
+    assert!(md.contains("- x 100px → 140px: 40px"));
+    assert_eq!(copyable_ruler_guides(&guides).len(), 2);
 }

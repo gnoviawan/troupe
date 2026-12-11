@@ -1,4 +1,4 @@
-import type { CodexAccountView } from '@shared/types/codex-accounts.types'
+import { CODEX_AGENT_CONFIG_ID, type CodexAccountView } from '@shared/types/codex-accounts.types'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -9,9 +9,11 @@ import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-wr
 import { codexAccountsApi } from '@/lib/codex-accounts-api'
 import { planLabel } from '@/lib/codex-usage-format'
 import { getColorClasses } from '@/lib/colors'
+import { logFrontendError } from '@/lib/log-api'
 import { cn } from '@/lib/utils'
 import { READ_ONLY_SERVER_REASON } from '@/lib/write-gate'
-import { applyRemovedCodexAccount } from '@/stores/codex-account-switch'
+import { renewAgentCredentials } from '@/stores/acp-store'
+import { applyProjectCodexAccount, applyRemovedCodexAccount } from '@/stores/codex-account-switch'
 import { useProjectStore } from '@/stores/project-store'
 import type { ProjectColor } from '@/types/project'
 import { SETTINGS_CARD_CLASS } from '../SettingsGroup'
@@ -68,12 +70,34 @@ export function CodexProviderSettings(): React.JSX.Element {
   const defaultAccount = accounts.find((a) => a.id === snapshot?.defaultAccountId) ?? null
   const failed = !loading && (error !== null || !snapshot)
 
+  const setDefaultAccount = async (accountId: string): Promise<void> => {
+    const followers =
+      snapshot && accountId !== snapshot.defaultAccountId
+        ? projects.filter((p) => !snapshot.projectAccounts[p.id]).map((p) => p.id)
+        : []
+    for (const projectId of followers) renewAgentCredentials(CODEX_AGENT_CONFIG_ID, projectId)
+    await codexAccountsApi.setDefault(accountId)
+    void logFrontendError({
+      level: 'info',
+      source: 'CodexProviderSettings.makeDefault',
+      message: `Default Codex account changed; restarting chats of ${followers.length} follower project${followers.length === 1 ? '' : 's'}`
+    })
+    for (const projectId of followers) {
+      void applyProjectCodexAccount(projectId, { credentialsRenewed: true })
+    }
+  }
+
   const makeDefault = async (account: CodexAccountView): Promise<void> => {
     try {
-      await codexAccountsApi.setDefault(account.id)
+      await setDefaultAccount(account.id)
       await reload()
       toast.success(`${account.name} is now the default account`)
     } catch (err) {
+      void logFrontendError({
+        level: 'warn',
+        source: 'CodexProviderSettings.makeDefault',
+        message: `Could not change the default Codex account: ${errorText(err)}`
+      })
       toastAccountChoiceError(err, 'Could not change the default account')
       await reload()
     }
@@ -254,6 +278,7 @@ export function CodexProviderSettings(): React.JSX.Element {
             usage={usage}
             onChanged={reload}
             onSignedIn={() => refreshUsage(true)}
+            onSetDefault={setDefaultAccount}
           />
           <CodexSignInDialog
             account={signingIn}

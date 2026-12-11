@@ -5,7 +5,8 @@
 //! nothing here logs a reply.
 
 use super::*;
-use crate::web::listeners_api::ListenersStatus;
+use crate::remote::TunnelMode;
+use crate::web::listeners_api::{ListenersStatus, RemoteStartError};
 
 /// Every remote access request type.
 pub const LISTENERS_WS_REQUESTS: &[&str] = &[
@@ -16,16 +17,24 @@ pub const LISTENERS_WS_REQUESTS: &[&str] = &[
 ];
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Toggle {
     enabled: bool,
     #[serde(default)]
     port: u16,
+    #[serde(default)]
+    tunnel_mode: Option<TunnelMode>,
 }
 
-fn status_reply(id: String, status: Result<ListenersStatus, String>) -> WsReply {
-    match status.and_then(|status| serde_json::to_value(status).map_err(|e| e.to_string())) {
+fn status_reply(id: String, status: Result<ListenersStatus, RemoteStartError>) -> WsReply {
+    match status.and_then(|status| {
+        serde_json::to_value(status).map_err(|e| RemoteStartError::Operation(e.to_string()))
+    }) {
         Ok(value) => WsReply::ok(id, Some(value)),
-        Err(message) => WsReply::err_with_code(id, "LISTENERS_FAILED", message),
+        Err(error) => {
+            let code = error.code().to_string();
+            WsReply::err_with_code(id, code, error.into_message())
+        }
     }
 }
 
@@ -45,7 +54,7 @@ pub(super) async fn handle_listeners_request(
     };
     let toggle = || {
         serde_json::from_value::<Toggle>(payload.clone())
-            .map_err(|_| format!("malformed {request_type} payload (want enabled, port?)"))
+            .map_err(|_| format!("malformed {request_type} payload (want enabled, port?, tunnelMode?)"))
     };
     let status = match request_type {
         "listeners_status" => Ok(listeners.status().await),
@@ -53,17 +62,24 @@ pub(super) async fn handle_listeners_request(
             Ok(Toggle {
                 enabled: true,
                 port,
+                ..
             }) => listeners.start_lan(port).await,
             Ok(Toggle { enabled: false, .. }) => Ok(listeners.stop_lan().await),
-            Err(message) => Err(message),
+            Err(message) => Err(RemoteStartError::Operation(message)),
         },
         "listeners_set_tunnel" => match toggle() {
-            Ok(Toggle { enabled: true, .. }) => listeners.start_tunnel().await,
+            Ok(Toggle {
+                enabled: true,
+                tunnel_mode,
+                ..
+            }) => listeners.start_tunnel(tunnel_mode).await,
             Ok(Toggle { enabled: false, .. }) => Ok(listeners.stop_tunnel().await),
-            Err(message) => Err(message),
+            Err(message) => Err(RemoteStartError::Operation(message)),
         },
         "listeners_rotate_token" => listeners.rotate_token().await,
-        other => Err(format!("unknown remote access request `{other}`")),
+        other => Err(RemoteStartError::Operation(format!(
+            "unknown remote access request `{other}`"
+        ))),
     };
     if let Err(message) = &status {
         warn!(

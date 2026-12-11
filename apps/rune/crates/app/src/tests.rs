@@ -2,7 +2,7 @@ use client::link::Status;
 use client::ws::{Command, Output};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
-use troupe_protocol::ws::WsWatchName;
+use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
 use crate::{State, view};
 
@@ -29,7 +29,8 @@ pub(crate) fn read_reply(call: u64, value: Value) -> Output {
 }
 
 /// A state that asked for its projects, its layout (call 1), active project (call 2) and
-/// project prefs (call 3), `settings/app` (4), the shortcuts (5) and the chats (6).
+/// project prefs (call 3), `settings/app` (4), the shortcuts (5), the chats (6) and the MCP
+/// registry (7).
 pub(crate) fn connected() -> State {
     let mut s = State::default();
     s.begin();
@@ -53,6 +54,19 @@ fn the_agents_watch_starts_with_the_connection() {
         s.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
         "settings sign-in prompts do not wait for a workspace record"
     );
+}
+
+#[test]
+fn the_mcp_registry_is_read_with_the_connection() {
+    let s = connected();
+    let reads = |s: &State| {
+        s.sync
+            .sent
+            .iter()
+            .filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY))
+            .count()
+    };
+    assert_eq!(reads(&s), 1, "a new chat starts with the registry's servers before Connectors opens");
 }
 
 #[test]
@@ -124,6 +138,18 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_up(x, y);
     rt.frame(0.016);
     rt.frame(0.032);
+}
+
+/// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
+/// the app's poll does: the test runtime has no poll of its own.
+pub(crate) fn arm_consents(rt: &mut Runtime<State>) {
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(s.now);
+        s.now += model::consent_arm::ARM_DELAY;
+        s.consent_arm_tick(s.now);
+        true
+    });
+    rt.frame(0.016);
 }
 
 pub(crate) fn present(rt: &Runtime<State>, key: &str) -> bool {
@@ -221,8 +247,8 @@ fn failed(call: u64) -> Output {
     }
 }
 
-/// Alpha selected and shown, every read `begin` sent answered (calls 1 to 6): its workspace
-/// record is read with call 7 and its terminals with call 8.
+/// Alpha selected and shown, every read `begin` sent answered (calls 1 to 7): its workspace
+/// record is read with call 8 and its terminals with call 9.
 pub(crate) fn showing_alpha() -> State {
     let mut s = connected();
     s.apply(read_reply(2, json!("p-a")));
@@ -250,7 +276,7 @@ fn tab_kinds(s: &State) -> Vec<String> {
 #[test]
 fn a_workspace_record_that_failed_to_read_is_never_written_over() {
     let mut s = showing_alpha();
-    s.apply(failed(7));
+    s.apply(failed(8));
     assert_eq!(s.workspace.project(), Some("p-a"), "a fresh workspace still shows");
     s.workspace.focus_pane("elsewhere");
     s.persist_workspace();
@@ -260,8 +286,8 @@ fn a_workspace_record_that_failed_to_read_is_never_written_over() {
 #[test]
 fn a_workspace_record_that_does_not_decode_is_never_written_over() {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, json!({ "openFiles": "not a list" })));
-    s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(8, json!({ "openFiles": "not a list" })));
+    s.apply(read_reply(9, Value::Null));
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), Vec::<&str>::new());
 }
@@ -276,8 +302,8 @@ fn saved_terminal_tabs_survive_while_no_terminal_is_live() {
         ] },
         "activePaneId": "l1"
     });
-    s.apply(read_reply(7, record));
-    s.apply(read_reply(8, json!({ "activeTerminalId": "t1", "terminals": [{ "id": "t1", "name": "Terminal 1", "shell": "bash", "cwd": "/w/alpha" }], "updatedAt": "2026-11-24T00:00:00Z" })));
+    s.apply(read_reply(8, record));
+    s.apply(read_reply(9, json!({ "activeTerminalId": "t1", "terminals": [{ "id": "t1", "name": "Terminal 1", "shell": "bash", "cwd": "/w/alpha" }], "updatedAt": "2026-11-24T00:00:00Z" })));
     assert_eq!(tab_kinds(&s), ["term-t1", "git-/w/alpha"]);
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"]);
@@ -286,16 +312,17 @@ fn saved_terminal_tabs_survive_while_no_terminal_is_live() {
 #[test]
 fn a_failed_workspace_write_is_sent_again_with_the_same_value() {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"]);
-    s.apply(failed(9));
+    s.apply(failed(10));
     s.workspace.revision += 1;
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"], "the same record goes out again");
 }
 
+#[cfg(not(target_os = "macos"))]
 /// What `Cx::chrome_insets` reports on Windows over the 44 point titlebar the desktop app
 /// declares: three 46 point caption buttons at the right edge.
 fn windows_caption(rt: &mut Runtime<State>) {
@@ -321,6 +348,7 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
         .rect
 }
 
+#[cfg(not(target_os = "macos"))]
 /// The controls the caption buttons, at the top-right of a 1280 point window, would cover.
 fn under_caption(rt: &Runtime<State>) -> Vec<String> {
     rt.elements()
@@ -334,6 +362,8 @@ fn under_caption(rt: &Runtime<State>) -> Vec<String> {
         .collect()
 }
 
+// Simulates Windows chrome; on macOS `Caption::of` ignores the titlebar height.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     let mut rt = runtime();
@@ -348,6 +378,8 @@ fn windows_caption_buttons_sit_over_the_tool_strip_and_cover_no_control() {
     assert_eq!(under_caption(&rt), Vec::<String>::new(), "side panel header");
 }
 
+// Simulates Windows chrome; on macOS `Caption::of` ignores the titlebar height.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() {
     let mut s = loaded();
@@ -358,4 +390,98 @@ fn a_screen_without_the_shell_keeps_a_drag_band_under_windows_caption_buttons() 
     windows_caption(&mut rt);
     assert_eq!(rect(&rt, "titlebar-band"), [0.0, 0.0, 1280.0, 44.0]);
     assert_eq!(rect(&rt, "return-to-workspace")[1], before[1] + 22.0, "centred in 44 less height");
+}
+
+
+#[test]
+fn a_divider_line_separates_the_rail_from_the_main_area() {
+    let rt = runtime();
+    let rail = rect(&rt, "shell-rail");
+    let row = rect(&rt, "shell-row");
+    let main = rect(&rt, "shell-main");
+    assert_eq!(row[0], rail[0] + rail[2], "the shell row starts at the rail's edge");
+    assert_eq!(main[0], row[0] + 1.0, "the main area leaves the 1 pt divider uncovered");
+}
+
+#[test]
+fn a_chat_tab_reads_host_activity_and_local_unrecoverable_close_as_status() {
+    use model::acp::types::SessionStatus;
+    use ui::workspace::ChatTabStatus;
+
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("projectId".into(), json!("p-a"));
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::Working);
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true, "unread": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::Working, "Working outranks New activity");
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "unread": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NewActivity);
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "busy": true, "unread": true, "needsYou": true })).unwrap();
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
+    assert!(crate::view::workspace_chat_tab(&s, "chat-1").busy, "a busy chat that needs you keeps its live edge");
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1", "unread": true })).unwrap();
+    assert!(!crate::view::workspace_chat_tab(&s, "chat-1").busy, "no turn, no live edge");
+
+    s.rail.live.activity.apply(json!({ "sessionId": "chat-1" })).unwrap();
+    s.chat.acp.agent_status.insert("agent-1".into(), json!("disconnected"));
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
+    s.chat.acp.agent_status.insert("agent-1".into(), json!("connected"));
+    {
+        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+        session.status = SessionStatus::Closed;
+        session.last_error = Some(Some("Resume failed: the stored transcript is missing".into()));
+    }
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou);
+
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+    session.last_error = Some(None);
+    let tab = crate::view::workspace_chat_tab(&s, "chat-1");
+    assert_eq!(tab.status, ChatTabStatus::Idle, "a cleanly stopped chat only dims");
+    assert!(tab.closed);
+}
+
+#[test]
+fn a_closed_chat_that_cannot_resume_needs_you_on_its_tab_and_in_the_rail_alike() {
+    use model::acp::types::SessionStatus;
+    use ui::workspace::ChatTabStatus;
+
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the live session");
+    session.rest.insert("projectId".into(), json!("p-a"));
+    session.status = SessionStatus::Closed;
+    session.last_error = Some(Some(model::chat_activity::CODEX_SIGNED_OUT.into()));
+    assert_eq!(crate::view::workspace_chat_tab(&s, "chat-1").status, ChatTabStatus::NeedsYou, "Codex signed out cannot resume by itself");
+    assert!(s.chat_needs_you("chat-1", true), "the tab reads the shared chatNeedsYou");
+    assert_eq!(
+        s.needs_you_chats().get("chat-1").map(String::as_str),
+        Some("p-a"),
+        "so the rail and the phone pill count the same chat"
+    );
+}
+
+#[test]
+fn an_untitled_chat_tab_falls_back_to_its_agent_name() {
+    let mut s = loaded();
+    s.install_new_chat("chat-1", "agent-1");
+    s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude Code".into(), raw: Value::Null }];
+    s.composer.namespaces.insert("chat-1".into(), "config:cfg-a".into());
+    s.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title.clear();
+    let tab = model::workspace::Tab::AgentChat { id: "chat-chat-1".into(), session_id: "chat-1".into(), mount_key: None };
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"));
+    // A listed chat whose title is null reads as the placeholder; it is not a name either.
+    s.chats.list.iter_mut().find(|chat| chat.session_id == "chat-1").expect("the chat").title = model::chats::UNTITLED_HOST_TITLE.into();
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Claude Code"), "the untitled placeholder falls back to the agent");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the live session").title = Some("Named chat".into());
+    assert_eq!(crate::chat_view::tab_title(&s, &tab).as_deref(), Some("Named chat"), "a live title still wins");
+}
+
+/// Gives `session` a settled reply from earlier, so the chat shows its transcript with the
+/// composer docked under it rather than its start screen.
+pub(crate) fn with_history(s: &mut State, session: &str) {
+    let message = json!({ "id": "earlier", "role": "agent", "blocks": [{ "type": "text", "text": "Earlier." }], "streaming": false, "timestamp": 1.0 });
+    let message = serde_json::from_value(message).expect("a message");
+    s.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
 }

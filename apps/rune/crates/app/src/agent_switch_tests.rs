@@ -16,8 +16,8 @@ fn host() -> Host {
 /// A launched Claude chat in `/work` with Claude and Gemini configured.
 fn claude_chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.agents_loaded(Some(json!([
         { "id": "claude", "name": "Claude", "command": "claude-acp" },
         { "id": "gemini", "name": "Gemini", "command": "gemini-acp" },
@@ -29,7 +29,7 @@ fn claude_chat() -> Runtime<State> {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None, worktree: None,
+            worktree_progress: None, worktree: None, handoff: None, replaces: None,
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
@@ -142,7 +142,7 @@ fn two_chats_each_keep_their_own_cancel_then_switch() {
             project_id: "p-a".into(),
             pane: None,
             spawn: serde_json::Value::Null,
-            worktree_progress: None, worktree: None,
+            worktree_progress: None, worktree: None, handoff: None, replaces: None,
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
@@ -380,4 +380,45 @@ fn closing_the_chat_drops_its_held_cancel_then_switch() {
     });
     turn_ends(&mut rt);
     assert!(calls(&rt.state, WsRequestType::SpawnAgent).is_empty(), "a closed chat arms nothing");
+}
+
+#[test]
+fn an_armed_switchs_fast_mode_and_context_follow_the_picks_it_holds() {
+    use ui::composer::selector::SelectorAct;
+    let mut rt = claude_chat();
+    act(&mut rt, SwitchAct::Agent("gemini".into()));
+    rt.update_if(|s, _| {
+        let options = json!([
+            { "id": "fast", "name": "Fast mode", "category": "model_config", "type": "select", "currentValue": "off",
+              "options": [{ "value": "off", "name": "Off" }, { "value": "on", "name": "On" }] },
+            { "id": "context", "name": "Context", "category": "model_config", "type": "select", "currentValue": "200k",
+              "options": [{ "value": "200k", "name": "200K" }, { "value": "1m", "name": "1M" }] },
+        ]);
+        s.chat.acp.agent_options_cache.insert("gemini".into(), json!({ "configOptions": options }));
+        true
+    });
+    let held = |rt: &Runtime<State>, option: &str| {
+        rt.state.chat.acp.sessions[CHAT].rest["switching"]["pendingOptions"]["configValues"][option].clone()
+    };
+    let shown = |rt: &Runtime<State>, id: &str| {
+        let spec = rt.state.selector_spec(&host(), ui::composer::view::Place::Chat).expect("a selector");
+        spec.edit_sections.iter().find(|s| s.id() == id).cloned().expect("the section")
+    };
+    let selector = |rt: &mut Runtime<State>, a: SelectorAct| {
+        rt.update_if(|s, tx| {
+            s.selector_act(&host(), a.clone(), tx);
+            true
+        });
+    };
+    let toggle = SelectorAct::ToggleOption { option_id: "fast".into(), checked: true };
+    selector(&mut rt, toggle.clone());
+    assert_eq!(held(&rt, "fast"), "on");
+    assert!(matches!(shown(&rt, "fast"), model::selector::ChoiceSection::Toggle { checked: true, .. }));
+    selector(&mut rt, toggle);
+    assert_eq!(held(&rt, "fast"), "off", "the second press turns it off again");
+
+    selector(&mut rt, SelectorAct::SetOption { option_id: "context".into(), value: "1m".into() });
+    assert_eq!(held(&rt, "context"), "1m");
+    let model::selector::ChoiceSection::Radio { value, .. } = shown(&rt, "context") else { panic!("Context is a choice") };
+    assert_eq!(value.as_deref(), Some("1m"), "the held window is marked at once");
 }

@@ -17,6 +17,10 @@ import {
 const RAIL_HOVER_SURFACE_CLASS =
   'z-50 bg-popover text-popover-foreground outline-[0.5px] outline-solid outline-popover-edge shadow-rail-hover-panel animate-tooltip-in'
 
+/** Re-grounds Rail cutouts on the popover fill inside a hover panel. */
+export const RAIL_HOVER_PANEL_GROUND_CLASS =
+  '[--rail-ground:oklch(var(--popover))] [--rail-row-hover-solid:color-mix(in_oklab,oklch(var(--foreground))_var(--row-hover-strength),oklch(var(--popover)))]'
+
 /** Pause between the pointer leaving a trigger and the panel closing (to cross the 12px gap). */
 const RAIL_HOVER_CLOSE_DELAY = 100
 
@@ -42,6 +46,10 @@ export const RailHoverPanelTrigger = HoverCardPrimitive.Trigger
  * x = 60 (Rail edge + 4) and, by default, 4px above its trigger so its first
  * row lines up with the trigger row. Rendered in a portal; `forceMount`
  * keeps the portal and the panel mounted while closed.
+ *
+ * Rail rows inside it sit on the popover, not the Rail, so the panel points
+ * `--rail-ground` (and the row wash flattened on it) at the popover fill:
+ * cutouts behind stacked glyphs and status dots then match the panel.
  */
 export const RailHoverPanelContent = forwardRef<
   React.ElementRef<typeof HoverCardPrimitive.Content>,
@@ -69,6 +77,7 @@ export const RailHoverPanelContent = forwardRef<
         alignOffset={alignOffset}
         className={cn(
           RAIL_HOVER_SURFACE_CLASS,
+          RAIL_HOVER_PANEL_GROUND_CLASS,
           'flex w-60 flex-col gap-px rounded-[10px] p-1 text-xs',
           className
         )}

@@ -77,6 +77,7 @@ fn policy(peer: [u8; 4], token_gated: bool, proxied: bool) -> CapabilityPolicy {
         },
         token_gated,
         proxied,
+        remote_policy: crate::web::host_policy::RemotePolicy::Unrestricted,
     }
 }
 
@@ -131,6 +132,7 @@ fn file_route_state(dir: &std::path::Path) -> AppState {
         acp_catalog: None,
         acp_install: None,
         store: Arc::new(WebStore::open(dir.join("store.json"), StorePolicy::default()).unwrap()),
+        remote_auth_dir: None,
     })
 }
 

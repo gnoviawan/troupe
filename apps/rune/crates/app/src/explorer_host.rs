@@ -28,6 +28,10 @@ pub struct ExplorerHost {
     geometry: RefCell<Geometry>,
     /// The git statuses the explorer's decorations were built from, and their root.
     decorated: Option<(String, Vec<model::git::StatusDetail>)>,
+    /// The inline name field has held focus, so the next focus elsewhere cancels it.
+    name_focused: bool,
+    /// The new root's git status read, held while a git write runs.
+    status_due: bool,
 }
 
 /// The desktop shell's openers for the row menu: a file in its default app, and a row shown
@@ -113,6 +117,11 @@ impl State {
         if self.explorer.tree.root != root {
             self.explorer.step(Event::Root(root.clone()));
             self.explorer_host.decorated = None;
+            self.explorer_host.status_due = root.is_some();
+        }
+        // A git write in flight holds the index; the read runs once it settles.
+        if self.explorer_host.status_due && !self.git.mutating {
+            self.explorer_host.status_due = false;
             if let Some(root) = &root {
                 self.git_step(model::git::Event::RefreshStatus(root.clone()));
             }
@@ -126,6 +135,43 @@ impl State {
         }
         self.run_explorer_effects();
         self.explorer.tree.search.due.map(|due| due / 1000.0)
+    }
+
+    /// `onBlur={onCancel}` on the inline New File, New Folder and Rename field. The field
+    /// must have held focus first: opening it focuses the field on the next frame, and a
+    /// blur before that must not cancel the input it just opened. True when it cancelled.
+    pub(crate) fn explorer_name_blur(&mut self, focused: Option<&str>) -> bool {
+        if self.explorer.tree.inline.is_none() {
+            self.explorer_host.name_focused = false;
+            return false;
+        }
+        if focused == Some(ui::explorer::NAME_KEY) || focused == Some(ui::explorer::PHONE_NAME_KEY) {
+            self.explorer_host.name_focused = true;
+            return false;
+        }
+        if !self.explorer_host.name_focused {
+            return false;
+        }
+        self.explorer_host.name_focused = false;
+        log::info!("[explorer] the name field lost focus; cancelling");
+        self.explorer.step(model::explorer::Event::CancelInline);
+        true
+    }
+
+    /// The link came back: a root that never loaded, or whose last read failed, lists again.
+    /// A root that is loading or already listed is left alone, so a live link does not loop.
+    pub(crate) fn explorer_retry_root(&mut self) {
+        let Some(root) = self.explorer.tree.root.clone() else { return };
+        let retry = match self.explorer.tree.listings.get(&root) {
+            Some(model::explorer::Listing::Ready(_) | model::explorer::Listing::Loading) => false,
+            _ => true,
+        };
+        if !retry {
+            return;
+        }
+        log::info!("[explorer] the link is live; retrying the root folder");
+        self.explorer.tree.listings.insert(root.clone(), model::explorer::Listing::Loading);
+        self.explorer.effects.push(model::explorer::Effect::List(root));
     }
 
     /// Whether the server's file system ignores case (Windows and macOS by default): from the

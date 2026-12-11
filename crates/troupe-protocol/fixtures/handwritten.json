@@ -121,6 +121,23 @@
   },
   {
     "file": "ws-event.json",
+    "name": "permission_resolved",
+    "_handwritten": true,
+    "source": "src-tauri/src/acp/events.rs PermissionResolvedEvent",
+    "frame": {
+      "sid": "sess-fixture",
+      "seq": 8,
+      "type": "permission_resolved",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "requestId": "perm-fixture",
+        "answeredBy": "claude-code"
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "models_update",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs ModelsUpdateEvent",
@@ -1375,6 +1392,478 @@
         "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==",
         "width": 800,
         "height": 600
+      }
+    }
+  },
+  {
+    "file": "terminal-frame.json",
+    "name": "auth_challenge",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/challenge.rs signed device authentication challenge",
+    "frame": {
+      "type": "authChallenge",
+      "payload": {
+        "version": 2,
+        "hostId": "host",
+        "publicSpki": "key",
+        "nonce": "nonce",
+        "expiresAt": 30000,
+        "carrier": "terminal/ws"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status poll",
+    "frame": {
+      "id": "req-auth-status",
+      "type": "get_auth_status",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status reply",
+    "frame": {
+      "id": "req-auth-status",
+      "ok": true,
+      "payload": {
+        "deviceId": "device-pending",
+        "approval": "pending",
+        "access": "view-only"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "authenticate.device",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/challenge.rs signed device authenticate reply",
+    "frame": {
+      "id": "req-device-auth",
+      "ok": true,
+      "payload": {
+        "version": 2,
+        "host": {
+          "id": "host-fixture",
+          "displayName": "Fixture host",
+          "publicSpki": "host-key",
+          "generation": 1
+        },
+        "device": {
+          "id": "device-approved",
+          "approval": "approved",
+          "access": "full-control"
+        },
+        "capabilities": {
+          "write": true,
+          "hostLocal": false
+        }
+      }
+    }
+  },
+  {
+    "file": "terminal-request.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status poll",
+    "frame": {
+      "id": "term-auth-status",
+      "type": "get_auth_status",
+      "payload": {}
+    }
+  },
+  {
+    "file": "terminal-reply.json",
+    "name": "get_auth_status",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/principal.rs approval status reply",
+    "frame": {
+      "id": "term-auth-status",
+      "success": true,
+      "data": {
+        "deviceId": "device-pending",
+        "approval": "pending",
+        "access": "view-only"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "authenticate.routes",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/challenge.rs Challenge::authenticate",
+    "frame": {
+      "id": "routes-auth",
+      "ok": true,
+      "payload": {
+        "version": 2,
+        "host": {
+          "id": "host",
+          "displayName": "Troupe",
+          "publicSpki": "key",
+          "generation": 1
+        },
+        "device": {
+          "id": "device",
+          "approval": "approved",
+          "access": "view-only"
+        },
+        "capabilities": {
+          "write": false,
+          "hostLocal": false
+        },
+        "routes": [
+          {
+            "url": "http://192.168.1.20:7777",
+            "kind": "lan",
+            "source": "advertised"
+          },
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
+    "name": "routes.changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/routes.rs advertised route updates",
+    "frame": {
+      "sid": null,
+      "seq": 0,
+      "type": "routes.changed",
+      "payload": {
+        "routes": [
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "terminal-control-frame.json",
+    "name": "routes.changed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/auth/routes.rs advertised route updates",
+    "frame": {
+      "type": "routes.changed",
+      "payload": {
+        "routes": [
+          {
+            "url": "https://troupe.example.com",
+            "kind": "tunnel",
+            "source": "advertised"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "push.config",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "type": "push.config",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "push.subscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "type": "push.subscribe",
+      "payload": {
+        "subscription": {
+          "endpoint": "https://8.8.8.8/push",
+          "keys": {
+            "p256dh": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+            "auth": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "origin": "https://phone.example",
+        "hideContent": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "push.unsubscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "type": "push.unsubscribe",
+      "payload": {
+        "id": "subscription-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "push.config",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "ok": true,
+      "payload": {
+        "publicKey": "public-key",
+        "supported": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "push.subscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "ok": true,
+      "payload": {
+        "id": "subscription-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "push.unsubscribe",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/push.rs",
+    "frame": {
+      "id": "push-fixture",
+      "ok": true,
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "store_migrate_legacy_device",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/payloads.rs",
+    "frame": {
+      "id": "store-migrate-fixture",
+      "type": "store_migrate_legacy_device",
+      "payload": {
+        "legacyToken": "legacy-token-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "store_migrate_legacy_device",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/payloads.rs",
+    "frame": {
+      "id": "store-migrate-fixture",
+      "ok": true,
+      "payload": {
+        "done": true,
+        "alreadyDone": false,
+        "copied": 3,
+        "skipped": 1
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "connect.status",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/connect.rs",
+    "frame": {
+      "id": "connect-status-req",
+      "type": "connect.status",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "connect.status",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/connect.rs",
+    "frame": {
+      "id": "connect-status-req",
+      "ok": true,
+      "payload": {
+        "linked": true,
+        "connectUrl": "https://connect.usetroupe.dev",
+        "hostId": "host-1",
+        "displayName": "Workstation",
+        "e2eeOnly": false,
+        "workspaceRoot": "/home/user/troupe-workspaces",
+        "relayConnected": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "connect.link",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/connect.rs",
+    "frame": {
+      "id": "connect-link-req",
+      "type": "connect.link",
+      "payload": {
+        "sessionToken": "tcs_fixture",
+        "connectUrl": "https://connect.usetroupe.dev"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "connect.link",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/connect.rs",
+    "frame": {
+      "id": "connect-link-req",
+      "ok": true,
+      "payload": {
+        "linked": true,
+        "connectUrl": "https://connect.usetroupe.dev",
+        "hostId": "host-1",
+        "displayName": "Workstation",
+        "e2eeOnly": false,
+        "workspaceRoot": "/home/user/troupe-workspaces",
+        "relayConnected": true,
+        "githubUserId": 4242,
+        "githubLogin": "octo-user",
+        "plan": "free",
+        "maxHosts": 3,
+        "activeHosts": 1
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "connect.unlink",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/connect.rs",
+    "frame": {
+      "id": "connect-unlink-req",
+      "type": "connect.unlink",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "connect.unlink",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/connect.rs",
+    "frame": {
+      "id": "connect-unlink-req",
+      "ok": true,
+      "payload": {
+        "linked": false,
+        "connectUrl": "https://connect.usetroupe.dev",
+        "hostId": "host-1",
+        "displayName": "Workstation",
+        "e2eeOnly": false,
+        "workspaceRoot": "/home/user/troupe-workspaces",
+        "relayConnected": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "connect.settings",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/connect.rs",
+    "frame": {
+      "id": "connect-settings-req",
+      "type": "connect.settings",
+      "payload": {
+        "e2eeOnly": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "connect.settings",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/connect.rs",
+    "frame": {
+      "id": "connect-settings-req",
+      "ok": true,
+      "payload": {
+        "linked": true,
+        "connectUrl": "https://connect.usetroupe.dev",
+        "hostId": "host-1",
+        "displayName": "Workstation",
+        "e2eeOnly": true,
+        "workspaceRoot": "/home/user/troupe-workspaces",
+        "relayConnected": true
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "connect.github_repos",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/connect.rs",
+    "frame": {
+      "id": "connect-repos-req",
+      "type": "connect.github_repos",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "connect.github_repos",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/connect.rs",
+    "frame": {
+      "id": "connect-repos-req",
+      "ok": true,
+      "payload": {
+        "repos": []
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "projects.ensure_repo",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/connect.rs",
+    "frame": {
+      "id": "ensure-repo-req",
+      "type": "projects.ensure_repo",
+      "payload": {
+        "repoFullName": "gnoviawan/troupe",
+        "createWorktree": false
+      },
+      "command_id": "fixture-ensure-repo"
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "projects.ensure_repo",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/connect.rs",
+    "frame": {
+      "id": "ensure-repo-req",
+      "ok": true,
+      "payload": {
+        "projectId": "proj-1",
+        "projectName": "troupe",
+        "projectPath": "/home/user/troupe-workspaces/gnoviawan/troupe",
+        "cloned": false
       }
     }
   }

@@ -32,7 +32,7 @@ import { GitHistoryTabInline } from './tabs/git-history-tab'
 import { GitTabInline } from './tabs/git-tab'
 import { GithubItemTabInline } from './tabs/github-item-tab'
 import { TabPaneProvider } from './tabs/tab-chrome'
-import { computeTabPosition, TabListItem } from './tabs/tab-list-item'
+import { computeTabPosition, TAB_ENTER_DURATION_MS, TabListItem } from './tabs/tab-list-item'
 import { TerminalTabInline } from './tabs/terminal-tab'
 
 interface WorkspaceTabBarProps {
@@ -101,6 +101,7 @@ export function WorkspaceTabBar({
 
   const [hasOverflow, setHasOverflow] = useState(false)
   const tabsContainerRef = useRef<HTMLDivElement>(null)
+  const knownTabIdsRef = useRef<Set<string>>(new Set(tabs.map((tab) => tab.id)))
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: tabs.length intentionally retriggers overflow checks
   useEffect(() => {
@@ -114,6 +115,32 @@ export function WorkspaceTabBar({
     window.addEventListener('resize', checkOverflow)
     return () => window.removeEventListener('resize', checkOverflow)
   }, [tabs.length])
+
+  useEffect(() => {
+    if (!activeTabId) return
+    const revealActiveTab = (): void => {
+      const wrappers =
+        tabsContainerRef.current?.querySelectorAll<HTMLElement>('[data-workspace-tab-id]')
+      const activeWrapper = wrappers
+        ? Array.from(wrappers).find((element) => element.dataset.workspaceTabId === activeTabId)
+        : undefined
+      const activeTab = activeWrapper?.querySelector<HTMLElement>('[role="tab"]')
+      activeTab?.scrollIntoView?.({
+        inline: 'nearest',
+        block: 'nearest',
+        behavior: reducedMotion ? 'auto' : 'smooth'
+      })
+    }
+    if (!reducedMotion && !knownTabIdsRef.current.has(activeTabId)) {
+      const timeout = window.setTimeout(revealActiveTab, TAB_ENTER_DURATION_MS)
+      return () => window.clearTimeout(timeout)
+    }
+    revealActiveTab()
+  }, [activeTabId, reducedMotion])
+
+  useEffect(() => {
+    knownTabIdsRef.current = new Set(tabs.map((tab) => tab.id))
+  }, [tabs])
 
   const handleWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
     if (tabsContainerRef.current) {
@@ -399,7 +426,7 @@ export function WorkspaceTabBar({
                   const { isTarget, position } = isTabDropTarget(tab.id)
 
                   return (
-                    <TabListItem key={tab.id} reducedMotion={reducedMotion}>
+                    <TabListItem key={tab.id} tabId={tab.id} reducedMotion={reducedMotion}>
                       {tab.type === 'terminal' ? (
                         (() => {
                           const terminal = terminalStoreTerminals.find(

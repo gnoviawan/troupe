@@ -492,12 +492,7 @@ impl State {
     pub fn registry_mcp_current(&self, session_id: &str) -> Option<bool> {
         let session = self.sessions.get(session_id)?;
         let recorded = self.book.registry_mcp.get(session_id)?;
-        let capabilities = self
-            .agents
-            .get(&session.agent_id)
-            .and_then(|agent| agent.get("capabilities"))
-            .filter(|caps| !caps.is_null());
-        let (servers, _) = super::create::select_mcp_servers(&self.mcp_servers, capabilities);
+        let servers = self.registry_mcp_servers(&session.agent_id);
         Some(mcp_fingerprint(&servers) == *recorded)
     }
 
@@ -628,3 +623,7 @@ impl State {
         self.config_to_live_agent.get(&key).and_then(Value::as_str).map(str::to_owned)
     }
 }
+
+#[cfg(test)]
+#[path = "warm_tests.rs"]
+mod tests;

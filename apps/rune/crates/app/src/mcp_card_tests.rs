@@ -9,8 +9,8 @@ use crate::tests::{present, tap};
 
 fn chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
@@ -165,6 +165,7 @@ fn a_request_raised_while_away_shows_on_resubscribe() {
             pending_questions: None,
             pending_elicitations: None,
             pending_mcp_installs: Some(vec![request(json!({})), request(json!({ "requestId": "other", "sessionId": "chat-2" }))]),
+            comu_state: None,
         }));
         true
     });

@@ -333,8 +333,8 @@ fn reads_lost_before_the_link_are_asked_again_on_connect() {
 fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     // As `new_chat_tests`: alpha shown, its reads answered, one agent picked.
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     s.open_new_chat(None, None, "test");
@@ -348,7 +348,7 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetModel);
     assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("opus"))));
@@ -360,6 +360,134 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     s.flush_chat();
     assert_eq!(store_calls_of(&s, WsRequestType::SendPrompt).len(), 1, "then the prompt goes");
     assert!(s.composer.launch_holds.is_empty());
+}
+
+/// A launch from alpha's launcher with the agent's saved record: the new session lists sonnet
+/// (current) and opus. Returns the state and the `set_model` calls.
+fn launch_with_saved(saved: Value, pick: Option<SelectorAct>, options: Value) -> (crate::State, Vec<(u64, Value)>) {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
+    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(saved));
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    if let Some(act) = pick {
+        s.selector_act(&host, act, &mut rune::Tx::default());
+    }
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [
+        { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+    ]});
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "models": models, "configOptions": options }))));
+    s.flush_chat();
+    let set = store_calls_of(&s, WsRequestType::SetModel);
+    (s, set)
+}
+
+#[test]
+fn a_new_chat_starts_on_the_saved_model_the_launcher_shows() {
+    let (s, set) = launch_with_saved(json!({ "modelId": "opus" }), None, json!([]));
+    assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("opus"))));
+    assert!(store_calls_of(&s, WsRequestType::SendPrompt).is_empty(), "the first prompt waits for the saved model");
+}
+
+#[test]
+fn a_saved_model_the_new_session_does_not_list_is_dropped() {
+    let (s, set) = launch_with_saved(json!({ "modelId": "gone" }), None, json!([]));
+    assert!(set.is_empty(), "no set_model for a model the session does not list");
+    assert_eq!(store_calls_of(&s, WsRequestType::SendPrompt).len(), 1, "the prompt goes on the agent's model");
+}
+
+#[test]
+fn an_option_picked_in_the_launcher_keeps_the_saved_model() {
+    let act = SelectorAct::SetOption { option_id: "effort".into(), value: "high".into() };
+    let (_, set) = launch_with_saved(json!({ "modelId": "opus" }), Some(act), json!([]));
+    assert_eq!(set.last().map(|(_, p)| p["modelId"].clone()), Some(json!("opus")), "the saved model still applies");
+}
+
+/// A permission option (a mode) and an effort option (follows the model).
+fn permission_and_effort() -> Value {
+    json!([
+        { "id": "permission", "name": "Permission", "category": "mode", "type": "select", "currentValue": "default",
+          "options": [{ "value": "default", "name": "Default" }, { "value": "bypassPermissions", "name": "Bypass" }] },
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium",
+          "options": [{ "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" }] }
+    ])
+}
+
+#[test]
+fn a_permission_saved_per_model_does_not_undo_the_agent_wide_one() {
+    // An older launcher saved the permission under the model too; a chat then set it back.
+    // Sonnet is the session's current model, so the values go out at once.
+    let saved = json!({
+        "modelId": "sonnet",
+        "configValues": { "permission": "default" },
+        "modelValues": { "sonnet": { "permission": "bypassPermissions", "effort": "high" } }
+    });
+    let (s, _) = launch_with_saved(saved, None, permission_and_effort());
+    let set: Vec<(Value, Value)> = store_calls_of(&s, WsRequestType::SetConfigOption)
+        .into_iter()
+        .map(|(_, p)| (p["configId"].clone(), p["valueId"].clone()))
+        .collect();
+    assert_eq!(set, vec![(json!("effort"), json!("high"))], "the model's effort applies; the agent-wide permission stays");
+}
+
+#[test]
+fn the_launcher_saves_only_model_scoped_options_per_model() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
+    let models = json!({ "currentModelId": "opus", "availableModels": [{ "modelId": "opus", "name": "Opus" }] });
+    s.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": models, "modes": null, "configOptions": permission_and_effort() }));
+    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::SetOption { option_id: "permission".into(), value: "bypassPermissions".into() }, &mut tx);
+    s.selector_act(&host, SelectorAct::SetOption { option_id: "effort".into(), value: "high".into() }, &mut tx);
+    let Some(crate::controls::SavedPicks::Read(saved)) = s.chat.saved_picks.get("agent-1") else { panic!("the record was read") };
+    assert_eq!(saved["configValues"]["permission"], json!("bypassPermissions"));
+    assert_eq!(saved["modelValues"], json!({ "opus": { "effort": "high" } }), "the permission is not saved per model");
+}
+
+#[test]
+fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
+    s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
+    let modes = json!({ "currentModeId": "default", "availableModes": [
+        { "id": "default", "name": "Default" }, { "id": "bypassPermissions", "name": "Bypass Permissions" }
+    ]});
+    s.chat.acp.agent_options_cache.insert("agent-1".into(), json!({ "models": null, "modes": modes, "configOptions": [] }));
+    s.chat.saved_picks.insert("agent-1".into(), crate::controls::SavedPicks::Read(json!({})));
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    let shown = s.mode_view(&host).expect("the launcher shows the mode chip");
+    assert_eq!((shown.current.as_str(), shown.modes.len()), ("default", 2));
+
+    s.composer_control(&host, ui::composer::controls::ControlAct::Mode("bypassPermissions".into()));
+    assert_eq!(s.mode_view(&host).map(|m| m.current), Some("bypassPermissions".into()), "the chip shows the pick");
+    let saved = match s.chat.saved_picks.get("agent-1") {
+        Some(crate::controls::SavedPicks::Read(saved)) => saved["modeId"].clone(),
+        other => panic!("the saved picks were read: {other:?}"),
+    };
+    assert_eq!(saved, json!("bypassPermissions"), "the pick is saved as the agent's choice");
+
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "modes": modes }))));
+    s.flush_chat();
+    let set = store_calls_of(&s, WsRequestType::SetMode);
+    assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modeId"].clone())), Some((json!("chat-9"), json!("bypassPermissions"))));
 }
 
 #[test]
@@ -679,8 +807,8 @@ fn the_launcher_shows_the_warm_sessions_effort_with_no_cached_options() {
 #[test]
 fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
@@ -692,4 +820,767 @@ fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     assert_eq!(spawns[0].1["config"]["configId"], "agent-1");
     s.launcher_warm();
     assert_eq!(store_calls_of(&s, WsRequestType::SpawnAgent).len(), 1, "a key already preparing is left alone");
+}
+
+/// The launcher's panel open on a 1280 × 800 window over agent 1's warm session: Sonnet (picked)
+/// and Opus, Thinking at High of Low, Medium and High, and a footer Style choice.
+fn effort_panel() -> (rune::Runtime<crate::State>, Host) {
+    effort_panel_with(&[])
+}
+
+/// [`effort_panel`] with `extra` options after Style in the footer.
+fn effort_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
+    let (mut s, host) = with_catalog();
+    s.open_new_chat(None, None, "test");
+    let cwd = s.selector_ctx(&host).cwd;
+    s.install_new_chat("warm-a", "agent-a");
+    let options = json!([
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+          "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" }] },
+        { "id": "style", "name": "Style", "type": "select", "currentValue": "terse",
+          "options": [{ "value": "terse", "name": "Terse" }, { "value": "chatty", "name": "Chatty" }] }
+    ]);
+    let mut options = options;
+    options.as_array_mut().expect("a list").extend(extra.iter().cloned());
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [
+        { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+    ]});
+    let session = s.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
+    session.rest.insert("configOptions".into(), options);
+    session.rest.insert("models".into(), models);
+    s.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.frame(0.1);
+    (rt, host)
+}
+
+fn element(rt: &rune::Runtime<crate::State>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// The first text drawn under the element keyed `key`.
+fn text_under(rt: &rune::Runtime<crate::State>, key: &str) -> String {
+    let parent = element(rt, key);
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.path.starts_with(&parent.path))
+        .find_map(|e| e.text)
+        .unwrap_or_default()
+}
+
+fn focused(rt: &rune::Runtime<crate::State>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+}
+
+fn press(rt: &mut rune::Runtime<crate::State>, key: rune::Key) {
+    rt.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn open_flyout(rt: &rune::Runtime<crate::State>, host: &Host) -> Option<String> {
+    rt.state.draft(host).and_then(|d| d.selector.open_flyout.clone())
+}
+
+/// The app's per-frame focus check (`poll` runs it), then frames until the flyout's motion
+/// settles.
+fn settle(rt: &mut rune::Runtime<crate::State>) {
+    for _ in 0..3 {
+        rt.update_if(|s, tx| {
+            let focused = tx.focused().map(str::to_owned);
+            s.selector_flyout_focus_tick(focused.as_deref())
+        });
+        rt.frame(0.016);
+    }
+    for _ in 0..30 {
+        rt.frame(0.016);
+    }
+}
+
+/// A press, as a pointer gives it, then the app's poll.
+fn click(rt: &mut rune::Runtime<crate::State>, key: &str) {
+    crate::tests::tap(rt, key);
+    settle(rt);
+}
+
+/// A key, then the app's poll.
+fn key_in(rt: &mut rune::Runtime<crate::State>, key: rune::Key) {
+    press(rt, key);
+    settle(rt);
+}
+
+#[test]
+fn the_effort_picker_opens_in_a_flyout_beside_the_model_row_not_inline() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    let panel = element(&rt, &format!("{key}-agent-menu-content"));
+    let below = element(&rt, &format!("{key}-model-opus")).rect;
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "High", "Edit shows the Thinking level");
+
+    click(&mut rt, &format!("{row}-edit"));
+    // No inline expand: the list and the panel keep their size and places.
+    assert!(!crate::tests::present(&rt, &format!("{row}-wrap")), "no inline drawer under the row");
+    assert_eq!(element(&rt, &format!("{key}-model-opus")).rect, below, "the next row stays put");
+    assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+    assert_eq!(element(&rt, &format!("{row}-edit")).expanded, Some(true));
+
+    // `side="right" align="start" alignOffset={-4} sideOffset={8}`, 180 to 256 wide, out of the panel.
+    let surface = element(&rt, &format!("{row}-flyout-surface"));
+    let anchor = element(&rt, &row).rect;
+    assert!((surface.rect[0] - (anchor[0] + anchor[2] + 8.0)).abs() < 1.0, "8 right of the row: {surface:?} {anchor:?}");
+    assert!((surface.rect[1] - (anchor[1] - 4.0)).abs() < 1.0, "the first choice lines up with the row: {surface:?}");
+    assert!((180.0..=256.0).contains(&surface.rect[2]), "width {}", surface.rect[2]);
+    assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
+
+    // One section: the menu takes its name, the choices in the agent's order, the picked one filled.
+    let menu = element(&rt, &format!("{row}-flyout"));
+    assert_eq!((menu.role, menu.label.as_deref()), ("menu", Some("Thinking")));
+    let items: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.role == "menuitemradio" && e.path.starts_with(&menu.path))
+        .filter_map(|e| e.label)
+        .collect();
+    assert_eq!(items, ["Low", "Medium", "High"]);
+    assert!(element(&rt, &format!("{row}-flyout-thinking-high")).fill.a > 0.0, "the picked choice is filled");
+    assert_eq!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a, 0.0);
+    assert_eq!(focused(&rt).as_deref(), Some(format!("{row}-flyout-thinking-high").as_str()), "focus starts on the checked choice");
+
+    // A pick sets the level and the flyout stays open for the model's other options.
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["configValues"]["effort"], "low");
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")), "the Edit flyout stays open");
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low");
+
+    // Picking the level already shown sets nothing again and keeps the flyout open.
+    let (saves, queued) = (rt.state.sync.sent.len(), rt.state.chat.saved_picks.clone());
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    assert_eq!((rt.state.sync.sent.len(), &rt.state.chat.saved_picks), (saves, &queued), "no second save of the same pick");
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+}
+
+#[test]
+fn a_press_outside_the_effort_flyout_closes_it_and_reaches_what_it_lands_on() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    let search = format!("{key}-selector-search");
+
+    // The search field: the flyout closes and the field takes focus, in one press.
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(focused(&rt), Some(format!("{row}-flyout-thinking-high")));
+    click(&mut rt, &search);
+    assert_eq!(open_flyout(&rt, &host), None, "the press outside closes the flyout");
+    assert_eq!(focused(&rt), Some(search), "and focuses what it landed on");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "the panel stays open");
+
+    // Another model: the flyout closes and the model is picked, in one press.
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+    click(&mut rt, &format!("{key}-model-opus-btn"));
+    assert_eq!(open_flyout(&rt, &host), None);
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["modelId"], "opus", "the press picked the model");
+
+    // The Edit button itself toggles it closed, as Radix leaves a press on the trigger alone.
+    let (mut rt, host) = effort_panel();
+    click(&mut rt, &format!("{row}-edit"));
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), None);
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")), "and opens it again");
+}
+
+#[test]
+fn arrows_move_focus_among_the_footer_options_and_their_switches() {
+    let extra = [
+        json!({ "id": "verbose", "name": "Verbose", "type": "boolean", "currentValue": false }),
+        json!({ "id": "tone", "name": "Tone", "type": "select", "currentValue": "warm",
+                "options": [{ "value": "warm", "name": "Warm" }, { "value": "cool", "name": "Cool" }] }),
+    ];
+    let (mut rt, host) = effort_panel_with(&extra);
+    let key = host.key();
+    let (style, verbose, tone) = (format!("{key}-opt-style"), format!("{key}-opt-verbose-switch"), format!("{key}-opt-tone"));
+    assert!(crate::tests::present(&rt, &verbose), "the on/off option is a switch row");
+
+    rt.update(|_, tx| tx.focus(style.clone(), true));
+    rt.frame(0.016);
+    key_in(&mut rt, rune::Key::Down);
+    assert_eq!(focused(&rt), Some(verbose.clone()), "Down reaches the switch");
+    key_in(&mut rt, rune::Key::Down);
+    assert_eq!(focused(&rt), Some(tone.clone()));
+    key_in(&mut rt, rune::Key::Down);
+    assert_eq!(focused(&rt), Some(tone.clone()), "Down stops at the last");
+    key_in(&mut rt, rune::Key::Home);
+    assert_eq!(focused(&rt), Some(style.clone()));
+    key_in(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(style.clone()), "Up stops at the first");
+    key_in(&mut rt, rune::Key::End);
+    assert_eq!(focused(&rt), Some(tone.clone()));
+    key_in(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(verbose), "Up from a row reaches the switch");
+    assert_eq!(open_flyout(&rt, &host), None, "no flyout opened on the way");
+}
+
+#[test]
+fn the_effort_flyout_keyboard_matches_the_classic_picker() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    let choice = |v: &str| format!("{row}-flyout-thinking-{v}");
+
+    // Right on the active model's row opens its flyout on the checked choice.
+    rt.update(|_, tx| tx.focus(format!("{key}-model-sonnet-btn"), true));
+    rt.frame(0.016);
+    press(&mut rt, rune::Key::Right);
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+    assert_eq!(focused(&rt), Some(choice("high")));
+    // Up, Down, Home and End move among the choices and stop at the ends.
+    press(&mut rt, rune::Key::Down);
+    assert_eq!(focused(&rt), Some(choice("high")), "Down stops at the last");
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(choice("medium")));
+    press(&mut rt, rune::Key::Home);
+    assert_eq!(focused(&rt), Some(choice("low")));
+    press(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(choice("low")), "Up stops at the first");
+    press(&mut rt, rune::Key::End);
+    assert_eq!(focused(&rt), Some(choice("high")));
+
+    // Left closes it and focus goes back to the row; the panel stays open.
+    press(&mut rt, rune::Key::Left);
+    assert_eq!(open_flyout(&rt, &host), None);
+    assert!(!crate::tests::present(&rt, &format!("{row}-flyout-surface")));
+    assert_eq!(focused(&rt), Some(format!("{row}-btn")));
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "the panel stays open");
+
+    // Escape closes the flyout before the panel, then the panel.
+    press(&mut rt, rune::Key::Right);
+    assert_eq!(focused(&rt), Some(choice("high")));
+    press(&mut rt, rune::Key::Escape);
+    assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+    assert_eq!(focused(&rt), Some(format!("{row}-btn")));
+    press(&mut rt, rune::Key::Escape);
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "a second Escape closes the panel");
+}
+
+#[test]
+fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let opt = format!("{key}-opt-style");
+    assert_eq!(element(&rt, &opt).label.as_deref(), Some("Style: Terse"));
+    let panel = element(&rt, &format!("{key}-agent-menu-content"));
+
+    click(&mut rt, &opt);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    let surface = element(&rt, &format!("{key}-opt-flyout-style-surface"));
+    let anchor = element(&rt, &opt).rect;
+    assert!(surface.rect[0] >= anchor[0] + anchor[2], "beside the row: {surface:?} {anchor:?}");
+    assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
+    assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
+    assert_eq!(element(&rt, &format!("{key}-opt-flyout-style")).label.as_deref(), Some("Style"));
+    assert_eq!(focused(&rt), Some(format!("{key}-opt-flyout-style-style-terse")));
+
+    // A pick closes it and focus goes back to the row (`OptionRow`).
+    click(&mut rt, &format!("{key}-opt-flyout-style-style-chatty"));
+    assert_eq!(open_flyout(&rt, &host), None);
+    assert!(!crate::tests::present(&rt, &format!("{key}-opt-flyout-style-surface")));
+    assert_eq!(focused(&rt), Some(opt.clone()), "focus is back on Style");
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["configValues"]["style"], "chatty");
+
+    // Picking the value already set closes the flyout and saves nothing again.
+    key_in(&mut rt, rune::Key::Right);
+    assert_eq!(focused(&rt), Some(format!("{key}-opt-flyout-style-style-chatty")), "on the checked choice");
+    let (saves, queued) = (rt.state.sync.sent.len(), rt.state.chat.saved_picks.clone());
+    click(&mut rt, &format!("{key}-opt-flyout-style-style-chatty"));
+    assert_eq!(open_flyout(&rt, &host), None);
+    assert_eq!((rt.state.sync.sent.len(), &rt.state.chat.saved_picks), (saves, &queued), "no second save");
+    assert_eq!(focused(&rt), Some(opt.clone()));
+
+    // Right on the row opens it again; a press elsewhere in the panel closes only the flyout
+    // and focuses what it landed on.
+    key_in(&mut rt, rune::Key::Right);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    let search = format!("{key}-selector-search");
+    click(&mut rt, &search);
+    assert_eq!(open_flyout(&rt, &host), None, "a press outside closes the flyout");
+    assert_eq!(focused(&rt), Some(search), "and the search field takes focus");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and not the panel");
+}
+
+/// A live chat (not armed) with Thinking at High, its selector open on a 1280 × 800 window.
+fn live_chat_panel() -> (rune::Runtime<crate::State>, Host) {
+    live_chat_panel_with(&[])
+}
+
+/// [`live_chat_panel`] with `extra` options after Thinking.
+fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
+    s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+    read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
+    s.install_new_chat("chat-1", "agent-a");
+    let mut options = vec![json!(
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+          "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" }] }
+    )];
+    options.extend(extra.iter().cloned());
+    let created = json!({
+        "agentId": "agent-a",
+        "sessionId": "chat-1",
+        "configOptions": options,
+        "models": { "currentModelId": "sonnet", "availableModels": [
+            { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+        ]},
+    });
+    s.acp_step(model::acp::Event::SessionCreated(serde_json::from_value(created).expect("created")));
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let host = Host::Chat("chat-1".into());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    settle(&mut rt);
+    (rt, host)
+}
+
+fn set_config_calls(s: &crate::State) -> usize {
+    s.sync
+        .sent
+        .iter()
+        .filter(|c| matches!(c, client::ws::Command::Call { kind: WsRequestType::SetConfigOption, .. }))
+        .count()
+}
+
+#[test]
+fn a_live_chats_thinking_pick_shows_at_once_and_reverts_when_the_agent_refuses() {
+    let (mut rt, host) = live_chat_panel();
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "High");
+    click(&mut rt, &format!("{row}-edit"));
+
+    // Low shows as picked, in the flyout and on Edit, before the agent answers.
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    assert_eq!(set_config_calls(&rt.state), 1, "the pick goes to the agent");
+    assert!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a > 0.0, "Low is marked at once");
+    assert_eq!(element(&rt, &format!("{row}-flyout-thinking-high")).fill.a, 0.0);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low", "Edit names it at once");
+    // Low again is the value shown: nothing goes out.
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    assert_eq!(set_config_calls(&rt.state), 1, "the shown value is not set again");
+
+    // The agent refuses: High comes back.
+    let call = rt.state.sync.last_call();
+    rt.update_if(|s, _| {
+        let refused = WsError { code: "INVALID_PARAMS".into(), message: "no".into(), details: None };
+        s.apply(client::ws::Output::Reply { call, result: Err(refused) });
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "High", "a refusal puts the agent's value back");
+    assert!(element(&rt, &format!("{row}-flyout-thinking-high")).fill.a > 0.0);
+
+    // A pick the agent takes stays.
+    click(&mut rt, &format!("{row}-flyout-thinking-medium"));
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Medium");
+    let call = rt.state.sync.last_call();
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Reply { call, result: Ok(None) });
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Medium");
+    assert!(rt.state.composer.selector.optimistic.is_empty(), "the answer leaves the agent's value");
+}
+
+fn refuse(rt: &mut rune::Runtime<crate::State>, call: u64) {
+    rt.update_if(|s, _| {
+        let refused = WsError { code: "INVALID_PARAMS".into(), message: "no".into(), details: None };
+        s.apply(client::ws::Output::Reply { call, result: Err(refused) });
+        true
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_superseded_picks_refusal_leaves_the_latest_pick_marked() {
+    let (mut rt, host) = live_chat_panel();
+    let row = format!("{}-model-sonnet", host.key());
+    click(&mut rt, &format!("{row}-edit"));
+    // Low, Medium, then Low again, before the agent answers any.
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    let first_low = rt.state.sync.last_call();
+    click(&mut rt, &format!("{row}-flyout-thinking-medium"));
+    let medium = rt.state.sync.last_call();
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    let latest_low = rt.state.sync.last_call();
+    assert_eq!(set_config_calls(&rt.state), 3, "each pick goes to the agent");
+    assert!(first_low < medium && medium < latest_low);
+
+    // The first Low is refused while the latest Low is still on its way: React ignores a
+    // superseded generation's settlement, so the latest Low stays marked.
+    refuse(&mut rt, first_low);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low", "the latest pick still shows");
+    assert!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a > 0.0, "Low stays marked");
+    assert_eq!(element(&rt, &format!("{row}-flyout-thinking-high")).fill.a, 0.0);
+    refuse(&mut rt, medium);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "Low", "nor does Medium's answer clear it");
+
+    // The latest pick's own refusal puts the agent's value back.
+    refuse(&mut rt, latest_low);
+    assert_eq!(text_under(&rt, &format!("{row}-edit")), "High");
+    assert!(rt.state.composer.selector.optimistic.is_empty());
+}
+
+#[test]
+fn a_live_chats_favorite_keeps_the_agents_confirmed_values_while_a_pick_is_on_its_way() {
+    let (mut rt, host) = live_chat_panel();
+    let row = format!("{}-model-sonnet", host.key());
+    // The chat runs the saved agent's config.
+    let high = sel_favorite("agent-1", "high");
+    rt.update_if(|s, _| {
+        s.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+        s.composer.selector.favorites.reload(vec![high.clone()]);
+        true
+    });
+    settle(&mut rt);
+    let active = |rt: &rune::Runtime<crate::State>| -> Vec<(Option<std::collections::BTreeMap<String, String>>, bool)> {
+        let ctx = rt.state.selector_ctx(&host);
+        match rt.state.selector_projection(&host, &ctx, false).view {
+            model::selector::PanelView::Effective { favorites, .. } => {
+                favorites.into_iter().map(|f| (f.favorite.options, f.active)).collect()
+            }
+            _ => panic!("not the model list"),
+        }
+    };
+    let high_options = high.options.clone();
+    assert_eq!(active(&rt), vec![(high_options.clone(), true)], "the High favorite matches the agent's High");
+
+    // Low on its way: the flyout marks Low at once, the favorite keeps the agent's High.
+    click(&mut rt, &format!("{row}-edit"));
+    click(&mut rt, &format!("{row}-flyout-thinking-low"));
+    assert!(element(&rt, &format!("{row}-flyout-thinking-low")).fill.a > 0.0, "the flyout shows the pick");
+    assert_eq!(active(&rt), vec![(high_options.clone(), true)], "the favorite reads the confirmed High");
+
+    // The agent refuses: still High, still the favorite.
+    let call = rt.state.sync.last_call();
+    refuse(&mut rt, call);
+    assert_eq!(active(&rt), vec![(high_options, true)]);
+}
+
+/// A favorite of `config`'s Sonnet at Effort `effort`.
+fn sel_favorite(config: &str, effort: &str) -> model::selector::FavoriteModel {
+    model::selector::FavoriteModel {
+        config_id: config.to_owned(),
+        model_id: "sonnet".to_owned(),
+        options: Some([("effort".to_owned(), effort.to_owned())].into_iter().collect()),
+        added_at: "2026-12-09T00:00:00.000Z".to_owned(),
+    }
+}
+
+#[test]
+fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone() {
+    let (rt, host) = effort_panel();
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    let pill = format!("{}-agent", host.key());
+
+    // `MobileModelPill` opens `MobileModelSheet`, not the desktop panel.
+    crate::tests::tap(&mut rt, &pill);
+    assert_eq!(rt.state.composer.sheet_host.as_ref(), Some(&host), "the launcher's pill opens the model sheet");
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "not the desktop panel");
+    // The options card leads with Effort; its row pushes the choices, a pick goes back.
+    let effort = element(&rt, "model-sheet-option-thinking");
+    assert_eq!(effort.label.as_deref(), Some("Effort, High"));
+    crate::tests::tap(&mut rt, "model-sheet-option-thinking");
+    assert!(crate::tests::present(&rt, "model-sheet-choice-thinking-low"), "Effort's choices");
+    // `SheetRow`: the picked choice takes the row's 10 % fill, 48 points tall.
+    let high = element(&rt, "model-sheet-choice-thinking-high");
+    assert!(high.fill.a > 0.0, "the picked choice is filled");
+    assert_eq!(element(&rt, "model-sheet-choice-thinking-low").fill.a, 0.0);
+    assert_eq!(high.rect[3], 48.0, "a 48-point row");
+    crate::tests::tap(&mut rt, "model-sheet-choice-thinking-low");
+    let picks = rt.state.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["configValues"]["effort"], "low");
+    assert!(rt.state.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
+    assert!(!crate::tests::present(&rt, &format!("{}-model-sonnet-flyout-sheet", host.key())), "no touch flyout");
+}
+
+#[test]
+fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let shift_tab = |rt: &mut rune::Runtime<crate::State>| {
+        rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+        rt.frame(0.016);
+        settle(rt);
+    };
+    // A footer option's flyout: Shift+Tab out of its first choice lands on its trigger (its
+    // row), which keeps it open; Escape there closes the flyout first (`onEscapeKeyDown={focusRow}`).
+    let trigger = format!("{key}-opt-style");
+    click(&mut rt, &trigger);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    key_in(&mut rt, rune::Key::Home);
+    shift_tab(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"), "its trigger keeps the flyout open");
+    key_in(&mut rt, rune::Key::Escape);
+    assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+    assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()), "and focuses the flyout's row");
+    key_in(&mut rt, rune::Key::Escape);
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "with no flyout open, Escape closes the panel");
+
+    // The Edit flyout sits after the whole panel in focus order (React portals it after the
+    // panel), so Shift+Tab out of its first choice leaves it for the panel and closes it.
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
+    settle(&mut rt);
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+    key_in(&mut rt, rune::Key::Home);
+    shift_tab(&mut rt);
+    assert!(focused(&rt).is_some_and(|f| !f.starts_with(&format!("{row}-flyout"))), "focus left the flyout");
+    assert_eq!(open_flyout(&rt, &host), None, "and the flyout closed");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "the panel stays open");
+}
+
+/// A select-backed Fast mode (Off | On) and a Context window (200K | 1M).
+fn fast_and_context() -> [Value; 2] {
+    [
+        json!({ "id": "fast", "name": "Fast mode", "category": "model_config", "type": "select", "currentValue": "off",
+                "options": [{ "value": "off", "name": "Off" }, { "value": "on", "name": "On" }] }),
+        json!({ "id": "context", "name": "Context", "category": "model_config", "type": "select", "currentValue": "200k",
+                "options": [{ "value": "200k", "name": "200K" }, { "value": "1m", "name": "1M" }] }),
+    ]
+}
+
+fn launcher_value(rt: &rune::Runtime<crate::State>, host: &Host, option: &str) -> Value {
+    rt.state.composer.selector.launcher_picks.get(host).map(|(_, p)| p["configValues"][option].clone()).unwrap_or(Value::Null)
+}
+
+#[test]
+fn a_launchers_fast_mode_toggles_off_on_off_from_the_value_it_shows() {
+    let (mut rt, host) = effort_panel_with(&fast_and_context());
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    let fast = format!("{row}-flyout-fast");
+    click(&mut rt, &fast);
+    assert_eq!(launcher_value(&rt, &host, "fast"), "on");
+    click(&mut rt, &fast);
+    assert_eq!(launcher_value(&rt, &host, "fast"), "off", "the second press turns it off again");
+    click(&mut rt, &fast);
+    assert_eq!(launcher_value(&rt, &host, "fast"), "on");
+
+    // The phone sheet's switch follows the shown value too.
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{key}-agent"));
+    crate::tests::tap(&mut rt, "model-sheet-option-fast");
+    assert_eq!(launcher_value(&rt, &host, "fast"), "off");
+    crate::tests::tap(&mut rt, "model-sheet-option-fast");
+    assert_eq!(launcher_value(&rt, &host, "fast"), "on");
+}
+
+#[test]
+fn a_launchers_context_pick_is_marked_at_once_in_the_flyout_and_the_sheet() {
+    let (mut rt, host) = effort_panel_with(&fast_and_context());
+    let key = host.key();
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    assert!(element(&rt, &format!("{row}-flyout-context-200k")).fill.a > 0.0);
+    click(&mut rt, &format!("{row}-flyout-context-1m"));
+    assert_eq!(launcher_value(&rt, &host, "context"), "1m");
+    assert!(element(&rt, &format!("{row}-flyout-context-1m")).fill.a > 0.0, "the pick is marked at once");
+    assert_eq!(element(&rt, &format!("{row}-flyout-context-200k")).fill.a, 0.0, "the old window is not");
+
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{key}-agent"));
+    assert_eq!(element(&rt, "model-sheet-option-context").label.as_deref(), Some("Context window, 1M"));
+    crate::tests::tap(&mut rt, "model-sheet-option-context");
+    assert!(element(&rt, "model-sheet-choice-context-1m").fill.a > 0.0, "the sheet marks the pick");
+    crate::tests::tap(&mut rt, "model-sheet-choice-context-200k");
+    assert_eq!(launcher_value(&rt, &host, "context"), "200k");
+    assert_eq!(element(&rt, "model-sheet-option-context").label.as_deref(), Some("Context window, 200K"), "back on the list at once");
+}
+
+#[test]
+fn a_mode_category_choice_already_shown_is_not_set_again() {
+    let mode = json!({ "id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "ask",
+                       "options": [{ "value": "ask", "name": "Ask" }, { "value": "code", "name": "Code" }] });
+    let (mut rt, host) = effort_panel_with(&[mode]);
+    let set = |rt: &mut rune::Runtime<crate::State>, value: &str| {
+        let act = SelectorAct::SetOption { option_id: "mode".into(), value: value.into() };
+        rt.update_if(|s, tx| {
+            s.selector_act(&host, act.clone(), tx);
+            true
+        });
+    };
+    let sent = rt.state.sync.sent.len();
+    set(&mut rt, "ask");
+    assert_eq!(rt.state.sync.sent.len(), sent, "the advertised value is not set again");
+    assert_eq!(launcher_value(&rt, &host, "mode"), Value::Null);
+    set(&mut rt, "code");
+    assert_eq!(launcher_value(&rt, &host, "mode"), "code");
+    let sent = rt.state.sync.sent.len();
+    set(&mut rt, "code");
+    assert_eq!(rt.state.sync.sent.len(), sent, "nor is the held pick");
+}
+
+/// A footer option the agent may refuse: Style, Terse (current) or Chatty.
+fn style() -> Value {
+    json!({ "id": "style", "name": "Style", "type": "select", "currentValue": "terse",
+            "options": [{ "value": "terse", "name": "Terse" }, { "value": "chatty", "name": "Chatty" }] })
+}
+
+/// The footer's Style choices as (value, unavailable).
+fn style_choices(s: &crate::State, host: &Host) -> Vec<(String, bool)> {
+    let (_, rest) = crate::composer_selector_view::option_sections(&s.selector_ctx(host));
+    rest.iter()
+        .find_map(|section| match section {
+            model::selector::ChoiceSection::Radio { id, choices, .. } if id == "style" => {
+                Some(choices.iter().map(|c| (c.value.clone(), c.unavailable)).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn set_option(rt: &mut rune::Runtime<crate::State>, host: &Host, option_id: &str, value: &str) -> u64 {
+    let act = SelectorAct::SetOption { option_id: option_id.into(), value: value.into() };
+    rt.update(|s, tx| s.selector_act(host, act.clone(), tx));
+    rt.state.sync.last_call()
+}
+
+fn fail(rt: &mut rune::Runtime<crate::State>, call: u64, code: &str) {
+    let error = WsError { code: code.into(), message: "no".into(), details: None };
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply { call, result: Err(error.clone()) });
+        true
+    });
+}
+
+#[test]
+fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is_not() {
+    let (mut rt, host) = live_chat_panel_with(&[style()]);
+    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
+    let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
+    let reads_of = |s: &crate::State| store_calls(s, WsRequestType::StoreRead, 0).into_iter().filter(|(_, k, _)| *k == key).count();
+    let reads = reads_of(&rt.state);
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
+
+    // A dropped socket says nothing about the value: it stays, and nothing is saved.
+    let call = set_option(&mut rt, &host, "style", "chatty");
+    fail(&mut rt, call, "closed");
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
+    // Nor is a Thinking refusal recorded (`onEffort` is not `trySet`).
+    let call = set_option(&mut rt, &host, "effort", "low");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    assert_eq!(reads_of(&rt.state), reads, "neither is saved");
+
+    // The agent refuses it: hidden at once, then saved over the stored record.
+    let call = set_option(&mut rt, &host, "style", "chatty");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false)], "the refused value is hidden");
+    let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, 0).into_iter().rev().find(|(_, k, _)| *k == key).expect("the record is read first");
+    let from = rt.state.sync.sent.len();
+    rt.state.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 2, "value": { "_version": 1, "data": { "mode": ["x"] } } }))) });
+    let writes: Vec<_> = store_calls(&rt.state, WsRequestType::StoreWrite, from).into_iter().filter(|(_, k, _)| *k == key).collect();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].2, json!({ "mode": ["x"], "style": ["chatty"] }), "merged into what is stored");
+}
+
+#[test]
+fn the_panel_opens_with_the_agents_saved_refusals_and_a_refused_current_value_disabled() {
+    let (mut rt, host) = live_chat_panel_with(&[style()]);
+    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
+    let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(false), tx));
+    let from = rt.state.sync.sent.len();
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
+    let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, from)
+        .into_iter()
+        .find(|(_, k, _)| *k == key)
+        .expect("opening the panel reads the agent's refusals");
+    let stored = json!({ "revision": 2, "value": { "_version": 1, "data": { "style": ["terse", "chatty"] } } });
+    rt.state.apply(Output::Reply { call: read, result: Ok(Some(stored)) });
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), true)], "the current one stays, disabled");
+}
+
+#[test]
+fn the_edit_flyouts_thinking_and_context_are_named_groups() {
+    let (mut rt, host) = effort_panel_with(&fast_and_context());
+    let row = format!("{}-model-sonnet", host.key());
+    click(&mut rt, &format!("{row}-edit"));
+    for (label, item) in [("Thinking", "thinking-low"), ("Context", "context-1m")] {
+        let item = element(&rt, &format!("{row}-flyout-{item}"));
+        let group = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.role == "group" && e.label.as_deref() == Some(label) && !e.exiting)
+            .unwrap_or_else(|| panic!("no group named {label}"));
+        assert!(item.path.starts_with(&group.path), "{label}'s radios sit in its group");
+    }
+}
+
+/// [`effort_panel`] under the window's reduced-motion setting, settled.
+fn effort_panel_motion(reduced: bool) -> (rune::Runtime<crate::State>, Host) {
+    let (mut rt, host) = effort_panel();
+    rt.set_system_reduced_motion(reduced);
+    settle(&mut rt);
+    (rt, host)
+}
+
+fn exiting(rt: &rune::Runtime<crate::State>, key: &str) -> bool {
+    rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && e.exiting)
+}
+
+#[test]
+fn a_model_pick_slides_edit_onto_the_new_row_and_fades_the_old_one_out() {
+    let (mut rt, host) = effort_panel_motion(false);
+    let row = |m: &str| format!("{}-model-{m}", host.key());
+    crate::tests::tap(&mut rt, &format!("{}-btn", row("opus")));
+    let new_edit = element(&rt, &format!("{}-edit", row("opus")));
+    assert!(new_edit.opacity < 1.0, "the new Edit fades in: {}", new_edit.opacity);
+    assert!(new_edit.rect[0] > new_edit.target[0] + 0.5, "from the right: {:?} vs {:?}", new_edit.rect, new_edit.target);
+    assert!(exiting(&rt, &format!("{}-edit", row("sonnet"))), "the old Edit fades out");
+    settle(&mut rt);
+    assert_eq!(element(&rt, &format!("{}-edit", row("opus"))).opacity, 1.0);
+    assert!(!exiting(&rt, &format!("{}-edit", row("sonnet"))));
+}
+
+#[test]
+fn reduced_motion_moves_edit_at_once() {
+    let (mut rt, host) = effort_panel_motion(true);
+    let row = |m: &str| format!("{}-model-{m}", host.key());
+    crate::tests::tap(&mut rt, &format!("{}-btn", row("opus")));
+    let new_edit = element(&rt, &format!("{}-edit", row("opus")));
+    assert_eq!(new_edit.opacity, 1.0, "no fade");
+    assert_eq!(new_edit.rect[0], new_edit.target[0], "no slide");
+    assert!(!exiting(&rt, &format!("{}-edit", row("sonnet"))), "the old Edit goes at once");
 }

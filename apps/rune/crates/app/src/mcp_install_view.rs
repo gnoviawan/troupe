@@ -1,6 +1,7 @@
 //! The catalog install dialogs (`McpCatalogInstallDialog.tsx`, `McpInstallForm.tsx` and
 //! `McpConsentDialog.tsx`): the form, the consent review, and the step dialogs around them.
 
+use ui::overlay::FieldMenu as _;
 use model::settings::mcp_install::{self as rules, Control, Field, Flow, Probe};
 use rune::{El, Tx, col, row, text};
 use serde_json::Value;
@@ -112,7 +113,7 @@ pub(crate) fn review(t: &'static Tokens, view: &Value, digest: &str) -> El {
         let plain = |words: String| text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground).wrap();
         let mut facts = col().key("facts").w_full().gap(4.0).items_stretch().child(fact("publisher", "Publisher", plain(rules::namespace_label(&p["namespace"]))));
         if let Some(url) = p.get("repositoryUrl").and_then(Value::as_str).map(str::to_owned) {
-            let link = text(url.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground).wrap().role("link").focusable(true).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            let link = text(url.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground).wrap().role("link").focusable(true).on_press(move |s: &mut State, tx: &mut Tx| {
                 if tx.open_url(&url).is_err() {
                     s.toasts.push(s.now, ui::overlay::ToastKind::Error, "Couldn't open the repository link.", None);
                 }
@@ -186,10 +187,15 @@ fn field(s: &State, t: &'static Tokens, form: &FormKey, f: &Field, value: &str, 
             let input = Input::new(&edit).placeholder(f.placeholder.clone().unwrap_or_default()).label(f.label.clone()).invalid(error.is_some()).disabled(disabled).build(t);
             let input = if kind == Control::Secret { input.secure() } else { input };
             input
-                .key("input")
+                // Unique, so the text field menu refocuses this field and not another `input`,
+                // even with two install cards showing the same field.
+                .key(match form {
+                    FormKey::Catalog => format!("field-{id}-input"),
+                    FormKey::Card(request) => format!("field-{request}-{id}-input"),
+                })
                 .grow(1.0)
                 .min_w(0.0)
-                .on_edit(move |s: &mut State| s.form_edit(&edit_key, &edit_id))
+                .on_edit_menu(move |s: &mut State| s.form_edit(&edit_key, &edit_id))
                 .on_input_change(move |s: &mut State, _| s.form_typed(&typed_key, &typed_id))
         }
     };

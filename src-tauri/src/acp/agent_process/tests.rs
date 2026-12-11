@@ -220,3 +220,81 @@ fn dropping_the_job_kills_the_whole_tree() {
     );
     let _ = launcher.wait();
 }
+
+/// `_MEI*` folders in the temp dir: the per-start unpack folders of a
+/// PyInstaller one-file launcher. An unreadable temp directory fails the
+/// test: an empty set would read as a clean exit.
+fn unpack_folders() -> std::collections::HashSet<PathBuf> {
+    let temp = std::env::temp_dir();
+    std::fs::read_dir(&temp)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", temp.display()))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| {
+                    panic!("could not read an entry of {}: {error}", temp.display())
+                })
+                .path()
+        })
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("_MEI"))
+        })
+        .collect()
+}
+
+/// Start the real agent, answer `initialize`, close the connection, and
+/// return the unpack folders it left after `settle`.
+async fn agy_leftovers(exe: &str, agent: TreeKillAgent, settle: Duration) -> usize {
+    let before = unpack_folders();
+    let result = tokio::time::timeout(
+        Duration::from_secs(120),
+        Client
+            .builder()
+            .connect_with(agent, async move |cx: ConnectionTo<Agent>| {
+                let request = serde_json::json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {"name": "troupe", "version": "test"}
+                });
+                let message = agent_client_protocol::UntypedMessage::new("initialize", &request)?;
+                cx.send_request(message).block_task().await?;
+                Ok(())
+            }),
+    )
+    .await;
+    assert!(
+        matches!(result, Ok(Ok(()))),
+        "{exe} did not answer initialize: {result:?}"
+    );
+    tokio::time::sleep(settle).await;
+    unpack_folders().difference(&before).count()
+}
+
+/// End-to-end against the real Antigravity agent. Its Windows build unpacks
+/// ~143 MB into `%TEMP%\_MEI*` on every start and removes it only when it
+/// exits by itself; with the exit grace it must leave nothing behind.
+#[tokio::test]
+#[ignore = "needs TROUPE_AGY_EXE pointing at agy_acp_server.exe"]
+async fn real_antigravity_agent_leaves_no_unpack_folder_with_its_exit_grace() {
+    let Ok(exe) = std::env::var("TROUPE_AGY_EXE") else {
+        return;
+    };
+    let server = || McpServer::Stdio(McpServerStdio::new("agy", PathBuf::from(&exe)));
+
+    let without_grace =
+        agy_leftovers(&exe, TreeKillAgent::new(server()), Duration::from_secs(2)).await;
+    eprintln!("[agy-e2e] default 1s grace left {without_grace} unpack folder(s)");
+
+    let with_grace = agy_leftovers(
+        &exe,
+        TreeKillAgent::new(server()).with_exit_grace(Duration::from_secs(8)),
+        Duration::from_secs(10),
+    )
+    .await;
+    eprintln!("[agy-e2e] 8s exit grace left {with_grace} unpack folder(s)");
+    assert_eq!(
+        with_grace, 0,
+        "the agent's unpack folder survived its exit grace"
+    );
+}

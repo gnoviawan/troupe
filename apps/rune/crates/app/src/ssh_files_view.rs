@@ -3,6 +3,7 @@
 //! and the explorer's dialogs: the delete and replace confirms, the name dialog and the remote
 //! file editor (`SSHFileEditor`).
 
+use ui::overlay::FieldMenu as _;
 use model::ssh::HostKeyPrompt;
 use model::ssh::messages;
 use model::ssh::sftp::Entry;
@@ -13,7 +14,8 @@ use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
-use crate::ssh::{FILE_EDITOR, NAME_DIALOG, NameKind, REMOTE_CONFIRM, RemoteConfirm};
+use crate::ssh::sftp_editor::{is_save_chord, path_segments};
+use crate::ssh::{FILE_EDITOR, NAME_DIALOG, NameKind, REMOTE_CONFIRM, RemoteConfirm, UNSAVED_FILE};
 use crate::ssh_view::{Confirm, confirm, glyph};
 
 fn fingerprint(t: &Tokens, value: &str, key: String) -> El {
@@ -116,15 +118,8 @@ pub fn explorer(s: &State, t: &'static Tokens, conn: &str, host: &str) -> El {
         .child(tool("RefreshCw", "Refresh", "sftp-refresh").on_press(move |s: &mut State| s.sftp_refresh(&refresh)))
         .child(tool("FolderPlus", "New folder", "sftp-new-folder").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::Folder, &folder, None)))
         .child(tool("FilePlus", "New file", "sftp-new-file").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::File, &file, None)))
-        .child(tool("Upload", "Upload files (or drop them here)", "sftp-upload").on_press_tx(move |s: &mut State, tx: &mut Tx| s.sftp_pick_upload(&upload, tx)));
-    let breadcrumb = row()
-        .key("sftp-breadcrumb")
-        .w_full()
-        .px(12.0)
-        .py(6.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .label(format!("Folder path {}", state.cwd))
-        .child(text(if state.cwd.is_empty() { "…".to_owned() } else { state.cwd.clone() }).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+        .child(tool("Upload", "Upload files (or drop them here)", "sftp-upload").on_press(move |s: &mut State, tx: &mut Tx| s.sftp_pick_upload(&upload, tx)));
+    let breadcrumb = sftp_breadcrumb(t, conn, &state.cwd);
     let mut rows = col().key("sftp-entries").w_full().role("list").label("Remote files");
     if let Some(error) = &state.error {
         rows = rows.child(text(error.clone()).font(sans(12.0, 400.0, 18.0)).color(c.destructive).padding(12.0).role("alert"));
@@ -185,7 +180,7 @@ fn entry_row(t: &'static Tokens, conn: &str, entry: &Entry) -> El {
     if !entry.is_dir() {
         line = line
             .child(text(size_label(entry.size)).font(sans(11.0, 400.0, 16.0)).color(c.muted_foreground))
-            .child(act("Download", "Download", "download").on_press_tx(move |s: &mut State, tx: &mut Tx| s.sftp_pick_download(&down.0, &down.1, tx)));
+            .child(act("Download", "Download", "download").on_press(move |s: &mut State, tx: &mut Tx| s.sftp_pick_download(&down.0, &down.1, tx)));
     }
     line.child(act("Edit", "Rename", "rename").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::Rename, &rename.0, Some(rename.1.clone()))))
         .child(act("Trash2", "Delete", "delete").on_press(move |s: &mut State| s.sftp_request_delete(&delete.0, &delete.1)))
@@ -247,10 +242,62 @@ fn tray(s: &State, t: &'static Tokens, conn: &str) -> Option<El> {
     Some(tray)
 }
 
+fn sftp_breadcrumb(t: &'static Tokens, conn: &str, cwd: &str) -> El {
+    let c = &t.colors;
+    let mut bar = row()
+        .key("sftp-breadcrumb")
+        .role("navigation")
+        .label("Folder path")
+        .w_full()
+        .min_h(30.0)
+        .px(8.0)
+        .py(4.0)
+        .gap(2.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.border);
+    if cwd.is_empty() {
+        return bar.child(text("…").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).px(4.0));
+    }
+    let segments = path_segments(cwd);
+    let last = segments.len().saturating_sub(1);
+    for (index, (label, target)) in segments.into_iter().enumerate() {
+        if index > 1 {
+            bar = bar.child(icon(glyph("ChevronRight"), 10.0).color(c.muted_foreground.alpha(0.7)).a11y_hidden());
+        }
+        if index == last {
+            bar = bar.child(
+                text(label)
+                    .key(format!("sftp-crumb-current-{target}"))
+                    .font(mono(12.0, 500.0, 16.0))
+                    .color(c.foreground)
+                    .px(4.0)
+                    .single_line(),
+            );
+        } else {
+            let nav_conn = conn.to_owned();
+            let aria = if target == "/" { "Go to root folder".to_owned() } else { format!("Go to {target}") };
+            bar = bar.child(
+                row()
+                    .key(format!("sftp-crumb-{target}"))
+                    .role("button")
+                    .label(aria)
+                    .px(4.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .hover(c.row_hover)
+                    .child(text(label).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line())
+                    .on_press(move |s: &mut State| s.sftp_list(&nav_conn, &target)),
+            );
+        }
+    }
+    bar
+}
+
 pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     remote_confirm(s, t, layer);
     name_dialog(s, t, layer);
     file_editor(s, t, layer);
+    unsaved_file_confirm(s, t, layer);
 }
 
 /// The delete and replace confirms, naming the target captured when they opened.
@@ -280,6 +327,7 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     };
     let input = text_input(&s.ssh.name, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("sftp-name")
         .label("Name")
         .color(c.foreground)
@@ -289,9 +337,9 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.ssh.name)
+        .on_edit_menu(|s: &mut State| &mut s.ssh.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.sftp_submit_name());
     let footer = row()
         .w_full()
@@ -313,10 +361,11 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(file) = s.ssh.model.editing_file.as_ref().filter(|_| s.overlays.is_open(FILE_EDITOR)) else { return };
     let c = &t.colors;
-    let dirty = s.ssh.file_text.text != file.original_content;
+    let dirty = s.sftp_file_dirty();
+    let saving = s.ssh.file_saving;
     let editor = text_input(&s.ssh.file_text, mono(13.0, 400.0, 18.0))
         .key("sftp-file-text")
-        .label(format!("Contents of {}", file.name))
+        .label(format!("Contents of {}", file.path))
         .color(c.foreground)
         .w_full()
         .h(420.0)
@@ -324,15 +373,74 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.terminal_bg)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.ssh.file_text);
+        .on_edit_menu(|s: &mut State| &mut s.ssh.file_text)
+        .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut Tx| {
+            if is_save_chord(key) {
+                s.sftp_save_file();
+                return true;
+            }
+            false
+        });
+    let save_label = if saving {
+        "Saving…"
+    } else if dirty {
+        "Save"
+    } else {
+        "Saved"
+    };
     let footer = row()
         .w_full()
         .gap(8.0)
         .items_center()
         .child(text(file.path.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0).min_w(0.0).single_line().truncate())
         .child(Button::new("Close").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("sftp-file-close").on_press(|s: &mut State| s.sftp_close_file()))
-        .child(Button::new(if dirty { "Save" } else { "Saved" }).size(ButtonSize::Sm).icon(glyph("Save")).disabled(!dirty).build(t).key("sftp-file-save").on_press(|s: &mut State| s.sftp_save_file()));
+        .child(
+            Button::new(save_label)
+                .size(ButtonSize::Sm)
+                .icon(glyph("Save"))
+                .disabled(!dirty || saving)
+                .build(t)
+                .key("sftp-file-save")
+                .on_press(|s: &mut State| s.sftp_save_file()),
+        );
     Modal::new(FILE_EDITOR, &file.name).width(760.0).child(col().w_full().gap(12.0).child(editor).child(footer)).open(true).on_close(|s: &mut State| s.sftp_close_file()).build(t, layer);
+}
+
+/// The `"Unsaved changes"` confirmation over a dirty SFTP file editor (`SSHFileEditor`).
+fn unsaved_file_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(file) = s.ssh.model.editing_file.as_ref().filter(|_| s.overlays.is_open(UNSAVED_FILE)) else { return };
+    let c = &t.colors;
+    let body = text(format!("“{}” has unsaved changes.", file.name))
+        .font(sans(13.0, 400.0, 20.0))
+        .color(c.muted_foreground);
+    let keep = Button::new("Keep editing")
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .build(t)
+        .key("sftp-unsaved-keep")
+        .autofocus()
+        .on_press(|s: &mut State| s.sftp_keep_editing_file());
+    let save = Button::new("Save")
+        .size(ButtonSize::Sm)
+        .disabled(s.ssh.file_saving)
+        .build(t)
+        .key("sftp-unsaved-save")
+        .on_press(|s: &mut State| s.sftp_save_file());
+    let discard = Button::new("Discard")
+        .variant(ButtonVariant::Destructive)
+        .size(ButtonSize::Sm)
+        .build(t)
+        .key("sftp-unsaved-discard")
+        .on_press(|s: &mut State| s.sftp_discard_file());
+    Modal::new(UNSAVED_FILE, "Unsaved changes")
+        .width(360.0)
+        .child(body)
+        .footer(keep)
+        .footer(save)
+        .footer(discard)
+        .open(true)
+        .on_close(|s: &mut State| s.sftp_keep_editing_file())
+        .build(t, layer);
 }

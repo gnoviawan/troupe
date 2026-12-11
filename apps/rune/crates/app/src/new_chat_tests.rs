@@ -14,8 +14,8 @@ use crate::tests::{present, read_reply, showing_alpha, tap};
 /// Alpha shown with `chat-1` open in its only pane, and two agents read.
 fn alpha_with_a_tab() -> State {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A", "command": "a" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     s.install_new_chat("chat-1", "agent-1");
@@ -101,6 +101,7 @@ fn the_rail_new_chat_opens_the_launcher() {
     let pane = pane(&rt.state);
     tap(&mut rt, "rail-new-chat");
     assert!(present(&rt, &ui::workspace::launcher_key(&pane)));
+    assert!(present(&rt, "launcher-glow-p-a"), "the launcher draws the ASCII glow");
     assert!(started_nothing(&rt.state));
 }
 
@@ -141,7 +142,7 @@ fn send_starts_the_agent_and_the_chat_lands_in_the_launchers_pane() {
     assert_eq!(spawned[0]["projectId"], "p-a");
     assert_eq!(s.composer.launching.as_ref().and_then(|l| l.pane.clone()), Some(pane.clone()));
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     let leaf = model::workspace::find_leaf(s.workspace.root(), &pane).expect("the pane");
     assert_eq!(leaf.active_tab_id.as_deref(), Some("chat-chat-9"), "the chat's tab is active there");
     assert_eq!(s.workspace.launcher_pane(), None, "the tab replaces the launcher");
@@ -163,8 +164,8 @@ fn a_quick_chat_launches_with_no_project_and_shows_in_the_quick_view() {
     assert!(spawned[0].get("projectId").is_none(), "a quick chat's agent has no project");
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-q" }))));
     let created = calls(&s, WsRequestType::CreateSession);
-    assert_eq!(created[0], json!({ "agentId": "agent-q", "kind": "quick" }));
-    s.launch_created("agent-q".into(), Ok(Some(json!({ "sessionId": "chat-q" }))));
+    assert_eq!(created[0], json!({ "agentId": "agent-q", "kind": "quick", "mcpServers": [] }));
+    s.launch_created("agent-q".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-q" }))));
     assert_eq!(s.new_chat.quick, Some(QuickView::Chat("chat-q".into())));
     s.select_project("p-b");
     assert_eq!(s.new_chat.quick, None, "a project leaves the quick view");
@@ -277,6 +278,39 @@ fn quick_launch_spawning() -> State {
 }
 
 #[test]
+fn a_quick_chat_starts_on_the_agents_saved_model() {
+    let mut s = alpha_with_a_tab();
+    s.open_new_quick_chat("test");
+    // A cold quick launcher: no launcher has read the agent's saved picks.
+    s.chat.saved_picks.remove("cfg-a");
+    let host = Host::Launcher(QUICK.into());
+    s.draft_mut(&host).edit.insert("hi");
+    let before = s.sync.sent.len();
+    s.composer_send(&host);
+    let read = s.sync.sent[before..]
+        .iter()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
+                if payload["key"].as_str().is_some_and(|k| k.ends_with("agents/composer-options/cfg-a")) =>
+            {
+                Some(*call)
+            }
+            _ => None,
+        })
+        .expect("the launch reads the agent's saved picks");
+    s.apply(read_reply(read, json!({ "modelId": "opus" })));
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-q" }))));
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [
+        { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+    ]});
+    s.launch_created("agent-q".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-q", "models": models }))));
+    s.flush_chat();
+    let set = calls(&s, WsRequestType::SetModel);
+    assert_eq!(set.last().map(|p| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-q"), json!("opus"))));
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty(), "the first prompt waits for the saved model");
+}
+
+#[test]
 fn escape_closes_the_quick_chat_launcher_but_not_a_quick_chat() {
     let mut s = alpha_with_a_tab();
     s.open_new_quick_chat("test");
@@ -331,7 +365,7 @@ fn a_quick_launch_picked_away_from_during_its_spawn_still_sends_the_first_prompt
     assert_eq!(s.new_chat.quick, None, "a project leaves the quick view");
     assert!(s.composer.launching.is_some(), "the launch goes on");
     reply(&mut s, spawn, json!({ "agentId": "agent-q" }));
-    assert_eq!(calls(&s, WsRequestType::CreateSession), vec![json!({ "agentId": "agent-q", "kind": "quick" })]);
+    assert_eq!(calls(&s, WsRequestType::CreateSession), vec![json!({ "agentId": "agent-q", "kind": "quick", "mcpServers": [] })]);
     let create = last_call(&s, WsRequestType::CreateSession);
     reply(&mut s, create, json!({ "sessionId": "chat-q" }));
     assert_eq!(prompted(&s), vec![json!("chat-q")], "the first prompt goes to the new quick chat");
@@ -421,7 +455,7 @@ fn a_cancelled_quick_launchs_late_reply_does_not_start_the_next_launch() {
     assert_eq!(killed(&s), vec![json!("agent-old")]);
     reply(&mut s, fresh, json!({ "agentId": "agent-new" }));
     let created = calls(&s, WsRequestType::CreateSession);
-    assert_eq!(created, vec![json!({ "agentId": "agent-new", "kind": "quick" })]);
+    assert_eq!(created, vec![json!({ "agentId": "agent-new", "kind": "quick", "mcpServers": [] })]);
 }
 
 #[test]
@@ -454,7 +488,7 @@ fn the_phone_header_and_more_sheet_read_as_a_quick_chat() {
     rt.invalidate();
     rt.frame(0.6);
     rt.frame(0.9);
-    assert_eq!(label_of(&rt, "phone-project-line").as_deref(), Some("alpha · main, switch project"));
+    assert_eq!(label_of(&rt, "phone-project-line").as_deref(), Some("alpha, switch project"), "a project not known to be git names no branch");
     tap(&mut rt, "phone-more-button");
     rt.frame(1.2);
     for key in ["more-git", "more-files", "more-terminal", "more-project-settings"] {

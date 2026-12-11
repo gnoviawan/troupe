@@ -5,21 +5,53 @@
 use std::rc::Rc;
 
 use model::workspace::{Direction, Leaf, PaneNode, Split, Tab};
-use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, icon, row, text};
+use rune::{Cursor, Cx, Drag, El, Phase, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::dnd::{DropTarget, Geometry, Side, zone_rect};
-use super::{NewTab, Request, Shells, Sizing, TabDrag, Workspace};
-use crate::overlay::{ConfirmDialog, Menu, MenuItem};
-use crate::paint::shadows;
+use super::chrome;
+use super::dnd::{DropTarget, Geometry, zone_rect};
+use super::{NewTab, Request, Shells, Sizing, Workspace};
+use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
 use crate::shell::TOP_ROW;
 use crate::type_::sans;
 
-/// How far a pressed tab moves before it drags.
-const SLOP: f32 = 4.0;
 /// `minSize` of every panel, in percent.
 const MIN_SHARE: f64 = 10.0;
+
+/// What a chat tab's trailing status slot shows (`useAgentChatStatusSignals`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatTabStatus {
+    #[default]
+    Idle,
+    NeedsYou,
+    Working,
+    NewActivity,
+}
+
+impl ChatTabStatus {
+    /// The status text the tab's accessible name appends.
+    #[must_use]
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            ChatTabStatus::Idle => None,
+            ChatTabStatus::NeedsYou => Some("Needs you"),
+            ChatTabStatus::Working => Some("Working"),
+            ChatTabStatus::NewActivity => Some("New activity"),
+        }
+    }
+}
+
+/// The chat-specific chrome state the app supplies for a tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChatTab {
+    pub status: ChatTabStatus,
+    /// A turn is open (`turnBusy`): draws the moving live edge whatever the status slot shows,
+    /// so a busy chat that needs you keeps its edge under the Needs you dot.
+    pub busy: bool,
+    /// A cleanly stopped or otherwise closed chat dims its label (`opacity-60`).
+    pub closed: bool,
+}
 
 /// What the app puts in the workspace.
 pub struct Slots<'a> {
@@ -39,6 +71,17 @@ pub struct Slots<'a> {
     pub badge: &'a dyn Fn(&Tab) -> usize,
     /// A dynamic glyph for a tab (an agent logo), or None for its kind's bundled icon.
     pub glyph: &'a dyn Fn(&Tab) -> Option<El>,
+    /// A chat tab's status slot, closed dimming and spoken status.
+    pub chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    /// An editor path is saving or reloading: its Close items are disabled and it is left
+    /// out of bulk-close targets (`busyEditorPathSet`).
+    pub editor_busy: &'a dyn Fn(&str) -> bool,
+    /// The editor tab's close slot: Saving, Reloading, the saved check, or the close mark.
+    pub editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
+    /// A terminal close is already in flight (`closingTerminalIds`).
+    pub terminal_closing: &'a dyn Fn(&str) -> bool,
+    /// Why a chat's Reload this chat is unavailable, or None when enabled.
+    pub reload_blocked: &'a dyn Fn(&str) -> Option<String>,
     pub dark: bool,
     /// What the window's caption buttons take from its right edge, for the top-right pane's
     /// tab bar to end clear of (`crate::shell::controls_inset`); 0 for none.
@@ -47,21 +90,27 @@ pub struct Slots<'a> {
 
 type Lens<S> = fn(&mut S) -> &mut Workspace;
 
-struct Ctx<'a, S> {
-    ws: &'a Workspace,
-    lens: Lens<S>,
-    t: &'static Tokens,
-    geometry: Rc<Geometry>,
-    dark: bool,
-    tab: &'a dyn Fn(&Tab) -> Option<El>,
-    title: &'a dyn Fn(&Tab) -> Option<String>,
-    badge: &'a dyn Fn(&Tab) -> usize,
-    glyph: &'a dyn Fn(&Tab) -> Option<El>,
-    launcher: &'a dyn Fn() -> El,
-    new_tab: NewTab,
-    caption: f32,
+pub(super) struct Ctx<'a, S> {
+    pub(super) ws: &'a Workspace,
+    pub(super) lens: Lens<S>,
+    pub(super) t: &'static Tokens,
+    pub(super) geometry: Rc<Geometry>,
+    pub(super) dark: bool,
+    pub(super) tab: &'a dyn Fn(&Tab) -> Option<El>,
+    pub(super) title: &'a dyn Fn(&Tab) -> Option<String>,
+    pub(super) badge: &'a dyn Fn(&Tab) -> usize,
+    pub(super) glyph: &'a dyn Fn(&Tab) -> Option<El>,
+    pub(super) chat_tab: &'a dyn Fn(&Tab) -> ChatTab,
+    pub(super) still: bool,
+    pub(super) editor_busy: &'a dyn Fn(&str) -> bool,
+    pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
+    pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
+    pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    pub(super) launcher: &'a dyn Fn() -> El,
+    pub(super) new_tab: NewTab,
+    pub(super) caption: f32,
     /// The pane whose tab bar ends at the workspace's top-right corner.
-    top_right: Option<&'a str>,
+    pub(super) top_right: Option<&'a str>,
 }
 
 fn content_key(pane: &str) -> String {
@@ -72,7 +121,7 @@ fn bar_key(pane: &str) -> String {
     format!("tab-bar-{pane}")
 }
 
-fn tab_key(tab: &str) -> String {
+pub(super) fn tab_key(tab: &str) -> String {
     format!("tab-{tab}")
 }
 
@@ -80,8 +129,9 @@ fn split_key(split: &str) -> String {
     format!("split-{split}")
 }
 
-/// The rects of the last layout, for the drag to test.
-fn geometry<S>(ws: &Workspace, cx: &Cx<S>) -> Geometry {
+/// The rects of the last layout, for a drag to test: a tab's, or a rail chat's (the app reads
+/// it each frame; a workspace not drawn last frame has no rects).
+pub fn drop_geometry<S>(ws: &Workspace, cx: &Cx<S>) -> Geometry {
     let mut g = Geometry::default();
     for leaf in model::workspace::leaves(ws.root()) {
         if let Some(rect) = cx.layout(&content_key(&leaf.id)) {
@@ -118,12 +168,18 @@ pub fn view<S: 'static>(
         ws,
         lens,
         t,
-        geometry: Rc::new(geometry(ws, cx)),
+        geometry: Rc::new(drop_geometry(ws, cx)),
         dark: slots.dark,
         tab: slots.tab,
         title: slots.title,
         badge: slots.badge,
         glyph: slots.glyph,
+        chat_tab: slots.chat_tab,
+        still: cx.is_reduced_motion(),
+        editor_busy: slots.editor_busy,
+        editor_slot: slots.editor_slot,
+        terminal_closing: slots.terminal_closing,
+        reload_blocked: slots.reload_blocked,
         launcher: slots.launcher,
         new_tab: slots.new_tab,
         caption: slots.caption,
@@ -135,6 +191,7 @@ pub fn view<S: 'static>(
         None => node(&ctx, &tree.root, &mut leading, slots.empty, layer, cx),
     };
     unsaved_dialog(&ctx, layer);
+    bulk_close_dialog(&ctx, layer);
     col()
         .key("workspace")
         .w_full()
@@ -318,9 +375,8 @@ fn pane<S: 'static>(
             Some(tab) => (ctx.tab)(tab).unwrap_or_else(|| placeholder(ctx, tab)),
             None => col().w_full().grow(1.0).min_h(0.0).center().child(empty()),
         });
-    let dragging = ws.drag.as_ref().filter(|d| d.moving);
-    if let Some(drag) = dragging.filter(|_| !fullscreen) {
-        content = content.child(drop_zone(ctx, &leaf.id, drag, cx));
+    if let Some(target) = ws.drop_target().filter(|_| !fullscreen) {
+        content = content.child(drop_zone(ctx, &leaf.id, target, cx));
     }
     if ws.launcher_pane() == Some(leaf.id.as_str()) {
         content = content.child(launcher_overlay(ctx, &leaf.id));
@@ -354,7 +410,7 @@ fn active_tab(leaf: &Leaf) -> Option<&Tab> {
 
 /// Until the tab kinds are ported, a pane shows its active tab's icon and name.
 fn placeholder<S: 'static>(ctx: &Ctx<'_, S>, tab: &Tab) -> El {
-    let (glyph, label) = identity(ctx, tab);
+    let (glyph, label) = chrome::identity(ctx, tab);
     col()
         .key(format!("tab-body-{}", tab.id()))
         .w_full()
@@ -370,50 +426,6 @@ fn placeholder<S: 'static>(ctx: &Ctx<'_, S>, tab: &Tab) -> El {
         )
 }
 
-fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
-/// A tab's icon and label, as each kind's `*TabInline` draws them before its data loads.
-fn identity<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> (&'static Icon, String) {
-    match tab {
-        Tab::Editor { file_path, .. } => {
-            let name = file_name(file_path);
-            (i::file(name, ctx.dark), name.to_owned())
-        }
-        Tab::Terminal { terminal_id, .. } => (&i::TERMINAL, (ctx.title)(tab).unwrap_or_else(|| terminal_id.clone())),
-        Tab::Browser { .. } => (&i::GLOBE, (ctx.title)(tab).unwrap_or_else(|| "New Tab".to_owned())),
-        Tab::Git { .. } => (&i::GIT_BRANCH, "Git Changes".to_owned()),
-        Tab::GitHistory { .. } => (&i::HISTORY, "Git History".to_owned()),
-        Tab::AgentChat { .. } => (&i::CIRCLE_DOT, (ctx.title)(tab).unwrap_or_else(|| "New chat".to_owned())),
-        Tab::GithubItem { number, title, .. } => (
-            &i::GITHUB,
-            if title.is_empty() {
-                format!("#{number}")
-            } else {
-                format!("#{number} {title}")
-            },
-        ),
-        Tab::Diff { path, staged, .. } => {
-            let name = file_name(path);
-            (
-                &i::FILE_DIFF,
-                if *staged {
-                    format!("{name} (staged)")
-                } else {
-                    name.to_owned()
-                },
-            )
-        }
-        Tab::CommitDiff { path, commit, .. } => (
-            &i::FILE_DIFF,
-            format!("{} @ {}", file_name(path), &commit[..commit.len().min(7)]),
-        ),
-        Tab::Canvas { doc_path, .. } => (&i::CANVAS, file_name(doc_path).to_owned()),
-        Tab::Automations { .. } => (&i::CALENDAR_CLOCK, "Automations".to_owned()),
-    }
-}
-
 /// `WorkspaceTabBar`: `leading`, the tabs, drag space, then `+` and (with more than one
 /// pane) the focus toggle, on a 44 pt row with a bottom hairline.
 fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &mut Vec<El>) -> El {
@@ -426,7 +438,7 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .gap(2.0)
         .px(4.0);
     for tab in &leaf.tabs {
-        list = list.child(tab_chrome(ctx, leaf, tab));
+        list = list.child(chrome::tab_chrome(ctx, leaf, tab, layer));
     }
     let mut actions = row().h_full().items_center().gap(4.0).pl(4.0);
     actions = actions.child(new_tab_menu(ctx, &leaf.id, layer));
@@ -454,6 +466,7 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .pr(6.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
         .children(leading)
+        .children(leaf.tabs.iter().filter_map(|tab| chrome::chat_status_live(ctx, tab)))
         .child(
             row()
                 .grow(1.0)
@@ -466,198 +479,14 @@ fn tab_bar<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, leading: Vec<El>, layer: &
         .children(crate::shell::controls_inset(ctx.caption).filter(|_| ctx.top_right == Some(leaf.id.as_str())))
 }
 
-/// `TabChrome`: a 32 pt tab, the active one a raised keycap; the close slot shows the
-/// dirty dot until hovered, and the close button on hover or while active.
-/// `CountBadge` at `h-4 min-w-[14px] text-3xs`.
-fn tab_badge<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> Option<El> {
-    let count = (ctx.badge)(tab);
-    (count > 0).then(|| {
-        crate::CountBadge::new(count as u64)
-            .text_size(crate::type_::MICRO)
-            .build(ctx.t)
-            .key(format!("tab-badge-{}", tab.id()))
-            .h(16.0)
-            .min_w(14.0)
-    })
-}
-
-fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab) -> El {
-    let t = ctx.t;
-    let c = &t.colors;
-    let ws = ctx.ws;
-    let active = leaf.active_tab_id.as_deref() == Some(tab.id());
-    let (glyph, label) = identity(ctx, tab);
-    let supplied_glyph = (ctx.glyph)(tab);
-    let dirty = match tab {
-        Tab::Editor { file_path, .. } => ws.files.get(file_path).is_some_and(|f| f.needs_attention()),
-        _ => false,
-    };
-    let ink = if active {
-        c.secondary_foreground
-    } else {
-        c.muted_foreground
-    };
-    let drag = ws.drag.as_ref();
-    let dragging = drag.is_some_and(|d| d.moving && d.tab == tab.id());
-    let indicator = drag.and_then(|d| match &d.target {
-        Some(DropTarget::Bar {
-            pane,
-            at: Some((over, side)),
-        }) if d.moving && *pane == leaf.id && d.source == leaf.id && over == tab.id() && d.tab != tab.id() => {
-            Some(*side)
-        }
-        _ => None,
-    });
-
-    let lens = ctx.lens;
-    let tab_id = tab.id().to_owned();
-    let close_label = "Close tab";
-    let mut close_slot = row().w(24.0).h(32.0).center();
-    if dirty {
-        close_slot = close_slot.child(
-            el().key(format!("tab-dirty-{}", tab.id()))
-                .size(8.0, 8.0)
-                .radius(4.0)
-                .fill(c.foreground.alpha(0.7))
-                .pin(Some(8.0), Some(12.0), None, None)
-                .group_opacity(1.0, 0.0)
-                .a11y_hidden(),
-        );
-    }
-    let close_ink = icon(&i::X, 11.0)
-        .color(c.muted_foreground)
-        .group_color(c.foreground)
-        .a11y_hidden();
-    let close_id = tab_id.clone();
-    let close_pane = leaf.id.clone();
-    let close = row()
-        .key(format!("tab-close-{}", tab.id()))
-        .role("button")
-        .label(close_label)
-        .help(close_label)
-        .size(16.0, 16.0)
-        .radius(6.0)
-        .center()
-        .focusable(active)
-        .group_opacity(if active && !dirty { 1.0 } else { 0.0 }, 1.0)
-        .child(close_ink)
-        .on_press(move |s: &mut S| {
-            let ws = lens(s);
-            ws.focus_pane(&close_pane);
-            ws.close(&close_id);
-        });
-    close_slot = close_slot.child(close);
-
-    let mut chrome = row()
-        .key(tab_key(tab.id()))
-        .role("tab")
-        .label(label.clone())
-        .checked(active)
-        .h(32.0)
-        .min_w(100.0)
-        .max_w(200.0)
-        .pl(10.0)
-        .pr(6.0)
-        .radius(8.0)
-        .items_center()
-        .hover_group()
-        .focusable(active)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .items_center()
-                .gap(8.0)
-                .child(supplied_glyph.unwrap_or_else(|| icon(glyph, 12.0).color(ink).group_color(if active { ink } else { c.foreground }).a11y_hidden()))
-                .child(
-                    text(label)
-                        .font(sans(12.0, 500.0, 12.0))
-                        .color(ink)
-                        .group_color(if active { ink } else { c.foreground })
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                )
-                .children(tab_badge(ctx, tab)),
-        )
-        .child(close_slot);
-    chrome = if active {
-        shadows(chrome.fill(c.keycap_fill), &t.shadows.keycap_shadow)
-    } else {
-        chrome.hover(c.secondary)
-    };
-    if dragging {
-        chrome = chrome.opacity(0.5).scale(0.98);
-    }
-    if let Some(side) = indicator {
-        let line = el()
-            .w(2.0)
-            .radius(1.0)
-            .fill(c.primary_fill)
-            .a11y_hidden();
-        chrome = chrome.child(match side {
-            Side::Before => line.pin(Some(0.0), Some(4.0), None, Some(4.0)),
-            Side::After => line.pin(None, Some(4.0), Some(0.0), Some(4.0)),
-        });
-    }
-    let (select_pane, select_tab) = (leaf.id.clone(), tab_id.clone());
-    chrome = chrome.on_press(move |s: &mut S| lens(s).select(&select_pane, &select_tab));
-    // `handleTabAuxClick`: a middle click closes the tab through the close button's path.
-    let (middle_pane, middle_tab) = (leaf.id.clone(), tab_id.clone());
-    chrome = chrome.on_middle_press(move |s: &mut S, _: &mut Tx| {
-        let ws = lens(s);
-        ws.focus_pane(&middle_pane);
-        ws.close(&middle_tab);
-    });
-    let pane_id = leaf.id.clone();
-    let geometry = Rc::clone(&ctx.geometry);
-    chrome.on_drag(move |s: &mut S, d: &mut Drag, _: &mut Tx| {
-        let ws = lens(s);
-        let point = d.window_point();
-        match d.phase {
-            Phase::Down => {
-                // `PaneContent`'s mousedown: any press in a pane makes it the active one.
-                ws.focus_pane(&pane_id);
-                ws.drag = Some(TabDrag {
-                    tab: tab_id.clone(),
-                    source: pane_id.clone(),
-                    point,
-                    moving: false,
-                    target: None,
-                });
-            }
-            Phase::Move => {
-                let fullscreen = ws.tree().fullscreen_pane_id.clone();
-                if let Some(drag) = ws.drag.as_mut() {
-                    drag.point = point;
-                    drag.moving |= d.dx.hypot(d.dy) >= SLOP;
-                    if drag.moving {
-                        drag.target = geometry.target(point, fullscreen.as_deref());
-                    }
-                }
-            }
-            Phase::Up => {
-                let Some(drag) = ws.drag.take() else {
-                    return;
-                };
-                if d.cancelled() {
-                    return;
-                }
-                if let Some(target) = drag.target.as_ref().filter(|_| drag.moving) {
-                    ws.drop_tab(&drag.tab, &drag.source, target);
-                }
-            }
-        }
-    })
-}
-
-/// `DropZoneOverlay`: while a tab drags, the zone under the pointer lights up in the pane.
-fn drop_zone<S>(ctx: &Ctx<'_, S>, pane: &str, drag: &TabDrag, cx: &Cx<S>) -> El {
+/// `DropZoneOverlay`: while a tab or a rail chat drags, the zone under the pointer lights up
+/// in the pane.
+fn drop_zone<S>(ctx: &Ctx<'_, S>, pane: &str, target: Option<&DropTarget>, cx: &Cx<S>) -> El {
     let overlay = el()
         .key(format!("drop-zones-{pane}"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .a11y_hidden();
-    let hovered = match &drag.target {
+    let hovered = match target {
         Some(DropTarget::Zone { pane: over, position }) if over == pane => Some(*position),
         _ => None,
     };
@@ -789,8 +618,10 @@ fn new_tab_menu<S: 'static>(ctx: &Ctx<'_, S>, pane: &str, layer: &mut Vec<El>) -
     if let Some(label) = new_tab.browser_shortcut.clone().filter(|_| active) {
         browser = browser.shortcut(label);
     }
+    // `min-w-56`: the rows set the width, so a long shortcut (`Ctrl+Shift+Alt+T`) never cuts
+    // a label to "New termi…".
     Menu::new(format!("new-tab-menu-{pane}"))
-        .width(224.0)
+        .min_width(224.0)
         .item(chat)
         .item(terminal)
         .item(
@@ -807,6 +638,35 @@ fn new_tab_menu<S: 'static>(ctx: &Ctx<'_, S>, pane: &str, layer: &mut Vec<El>) -
         .build(t, layer, trigger)
 }
 
+/// The aggregate bulk-close confirmation (`WorkspaceCloseDialogs`): one dialog covers the
+/// whole target list, with Save & Close / Don't Save when dirty editors are among it.
+fn bulk_close_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
+    let Some(bulk) = ctx.ws.bulk_close.as_ref() else { return };
+    let mut parts = Vec::new();
+    if bulk.terminal_count > 0 {
+        parts.push(format!("{} terminal{} running processes", bulk.terminal_count, if bulk.terminal_count == 1 { " has" } else { "s have" }));
+    }
+    if !bulk.dirty_paths.is_empty() {
+        parts.push(format!("{} file{} unsaved changes", bulk.dirty_paths.len(), if bulk.dirty_paths.len() == 1 { " has" } else { "s have" }));
+    }
+    let tabs = bulk.tabs.len();
+    let message = format!("Close {} tab{}? {}.", tabs, if tabs == 1 { "" } else { "s" }, parts.join("; "));
+    let dirty = !bulk.dirty_paths.is_empty();
+    let lens = ctx.lens;
+    let mut dialog = ConfirmDialog::new("bulk-close-tabs", "Close Tabs", message)
+        .confirm_label(if dirty { "Save & Close" } else { "Close" })
+        .cancel_label("Cancel")
+        .variant(ConfirmVariant::Danger)
+        .loading(bulk.saving)
+        .open(true)
+        .on_cancel(move |s: &mut S| lens(s).bulk_close_cancel())
+        .on_confirm(move |s: &mut S| lens(s).bulk_close_confirm());
+    if dirty {
+        dialog = dialog.secondary("Don't Save", move |s: &mut S| lens(s).bulk_close_discard());
+    }
+    dialog.build(ctx.t, layer);
+}
+
 /// `WorkspaceCloseDialogs`' dirty-file confirm: Save, Discard or Cancel.
 fn unsaved_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
     let Some(path) = ctx.ws.confirm_close.as_deref() else {
@@ -816,7 +676,7 @@ fn unsaved_dialog<S: 'static>(ctx: &Ctx<'_, S>, layer: &mut Vec<El>) {
     ConfirmDialog::new(
         "unsaved-changes",
         "Unsaved Changes",
-        format!("Save changes to \"{}\" before closing?", file_name(path)),
+        format!("Save changes to \"{}\" before closing?", chrome::file_name(path)),
     )
     .confirm_label("Save")
     .cancel_label("Cancel")

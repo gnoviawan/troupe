@@ -19,7 +19,9 @@ use crate::web::sink::{AcpEvent, EventSink};
 const USAGE_COMMAND: &str = "usage";
 const SCRATCH_DIR: &str = "antigravity-usage-check";
 const COMMANDS_WAIT: Duration = Duration::from_secs(10);
-const CHECK_BUDGET: Duration = Duration::from_secs(60);
+/// Covers the agent's own start: up to 120 s on Windows (see
+/// `manager::timeouts::ANTIGRAVITY_INIT_TIMEOUT`), then a session and `/usage`.
+const CHECK_BUDGET: Duration = Duration::from_secs(180);
 const MAX_REPLY_BYTES: usize = 64 * 1024;
 
 const NO_USAGE_COMMAND: &str =

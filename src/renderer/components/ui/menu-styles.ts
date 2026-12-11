@@ -36,9 +36,11 @@ export const MENU_HIGHLIGHT_CLASS = 'focus:bg-foreground/[0.06] focus:text-foreg
 /**
  * One row for every menu kind. Height 32, text 12, radius 8. On a touch
  * screen the row is 44px tall (the phone text floor in `index.css` lifts the
- * text).
+ * text). `gap-2` spaces a leading icon from its label: a JSX space between
+ * them collapses inside a flex row, so call sites must not rely on it (nor
+ * add their own `mr-2`).
  */
-export const MENU_ITEM_CLASS = `relative flex min-h-8 pointer-coarse:min-h-11 cursor-default select-none items-center rounded-lg px-2 py-1.5 text-xs outline-none transition-colors duration-150 ease-out data-[disabled]:pointer-events-none data-[disabled]:opacity-50 ${MENU_HIGHLIGHT_CLASS}`
+export const MENU_ITEM_CLASS = `relative flex min-h-8 pointer-coarse:min-h-11 cursor-default select-none items-center gap-2 rounded-lg px-2 py-1.5 text-xs outline-none transition-colors duration-150 ease-out data-[disabled]:pointer-events-none data-[disabled]:opacity-50 ${MENU_HIGHLIGHT_CLASS}`
 
 /**
  * Picked radio row: no tick. It keeps a fill one step stronger than the

@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use rune_core::machine::{Attempt, Effects};
 
+use crate::device::DeviceAuth;
+
 /// Reads the host-local credential each time the `/ws` socket authenticates:
 /// the Rune desktop app reads `<state dir>/host-local.token`, which a
 /// `troupe-server --desktop` host writes fresh at every start. Never logged.
@@ -36,6 +38,88 @@ impl PartialEq for HostLocalCredential {
 
 impl Eq for HostLocalCredential {}
 
+/// The page fragment after `hostLocalToken` is taken out. `token` is a secret:
+/// [`Debug`] redacts it, and `hash` no longer contains it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HostLocalFragment {
+    pub token: Option<String>,
+    /// The original fragment with the `hostLocalToken` parameter removed.
+    /// Keeps a leading `#` when any other parameter remains.
+    pub hash: String,
+}
+
+impl std::fmt::Debug for HostLocalFragment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostLocalFragment")
+            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
+            .field("hash", &self.hash)
+            .finish()
+    }
+}
+
+/// Take `hostLocalToken` out of a URL fragment (`#hostLocalToken=…` or mixed
+/// with a route such as `#/c/<id>&hostLocalToken=…`). The returned hash is
+/// safe to keep in app state and in the address bar. An empty value is
+/// removed and yields no token.
+#[must_use]
+pub fn take_host_local_token(hash: &str) -> HostLocalFragment {
+    let prefixed = hash.starts_with('#');
+    let body = hash.strip_prefix('#').unwrap_or(hash);
+    if !body.contains("hostLocalToken=") {
+        return HostLocalFragment { token: None, hash: hash.to_owned() };
+    }
+    let mut token = None;
+    let mut kept = Vec::new();
+    for part in body.split('&') {
+        if let Some(value) = part.strip_prefix("hostLocalToken=") {
+            if token.is_none() {
+                let decoded = decode_fragment_component(value);
+                if !decoded.is_empty() {
+                    token = Some(decoded);
+                }
+            }
+            continue;
+        }
+        if !part.is_empty() {
+            kept.push(part);
+        }
+    }
+    let mut cleaned = kept.join("&");
+    if prefixed && !cleaned.is_empty() {
+        cleaned.insert(0, '#');
+    }
+    HostLocalFragment { token, hash: cleaned }
+}
+
+/// `application/x-www-form-urlencoded` component decoding, matching
+/// `URLSearchParams`. A broken `%` sequence keeps the raw text so a credential
+/// is not dropped.
+fn decode_fragment_component(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            if at + 2 >= bytes.len() {
+                return value.to_owned();
+            }
+            let hex = std::str::from_utf8(&bytes[at + 1..at + 3]).unwrap_or("");
+            let Some(byte) = u8::from_str_radix(hex, 16).ok() else {
+                return value.to_owned();
+            };
+            out.push(byte);
+            at += 3;
+        } else if bytes[at] == b'+' {
+            out.push(b' ');
+            at += 1;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| value.to_owned())
+}
+
 /// Who the client is and where the host lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -54,6 +138,8 @@ pub struct Config {
     pub seed: u64,
     /// The host-local credential, for the desktop app's own server only.
     pub host_local: Option<HostLocalCredential>,
+    /// The signed-device credential layer. `None` keeps legacy bearer-token behaviour.
+    pub device: Option<DeviceAuth>,
 }
 
 impl Config {

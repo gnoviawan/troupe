@@ -64,8 +64,8 @@ fn the_find_count_reads_like_a_find_widget() {
 /// A state showing one terminal tab whose cells already hold `output`.
 pub(crate) fn shown(output: &[u8]) -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     let mut term = Term::new(80, 24);
@@ -104,8 +104,20 @@ fn a_drag_on_the_screen_selects_and_the_modifier_c_copies() {
     assert_eq!(selected(&rt).as_deref(), Some("hello world\nsecond"), "a copy is not input");
 }
 
+fn click_url(rt: &mut rune::Runtime<crate::State>, x: f32, y: f32, mods: Option<rune::Mods>) {
+    if let Some(mods) = mods {
+        rt.physical_input(rune::PhysicalInput::Modifiers(mods));
+        rt.frame(0.0);
+    }
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.064);
+    // Past the double-click interval, so the next press is a new click.
+    rt.frame(1.0);
+}
+
 #[test]
-fn a_click_on_a_url_asks_before_opening_it() {
+fn a_terminal_url_opens_on_ctrl_or_cmd_click_and_not_on_a_plain_click() {
     let mut rt = shown(b"see https://example.com/a ok");
     let (cx, cy) = rt.find("terminal-pty-1").expect("the terminal screen");
     let m = rt.state.terms.metrics();
@@ -113,10 +125,14 @@ fn a_click_on_a_url_asks_before_opening_it() {
     rt.pointer_move(x, y);
     rt.frame(0.048);
     assert!(rt.state.terms.views["pty-1"].hover.is_some(), "the link under the pointer is underlined");
-    rt.pointer_down(x, y);
-    rt.pointer_up(x, y);
-    rt.frame(0.064);
-    assert_eq!(rt.state.chat.link_confirm.as_deref(), Some("https://example.com/a"));
+    click_url(&mut rt, x, y, None);
+    assert!(rt.state.chat.link_confirm.is_none());
+    assert!(rt.take_url_requests().is_empty(), "a plain click does not open the link");
+    click_url(&mut rt, x, y, Some(rune::Mods { ctrl: true, ..rune::Mods::default() }));
+    assert!(rt.state.chat.link_confirm.is_none(), "Ctrl+click does not ask first");
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/a".to_owned()]);
+    click_url(&mut rt, x, y, Some(rune::Mods { cmd: true, ..rune::Mods::default() }));
+    assert_eq!(rt.take_url_requests(), vec!["https://example.com/a".to_owned()], "Cmd+click opens it too");
 }
 
 #[test]

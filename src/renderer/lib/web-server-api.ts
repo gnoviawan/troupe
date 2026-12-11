@@ -45,6 +45,7 @@ import type {
   WorktreeInfo,
   WorktreeProgressEvent
 } from '@shared/types/worktree.types'
+import { deviceFetch } from './device-session'
 import {
   bodyToResult,
   getJson,
@@ -58,7 +59,6 @@ import {
 } from './ipc/http'
 import { logFrontendError } from './log-api'
 import type { AgentSkillContent, AgentSkillSummary, SkillFileEntry } from './skills-api'
-import { authHeader } from './web-auth-token'
 
 /**
  * POST JSON and read an `application/x-ndjson` response stream. Each line is
@@ -75,15 +75,15 @@ async function postNdjsonStream<T>(
   commandId?: string
 ): Promise<IpcResult<T>> {
   try {
-    const res = await fetch(`${serverBase()}${path}`, {
+    const res = await deviceFetch(`${serverBase()}${path}`, (auth) => ({
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...authHeader(),
+        ...auth,
         ...(commandId ? { [COMMAND_ID_HEADER]: commandId } : {})
       },
       body: JSON.stringify(body)
-    })
+    }))
     const contentType = res.headers.get('content-type') ?? ''
     if (!res.body || !contentType.includes('application/x-ndjson')) {
       return await parseBody<T>(res)

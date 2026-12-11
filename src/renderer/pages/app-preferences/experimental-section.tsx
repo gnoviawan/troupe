@@ -7,6 +7,7 @@ import { SettingsSection } from '@/components/settings/SettingsLayout'
 import { SettingsRow } from '@/components/settings/SettingsRow'
 import { Button } from '@/components/ui/button'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { UseRuneRow, useRuneHandoffStatus } from './use-rune-row'
 
 /** The address that moves this device to the Rune web client. */
 export const TRY_RUNE_URL = '/?ui=rune'
@@ -51,7 +52,9 @@ export function ExperimentalSection({
   navigate = navigateTo
 }: ExperimentalSectionProps): React.JSX.Element {
   const runeClient = useServerHasRuneClient()
+  const handoff = useRuneHandoffStatus()
   const rows: React.ReactNode[] = []
+  if (handoff?.available) rows.push(<UseRuneRow key="use-rune" status={handoff} />)
   if (runeClient) rows.push(<TryRuneRow key="try-rune" navigate={navigate} />)
   return (
     <SettingsSection id="experimental">

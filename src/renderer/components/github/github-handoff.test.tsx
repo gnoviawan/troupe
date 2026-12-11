@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatLaunchRequest } from '@/components/agents/launcher/launch-chat'
 import { persistenceApi } from '@/lib/api'
 import { buildReadOnlyGuard } from '@/lib/github-handoff/read-only-guard'
-import { startIssuePrompt } from '@/lib/github-handoff/start'
+import { askDraft, startIssuePrompt } from '@/lib/github-handoff/start'
 import { renderHandoffPrompt } from '@/lib/github-handoff/untrusted'
 import { useAcpStore } from '@/stores/acp-store'
 import {
@@ -210,7 +210,11 @@ describe('runGithubHandoff', () => {
 
     const [request] = launch.requests
     expect(request.configId).toBe('claude')
-    expect(request.newWorktree).toEqual({ projectRoot: CWD, baseBranch: 'main' })
+    expect(request.newWorktree).toEqual({
+      projectRoot: CWD,
+      baseBranch: 'main',
+      branchSlug: 'issue-15-crash-on-start'
+    })
     expect((await turnOf(0)).turn).toEqual({ blocks: null })
     expect(seams.seedComposerDraft).toHaveBeenCalledTimes(1)
     expect(seams.seedComposerDraft).toHaveBeenCalledWith(
@@ -232,11 +236,37 @@ describe('runGithubHandoff', () => {
       buildReadOnlyGuard({ repo: REPO, kind: 'pr', number: 15 })
     )
 
+    expect(seams.seedComposerDraft).toHaveBeenCalledWith('p1', 'chat-1', askDraft('pr'))
+
     useAcpStore.setState({ sessionIndex: [{ id: 'chat-1', title: 'Ask' } as never] })
     await runGithubHandoff(ctx, { action: 'ask' })
+    // Reopening leaves the chat's own draft alone.
+    expect(seams.seedComposerDraft).toHaveBeenCalledTimes(1)
 
     expect(launch.launchChat).toHaveBeenCalledTimes(1)
     expect(seams.openAgentChatInOwnProject).toHaveBeenCalledWith('chat-1', 'github.handoff.ask')
+  })
+
+  it('Review reopens its chat on the same head and starts over after a push', async () => {
+    const ctx = { projectId: 'p1', itemRef: itemRef('pr'), detail: detail('pr', pull()) }
+    await runGithubHandoff(ctx, { action: 'review' })
+    expect(useGithubChatLinksStore.getState().byProject.p1).toMatchObject([
+      { sessionId: 'chat-1', action: 'review', headSha: 'abc123' }
+    ])
+    useAcpStore.setState({ sessionIndex: [{ id: 'chat-1', title: 'Review' } as never] })
+
+    await runGithubHandoff(ctx, { action: 'review' })
+    expect(launch.launchChat).toHaveBeenCalledTimes(1)
+    expect(seams.openAgentChatInOwnProject).toHaveBeenCalledWith('chat-1', 'github.handoff.review')
+
+    const pushed = { ...ctx, detail: detail('pr', pull({ headSha: 'def456' })) }
+    await runGithubHandoff(pushed, { action: 'review' })
+    expect(launch.launchChat).toHaveBeenCalledTimes(2)
+    expect(useGithubChatLinksStore.getState().byProject.p1?.at(-1)).toMatchObject({
+      sessionId: 'chat-2',
+      action: 'review',
+      headSha: 'def456'
+    })
   })
 
   it('Fix CI checks the PR out in the new worktree and sends the failure evidence', async () => {

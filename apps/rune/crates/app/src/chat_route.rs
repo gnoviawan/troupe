@@ -1,0 +1,436 @@
+//! The web client's one router: it owns the URL hash and the route state, as React's hash
+//! router does (`App.tsx` routes, `lib/router-navigate.ts`, `components/ChatRoute.tsx`,
+//! `use-quick-chat-route-sync.ts`). Native builds have no URL; the same router keeps it in
+//! memory and never writes, so they behave the same.
+//!
+//! - Navigation pushes, as React's `navigate` does: a route the app moves to (Snapshots, the
+//!   workspace from a routed page, a 404) and a chat's `#/c/<id>` from the stores' route
+//!   effects (`NavigateToChat`, `ClearChatRoute`) and the quick chat view's open and close. Only
+//!   a remapped chat (`replace_if_on`) and taking a `#token=` off the URL replace.
+//! - Following: only a browser move (`popstate`, `hashchange`) moves the route. The router never
+//!   polls the URL for drift, so its own writes can never read back as user navigation.
+//! - Overlays: while an overlay holds its history sentinels, a write waits for them to go. The
+//!   `popstate` of the overlay history's own back step lands on the entry under the sentinels,
+//!   whose URL predates the navigation that closed the overlay: it is not followed.
+//! - The app's route changes are written once per poll, at its end
+//!   ([`State::chat_route_sync`]), after the store effects ran, so a chat route and the route
+//!   it leaves never write two entries.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use model::chat_route::{self, Write};
+use model::workspace::Tab;
+
+use crate::new_chat::QuickView;
+use crate::{Route, State};
+
+/// A browser move, as its listener saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub hash: String,
+    /// The overlay history's own back step (an overlay closed), not the user's.
+    pub overlay_back: bool,
+}
+
+impl Arrival {
+    /// A move the user made: Back, Forward or an edited URL.
+    pub fn user(hash: &str) -> Arrival {
+        Arrival { hash: hash.to_owned(), overlay_back: false }
+    }
+}
+
+#[derive(Default)]
+pub struct ChatRouteUi {
+    /// The URL hash as the router last wrote or followed it. Native builds' only URL.
+    pub(crate) hash: String,
+    /// The route the URL was last brought in line with; a different `State::route` is a
+    /// navigation the app made.
+    shown: Route,
+    /// The chat a route names that waits for the lists to open it.
+    pub(crate) pending: Option<String>,
+    /// The quick chat view's chat at the last sync.
+    quick: Option<String>,
+    /// A write that waits for the overlay history to settle; a newer one replaces it.
+    queued: Option<Write>,
+    /// A chat the URL already names, being opened in its own project: the project switch it
+    /// causes writes no `#/` entry, so Back and Forward don't grow the history.
+    quiet: Option<String>,
+    /// The access token a `#token=` launch URL carried, for the first-run boot.
+    pub(crate) landing_token: Option<String>,
+    /// Browser moves waiting for the next poll.
+    pub(crate) incoming: Rc<RefCell<VecDeque<Arrival>>>,
+    /// Whether the browser listeners are on.
+    installed: bool,
+    /// Every URL write, for the tests.
+    #[cfg(test)]
+    pub(crate) writes: Vec<Write>,
+    /// Stands in for an overlay's sentinel entry, for the tests.
+    #[cfg(test)]
+    pub(crate) sentinel: bool,
+}
+
+fn quick_chat(s: &State) -> Option<String> {
+    match &s.new_chat.quick {
+        Some(QuickView::Chat(id)) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// The hash a route shows (`#/`, `#/snapshots`, the path a 404 named).
+pub fn route_hash(route: &Route) -> String {
+    match route {
+        Route::Workspace => "#/".to_owned(),
+        Route::Snapshots => "#/snapshots".to_owned(),
+        Route::NotFound(path) => format!("#{path}"),
+        Route::ThreadWindow(id) => model::thread_window::hash_of(id),
+    }
+}
+
+/// The token of a `#token=` hash, decoded (`decodeURIComponent`, a bad escape kept as is).
+pub fn token_of(hash: &str) -> Option<String> {
+    hash.strip_prefix("#token=").filter(|t| !t.is_empty()).map(decode)
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).and_then(|b| hex(*b)), bytes.get(i + 2).and_then(|b| hex(*b))) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+impl State {
+    /// The chat on screen: the quick chat view's, else the visible pane's active chat tab.
+    fn routed_chat(&self) -> Option<String> {
+        if self.route != Route::Workspace {
+            return None;
+        }
+        if let Some(id) = quick_chat(self) {
+            return Some(id);
+        }
+        if !self.workspace.ready {
+            return None;
+        }
+        let pane = &self.workspace.tree().active_pane_id;
+        let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
+        match leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()) {
+            Some(Tab::AgentChat { session_id, .. }) => Some(session_id.clone()),
+            _ => None,
+        }
+    }
+
+    /// The page's URL hash at launch. A `#token=` landing keeps its token for the first-run
+    /// boot and comes off the URL; a chat route waits to open its chat.
+    pub(crate) fn chat_route_start(&mut self, hash: &str) {
+        if let Some(token) = token_of(hash) {
+            log::info!("[route] took the access token off the launch URL");
+            self.chat_route.landing_token = Some(token);
+            self.chat_route.hash = String::new();
+            self.route = Route::Workspace;
+            self.url_write(Write::Replace(String::new()));
+        } else {
+            self.chat_route.hash = hash.to_owned();
+            self.route = Route::from_hash(hash);
+            self.chat_route.pending = chat_route::session_of(hash);
+            if self.chat_route.pending.is_some() {
+                log::info!("[route] the page opened on a chat route");
+            }
+        }
+        self.chat_route.shown = self.route.clone();
+    }
+
+    /// The URL's hash now: the browser's on the web (`isChatRouteCurrent` reads the live
+    /// hash), the in-memory route on native builds.
+    pub(crate) fn url_hash(&self) -> String {
+        web::hash().unwrap_or_else(|| self.chat_route.hash.clone())
+    }
+
+    /// The hash the URL is headed to: a write waiting for an overlay to close, else the URL's.
+    fn target_hash(&self) -> String {
+        match &self.chat_route.queued {
+            Some(Write::Push(hash) | Write::Replace(hash)) => hash.clone(),
+            None => self.url_hash(),
+        }
+    }
+
+    fn on_sentinel(&self) -> bool {
+        #[cfg(test)]
+        if self.chat_route.sentinel {
+            return true;
+        }
+        ui::overlay::history::on_sentinel_entry()
+    }
+
+    /// One URL change, now.
+    fn url_write(&mut self, write: Write) {
+        let (Write::Push(hash) | Write::Replace(hash)) = &write;
+        self.chat_route.hash = hash.clone();
+        web::write(&write);
+        #[cfg(test)]
+        self.chat_route.writes.push(write);
+    }
+
+    /// One URL change, once no overlay sentinel is the current entry.
+    fn chat_route_write(&mut self, write: Option<Write>) {
+        let Some(write) = write else { return };
+        if self.on_sentinel() {
+            self.chat_route.queued = Some(write);
+            return;
+        }
+        self.url_write(write);
+    }
+
+    /// `navigateToChatSession`, from the workspace store's `NavigateToChat`. A chat's route
+    /// replaces a routed page on screen (Snapshots, a 404), whether or not the URL changes:
+    /// the chat is what the user asked for.
+    pub(crate) fn chat_route_navigate(&mut self, session_id: &str, replace_if_on: Option<&str>) {
+        if self.chat_route.quiet.as_deref() == Some(session_id) {
+            self.chat_route.quiet = None;
+        }
+        if self.route != Route::Workspace {
+            log::info!("[route] a chat route left the routed page");
+            self.route = Route::Workspace;
+        }
+        let write = chat_route::navigate(&self.target_hash(), session_id, replace_if_on);
+        self.chat_route_write(write);
+    }
+
+    /// `clearChatRoute`, from the project store's `ClearChatRoute`. A route still waiting for
+    /// its chat is dropped: the user picked a project first.
+    pub(crate) fn chat_route_clear(&mut self) {
+        if self.chat_route.pending.take().is_some() {
+            log::info!("[route] a project switch cancelled the routed chat");
+        }
+        if self.chat_route.quiet.is_some() && self.chat.open_when_shown.as_ref().map(|(_, id)| id) == self.chat_route.quiet.as_ref() {
+            return;
+        }
+        let write = chat_route::clear(&self.target_hash(), None);
+        self.chat_route_write(write);
+    }
+
+    /// The browser moved (Back, Forward, an edited URL, or an overlay's own back step).
+    pub(crate) fn chat_route_arrived(&mut self, arrival: Arrival) {
+        if arrival.overlay_back {
+            // The entry under a closed overlay's sentinels: its URL predates whatever the
+            // overlay's pick navigated to, which is queued and goes out once it settles.
+            return;
+        }
+        let hash = arrival.hash;
+        if let Some(token) = token_of(&hash) {
+            let back = if self.chat_route.hash.is_empty() { route_hash(&self.route) } else { self.chat_route.hash.clone() };
+            self.url_write(Write::Replace(back));
+            self.first_run_url_token(token);
+            return;
+        }
+        if hash == self.chat_route.hash {
+            return;
+        }
+        self.chat_route.hash = hash.clone();
+        self.chat_route.queued = None;
+        self.chat_route.quiet = None;
+        let target = chat_route::session_of(&hash);
+        // A chat a previous route was still opening in its project is superseded.
+        if self.chat.open_when_shown.as_ref().is_some_and(|(_, id)| Some(id) != target.as_ref()) {
+            self.chat.open_when_shown = None;
+        }
+        let route = Route::from_hash(&hash);
+        log::info!("[route] history moved to {}", route_kind(&route, target.is_some()));
+        match target {
+            Some(id) => self.chat_route.pending = Some(id),
+            None => {
+                self.chat_route.pending = None;
+                // Back to the root closes the quick chat on screen; the quick launcher stays
+                // (`useQuickChatRouteSync`).
+                if quick_chat(self).is_some() {
+                    self.leave_quick_view("route");
+                }
+            }
+        }
+        if route == Route::Snapshots {
+            self.open_snapshots();
+        } else {
+            self.route = route;
+        }
+        self.chat_route.shown = self.route.clone();
+        self.chat_route.quick = quick_chat(self);
+    }
+
+    /// The poll's first router step: browser moves in, and a waiting route's chat opened.
+    /// Whether anything changed on screen.
+    pub(crate) fn chat_route_tick(&mut self) -> bool {
+        if !self.chat_route.installed {
+            self.chat_route.installed = true;
+            web::install(self.chat_route.incoming.clone(), self.waker.clone());
+        }
+        let mut moved: Vec<Arrival> = self.chat_route.incoming.borrow_mut().drain(..).collect();
+        // An edited URL fires both `popstate` and `hashchange`: one move.
+        moved.dedup();
+        let mut changed = !moved.is_empty();
+        for arrival in moved {
+            self.chat_route_arrived(arrival);
+        }
+        if let Some(id) = self.chat_route.pending.clone()
+            && self.chats.is_loaded
+        {
+            // A quick chat shows in the quick chat view and needs no project.
+            let quick = self.chats.get(&id).is_some_and(model::chats::Chat::is_quick);
+            if quick || self.workspace.ready {
+                self.chat_route.pending = None;
+                if self.routed_chat().as_deref() != Some(id.as_str()) {
+                    log::info!("[route] opening the routed chat");
+                    self.route = Route::Workspace;
+                    self.chat_route.shown = Route::Workspace;
+                    if quick {
+                        self.leave_ssh_workspace_if_open();
+                        self.new_chat.quick = Some(QuickView::Chat(id));
+                        self.chat_route.quick = quick_chat(self);
+                    } else {
+                        self.chat_route.quiet = Some(id.clone());
+                        self.open_chat(&id);
+                        if self.chat.open_when_shown.is_none() {
+                            self.chat_route.quiet = None;
+                        }
+                    }
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// The poll's last router step, after the store effects ran: the route the app moved to
+    /// and the quick chat view's open or close go on the URL, and a write an overlay held goes
+    /// out once its sentinels are gone.
+    pub(crate) fn chat_route_sync(&mut self) {
+        if self.chat_route.queued.is_some() && !self.on_sentinel() {
+            let write = self.chat_route.queued.take();
+            self.chat_route_write(write);
+        }
+        let quick = quick_chat(self);
+        if quick != self.chat_route.quick {
+            let left = std::mem::replace(&mut self.chat_route.quick, quick.clone());
+            let write = match (quick, left) {
+                (Some(id), _) => chat_route::navigate(&self.target_hash(), &id, None),
+                (None, Some(old)) => chat_route::clear(&self.target_hash(), Some(&old)),
+                (None, None) => None,
+            };
+            self.chat_route_write(write);
+        }
+        if self.route != self.chat_route.shown {
+            self.chat_route.shown = self.route.clone();
+            if Route::from_hash(&self.target_hash()) != self.route {
+                log::info!("[route] the app moved to {}", route_kind(&self.route, false));
+                self.chat_route_write(Some(Write::Push(route_hash(&self.route))));
+            }
+        }
+    }
+}
+
+/// A route for the logs, without the path or id it names.
+fn route_kind(route: &Route, chat: bool) -> &'static str {
+    match route {
+        Route::Workspace if chat => "a chat route",
+        Route::Workspace => "the workspace",
+        Route::Snapshots => "snapshots",
+        Route::NotFound(_) => "an unknown route",
+        Route::ThreadWindow(_) => "a thread window",
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    use model::chat_route::Write;
+    use rune::Waker;
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::JsValue;
+    use wasm_bindgen::closure::Closure;
+
+    use super::Arrival;
+
+    fn live_hash() -> String {
+        web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
+    }
+
+    /// The browser's hash: the URL is the browser's, not the app's copy.
+    pub fn hash() -> Option<String> {
+        Some(live_hash())
+    }
+
+    /// Listens for Back, Forward (`popstate`) and an edited URL (`hashchange`). Added after
+    /// the overlay history's own `popstate` listener, so it can tell that history's back step.
+    pub fn install(incoming: Rc<RefCell<VecDeque<Arrival>>>, wake: Option<Waker>) {
+        let Some(window) = web_sys::window() else { return };
+        for event in ["popstate", "hashchange"] {
+            let (incoming, wake) = (incoming.clone(), wake.clone());
+            let pop = event == "popstate";
+            let on_move = Closure::<dyn Fn()>::new(move || {
+                let overlay_back = pop && ui::overlay::history::last_pop_was_own();
+                incoming.borrow_mut().push_back(Arrival { hash: live_hash(), overlay_back });
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            });
+            if window.add_event_listener_with_callback(event, on_move.as_ref().unchecked_ref()).is_err() {
+                log::warn!("[route] no {event} listener");
+            }
+            on_move.forget();
+        }
+    }
+
+    pub fn write(write: &Write) {
+        let Some(window) = web_sys::window() else { return };
+        let Ok(history) = window.history() else { return };
+        let url = |hash: &String| {
+            if hash.is_empty() {
+                // No hash at all: the page's path and query, the fragment dropped.
+                let location = window.location();
+                format!("{}{}", location.pathname().unwrap_or_else(|_| "/".into()), location.search().unwrap_or_default())
+            } else {
+                hash.clone()
+            }
+        };
+        let done = match write {
+            Write::Push(hash) => history.push_state_with_url(&JsValue::NULL, "", Some(&url(hash))),
+            Write::Replace(hash) => history.replace_state_with_url(&JsValue::NULL, "", Some(&url(hash))),
+        };
+        if done.is_err() {
+            log::warn!("[route] the URL could not change");
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod web {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    use super::Arrival;
+
+    pub fn install(_incoming: Rc<RefCell<VecDeque<Arrival>>>, _wake: Option<rune::Waker>) {}
+
+    pub fn write(_write: &model::chat_route::Write) {}
+
+    /// No browser: the in-memory route is the URL.
+    pub fn hash() -> Option<String> {
+        None
+    }
+}

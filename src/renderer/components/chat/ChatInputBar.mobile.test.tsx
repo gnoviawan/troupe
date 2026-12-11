@@ -60,7 +60,7 @@ const {
   mockLogError: vi.fn(async () => {}),
   mockPickFiles: vi.fn(async (): Promise<File[] | null> => null),
   mockUsage: { current: null as null | Record<string, unknown> },
-  mockMessages: { current: [] as Array<{ id: string; role: string }> },
+  mockMessages: { current: [] as Array<{ id: string; role: string; blocks: unknown[] }> },
   mockMcp: {
     servers: [] as Array<{ id: string; type: string; name: string; enabled: boolean }>,
     probeStatus: {} as Record<string, string>
@@ -132,7 +132,9 @@ vi.mock('@/stores/acp-store', () => {
       'session-1': { agentId: mockSessionAgentId.current, switching: mockSwitching.current }
     },
     configToLiveAgent: mockConfigToLiveAgent.current,
-    sessionIndex: []
+    sessionIndex: [],
+    // The composer reads `messages[sessionId]` (visibility-gated selector).
+    messages: { 'session-1': mockMessages.current }
   })
   const useAcpStore = (selector: (s: Record<string, unknown>) => unknown) => selector(state())
   useAcpStore.getState = state
@@ -254,7 +256,7 @@ beforeEach(() => {
   persistenceStore.clear()
   mockShell.current = true
   mockUsage.current = { ...USAGE }
-  mockMessages.current = [{ id: 'm1', role: 'user' }]
+  mockMessages.current = [{ id: 'm1', role: 'user', blocks: [] }]
   mockMcp.servers = []
   mockMcp.probeStatus = {}
   mockAgentConfigs.current = [CLAUDE_CONFIG, CURSOR_CONFIG]
@@ -538,9 +540,9 @@ describe('mobile composer: one-row toolbar', () => {
 
   it('hides the context ring when usage is missing, bootstrap-only or under 1%', () => {
     for (const [usage, messages] of [
-      [null, [{ id: 'm1', role: 'user' }]],
-      [{ ...USAGE }, [{ id: 'm1', role: 'assistant' }]],
-      [{ ...USAGE, used: 10_100 }, [{ id: 'm1', role: 'user' }]]
+      [null, [{ id: 'm1', role: 'user', blocks: [] }]],
+      [{ ...USAGE }, [{ id: 'm1', role: 'assistant', blocks: [] }]],
+      [{ ...USAGE, used: 10_100 }, [{ id: 'm1', role: 'user', blocks: [] }]]
     ] as const) {
       mockUsage.current = usage as Record<string, unknown> | null
       mockMessages.current = [...messages]

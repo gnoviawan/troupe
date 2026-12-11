@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useBrowserSessionStore } from '@/stores/browser-session-store'
@@ -91,6 +91,38 @@ describe('BrowserControls', () => {
     fireEvent.click(screen.getByLabelText('More browser actions'))
     fireEvent.click(screen.getByText('Open in default browser'))
     expect(mockOpenUrlWithSystemBrowser).toHaveBeenCalledWith('https://example.com/docs')
+  })
+
+  it('follows in-page navigations in the address bar, unless the user is typing', () => {
+    useBrowserSessionStore.getState().createTab('tab-1', 'https://example.com/page')
+    renderWithProvider(<BrowserControls browserTabId="tab-1" />)
+    const input = screen.getByLabelText('Address bar') as HTMLInputElement
+    const view = (url: string) =>
+      act(() => {
+        useBrowserSessionStore.getState().applyView({
+          tabId: 'tab-1',
+          url,
+          title: '',
+          loading: false,
+          agentControlled: false,
+          epoch: 1
+        })
+      })
+
+    view('https://example.com/settings')
+    expect(input.value).toBe('https://example.com/settings')
+
+    // Focused but untouched: still follows the page.
+    fireEvent.focus(input)
+    view('https://example.com/profile')
+    expect(input.value).toBe('https://example.com/profile')
+
+    // Once the user types, their draft wins until blur.
+    fireEvent.change(input, { target: { value: 'https://draft.test' } })
+    view('https://example.com/billing')
+    expect(input.value).toBe('https://draft.test')
+    fireEvent.blur(input)
+    expect(input.value).toBe('https://example.com/billing')
   })
 
   it('reverts unsubmitted URL input on blur instead of navigating', () => {
@@ -348,6 +380,10 @@ describe('BrowserControls', () => {
     fireEvent.click(visibleBtn)
     fireEvent.click(visibleBtn)
 
+    // The capture waits for the menu to stop covering the page and for two frames with the
+    // pins hidden before it asks: a fixed delay can end before that on a loaded runner.
+    await waitFor(() => expect(browserTabScreenshot).toHaveBeenCalledTimes(1))
+    fireEvent.click(visibleBtn)
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 60))
     })

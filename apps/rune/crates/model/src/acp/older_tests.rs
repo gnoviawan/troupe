@@ -200,5 +200,98 @@ fn a_head_the_payload_cannot_anchor_is_not_the_oldest() {
     let reload = fx.iter().find(|effect| matches!(effect, Effect::ReloadSessionPayload { .. })).cloned().expect("a re-read");
     apply(&mut state, Event::SessionPayloadRead(reload, Ok(None)));
     assert!(!state.book.at_oldest.contains_key("s1"), "an unanchored head is not the oldest");
+    assert!(state.older_failed("s1"), "a page that cannot be anchored offers Try again");
     assert!(read(&apply(&mut state, load())).is_some(), "the next scroll-up reads again");
+}
+
+fn chat(messages: Value) -> State {
+    serde_json::from_value(json!({
+        "sessions": {}, "messages": { "s1": messages }, "toolCalls": {}, "plans": {}, "commands": {},
+        "commandsSeq": {}, "sessionUsage": {}, "sessionIndex": [], "pendingPermissions": {},
+        "pendingQuestions": {}, "pendingElicitations": {}, "pendingBrowserConsents": {},
+        "agentStatus": {}, "turnEndNotices": {}, "promptQueues": {}, "suppressQueueFlush": {},
+        "agentOptionsCache": {}, "configToLiveAgent": {}, "activeSessionId": null,
+        "preparedSessions": {}, "agentSwitches": {}, "agents": {}, "pendingSignIn": {},
+        "autoOpenBrowserUrl": {}, "launchingSessionIds": {}, "discoveredSessions": {},
+        "book": { "seq": 0, "historyWatermarks": {} }
+    }))
+    .expect("a state")
+}
+
+fn row(id: &str, role: &str, text: &str, seq: f64) -> Value {
+    json!({
+        "id": id, "role": role, "blocks": [{ "type": "text", "text": text }],
+        "streaming": false, "timestamp": 1, "seq": seq
+    })
+}
+
+fn read_of(effects: &[Effect]) -> Effect {
+    effects
+        .iter()
+        .find(|effect| matches!(effect, Effect::ReadSessionPayload { .. }))
+        .cloned()
+        .expect("a payload read")
+}
+
+#[test]
+fn a_renderer_seq_does_not_anchor_an_unstamped_live_head() {
+    let live = json!({
+        "id": "turn:live", "role": "user",
+        "blocks": [{ "type": "text", "text": "hi" }],
+        "streaming": false, "timestamp": 1, "seq": 2
+    });
+    let mut state = chat(json!([live]));
+    let first = read_of(&apply(&mut state, Event::LoadOlderMessages("s1".into(), 2)));
+    let payload = json!({
+        "messages": [row("early", "user", "early", 1.0), row("mid", "agent", "mid", 2.0), row("late", "agent", "late", 9.0)],
+        "toolCalls": [],
+        "metadata": {}
+    });
+    let fx = apply(&mut state, Event::SessionPayloadRead(first, Ok(Some(payload.clone()))));
+    let reload = fx
+        .iter()
+        .find(|effect| matches!(effect, Effect::ReloadSessionPayload { .. }))
+        .cloned()
+        .expect("the unstamped head is not covered");
+    apply(&mut state, Event::SessionPayloadRead(reload, Ok(Some(payload))));
+    let ids: Vec<_> = state.messages["s1"].iter().map(|message| message.id.as_str()).collect();
+    assert_eq!(ids, ["turn:live"], "a renderer seq must not select a host row");
+    assert!(state.older_failed("s1"));
+}
+
+#[test]
+fn a_hidden_greeting_outside_the_count_does_not_leave_its_replies() {
+    let head = row("head", "user", "now", 4.0);
+    let mut state = chat(json!([head]));
+    let first = read_of(&apply(&mut state, Event::LoadOlderMessages("s1".into(), 2)));
+    let wire = r#"{"messages":[
+        {"id":"early","role":"user","blocks":[{"type":"text","text":"earlier"}],"streaming":false,"timestamp":1,"seq":1},
+        {"id":"h-user","role":"user","blocks":[],"streaming":false,"timestamp":1,"seq":2},
+        {"id":"h-agent","role":"agent","blocks":[{"type":"text","text":"greeting"}],"streaming":false,"timestamp":1,"seq":3},
+        {"id":"head","role":"user","blocks":[{"type":"text","text":"now"}],"streaming":false,"timestamp":1,"seq":4}
+    ],"toolCalls":[],"metadata":{},"exhausted":false}"#;
+    let payload: Value = serde_json::from_str(wire).expect("a serialized page");
+    apply(&mut state, Event::SessionPayloadRead(first, Ok(Some(payload))));
+    let ids: Vec<_> = state.messages["s1"].iter().map(|message| message.id.as_str()).collect();
+    assert_eq!(ids, ["early", "head"]);
+}
+
+#[test]
+fn a_paged_user_message_drops_its_read_only_guard() {
+    let head = row("head", "agent", "done", 3.0);
+    let mut state = chat(json!([head]));
+    let first = read_of(&apply(&mut state, Event::LoadOlderMessages("s1".into(), 2)));
+    let guarded = "<<<TERMUL_READ_ONLY_GUARD>>>do not edit<<<END_TERMUL_READ_ONLY_GUARD>>>\nhello";
+    let payload = json!({
+        "messages": [row("prompt", "user", guarded, 1.0), row("head", "agent", "done", 3.0)],
+        "toolCalls": [],
+        "metadata": {},
+        "exhausted": false
+    });
+    apply(&mut state, Event::SessionPayloadRead(first, Ok(Some(payload))));
+    let prompt = &state.messages["s1"][0];
+    assert_eq!(prompt.id, "prompt");
+    assert!(prompt.read_only_guard.is_some());
+    let text = prompt.blocks[0].get("text").and_then(Value::as_str).unwrap_or("");
+    assert_eq!(text, "hello");
 }

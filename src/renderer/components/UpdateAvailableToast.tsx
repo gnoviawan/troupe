@@ -24,7 +24,7 @@ const UPDATE_REMINDER_KEY = 'update-reminder-timestamp'
  * `margin-left: auto`, so the first one aligns the row right.
  */
 const UPDATE_TOAST_CLASS_NAMES = {
-  toast: 'flex-wrap',
+  toast: 'flex-wrap content-start',
   content: 'min-w-0 grow basis-[calc(100%-28px)]',
   description: '[overflow-wrap:anywhere]'
 }

@@ -286,6 +286,44 @@ describe('BrowserAuthDialogHost', () => {
     expect(screen.getByText('https://evil.example.com/')).toBeInTheDocument()
   })
 
+  it('offers Open and Copy, without opening it again, for a URL the agent opened itself', () => {
+    // Antigravity on Windows opens Google itself and prints the URL to stderr.
+    mockIsTauriContext.mockReturnValue(true)
+    dialogStoreState.pendingSignIn = {
+      'sign-in-agent': {
+        kind: 'browser',
+        url: AUTH_URL,
+        agentOpened: true,
+        agentName: 'Google Antigravity'
+      }
+    }
+    render(<BrowserAuthDialogHost />)
+    expect(mockOpenUrl).not.toHaveBeenCalled()
+    expect(screen.getByText('Finish signing in to Google Antigravity')).toBeInTheDocument()
+    expect(screen.getByText(/Waiting for sign-in in your browser/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Paste the redirect address')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Complete sign-in' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the paste-back on a remote client for a URL the agent opened on the host', () => {
+    // The host's localhost callback is out of reach of a remote browser.
+    mockIsTauriContext.mockReturnValue(false)
+    dialogStoreState.pendingSignIn = {
+      'sign-in-agent': {
+        kind: 'browser',
+        url: AUTH_URL,
+        agentOpened: true,
+        agentName: 'Google Antigravity'
+      }
+    }
+    render(<BrowserAuthDialogHost />)
+    expect(mockOpenUrl).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Paste the redirect address')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Complete sign-in' })).toBeInTheDocument()
+  })
+
   it('does not auto-open a URL other than the one the sign-in authorized', () => {
     mockIsTauriContext.mockReturnValue(true)
     dialogStoreState.pendingSignIn = {

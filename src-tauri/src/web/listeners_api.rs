@@ -27,9 +27,13 @@ use tracing::{info, warn};
 
 use crate::acp::{AcpCatalogService, AcpInstallService, AcpManager};
 use crate::pty::PtyManager;
-use crate::remote::{cloudflared, RemoteAccess, RemoteBindMode, RemoteServerState, SharedLiveData};
+use crate::remote::{
+    cloudflared, tunnel_config::TunnelMode, RemoteAccess, RemoteBindMode, RemoteServerState,
+    SharedLiveData,
+};
 use crate::web::auth::{self, WebAuth, WebAuthResolution, WEB_AUTH_TOKEN_FILE};
 use crate::web::host_allow::HostAllowList;
+use crate::web::host_policy::{self, RemotePolicy, RemotePolicyError};
 use crate::web::project_registry::ProjectRegistry;
 use crate::web::sink::WsRelaySink;
 use crate::web::store::WebStore;
@@ -66,6 +70,8 @@ pub struct ListenerParts {
     pub state_dir: PathBuf,
     /// `--allow-remote-writes`.
     pub allow_remote_writes: bool,
+    /// Administrator policy pinned at host startup.
+    pub remote_policy: RemotePolicy,
     /// The host's Rune web client, served on the LAN listener too.
     pub rune_client: crate::web::assets::rune::RuneClient,
 }
@@ -79,45 +85,128 @@ struct Lan {
 
 /// The remote listeners of one host.
 pub struct Listeners {
+    route_source: usize,
+    route_dir: PathBuf,
+    lan_auth_dir: PathBuf,
     parts: ListenerParts,
     /// The LAN listener; its lock also serializes every operation.
     lan: Mutex<Option<Lan>>,
     tunnel: RemoteServerState,
+    /// An external reverse proxy needs no auxiliary listener or child process;
+    /// this is its advertised bare public URL while enabled.
+    external_tunnel: std::sync::Mutex<Option<String>>,
 }
 
 /// The LAN listener as the settings page shows it. `urls` carry the token
 /// in the fragment: secrets, never logged.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LanStatus {
     pub port: u16,
     pub urls: Vec<String>,
 }
 
-/// What [`Listeners::status`] reports. No `Debug`: it carries share URLs.
-#[derive(Serialize)]
+/// Status snapshot for the host's remote listeners: the configured public
+/// tunnel mode, whether it is running, and the share URL operator clients use.
+/// No `Debug`: it carries share URLs.
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ListenersStatus {
+    pub tunnel_mode: Option<TunnelMode>,
+    pub tunnel_config_error: Option<String>,
     pub lan: Option<LanStatus>,
-    /// The tunnel's share URL (with the token fragment) once it is up.
+    /// The tunnel share URL once it is up. Quick and named tunnels carry their
+    /// token fragment; an external tunnel is the bare stable URL.
     pub tunnel: Option<String>,
     pub tunnel_running: bool,
     /// Remote clients may write (`--allow-remote-writes`).
     pub remote_writes: bool,
 }
 
+/// Failure to start or restart remote access. The administrator-policy arm
+/// stays typed so transports can carry `REMOTE_POLICY_OFF` instead of guessing
+/// from the message text.
+#[derive(Debug)]
+pub enum RemoteStartError {
+    Policy(RemotePolicyError),
+    Operation(String),
+}
+
+impl RemoteStartError {
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Policy(_) => host_policy::REMOTE_POLICY_OFF_CODE,
+            Self::Operation(_) => "LISTENERS_FAILED",
+        }
+    }
+
+    #[must_use]
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Policy(error) => error.to_string(),
+            Self::Operation(message) => message,
+        }
+    }
+}
+
+impl std::fmt::Display for RemoteStartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Policy(error) => error.fmt(f),
+            Self::Operation(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for RemoteStartError {}
+
+impl From<RemotePolicyError> for RemoteStartError {
+    fn from(error: RemotePolicyError) -> Self {
+        Self::Policy(error)
+    }
+}
+
+impl From<String> for RemoteStartError {
+    fn from(message: String) -> Self {
+        Self::Operation(message)
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::web::sink::PairingRouteProvider for Listeners {
+    async fn pairing_route(&self) -> Option<String> {
+        let status = self.status().await;
+        status
+            .tunnel
+            .or_else(|| status.lan.and_then(|lan| lan.urls.into_iter().next()))
+    }
+}
+
 impl Listeners {
     #[must_use]
     pub fn new(parts: ListenerParts) -> Self {
+        let lan_auth_dir = lan_config(0, &parts).service_account_state_dir();
+        Self::with_auth_dir(parts, lan_auth_dir)
+    }
+
+    pub(crate) fn with_auth_dir(parts: ListenerParts, lan_auth_dir: PathBuf) -> Self {
+        let route_dir = parts.state_dir.clone();
         Self {
+            route_source: auth::routes::source_key(),
+            route_dir,
+            lan_auth_dir,
             parts,
             lan: Mutex::new(None),
             tunnel: RemoteServerState::new(),
+            external_tunnel: std::sync::Mutex::new(None),
         }
     }
 
     fn access(&self) -> RemoteAccess {
-        RemoteAccess::from_allow_writes(self.parts.allow_remote_writes)
+        RemoteAccess::from_allow_writes(
+            self.parts.allow_remote_writes && !self.parts.remote_policy.forces_view_only(),
+        )
     }
 
     /// The remote token's gate, loaded from or generated into the state dir.
@@ -135,7 +224,12 @@ impl Listeners {
 
     fn status_with(&self, lan: Option<&Lan>) -> ListenersStatus {
         let tunnel = self.tunnel.status();
+        let external = self.external_url();
+        let external_enabled = external.is_some();
+        let mode = TunnelMode::load(&self.parts.state_dir);
         ListenersStatus {
+            tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
+            tunnel_mode: mode.ok(),
             lan: lan.map(|lan| LanStatus {
                 port: lan.addr.port(),
                 urls: lan_urls(lan.addr.port())
@@ -143,10 +237,25 @@ impl Listeners {
                     .map(|url| lan.auth.share_url(url))
                     .collect(),
             }),
-            tunnel: tunnel.tunnel_url,
-            tunnel_running: tunnel.running,
-            remote_writes: self.parts.allow_remote_writes,
+            tunnel: external.or_else(|| self.tunnel.current_public_url().and(tunnel.tunnel_url)),
+            tunnel_running: external_enabled || tunnel.running,
+            remote_writes: self.access().allows_writes(),
         }
+    }
+
+    fn external_url(&self) -> Option<String> {
+        self.external_tunnel.lock().unwrap().clone()
+    }
+
+    pub(crate) fn set_external_url(&self, url: Option<String>) {
+        let routes = url.as_deref().and_then(|url| auth::routes::normalized(url, troupe_protocol::ws::RouteKind::Custom)).into_iter().collect();
+        *self.external_tunnel.lock().unwrap() = url;
+        auth::routes::publish_source(&self.route_dir, self.route_source, routes);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tunnel_listener_running_for_test(&self) -> bool {
+        self.tunnel.status().running
     }
 
     /// Bind the LAN listener on `0.0.0.0:port` (`0` picks a free port). A
@@ -154,7 +263,8 @@ impl Listeners {
     ///
     /// # Errors
     /// The token cannot be resolved or the port cannot be bound.
-    pub async fn start_lan(&self, port: u16) -> Result<ListenersStatus, String> {
+    pub async fn start_lan(&self, port: u16) -> Result<ListenersStatus, RemoteStartError> {
+        host_policy::ensure_remote_start_allowed(self.parts.remote_policy)?;
         let mut lan = self.lan.lock().await;
         if lan
             .as_ref()
@@ -168,7 +278,7 @@ impl Listeners {
         *lan = Some(
             self.bind_lan(port)
                 .await
-                .map_err(LanBindError::into_message)?,
+                .map_err(|error| RemoteStartError::Operation(error.into_message()))?,
         );
         Ok(self.status_with(lan.as_ref()))
     }
@@ -186,7 +296,7 @@ impl Listeners {
             parts.pty.exit_code_tracker(),
             Arc::clone(&parts.relay),
             Arc::clone(&parts.registry),
-            lan_config(port, parts),
+            ServerConfig { state_dir: Some(self.lan_auth_dir.clone()), ..lan_config(port, parts) },
             HostAllowList::any(),
             async move {
                 let _ = stopped.await;
@@ -197,6 +307,8 @@ impl Listeners {
             false,
             Some(Arc::clone(&auth)),
             None,
+            Some(parts.state_dir.clone()),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
         )
         .await
         .map_err(|error| LanBindError::from_serve_error(port, error))?;
@@ -246,19 +358,68 @@ impl Listeners {
         self.status_with(None)
     }
 
-    /// Start the tunnel: a loopback listener and cloudflared in front of it.
+    /// Start the tunnel: a loopback listener and the configured public tunnel
+    /// in front of it. A supplied mode is validated and persisted first; a
+    /// running tunnel is restarted only when that mode changes it.
     ///
     /// # Errors
-    /// The listener or cloudflared failed to start; nothing is left running.
-    pub async fn start_tunnel(&self) -> Result<ListenersStatus, String> {
+    /// The mode is invalid, the listener or cloudflared failed to start; a
+    /// newly-started listener is not left running after a tunnel failure.
+    pub async fn start_tunnel(
+        &self,
+        replacement: Option<TunnelMode>,
+    ) -> Result<ListenersStatus, RemoteStartError> {
+        host_policy::ensure_remote_start_allowed(self.parts.remote_policy)?;
         let lan = self.lan.lock().await;
-        if !self.tunnel.status().running {
-            self.open_tunnel().await?;
+        let (mode, changed) = self.resolve_tunnel_mode(replacement)?;
+        if self.tunnel.status().running {
+            if !changed {
+                return Ok(self.status_with(lan.as_ref()));
+            }
+            let _ = self.tunnel.stop().await;
         }
+        if matches!(mode, TunnelMode::External { .. }) {
+            if self.tunnel.status().running {
+                let _ = self.tunnel.stop().await;
+            }
+            let url = mode
+                .public_url()
+                .map_err(RemoteStartError::Operation)?
+                .ok_or_else(|| {
+                    RemoteStartError::Operation(
+                        "external tunnel mode reported no URL".to_string(),
+                    )
+                })?;
+            self.set_external_url(Some(url));
+            return Ok(self.status_with(lan.as_ref()));
+        }
+        self.set_external_url(None);
+        self.open_tunnel(&mode).await?;
         Ok(self.status_with(lan.as_ref()))
     }
 
-    async fn open_tunnel(&self) -> Result<(), String> {
+    fn resolve_tunnel_mode(
+        &self,
+        replacement: Option<TunnelMode>,
+    ) -> Result<(TunnelMode, bool), String> {
+        let current = TunnelMode::load(&self.parts.state_dir).ok();
+        match replacement {
+            None => match TunnelMode::load(&self.parts.state_dir) {
+                Ok(mode) => Ok((mode, false)),
+                Err(error) => Err(error.to_string()),
+            },
+            Some(mode) => {
+                mode.public_url()?;
+                let changed = current.as_ref() != Some(&mode);
+                if changed {
+                    mode.save(&self.parts.state_dir).map_err(|e| e.to_string())?;
+                }
+                Ok((mode, changed))
+            }
+        }
+    }
+
+    async fn open_tunnel(&self, mode: &TunnelMode) -> Result<(), RemoteStartError> {
         let parts = &self.parts;
         let started = self
             .tunnel
@@ -281,11 +442,13 @@ impl Listeners {
             .await?;
         let Some(port) = started.port else {
             let _ = self.tunnel.stop().await;
-            return Err("the tunnel listener reported no port".to_string());
+            return Err("the tunnel listener reported no port".to_string().into());
         };
-        match cloudflared::start_quick_tunnel(port).await {
+        match cloudflared::start_configured_tunnel(mode, port).await {
             Ok(tunnel) => {
-                self.tunnel.attach_tunnel(tunnel.url, tunnel.child)?;
+                self.tunnel
+                    .attach_tunnel(tunnel.url, tunnel.child)
+                    .map_err(RemoteStartError::Operation)?;
                 info!(
                     target: "termul::web::listeners",
                     port,
@@ -297,7 +460,7 @@ impl Listeners {
             Err(error) => {
                 let _ = self.tunnel.stop().await;
                 warn!(target: "termul::web::listeners", "tunnel failed to start: {error}");
-                Err(error)
+                Err(RemoteStartError::Operation(error))
             }
         }
     }
@@ -306,7 +469,9 @@ impl Listeners {
     /// preview sessions.
     pub async fn stop_tunnel(&self) -> ListenersStatus {
         let lan = self.lan.lock().await;
-        if self.tunnel.stop().await.is_ok() {
+        let external_was_enabled = self.external_url().is_some();
+        self.set_external_url(None);
+        if self.tunnel.stop().await.is_ok() || external_was_enabled {
             close_previews();
         }
         info!(target: "termul::web::listeners", "tunnel off");
@@ -319,7 +484,7 @@ impl Listeners {
     ///
     /// # Errors
     /// The token file could not be removed, or a listener failed to restart.
-    pub async fn rotate_token(&self) -> Result<ListenersStatus, String> {
+    pub async fn rotate_token(&self) -> Result<ListenersStatus, RemoteStartError> {
         let mut lan = self.lan.lock().await;
         let lan_port = match lan.take() {
             Some(running) => {
@@ -341,7 +506,8 @@ impl Listeners {
                 return Err(format!(
                     "cannot replace the remote token at {}: {error}",
                     token_file.display()
-                ))
+                )
+                .into())
             }
         }
         self.remote_gate()?;
@@ -351,7 +517,8 @@ impl Listeners {
             *lan = Some(self.rebind_lan_after_rotation(port).await?);
         }
         if tunnel_running {
-            self.open_tunnel().await?;
+            let mode = TunnelMode::load(&self.parts.state_dir).map_err(|e| e.to_string())?;
+            self.open_tunnel(&mode).await?;
         }
         Ok(self.status_with(lan.as_ref()))
     }
@@ -361,8 +528,10 @@ impl Listeners {
         if let Some(running) = self.lan.lock().await.take() {
             stop_lan(running).await;
         }
+        self.set_external_url(None);
         let _ = self.tunnel.stop().await;
         close_previews();
+        auth::routes::clear_source(self.route_source);
     }
 }
 
@@ -445,12 +614,18 @@ fn lan_config(port: u16, parts: &ListenerParts) -> ServerConfig {
         sessions_dir: None,
         acp_catalog_dir: None,
         store_file: None,
-        allow_remote_writes: parts.allow_remote_writes,
+        allow_remote_writes: parts.allow_remote_writes && !parts.remote_policy.forces_view_only(),
         web_auth_token: None,
         allowed_origins: crate::web::origin::OriginPolicy::default(),
         state_dir: None,
         explicit_config: true,
         host_explicit: true,
         rune_client: parts.rune_client.clone(),
+    }
+}
+
+impl Drop for Listeners {
+    fn drop(&mut self) {
+        auth::routes::clear_source(self.route_source);
     }
 }

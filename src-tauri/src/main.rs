@@ -25,6 +25,14 @@ fn main() {
         std::process::exit(termul_manager_lib::host_mcp::child::run());
     }
 
+    // `~/.troupe/bin/troupe mcp` runs this binary as the Troupe MCP helper: an
+    // MCP server over stdio that relays to the running app's local `/mcp`.
+    // Branch before any Tauri/log setup, like the plan-server child.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(discovery_file) = termul_manager_lib::web::troupe_mcp::shim::invocation(&args) {
+        std::process::exit(termul_manager_lib::web::troupe_mcp::shim::run(&discovery_file));
+    }
+
     // Seed a default RUST_LOG so module-level overrides keep working, e.g.:
     //   RUST_LOG=trace npm run dev
     //   RUST_LOG=termul_manager_lib=debug npm run dev

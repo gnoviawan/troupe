@@ -2,7 +2,7 @@ import type {
   AntigravityAccountsSnapshot,
   AntigravityAccountUsage
 } from '@shared/types/antigravity-accounts.types'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ANTIGRAVITY_USAGE_POLL_MS } from '@/hooks/use-antigravity-accounts'
 import { useProjectStore } from '@/stores/project-store'
@@ -16,11 +16,13 @@ const {
   admits,
   applyProjectAntigravityAccount,
   applyRemovedAntigravityAccount,
+  renewAgentCredentials,
   signInAntigravityAccount
 } = vi.hoisted(() => ({
   admits: { value: true },
   applyProjectAntigravityAccount: vi.fn(),
   applyRemovedAntigravityAccount: vi.fn(),
+  renewAgentCredentials: vi.fn(),
   signInAntigravityAccount: vi.fn(),
   api: {
     list: vi.fn(),
@@ -48,6 +50,7 @@ vi.mock('@/lib/antigravity-account-sign-in', () => ({
   signInAntigravityAccount
 }))
 vi.mock('sonner', () => ({ toast }))
+vi.mock('@/stores/acp-store', () => ({ renewAgentCredentials }))
 vi.mock('@/stores/antigravity-account-switch', () => ({
   applyProjectAntigravityAccount,
   applyRemovedAntigravityAccount
@@ -201,25 +204,40 @@ describe('AntigravityProviderSettings', () => {
     expect(screen.getByRole('button', { name: 'Log in with Google' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Log in with Gemini Enterprise' }))
     await waitFor(() =>
-      expect(signInAntigravityAccount).toHaveBeenCalledWith('cd34', 'oauth-business')
+      expect(signInAntigravityAccount).toHaveBeenCalledWith(
+        'cd34',
+        'oauth-business',
+        expect.any(Function)
+      )
     )
     expect(await screen.findByText('Side is ready')).toBeInTheDocument()
     expect(screen.getByText('No — Personal stays default')).toBeInTheDocument()
+    // Only the row's Check usage button reads usage.
+    expect(screen.getByText('not checked yet')).toBeInTheDocument()
+    expect(api.checkUsage).not.toHaveBeenCalled()
   })
 
   it('stays open while a sign-in runs: Escape and Cancel do not close it', async () => {
     let finish: () => void = () => undefined
-    signInAntigravityAccount.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve
-      })
+    let started: () => void = () => undefined
+    signInAntigravityAccount.mockImplementation(
+      (_id: string, _method: string, onStarted?: () => void) =>
+        new Promise<void>((resolve) => {
+          started = () => onStarted?.()
+          finish = resolve
+        })
     )
     render(<AntigravityProviderSettings />)
     fireEvent.click(await screen.findByRole('button', { name: 'Add account' }))
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Side' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Log in with Google' }))
-    expect(await screen.findByText('Waiting for the sign-in…')).toBeInTheDocument()
+    // The agent's own start comes first: on Windows it alone takes about 30 s.
+    expect(
+      await screen.findByText('Starting Antigravity… this can take up to a minute on Windows.')
+    ).toBeInTheDocument()
+    act(() => started())
+    expect(await screen.findByText('Waiting for the sign-in in your browser…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -273,6 +291,51 @@ describe('AntigravityProviderSettings', () => {
       { movedProjectIds: ['office'], movedChatIds: [] },
       []
     )
+    expect(applyProjectAntigravityAccount).not.toHaveBeenCalled()
+  })
+
+  it('restarts follower projects only when making an Antigravity account default', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    render(<AntigravityProviderSettings />)
+    await screen.findByTestId('antigravity-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(api.setDefault).toHaveBeenCalledWith('ab12'))
+    await waitFor(() =>
+      expect(applyProjectAntigravityAccount).toHaveBeenCalledWith('side', {
+        credentialsRenewed: true
+      })
+    )
+    expect(applyProjectAntigravityAccount).toHaveBeenCalledTimes(1)
+    expect(renewAgentCredentials).toHaveBeenCalledWith('acp-registry:antigravity-acp', 'side')
+  })
+
+  it('does not restart follower projects when making an Antigravity account default fails', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    api.setDefault.mockRejectedValueOnce(new Error('disk full'))
+    render(<AntigravityProviderSettings />)
+    await screen.findByTestId('antigravity-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(applyProjectAntigravityAccount).not.toHaveBeenCalled()
   })
 

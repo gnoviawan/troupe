@@ -124,6 +124,7 @@ impl ActivityEvent {
             }),
             "session_closed" => Some(Self::Closed),
             "permission_request"
+            | "permission_resolved"
             | "question_request"
             | "elicitation_request"
             | "question_cancelled"

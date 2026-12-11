@@ -45,6 +45,8 @@ pub enum WorktreeFetch {
     Remove { project: String, path: String },
     /// `/worktree/create-symlinks` after the switcher's create (non-blocking).
     SwitcherSymlinks,
+    /// `/worktree/resolve-base-branch` for a GitHub Start working's new worktree.
+    HandoffBase,
 }
 
 /// The error a request with no host link settles with.
@@ -127,6 +129,8 @@ pub struct WorktreesUi {
     pub offline: bool,
     /// Each launcher's Workspace pick, by project.
     pub picks: crate::worktree_launch::Picks,
+    /// Empty chats' working-copy picks, by session (`useChatStartPickStore`).
+    pub start_picks: crate::chat_start_pick::StartPicks,
     /// A launch's worktree being made.
     pub launch: Option<crate::worktree_launch::LaunchCreate>,
     /// The progress card a chat launched into a new worktree shows, by session.
@@ -136,6 +140,11 @@ pub struct WorktreesUi {
     /// Launchers waiting for their agent's saved picks to restore the worktree choice: project
     /// to config.
     pub restore_waiting: BTreeMap<String, String>,
+    /// Empty chats whose first send makes a worktree and waits for their project's branch
+    /// list, by session, with what the Send captured.
+    pub start_waiting: BTreeMap<String, crate::chat_start_pick::StartWaiting>,
+    /// The empty chat whose waiting send is running again: it does not wait twice.
+    pub start_resuming: Option<String>,
 }
 
 fn epoch_ms() -> f64 {
@@ -265,6 +274,24 @@ impl State {
         let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else {
             return;
         };
+        self.reconcile_worktrees_at(project, root);
+    }
+
+    /// `reconcileWorktreeOwnerOf`: after a branch switch in `cwd`, re-list the worktrees of the
+    /// project that lists it, so its chip and chats show the new branch now.
+    pub(crate) fn reconcile_worktree_owner_of(&mut self, cwd: &str) {
+        let key = model::workspace::normalize_path(cwd);
+        let lists = |p: &&Project| p.client.worktrees.as_deref().is_some_and(|ws| ws.iter().any(|w| model::workspace::normalize_path(&w.path) == key));
+        let Some(owner) = self.projects.store.projects.iter().find(lists).map(|p| p.id.clone()) else {
+            return;
+        };
+        log::info!("[worktree-reconciler] branch switch in a worktree of project {owner}: reconcile worktrees");
+        self.reconcile_worktrees(&owner);
+    }
+
+    /// `reconcileProjectWorktrees` when the caller already holds the root, as a group import does
+    /// before the projects watch has listed the registration.
+    pub(crate) fn reconcile_worktrees_at(&mut self, project: &str, root: String) {
         self.worktrees.list_seq += 1;
         let request = self.worktrees.list_seq;
         self.worktrees.list_reads.insert(project.to_owned(), request);
@@ -379,6 +406,7 @@ impl State {
             WorktreeFetch::Include { progress } => self.launch_include_copied(&progress, result),
             WorktreeFetch::Remove { project, path } => self.launch_worktree_removed(&project, &path, result),
             WorktreeFetch::SwitcherSymlinks => self.switcher_symlinked(result),
+            WorktreeFetch::HandoffBase => self.github_handoff_base(result),
         }
     }
 

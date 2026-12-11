@@ -97,6 +97,8 @@ pub struct ItemUi {
     pub all_checks: bool,
     /// Actions jobs whose log tail is open.
     pub logs: HashSet<u64>,
+    /// Head-branch Copy shows Check until this time (seconds).
+    pub branch_copied_until: Option<f64>,
     /// When the item and its pending checks were last read (seconds).
     read: Option<f64>,
     checks_read: Option<f64>,
@@ -166,6 +168,8 @@ pub struct GithubUi {
     pub(crate) scratch: TextEdit,
     /// Picker sessions opened so far.
     sessions: u64,
+    /// The chat links, a hand-off on its way, and the sign-in terminal.
+    pub(crate) handoff: crate::github_handoff::HandoffUi,
 }
 
 fn failure(error: HttpError) -> Failure {
@@ -337,10 +341,12 @@ impl State {
     /// Each frame: the panel's context and list reads and polls, the search debounce, and
     /// the visible item tab's reads. Returns the next time it wants to run.
     pub(crate) fn github_tick(&mut self) -> Option<f64> {
+        let typing = self.github_sign_in_tick();
         if self.status != client::link::Status::Live {
-            return None;
+            return typing;
         }
         let mut next = Vec::new();
+        next.extend(typing);
         next.extend(self.github_search_due());
         if self.github_panel_shown()
             && let Some(cwd) = self.github_cwd()
@@ -349,6 +355,11 @@ impl State {
         }
         if let Some(at) = self.github_visible_item() {
             next.extend(self.github_item_tick(&at));
+        }
+        // The shown project's links: Linked chats and hand-offs read them, and so does the
+        // send path, for the read-only guard of a restored Ask chat's first turn.
+        if let Some(project) = self.active_project().map(|p| p.id.clone()) {
+            self.github_hydrate_links(&project);
         }
         next.into_iter().reduce(f64::min)
     }
@@ -575,6 +586,28 @@ impl State {
 
     pub fn github_item_ui(&mut self, at: &ItemRef) -> &mut ItemUi {
         self.github.items.entry(github::item_key(&at.cwd, at.repo, at.number)).or_default()
+    }
+
+    /// `BranchRef`: the head branch name on the clipboard. The button reads Copied for 1.5 s.
+    pub(crate) fn github_copy_branch(&mut self, at: &ItemRef, name: &str, tx: &mut rune::Tx) {
+        tx.copy(name.to_owned());
+        self.github_item_ui(at).branch_copied_until = Some(self.now + 1.5);
+        tx.wake_after(std::time::Duration::from_secs_f64(1.5));
+        log::info!("[github] copied the pull request branch name");
+    }
+
+    /// Drop branch-name Copy ticks whose 1.5 seconds are up, so the wake at that deadline
+    /// turns the button back to Copy.
+    pub(crate) fn github_branch_copy_tick(&mut self) -> bool {
+        let now = self.now;
+        let mut changed = false;
+        for item in self.github.items.values_mut() {
+            if item.branch_copied_until.is_some_and(|until| until <= now) {
+                item.branch_copied_until = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The merge confirm's Confirm, or an auto-merge button: the action runs on GitHub.

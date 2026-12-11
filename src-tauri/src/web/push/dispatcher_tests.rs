@@ -1,0 +1,928 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use p256::elliptic_curve::{sec1::ToSec1Point, Generate};
+use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
+
+use crate::web::auth::principal::{DevicePrincipal, RemoteAuth};
+use crate::web::auth::registry::{Access, Approval, Device, DeviceOrigin};
+use crate::web::host_policy::RemotePolicy;
+
+use super::dispatcher::{
+    Clock, Dispatcher, DispatcherConfig, PushSender, SendRequest, EVENT_TTL_MS,
+};
+use super::events::{Event, Kind};
+use super::payload::{Payload, MAX_PAYLOAD_BYTES};
+use super::sender::{self, Outcome};
+use super::subscriptions::Stored;
+use super::Error;
+
+struct FakeClock(AtomicU64);
+
+impl FakeClock {
+    fn new(now_ms: u64) -> Arc<Self> {
+        Arc::new(Self(AtomicU64::new(now_ms)))
+    }
+
+    fn advance(&self, delta_ms: u64) {
+        self.0.fetch_add(delta_ms, Ordering::SeqCst);
+    }
+
+    fn set(&self, now_ms: u64) {
+        self.0.store(now_ms, Ordering::SeqCst);
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+struct FakeSender {
+    outcomes: Mutex<VecDeque<Result<Outcome, &'static str>>>,
+    sent: Mutex<Vec<SendRequest>>,
+    notify: tokio::sync::Notify,
+}
+
+impl FakeSender {
+    fn new(outcomes: impl IntoIterator<Item = Result<Outcome, &'static str>>) -> Arc<Self> {
+        Arc::new(Self {
+            outcomes: Mutex::new(outcomes.into_iter().collect()),
+            sent: Mutex::new(Vec::new()),
+            notify: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn delivered() -> Arc<Self> {
+        Self::new([])
+    }
+
+    fn sent(&self) -> Vec<SendRequest> {
+        self.sent.lock().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl PushSender for FakeSender {
+    async fn send(&self, request: SendRequest) -> Result<Outcome, Error> {
+        self.sent.lock().push(request);
+        self.notify.notify_waiters();
+        match self.outcomes.lock().pop_front() {
+            Some(Ok(outcome)) => Ok(outcome),
+            Some(Err(msg)) => Err(msg.into()),
+            None => Ok(Outcome::Delivered),
+        }
+    }
+}
+
+fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
+    auth.registry
+        .write()
+        .upsert(
+            &auth.storage_dir,
+            Device {
+                id: id.to_string(),
+                name: format!("Device {id}"),
+                platform: "web".to_string(),
+                first_seen: 1,
+                last_seen: 1,
+                access,
+                approval,
+                public_spki: format!("pub-{id}"),
+                credential_hash: format!("hash-{id}"),
+                revoked: false,
+                approval_code_hash: None,
+                origin: DeviceOrigin::Paired,
+                legacy_device_id: None,
+            },
+        )
+        .unwrap();
+}
+
+fn subscribe_device(
+    auth: &RemoteAuth,
+    device_id: &str,
+    access: Access,
+    endpoint: &str,
+    hide_content: bool,
+) -> String {
+    let key = p256::SecretKey::generate();
+    let p256dh = B64.encode(key.public_key().to_sec1_point(false).as_bytes());
+    let auth_secret = B64.encode([7u8; 16]);
+    let principal = DevicePrincipal::Device {
+        device_id: device_id.to_string(),
+        access,
+        approval: Approval::Approved,
+    };
+    let payload: troupe_protocol::ws::PushSubscribePayload = serde_json::from_value(
+        serde_json::json!({
+            "subscription": {
+                "endpoint": endpoint,
+                "keys": {
+                    "p256dh": p256dh,
+                    "auth": auth_secret
+                }
+            },
+            "origin": "https://phone.example",
+            "hideContent": hide_content
+        }),
+    )
+    .unwrap();
+    auth.push.lock().subscribe(auth, &principal, payload).unwrap()
+}
+
+fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
+    Event {
+        id: id.to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: chat.map(str::to_owned),
+        chat_title: Some("Deploy prod".to_string()),
+        kind,
+        created,
+        excluded_device: None,
+    }
+}
+
+fn policy_unrestricted() -> super::dispatcher::PolicyFn {
+    Arc::new(|| RemotePolicy::Unrestricted)
+}
+
+#[tokio::test]
+async fn four_event_kinds_send_once_to_each_eligible_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "admin-a", Access::FullControl, Approval::Approved);
+    add_device(&auth, "viewer-b", Access::ViewOnly, Approval::Approved);
+    add_device(&auth, "new-admin", Access::FullControl, Approval::Approved);
+
+    subscribe_device(
+        &auth,
+        "admin-a",
+        Access::FullControl,
+        "https://8.8.8.8/admin-a",
+        true,
+    );
+    subscribe_device(
+        &auth,
+        "viewer-b",
+        Access::ViewOnly,
+        "https://8.8.8.8/viewer-b",
+        true,
+    );
+    subscribe_device(
+        &auth,
+        "new-admin",
+        Access::FullControl,
+        "https://8.8.8.8/new-admin",
+        true,
+    );
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("e-turn", Kind::TurnFinished, Some("c1"), 10_000));
+    dispatcher.enqueue(make_event("e-perm", Kind::PermissionNeeded, Some("c1"), 10_000));
+    dispatcher.enqueue(make_event("e-q", Kind::QuestionWaiting, Some("c1"), 10_000));
+    dispatcher.enqueue(Event {
+        id: "e-paired".to_string(),
+        host_id: Some(auth.host().id.clone()),
+        state_dir: None,
+        chat: None,
+        chat_title: None,
+        kind: Kind::DevicePaired,
+        created: 10_000,
+        excluded_device: Some("new-admin".to_string()),
+    });
+
+    assert_eq!(dispatcher.process_due().await, 10);
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 10);
+
+    let count = |event_id: &str, device_id: &str| -> usize {
+        sent.iter()
+            .filter(|req| {
+                let p: Payload = serde_json::from_slice(&req.payload).unwrap();
+                p.event_id == event_id && req.device_id == device_id
+            })
+            .count()
+    };
+
+    for event_id in ["e-turn", "e-perm", "e-q"] {
+        assert_eq!(count(event_id, "admin-a"), 1);
+        assert_eq!(count(event_id, "viewer-b"), 1);
+        assert_eq!(count(event_id, "new-admin"), 1);
+    }
+    // device-paired goes only to approved FullControl administrators other than the newly paired device.
+    assert_eq!(count("e-paired", "admin-a"), 1);
+    assert_eq!(count("e-paired", "viewer-b"), 0);
+    assert_eq!(count("e-paired", "new-admin"), 0);
+}
+
+#[tokio::test]
+async fn same_event_id_twice_produces_one_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-dup", Kind::TurnFinished, Some("c1"), 10_000));
+    dispatcher.enqueue(make_event("evt-dup", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(sender.sent().len(), 1);
+    assert_eq!(dispatcher.stats().deduped, 1);
+}
+
+#[tokio::test]
+async fn three_permission_updates_for_one_chat_collapse_into_one_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("perm-1", Kind::PermissionNeeded, Some("chat-1"), 10_000));
+    dispatcher.enqueue(make_event("perm-2", Kind::PermissionNeeded, Some("chat-1"), 10_000));
+    dispatcher.enqueue(make_event("perm-3", Kind::PermissionNeeded, Some("chat-1"), 10_000));
+    dispatcher.enqueue(make_event("perm-other", Kind::PermissionNeeded, Some("chat-2"), 10_000));
+
+    assert_eq!(dispatcher.queue_len(), 2);
+    assert_eq!(dispatcher.process_due().await, 2);
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 2);
+    let p0: Payload = serde_json::from_slice(&sent[0].payload).unwrap();
+    let p1: Payload = serde_json::from_slice(&sent[1].payload).unwrap();
+    assert_eq!(p0.event_id, "perm-3");
+    assert_eq!(p0.chat_id.as_deref(), Some("chat-1"));
+    assert_eq!(p1.event_id, "perm-other");
+    assert_eq!(p1.chat_id.as_deref(), Some("chat-2"));
+    assert_eq!(dispatcher.stats().collapsed, 2);
+}
+
+#[tokio::test]
+async fn retry_after_503_schedules_retry_at_exact_plus_7_seconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let outcome_503 = sender::classify(503, Some("7"));
+    assert_eq!(outcome_503, Outcome::RetryAfter(Duration::from_secs(7)));
+
+    let sender = FakeSender::new([Ok(outcome_503), Ok(Outcome::Delivered)]);
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-retry", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), Some(17_000));
+    assert_eq!(dispatcher.stats().retried, 1);
+
+    clock.set(16_999);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 1);
+
+    clock.set(17_000);
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(sender.sent().len(), 2);
+    assert_eq!(dispatcher.next_wakeup_ms(), None);
+    assert_eq!(dispatcher.stats().delivered, 1);
+}
+
+#[tokio::test]
+async fn exponential_backoff_on_503_without_retry_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::new([
+        Ok(sender::classify(503, None)),
+        Ok(sender::classify(503, None)),
+        Ok(Outcome::Delivered),
+    ]);
+    let clock = FakeClock::new(1_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig {
+            initial_backoff_ms: 1_000,
+            max_backoff_ms: 60_000,
+            ..DispatcherConfig::default()
+        },
+    );
+
+    dispatcher.enqueue(make_event("evt-exp", Kind::QuestionWaiting, Some("c1"), 1_000));
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), Some(2_000));
+
+    clock.set(2_000);
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), Some(4_000));
+
+    clock.set(4_000);
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), None);
+    assert_eq!(dispatcher.stats().delivered, 1);
+}
+
+#[tokio::test]
+async fn gone_410_deletes_subscription_and_does_not_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/gone", true);
+
+    let sender = FakeSender::new([Ok(sender::classify(410, None))]);
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-gone", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), None);
+    assert_eq!(dispatcher.stats().gone_deleted, 1);
+
+    let stored = Stored::load(&auth.storage_dir, auth.host().generation).unwrap();
+    assert_eq!(stored.subscriptions.len(), 0);
+
+    clock.advance(60_000);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn event_older_than_5_minutes_is_dropped_and_never_retried_past_ttl() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::new([Ok(Outcome::RetryAfter(Duration::from_secs(60)))]);
+    let clock = FakeClock::new(1_000 + EVENT_TTL_MS + 1);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    // Older than 5 minutes at enqueue time -> dropped immediately.
+    dispatcher.enqueue(make_event("evt-stale", Kind::TurnFinished, Some("c1"), 1_000));
+    assert_eq!(dispatcher.queue_len(), 0);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_expired, 1);
+
+    // Retry whose scheduled time exceeds created + 5 minutes -> dropped, not requeued.
+    clock.set(1_000 + EVENT_TTL_MS - 30_000);
+    dispatcher.enqueue(make_event("evt-near-ttl", Kind::TurnFinished, Some("c1"), 1_000));
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), None);
+    assert_eq!(dispatcher.queue_len(), 0);
+    assert_eq!(dispatcher.stats().dropped_expired, 2);
+}
+
+#[tokio::test]
+async fn device_revoked_or_generation_changed_while_queued_produces_zero_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "dev-a", Access::FullControl, Approval::Approved);
+    add_device(&auth, "dev-b", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "dev-a", Access::FullControl, "https://8.8.8.8/a", true);
+    subscribe_device(&auth, "dev-b", Access::FullControl, "https://8.8.8.8/b", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-rev", Kind::PermissionNeeded, Some("c1"), 10_000));
+    assert_eq!(dispatcher.queue_len(), 2);
+
+    // Live re-check before send catches revocation even if queue cancellation didn't run.
+    auth.registry.write().revoke(&auth.storage_dir, "dev-a").unwrap();
+    // Explicit cancellation purges queued sends for dev-b.
+    auth.revoke("dev-b").unwrap();
+    dispatcher.cancel_device(&auth.host().id, "dev-b");
+
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_revoked, 2);
+
+    // Identity generation bump while queued must also drop the queued send.
+    add_device(&auth, "dev-c", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "dev-c", Access::FullControl, "https://8.8.8.8/c", true);
+    dispatcher.enqueue(make_event("evt-gen", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.queue_len(), 1);
+    auth.registry.write().identity_generation += 1;
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_revoked, 3);
+}
+
+#[tokio::test]
+async fn pending_and_rejected_devices_produce_zero_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    auth.registry.write().devices[0].approval = Approval::Pending;
+    dispatcher.enqueue(make_event("evt-pending", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+
+    auth.registry.write().devices[0].approval = Approval::Rejected;
+    dispatcher.enqueue(make_event("evt-rejected", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+}
+
+#[tokio::test]
+async fn policy_off_suppresses_all_push() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let policy_flag = Arc::new(AtomicU8::new(2)); // 2 = Off, 0 = Unrestricted
+    let flag_reader = Arc::clone(&policy_flag);
+    let policy_fn: super::dispatcher::PolicyFn = Arc::new(move || match flag_reader.load(Ordering::SeqCst) {
+        2 => RemotePolicy::Off,
+        1 => RemotePolicy::ViewOnly,
+        _ => RemotePolicy::Unrestricted,
+    });
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_fn,
+        DispatcherConfig::default(),
+    );
+
+    // Enqueue while policy is Off -> dropped immediately.
+    dispatcher.enqueue(make_event("evt-off-1", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_policy_off, 1);
+
+    // Enqueue while Unrestricted, flip to Off before send -> live re-check drops it.
+    policy_flag.store(0, Ordering::SeqCst);
+    dispatcher.enqueue(make_event("evt-off-2", Kind::PermissionNeeded, Some("c1"), 10_000));
+    assert_eq!(dispatcher.queue_len(), 1);
+    policy_flag.store(2, Ordering::SeqCst);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_policy_off, 2);
+}
+
+#[tokio::test]
+async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let host_id = auth.host().id.clone();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(Event {
+        id: "evt-priv".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Secret /etc/shadow prompt".to_string()),
+        kind: Kind::PermissionNeeded,
+        created: 10_000,
+        excluded_device: None,
+    });
+    assert_eq!(dispatcher.process_due().await, 1);
+    let sent = sender.sent();
+    assert_eq!(
+        String::from_utf8(sent[0].payload.clone()).unwrap(),
+        format!(
+            r#"{{"v":1,"eventId":"evt-priv","hostId":"{host_id}","chatId":"chat-1","kind":"permission-needed","url":"/?chat=chat-1","title":"Troupe","body":"An agent needs you"}}"#
+        )
+    );
+}
+
+#[tokio::test]
+async fn oversized_visible_payload_stays_within_3072_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", false);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(Event {
+        id: "evt-big".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Z".repeat(5_000)),
+        kind: Kind::TurnFinished,
+        created: 10_000,
+        excluded_device: None,
+    });
+    assert_eq!(dispatcher.process_due().await, 1);
+    let sent = sender.sent();
+    assert!(sent[0].payload.len() <= MAX_PAYLOAD_BYTES);
+    assert!(super::crypto::encrypt(&sent[0].payload, &sent[0].p256dh, &sent[0].auth).is_ok());
+}
+
+#[tokio::test]
+async fn queue_full_drops_oldest_and_increments_counter() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig {
+            max_queue_len: 2,
+            ..DispatcherConfig::default()
+        },
+    );
+
+    dispatcher.enqueue(make_event("evt-1", Kind::TurnFinished, Some("c1"), 10_000));
+    dispatcher.enqueue(make_event("evt-2", Kind::TurnFinished, Some("c2"), 10_000));
+    dispatcher.enqueue(make_event("evt-3", Kind::TurnFinished, Some("c3"), 10_000));
+
+    assert_eq!(dispatcher.queue_len(), 2);
+    assert_eq!(dispatcher.stats().dropped_full, 1);
+    assert_eq!(dispatcher.process_due().await, 2);
+
+    let ids: Vec<String> = sender
+        .sent()
+        .iter()
+        .map(|req| serde_json::from_slice::<Payload>(&req.payload).unwrap().event_id)
+        .collect();
+    assert_eq!(ids, vec!["evt-2".to_string(), "evt-3".to_string()]);
+}
+
+#[tokio::test]
+async fn per_device_send_rate_limit_defers_excess_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(1_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig {
+            device_rate_limit: 2,
+            device_rate_window_ms: 60_000,
+            ..DispatcherConfig::default()
+        },
+    );
+
+    dispatcher.enqueue(make_event("r1", Kind::TurnFinished, Some("c1"), 1_000));
+    dispatcher.enqueue(make_event("r2", Kind::TurnFinished, Some("c2"), 1_000));
+    dispatcher.enqueue(make_event("r3", Kind::TurnFinished, Some("c3"), 1_000));
+
+    assert_eq!(dispatcher.process_due().await, 2);
+    assert_eq!(sender.sent().len(), 2);
+    assert_eq!(dispatcher.stats().rate_limited, 1);
+    assert_eq!(dispatcher.next_wakeup_ms(), Some(61_000));
+
+    clock.set(60_999);
+    assert_eq!(dispatcher.process_due().await, 0);
+
+    clock.set(61_000);
+    assert_eq!(dispatcher.process_due().await, 1);
+    assert_eq!(sender.sent().len(), 3);
+}
+
+#[tokio::test]
+async fn no_subscriptions_does_zero_work_and_creates_no_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let dispatcher = Dispatcher::for_state_dir(dir.path().to_path_buf());
+    dispatcher.enqueue(make_event("evt-noop", Kind::TurnFinished, Some("c1"), super::events::now()));
+    assert_eq!(dispatcher.queue_len(), 0);
+    assert!(!dir.path().join("remote").exists());
+}
+
+#[tokio::test]
+async fn worker_loop_cancels_cleanly_on_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", true);
+
+    let sender = FakeSender::new([Ok(Outcome::RetryAfter(Duration::from_secs(30)))]);
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(Arc::clone(&dispatcher).run(cancel.clone()));
+    let notified = sender.notify.notified();
+    dispatcher.enqueue(make_event("evt-stop", Kind::TurnFinished, Some("c1"), 10_000));
+    tokio::time::timeout(Duration::from_secs(2), notified)
+        .await
+        .expect("initial send observed");
+
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("worker stopped promptly on cancellation")
+        .expect("worker exited cleanly");
+    assert_eq!(sender.sent().len(), 1);
+    let debug = format!("{:?}", sender.sent()[0]);
+    assert!(debug.contains("[REDACTED]"));
+    assert!(!debug.contains("https://8.8.8.8/p"));
+}
+
+#[tokio::test]
+async fn unsubscribed_while_queued_produces_zero_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    let sub_id = subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/u", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-unsub", Kind::TurnFinished, Some("c1"), 10_000));
+    assert_eq!(dispatcher.queue_len(), 1);
+
+    let principal = DevicePrincipal::Device {
+        device_id: "phone".to_string(),
+        access: Access::FullControl,
+        approval: Approval::Approved,
+    };
+    auth.push.lock().unsubscribe(&auth, &principal, &sub_id).unwrap();
+
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+    assert_eq!(dispatcher.stats().dropped_revoked, 1);
+}
+
+#[tokio::test]
+async fn hide_content_opt_out_while_queued_hides_chat_title_on_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/opt", false);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    dispatcher.enqueue(make_event("evt-optout", Kind::PermissionNeeded, Some("c1"), 10_000));
+    // Re-subscribe the same canonical endpoint with hideContent: true before send.
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/opt", true);
+
+    assert_eq!(dispatcher.process_due().await, 1);
+    let payload: Payload = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
+    assert_eq!(payload.title, "Troupe");
+    assert_eq!(payload.body, "An agent needs you");
+}
+
+#[tokio::test]
+async fn cross_host_state_dir_event_is_ignored() {
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let auth_a = RemoteAuth::shared(dir_a.path().to_path_buf()).unwrap();
+    add_device(&auth_a, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth_a, "phone", Access::FullControl, "https://8.8.8.8/a", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth_a,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    let mut foreign = make_event("evt-foreign", Kind::TurnFinished, Some("c1"), 10_000);
+    foreign.state_dir = Some(dir_b.path().to_path_buf());
+    dispatcher.enqueue(foreign);
+    assert_eq!(dispatcher.queue_len(), 0);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(sender.sent().len(), 0);
+}
+
+#[tokio::test]
+async fn device_sends_map_removes_entries_after_rate_window_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone-a", Access::FullControl, Approval::Approved);
+    add_device(&auth, "phone-b", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone-a", Access::FullControl, "https://8.8.8.8/a", true);
+    subscribe_device(&auth, "phone-b", Access::FullControl, "https://8.8.8.8/b", true);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(1_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender,
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig {
+            device_rate_limit: 5,
+            device_rate_window_ms: 60_000,
+            ..DispatcherConfig::default()
+        },
+    );
+
+    dispatcher.enqueue(make_event("e1", Kind::TurnFinished, Some("c1"), 1_000));
+    assert_eq!(dispatcher.process_due().await, 2);
+    assert_eq!(dispatcher.device_sends_len(), 2);
+
+    // Still inside the rate window -> entries remain tracked.
+    clock.set(60_999);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(dispatcher.device_sends_len(), 2);
+
+    // Once the rate window passes, empty deques are removed from device_sends.
+    clock.set(61_000);
+    assert_eq!(dispatcher.process_due().await, 0);
+    assert_eq!(dispatcher.device_sends_len(), 0);
+}
+
+#[tokio::test]
+async fn queued_jobs_never_carry_oversized_chat_title_and_short_payload_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let host_id = auth.host().id.clone();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", false);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        auth,
+        sender.clone(),
+        clock,
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+
+    // 100 KB title via event conversion -> queued job carries at most 120 chars.
+    let mut converted = super::events::agent_event(
+        Some("chat-big"),
+        crate::acp::events::EVENT_PROMPT_COMPLETE,
+        &serde_json::json!({ "stopReason": "end_turn", "turnId": "turn-100kb" }),
+        Some("A".repeat(100 * 1024)),
+    )
+    .expect("converted event");
+    converted.created = 10_000;
+    dispatcher.enqueue(converted);
+
+    // Direct 100 KB Event enqueue is also bounded before storing in the queue.
+    dispatcher.enqueue(Event {
+        id: "direct-100kb".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-big-2".to_string()),
+        chat_title: Some("B".repeat(100 * 1024)),
+        kind: Kind::TurnFinished,
+        created: 10_000,
+        excluded_device: None,
+    });
+
+    // Short title via event conversion -> payload matches exact expected JSON.
+    let mut short = super::events::agent_event(
+        Some("chat-9"),
+        crate::acp::events::EVENT_PERMISSION_REQUEST,
+        &serde_json::json!({ "requestId": "perm-short" }),
+        Some("  Fix\nlogin\tbug  ".to_string()),
+    )
+    .expect("short event");
+    short.created = 10_000;
+    dispatcher.enqueue(short);
+
+    let queued_titles = dispatcher.queued_chat_titles();
+    assert_eq!(queued_titles.len(), 3);
+    let expected_a = format!("{}…", "A".repeat(119));
+    let expected_b = format!("{}…", "B".repeat(119));
+    assert_eq!(queued_titles[0].as_deref(), Some(expected_a.as_str()));
+    assert_eq!(queued_titles[1].as_deref(), Some(expected_b.as_str()));
+    assert_eq!(queued_titles[2].as_deref(), Some("Fix login bug"));
+    for title in queued_titles.iter().flatten() {
+        assert!(title.chars().count() <= 120);
+    }
+
+    assert_eq!(dispatcher.process_due().await, 3);
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        String::from_utf8(sent[2].payload.clone()).unwrap(),
+        format!(
+            r#"{{"v":1,"eventId":"perm-short","hostId":"{host_id}","chatId":"chat-9","kind":"permission-needed","url":"/?chat=chat-9","title":"Fix login bug","body":"Approval needed"}}"#
+        )
+    );
+}

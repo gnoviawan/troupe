@@ -131,6 +131,8 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         dimmed: &|_| false,
         now_ms: now_ms(),
         offset_min: offset_min(),
+        editing: false,
+        phone,
     };
     let layout = ui
         .detail
@@ -177,7 +179,17 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         steps.map(Vec::as_slice),
         phone,
     );
-    let mut stage = el().w_full().grow(1.0).min_h(0.0).child(canvas);
+    let mut stage = el()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(canvas)
+        .child(crate::automation_editor::toolbar::diagram_toolbar(
+            t,
+            "automation-run",
+            run_lens,
+            phone,
+        ));
     match (inspector, phone) {
         (Some(panel), false) => {
             stage = stage.child(

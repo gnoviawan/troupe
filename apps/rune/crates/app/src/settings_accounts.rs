@@ -7,13 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::settings::accounts::{self as rules, AccountTone, Meter, Provider, Readiness, UsageTone};
+use model::settings::accounts::{
+    self as rules, AccountTone, Meter, Provider, Readiness, UsageTone,
+};
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{Menu, MenuItem, ToastKind};
-use ui::settings::{card, setting};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -34,6 +35,8 @@ pub struct Group {
     pub error: Option<String>,
     pub refreshing: bool,
     pub saving_auto: bool,
+    /// Antigravity accounts whose "Check usage" round-trip is in flight.
+    pub checking: BTreeSet<String>,
     /// How many list reads went out.
     pub list_asked: u64,
     /// Chat picks the host applied, as (list reads out at the ack, chat, Account or `None`
@@ -47,14 +50,19 @@ impl Group {
     /// every list reply asked for before it.
     pub(crate) fn ack_chat(&mut self, session: &str, account: Option<String>) {
         self.acked_chats.retain(|(_, s, _)| s != session);
-        self.acked_chats.push((self.list_asked, session.to_owned(), account));
+        self.acked_chats
+            .push((self.list_asked, session.to_owned(), account));
         self.lay_acked_chats();
     }
 
     fn lay_acked_chats(&mut self) {
-        let Some(snapshot) = self.snapshot.as_mut().and_then(Value::as_object_mut) else { return };
+        let Some(snapshot) = self.snapshot.as_mut().and_then(Value::as_object_mut) else {
+            return;
+        };
         let chats = snapshot.entry("chatAccounts").or_insert_with(|| json!({}));
-        let Some(chats) = chats.as_object_mut() else { return };
+        let Some(chats) = chats.as_object_mut() else {
+            return;
+        };
         for (_, session, account) in &self.acked_chats {
             match account {
                 Some(id) => {
@@ -107,13 +115,22 @@ pub struct AgentSignIn {
     pub method: Option<String>,
     /// The sign-in agent the host spawned, while authenticate runs.
     pub agent_id: Option<String>,
+    /// True once the host has spawned the sign-in agent. Antigravity shows
+    /// "Starting…" until then (`onStarted` in `signInAntigravityAccount`).
+    pub started: bool,
     /// Why the last attempt failed, back at the method pick.
     pub error: Option<String>,
 }
 
 impl AgentSignIn {
     pub fn new(target: Target) -> Self {
-        Self { target, method: None, agent_id: None, error: None }
+        Self {
+            target,
+            method: None,
+            agent_id: None,
+            started: false,
+            error: None,
+        }
     }
 
     pub fn running(&self) -> bool {
@@ -127,7 +144,8 @@ pub enum AccountsCall {
     /// The provider and the read's number (`Group::list_asked`).
     List(Provider, u64),
     Usage(Provider),
-    Default(Target),
+    /// `set_default_*_account` and the follower projects captured before the write.
+    Default(Target, Vec<String>),
     AutoSwitch(Provider),
     Rename(Target),
     Remove(Target),
@@ -140,6 +158,8 @@ pub enum AccountsCall {
     /// `set_project_*_account` from the project window's Save, for the project and the pick's
     /// revision (`ProjectAccountsUi::revision`).
     ProjectChoice(Provider, String, u64),
+    /// `check_antigravity_usage` for one account.
+    CheckUsage(String),
 }
 
 fn index(p: Provider) -> usize {
@@ -192,8 +212,14 @@ pub(crate) fn kind(p: Provider, act: Act) -> WsRequestType {
 /// `CODEX_SIGN_IN_METHODS` and `ANTIGRAVITY_SIGN_IN_METHODS`.
 pub(crate) fn sign_in_methods(p: Provider) -> &'static [(&'static str, &'static str)] {
     match p {
-        Provider::Codex => &[("chat-gpt", "Sign in with ChatGPT"), ("chat-gpt-device-code", "Use a device code")],
-        Provider::Antigravity => &[("oauth-personal", "Log in with Google"), ("oauth-business", "Log in with Gemini Enterprise")],
+        Provider::Codex => &[
+            ("chat-gpt", "Sign in with ChatGPT"),
+            ("chat-gpt-device-code", "Use a device code"),
+        ],
+        Provider::Antigravity => &[
+            ("oauth-personal", "Log in with Google"),
+            ("oauth-business", "Log in with Gemini Enterprise"),
+        ],
         Provider::Claude => &[],
     }
 }
@@ -238,17 +264,54 @@ impl State {
         let g = self.account_group_mut(p);
         g.list_asked += 1;
         let seq = g.list_asked;
-        self.call(kind(p, Act::List), json!({}), Pending::Accounts(AccountsCall::List(p, seq)));
+        self.call(
+            kind(p, Act::List),
+            json!({}),
+            Pending::Accounts(AccountsCall::List(p, seq)),
+        );
     }
 
     pub(crate) fn accounts_usage(&mut self, p: Provider, force: bool) {
         self.account_group_mut(p).refreshing = true;
-        self.call(kind(p, Act::Usage), json!({ "force": force }), Pending::Accounts(AccountsCall::Usage(p)));
+        self.call(
+            kind(p, Act::Usage),
+            json!({ "force": force }),
+            Pending::Accounts(AccountsCall::Usage(p)),
+        );
+    }
+
+    /// One Antigravity account's "Check usage" (`check_antigravity_usage`).
+    pub(crate) fn accounts_check_usage(&mut self, id: String) {
+        let p = Provider::Antigravity;
+        if self.account_group(p).checking.contains(&id) {
+            return;
+        }
+        let name = usage::account_name(self.account_group(p).snapshot.as_ref(), &id);
+        let config = match self.provider_sign_in_config(p) {
+            Ok(config) => config,
+            Err(message) => {
+                self.toasts.push(
+                    self.now,
+                    ToastKind::Error,
+                    format!("Could not check the usage of {name}: {message}"),
+                    None,
+                );
+                return;
+            }
+        };
+        self.account_group_mut(p).checking.insert(id.clone());
+        log::info!("[antigravity-usage] check started");
+        self.command(
+            WsRequestType::CheckAntigravityUsage,
+            json!({ "accountId": id, "config": config }),
+            Pending::Accounts(AccountsCall::CheckUsage(id)),
+        );
     }
 
     /// The five-minute usage poll while the page shows.
     pub(crate) fn accounts_tick(&mut self, now: f64) -> Option<f64> {
-        let showing = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE;
+        let showing =
+            self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE;
         if !showing {
             self.accounts_ui.next_usage = None;
             return None;
@@ -262,10 +325,48 @@ impl State {
         self.accounts_ui.next_usage
     }
 
+    /// Projects that follow `p`'s default (no explicit project override) when the default changes.
+    fn follower_projects(&self, p: Provider, next_default: &str) -> Vec<String> {
+        let Some(snapshot) = self.account_group(p).snapshot.as_ref() else {
+            return Vec::new();
+        };
+        if snapshot["defaultAccountId"].as_str() == Some(next_default) {
+            return Vec::new();
+        }
+        self.projects
+            .store
+            .projects
+            .iter()
+            .filter(|project| {
+                model::settings::project_accounts::saved(Some(snapshot), &project.id).is_none()
+            })
+            .map(|project| project.id.clone())
+            .collect()
+    }
+
     pub(crate) fn accounts_make_default(&mut self, target: Target) {
         self.accounts_ui.menu = None;
-        log::info!("[settings.Accounts] {} make default", target.provider.id());
-        self.call(kind(target.provider, Act::Default), json!({ "accountId": target.id }), Pending::Accounts(AccountsCall::Default(target)));
+        let followers = self.follower_projects(target.provider, &target.id);
+        let config_id = model::settings::project_accounts::config_id(target.provider);
+        // Before the host write, as Project Settings does: a chat started while
+        // setDefault runs must not land on an agent of the old default Account.
+        for project_id in &followers {
+            self.acp_step(model::acp::Event::RenewAgentCredentials(
+                config_id.to_owned(),
+                project_id.clone(),
+            ));
+        }
+        log::info!(
+            "[settings.Accounts] {} make default ({} follower project{})",
+            target.provider.id(),
+            followers.len(),
+            if followers.len() == 1 { "" } else { "s" }
+        );
+        self.call(
+            kind(target.provider, Act::Default),
+            json!({ "accountId": target.id }),
+            Pending::Accounts(AccountsCall::Default(target, followers)),
+        );
     }
 
     /// The switch: on asks first through the risk warning; off saves at once.
@@ -279,8 +380,14 @@ impl State {
 
     /// `closeWarning`.
     pub(crate) fn accounts_risk_closed(&mut self, accepted: bool) {
-        let Some(p) = self.accounts_ui.risk.take() else { return };
-        log::info!("[AccountGroupFooter] [accounts] {} automatic switching risk warning {}", p.id(), if accepted { "accepted" } else { "cancelled" });
+        let Some(p) = self.accounts_ui.risk.take() else {
+            return;
+        };
+        log::info!(
+            "[AccountGroupFooter] [accounts] {} automatic switching risk warning {}",
+            p.id(),
+            if accepted { "accepted" } else { "cancelled" }
+        );
         if accepted {
             self.accounts_save_auto(p, true);
         }
@@ -288,7 +395,11 @@ impl State {
 
     fn accounts_save_auto(&mut self, p: Provider, enabled: bool) {
         self.account_group_mut(p).saving_auto = true;
-        self.call(kind(p, Act::Auto), json!({ "enabled": enabled }), Pending::Accounts(AccountsCall::AutoSwitch(p)));
+        self.call(
+            kind(p, Act::Auto),
+            json!({ "enabled": enabled }),
+            Pending::Accounts(AccountsCall::AutoSwitch(p)),
+        );
     }
 
     pub(crate) fn accounts_open_rename(&mut self, target: Target) {
@@ -299,7 +410,9 @@ impl State {
     }
 
     pub(crate) fn accounts_submit_rename(&mut self) {
-        let Some(target) = self.accounts_ui.renaming.clone() else { return };
+        let Some(target) = self.accounts_ui.renaming.clone() else {
+            return;
+        };
         let name = self.accounts_ui.rename.text.trim().to_owned();
         if name.is_empty() {
             self.accounts_ui.rename_error = Some("Enter a name.".into());
@@ -307,7 +420,11 @@ impl State {
         }
         self.accounts_ui.rename_busy = true;
         self.accounts_ui.rename_error = None;
-        self.call(kind(target.provider, Act::Rename), json!({ "accountId": target.id, "name": name }), Pending::Accounts(AccountsCall::Rename(target)));
+        self.call(
+            kind(target.provider, Act::Rename),
+            json!({ "accountId": target.id, "name": name }),
+            Pending::Accounts(AccountsCall::Rename(target)),
+        );
     }
 
     pub(crate) fn accounts_open_remove(&mut self, target: Target) {
@@ -317,16 +434,26 @@ impl State {
 
     /// `confirmRemove`: only the account the confirm names.
     pub(crate) fn accounts_confirm_remove(&mut self) {
-        let Some(target) = self.accounts_ui.removing.clone() else { return };
+        let Some(target) = self.accounts_ui.removing.clone() else {
+            return;
+        };
         if self.accounts_ui.remove_busy {
             return;
         }
         log::info!("[settings.Accounts] {} remove", target.provider.id());
         self.accounts_ui.remove_busy = true;
-        self.call(kind(target.provider, Act::Remove), json!({ "accountId": target.id }), Pending::Accounts(AccountsCall::Remove(target)));
+        self.call(
+            kind(target.provider, Act::Remove),
+            json!({ "accountId": target.id }),
+            Pending::Accounts(AccountsCall::Remove(target)),
+        );
     }
 
-    pub(crate) fn accounts_answered(&mut self, call: AccountsCall, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn accounts_answered(
+        &mut self,
+        call: AccountsCall,
+        result: Result<Option<Value>, WsError>,
+    ) {
         match call {
             AccountsCall::List(p, seq) => {
                 let g = self.account_group_mut(p);
@@ -348,7 +475,12 @@ impl State {
                     }
                     Ok(None) => g.error = Some("The host sent no account list".into()),
                     Err(e) => {
-                        log::warn!("[{}Accounts.list] {} account list failed: {}", p.id(), p.name(), e.code);
+                        log::warn!(
+                            "[{}Accounts.list] {} account list failed: {}",
+                            p.id(),
+                            p.name(),
+                            e.code
+                        );
                         g.error = Some(e.message);
                     }
                 }
@@ -357,20 +489,92 @@ impl State {
                 let g = self.account_group_mut(p);
                 g.refreshing = false;
                 if let Ok(Some(reply)) = result {
-                    g.usage = reply["usage"].as_array().into_iter().flatten().filter_map(|u| Some((u["accountId"].as_str()?.to_owned(), u.clone()))).collect();
+                    g.usage = reply["usage"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|u| Some((u["accountId"].as_str()?.to_owned(), u.clone())))
+                        .collect();
                 }
             }
-            AccountsCall::Default(target) => {
+            AccountsCall::CheckUsage(id) => {
+                self.account_group_mut(Provider::Antigravity)
+                    .checking
+                    .remove(&id);
+                let name = usage::account_name(
+                    self.account_group(Provider::Antigravity).snapshot.as_ref(),
+                    &id,
+                );
                 match result {
-                    Ok(_) => self.toasts.push(self.now, ToastKind::Success, format!("{} is now the default account", target.name), None),
-                    Err(e) => self.toasts.push(self.now, ToastKind::Error, "Could not change the default account", Some(&e.message)),
+                    Ok(Some(read)) => {
+                        let key = read["accountId"].as_str().unwrap_or(&id).to_owned();
+                        self.account_group_mut(Provider::Antigravity)
+                            .usage
+                            .insert(key, read);
+                    }
+                    Ok(None) => {
+                        self.toasts.push(
+                            self.now,
+                            ToastKind::Error,
+                            format!("Could not check the usage of {name}"),
+                            Some("The host sent no usage."),
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("[antigravityAccounts.checkUsage] check failed: {}", e.code);
+                        self.toasts.push(
+                            self.now,
+                            ToastKind::Error,
+                            format!("Could not check the usage of {name}: {}", e.message),
+                            None,
+                        );
+                    }
+                }
+            }
+            AccountsCall::Default(target, followers) => {
+                match result {
+                    Ok(_) => {
+                        log::info!(
+                            "[settings.Accounts] {} default changed; restarting chats of {} follower project{}",
+                            target.provider.id(),
+                            followers.len(),
+                            if followers.len() == 1 { "" } else { "s" }
+                        );
+                        for project_id in &followers {
+                            self.apply_project_account(target.provider, project_id);
+                        }
+                        self.toasts.push(
+                            self.now,
+                            ToastKind::Success,
+                            format!("{} is now the default account", target.name),
+                            None,
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!(
+                            "[settings.Accounts] {} make default failed: {}",
+                            target.provider.id(),
+                            e.code
+                        );
+                        self.toasts.push(
+                            self.now,
+                            ToastKind::Error,
+                            "Could not change the default account",
+                            Some(&e.message),
+                        );
+                    }
                 };
                 self.accounts_reload(target.provider);
             }
             AccountsCall::AutoSwitch(p) => {
                 self.account_group_mut(p).saving_auto = false;
                 if let Err(e) = result {
-                    self.toasts.push(self.now, ToastKind::Error, format!("Could not change automatic switching: {}", e.message), None);
+                    self.toasts.push(
+                        self.now,
+                        ToastKind::Error,
+                        format!("Could not change automatic switching: {}", e.message),
+                        None,
+                    );
                 }
                 self.accounts_reload(p);
             }
@@ -388,18 +592,36 @@ impl State {
                 self.accounts_ui.remove_busy = false;
                 match result {
                     Ok(reply) => {
-                        let moved = reply.as_ref().and_then(|r| r["movedProjectIds"].as_array()).map_or(0, Vec::len);
-                        log::info!("[settings.Accounts] {} account removed; {moved} projects moved", target.provider.id());
+                        let moved = reply
+                            .as_ref()
+                            .and_then(|r| r["movedProjectIds"].as_array())
+                            .map_or(0, Vec::len);
+                        log::info!(
+                            "[settings.Accounts] {} account removed; {moved} projects moved",
+                            target.provider.id()
+                        );
                         self.accounts_ui.removing = None;
                         self.accounts_reload(target.provider);
-                        self.toasts.push(self.now, ToastKind::Success, format!("{} was removed", target.name), None);
+                        self.toasts.push(
+                            self.now,
+                            ToastKind::Success,
+                            format!("{} was removed", target.name),
+                            None,
+                        );
                     }
                     Err(e) => {
-                        self.toasts.push(self.now, ToastKind::Error, format!("Could not remove {}: {}", target.name, e.message), None);
+                        self.toasts.push(
+                            self.now,
+                            ToastKind::Error,
+                            format!("Could not remove {}: {}", target.name, e.message),
+                            None,
+                        );
                     }
                 }
             }
-            AccountsCall::ProjectChoice(p, project, revision) => self.project_account_saved_reply(p, &project, revision, result),
+            AccountsCall::ProjectChoice(p, project, revision) => {
+                self.project_account_saved_reply(p, &project, revision, result)
+            }
             other => self.accounts_add_answered(other, result),
         }
     }
@@ -407,10 +629,19 @@ impl State {
     /// The names of the projects that chose each account, in the projects list's order.
     pub(crate) fn projects_by_account(&self, p: Provider) -> BTreeMap<String, Vec<String>> {
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let Some(map) = self.account_group(p).snapshot.as_ref().and_then(|s| s["projectAccounts"].as_object()) else { return out };
+        let Some(map) = self
+            .account_group(p)
+            .snapshot
+            .as_ref()
+            .and_then(|s| s["projectAccounts"].as_object())
+        else {
+            return out;
+        };
         for project in &self.projects.store.projects {
             if let Some(account) = map.get(&project.id).and_then(Value::as_str) {
-                out.entry(account.to_owned()).or_default().push(project.name.clone());
+                out.entry(account.to_owned())
+                    .or_default()
+                    .push(project.name.clone());
             }
         }
         out
@@ -429,9 +660,14 @@ pub(crate) fn dot(t: &Tokens, tone: AccountTone) -> El {
         AccountTone::Critical => c.destructive,
         AccountTone::Waiting | AccountTone::Unknown => c.muted_foreground.alpha(0.5),
     };
-    rune::el().key("dot").w(6.0).h(6.0).radius(3.0).fill(fill).a11y_hidden()
+    rune::el()
+        .key("dot")
+        .w(6.0)
+        .h(6.0)
+        .radius(3.0)
+        .fill(fill)
+        .a11y_hidden()
 }
-
 
 pub(crate) fn provider_data(p: Provider) -> ui::agent_icon::AgentIconData {
     let template = match p {
@@ -452,7 +688,11 @@ pub(crate) fn provider_data(p: Provider) -> ui::agent_icon::AgentIconData {
 
 pub(crate) fn avatar(t: &Tokens, name: &str) -> El {
     let c = &t.colors;
-    let letter: String = name.chars().next().map(|ch| ch.to_uppercase().collect()).unwrap_or_default();
+    let letter: String = name
+        .chars()
+        .next()
+        .map(|ch| ch.to_uppercase().collect())
+        .unwrap_or_default();
     row()
         .key("avatar")
         .w(28.0)
@@ -462,7 +702,11 @@ pub(crate) fn avatar(t: &Tokens, name: &str) -> El {
         .border(1.0, c.foreground.alpha(0.1))
         .items_center()
         .justify_center()
-        .child(text(letter).font(sans(11.0, 600.0, 14.0)).color(c.secondary_foreground))
+        .child(
+            text(letter)
+                .font(sans(11.0, 600.0, 14.0))
+                .color(c.secondary_foreground),
+        )
         .a11y_hidden()
 }
 
@@ -477,7 +721,11 @@ pub(crate) fn percent_color(t: &Tokens, tone: UsageTone) -> rune::Color {
 /// `UsageBar`: a 4 px track; any use above zero shows a sliver.
 pub(crate) fn bar(t: &Tokens, m: &Meter) -> El {
     let c = &t.colors;
-    let fill = if m.percent > 0.0 { m.percent.clamp(1.5, 100.0) } else { 0.0 };
+    let fill = if m.percent > 0.0 {
+        m.percent.clamp(1.5, 100.0)
+    } else {
+        0.0
+    };
     let ink = match rules::usage_tone(m.percent) {
         UsageTone::Normal => c.primary,
         UsageTone::Warning => c.warning,
@@ -491,73 +739,168 @@ pub(crate) fn bar(t: &Tokens, m: &Meter) -> El {
         .h(4.0)
         .radius(2.0)
         .fill(c.muted)
-        .child(rune::el().key("fill").w_frac(fill as f32 / 100.0).h_full().radius(2.0).fill(ink))
+        .child(
+            rune::el()
+                .key("fill")
+                .w_frac(fill as f32 / 100.0)
+                .h_full()
+                .radius(2.0)
+                .fill(ink),
+        )
 }
 
 /// `MainMeter` and the Codex and Antigravity meters: label, percent, reset, bar.
 fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
     let c = &t.colors;
     let tone = rules::usage_tone(m.percent);
-    let label = if tone == UsageTone::Critical { format!("{} limit reached", m.label) } else { m.label.clone() };
+    let label = if tone == UsageTone::Critical {
+        format!("{} limit reached", m.label)
+    } else {
+        m.label.clone()
+    };
     let mut line = row()
         .key("line")
         .w_full()
         .gap(6.0)
         .items_center()
-        .child(text(label).font(sans(11.0, 500.0, 15.0)).color(if tone == UsageTone::Critical { c.destructive } else { c.secondary_foreground }).single_line().truncate().min_w(0.0).grow(1.0))
-        .child(text(format!("{}%", m.percent.round() as i64)).font(sans(11.0, 600.0, 15.0)).color(percent_color(t, tone)));
-    let reset_ms = m.resets_at.as_deref().and_then(crate::git_history::parse_iso);
+        .child(
+            text(label)
+                .font(sans(11.0, 500.0, 15.0))
+                .color(if tone == UsageTone::Critical {
+                    c.destructive
+                } else {
+                    c.secondary_foreground
+                })
+                .single_line()
+                .truncate()
+                .min_w(0.0)
+                .grow(1.0),
+        )
+        .child(
+            text(format!("{}%", m.percent.round() as i64))
+                .font(sans(11.0, 600.0, 15.0))
+                .color(percent_color(t, tone)),
+        );
+    let reset_ms = m
+        .resets_at
+        .as_deref()
+        .and_then(crate::git_history::parse_iso);
     if let Some(reset) = rules::format_reset(reset_ms, now) {
-        line = line.child(text(reset).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground));
+        line = line.child(
+            text(reset)
+                .font(sans(11.0, 400.0, 15.0))
+                .color(c.muted_foreground),
+        );
     }
-    col().key(key).w_full().gap(6.0).items_stretch().child(line).child(bar(t, m))
+    col()
+        .key(key)
+        .w_full()
+        .gap(6.0)
+        .items_stretch()
+        .child(line)
+        .child(bar(t, m))
 }
 
 /// The ⋯ menu (`ClaudeAccountActions` and its Codex and Antigravity twins).
-fn actions(s: &State, t: &'static Tokens, target: &Target, builtin: bool, is_default: bool, readiness: Readiness, layer: &mut Vec<El>) -> El {
+fn actions(
+    s: &State,
+    t: &'static Tokens,
+    target: &Target,
+    builtin: bool,
+    is_default: bool,
+    readiness: Readiness,
+    layer: &mut Vec<El>,
+) -> El {
     let open = s.accounts_ui.menu.as_ref() == Some(&(target.provider, target.id.clone()));
     let key = (target.provider, target.id.clone());
-    let trigger = ui::quiet_icon_button(t, glyph("MoreHorizontal"), format!("Actions for {}", target.name), 28.0, 14.0).key("actions").on_press(move |s: &mut State| s.accounts_ui.menu = Some(key.clone()));
-    let mut menu = Menu::new(format!("{MENU}-{}-{}", target.provider.id(), target.id)).width(176.0).open(open).on_close(|s: &mut State| s.accounts_ui.menu = None);
+    let trigger = ui::quiet_icon_button(
+        t,
+        glyph("MoreHorizontal"),
+        format!("Actions for {}", target.name),
+        28.0,
+        14.0,
+    )
+    .key("actions")
+    .on_press(move |s: &mut State| s.accounts_ui.menu = Some(key.clone()));
+    let mut menu = Menu::new(format!("{MENU}-{}-{}", target.provider.id(), target.id))
+        .width(176.0)
+        .open(open)
+        .on_close(|s: &mut State| s.accounts_ui.menu = None);
     if !is_default {
         let tg = target.clone();
         let ready = readiness == Readiness::Ready;
-        let mut item = MenuItem::new("Make default").disabled(!ready).on_select(move |s: &mut State| s.accounts_make_default(tg.clone()));
+        let mut item = MenuItem::new("Make default")
+            .disabled(!ready)
+            .on_select(move |s: &mut State| s.accounts_make_default(tg.clone()));
         if !ready {
             item = item.shortcut("Sign in to it first");
         }
         menu = menu.item(item);
     }
     let sign = target.clone();
-    menu = menu.item(MenuItem::new(if readiness == Readiness::SignedOut { "Sign in" } else { "Sign in again" }).on_select(move |s: &mut State| {
-        s.accounts_ui.menu = None;
-        s.accounts_sign_in(sign.clone());
-    }));
+    menu = menu.item(
+        MenuItem::new(if readiness == Readiness::SignedOut {
+            "Sign in"
+        } else {
+            "Sign in again"
+        })
+        .on_select(move |s: &mut State| {
+            s.accounts_ui.menu = None;
+            s.accounts_sign_in(sign.clone());
+        }),
+    );
     let rename = target.clone();
-    menu = menu.item(MenuItem::new("Rename").on_select(move |s: &mut State| s.accounts_open_rename(rename.clone())));
+    menu = menu.item(
+        MenuItem::new("Rename")
+            .on_select(move |s: &mut State| s.accounts_open_rename(rename.clone())),
+    );
     if !builtin {
         let remove = target.clone();
-        menu = menu.separator().item(MenuItem::new("Remove").destructive().on_select(move |s: &mut State| s.accounts_open_remove(remove.clone())));
+        menu = menu.separator().item(
+            MenuItem::new("Remove")
+                .destructive()
+                .on_select(move |s: &mut State| s.accounts_open_remove(remove.clone())),
+        );
     }
     menu.build(t, layer, trigger)
 }
 
 fn small(t: &Tokens, words: String) -> El {
-    text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words)
+        .font(sans(12.0, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
+        .wrap()
 }
 
 /// A Claude row's body under its name (`ClaudeAccountRow`).
-fn claude_body(s: &State, t: &'static Tokens, target: &Target, usage: Option<&Value>, tone: AccountTone, projects: &[String], mut out: El) -> El {
+fn claude_body(
+    s: &State,
+    t: &'static Tokens,
+    target: &Target,
+    usage: Option<&Value>,
+    tone: AccountTone,
+    projects: &[String],
+    mut out: El,
+) -> El {
     let (id, name) = (target.id.as_str(), target.name.as_str());
     let c = &t.colors;
     let now = crate::editor_host::epoch_ms();
     if tone == AccountTone::Waiting {
-        return out.child(small(t, format!("Finish signing in to {name} in your browser…")));
+        return out.child(small(
+            t,
+            format!("Finish signing in to {name} in your browser…"),
+        ));
     }
     if tone == AccountTone::SignedOut {
-        out = out.child(small(t, "Sign in to use this account and see its limits.".into()));
+        out = out.child(small(
+            t,
+            "Sign in to use this account and see its limits.".into(),
+        ));
         if !projects.is_empty() {
-            out = out.child(small(t, format!("Chats in projects that use {name} cannot start until then.")));
+            out = out.child(small(
+                t,
+                format!("Chats in projects that use {name} cannot start until then."),
+            ));
         }
         return out;
     }
@@ -570,32 +913,75 @@ fn claude_body(s: &State, t: &'static Tokens, target: &Target, usage: Option<&Va
                     .gap(6.0)
                     .items_center()
                     .child(small(t, "Usage is not available right now.".into()))
-                    .child(Button::new("Try again").variant(ButtonVariant::Link).size(ButtonSize::Xs).build(t).key("retry-usage").on_press(|s: &mut State| s.accounts_usage(Provider::Claude, true))),
+                    .child(
+                        Button::new("Try again")
+                            .variant(ButtonVariant::Link)
+                            .size(ButtonSize::Xs)
+                            .build(t)
+                            .key("retry-usage")
+                            .on_press(|s: &mut State| s.accounts_usage(Provider::Claude, true)),
+                    ),
             );
         }
-        Some("unavailable") => return out.child(small(t, "This login has no plan limits to show.".into())),
+        Some("unavailable") => {
+            return out.child(small(t, "This login has no plan limits to show.".into()));
+        }
         _ => {}
     }
-    let Some(primary) = rules::claude_primary(Some(u)) else { return out.child(small(t, "No usage yet.".into())) };
+    let Some(primary) = rules::claude_primary(Some(u)) else {
+        return out.child(small(t, "No usage yet.".into()));
+    };
     let expanded = s.accounts_ui.expanded.contains(id);
     let toggle_id = id.to_owned();
-    out = out.child(meter(t, "main-meter".into(), &primary, now).role("button").focusable(true).label(format!("{} all limits for {name}", if expanded { "Hide" } else { "Show" })).on_press(move |s: &mut State| {
-        if !s.accounts_ui.expanded.remove(&toggle_id) {
-            s.accounts_ui.expanded.insert(toggle_id.clone());
-        }
-    }));
+    out = out.child(
+        meter(t, "main-meter".into(), &primary, now)
+            .role("button")
+            .focusable(true)
+            .label(format!(
+                "{} all limits for {name}",
+                if expanded { "Hide" } else { "Show" }
+            ))
+            .on_press(move |s: &mut State| {
+                if !s.accounts_ui.expanded.remove(&toggle_id) {
+                    s.accounts_ui.expanded.insert(toggle_id.clone());
+                }
+            }),
+    );
     let others = rules::claude_others(Some(u));
     if !others.is_empty() {
         let mut chips = row().key("others").gap(12.0).flex_wrap();
         for (i, o) in others.iter().enumerate() {
             let tone = rules::usage_tone(o.percent);
-            let ink = if tone == UsageTone::Normal { c.secondary_foreground } else { percent_color(t, tone) };
-            chips = chips.child(row().key(format!("other-{i}")).gap(6.0).child(text(o.label.clone()).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground)).child(text(format!("{}%", o.percent.round() as i64)).font(sans(11.0, 500.0, 15.0)).color(ink)));
+            let ink = if tone == UsageTone::Normal {
+                c.secondary_foreground
+            } else {
+                percent_color(t, tone)
+            };
+            chips = chips.child(
+                row()
+                    .key(format!("other-{i}"))
+                    .gap(6.0)
+                    .child(
+                        text(o.label.clone())
+                            .font(sans(11.0, 400.0, 15.0))
+                            .color(c.muted_foreground),
+                    )
+                    .child(
+                        text(format!("{}%", o.percent.round() as i64))
+                            .font(sans(11.0, 500.0, 15.0))
+                            .color(ink),
+                    ),
+            );
         }
         out = out.child(chips);
     }
     if expanded {
-        let mut detail = col().key("detail").w_full().gap(12.0).pl(38.0).items_stretch();
+        let mut detail = col()
+            .key("detail")
+            .w_full()
+            .gap(12.0)
+            .pl(38.0)
+            .items_stretch();
         for (i, m) in rules::claude_all(Some(u)).iter().enumerate() {
             detail = detail.child(meter(t, format!("detail-{i}"), m, now));
         }
@@ -603,20 +989,32 @@ fn claude_body(s: &State, t: &'static Tokens, target: &Target, usage: Option<&Va
         if !projects.is_empty() {
             foot = foot.child(small(t, format!("Used by: {}", projects.join(", "))));
         }
-        foot = foot.child(small(t, rules::format_checked(u["checkedAt"].as_f64().unwrap_or(now), now)));
+        foot = foot.child(small(
+            t,
+            rules::format_checked(u["checkedAt"].as_f64().unwrap_or(now), now),
+        ));
         out = out.child(detail.child(foot));
     }
     out
 }
 
 /// One account row.
-fn account_row(s: &State, t: &'static Tokens, p: Provider, account: &Value, layer: &mut Vec<El>) -> El {
+fn account_row(
+    s: &State,
+    t: &'static Tokens,
+    p: Provider,
+    account: &Value,
+    layer: &mut Vec<El>,
+) -> El {
     let c = &t.colors;
     let g = s.account_group(p);
     let id = account["id"].as_str().unwrap_or_default().to_owned();
     let name = account["name"].as_str().unwrap_or_default().to_owned();
     let usage = g.usage.get(&id);
-    let is_default = g.snapshot.as_ref().is_some_and(|snap| snap["defaultAccountId"] == json!(id));
+    let is_default = g
+        .snapshot
+        .as_ref()
+        .is_some_and(|snap| snap["defaultAccountId"] == json!(id));
     let projects = s.projects_by_account(p).remove(&id).unwrap_or_default();
     let signing = s.accounts_signing_in(&id);
     let readiness = Readiness::of(account, usage);
@@ -624,106 +1022,105 @@ fn account_row(s: &State, t: &'static Tokens, p: Provider, account: &Value, laye
         Provider::Claude => rules::claude_status(account, usage, signing, projects.len()),
         _ => rules::other_status(account, usage, &projects),
     };
-    let mut title = row().key("title").min_w(0.0).gap(6.0).items_center().child(text(name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+    let mut title = row().key("title").min_w(0.0).gap(6.0).items_center().child(
+        text(name.clone())
+            .font(sans(12.0, 500.0, 16.0))
+            .color(c.foreground)
+            .single_line()
+            .truncate()
+            .min_w(0.0),
+    );
     if is_default && rules::shows_default_pill(&name) {
-        title = title.child(text("Default").font(sans(10.0, 500.0, 12.0)).color(c.secondary_foreground).px(6.0).py(2.0).radius(4.0).fill(c.muted).key("default-pill"));
+        title = title.child(
+            text("Default")
+                .font(sans(10.0, 500.0, 12.0))
+                .color(c.secondary_foreground)
+                .px(6.0)
+                .py(2.0)
+                .radius(4.0)
+                .fill(c.muted)
+                .key("default-pill"),
+        );
     }
-    let meta_row = row().key("meta").min_w(0.0).gap(6.0).items_center().child(dot(t, tone)).child(text(meta).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
-    let who = col().key("who").min_w(0.0).gap(4.0).child(title).child(meta_row);
-    let target = Target { provider: p, id: id.clone(), name: name.clone() };
-    let menu = actions(s, t, &target, account["builtin"].as_bool() == Some(true), is_default, readiness, layer);
-    let line = row().key("line").w_full().gap(10.0).items_center().child(avatar(t, &name)).child(who.grow(1.0).min_w(0.0)).child(menu);
-    let out = col().key(format!("{}-account-{id}", p.id())).w_full().py(14.0).gap(10.0).items_stretch().border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.6)).child(line);
+    let meta_row = row()
+        .key("meta")
+        .min_w(0.0)
+        .gap(6.0)
+        .items_center()
+        .child(dot(t, tone))
+        .child(
+            text(meta)
+                .font(sans(11.0, 400.0, 15.0))
+                .color(c.muted_foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0),
+        );
+    let who = col()
+        .key("who")
+        .min_w(0.0)
+        .gap(4.0)
+        .child(title)
+        .child(meta_row);
+    let target = Target {
+        provider: p,
+        id: id.clone(),
+        name: name.clone(),
+    };
+    let menu = actions(
+        s,
+        t,
+        &target,
+        account["builtin"].as_bool() == Some(true),
+        is_default,
+        readiness,
+        layer,
+    );
+    let line = row()
+        .key("line")
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(avatar(t, &name))
+        .child(who.grow(1.0).min_w(0.0))
+        .child(menu);
+    let out = col()
+        .key(format!("{}-account-{id}", p.id()))
+        .w_full()
+        .py(14.0)
+        .gap(10.0)
+        .items_stretch()
+        .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.6))
+        .child(line);
     if p == Provider::Claude {
         return claude_body(s, t, &target, usage, tone, &projects, out);
     }
     let now = crate::editor_host::epoch_ms();
-    rules::meters(p, usage).iter().enumerate().fold(out, |out, (i, m)| out.child(meter(t, format!("meter-{i}"), m, now).pl(38.0)))
-}
-
-/// The automatic switching card, or the second-account hint (`AccountGroupFooter`).
-fn footer(t: &'static Tokens, p: Provider, count: usize, auto: bool, saving: bool) -> El {
-    let c = &t.colors;
-    if count >= 2 {
-        let switch = ui::base::Switch::new(auto).label("Switch accounts automatically").disabled(saving).build(t).key("auto-switch").on_press(move |s: &mut State| s.accounts_auto_switch(p, !auto));
-        let words = format!("When a chat reaches its account's limit, move it to another signed-in account. Off by default, because {}'s terms may not allow it.", p.company());
-        return card(t, &format!("{}-auto-switch-card", p.id()), vec![setting(t, &format!("{}-auto-switch", p.id()), "Switch accounts automatically", &words, Some(switch))]);
+    let mut out = rules::meters(p, usage)
+        .iter()
+        .enumerate()
+        .fold(out, |out, (i, m)| {
+            out.child(meter(t, format!("meter-{i}"), m, now).pl(38.0))
+        });
+    if p == Provider::Antigravity
+        && let Some(check) = usage::usage_check(
+            t,
+            &id,
+            &name,
+            usage,
+            readiness,
+            g.checking.contains(&id),
+            now,
+        )
+    {
+        out = out.child(check);
     }
-    row()
-        .key(format!("{}-second-account-hint", p.id()))
-        .pt(12.0)
-        .gap(8.0)
-        .items_start()
-        .child(rune::icon(glyph("KeyRound"), 12.0).color(c.muted_foreground).mt(2.0).a11y_hidden())
-        .child(text("Add a second account to keep work and personal apart.").font(sans(11.0, 400.0, 17.0)).color(c.muted_foreground).wrap())
-}
-
-/// `ProviderGroupHeader` and the group under it.
-fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El>) -> El {
-    let c = &t.colors;
-    let g = s.account_group(p);
-    let failed = !g.loading && (g.error.is_some() || g.snapshot.is_none());
-    let accounts: Vec<Value> = g.snapshot.as_ref().and_then(|snap| snap["accounts"].as_array().cloned()).unwrap_or_default();
-    let logo = row()
-        .size(20.0, 20.0)
-        .center()
-        .radius(6.0)
-        .fill(c.foreground.alpha(0.06))
-        .a11y_hidden()
-        .child(crate::agent_icons::view(s, t, &provider_data(p), 14.0));
-    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().flex_wrap().child(logo).child(text(p.heading()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"));
-    if g.snapshot.is_some() && !failed {
-        head = head.child(text(rules::count_text(accounts.len())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).key("count"));
-    }
-    head = head.child(rune::el().key("spacer").grow(1.0));
-    let checked = if p == Provider::Claude && !failed { rules::oldest_check(g.usage.values()) } else { None };
-    let status = if g.refreshing { Some("Updating…".to_owned()) } else { checked.map(|at| rules::format_checked(at, crate::editor_host::epoch_ms())) };
-    if let Some(words) = status {
-        head = head.child(text(words).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).key("checked"));
-    }
-    if p == Provider::Claude && !failed {
-        head = head.child(ui::quiet_icon_button(t, glyph("RefreshCw"), format!("Refresh {} usage", p.heading()), 24.0, 13.0).key("refresh").disabled(g.refreshing).on_press(move |s: &mut State| s.accounts_usage(p, true)));
-    }
-    if !failed {
-        head = head.child(Button::new("Add account").variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph("Plus")).build(t).key("add-account").on_press(move |s: &mut State| s.accounts_open_add(p)));
-    }
-    let out = col().key(format!("{}-accounts", p.id())).role("group").label(p.heading()).w_full().gap(12.0).items_stretch().child(head);
-    if g.loading {
-        return out.child(text(format!("Loading {} accounts…", p.name())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).key("loading"));
-    }
-    if failed {
-        let why = g.error.as_ref().map(|e| format!("{e}. ")).unwrap_or_default();
-        let words = col()
-            .key("words")
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(2.0)
-            .child(text(format!("{} accounts are not available right now", p.name())).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-            .child(text(format!("{why}Chats keep using the account they started with.")).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).wrap());
-        let retry = Button::new("Try again").variant(ButtonVariant::Outline).size(ButtonSize::Xs).icon(glyph("RotateCcw")).build(t).key("retry").on_press(move |s: &mut State| s.accounts_reload(p));
-        return out.child(row().key("failed").w_full().py(16.0).gap(12.0).items_center().child(rune::icon(glyph("WifiOff"), 16.0).color(c.muted_foreground).a11y_hidden()).child(words).child(retry));
-    }
-    let rows = accounts.iter().fold(col().key("rows").w_full().px(16.0).radius(8.0).fill(c.card).border(1.0, c.border).items_stretch(), |rows, a| rows.child(account_row(s, t, p, a, layer)));
-    let auto = g.snapshot.as_ref().and_then(|snap| snap["autoSwitch"].as_bool()).unwrap_or(false);
-    out.child(rows).child(footer(t, p, accounts.len(), auto, g.saving_auto))
-}
-
-/// The page.
-pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
-    let c = &t.colors;
-    let mut out: Vec<El> = Provider::ALL.iter().map(|p| provider_group(s, t, *p, layer)).collect();
-    out.push(
-        row()
-            .key("per-project-note")
-            .mt(24.0)
-            .gap(6.0)
-            .items_center()
-            .child(rune::icon(glyph("Info"), 12.0).color(c.muted_foreground).a11y_hidden())
-            .child(text("Choose an account per project in Project settings → Accounts.").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground)),
-    );
-    crate::settings_accounts_dialogs::dialogs(s, t, layer);
     out
 }
+
+#[path = "settings_accounts_usage.rs"]
+mod usage;
+pub use usage::page;
 
 #[cfg(test)]
 #[path = "settings_accounts_tests.rs"]

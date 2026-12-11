@@ -38,7 +38,11 @@ import {
   type PermissionRequestEvent,
   type PromptCompleteEvent
 } from '@/lib/acp-api'
-import { sanitizeNotificationText, shouldNotifyForTurnEnd } from '@/lib/chat-notify'
+import {
+  claimNotificationEventId,
+  sanitizeNotificationText,
+  shouldNotifyForTurnEnd
+} from '@/lib/chat-notify'
 import { logFrontendError } from '@/lib/log-api'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { sendDesktopNotification } from '@/lib/tauri-notification-api'
@@ -92,7 +96,7 @@ function chatNotificationTitle(sessionId: string): string {
 function notifyChatEvent(
   sessionId: string,
   body: string,
-  opts: { stopReason?: string } = {}
+  opts: { stopReason?: string; eventId?: string } = {}
 ): void {
   const state = useAcpStore.getState()
   // Entrance warm-ups (warm-pool prepared sessions) are not real chats.
@@ -104,12 +108,14 @@ function notifyChatEvent(
       ? shouldNotifyForTurnEnd({ pageHidden, sessionVisible, stopReason: opts.stopReason })
       : pageHidden || !sessionVisible
   if (!warranted) return
+  if (!claimNotificationEventId(opts.eventId)) return
 
   const title = sanitizeNotificationText(chatNotificationTitle(sessionId))
   try {
     // Delivery failure must never break the event stream; log durably.
     void Promise.resolve(
       sendDesktopNotification(title, sanitizeNotificationText(body), {
+        ...(opts.eventId ? { tag: opts.eventId } : {}),
         onClick: () => {
           // Bring the chat on screen in its own project (switching when it
           // belongs to another one) — the notification layer itself focuses
@@ -143,13 +149,16 @@ export function useChatNotifications(): void {
   useEffect(() => {
     const unsubscribers = [
       acpApi.onEvent<PromptCompleteEvent>(ACP_EVENTS.promptComplete, (e) => {
-        notifyChatEvent(e.sessionId, 'Agent finished', { stopReason: e.stopReason })
+        notifyChatEvent(e.sessionId, 'Agent finished', {
+          stopReason: e.stopReason,
+          eventId: e.turnId
+        })
       }),
       acpApi.onEvent<PermissionRequestEvent>(ACP_EVENTS.permissionRequest, (e) => {
-        notifyChatEvent(e.sessionId, 'Agent needs your approval')
+        notifyChatEvent(e.sessionId, 'Agent needs your approval', { eventId: e.requestId })
       }),
       acpApi.onEvent<AskUserQuestionEvent>(ACP_EVENTS.questionRequest, (e) => {
-        notifyChatEvent(e.sessionId, 'Agent asked a question')
+        notifyChatEvent(e.sessionId, 'Agent asked a question', { eventId: e.questionId })
       })
     ]
     return () => {

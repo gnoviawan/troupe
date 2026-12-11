@@ -26,6 +26,7 @@ describe('browser-session-store', () => {
       animationsPaused: false,
       pinsHidden: false,
       pendingAnnotations: [],
+      rulerGuides: [],
       loadError: null
     })
   })
@@ -55,6 +56,26 @@ describe('browser-session-store', () => {
       loading: false,
       agentControlled: true
     })
+  })
+
+  it('keeps ruler guides across same-document views and drops them on a new document', () => {
+    const store = useBrowserSessionStore.getState()
+    store.createTab(TAB, 'https://example.com/a')
+    const view = (url: string, epoch: number) =>
+      useBrowserSessionStore.getState().applyView({
+        tabId: TAB,
+        url,
+        title: '',
+        loading: false,
+        agentControlled: false,
+        epoch
+      })
+    view('https://example.com/a', 1)
+    store.setRulerGuides(TAB, [{ id: 'g1', axis: 'vertical', positionPx: 10, commented: false }])
+    view('https://example.com/a#section', 1)
+    expect(useBrowserSessionStore.getState().getTab(TAB)?.rulerGuides).toHaveLength(1)
+    view('https://example.com/a', 2)
+    expect(useBrowserSessionStore.getState().getTab(TAB)?.rulerGuides).toEqual([])
   })
 
   it('ignores a view of a tab this window does not show', () => {

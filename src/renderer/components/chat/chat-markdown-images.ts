@@ -212,13 +212,30 @@ export function remarkTermulMedia(): (tree: MarkdownNode) => void {
 const IMAGE_ONLY_BLOCK_RE = /^\s*(?:!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)\s*)+$/
 
 /**
+ * A link reference definition (`[id]: url`) at the start of a line. CommonMark
+ * lets the destination start on the next line (`[id]:` then the URL).
+ */
+const REFERENCE_DEFINITION_RE = /^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\S|\r?\n[ \t]*\S)/m
+
+/**
+ * Streamdown's block split, except that a document with a link reference
+ * definition stays one block. Streamdown parses each block on its own, so
+ * `[docs][d]` in one block could not see `[d]: url` in another and rendered
+ * as plain text. Documents without definitions keep their memoized blocks.
+ */
+export function parseMarkdownBlocksKeepingReferences(markdown: string): string[] {
+  if (REFERENCE_DEFINITION_RE.test(markdown)) return [markdown]
+  return parseMarkdownIntoBlocks(markdown)
+}
+
+/**
  * Streamdown renders each block separately while streaming, so consecutive
  * image-only blocks are joined here for `remarkTermulMedia` to see them as
  * one run.
  */
 export function parseChatMarkdownBlocks(markdown: string): string[] {
   const blocks: string[] = []
-  for (const block of parseMarkdownIntoBlocks(markdown)) {
+  for (const block of parseMarkdownBlocksKeepingReferences(markdown)) {
     const last = blocks.length - 1
     if (last >= 0 && IMAGE_ONLY_BLOCK_RE.test(block) && IMAGE_ONLY_BLOCK_RE.test(blocks[last])) {
       blocks[last] += block

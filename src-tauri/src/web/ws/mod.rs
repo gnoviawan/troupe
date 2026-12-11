@@ -71,11 +71,15 @@ mod chat_reads;
 mod claude_accounts;
 mod codex_accounts;
 mod commands;
+mod connect;
+mod devices;
+mod push;
 mod dispatch;
 mod import_session;
 mod lifecycle;
 mod listeners;
 mod mcp_catalog;
+mod pairing;
 mod projects;
 mod prompts;
 mod relay;
@@ -97,10 +101,13 @@ use chat_reads::*;
 use claude_accounts::*;
 use codex_accounts::*;
 use commands::*;
+use connect::*;
+use devices::*;
 use dispatch::*;
 use import_session::*;
 use lifecycle::*;
 use listeners::*;
+use pairing::*;
 use projects::*;
 use prompts::*;
 use relay::*;
@@ -698,11 +705,15 @@ pub(crate) mod harness;
 #[cfg(test)]
 mod host_local_tests;
 #[cfg(test)]
+mod host_local_signed_tests;
+#[cfg(test)]
 mod host_ticket_route_tests;
 #[cfg(test)]
 mod mcp_install_route_tests;
 #[cfg(test)]
 mod list_sessions_tests;
+#[cfg(test)]
+mod pairing_peer_tests;
 #[cfg(test)]
 mod pending_permission_tests;
 #[cfg(test)]
@@ -721,3 +732,5 @@ mod spawn_rejection_tests;
 mod ssh_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod push_tests;

@@ -7,6 +7,7 @@
 //! call to its `/github/*` route and answers with [`Event::Reply`]. A task without a parent
 //! ends with [`Effect::Settled`], carrying the write's `IpcResult` (`None` for a read).
 
+pub mod handoff;
 mod types;
 
 use std::collections::{BTreeMap, HashMap};

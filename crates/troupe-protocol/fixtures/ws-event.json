@@ -1,4 +1,17 @@
 {
+  "authChallenge": {
+    "sid": null,
+    "seq": 0,
+    "type": "authChallenge",
+    "payload": {
+      "version": 2,
+      "hostId": "host",
+      "publicSpki": "key",
+      "nonce": "nonce",
+      "expiresAt": 30000,
+      "carrier": "ws"
+    }
+  },
   "agent_switch": {
     "sid": "sess-b9ac9edb",
     "seq": 64,
@@ -360,6 +373,41 @@
           "text": "[DOCK] [USAGE] [ASK:permission] [DURATION:3] record fixtures"
         }
       ]
+    }
+  },
+  "device.paired": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.paired",
+    "payload": {
+      "device": {
+        "id": "device-new",
+        "name": "Alice phone",
+        "platform": "ios",
+        "firstSeen": 1000,
+        "lastSeen": 1000,
+        "access": "view-only",
+        "approval": "pending",
+        "revoked": false
+      },
+      "approvalCode": "123456"
+    }
+  },
+  "device.approved": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.approved",
+    "payload": {
+      "deviceId": "device-pending",
+      "access": "full-control"
+    }
+  },
+  "device.revoked": {
+    "sid": null,
+    "seq": 0,
+    "type": "device.revoked",
+    "payload": {
+      "deviceId": "device-a"
     }
   }
 }

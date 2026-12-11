@@ -43,6 +43,7 @@ import type {
   ModeUpdateEvent,
   PermissionOption,
   PermissionRequestEvent,
+  PermissionResolvedEvent,
   PlanEntry,
   PlanUpdateEvent,
   ProbeStatus,
@@ -94,7 +95,13 @@ export type AgentSignInPrompt =
    * (spec-acp-terminal-auth). The user signs in on their own device and
    * pastes the failed localhost redirect back.
    */
-  | { kind: 'browser'; url: string }
+  | {
+      kind: 'browser'
+      url: string
+      /** The agent opened `url` itself (see `BrowserOpenRequestEvent.agentOpened`). */
+      agentOpened?: boolean
+      agentName?: string
+    }
   /**
    * The agent asked the user to visit `url` and follow `message`, which
    * carries a device code (Codex "ChatGPT (device code)"). The host holds the
@@ -1169,6 +1176,7 @@ export interface AcpState {
   _onSessionInfoUpdate: (e: SessionInfoUpdateEvent) => void
   _onUsageUpdate: (e: UsageUpdateEvent) => void
   _onPermissionRequest: (e: PermissionRequestEvent, eventSeq?: number) => void
+  _onPermissionResolved: (e: PermissionResolvedEvent) => void
   _onQuestionRequest: (e: AskUserQuestionEvent, eventSeq?: number) => void
   _onQuestionCancelled: (e: QuestionCancelledEvent) => void
   _onElicitationRequest: (e: ElicitationRequestEvent, eventSeq?: number) => void

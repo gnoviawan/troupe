@@ -5,12 +5,12 @@
 
 use std::collections::VecDeque;
 
-use model::projects::Event as ProjectEvent;
 use model::working_copies::{BusyKind, busy_copy};
 use rune::El;
 use serde_json::Value;
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
+use ui::overlay::toast::ToastKind;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 
 use crate::State;
@@ -82,6 +82,31 @@ impl State {
         });
     }
 
+    /// `projectRegistryApi.restore`: `update_project { isArchived: false }`. Unlike archive
+    /// and delete, a refusal is only reported; React has no busy-cascade path for restore.
+    pub(crate) fn restore_project(&mut self, project_id: &str) {
+        log::info!("[projects] restore sent");
+        self.call(
+            WsRequestType::UpdateProject,
+            serde_json::json!({ "projectId": project_id, "isArchived": false }),
+            Pending::RestoreProject(project_id.to_owned()),
+        );
+    }
+
+    pub(crate) fn project_restored(&mut self, project_id: &str, result: Result<Option<Value>, WsError>) {
+        match result {
+            Ok(_) => {
+                log::info!("[projects] restore done");
+                self.group_import_restored(project_id);
+            }
+            Err(e) => {
+                log::warn!("[projects] restore failed: {}", e.code);
+                self.group_import_restore_failed(project_id);
+                self.toasts.push(self.now, ToastKind::Error, format!("Could not restore the project: {}", e.message), None);
+            }
+        }
+    }
+
     /// A project command's reply. `resent` names the request whose cascade resend the
     /// dialog's Confirm sent.
     pub(crate) fn project_command_replied(&mut self, command: ProjectCommand, resent: Option<u64>, result: Result<Option<Value>, WsError>) {
@@ -95,7 +120,7 @@ impl State {
                 log::info!("[projects] {:?} done", command.kind);
                 // The host dropped it; what this device kept for it goes too.
                 if command.kind == BusyKind::Delete {
-                    self.projects_step(ProjectEvent::ForgetProjectPrefs(command.project_id.clone()));
+                    self.forget_project_secrets(&command.project_id);
                 }
             }
             Err(e) if e.code == PROJECT_BUSY_CODE => {

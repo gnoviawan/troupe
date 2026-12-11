@@ -27,7 +27,7 @@ export function handoffActions(
   const { pr, item } = detail
   if (!pr) {
     return [
-      { action: 'start', label: 'Start', writes: true, blockedReason: noWorktree },
+      { action: 'start', label: 'Start working', writes: true, blockedReason: noWorktree },
       { action: 'ask', label: 'Ask', writes: false, blockedReason: null }
     ]
   }

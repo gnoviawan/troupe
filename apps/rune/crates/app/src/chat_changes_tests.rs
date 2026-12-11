@@ -114,7 +114,8 @@ fn the_visible_chat_reads_its_folder_and_again_after_its_tools_change() {
     rt.state.chat_changes_tick();
     assert!(rt.state.git.unsent.is_empty(), "nothing changed: no second read");
     rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
-    let due = rt.state.chat_changes_tick().expect("a debounced read");
+    let (_, due) = rt.state.chat_changes_tick();
+    let due = due.expect("a debounced read");
     assert!(rt.state.git.unsent.is_empty());
     rt.state.now = due;
     rt.state.chat_changes_tick();
@@ -124,7 +125,7 @@ fn the_visible_chat_reads_its_folder_and_again_after_its_tools_change() {
 fn select(rt: &mut Runtime<State>, text: &str) {
     let context = Context { text: text.into(), language: Some("rust".into()) };
     rt.update_if(|s, _| {
-        s.transcript_selected(CHAT, Some(ui::chat::Selected { context: context.clone(), dragging: false }));
+        s.transcript_selected(CHAT, Some(ui::chat::Selected { context: context.clone(), dragging: false, source: None }));
         true
     });
     settle(rt);
@@ -288,7 +289,8 @@ fn the_changes_skeleton_waits_400_ms_into_the_first_read() {
     rt.state.git.cache.bump_status_revision();
     assert!(rt.state.chat_changes(CHAT).expect("a view").first_read);
     rt.state.now = 10.0;
-    let due = rt.state.chat_changes_tick().expect("a wake for the skeleton");
+    let (_, due) = rt.state.chat_changes_tick();
+    let due = due.expect("a wake for the skeleton");
     assert!((due - 10.4).abs() < 1e-9, "due {due}");
     assert!(!rt.state.changes_skeleton_shown(CHAT), "no skeleton before 400 ms");
     rt.state.now = 10.39;
@@ -297,4 +299,115 @@ fn the_changes_skeleton_waits_400_ms_into_the_first_read() {
     rt.state.now = 10.4;
     rt.state.chat_changes_tick();
     assert!(rt.state.changes_skeleton_shown(CHAT), "the skeleton shows after 400 ms");
+}
+
+#[test]
+fn save_to_notes_keeps_the_excerpt_and_its_source_and_shows_the_notes_panel() {
+    let mut rt = changed_chat();
+    let source = ui::chat::SelectionSource { message_id: "m1".into(), sender: "agent".into(), label: "Agent".into(), turn_id: None };
+    let context = Context { text: "two files".into(), language: None };
+    rt.update_if(|s, _| {
+        // The layout record has loaded, so the panel switch is kept.
+        s.layout.status = model::shell_layout::Status::Ready;
+        s.transcript_selected(CHAT, Some(ui::chat::Selected { context: context.clone(), dragging: false, source: Some(source.clone()) }));
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.update_if(|s, tx| s.save_selection_note(tx)));
+    let notes = rt.state.notes_of(CHAT).to_vec();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].excerpt.as_deref(), Some("two files"));
+    assert_eq!(notes[0].source_message_id.as_deref(), Some("m1"));
+    assert_eq!(notes[0].source_author.as_deref(), Some("Agent"));
+    assert!(rt.state.chat.selection.held.is_none());
+    let layout = &rt.state.layout.record;
+    assert_eq!(layout.last_column_tab_by_project.get("p-a"), Some(&model::shell_layout::Tab::Notes));
+    assert!(layout.side_panel_visible, "the desktop shell opens the Notes panel");
+    settle(&mut rt);
+    assert!(present(&rt, &format!("note-rail-dot-{}", notes[0].id)), "a live excerpt gets a minimap dot");
+}
+
+#[test]
+fn a_checklist_item_toggles_in_the_note_body() {
+    let mut rt = changed_chat();
+    rt.update_if(|s, _| {
+        *s.chat.notes.draft_mut(CHAT) = rune::TextEdit::new("todo\n- [ ] ship it");
+        s.submit_note(CHAT);
+        true
+    });
+    let id = rt.state.notes_of(CHAT)[0].id.clone();
+    rt.update_if(|s, _| {
+        s.note_toggle_item(CHAT, &id, 1);
+        true
+    });
+    assert_eq!(rt.state.notes_of(CHAT)[0].comment, "todo\n- [x] ship it");
+    rt.update_if(|s, _| {
+        s.note_toggle_item(CHAT, &id, 0);
+        true
+    });
+    assert_eq!(rt.state.notes_of(CHAT)[0].comment, "todo\n- [x] ship it", "a prose line is left alone");
+}
+
+/// The reads sent since the last call; writes stay queued.
+fn reads(s: &mut State) -> Vec<String> {
+    let (writes, reads) = std::mem::take(&mut s.git.unsent).into_iter().partition(|(_, r)| r.path == "/git/discard");
+    s.git.unsent = writes;
+    reads.into_iter().map(|(_, r)| r.path).collect()
+}
+
+/// `useGitChangedFiles` reads through the git status store, which holds reads while a write
+/// runs: a turn ending during Unstage all reads the chat's folder once the write settles.
+#[test]
+fn the_chats_folder_read_waits_for_a_git_write_to_settle() {
+    let mut rt = changed_chat();
+    rt.state.status = client::link::Status::Live;
+    rt.state.git.unsent.clear();
+    rt.state.git.mutating = true;
+    rt.state.chat_changes_tick();
+    assert_eq!(reads(&mut rt.state), Vec::<String>::new(), "no first read during the write");
+    rt.state.git.mutating = false;
+    rt.state.chat_changes_tick();
+    assert!(reads(&mut rt.state).iter().any(|p| p == "/git/status"));
+    // The debounced read after the turn's tools change waits as well.
+    rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
+    let (_, due) = rt.state.chat_changes_tick();
+    rt.state.now = due.expect("a debounced read");
+    rt.state.git.mutating = true;
+    rt.state.chat_changes_tick();
+    assert_eq!(reads(&mut rt.state), Vec::<String>::new(), "no debounced read during the write");
+    rt.state.git.mutating = false;
+    rt.state.chat_changes_tick();
+    assert!(reads(&mut rt.state).iter().any(|p| p == "/git/status"));
+}
+
+/// Discard all is a git write like the panel's: it marks one running until it settles, so
+/// no read slips in between its files, and it waits for another write to end first.
+#[test]
+fn discard_all_marks_a_git_write_until_it_settles() {
+    let mut rt = changed_chat();
+    rt.state.status = client::link::Status::Live;
+    rt.state.chat_changes_tick();
+    rt.state.git.unsent.clear();
+    rt.state.git.mutating = true;
+    rt.state.discard_chat_changes(CHAT);
+    assert!(rt.state.git.unsent.is_empty(), "no discard while another write runs");
+    rt.state.git.mutating = false;
+    rt.state.discard_chat_changes(CHAT);
+    assert!(rt.state.git.mutating, "the discard marks a write as running");
+    rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
+    let (_, due) = rt.state.chat_changes_tick();
+    rt.state.now = due.expect("a debounced read");
+    rt.state.chat_changes_tick();
+    assert_eq!(reads(&mut rt.state), Vec::<String>::new(), "no read during the discard");
+    let discards: Vec<_> = rt.state.git.unsent.drain(..).collect();
+    assert!(!discards.is_empty(), "a discard write goes out");
+    for (task, _) in discards {
+        rt.state.git_replied(task, Ok(serde_json::Value::Null));
+    }
+    while let Some((task, _)) = rt.state.git.unsent.first().cloned() {
+        rt.state.git.unsent.remove(0);
+        rt.state.git_replied(task, Ok(serde_json::Value::Null));
+    }
+    assert!(!rt.state.git.mutating, "the settle clears it");
+    assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Idle);
 }

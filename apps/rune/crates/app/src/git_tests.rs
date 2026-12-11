@@ -6,7 +6,7 @@ use crate::git::*;
 use crate::tests::{connected, projects_frame, read_reply};
 
 /// A live state on project alpha (`/w/alpha`), with the first refresh's calls answered.
-fn on_alpha() -> State {
+pub(crate) fn on_alpha() -> State {
     let mut s = connected();
     s.apply(read_reply(2, Value::Null));
     s.apply(read_reply(3, Value::Null));
@@ -26,7 +26,7 @@ fn sent(s: &mut State) -> Vec<String> {
 }
 
 /// Answers every call in flight with `answer(path)`, until none is left.
-fn answer_all(s: &mut State, answer: impl Fn(&str) -> Value) -> Vec<String> {
+pub(crate) fn answer_all(s: &mut State, answer: impl Fn(&str) -> Value) -> Vec<String> {
     let mut paths = Vec::new();
     while !s.git.unsent.is_empty() {
         let calls = std::mem::take(&mut s.git.unsent);
@@ -39,10 +39,10 @@ fn answer_all(s: &mut State, answer: impl Fn(&str) -> Value) -> Vec<String> {
     paths
 }
 
-const TWO_HUNK_DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n ctx1\n-old one\n+new one\n@@ -10,2 +11,2 @@\n ctx2\n-old two\n+new two\n";
+pub(crate) const TWO_HUNK_DIFF: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n ctx1\n-old one\n+new one\n@@ -10,2 +11,2 @@\n ctx2\n-old two\n+new two\n";
 
 /// A rendered workspace with `src/a.rs`'s diff open and answered.
-fn runtime_with_diff(diff: &str, staged: bool) -> Runtime<State> {
+pub(crate) fn runtime_with_diff(diff: &str, staged: bool) -> Runtime<State> {
     let mut rt = crate::tests::runtime_at((1280.0, 800.0));
     for call in 7..=10 {
         rt.state.apply(read_reply(call, Value::Null));
@@ -74,7 +74,7 @@ fn hunk_keys(rt: &Runtime<State>) -> Vec<String> {
     keys
 }
 
-fn take_hunk_write(rt: &mut Runtime<State>, path: &str) -> (u64, String, Option<String>) {
+pub(crate) fn take_hunk_write(rt: &mut Runtime<State>, path: &str) -> (u64, String, Option<String>) {
     let at = rt.state.git.unsent.iter().position(|(_, route)| route.path == path).unwrap_or_else(|| panic!("a {path} write"));
     let (task, route) = rt.state.git.unsent.remove(at);
     let patch = route.body.clone().expect("a hunk patch body")["hunkPatch"].as_str().expect("a text patch").to_owned();
@@ -85,7 +85,7 @@ fn context(branch: &str, staged: u32) -> Value {
     json!({ "branch": branch, "hasUpstream": true, "ahead": 0, "behind": 0, "stagedCount": staged, "hasHead": true, "lastSubject": "last", "lastBody": "" })
 }
 
-fn host(path: &str) -> Value {
+pub(crate) fn host(path: &str) -> Value {
     match path {
         "/git/status" => json!([{ "path": "src/a.rs", "status": "modified", "staged": false }, { "path": "b.md", "status": "untracked", "staged": false }]),
         "/git/commit-context" => context("feature/login", 1),
@@ -127,7 +127,7 @@ fn the_poll_rereads_after_30_seconds_only() {
 fn staging_a_row_posts_the_stage_then_refreshes() {
     let mut s = on_alpha();
     answer_all(&mut s, host);
-    s.git_stage("/w/alpha".into(), vec!["src/a.rs".into()]);
+    s.git_index(true, "/w/alpha".into(), vec!["src/a.rs".into()], None);
     assert!(s.git.mutating);
     let paths = answer_all(&mut s, host);
     assert_eq!(paths[..2], ["/git/stage".to_owned(), "/git/status".to_owned()]);
@@ -384,11 +384,27 @@ fn a_partly_staged_file_lights_only_the_side_shown() {
         p => host(p),
     });
     s.git_open_diff("src/a.rs".into(), false);
-    use crate::git_view::row_state;
+    use crate::git_change_list::{PANEL, row_state};
     use ui::git::RowState;
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", false), RowState::Active);
-    assert_eq!(row_state(&s, "/w/alpha", "src/a.rs", true), RowState::Idle, "the staged row stays unlit");
-    assert_eq!(row_state(&s, "/w/other", "src/a.rs", false), RowState::Idle, "another working copy's row stays unlit");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", false), RowState::Active);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", true), RowState::Idle, "the staged row stays unlit");
+    assert_eq!(row_state(&s, PANEL, "/w/other", "src/a.rs", false), RowState::Idle, "another working copy's row stays unlit");
+}
+
+#[test]
+fn a_multi_selected_row_lights_as_selected_under_the_open_diffs_row() {
+    use crate::git_change_list::{PANEL, row_state};
+    use model::git::selection::ClickMods;
+    use ui::git::RowState;
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    let rows = vec!["src/a.rs".to_owned(), "b.md".to_owned()];
+    s.git_click_row(PANEL, "/w/alpha", "src/a.rs", false, &rows, ClickMods::default());
+    s.git_click_row(PANEL, "/w/alpha", "b.md", false, &rows, ClickMods { shift: true, toggle: false });
+    s.git_open_diff("b.md".into(), false);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", false), RowState::Selected);
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "b.md", false), RowState::Active, "the open diff's row keeps the solid fill");
+    assert_eq!(row_state(&s, PANEL, "/w/alpha", "src/a.rs", true), RowState::Idle, "the other section is not selected");
 }
 
 #[test]
@@ -422,7 +438,7 @@ fn a_git_tab_on_a_worktree_reads_and_writes_its_own_working_copy() {
         p => host(p),
     });
     assert!(s.git.cache.statuses("/w/alpha-wt").iter().any(|f| f.path == "wt.rs"));
-    s.git_stage("/w/alpha-wt".into(), vec!["wt.rs".into()]);
+    s.git_index(true, "/w/alpha-wt".into(), vec!["wt.rs".into()], None);
     let stage = s.git.unsent.iter().find(|(_, r)| r.path == "/git/stage").map(|(_, r)| format!("{:?}", r.body)).expect("a stage call");
     assert!(stage.contains("/w/alpha-wt"), "the stage goes to the tab's working copy");
 }
@@ -547,4 +563,254 @@ fn a_commit_from_a_slash_spelled_panel_folder_is_not_taken_as_stale() {
     s.git_commit_in("/w/alpha/", false);
     assert!(s.git.unsent.iter().any(|(_, r)| r.path == "/git/commit"), "the panel's draft commits");
     assert_eq!(s.git.summary.text, "fix");
+}
+
+/// The Changes and Git tab filters key their input itself, so a right-click on it opens the
+/// text field menu (a wrapper's key would leave the picked input unkeyed and open none).
+#[test]
+fn a_right_click_on_the_changes_filters_opens_the_text_field_menu() {
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, host);
+    rt.state.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
+    rt.invalidate();
+    rt.frame(0.05);
+    rt.frame(0.066);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    let tab = model::workspace::leaves(rt.state.workspace.root())
+        .into_iter()
+        .flat_map(|l| l.tabs.iter())
+        .find_map(|t| match t {
+            model::workspace::Tab::Git { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("a Git tab");
+    for (i, key) in ["git-filter".to_owned(), format!("git-tab-{tab}-filter")].iter().map(String::as_str).enumerate() {
+        ui::overlay::text_menu::close();
+        rt.invalidate();
+        rt.frame(0.1 + i as f64);
+        let (_, y) = rt.find(key).unwrap_or_else(|| panic!("{key} on screen"));
+        let left = rt.presented(key).expect("drawn").0[0];
+        // Over the search icon on the field's left inset: the press still lands on the field.
+        let x = left + 16.0;
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.2 + i as f64);
+        rt.frame(0.3 + i as f64);
+        assert!(crate::tests::present(&rt, &menu), "{key} opens the menu");
+    }
+    ui::overlay::text_menu::close();
+}
+
+/// `unstageFiles` awaits each path before the next and refreshes once after: no read lands
+/// between the writes, where a `git diff` would race the next write for `.git/index.lock`.
+#[test]
+fn unstage_all_sends_no_read_between_its_writes() {
+    let staged = |path: &str| match path {
+        "/git/status" => json!([{ "path": "src/a.rs", "status": "modified", "staged": true }, { "path": "b.md", "status": "added", "staged": true }]),
+        p => host(p),
+    };
+    let mut s = on_alpha();
+    answer_all(&mut s, staged);
+    s.git_open_diff("src/a.rs".into(), true);
+    s.git_tick();
+    answer_all(&mut s, |p| if p == "/git/diff" { json!("diff --git a/src/a.rs b/src/a.rs\n") } else { staged(p) });
+    s.git_index(false, "/w/alpha".into(), vec!["src/a.rs".into(), "b.md".into()], None);
+    // Every route in the order it was sent, up to the second write.
+    let (mut order, mut pending) = (Vec::new(), std::collections::VecDeque::new());
+    loop {
+        for (task, route) in s.git.unsent.drain(..) {
+            order.push(route.path.clone());
+            pending.push_back((task, route.path));
+        }
+        if order.iter().filter(|p| *p == "/git/unstage").count() == 2 {
+            break;
+        }
+        let (task, path) = pending.pop_front().expect("a call in flight");
+        s.git_replied(task, Ok(staged(&path)));
+        // A frame between replies, with the poll due as well.
+        s.now += 31.0;
+        s.git_tick();
+    }
+    assert_eq!(order, ["/git/unstage", "/git/unstage"], "nothing between the writes");
+    for (task, path) in pending {
+        s.git_replied(task, Ok(staged(&path)));
+    }
+    let rest = answer_all(&mut s, staged);
+    assert_eq!(rest.first().map(String::as_str), Some("/git/status"), "{rest:?}");
+    assert!(!s.git.mutating);
+    s.git_tick();
+    assert!(s.git.unsent.iter().any(|(_, r)| r.path == "/git/diff"), "the open diff reads again once the batch settles");
+}
+
+/// `StashMenu`'s `DropdownMenuSub`: the stash row opens Apply / Pop / Drop beside it.
+#[test]
+fn a_stash_row_opens_its_apply_pop_and_drop_submenu() {
+    let stashed = |path: &str| match path {
+        p if p.starts_with("/git/stash-list") => json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first" }, { "index": 1, "name": "stash@{1}", "message": "WIP on main: second" }]),
+        p => host(p),
+    };
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, stashed);
+    rt.invalidate();
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    crate::tests::tap(&mut rt, "git-stash-button");
+    assert!(rt.state.overlays.is_open(STASH_MENU));
+    // Stash changes, the separator, the label, then stash@{0} and stash@{1}.
+    crate::tests::tap(&mut rt, "git-stash-menu-item3");
+    assert!(crate::tests::present(&rt, "git-stash-menu-0-menu"), "stash@{{0}}'s actions open");
+    crate::tests::tap(&mut rt, "git-stash-menu-item4");
+    assert!(crate::tests::present(&rt, "git-stash-menu-1-menu"), "stash@{{1}}'s actions open");
+    assert!(!crate::tests::present(&rt, "git-stash-menu-0-menu"), "one stash's actions at a time");
+    // Apply, Pop, the separator, Drop.
+    crate::tests::tap(&mut rt, "git-stash-menu-1-item3");
+    assert!(!rt.state.overlays.is_open(STASH_MENU), "an action closes the menu");
+    let (_, route) = rt.state.git.unsent.first().cloned().expect("a stash write");
+    assert_eq!(route.path, "/git/stash-drop");
+    assert_eq!(route.body.unwrap()["index"], 1);
+}
+
+/// `useColumnWorkingCopy`: the Changes panel reads the switcher's worktree pick, while the
+/// project keeps its own folder's branch (`useProjectGitBranch`).
+#[test]
+fn picking_a_worktree_moves_the_changes_panel_to_it() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.git_tick();
+    assert_eq!(s.active_project().unwrap().client.git_branch.as_deref(), Some("feature/login"));
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "chat/3c913d1e", "path": WT, "createdAt": "2026-12-10T00:00:00Z" })).unwrap()]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), WT.into());
+    assert_eq!(s.git_cwd().as_deref(), Some(WT));
+    s.git_tick();
+    let bodies: Vec<String> = s.git.unsent.iter().filter(|(_, r)| r.path == "/git/status").map(|(_, r)| format!("{:?}", r.body)).collect();
+    assert!(bodies.iter().any(|b| b.contains(WT)), "the worktree's status is read: {bodies:?}");
+    while !s.git.unsent.is_empty() {
+        for (task, route) in std::mem::take(&mut s.git.unsent) {
+            let in_worktree = format!("{:?}", route.body).contains(WT);
+            let reply = if route.path == "/git/commit-context" && in_worktree { context("chat/3c913d1e", 0) } else { host(&route.path) };
+            s.git_replied(task, Ok(reply));
+        }
+    }
+    s.git_tick();
+    assert_eq!(s.git.cache.commit_context(WT).and_then(|c| c.branch.clone()).as_deref(), Some("chat/3c913d1e"), "the panel commits to the worktree's branch");
+    assert_eq!(s.active_project().unwrap().client.git_branch.as_deref(), Some("feature/login"), "the project keeps its folder's branch");
+}
+
+/// `git_stash` does nothing while a commit message generates, so its actions are off then too.
+#[test]
+fn stash_actions_stay_off_while_a_message_generates() {
+    let stashed = |path: &str| match path {
+        p if p.starts_with("/git/stash-list") => json!([{ "index": 0, "name": "stash@{0}", "message": "WIP on main: first" }]),
+        p => host(p),
+    };
+    let mut rt = crate::tests::runtime_at((1280.0, 800.0));
+    for call in 7..=10 {
+        rt.state.apply(read_reply(call, Value::Null));
+    }
+    rt.state.now = 1.0;
+    rt.state.git_tick();
+    answer_all(&mut rt.state, stashed);
+    rt.invalidate();
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "tool-strip-changes");
+    crate::tests::tap(&mut rt, "git-stash-button");
+    crate::tests::tap(&mut rt, "git-stash-menu-item3");
+    assert!(crate::tests::present(&rt, "git-stash-menu-0-menu"));
+    rt.state.git.generating = true;
+    rt.invalidate();
+    rt.frame(0.5);
+    crate::tests::tap(&mut rt, "git-stash-menu-0-item3");
+    assert!(rt.state.overlays.is_open(STASH_MENU), "a disabled Drop leaves the menu open");
+    assert!(rt.state.git.unsent.iter().all(|(_, r)| !r.path.starts_with("/git/stash-")), "no stash write");
+}
+
+fn pick_worktree(s: &mut State, wt: &str) {
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "chat/3c913d1e", "path": wt, "createdAt": "" })).unwrap()]);
+    s.layout.record.worktree_pick_by_project.insert("p-a".into(), wt.into());
+}
+
+/// `useProjectGitBranch` keeps polling the project folder while the panel shows a worktree.
+#[test]
+fn the_project_folder_branch_polls_while_a_worktree_is_picked() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    pick_worktree(&mut s, WT);
+    s.git_tick();
+    answer_all(&mut s, host);
+    s.now += 31.0;
+    s.git_tick();
+    let folder_reads = s.git.unsent.iter().filter(|(_, r)| r.path == "/git/commit-context" && r.body.as_ref().and_then(|b| b["cwd"].as_str()) == Some("/w/alpha")).count();
+    assert_eq!(folder_reads, 1, "{:?}", s.git.unsent.iter().map(|(_, r)| (&r.path, &r.body)).collect::<Vec<_>>());
+}
+
+/// A worktree picked during a git write resets the commit box then, not after the write, so
+/// a summary typed meanwhile stays.
+#[test]
+fn a_summary_typed_during_a_write_survives_the_write_settling() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.git.mutating = true;
+    pick_worktree(&mut s, WT);
+    s.git_tick();
+    assert!(s.git.unsent.is_empty(), "no read during the write");
+    s.git.summary = rune::TextEdit::new("wip");
+    s.git.mutating = false;
+    s.git_tick();
+    assert_eq!(s.git.summary.text, "wip");
+}
+
+/// Each `GitPanel` holds its own message (`use-git-actions`' `useState`): a Git tab's on a
+/// worktree survives the Side panel moving onto that worktree and off it again.
+#[test]
+fn a_worktree_tabs_message_survives_the_panel_moving_onto_its_worktree_and_back() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.workspace.step(model::workspace::Event::AddGitTab(WT.into(), None));
+    s.git_tick();
+    answer_all(&mut s, host);
+    *s.git_draft_mut(WT).0 = rune::TextEdit::new("tab message");
+    assert_eq!(s.git_summary(WT).text, "tab message");
+    pick_worktree(&mut s, WT);
+    s.git_tick();
+    assert_eq!(s.git_summary(WT).text, "tab message", "the panel moved onto the tab's worktree");
+    s.layout.record.worktree_pick_by_project.remove("p-a");
+    s.git_tick();
+    assert_eq!(s.git_summary(WT).text, "tab message", "the panel moved off it again");
+}
+
+/// `branchSwitch` ends in `reconcileWorktreeOwnerOf`: a checkout inside a listed worktree
+/// re-lists its project's worktrees, so the composer foot shows the new branch now.
+#[test]
+fn a_branch_switch_in_a_worktree_relists_its_projects_worktrees() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    pick_worktree(&mut s, WT);
+    s.worktrees.sent.clear();
+    s.git_switch_branch(WT.into(), "main".into());
+    answer_all(&mut s, |p| if p == "/git/status" { json!([]) } else { host(p) });
+    let lists: Vec<_> = s.worktrees.sent.iter().filter(|r| r.path == "/worktree/list").map(|r| r.body.clone()).collect();
+    assert_eq!(lists, [Some(json!({ "projectPath": "/w/alpha" }))]);
+    // A switch in the project's own folder is no worktree's: nothing re-lists.
+    s.worktrees.sent.clear();
+    s.git_switch_branch("/w/alpha".into(), "main".into());
+    answer_all(&mut s, |p| if p == "/git/status" { json!([]) } else { host(p) });
+    assert!(s.worktrees.sent.iter().all(|r| r.path != "/worktree/list"), "{:?}", s.worktrees.sent);
 }

@@ -10,6 +10,12 @@
  * reconnects once the host answers.
  */
 
+import {
+  canUseDeviceSession,
+  getCachedDeviceSession,
+  hasStoredDeviceCredential
+} from '../device-session'
+import { serverBase } from '../ipc/http'
 import { authHeader } from '../web-auth-token'
 
 /** WebSocket close code the host sends when it stops (`CLOSE_GOING_AWAY`). */
@@ -18,18 +24,37 @@ export const HOST_GOING_AWAY_CLOSE_CODE = 1001
 /** Cadence of the slow health probe while the host is offline. */
 export const HOST_OFFLINE_PROBE_INTERVAL_MS = 15_000
 
+/**
+ * Cadence of the fast health probe during the first
+ * `INITIAL_UNREACHABLE_BUDGET_MS` of an outage — a routine restart (SIGTERM →
+ * `Close(1001)`, or a refused connect while the service restarts) typically
+ * finishes inside that window, and the client must catch it the moment
+ * `/health` answers instead of waiting out a slow probe or the growing
+ * socket backoff.
+ */
+export const HOST_OFFLINE_FAST_PROBE_INTERVAL_MS = 1_500
+
 /** Budget of one health request. */
 export const HOST_OFFLINE_PROBE_TIMEOUT_MS = 5_000
 
 /** Ask the host `GET /health`. True when it answers with a 2xx status. */
-export async function probeHostHealth(): Promise<boolean> {
-  if (typeof window === 'undefined' || typeof fetch !== 'function') return false
+export async function probeHostHealth(baseUrl?: string | null): Promise<boolean> {
+  if (typeof fetch !== 'function') return false
+  const origin = baseUrl ?? serverBase()
+  if (!origin) return false
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HOST_OFFLINE_PROBE_TIMEOUT_MS)
   try {
-    const res = await fetch(`${window.location.origin}/health`, {
+    let headers: Record<string, string> | undefined
+    if (canUseDeviceSession() && (await hasStoredDeviceCredential())) {
+      const cached = getCachedDeviceSession(undefined, origin)
+      headers = cached ? { Authorization: `Bearer ${cached}` } : undefined
+    } else {
+      headers = authHeader(origin)
+    }
+    const res = await fetch(`${origin}/health`, {
       method: 'GET',
-      headers: authHeader(),
+      ...(headers ? { headers } : {}),
       cache: 'no-store',
       signal: controller.signal
     })
@@ -55,7 +80,8 @@ export class HostOfflineMonitor {
 
   constructor(
     private readonly onOnline: () => void,
-    private readonly intervalMs = HOST_OFFLINE_PROBE_INTERVAL_MS
+    private readonly intervalMs: number | (() => number) = HOST_OFFLINE_PROBE_INTERVAL_MS,
+    private readonly probeHealth: () => Promise<boolean> = () => probeHostHealth()
   ) {}
 
   get active(): boolean {
@@ -89,17 +115,23 @@ export class HostOfflineMonitor {
 
   private schedule(): void {
     if (!this.running || this.timer) return
+    const interval = typeof this.intervalMs === 'function' ? this.intervalMs() : this.intervalMs
     this.timer = setTimeout(() => {
       this.timer = null
       void this.probe()
-    }, this.intervalMs)
+    }, interval)
   }
 
   private async probe(): Promise<void> {
     if (!this.running || this.inFlight) return
     this.inFlight = true
     const generation = this.generation
-    const online = await probeHostHealth()
+    let online = false
+    try {
+      online = await this.probeHealth()
+    } catch {
+      online = false
+    }
     if (generation !== this.generation) return
     this.inFlight = false
     if (!this.running) return

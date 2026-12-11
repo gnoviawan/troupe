@@ -186,20 +186,7 @@ impl WorktreeManager {
             note_launch_created(&target, branch);
         }
 
-        // Auto-add .termul/ to .gitignore if not already present
-        let gitignore_path = Path::new(project_path).join(".gitignore");
-        if gitignore_path.exists() {
-            let content = std::fs::read_to_string(&gitignore_path)
-                .map_err(|e| WorktreeError::IoError(e.to_string()))?;
-            if !content.lines().any(|l| l.trim() == ".termul/") {
-                let updated = format!("{}\n.termul/\n", content.trim_end());
-                std::fs::write(&gitignore_path, updated)
-                    .map_err(|e| WorktreeError::IoError(e.to_string()))?;
-            }
-        } else {
-            std::fs::write(&gitignore_path, ".termul/\n")
-                .map_err(|e| WorktreeError::IoError(e.to_string()))?;
-        }
+        ensure_termul_gitignored(Path::new(project_path))?;
 
         let entry_name = Path::new(&target)
             .file_name()
@@ -605,4 +592,38 @@ fn is_only_plain_folder_names(name: &str) -> bool {
     components.peek().is_some()
         && components.all(|c| matches!(c, Component::Normal(_)))
         && !name.split(['/', '\\']).any(|segment| segment == ".")
+}
+
+/// Add `.termul/` to the checkout's `.gitignore`. A `.gitignore` that is a
+/// symlink (or any non-regular file) is repository-controlled and may point
+/// outside the checkout, so it is left untouched rather than written through.
+pub(super) fn ensure_termul_gitignored(project_path: &Path) -> Result<(), WorktreeError> {
+    let gitignore_path = project_path.join(".gitignore");
+    match std::fs::symlink_metadata(&gitignore_path) {
+        Ok(meta) if meta.file_type().is_file() => {
+            let content = std::fs::read_to_string(&gitignore_path)
+                .map_err(|e| WorktreeError::IoError(e.to_string()))?;
+            if !content.lines().any(|l| l.trim() == ".termul/") {
+                let updated = format!("{}\n.termul/\n", content.trim_end());
+                std::fs::write(&gitignore_path, updated)
+                    .map_err(|e| WorktreeError::IoError(e.to_string()))?;
+            }
+        }
+        Ok(_) => {
+            log::warn!(
+                "[worktree-create] skipped .gitignore update: not a regular file in {:?}",
+                project_path
+            );
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&gitignore_path)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, b".termul/\n"))
+                .map_err(|e| WorktreeError::IoError(e.to_string()))?;
+        }
+        Err(e) => return Err(WorktreeError::IoError(e.to_string())),
+    }
+    Ok(())
 }

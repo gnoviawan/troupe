@@ -164,8 +164,8 @@
     "git-routes": {
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
-        "src/renderer/lib/web-server-api.ts": "e9ec35c56f2a1ccae507cf78f2774d0d491d7d04",
-        "src/renderer/lib/ipc/http.ts": "b565af78afbf93a5f85e2f180fa891fda0da6e33"
+        "src/renderer/lib/web-server-api.ts": "20566e4bb5c71a8851d696c6140414fcdbe2730e",
+        "src/renderer/lib/ipc/http.ts": "be07312d11f491e53647f0101c6e34ad21de435d"
       },
       "vectors": [
         "reads",
@@ -195,8 +195,8 @@
     },
     "settings-routes": {
       "sources": {
-        "src/renderer/lib/acp-transport/ws-transport.ts": "baafc6d5917d8b3baf3e02f607da23291952cdbb",
-        "src/renderer/lib/ipc/http.ts": "b565af78afbf93a5f85e2f180fa891fda0da6e33"
+        "src/renderer/lib/acp-transport/ws-transport.ts": "add4bf3fa9c38b1b7c227e3e33d5138cef311f20",
+        "src/renderer/lib/ipc/http.ts": "be07312d11f491e53647f0101c6e34ad21de435d"
       },
       "vectors": [
         "idle_window"
@@ -283,7 +283,7 @@
     },
     "ssh": {
       "sources": {
-        "src/renderer/stores/ssh-store.ts": "28dbb0923cbaf8f458f596c0d4cf472925291511"
+        "src/renderer/stores/ssh-store.ts": "7972e6ba238a2998da7141287efa3f5b3fd5b45d"
       },
       "vectors": [
         "tabs_focus_the_neighbour_when_one_closes",
@@ -295,7 +295,7 @@
     },
     "setup": {
       "sources": {
-        "src/renderer/components/setup/ServerSetupWizard.tsx": "6e76ba4db44e26224f77ff55f91b369897dd3ba6",
+        "src/renderer/components/setup/ServerSetupWizard.tsx": "70db4869e3fe4445c8258ccd36f04424e155c530",
         "src/renderer/components/setup/RestartingScreen.tsx": "c29ea8d317062a740a68918ada4172b3b9221258",
         "src/renderer/components/onboarding/onboarding-gate.ts": "7440f31af72b763d5e4de10e8cdec6aa4d297ba9",
         "src/renderer/components/onboarding/land-onboarding.ts": "c85cf73b73c42056b73daaaebc30f7bce1fea5b9"
@@ -373,7 +373,7 @@
     "automation-routes": {
       "sources": {
         "src/renderer/lib/automation-api.ts": "3eabd5fbed55e434697c4f559fa6b7439bb431bb",
-        "src/renderer/lib/ipc/http.ts": "b565af78afbf93a5f85e2f180fa891fda0da6e33"
+        "src/renderer/lib/ipc/http.ts": "be07312d11f491e53647f0101c6e34ad21de435d"
       },
       "vectors": [
         "every route the Rune client calls"
@@ -403,7 +403,7 @@
     },
     "browser-session": {
       "sources": {
-        "src/renderer/stores/browser-session-store.ts": "406226534498245c2bd3547ee4af7d3750216822",
+        "src/renderer/stores/browser-session-store.ts": "ffbbdd99bc0200e23f3391316365f955a2b48697",
         "src/renderer/lib/browser-url.ts": "a8cf7cad62dde36032adf1ac6036739497b74bd1"
       },
       "vectors": [
@@ -422,7 +422,7 @@
     "selector": {
       "sources": {
         "src/renderer/components/chat/agent-model-selector/selector-model.ts": "8db12afbbee65c1a8c6f93e88ada02aeb3848e42",
-        "src/renderer/components/chat/agent-model-selector/favorite-models.ts": "9f815c56c05a8cd93c0ad659e34b496542954306",
+        "src/renderer/components/chat/agent-model-selector/favorite-models.ts": "31fa5755c877cc2bdb505456b2856625a578a2f5",
         "src/renderer/components/chat/agent-model-selector/provider-setup.ts": "b15fa687b14b1cab42215a401b4b5aa0b09a2295",
         "src/renderer/components/chat/chat-input-bar-config.ts": "59774f5aa55f2b02b967f069902679af61beda1d",
         "src/renderer/components/chat/agent-model-selector/SelectorFooter.tsx": "e6123514b3f92227331c1041745b7cf78c778158"

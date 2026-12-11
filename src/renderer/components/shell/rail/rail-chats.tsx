@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore
 } from 'react'
-import { MoreHorizontal } from '@/components/icons'
+import { MoreHorizontal, PopOut } from '@/components/icons'
 import {
   CHAT_LIVE_STATE_WORD,
   type ProjectChatLiveState,
@@ -16,7 +16,8 @@ import {
 } from '@/components/sidebar/project-chat-row'
 import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import { Spinner } from '@/components/ui/spinner'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/components/ui/tooltip'
+import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import { cn } from '@/lib/utils'
 import { useRailCollapsed } from './rail-density'
 import {
@@ -275,6 +276,14 @@ export function RailChatTrailSlot({
   )
 }
 
+/** A chat row hover action: shown on hover, focus or while the menu is open. */
+const RAIL_CHAT_ACTION_CLASS = cn(
+  'absolute top-1/2 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground',
+  'opacity-0 group-hover/rail-chat:opacity-100 group-focus-within/rail-chat:opacity-100 group-data-[state=open]/rail-chat:opacity-100 focus-visible:opacity-100',
+  'transition-[color,background-color,opacity] duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground motion-reduce:transition-none',
+  FOCUS_RING_CLASS
+)
+
 /**
  * "…" at the end of a chat row (20px, 12px from the right, so its centre sits
  * on x 218 with the project rows' `+`). Shown on hover, focus or while the menu is open;
@@ -292,19 +301,63 @@ export const RailChatRowMore = forwardRef<
       ref={ref}
       type="button"
       aria-haspopup="menu"
-      className={cn(
-        'absolute top-1/2 right-3 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground',
-        'opacity-0 group-hover/rail-chat:opacity-100 group-focus-within/rail-chat:opacity-100 group-data-[state=open]/rail-chat:opacity-100 focus-visible:opacity-100',
-        'transition-[color,background-color,opacity] duration-150 ease-out hover:bg-foreground/[0.06] hover:text-foreground motion-reduce:transition-none',
-        FOCUS_RING_CLASS,
-        className
-      )}
+      className={cn(RAIL_CHAT_ACTION_CLASS, 'right-3', className)}
       {...props}
     >
       <MoreHorizontal size={12} aria-hidden="true" />
     </button>
   )
 })
+
+/**
+ * "Open in new window" (#2476) beside a chat row's "…": 20px, 36px from the
+ * right with a 4px gap to "…", shown and hidden with it. A click pops the chat
+ * out into a window of its own (no Rail, no toolbars). Not drawn on the
+ * collapsed Rail, nor in a shell that cannot open one (the Tauri app).
+ *
+ * The hover must not move the row: both buttons sit over the row, and while
+ * they show, the title fades out before them (`fade-before-chat-row-actions`
+ * on {@link RailChatTitle}) instead of being shortened.
+ */
+export function RailChatRowPopout({
+  sessionId,
+  title,
+  source
+}: {
+  sessionId: string
+  title: string
+  /** Who asked, for the log. */
+  source: string
+}): React.JSX.Element | null {
+  const collapsed = useRailCollapsed()
+  if (collapsed || !isThreadWindowSupported()) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-rail-chat-popout=""
+          aria-label={`Open ${title} in new window`}
+          className={cn(RAIL_CHAT_ACTION_CLASS, 'right-9')}
+          onClick={(event) => {
+            // The row's click opens the chat here; this one must not.
+            event.stopPropagation()
+            popOutThread(sessionId, source)
+          }}
+        >
+          <PopOut size={12} aria-hidden="true" />
+        </button>
+      </TooltipTrigger>
+      {/* At the body, so the Rail's scroll area cannot clip it; above the
+          button, so it never covers the "…" button beside it. */}
+      <TooltipPortal>
+        <TooltipContent side="top" className="px-2.5 py-1.5 text-xs">
+          Open in new window
+        </TooltipContent>
+      </TooltipPortal>
+    </Tooltip>
+  )
+}
 
 /**
  * 14px agent icon box at the start of a chat row: one 12px glyph in the
@@ -351,7 +404,7 @@ export function RailChatStatusDot({
         aria-hidden="true"
         data-rail-chat-status={state}
         className={cn(
-          'absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full bg-background text-primary',
+          'absolute -right-1 -bottom-1 flex size-2.5 items-center justify-center rounded-full bg-rail-ground text-primary',
           className
         )}
         {...props}
@@ -367,7 +420,7 @@ export function RailChatStatusDot({
       aria-hidden="true"
       data-rail-chat-status={state}
       className={cn(
-        'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-[1.5px] ring-background',
+        'absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-[1.5px] ring-rail-ground',
         fill,
         className
       )}
@@ -430,6 +483,9 @@ export function RailChatTitle({
     <span
       className={cn(
         'fade-end min-w-0 flex-1 text-xs text-secondary-foreground',
+        // Clear of the pop out and "…" buttons while they show.
+        isThreadWindowSupported() &&
+          'group-hover/rail-chat:fade-before-chat-row-actions group-focus-within/rail-chat:fade-before-chat-row-actions group-data-[state=open]/rail-chat:fade-before-chat-row-actions',
         RAIL_LABEL_FADE_CLASS,
         className
       )}

@@ -3,6 +3,13 @@ name: Dependency Review
 on:
   pull_request:
     branches: [main, develop, dev]
+    paths:
+      - '.github/workflows/dependency-review.yml'
+      - '**/package.json'
+      - '**/bun.lock'
+      - '**/package-lock.json'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
 
 permissions:
   contents: read

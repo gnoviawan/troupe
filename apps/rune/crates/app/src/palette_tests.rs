@@ -90,6 +90,23 @@ fn the_pinned_list_shows_on_top_and_a_pin_writes_it_over_the_read_revision() {
 }
 
 #[test]
+fn computer_use_settings_is_a_navigation_command_and_opens_its_page() {
+    let mut rt = desktop();
+    let rows = rows(&rt.state, false);
+    let at = rows.iter().position(|r| r.id == "open-comu-preferences").expect("the command row");
+    assert_eq!(rows[at].label, "Computer Use Settings");
+    assert_eq!(rows[at].description.as_deref(), Some("Configure Troupe Comu allowed apps, cursor, and system permissions"));
+    assert_eq!(rows[at - 1].id, "open-app-preferences", "it follows App Preferences as in React");
+    rt.update_if(|s, _| {
+        s.run_command("open-comu-preferences");
+        true
+    });
+    rt.frame(0.016);
+    assert!(rt.state.overlays.is_open(crate::settings_view::APP));
+    assert_eq!(rt.state.settings_page().id, crate::settings_comu::PAGE);
+}
+
+#[test]
 fn the_phone_palette_offers_new_project_and_hides_the_canvas_and_shortcut_menu() {
     let rt = desktop();
     let ids = |phone: bool| rows(&rt.state, phone).into_iter().map(|r| r.id).collect::<Vec<_>>();
@@ -250,6 +267,27 @@ fn a_query_finds_the_active_projects_chats_and_quick_chats_above_the_commands() 
     });
     rt.frame(0.016);
     assert_eq!(ids_shown(&rt).first().map(String::as_str), Some("Chats/chat:c-new"), "the model line is searched too");
+}
+
+
+#[test]
+fn a_chat_row_names_its_agent_branch_and_parent_chat() {
+    let mut rt = desktop();
+    with_chats(&mut rt);
+    rt.update_if(|s, _| {
+        s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
+        s.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
+        if let Some(chat) = s.chats.list.iter_mut().find(|chat| chat.session_id == "c-new") {
+            chat.worktree_path = Some("/w/alpha-wt".into());
+            chat.worktree_branch = Some("feature/login".into());
+            chat.started_by = Some("c-old".into());
+        }
+        s.palette.query = rune::TextEdit::new("redirect");
+        true
+    });
+    let rows = super::shown(&rt.state);
+    let row = rows.iter().find(|(_, row)| row.id == "chat:c-new").map(|(_, row)| row).expect("the chat row");
+    assert_eq!(row.description.as_deref(), Some("Claude · feature/login · Started by Fix the login form"));
 }
 
 #[test]

@@ -17,6 +17,8 @@
  * - `'network-error'` — server unreachable / invalid body: NOT a token
  *   problem; keep the existing loading/retry behavior (a transient blip must
  *   not strand the user on a token screen).
+ * - `'waiting'` / `'rejected'` — device-trust approval states.
+ * - `'policy-off'` — administrator policy turned remote access off.
  *
  * The desktop (`isTauriContext()`) never probes — the Tauri transport has no
  * bearer gate.
@@ -29,20 +31,42 @@
 
 import type { IpcResult } from '@shared/types/ipc.types'
 import { useSyncExternalStore } from 'react'
+import {
+  _resetAuthRecoveryGenerationForTesting,
+  bumpAuthRecoveryGeneration,
+  getAuthRecoveryGeneration
+} from './auth-recovery-generation'
+import { deviceRefusalKind } from './device-auth'
+import { clearInitialDevicePairing, getInitialDevicePairing } from './device-pairing'
 import { getJson } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { setWebAuthToken } from './web-auth-token'
 
-export type WebAuthGateStatus = 'checking' | 'ok' | 'unauthorized' | 'network-error'
+export type WebAuthGateStatus =
+  | 'checking'
+  | 'ok'
+  | 'unauthorized'
+  | 'network-error'
+  | 'waiting'
+  | 'rejected'
+  | 'policy-off'
+
+export type DeviceTrustReason = 'revoked' | 'rejected' | 're-pair' | 'pending' | 'policy-off'
 
 interface WebAuthGateState {
   status: WebAuthGateStatus
-  /** True while a user-submitted token is being verified by the server. */
+  /** True while a user-submitted token or policy retry is being verified by the server. */
   submitting: boolean
+  /** Six-digit human comparison code shown while `status === 'waiting'`. */
+  approvalCode: string | null
+  /** Typed device-trust refusal reason when known. */
+  reason?: DeviceTrustReason
 }
 
-let gateState: WebAuthGateState = { status: 'checking', submitting: false }
+let gateState: WebAuthGateState = { status: 'checking', submitting: false, approvalCode: null }
+
+export { bumpAuthRecoveryGeneration, getAuthRecoveryGeneration }
 
 const subscribers = new Set<() => void>()
 
@@ -86,6 +110,39 @@ export function isUnauthorizedResult(result: IpcResult<unknown>): boolean {
  * `ok` there). Never throws; logs a warn boundary entry (source only —
  * never the token itself).
  */
+const PENDING_APPROVAL_CODE_STORAGE_PREFIX = 'troupe.pendingApprovalCode:'
+
+function pendingApprovalStorageKey(): string | null {
+  if (typeof window === 'undefined') return null
+  const origin = window.location?.origin
+  return origin ? `${PENDING_APPROVAL_CODE_STORAGE_PREFIX}${origin}` : null
+}
+
+function readPersistedApprovalCode(): string | null {
+  try {
+    const key = pendingApprovalStorageKey()
+    if (!key || typeof sessionStorage === 'undefined') return null
+    const stored = sessionStorage.getItem(key)
+    return stored && stored.length > 0 ? stored : null
+  } catch {
+    return null
+  }
+}
+
+function writePersistedApprovalCode(code: string | null): void {
+  try {
+    const key = pendingApprovalStorageKey()
+    if (!key || typeof sessionStorage === 'undefined') return
+    if (code && code.length > 0) {
+      sessionStorage.setItem(key, code)
+    } else {
+      sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Storage may be unavailable in restricted contexts; keep in-memory state.
+  }
+}
+
 export function flagWebAuthUnauthorized(source: string): void {
   if (isTauriContext()) return
   void logFrontendError({
@@ -93,7 +150,10 @@ export function flagWebAuthUnauthorized(source: string): void {
     source: 'web-auth-gate',
     message: `web auth gate flagged unauthorized by ${source}; showing the token-entry screen`
   })
-  setState({ status: 'unauthorized', submitting: false })
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
+  writePersistedApprovalCode(null)
+  setState({ status: 'unauthorized', submitting: false, approvalCode: null, reason: undefined })
   // `checkWebAuthGate` early-returns while the status is `ok`/`unauthorized`,
   // so no extra REST probe fires on this WS refusal path; the user's next
   // `submitWebAuthToken` performs its own probe and decides ok vs invalid.
@@ -105,17 +165,33 @@ export function flagWebAuthUnauthorized(source: string): void {
 }
 
 /**
- * Probe the gated REST surface once. Idempotent-ish: a resolved `ok` or
- * `unauthorized` state is only re-probed by an explicit
- * `submitWebAuthToken` call, so concurrent boot consumers do not stack
- * fetches. Never throws.
+ * Probe the gated REST surface once. Idempotent-ish: a resolved `ok`,
+ * `unauthorized`, `waiting`, `rejected`, or `policy-off` state is only
+ * re-probed by an explicit `submitWebAuthToken` or `retryWebAuthGate` call, so
+ * concurrent boot consumers do not stack fetches. Never throws.
  */
 export function checkWebAuthGate(): void {
   if (isTauriContext()) {
     setState({ status: 'ok' })
     return
   }
-  if (gateState.status === 'ok' || gateState.status === 'unauthorized') return
+  if (
+    gateState.status === 'ok' ||
+    gateState.status === 'unauthorized' ||
+    gateState.status === 'waiting' ||
+    gateState.status === 'rejected' ||
+    gateState.status === 'policy-off'
+  ) {
+    return
+  }
+  // Only allow the page-load `#pair=` shortcut on the first QR boot before any
+  // device-trust verdict; a workspace remount after waiting/rejected/cancel
+  // must never reset the gate back to `ok`.
+  if (!initialPairingConsumed && getInitialDevicePairing()) {
+    initialPairingConsumed = true
+    setState({ status: 'ok' })
+    return
+  }
   if (probeInFlight) return
   probeInFlight = true
   const generation = ++probeGeneration
@@ -132,7 +208,9 @@ export function checkWebAuthGate(): void {
       // probe was still resolving).
       if (generation !== probeGeneration) return
       if (result.success) {
-        setState({ status: 'ok' })
+        setState({ status: 'ok', reason: undefined })
+      } else if (result.code === 'REMOTE_POLICY_OFF') {
+        flagRemotePolicyOff('web-auth-gate')
       } else if (isUnauthorizedResult(result)) {
         // the token-entry screen appears. NEVER log the token.
         void logFrontendError({
@@ -140,7 +218,9 @@ export function checkWebAuthGate(): void {
           message: 'web auth gate refused the boot probe; showing the token-entry screen',
           source: 'web-auth-gate'
         })
-        setState({ status: 'unauthorized' })
+        setState({ status: 'unauthorized', reason: undefined })
+      } else if (deviceRefusalKind(result.code) !== null) {
+        flagDeviceTrustRefusal(result.code, 'web-auth-gate')
       } else {
         // getJson maps transport failures (fetch throw, invalid body) to
         // NETWORK_ERROR results — a network blip is NOT a token problem:
@@ -166,6 +246,62 @@ export function checkWebAuthGate(): void {
 
 let probeInFlight = false
 let probeGeneration = 0
+let initialPairingConsumed = false
+
+/**
+ * Explicit user-driven re-probe (e.g. from the "Turned off by your
+ * administrator" screen) that can leave `policy-off` once the administrator
+ * restores remote access. Never throws.
+ */
+export async function retryWebAuthGate(): Promise<
+  'ok' | 'policy-off' | 'unauthorized' | 'waiting' | 'rejected' | 'error'
+> {
+  if (isTauriContext()) {
+    setState({ status: 'ok', submitting: false, approvalCode: null, reason: undefined })
+    return 'ok'
+  }
+  setState({ submitting: true })
+  const generation = ++probeGeneration
+  probeInFlight = false
+  try {
+    const result = await getJson<unknown>('/projects')
+    if (generation !== probeGeneration && gateState.status !== 'policy-off') {
+      setState({ submitting: false })
+      return gateState.status === 'ok' ? 'ok' : 'error'
+    }
+    if (result.success) {
+      bumpAuthRecoveryGeneration()
+      setState({ status: 'ok', submitting: false, approvalCode: null, reason: undefined })
+      return 'ok'
+    }
+    if (result.code === 'REMOTE_POLICY_OFF') {
+      setState({
+        status: 'policy-off',
+        submitting: false,
+        approvalCode: null,
+        reason: 'policy-off'
+      })
+      return 'policy-off'
+    }
+    if (isUnauthorizedResult(result)) {
+      bumpAuthRecoveryGeneration()
+      setState({ status: 'unauthorized', submitting: false, approvalCode: null, reason: undefined })
+      return 'unauthorized'
+    }
+    const kind = deviceRefusalKind(result.code)
+    if (kind !== null) {
+      flagDeviceTrustRefusal(result.code, 'web-auth-gate-retry')
+      if (kind === 'pending') return 'waiting'
+      if (kind === 'rejected') return 'rejected'
+      return 'unauthorized'
+    }
+    setState({ submitting: false })
+    return 'error'
+  } catch {
+    setState({ submitting: false })
+    return 'error'
+  }
+}
 
 /**
  * Store a user-entered token (same persistence as the `#token=` fragment
@@ -186,14 +322,24 @@ export async function submitWebAuthToken(token: string): Promise<'ok' | 'invalid
   probeInFlight = false
   try {
     const result = await getJson<unknown>('/projects')
+    if (!result.success && result.code === 'REMOTE_POLICY_OFF') {
+      flagRemotePolicyOff('web-auth-gate-submit')
+      return 'invalid'
+    }
     const accepted = result.success
+    if (accepted) bumpAuthRecoveryGeneration()
     // Only a genuine success opens the gate. A transport failure
     // (NETWORK_ERROR) must NOT report `ok` — the WS transport's token halt
     // clears only on an actually accepted token, and the token screen must
     // stay up until one is. The pre-submit status (typically
     // `unauthorized`) is preserved on a refusal or a transport failure.
     const status: WebAuthGateStatus = accepted ? 'ok' : 'unauthorized'
-    setState({ status, submitting: false })
+    setState({
+      status,
+      submitting: false,
+      approvalCode: accepted ? null : gateState.approvalCode,
+      reason: accepted ? undefined : gateState.reason
+    })
     // Durable boundary log (AGENTS.md): the outcome of the user-submitted
     // token verification — outcome only, never the token itself.
     void logFrontendError({
@@ -211,9 +357,13 @@ export async function submitWebAuthToken(token: string): Promise<'ok' | 'invalid
 
 /** @internal Reset for tests. */
 export function _resetWebAuthGateForTesting(): void {
-  gateState = { status: 'checking', submitting: false }
+  writePersistedApprovalCode(null)
+  clearInitialDevicePairing()
+  gateState = { status: 'checking', submitting: false, approvalCode: null }
   probeInFlight = false
   probeGeneration = 0
+  initialPairingConsumed = false
+  _resetAuthRecoveryGenerationForTesting()
 }
 
 /** Non-React state read (event handlers, tests, non-React callers). */
@@ -234,4 +384,116 @@ export function useWebAuthGate(): WebAuthGateState {
 export function useWebAuthGateOk(): boolean {
   const gate = useWebAuthGate()
   return gate.status === 'ok' || gate.status === 'network-error'
+}
+
+export function flagDeviceWaiting(approvalCode?: string | null): void {
+  const nextCode =
+    approvalCode === undefined
+      ? (gateState.approvalCode ?? readPersistedApprovalCode())
+      : approvalCode && approvalCode.length > 0
+        ? approvalCode
+        : null
+  if (approvalCode !== undefined) {
+    writePersistedApprovalCode(nextCode)
+  }
+  initialPairingConsumed = true
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'waiting', submitting: false, approvalCode: nextCode, reason: 'pending' })
+}
+
+/**
+ * A pending device was explicitly rejected by a trusted operator. Halts
+ * workspace bootstrap and surfaces the rejected screen with a Pair again
+ * action instead of the generic token prompt.
+ */
+export function flagDeviceRejected(source = 'DeviceApproval'): void {
+  if (isTauriContext()) return
+  const alreadyRejected = gateState.status === 'rejected'
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
+  writePersistedApprovalCode(null)
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'rejected', submitting: false, approvalCode: null, reason: 'rejected' })
+  if (!alreadyRejected) {
+    void logFrontendError({
+      level: 'warn',
+      source: 'web-auth-gate',
+      message: `device pairing rejected by ${source}; showing the rejected screen`
+    })
+  }
+}
+
+/**
+ * Administrator policy turned remote access off (`REMOTE_POLICY_OFF`). Web-only:
+ * transitions the gate to `policy-off` idempotently so remote calls stop and UI
+ * surfaces the "Turned off by your administrator" screen with an explicit retry.
+ * Never POSTs to `/log/frontend-error`: remote endpoints are disabled by policy,
+ * so remote error logging would itself answer 403 `REMOTE_POLICY_OFF` and loop.
+ */
+export function flagRemotePolicyOff(source: string): void {
+  if (isTauriContext()) return
+  if (gateState.status === 'policy-off' && !gateState.submitting) return
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
+  writePersistedApprovalCode(null)
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'policy-off', submitting: false, approvalCode: null, reason: 'policy-off' })
+  console.warn(`[web-auth-gate] remote access turned off by administrator policy (${source})`)
+}
+
+/**
+ * Route typed device-trust and administrator policy refusals from HTTP or WS
+ * carriers to the dedicated gate state instead of generic errors. Returns true
+ * when `code` matched a typed refusal.
+ */
+export function flagDeviceTrustRefusal(code: string, source: string): boolean {
+  if (code === 'REMOTE_POLICY_OFF') {
+    flagRemotePolicyOff(source)
+    return true
+  }
+  const kind = deviceRefusalKind(code)
+  if (!kind) return false
+  if (kind === 'pending') {
+    flagDeviceWaiting()
+    return true
+  }
+  if (kind === 'rejected') {
+    flagDeviceRejected(source)
+    return true
+  }
+  if (isTauriContext()) return true
+  const alreadySameReason = gateState.status === 'unauthorized' && gateState.reason === kind
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
+  writePersistedApprovalCode(null)
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'unauthorized', submitting: false, approvalCode: null, reason: kind })
+  if (!alreadySameReason) {
+    void logFrontendError({
+      level: 'warn',
+      source: 'web-auth-gate',
+      message: `device trust refused (${code}) by ${source}; clearing session`
+    })
+  }
+  return true
+}
+
+/**
+ * A pending device completed a fresh credential authenticate. This is the only
+ * path back from `waiting` to `ok`: approval by itself is not enough until the
+ * replacement socket proves the credential.
+ */
+export function flagDeviceAuthenticated(): void {
+  if (gateState.status !== 'waiting') return
+  bumpAuthRecoveryGeneration()
+  initialPairingConsumed = true
+  clearInitialDevicePairing()
+  writePersistedApprovalCode(null)
+  probeInFlight = false
+  probeGeneration += 1
+  setState({ status: 'ok', submitting: false, approvalCode: null, reason: undefined })
 }

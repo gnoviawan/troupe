@@ -6,7 +6,7 @@ import { releaseFocusNotOfProject } from '@/lib/release-stale-focus'
 import { sessionProjectId, useAcpStore } from '@/stores/acp-store'
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
 import { useProjectStore } from '@/stores/project-store'
-import { useSSHStore } from '@/stores/ssh-store'
+import { leaveSshWorkspaceIfOpen, useSSHStore } from '@/stores/ssh-store'
 import {
   agentChatTabId,
   findPaneById,
@@ -74,6 +74,9 @@ export function openAgentChatInOwnProject(
   source: string,
   placement?: AgentChatPlacement
 ): OpenAgentChatOutcome {
+  // The SSH workspace owns the main area while open; it is left only on the
+  // paths that actually open the chat below — a rejected placement must not
+  // dismiss it.
   const acp = useAcpStore.getState()
   // A quick or older chat has no project tree. It opens in the quick view,
   // never as a tab in the active project.
@@ -87,6 +90,7 @@ export function openAgentChatInOwnProject(
       })
       return 'rejected'
     }
+    leaveSshWorkspaceIfOpen()
     showNoProjectChat(sessionId, noProject, source)
     return 'opened'
   }
@@ -94,6 +98,7 @@ export function openAgentChatInOwnProject(
   const owner = sessionProjectId(acp, sessionId)
   const activeProjectId = useProjectStore.getState().activeProjectId
   if (!owner || owner === activeProjectId) {
+    leaveSshWorkspaceIfOpen()
     if (placement) openAgentChatAtPlacement(sessionId, placement)
     else useWorkspaceStore.getState().addAgentChatTab(sessionId)
     return 'opened'
@@ -106,6 +111,7 @@ export function openAgentChatInOwnProject(
     })
     return 'rejected'
   }
+  leaveSshWorkspaceIfOpen()
   const lifetime = useAgentChatLifetimeStore.getState()
   lifetime.retainProjectChats(owner, [sessionId])
   lifetime.requestFocus(owner, sessionId)

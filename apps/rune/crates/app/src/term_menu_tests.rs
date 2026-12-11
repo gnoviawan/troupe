@@ -8,11 +8,11 @@ use troupe_protocol::ws::WsRequestType;
 use super::{AssistKind, AssistStatus, MENU, suggested_commands};
 use crate::State;
 
-/// Project `p-a` shown, its workspace and terminal layout read (calls 7 and 8).
+/// Project `p-a` shown, its workspace and terminal layout read (calls 8 and 9).
 fn showing() -> State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s
 }
 use crate::term_select::tests::shown;
@@ -285,6 +285,25 @@ fn an_assist_runs_once_on_the_selected_agent_and_its_card_shows_the_reply() {
     assert!(rt.state.chat.acp.sessions.get("tmp-1").is_none(), "no chat is left behind");
     rt.frame(0.2);
     assert!(present(&rt, "terminal-assist-command-pty-1-0"), "the suggested command is offered");
+}
+
+#[test]
+fn with_an_agent_configured_and_none_saved_the_assist_runs_on_it() {
+    let mut rt = shown(b"Error: EADDRINUSE");
+    rt.update_if(|s, _| {
+        s.terms.sessions.sessions.insert("pty-1".into(), pty("/a"));
+        s.agents_loaded(Some(json!([{ "id": "gemini", "name": "Gemini", "command": "g" }])));
+        s.last_agent_loaded(None);
+        let acp = &mut s.chat.acp;
+        acp.config_to_live_agent.insert("gemini\u{0}/a".into(), json!("agent-1"));
+        acp.agent_status.insert("agent-1".into(), json!("connected"));
+        acp.agents.insert("agent-1".into(), json!({ "id": "agent-1", "capabilities": {} }));
+        s.terminal_select_all("pty-1");
+        s.terminal_assist("pty-1", AssistKind::Explain);
+        true
+    });
+    assert_eq!(rt.state.terms.assist.as_ref().map(|a| a.status.clone()), Some(AssistStatus::Loading));
+    assert_eq!(ws_calls(&rt.state, WsRequestType::CreateSession).len(), 1, "a temporary session on the agent");
 }
 
 #[test]

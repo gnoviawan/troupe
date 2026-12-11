@@ -53,7 +53,7 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      'flex h-10 pointer-coarse:h-11 pointer-coarse:text-base w-full items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors duration-150 ease-out placeholder:text-muted-foreground disabled:cursor-not-allowed [&>span]:line-clamp-1',
+      'flex h-10 pointer-coarse:h-11 pointer-coarse:text-base w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition-colors duration-150 ease-out placeholder:text-muted-foreground disabled:cursor-not-allowed [&>span]:min-w-0 [&>span]:line-clamp-1 [&>span]:text-left',
       FIELD_SURFACE_CLASS,
       FIELD_FOCUS_CLASS,
       className
@@ -62,7 +62,7 @@ const SelectTrigger = React.forwardRef<
   >
     {children}
     <SelectPrimitive.Icon asChild>
-      <ChevronDown className="h-4 w-4 opacity-50" />
+      <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
 ))
@@ -109,7 +109,7 @@ const SelectContent = React.forwardRef<
         'relative max-h-[min(24rem,var(--radix-select-content-available-height))] p-0',
         MENU_MOTION_CLASS,
         position === 'popper' &&
-          'data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1',
+          'min-w-[min(max(8rem,var(--radix-select-trigger-width)),var(--radix-select-content-available-width))] data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1',
         className
       )}
       position={position}
@@ -119,8 +119,7 @@ const SelectContent = React.forwardRef<
       <SelectPrimitive.Viewport
         className={cn(
           'p-1',
-          position === 'popper' &&
-            'h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]'
+          position === 'popper' && 'h-[var(--radix-select-trigger-height)] w-full'
         )}
       >
         {children}
@@ -145,7 +144,11 @@ const SelectItem = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <SelectPrimitive.Item
     ref={ref}
-    className={cn(MENU_ITEM_CLASS, 'w-full pl-8', className)}
+    className={cn(
+      MENU_ITEM_CLASS,
+      'w-full pl-8 [&>span:last-child]:min-w-0 [&>span:last-child]:flex-1',
+      className
+    )}
     {...props}
   >
     <span className={MENU_INDICATOR_CLASS}>

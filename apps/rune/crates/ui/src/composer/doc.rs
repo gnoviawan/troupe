@@ -1,4 +1,4 @@
-//! The composer's document: text and the six pill types, and the sentinel-token display
+//! The composer's document: text and its pill types, and the sentinel-token display
 //! string `lib/composer/doc-to-prompt.ts` makes of it (`docToDisplayText`). The display string
 //! is what the transcript shows for a sent message and what the wire builder reads.
 
@@ -22,6 +22,8 @@ pub const CONV_START: char = '\u{E00A}';
 pub const CONV_END: char = '\u{E00B}';
 pub const TOOL_START: char = '\u{E00C}';
 pub const TOOL_END: char = '\u{E00D}';
+pub const NOTE_START: char = '\u{E010}';
+pub const NOTE_END: char = '\u{E011}';
 /// Splits the two fields of a file, context or conversation token.
 pub const SEP: char = '\u{001F}';
 
@@ -41,6 +43,11 @@ pub enum Pill {
     Conversation { title: String, session_id: String },
     /// A Troupe tool (`browser`, `canvas`, `automations`, `orchestrate`).
     Tool { id: String },
+    /// A thread note, by its display title and id (`termul-note`).
+    Note { title: String, note_id: String },
+    /// Layers on the project's Troupe Canvas (`canvasPill`): what the pill shows and the node
+    /// ids as decimal text, in pick order.
+    Canvas { label: String, ids: Vec<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +76,8 @@ impl Pill {
             }
             Pill::Conversation { title, session_id } => conversation_token(title, session_id),
             Pill::Tool { id } => format!("{TOOL_START}{id}{TOOL_END}"),
+            Pill::Note { title, note_id } => note_token(title, note_id),
+            Pill::Canvas { label, ids } => model::canvas_mention::token(&model::canvas_mention::CanvasRef { label: label.clone(), ids: ids.clone() }),
         }
     }
 
@@ -87,6 +96,8 @@ impl Pill {
                 }
             }
             Pill::Tool { id } => super::wire::tool(id).map_or_else(|| id.clone(), |t| t.label.to_owned()),
+            Pill::Note { title, .. } => title.clone(),
+            Pill::Canvas { label, .. } => label.clone(),
         }
     }
 }
@@ -133,7 +144,7 @@ pub fn js_trim(s: &str) -> &str {
 }
 
 fn is_pill_control(c: char) -> bool {
-    ('\u{E000}'..='\u{E00F}').contains(&c) || c == SEP
+    ('\u{E000}'..='\u{E011}').contains(&c) || c == SEP
 }
 
 /// `conversationTitleText`: no sentinels, whitespace runs as one space, trimmed.
@@ -162,6 +173,48 @@ pub fn conversation_token(title: &str, session_id: &str) -> String {
     let id: String = session_id.chars().filter(|c| !is_pill_control(*c)).collect();
     format!("{CONV_START}{title}{SEP}{id}{CONV_END}")
 }
+
+/// `noteLabelText`: one line, no sentinels, separators or brackets, capped at 40 chars.
+pub fn note_label_text(label: &str) -> String {
+    let clean: String = label
+        .chars()
+        .filter(|c| !is_pill_control(*c) && !matches!(c, '[' | ']'))
+        .collect();
+    let mut out = String::new();
+    let mut space = false;
+    for c in clean.chars() {
+        if is_js_space(c) {
+            space = true;
+            continue;
+        }
+        if space && !out.is_empty() {
+            out.push(' ');
+        }
+        space = false;
+        out.push(c);
+    }
+    let mut chars = out.chars();
+    let capped: String = chars.by_ref().take(40).collect();
+    if chars.next().is_some() {
+        capped.chars().take(39).chain(std::iter::once('…')).collect()
+    } else {
+        capped
+    }
+}
+
+/// `isNoteId`: letters, digits, underscore and hyphen, at most 64 chars.
+pub fn is_note_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// `noteToken`: `\uE010<label>\u001F<noteId>\uE011`; the body never rides in the token.
+pub fn note_token(title: &str, note_id: &str) -> String {
+    let title = note_label_text(title);
+    let title = if title.is_empty() { "Note" } else { &title };
+    let id: String = note_id.chars().filter(|c| !is_pill_control(*c)).collect();
+    format!("{NOTE_START}{title}{SEP}{id}{NOTE_END}")
+}
+
 
 /// `selectionContextPreview`: whitespace collapsed, cut to `max` characters with an ellipsis.
 pub fn context_preview(text: &str, max: usize) -> String {
@@ -194,6 +247,8 @@ fn token_at(rest: &str) -> Option<(Pill, usize)> {
         CONTEXT_START => (CONTEXT_END, CONTEXT_START.len_utf8()),
         CONV_START => (CONV_END, CONV_START.len_utf8()),
         TOOL_START => (TOOL_END, TOOL_START.len_utf8()),
+        NOTE_START => (NOTE_END, NOTE_START.len_utf8()),
+        model::canvas_mention::TOKEN_START => (model::canvas_mention::TOKEN_END, model::canvas_mention::TOKEN_START.len_utf8()),
         _ => return None,
     };
     let end = after(rest, body_at, end_char)?;
@@ -235,6 +290,14 @@ fn token_at(rest: &str) -> Option<(Pill, usize)> {
             _ => return None,
         },
         TOOL_START if super::wire::tool(inner).is_some() => Pill::Tool { id: inner.to_owned() },
+        NOTE_START => match inner.rsplit_once(SEP) {
+            Some((title, id)) if !title.is_empty() && is_note_id(id) => Pill::Note { title: title.into(), note_id: id.into() },
+            _ => return None,
+        },
+        model::canvas_mention::TOKEN_START => {
+            let r = model::canvas_mention::decode(inner)?;
+            Pill::Canvas { label: r.label, ids: r.ids }
+        }
         _ => return None,
     };
     Some((pill, len))
