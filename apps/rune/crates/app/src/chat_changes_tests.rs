@@ -411,3 +411,35 @@ fn discard_all_marks_a_git_write_until_it_settles() {
     assert!(!rt.state.git.mutating, "the settle clears it");
     assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Idle);
 }
+
+/// A git write in flight holds the rail's Discard all with the reason (issue #2728): the click
+/// cannot land on the driver's silent refusal, and the ask opens once the write settles.
+#[test]
+fn a_git_write_holds_the_chats_discard_all_with_a_reason() {
+    let mut rt = changed_chat();
+    tap(&mut rt, &format!("{KEY}-segment"));
+    let all = format!("{KEY}-discard-all");
+    assert!(present(&rt, &all), "the panel offers Discard all");
+    rt.update_if(|s, _| {
+        s.git.mutating = true;
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(all.as_str()) && !e.exiting)
+        .expect("the discard button");
+    assert_eq!(button.help.as_deref(), Some("Wait for the Git write to finish"));
+    tap(&mut rt, &all);
+    assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Idle, "the click opens no confirm");
+    rt.update_if(|s, _| {
+        s.git.mutating = false;
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    tap(&mut rt, &all);
+    assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Confirm, "the write settles and the ask opens");
+}
