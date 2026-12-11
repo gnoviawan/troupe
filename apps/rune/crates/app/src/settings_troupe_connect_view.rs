@@ -25,6 +25,77 @@ fn dot(color: rune::Color) -> El {
     el().w(6.0).h(6.0).radius(3.0).fill(color).a11y_hidden()
 }
 
+/// The "Waiting for approval" rows (`pendingRequests`): each headless request with its
+/// 6-digit code field and Approve. Settings and the token screen's lobby share them.
+pub(crate) fn pending_request_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
+    let c = &t.colors;
+    s.troupe_connect
+        .model
+        .pending_requests
+        .iter()
+        .map(|req| {
+            let req_id = req.request_id.clone();
+            let edit = s
+                .troupe_connect
+                .approval_codes
+                .get(&req.request_id)
+                .unwrap_or(&s.composer.empty.edit);
+            let code_ok = edit.text.trim().len() == 6;
+            let input = field(
+                t,
+                edit,
+                &format!("Verification code for {}", req.display_name),
+                phone,
+                Some(120.0),
+            )
+            .key(format!("approve-code-{}", req.request_id))
+            .on_edit({
+                let req_id = req_id.clone();
+                move |s: &mut State| {
+                    s.troupe_connect
+                        .approval_codes
+                        .entry(req_id.clone())
+                        .or_insert_with(|| TextEdit::new(""))
+                }
+            });
+            let approving = s.troupe_connect.approving_requests.contains(&req_id);
+            let approve_btn = Button::new("Approve")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Xs)
+                .disabled(!code_ok || approving)
+                .build(t)
+                .key(format!("approve-btn-{}", req.request_id))
+                .on_press(move |s: &mut State| {
+                    s.troupe_connect_approve_pending(&req_id);
+                });
+            row()
+                .key(format!("pending-{}", req.request_id))
+                .w_full()
+                .px(16.0)
+                .py(12.0)
+                .gap(12.0)
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(
+                            text(req.display_name.clone())
+                                .font(sans(14.0, 500.0, 20.0))
+                                .color(c.foreground),
+                        )
+                        .child(
+                            text(req.host_id.clone())
+                                .font(mono(12.0, 400.0, 16.0))
+                                .color(c.muted_foreground),
+                        ),
+                )
+                .child(row().gap(8.0).items_center().child(input).child(approve_btn))
+        })
+        .collect()
+}
+
 pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let c = &t.colors;
     let m = &s.troupe_connect.model;
@@ -190,70 +261,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 
     // 2. Pending 6-digit headless requests
     if m.session.is_some() && !m.pending_requests.is_empty() {
-        let rows: Vec<El> = m
-            .pending_requests
-            .iter()
-            .map(|req| {
-                let req_id = req.request_id.clone();
-                let edit = s
-                    .troupe_connect
-                    .approval_codes
-                    .get(&req.request_id)
-                    .unwrap_or(&s.composer.empty.edit);
-                let code_ok = edit.text.trim().len() == 6;
-                let input = field(
-                    t,
-                    edit,
-                    &format!("Verification code for {}", req.display_name),
-                    phone,
-                    Some(120.0),
-                )
-                .key(format!("approve-code-{}", req.request_id))
-                .on_edit({
-                    let req_id = req_id.clone();
-                    move |s: &mut State| {
-                        s.troupe_connect
-                            .approval_codes
-                            .entry(req_id.clone())
-                            .or_insert_with(|| TextEdit::new(""))
-                    }
-                });
-                let approving = s.troupe_connect.approving_requests.contains(&req_id);
-                let approve_btn = Button::new("Approve")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .disabled(!code_ok || approving)
-                    .build(t)
-                    .key(format!("approve-btn-{}", req.request_id))
-                    .on_press(move |s: &mut State| {
-                        s.troupe_connect_approve_pending(&req_id);
-                    });
-                row()
-                    .key(format!("pending-{}", req.request_id))
-                    .w_full()
-                    .px(16.0)
-                    .py(12.0)
-                    .gap(12.0)
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        col()
-                            .gap(2.0)
-                            .child(
-                                text(req.display_name.clone())
-                                    .font(sans(14.0, 500.0, 20.0))
-                                    .color(c.foreground),
-                            )
-                            .child(
-                                text(req.host_id.clone())
-                                    .font(mono(12.0, 400.0, 16.0))
-                                    .color(c.muted_foreground),
-                            ),
-                    )
-                    .child(row().gap(8.0).items_center().child(input).child(approve_btn))
-            })
-            .collect();
+        let rows = pending_request_rows(s, t, phone);
         out.push(described(
             t,
             "troupe-connect-pending-group",

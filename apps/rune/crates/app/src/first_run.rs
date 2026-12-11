@@ -108,6 +108,8 @@ pub struct FirstRun {
     /// A submitted token waiting for its check.
     pending_token: Option<String>,
     pub(crate) config: Option<Config>,
+    /// When the token screen next re-reads the Troupe Connect fleet (`first_run_fleet`).
+    pub(crate) token_fleet_refresh_at: Option<f64>,
     /// The config the startup link was opened with, so a policy retry does not replace it.
     pub(crate) connected_config: Option<Config>,
     /// Startup timed out and opened the shell; later health replies are recovery probes.

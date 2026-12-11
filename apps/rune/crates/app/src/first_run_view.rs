@@ -361,7 +361,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .on_edit_menu(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
     let connect_card = if s.troupe_connect.model.session.is_some() {
-        crate::first_run_fleet::card(s, t)
+        crate::first_run_fleet::card(s, t, phone)
     } else {
         sign_in_card(t, f.submitting, phone)
     };

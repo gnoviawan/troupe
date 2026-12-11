@@ -563,7 +563,8 @@ impl State {
             tx.copy(text);
         }
         let next_wait = self.troupe_connect.waiting_workspace_launch.as_ref().map(|w| w.deadline);
-        let next = [next_oauth, next_intent, next_wait].into_iter().flatten().reduce(f64::min);
+        let next_token_fleet = self.first_run_token_fleet_tick(now);
+        let next = [next_oauth, next_intent, next_wait, next_token_fleet].into_iter().flatten().reduce(f64::min);
         (changed, next)
     }
 
