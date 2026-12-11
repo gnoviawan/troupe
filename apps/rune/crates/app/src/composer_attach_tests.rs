@@ -220,7 +220,7 @@ fn the_web_refuses_an_image_for_an_agent_without_images() {
 }
 
 fn text_drop() -> Arrival {
-    Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
+    Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0, refocus: false }
 }
 
 /// A desktop-sized app showing the tabs of `chats`, the last one active.
@@ -588,6 +588,16 @@ fn drop_on(rt: &mut rune::Runtime<State>, key: &str, paths: Vec<PathBuf>) {
     rt.drop_files(paths, Some((x, y)));
     rt.frame(0.016);
     rt.frame(0.016);
+}
+
+#[test]
+fn a_web_pick_hands_focus_back_on_the_next_poll() {
+    let (mut s, host) = chat(true, true);
+    let epoch = s.host_mount_epoch(&host);
+    s.composer.attach.inbox.borrow_mut().push(Arrival { host: Some(host.clone()), epoch, files: Vec::new(), failed: 0, refocus: true });
+    assert!(s.drain_attachments(), "the picker's answer is a poll change");
+    assert_eq!(s.take_pick_refocus(), Some(host), "the poll focuses the prompt once");
+    assert_eq!(s.take_pick_refocus(), None, "and only once");
 }
 
 #[test]

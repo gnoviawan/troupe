@@ -362,7 +362,7 @@ fn pasted_files_attach_as_a_drop_and_win_over_the_clipboard_text() {
 #[test]
 fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     let (mut s, host) = chat();
-    let arrival = || Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 };
+    let arrival = || Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0, refocus: false };
     s.composer.attach.focused = None;
     assert!(s.pasted_arrivals(vec![arrival()]).is_empty(), "a paste into another field attaches nothing");
     show(&s, &host);
@@ -404,6 +404,7 @@ fn pasted_web_files_attach_to_paste_target_even_when_focus_moves_during_read() {
             bytes: b"# spec".to_vec(),
         }],
         failed: 0,
+        refocus: false,
     }]);
     assert_eq!(routed.len(), 1);
     assert_eq!(routed[0].host, Some(host_a.clone()));
@@ -494,6 +495,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             bytes: b"# bg".to_vec(),
         }],
         failed: 0,
+        refocus: false,
     });
     s.drain_attachments();
     assert_eq!(s.draft(&host).map(|d| d.attachments.len()), Some(1), "backgrounded chat keeps pending read");
@@ -521,6 +523,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             bytes: b"# late".to_vec(),
         }],
         failed: 0,
+        refocus: false,
     }]);
     assert!(late_pasted.is_empty(), "unmounted chat drops late paste read");
 
@@ -534,6 +537,7 @@ fn late_attachment_read_for_unmounted_chat_is_dropped_while_backgrounded_chat_st
             bytes: b"# pick".to_vec(),
         }],
         failed: 0,
+        refocus: false,
     });
     s.drain_attachments();
     assert!(s.draft(&host).is_none(), "late picker read does not recreate closed draft");

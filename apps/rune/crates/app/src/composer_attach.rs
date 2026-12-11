@@ -76,6 +76,9 @@ pub struct Arrival {
     pub files: Vec<ReadFile>,
     /// Files the browser could not read.
     pub failed: usize,
+    /// A picker answered (files, or a cancel): the prompt takes focus back, as React's add
+    /// menu does when it closes.
+    pub refocus: bool,
 }
 
 /// Which picker a press asks for (`BrowserPickOptions`): the phone's Camera and Photos take
@@ -111,6 +114,8 @@ pub struct AttachUi {
     /// reads them during the turn, so they are deleted when the session closes.
     pub session_temps: BTreeMap<String, BTreeSet<String>>,
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
+    /// A picker answered: the prompt takes focus on the next poll (`refocus_field_quietly`).
+    pub pick_refocus: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
     /// Tests stage as the web does: no temp files.
@@ -453,9 +458,19 @@ impl State {
                 log::warn!("[composer] {} file(s) could not be read", arrival.failed);
                 self.toast_error(attach::READ_FAILED, "");
             }
+            if arrival.refocus {
+                // A web picker answered on another turn: the prompt takes focus on the next
+                // poll, once the browser has closed the picker.
+                self.composer.attach.pick_refocus = Some(host.clone());
+            }
             self.attach_files(&host, arrival.files);
         }
         hover || deferred || any
+    }
+
+    /// A web picker answered: the composer whose prompt takes focus back.
+    pub(crate) fn take_pick_refocus(&mut self) -> Option<Host> {
+        self.composer.attach.pick_refocus.take()
     }
 
     /// Files pasted on the web go to the composer whose field had focus when the paste fired

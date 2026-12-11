@@ -182,8 +182,15 @@ pub fn pick(target: (Host, u64), kind: PickKind, inbox: Inbox, wake: Waker) -> b
         wasm_bindgen_futures::spawn_local(async move {
             own.borrow_mut().take();
         });
-        if let Some(files) = files {
-            read_into(Some(target), list(&files), inbox, wake);
+        match files {
+            Some(files) if files.length() > 0 => read_into(Some(target), list(&files), inbox, wake, true),
+            _ => {
+                // A cancelled picker still hands focus back to the prompt, as React's add
+                // menu does when it closes.
+                let (host, epoch) = target;
+                inbox.borrow_mut().push(Arrival { host: Some(host), epoch, files: Vec::new(), failed: 0, refocus: true });
+                wake();
+            }
         }
     });
     let f = on_answer.as_ref().unchecked_ref();
@@ -231,7 +238,7 @@ pub fn install_drop(wake: Waker) {
         };
         log::info!("[composer] {} file(s) dropped on {}", files.len(), host.key());
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
-        read_into(Some((host, epoch)), files, DROPS.with(Rc::clone), wake);
+        read_into(Some((host, epoch)), files, DROPS.with(Rc::clone), wake, false);
     });
     let on_leave = Closure::<dyn FnMut(DragEvent)>::new(move |event: DragEvent| {
         // A leave whose related target is set moved onto a child of the window.
@@ -268,7 +275,7 @@ pub fn install_drop(wake: Waker) {
             event.prevent_default();
         }
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
-        read_into(Some(target), files, PASTES.with(Rc::clone), wake);
+        read_into(Some(target), files, PASTES.with(Rc::clone), wake, false);
     });
     let _ = window.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref());
     // The page lives as long as the app.
@@ -310,7 +317,7 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule
 /// refuses), then hands them over.
-fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: Waker) {
+fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: Waker, refocus: bool) {
     if files.is_empty() {
         return;
     }
@@ -339,7 +346,7 @@ fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: 
             };
             read.push(ReadFile { name: file.name(), mime, size, bytes });
         }
-        inbox.borrow_mut().push(Arrival { host, epoch, files: read, failed });
+        inbox.borrow_mut().push(Arrival { host, epoch, files: read, failed, refocus });
         wake();
     });
 }
