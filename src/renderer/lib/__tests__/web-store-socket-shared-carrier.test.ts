@@ -150,4 +150,27 @@ describe('WebStoreSocket shared ACP carrier', () => {
       setActiveHostId('local')
     }
   })
+
+  it('restarts the carrier choice when a relay is adopted while it is being made', async () => {
+    setActiveHostId('host-2')
+    setActiveHostBaseUrl('host-2', 'https://direct.example')
+    getHost.mockImplementationOnce(async () => {
+      // The transport's route race adopts the relay mid-decision.
+      setActiveRemoteRoute({
+        hostId: 'host-2',
+        hostPublicSpki: 'spki',
+        route: { url: 'https://connect.example', kind: 'relay' }
+      })
+      setActiveHostBaseUrl('host-2', 'https://connect.example')
+      return { id: 'host-2', routes: [{ url: 'https://connect.example', kind: 'relay' }] }
+    })
+    try {
+      const socket = new WebStoreSocket()
+      await socket.request('store_read', { key: 'k' })
+      expect(transport.callHostWs).toHaveBeenCalledWith('store_read', { key: 'k' })
+      expect(socketCtor).not.toHaveBeenCalled()
+    } finally {
+      setActiveHostId('local')
+    }
+  })
 })
