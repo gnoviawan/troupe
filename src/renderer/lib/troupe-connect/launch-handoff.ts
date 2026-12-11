@@ -21,7 +21,8 @@ import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useProjectStore } from '@/stores/project-store'
-import { ensureGithubRepoOnActiveHost, mintRepoCloneToken } from './client'
+import { mintRepoCloneToken } from './client'
+import { ensureGithubRepoOnActiveHost } from './host-calls'
 import {
   type CrossHostLaunchIntent,
   saveCrossHostLaunchIntent,

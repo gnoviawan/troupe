@@ -277,6 +277,62 @@ describe('SettingsLayout', () => {
     expect(frames.size).toBe(0)
   })
 
+  it('drops a pending jump when the user picks another page in the rail', () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextId = 1
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextId++
+      frames.set(id, cb)
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      frames.delete(id)
+    })
+    const runFrames = (): void => {
+      act(() => {
+        const pending = [...frames.entries()]
+        frames.clear()
+        for (const [, frame] of pending) frame(0)
+      })
+    }
+    function LatePages({ loaded }: { loaded: boolean }): React.JSX.Element {
+      return (
+        <>
+          <SettingsSection id="appearance">
+            <div id="setting-font">Font row</div>
+          </SettingsSection>
+          <SettingsSection id="shell">
+            {loaded && <div id="setting-shell">Shell row</div>}
+          </SettingsSection>
+        </>
+      )
+    }
+    const view = render(
+      <SettingsLayout title="Settings" categories={categories} searchIndex={searchIndex}>
+        <LatePages loaded={false} />
+      </SettingsLayout>
+    )
+
+    const search = screen.getByRole('textbox', { name: /search settings/i })
+    fireEvent.change(search, { target: { value: 'bash' } })
+    fireEvent.click(within(nav()).getByRole('button', { name: /Default shell/ }))
+    runFrames()
+    fireEvent.change(search, { target: { value: '' } })
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Appearance' }))
+    vi.mocked(window.HTMLElement.prototype.scrollIntoView).mockClear()
+
+    view.rerender(
+      <SettingsLayout title="Settings" categories={categories} searchIndex={searchIndex}>
+        <LatePages loaded />
+      </SettingsLayout>
+    )
+    runFrames()
+
+    expect(screen.getByText('Shell row')).not.toHaveAttribute('data-settings-target')
+    expect(window.HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled()
+    expect(frames.size).toBe(0)
+  })
+
   it('cancels a pending jump when the layout unmounts', () => {
     const frames = new Map<number, FrameRequestCallback>()
     let nextId = 1

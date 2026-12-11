@@ -426,7 +426,12 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // preserve, so the offline screen simply replaces it.
   const offlineOverlay = hostUnreachable || loadedOfflineLatched
   if (offlineOverlay && (onboarding.state === 'pending' || onboarding.state === 'show')) {
-    return <OfflineHostScreen hostId={activeHostId} />
+    return (
+      <>
+        <OfflineHostScreen hostId={activeHostId} />
+        <HostedReturnToFleetBar />
+      </>
+    )
   }
 
   // First run replaces the shell on every surface, after the token screen and
@@ -445,7 +450,8 @@ export default function WorkspaceLayout(): React.JSX.Element {
   }
 
   const showHostedDisconnectBar =
-    isHostedWebClient() && (controlChannel === 'host-offline' || controlChannel === 'disconnected')
+    isHostedWebClient() &&
+    (offlineOverlay || controlChannel === 'host-offline' || controlChannel === 'disconnected')
 
   const shell = isMobileWebShell ? (
     <MobileWorkspaceShell
