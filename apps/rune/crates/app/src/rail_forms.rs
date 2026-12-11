@@ -182,6 +182,22 @@ impl State {
         self.close(NEW_GROUP);
     }
 
+    /// Opens a chat row's rename field holding `shown`, the title the row shows (a folded
+    /// chain shows its root's title, not its newest session's).
+    pub fn start_chat_rename(&mut self, session_id: &str, shown: &str, tx: &mut Tx) {
+        if self.chats.get(session_id).is_none() {
+            return;
+        }
+        log::info!("[chat-rename] rename field opened");
+        let mut edit = TextEdit::new(shown);
+        edit.anchor = 0;
+        edit.focus = shown.len();
+        self.rail.rename = Some(Rename { target: Paint::Chat(session_id.to_owned()), edit });
+        self.rail.rename_shown = Some(shown.to_owned());
+        self.rail.rename_focused = false;
+        tx.focus_when_shown(RENAME_FIELD, false);
+    }
+
     /// Turns a row's name into the rename field, holding the current name.
     pub fn start_rename(&mut self, target: Paint, tx: &mut Tx) {
         let name = match &target {
@@ -206,6 +222,7 @@ impl State {
         edit.anchor = 0;
         edit.focus = name.len();
         self.rail.rename = Some(Rename { target, edit });
+        self.rail.rename_shown = None;
         self.rail.rename_focused = false;
         tx.focus_when_shown(RENAME_FIELD, false);
     }
@@ -214,11 +231,14 @@ impl State {
         let Some(Rename { target, edit }) = self.rail.rename.take() else {
             return;
         };
+        let shown = self.rail.rename_shown.take();
         if let Paint::Chat(id) = &target {
-            // `renameChat`: trims, and a blank or unchanged title does nothing.
-            // `onSave`: the previous title is the row's (`titleOf`).
+            // `renameChat`: trims, and a blank or unchanged title does nothing. `onSave`: a
+            // refusal goes back to the title stored on this session (`storedTitleOf`); an
+            // unchanged edit compares with the title the row showed.
             let previous = self.chats.get(id).map(|c| c.title.clone()).unwrap_or_default();
-            self.rename_chat(id, &edit.text, &previous);
+            let shown = shown.unwrap_or_else(|| previous.clone());
+            self.rename_chat(id, &edit.text, &previous, &shown);
             return;
         }
         let name = edit.text.trim().to_owned();

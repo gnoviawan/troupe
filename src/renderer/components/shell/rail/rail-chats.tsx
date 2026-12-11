@@ -158,15 +158,17 @@ export const RailChatList = forwardRef<HTMLUListElement, React.ComponentPropsWit
 export interface RailChatItemProps extends React.ComponentPropsWithoutRef<'li'> {
   /** Position in the group; rows past the limit render only when expanded. */
   index: number
+  /** Shown past the limit too: the row holds an open rename field. */
+  keepShown?: boolean
 }
 
 /** One list item. Renders nothing past the limit while the group is collapsed. */
 export const RailChatItem = forwardRef<HTMLLIElement, RailChatItemProps>(function RailChatItem(
-  { index, ...props },
+  { index, keepShown = false, ...props },
   ref
 ) {
   const { expanded, pinnedIndex } = useRailChatGroup('RailChatItem')
-  if (!isRailChatRowShown(index, pinnedIndex, expanded)) return null
+  if (!keepShown && !isRailChatRowShown(index, pinnedIndex, expanded)) return null
   return <li ref={ref} {...props} />
 })
 

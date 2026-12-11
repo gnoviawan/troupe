@@ -437,6 +437,17 @@ fn f2_on_a_focused_chat_row_opens_its_rename_field() {
 }
 
 #[test]
+fn the_rename_field_starts_from_the_title_the_row_shows() {
+    let mut rt = with_quick_chat();
+    rt.update(|s, tx| s.start_chat_rename("chat-1", "Plans", tx));
+    rt.frame(0.016);
+    assert_eq!(rt.state.rail.rename.as_ref().map(|r| r.edit.text.as_str()), Some("Plans"));
+    // Saved unchanged: nothing is sent.
+    enter(&mut rt);
+    assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
+}
+
+#[test]
 fn an_older_chat_has_no_rename() {
     let mut rt = desktop();
     rt.update_if(|s, _| {

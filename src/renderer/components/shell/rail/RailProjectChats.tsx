@@ -10,6 +10,7 @@ import { usePaneDnd } from '@/hooks/use-pane-dnd'
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
+import { useAcpStore } from '@/stores/acp-store'
 import { useProjectChatsHidden } from '@/stores/shell-layout-store'
 import type { Project } from '@/types/project'
 import type { ChatCardData } from '../chat-cards'
@@ -27,6 +28,7 @@ import { RailChatAgents, stackAgentIds } from './rail-agent-stack'
 import { RailChatMenu } from './rail-chat-menu'
 import {
   isRenameKey,
+  RAIL_CHAT_ROW_ATTR,
   type RailChatRename,
   RailChatRenameField,
   useRailChatRename
@@ -155,6 +157,7 @@ function RailProjectChatRow({
               if (endedAt !== null && performance.now() - endedAt < CLICK_AFTER_DRAG_MS) return
               onOpenChat(entry)
             }}
+            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
               if (isRenameKey(event)) {
                 event.preventDefault()
@@ -316,11 +319,17 @@ export function RailProjectChats({
   const groupRef = useRef<HTMLDivElement>(null)
   const requestDelete = onRequestDelete ?? setDeleteTarget
   const changeChatMenuOpen = onChatMenuOpenChange ?? setChatMenuOpen
-  const titleOf = useCallback(
-    (id: string) => cards.find((card) => card.entry.id === id)?.entry.title,
+  // A folded chain's card shows its root's title; a refused rename puts back
+  // the title stored on the renamed (terminal) session itself.
+  const storedTitleOf = useCallback(
+    (id: string) => {
+      if (!cards.some((card) => card.entry.id === id)) return undefined
+      const stored = useAcpStore.getState().sessionIndex.find((entry) => entry.id === id)
+      return stored?.title ?? ''
+    },
     [cards]
   )
-  const ownRename = useRailChatRename(titleOf)
+  const ownRename = useRailChatRename(storedTitleOf)
   const rename = renameProp ?? ownRename
   // A collapsed row is a bare icon: its rename field shows in the peek.
   const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
@@ -401,7 +410,7 @@ export function RailProjectChats({
         {cards.map((card, index) => {
           const id = card.entry.id
           return (
-            <RailChatItem key={id} index={index}>
+            <RailChatItem key={id} index={index} keepShown={showRenameField(id)}>
               {showRenameField(id) ? (
                 <RailChatRenameField id={id} title={card.entry.title} rename={rename} />
               ) : (

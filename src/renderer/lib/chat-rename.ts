@@ -27,14 +27,25 @@ let requestSeq = 0
  * unchanged title does nothing. Shared by the desktop Rail (project and quick
  * chat rows) and the phone Recents sheet.
  *
+ * `previous` is the title stored on this session, which a refusal puts back.
+ * `shown` is the title the row showed (a folded chain shows its root's
+ * title), which an unchanged edit leaves alone; it defaults to `previous`.
+ * Once the host stores the title, the title it answers with (trimmed and
+ * bounded by the host) replaces the typed one.
+ *
  * When the host refuses a rename, the title goes back to the last one the
  * host stored, and the user gets a toast. Only the newest request for the
  * chat rolls back: an older request that fails after a newer one started
  * cannot undo the newer title.
  */
-export function renameChat(sessionId: string, nextTitle: string, previous: string): void {
+export function renameChat(
+  sessionId: string,
+  nextTitle: string,
+  previous: string,
+  shown: string = previous
+): void {
   const title = nextTitle.trim()
-  if (!title || title === previous) return
+  if (!title || title === shown) return
   if (!latestRequest.has(sessionId)) confirmedTitle.set(sessionId, previous)
   const request = ++requestSeq
   latestRequest.set(sessionId, request)
@@ -45,9 +56,11 @@ export function renameChat(sessionId: string, nextTitle: string, previous: strin
     message: `Renaming chat ${sessionId}`
   })
   void acpRenameChat(sessionId, title)
-    .then(() => {
-      confirmedTitle.set(sessionId, title)
+    .then((stored) => {
+      const canonical = stored ?? title
+      confirmedTitle.set(sessionId, canonical)
       if (latestRequest.get(sessionId) === request) {
+        if (canonical !== title) setChatTitle(sessionId, canonical)
         latestRequest.delete(sessionId)
         confirmedTitle.delete(sessionId)
       }

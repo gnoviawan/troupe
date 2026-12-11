@@ -195,11 +195,15 @@ impl State {
         self.listed_row(self.phone.chat.as_deref()?, self.phone.chat_row.as_ref())
     }
 
-    /// The sheet's row, a quick chat's title read from its newest session now (React's
+    /// The sheet's row, a renamable chat's title read from its newest session now (React's
     /// `indexedActionsTitle`), so a rename here or on another device shows while it is open.
+    /// An untitled newest session keeps the folded title the row showed.
     pub(crate) fn recents_sheet_row(&self) -> Option<Cow<'_, Chat>> {
         let row = self.recents_row()?;
-        let live = row.is_quick().then(|| self.chats.get(&row.session_id)).flatten().map(|c| c.title.as_str());
+        let live = crate::rail_menus::can_rename(&row)
+            .then(|| self.chats.get(&row.session_id))
+            .flatten()
+            .map(|c| c.title.as_str());
         Some(match live.filter(|title| !title.is_empty() && *title != row.title) {
             Some(title) => Cow::Owned(Chat { title: title.to_owned(), ..row.into_owned() }),
             None => row,
@@ -247,16 +251,19 @@ impl State {
     pub(crate) fn recents_end_rename(&mut self, commit: bool) -> bool {
         let Some(edit) = self.phone.chat_rename.take() else { return false };
         let Some(row) = self.recents_sheet_row().map(Cow::into_owned) else { return false };
-        commit && self.rename_chat(&row.session_id, &edit.text, &row.title)
+        let previous = self.chats.get(&row.session_id).map_or_else(|| row.title.clone(), |c| c.title.clone());
+        commit && self.rename_chat(&row.session_id, &edit.text, &previous, &row.title)
     }
 
     /// `renameChat`: the new title shows at once and goes to the host (`rename_session`, the
-    /// chat's local alias, for project and quick chats). A blank or unchanged title does nothing.
+    /// chat's local alias, for project and quick chats). A blank title, or one equal to `shown`
+    /// (the title the row showed), does nothing. A refusal goes back to `previous`, the title
+    /// stored on this session.
     /// `previous` is the title the row showed, as React's `previous`.
-    pub(crate) fn rename_chat(&mut self, session_id: &str, next: &str, previous: &str) -> bool {
+    pub(crate) fn rename_chat(&mut self, session_id: &str, next: &str, previous: &str, shown: &str) -> bool {
         // `String.trim`, so a title of U+FEFF alone is blank and U+0085 is kept.
         let title = model::js_trim(next);
-        if self.chats.get(session_id).is_none() || title.is_empty() || title == previous {
+        if self.chats.get(session_id).is_none() || title.is_empty() || title == shown {
             return false;
         }
         self.phone.rename_seq += 1;
@@ -274,17 +281,28 @@ impl State {
         true
     }
 
-    /// The host's answer to a rename of `title`. A stored title becomes the one a later
-    /// refusal goes back to; a refusal puts back the title the host last stored, but only for
-    /// the newest request, so an older failure never undoes a newer title.
-    pub(crate) fn chat_renamed(&mut self, session_id: &str, seq: u64, title: &str, ok: Result<(), String>) {
+    /// The host's answer to a rename of `title`. The title the host stored (`stored`, trimmed
+    /// and bounded by the host; `title` from an older host) shows for the newest request and
+    /// becomes the one a later refusal goes back to; a refusal puts back the title the host last
+    /// stored, but only for the newest request, so an older failure never undoes a newer title.
+    pub(crate) fn chat_renamed(
+        &mut self,
+        session_id: &str,
+        seq: u64,
+        title: &str,
+        ok: Result<Option<String>, String>,
+    ) {
         let newest = self.phone.renaming.get(session_id).is_some_and(|(n, _)| *n == seq);
         match ok {
-            Ok(()) => {
+            Ok(stored) => {
+                let canonical = stored.filter(|t| !t.is_empty()).unwrap_or_else(|| title.to_owned());
                 if newest {
                     self.phone.renaming.remove(session_id);
+                    if canonical != title {
+                        self.set_chat_title(session_id, &canonical);
+                    }
                 } else if let Some((_, confirmed)) = self.phone.renaming.get_mut(session_id) {
-                    title.clone_into(confirmed);
+                    *confirmed = canonical;
                 }
             }
             Err(message) => {

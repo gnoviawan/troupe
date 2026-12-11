@@ -52,6 +52,21 @@ describe('renameChat', () => {
     expect(state.sessions.p?.title).toBe('Login fix')
   })
 
+  it('shows the title the host stored once it answers', async () => {
+    rename.mockResolvedValue('Trimmed by host')
+    renameChat('q', 'B'.repeat(200), 'A')
+    await vi.waitFor(() => expect(title()).toBe('Trimmed by host'))
+  })
+
+  it('compares an edit with the shown title but rolls back to the stored one', async () => {
+    renameChat('q', 'Plans', 'A', 'Plans')
+    expect(rename).not.toHaveBeenCalled()
+    rename.mockRejectedValue(new Error('no'))
+    renameChat('q', 'New', 'A', 'Plans')
+    expect(title()).toBe('New')
+    await vi.waitFor(() => expect(title()).toBe('A'))
+  })
+
   it('rolls back to the old title when the host refuses', async () => {
     rename.mockRejectedValue(new Error('no'))
     renameChat('q', 'B', 'A')

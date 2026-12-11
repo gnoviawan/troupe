@@ -353,7 +353,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let project = chat.project().map(str::to_owned);
     // Project and quick chats take a local title (`rename_session`); React's project and quick
     // lists pass `onRename`, the read-only Older list does not.
-    let rename = can_rename(&chat).then(|| chat.session_id.clone());
+    let rename = can_rename(&chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -459,9 +459,9 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         )
         .separator();
     let menu = match rename {
-        Some(rename) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+        Some((rename, shown)) => menu.item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
             s.close(CHAT_MENU);
-            s.start_rename(Paint::Chat(rename.clone()), tx);
+            s.start_chat_rename(&rename, &shown, tx);
         })),
         None => menu,
     };

@@ -485,20 +485,39 @@ fn escape_and_blank_titles_rename_nothing() {
     rt.frame(0.2);
     assert!(!present(&rt, super::RENAME_FIELD));
     assert!(rt.state.phone.chat_rename.is_none());
-    assert!(!rt.state.rename_chat("q1", "   ", "Title q1"));
+    assert!(!rt.state.rename_chat("q1", "   ", "Title q1", "Title q1"));
     assert!(
-        !rt.state.rename_chat("q1", "\u{feff}", "Title q1"),
+        !rt.state.rename_chat("q1", "\u{feff}", "Title q1", "Title q1"),
         "String.trim strips U+FEFF, so this title is blank"
     );
-    assert!(!rt.state.rename_chat("q1", "Title q1", "Title q1"));
+    assert!(!rt.state.rename_chat("q1", "Title q1", "Title q1", "Title q1"));
     assert!(calls(&rt, WsRequestType::RenameSession).is_empty());
+}
+
+#[test]
+fn the_title_the_host_stored_replaces_the_typed_one() {
+    let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    let long = "x".repeat(200);
+    assert!(s.rename_chat("c1", &long, "Title c1", "Title c1"));
+    s.chat_renamed("c1", s.phone.rename_seq, &long, Ok(Some("x".repeat(120))));
+    assert_eq!(s.chats.get("c1").map(|c| c.title.chars().count()), Some(120));
+}
+
+#[test]
+fn an_edit_left_as_the_shown_title_renames_nothing_and_a_refusal_restores_the_stored_one() {
+    let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    // A folded row shows its root's "Plans" while this session stores "Title c1".
+    assert!(!s.rename_chat("c1", "Plans", "Title c1", "Plans"));
+    assert!(s.rename_chat("c1", "New", "Title c1", "Plans"));
+    s.chat_renamed("c1", s.phone.rename_seq, "New", Err("refused".into()));
+    assert_eq!(s.chats.get("c1").map(|c| c.title.as_str()), Some("Title c1"));
 }
 
 #[test]
 fn an_older_failed_rename_never_undoes_a_newer_one() {
     let mut s = seeded(&[("q1", None, 1.0)], json!({}));
-    assert!(s.rename_chat("q1", "One", "Title q1"));
-    assert!(s.rename_chat("q1", "Two", "One"));
+    assert!(s.rename_chat("q1", "One", "Title q1", "Title q1"));
+    assert!(s.rename_chat("q1", "Two", "One", "One"));
     s.chat_renamed("q1", 1, "One", Err("refused".into()));
     assert_eq!(s.chats.get("q1").map(|c| c.title.as_str()), Some("Two"));
     s.chat_renamed("q1", 2, "Two", Err("refused".into()));
@@ -512,9 +531,9 @@ fn an_older_failed_rename_never_undoes_a_newer_one() {
 #[test]
 fn an_older_stored_rename_is_what_a_newer_refusal_goes_back_to() {
     let mut s = seeded(&[("q1", None, 1.0)], json!({}));
-    assert!(s.rename_chat("q1", "One", "Title q1"));
-    assert!(s.rename_chat("q1", "Two", "One"));
-    s.chat_renamed("q1", 1, "One", Ok(()));
+    assert!(s.rename_chat("q1", "One", "Title q1", "Title q1"));
+    assert!(s.rename_chat("q1", "Two", "One", "One"));
+    s.chat_renamed("q1", 1, "One", Ok(None));
     s.chat_renamed("q1", 2, "Two", Err("refused".into()));
     assert_eq!(
         s.chats.get("q1").map(|c| c.title.as_str()),
@@ -694,7 +713,7 @@ fn a_rename_and_its_rollback_retitle_the_open_chat_tab() {
         mount_key: None,
     };
     // The tab reads the live session's title first, so the record has to follow the rename.
-    assert!(s.rename_chat("q1", "Plans", "Title q1"));
+    assert!(s.rename_chat("q1", "Plans", "Title q1", "Title q1"));
     assert_eq!(
         crate::chat_view::tab_title(&s, &tab).as_deref(),
         Some("Plans")

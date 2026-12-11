@@ -28,6 +28,7 @@ import { useChatLiveState } from '../use-project-chats'
 import { RailChatMenu } from './rail-chat-menu'
 import {
   isRenameKey,
+  RAIL_CHAT_ROW_ATTR,
   type RailChatRename,
   RailChatRenameField,
   useRailChatRename
@@ -116,7 +117,11 @@ function ChatList({
     >
       <RailChatList aria-label={label}>
         {entries.map((entry, index) => (
-          <RailChatItem key={entry.id} index={index}>
+          <RailChatItem
+            key={entry.id}
+            index={index}
+            keepShown={rename !== undefined && showRenameField(entry.id)}
+          >
             {rename && showRenameField(entry.id) ? (
               <RailChatRenameField id={entry.id} title={entry.title} rename={rename} />
             ) : (
@@ -177,6 +182,7 @@ function UnassignedChatRow({
             open={open}
             aria-label={statusWord ? `${entry.title}, ${statusWord}` : entry.title}
             onClick={() => onOpen(entry.id)}
+            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
               if (onRenameStart && isRenameKey(event)) {
                 event.preventDefault()
@@ -257,8 +263,14 @@ function UnassignedSection({
   const collapsed = useRailCollapsed()
   const [open, setOpen] = useState(!startClosed)
   const [peekOpen, setPeekOpen] = useState(false)
-  const titleOf = useCallback((id: string) => chats.find((chat) => chat.id === id)?.title, [chats])
-  const renameState = useRailChatRename(titleOf)
+  const storedTitleOf = useCallback(
+    (id: string) => {
+      const chat = chats.find((entry) => entry.id === id)
+      return chat ? (chat.title ?? '') : undefined
+    },
+    [chats]
+  )
+  const renameState = useRailChatRename(storedTitleOf)
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const openId = useQuickChatStore((state) => {
     if (state.view.mode !== 'chat') return null

@@ -439,9 +439,18 @@ fn append_record_then(
             .get("title")
             .and_then(Value::as_str)
             .map(normalize_title);
+        // A user rename (`LocalAlias`) outranks it: a generated title that
+        // was queued before the rename landed must not replace the alias.
         if let Some(title) = bg_title {
-            current.title = Some(title);
-            current.title_source = Some(TitleSource::BackgroundGenerated);
+            if current.title_source == Some(TitleSource::LocalAlias) {
+                log::info!(
+                    "[chat-rename] kept the local alias over a queued generated title session_id={}",
+                    crate::logging::redact_session_id(&current.session_id)
+                );
+            } else {
+                current.title = Some(title);
+                current.title_source = Some(TitleSource::BackgroundGenerated);
+            }
         }
     }
     if record.type_ == "session_info_update" {
@@ -469,7 +478,7 @@ fn append_record_then(
         log::debug!(
             "[acp-history] model derived from {} changed={changed} session={}",
             record.type_,
-            crate::logging::redact_session_id(&record.session_id)
+            crate::logging::redact_session_id(&current.session_id)
         );
     }
     on_written();

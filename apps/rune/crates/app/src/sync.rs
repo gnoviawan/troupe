@@ -1171,7 +1171,7 @@ impl State {
                     &title,
                     result
                         .as_ref()
-                        .map(|_| ())
+                        .map(|reply| reply.as_ref().and_then(|r| r.get("title")).and_then(Value::as_str).map(str::to_owned))
                         .map_err(|e| format!("{}: {}", e.code, e.message)),
                 );
             }

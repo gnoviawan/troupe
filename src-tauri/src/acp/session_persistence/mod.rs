@@ -1394,8 +1394,10 @@ impl SessionPersistence {
         session_id: &str,
         raw_title: &str,
     ) -> Result<SessionMetadata> {
-        let title = normalize_title(raw_title);
-        if title == "Untitled Chat" {
+        // Taken as typed: a user's "Title: Q4" or "What should we do?" is
+        // the title they chose, not an agent preamble to strip.
+        let title = normalize_alias(raw_title);
+        if title.is_empty() {
             return Err(SessionPersistenceError::Io(io::Error::other(
                 "title must not be empty",
             )));
@@ -1447,7 +1449,15 @@ impl SessionPersistence {
             metadata.title_source = previous.1;
             return Err(error);
         }
-        self.persist_index().await?;
+        // The session's own metadata now holds the alias, and `recover()`
+        // rebuilds `sessions.json` from it. A failed index write must not
+        // report a rename that is already durable as refused.
+        if let Err(error) = self.persist_index().await {
+            log::warn!(
+                "[chat-rename] index refresh failed after a durable rename session_id={} error={error}",
+                crate::logging::redact_session_id(session_id)
+            );
+        }
         log::info!(
             "[chat-rename] renamed session_id={}",
             crate::logging::redact_session_id(session_id)
