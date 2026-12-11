@@ -868,3 +868,68 @@ fn picking_another_settings_page_drops_a_pending_search_jump() {
     s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val));
     assert!(!s.settings_ui.rescroll, "a jump the user left does not scroll the row it waited for");
 }
+
+fn oauth_poll_at(started_at: f64, expires_at: f64) -> crate::settings_troupe_connect_api::OAuthPollState {
+    crate::settings_troupe_connect_api::OAuthPollState {
+        connect_url: "https://connect.usetroupe.dev".into(),
+        poll_id: "poll_slow".into(),
+        poll_secret: "secret_slow".into(),
+        started_at,
+        expires_at,
+        next_poll_at: started_at + 1.5,
+        in_flight: false,
+    }
+}
+
+#[test]
+fn oauth_poll_in_flight_still_times_out_at_the_deadline_and_drops_the_late_reply() {
+    let mut s = loaded();
+    s.now = 10.0;
+    s.troupe_connect.oauth_poll = Some(oauth_poll_at(10.0, 130.0));
+
+    s.now = 12.0;
+    assert_eq!(s.troupe_connect_poll_oauth_tick(12.0), Some(130.0));
+    assert_eq!(s.troupe_connect.sent_control.len(), 1, "the poll request went out");
+
+    // The request never answers: the tick still wakes at the deadline instead of going idle.
+    s.now = 100.0;
+    assert_eq!(s.troupe_connect_poll_oauth_tick(100.0), Some(130.0));
+    assert_eq!(s.troupe_connect.sent_control.len(), 1, "no second request while one is out");
+
+    s.now = 130.0;
+    assert_eq!(s.troupe_connect_poll_oauth_tick(130.0), None);
+    assert!(s.troupe_connect.oauth_poll.is_none());
+    assert_eq!(
+        s.troupe_connect.model.error.as_deref(),
+        Some("GitHub sign-in timed out in browser.")
+    );
+
+    // The stalled request finally answers: too late, it signs nobody in.
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::CheckOAuthPoll { poll_id: "poll_slow".into() },
+        Ok(json!({ "status": "authenticated", "sessionToken": "late_tok" })),
+    );
+    assert!(s.troupe_connect.model.session.is_none());
+}
+
+#[test]
+fn oauth_poll_reply_landing_after_the_deadline_times_out_instead_of_signing_in() {
+    let mut s = loaded();
+    s.now = 10.0;
+    let mut poll = oauth_poll_at(10.0, 130.0);
+    poll.in_flight = true;
+    s.troupe_connect.oauth_poll = Some(poll);
+
+    // The reply is drained before the tick that would have timed the poll out.
+    s.now = 131.0;
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::CheckOAuthPoll { poll_id: "poll_slow".into() },
+        Ok(json!({ "status": "authenticated", "sessionToken": "late_tok" })),
+    );
+    assert!(s.troupe_connect.model.session.is_none());
+    assert!(s.troupe_connect.oauth_poll.is_none());
+    assert_eq!(
+        s.troupe_connect.model.error.as_deref(),
+        Some("GitHub sign-in timed out in browser.")
+    );
+}

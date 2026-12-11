@@ -17,6 +17,8 @@ const SESSION_STORAGE_KEY: &str = "troupe.connect.session.v1";
 
 pub(crate) const OAUTH_POLL_INTERVAL_S: f64 = 1.5;
 pub(crate) const OAUTH_POLL_MAX_S: f64 = 240.0;
+pub(crate) const OAUTH_TIMEOUT: &str = "OAUTH_TIMEOUT";
+pub(crate) const OAUTH_TIMEOUT_MESSAGE: &str = "GitHub sign-in timed out in browser.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectControlAsk {
@@ -81,6 +83,18 @@ pub struct OAuthPollState {
     pub expires_at: f64,
     pub next_poll_at: f64,
     pub in_flight: bool,
+}
+
+impl OAuthPollState {
+    /// When the sign-in gives up: the server's expiry or the client's own budget, whichever
+    /// comes first.
+    pub(crate) fn deadline(&self) -> f64 {
+        self.expires_at.min(self.started_at + OAUTH_POLL_MAX_S)
+    }
+
+    pub(crate) fn expired(&self, now: f64) -> bool {
+        now >= self.deadline()
+    }
 }
 
 impl std::fmt::Debug for OAuthPollState {
@@ -603,10 +617,8 @@ impl State {
         let Some(poll) = self.troupe_connect.oauth_poll.clone() else {
             return None;
         };
-        if now >= poll.expires_at || now - poll.started_at >= OAUTH_POLL_MAX_S {
-            self.troupe_connect.oauth_poll = None;
-            self.troupe_connect.model.error =
-                Some("GitHub sign-in timed out before finishing in the browser.".into());
+        if poll.expired(now) {
+            self.troupe_connect_oauth_timed_out();
             return None;
         }
         if !poll.in_flight && now >= poll.next_poll_at {
@@ -628,9 +640,22 @@ impl State {
                 headers,
                 None,
             );
-            return None;
+            return Some(poll.deadline());
         }
-        (!poll.in_flight).then_some(poll.next_poll_at.min(poll.expires_at))
+        // A poll in flight still wakes at the deadline: a request that never answers must not
+        // keep the sign-in waiting forever (`pollDesktopGithubSignIn` aborts it then).
+        Some(if poll.in_flight { poll.deadline() } else { poll.next_poll_at.min(poll.deadline()) })
+    }
+
+    /// The sign-in ran out of time (`OAUTH_TIMEOUT`): polling stops, and a reply still in
+    /// flight is dropped when it lands.
+    pub(crate) fn troupe_connect_oauth_timed_out(&mut self) {
+        log::warn!("[troupe-connect] GitHub sign-in poll reached its deadline");
+        self.troupe_connect.oauth_poll = None;
+        self.troupe_connect.model.loading = false;
+        self.troupe_connect
+            .model
+            .record_failure(Some(OAUTH_TIMEOUT), OAUTH_TIMEOUT_MESSAGE, None);
     }
 }
 

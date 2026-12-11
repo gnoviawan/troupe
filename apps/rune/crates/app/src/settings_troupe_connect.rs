@@ -605,6 +605,11 @@ impl State {
                 if active.poll_id != poll_id {
                     return;
                 }
+                if active.expired(self.now) {
+                    // The deadline passed while this request was out: its answer is too late.
+                    self.troupe_connect_oauth_timed_out();
+                    return;
+                }
                 active.in_flight = false;
                 let connect_url = active.connect_url.clone();
                 match result {
