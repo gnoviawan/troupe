@@ -238,7 +238,7 @@ The desktop app talks to the host through Tauri IPC, not these HTTP or WebSocket
 
 The Rune web client is a wasm build of the new UI. It is experimental. React stays the default client on every device.
 
-The desktop app and the standalone `troupe-server` embed the Rune bundle in nightly builds and in stable builds from 0.7.0, so they serve it at `/rune/` without any setting. The `troupe-server` packed in the Rune archives does not embed it, and neither do builds older than 0.7.0. There the client is off unless the operator builds the bundle and names its directory:
+The desktop app and the standalone `troupe-server` embed the Rune bundle in nightly builds and in stable builds from 0.7.0, so they serve it at `/rune/` without any setting. The `troupe-server` packed in the Rune archives does not embed it. On that server the client is off unless the operator builds the bundle and names its directory:
 
 ```bash
 troupe-server --rune-web-dir /path/to/rune-web
