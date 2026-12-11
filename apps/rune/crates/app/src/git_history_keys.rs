@@ -28,7 +28,7 @@ pub fn row_key(hash: &str) -> String {
 impl State {
     /// `select`: the commit selected and scrolled into view. The detail pane keeps its
     /// toggle, as React's `select` leaves `detailOpen` alone.
-    fn history_select(&mut self, cwd: &str, hash: &str, tx: &mut Tx) {
+    pub(crate) fn history_select(&mut self, cwd: &str, hash: &str, tx: &mut Tx) {
         let hidden = self.history_filters(cwd).detail_hidden;
         self.select_commit(cwd, hash);
         self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = hidden;

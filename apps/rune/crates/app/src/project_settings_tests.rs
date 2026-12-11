@@ -480,3 +480,44 @@ fn on_the_phone_all_nine_swatches_fit_by_wrapping() {
     assert!(x9 + w9 <= 390.0, "the last swatch is on screen: {x9}");
     assert!(y9 > y1 && x9 <= x1 + 44.0 * 2.0, "it wrapped to a second line");
 }
+
+fn make_git_with_symlink_dirs(rt: &mut Runtime<State>, dirs: Vec<String>) {
+    edit(rt, move |s| {
+        let p = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+        p.client.is_git_repo = Some(true);
+        p.client.symlink_dirs = Some(dirs);
+    });
+}
+
+#[test]
+fn a_git_project_with_saved_symlink_dirs_opens_without_unsaved_changes() {
+    let mut rt = desktop();
+    make_git_with_symlink_dirs(&mut rt, vec!["node_modules".into()]);
+    edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("symlinks")));
+    let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
+    assert_eq!(dirs, ["node_modules"]);
+    assert!(!rt.state.project_dirty(), "the saved list is the baseline");
+    assert!(!present(&rt, "settings-footer"), "no unsaved bar on open");
+}
+
+#[test]
+fn the_gitignore_autofill_lists_found_dirs_and_marks_the_form_changed() {
+    let mut rt = desktop();
+    make_git_with_symlink_dirs(&mut rt, Vec::new());
+    edit(&mut rt, |s| s.open_project_settings(Some("p-a"), Some("symlinks")));
+    assert!(rt.state.project_ui.dirs.is_empty());
+    edit(&mut rt, |s| {
+        s.gitignore_parsed(
+            "p-a",
+            super::GitignoreRead::AutoFill,
+            Ok(json!([
+                { "dirName": "node_modules", "exists": true },
+                { "dirName": "dist", "exists": false }
+            ])),
+        );
+    });
+    let dirs: Vec<&str> = rt.state.project_ui.dirs.iter().map(|d| d.text.as_str()).collect();
+    assert_eq!(dirs, ["node_modules"], "only the directories that exist");
+    assert!(rt.state.project_dirty(), "React's D5 prefill asks to be saved");
+    assert!(present(&rt, "settings-footer"));
+}

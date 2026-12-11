@@ -280,3 +280,15 @@ fn the_toolbar_toggle_hides_and_shows_the_details() {
     assert!(!rt.state.history_filters(CWD).detail_hidden);
     assert!(present(&rt, "git-commit-detail"), "the pane comes back");
 }
+
+#[test]
+fn a_click_keeps_the_details_hidden_after_escape() {
+    use crate::tests::present;
+    let (mut rt, _) = history();
+    tap(&mut rt, &row_key(A));
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.history_filters(CWD).detail_hidden);
+    tap(&mut rt, &row_key(B));
+    assert!(rt.state.history_filters(CWD).detail_hidden, "a click does not reopen the pane");
+    assert!(!present(&rt, "git-commit-detail"));
+}

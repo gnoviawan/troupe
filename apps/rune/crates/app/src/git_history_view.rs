@@ -371,7 +371,7 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
         .child(row().w(80.0).justify_end().help(commit.date.clone()).child(text(relative_time(&commit.date, now)).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground)))
         .child(text(commit.short_hash.clone()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground).w(80.0).pl(16.0))
         .focusable(false)
-        .on_press(move |s: &mut State| s.select_commit(&cwd_owned, &hash))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_select(&cwd_owned, &hash, tx))
         .on_double_press(move |s: &mut State| s.history_open_first_file(&open_cwd, &open_hash));
     if selected { r.radius(6.0).fill(c.row_hover_solid) } else { r.hover(c.foreground.alpha(0.03)) }
 }
