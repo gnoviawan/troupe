@@ -622,6 +622,7 @@ impl State {
             return None;
         }
         if !poll.in_flight && now >= poll.next_poll_at {
+            let deadline = poll.deadline();
             if let Some(active) = self.troupe_connect.oauth_poll.as_mut() {
                 active.in_flight = true;
             }
@@ -640,7 +641,7 @@ impl State {
                 headers,
                 None,
             );
-            return Some(poll.deadline());
+            return Some(deadline);
         }
         // A poll in flight still wakes at the deadline: a request that never answers must not
         // keep the sign-in waiting forever (`pollDesktopGithubSignIn` aborts it then).
