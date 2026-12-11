@@ -8,7 +8,7 @@ use model::selector::{
     AgentTab, ChoiceSection, edit_button_accessible_name,
     row_accessible_name, sections_label, thinking_label,
 };
-use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, text};
+use rune::{Color, El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -91,6 +91,17 @@ pub(super) fn agent_glyph(t: &Tokens, icons: Option<&AgentIcons>, data: &AgentIc
         Some(icons) => icons.view(t, data.input(), size, 2.0, colour, t.dark),
         None => AgentIcons::default().view(t, data.input(), size, 1.0, colour, t.dark),
     }
+}
+
+/// `PICKER_EDIT_MOTION`: a pick brings Edit onto its new row 6 points from the right as it fades
+/// in (200 ms), and the old row's Edit slides 4 points right as it fades out (150 ms); Rune's
+/// smooth springs stand in for the CSS curves, as `flyout_motion` does. Reduced motion: neither.
+fn edit_motion() -> Transition {
+    if crate::base::shimmer_text::reduced_motion() {
+        return Transition::none();
+    }
+    let slide = |x: f32| Transition::offset(x, 0.0).combined(Transition::opacity());
+    Transition::asymmetric(slide(6.0), slide(4.0)).springs(SpringPair::new(Spring::smooth(0.2, 0.0), Spring::smooth(0.15, 0.0)))
 }
 
 /// The agent, model and option values a star toggles.
@@ -282,6 +293,7 @@ pub(super) fn dense_model_row<S: 'static>(
             .radius(6.0)
             .focusable(!args.disabled)
             .disabled(args.disabled)
+            .transition(edit_motion())
             .child(
                 text(thinking.unwrap_or_else(|| "Edit".to_owned()))
                     .font(sans(12.0, 400.0, 16.0))

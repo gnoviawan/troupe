@@ -383,9 +383,7 @@ impl State {
                 }
                 Effect::Log { message, .. } => log::warn!("{message}"),
                 Effect::Toast { message } => self.toast_error(&message, ""),
-                Effect::ReconcileWorktree { cwd } => {
-                    log::info!("[git-status] branch switched in {cwd}; worktree owners re-list on the next projects frame");
-                }
+                Effect::ReconcileWorktree { cwd } => self.reconcile_worktree_owner_of(&cwd),
                 Effect::ScheduleDiffStat { cwd, at } => self.git.due.push((cwd, at)),
                 Effect::Settled { task, outcome } => self.git_settled(task, outcome),
             }
@@ -490,7 +488,10 @@ impl State {
                     }
                 }
             }
-            Then::ChatDiscard { session, cwd, root } => self.chat_discard_settled(session, cwd, root, failed),
+            Then::ChatDiscard { session, cwd, root } => {
+                self.git.mutating = false;
+                self.chat_discard_settled(session, cwd, root, failed);
+            }
             Then::Diff(key) => {
                 self.git.reading.remove(&key);
             }
@@ -801,6 +802,7 @@ impl State {
 
     /// Discards `paths` (relative to `root`) for a chat's Changes panel.
     pub(crate) fn git_chat_discard(&mut self, session: String, cwd: String, root: String, paths: Vec<String>) {
+        self.git.mutating = true;
         self.git_action(Event::DiscardFiles(root.clone(), paths), Then::ChatDiscard { session, cwd, root });
     }
 

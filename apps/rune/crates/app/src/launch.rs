@@ -334,12 +334,15 @@ impl State {
             self.toast_error(refusal, "");
             return;
         }
+        // The chat starts with the registry's enabled servers, as `createSession` picks them.
+        let servers = self.chat.acp.registry_mcp_servers(&agent_id);
+        log::info!("[launch] {agent_id} starts with {} registry MCP servers", servers.len());
         // `kind: "quick"` asks the host for the chat's folder; the client sends none.
-        let create = create_payload(&agent_id, &launch);
-        self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.composer.launch_seq));
+        let create = create_payload(&agent_id, &launch, &servers);
+        self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.composer.launch_seq, servers));
     }
 
-    pub(crate) fn launch_created(&mut self, agent_id: String, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn launch_created(&mut self, agent_id: String, servers: Vec<Value>, result: Result<Option<Value>, WsError>) {
         let reply = match result {
             Ok(reply) => reply.unwrap_or(Value::Null),
             Err(e) => {
@@ -366,6 +369,7 @@ impl State {
             "modes": reply.get("modes"),
             "models": reply.get("models"),
             "configOptions": reply.get("configOptions"),
+            "registryMcpServers": servers,
         });
         match serde_json::from_value(created) {
             Ok(created) => self.acp_step(model::acp::Event::SessionCreated(created)),
@@ -589,14 +593,15 @@ pub(crate) fn is_launch_claim(request: u64) -> bool {
     request == LAUNCH_CLAIM
 }
 
-/// The `session/new` payload of a launch: a quick chat asks the host for its folder (`kind:
-/// "quick"`); a worktree launch links the chat to its worktree (`worktreePath`,
-/// `worktreeBranch`), as `newSession` sends them.
-pub(crate) fn create_payload(agent_id: &str, launch: &Launch) -> Value {
+/// The `session/new` payload of a launch, with the MCP servers it starts: a quick chat asks the
+/// host for its folder (`kind: "quick"`); a worktree launch links the chat to its worktree
+/// (`worktreePath`, `worktreeBranch`), as `newSession` sends them.
+pub(crate) fn create_payload(agent_id: &str, launch: &Launch, mcp_servers: &[Value]) -> Value {
     if launch.quick() {
-        return json!({ "agentId": agent_id, "kind": "quick" });
+        return json!({ "agentId": agent_id, "kind": "quick", "mcpServers": mcp_servers });
     }
-    let mut create = json!({ "agentId": agent_id, "cwd": launch.cwd, "projectId": launch.project_id });
+    let mut create =
+        json!({ "agentId": agent_id, "cwd": launch.cwd, "projectId": launch.project_id, "mcpServers": mcp_servers });
     if let Some(w) = &launch.worktree {
         if !w.path.is_empty() {
             create["worktreePath"] = json!(w.path);

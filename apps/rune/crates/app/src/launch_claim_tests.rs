@@ -12,8 +12,8 @@ use crate::tests::{read_reply, showing_alpha};
 /// Alpha shown and one agent read.
 pub(crate) fn ready() -> State {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A", "command": "a" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     s

@@ -38,8 +38,8 @@ fn sftp_runtime() -> Runtime<State> {
     let mut s = showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "alpha chat", "lastActivityAt": 0.0 });
     s.apply(Output::Reply { call: 6, result: Ok(Some(json!([chat]))) });
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     let profiles: Vec<model::ssh::Profile> = serde_json::from_value(json!([
         { "id": "p1", "name": "prod", "host": "prod.example", "port": 22, "username": "deploy", "authMethod": "key", "portForwards": [] }
     ]))

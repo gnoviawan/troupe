@@ -10,8 +10,8 @@ use crate::tests::{present, tap};
 /// A phone showing project `p-a`, with `open` applied to its workspace, and the drawer open.
 fn drawer(open: impl FnOnce(&mut State)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open(&mut s);
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     tap(&mut rt, "phone-menu");
@@ -208,7 +208,7 @@ fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open
 #[test]
 fn a_toast_over_the_open_drawer_can_be_read_and_dismissed() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);

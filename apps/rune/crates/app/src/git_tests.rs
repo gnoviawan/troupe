@@ -6,7 +6,7 @@ use crate::git::*;
 use crate::tests::{connected, projects_frame, read_reply};
 
 /// A live state on project alpha (`/w/alpha`), with the first refresh's calls answered.
-fn on_alpha() -> State {
+pub(crate) fn on_alpha() -> State {
     let mut s = connected();
     s.apply(read_reply(2, Value::Null));
     s.apply(read_reply(3, Value::Null));
@@ -793,4 +793,24 @@ fn a_worktree_tabs_message_survives_the_panel_moving_onto_its_worktree_and_back(
     s.layout.record.worktree_pick_by_project.remove("p-a");
     s.git_tick();
     assert_eq!(s.git_summary(WT).text, "tab message", "the panel moved off it again");
+}
+
+/// `branchSwitch` ends in `reconcileWorktreeOwnerOf`: a checkout inside a listed worktree
+/// re-lists its project's worktrees, so the composer foot shows the new branch now.
+#[test]
+fn a_branch_switch_in_a_worktree_relists_its_projects_worktrees() {
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    pick_worktree(&mut s, WT);
+    s.worktrees.sent.clear();
+    s.git_switch_branch(WT.into(), "main".into());
+    answer_all(&mut s, |p| if p == "/git/status" { json!([]) } else { host(p) });
+    let lists: Vec<_> = s.worktrees.sent.iter().filter(|r| r.path == "/worktree/list").map(|r| r.body.clone()).collect();
+    assert_eq!(lists, [Some(json!({ "projectPath": "/w/alpha" }))]);
+    // A switch in the project's own folder is no worktree's: nothing re-lists.
+    s.worktrees.sent.clear();
+    s.git_switch_branch("/w/alpha".into(), "main".into());
+    answer_all(&mut s, |p| if p == "/git/status" { json!([]) } else { host(p) });
+    assert!(s.worktrees.sent.iter().all(|r| r.path != "/worktree/list"), "{:?}", s.worktrees.sent);
 }

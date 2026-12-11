@@ -12,8 +12,8 @@ fn server(id: &str, name: &str, enabled: bool) -> serde_json::Map<String, serde_
 /// A desktop window showing chat-1's composer, with two servers in the registry.
 fn chat_on_desktop() -> rune::Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
     s.chat.acp.mcp_servers_loaded = true;
     s.mcp_ui.revision = Some(1);
@@ -83,11 +83,9 @@ fn opening_the_menu_reads_a_registry_not_read_yet() {
         true
     });
     rt.frame(0.1);
+    let before = rt.state.sync.sent.len();
     tap(&mut rt, "composer-chat-chat-1-connectors");
-    let reads = rt
-        .state
-        .sync
-        .sent
+    let reads = rt.state.sync.sent[before..]
         .iter()
         .filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY))
         .count();
@@ -97,8 +95,8 @@ fn opening_the_menu_reads_a_registry_not_read_yet() {
 #[test]
 fn the_phone_sheet_lists_the_servers_and_a_row_switches_one() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
     s.chat.acp.mcp_servers_loaded = true;
     s.mcp_ui.revision = Some(1);

@@ -16,8 +16,8 @@ const SECOND: &str = "termul-subagent:child-review";
 
 fn chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
@@ -341,8 +341,8 @@ fn escape_closes_the_panel_of_the_chat_on_screen() {
 fn back_closes_the_phone_panel() {
     for phone in [true, false] {
         let mut s = crate::tests::showing_alpha();
-        s.apply(Output::Reply { call: 7, result: Ok(None) });
         s.apply(Output::Reply { call: 8, result: Ok(None) });
+        s.apply(Output::Reply { call: 9, result: Ok(None) });
         s.install_new_chat("chat-1", "agent-1");
         s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         s.chat.motion.observe_phone(phone);

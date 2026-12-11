@@ -64,8 +64,8 @@ fn the_find_count_reads_like_a_find_widget() {
 /// A state showing one terminal tab whose cells already hold `output`.
 pub(crate) fn shown(output: &[u8]) -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     let mut term = Term::new(80, 24);

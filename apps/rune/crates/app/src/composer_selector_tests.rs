@@ -333,8 +333,8 @@ fn reads_lost_before_the_link_are_asked_again_on_connect() {
 fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     // As `new_chat_tests`: alpha shown, its reads answered, one agent picked.
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     s.open_new_chat(None, None, "test");
@@ -348,7 +348,7 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "models": models }))));
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetModel);
     assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-9"), json!("opus"))));
@@ -459,8 +459,8 @@ fn the_launcher_saves_only_model_scoped_options_per_model() {
 #[test]
 fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
     s.agents_loaded(Some(serde_json::from_str(SAVED).unwrap()));
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1", "mode": "acp" })));
     let modes = json!({ "currentModeId": "default", "availableModes": [
@@ -484,7 +484,7 @@ fn the_launcher_shows_the_agents_modes_and_starts_the_chat_in_the_picked_one() {
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
-    s.launch_created("agent-9".into(), Ok(Some(json!({ "sessionId": "chat-9", "modes": modes }))));
+    s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9", "modes": modes }))));
     s.flush_chat();
     let set = store_calls_of(&s, WsRequestType::SetMode);
     assert_eq!(set.last().map(|(_, p)| (p["sessionId"].clone(), p["modeId"].clone())), Some((json!("chat-9"), json!("bypassPermissions"))));
@@ -807,8 +807,8 @@ fn the_launcher_shows_the_warm_sessions_effort_with_no_cached_options() {
 #[test]
 fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.last_agent_loaded(Some(json!({ "agentId": "agent-1" })));
@@ -1121,19 +1121,26 @@ fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
 
 /// A live chat (not armed) with Thinking at High, its selector open on a 1280 × 800 window.
 fn live_chat_panel() -> (rune::Runtime<crate::State>, Host) {
+    live_chat_panel_with(&[])
+}
+
+/// [`live_chat_panel`] with `extra` options after Thinking.
+fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     read_agents(&mut s, serde_json::from_str(SAVED).unwrap());
     s.install_new_chat("chat-1", "agent-a");
+    let mut options = vec![json!(
+        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
+          "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" }] }
+    )];
+    options.extend(extra.iter().cloned());
     let created = json!({
         "agentId": "agent-a",
         "sessionId": "chat-1",
-        "configOptions": [
-            { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "high",
-              "options": [{ "value": "low", "name": "Low" }, { "value": "medium", "name": "Medium" }, { "value": "high", "name": "High" }] }
-        ],
+        "configOptions": options,
         "models": { "currentModelId": "sonnet", "availableModels": [
             { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
         ]},
@@ -1318,27 +1325,39 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
 fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
     let (mut rt, host) = effort_panel();
     let key = host.key();
-    let row = format!("{key}-model-sonnet");
-    // React's `onEscapeKeyDown={focusRow}`: focus goes to the flyout's row, the model row for
-    // Edit (a footer option's trigger is its row).
-    for (trigger, id, back) in [
-        (format!("{key}-opt-style"), "style".to_owned(), format!("{key}-opt-style")),
-        (format!("{row}-edit"), format!("edit:{row}"), format!("{row}-btn")),
-    ] {
-        click(&mut rt, &trigger);
-        assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()));
-        // Shift+Tab out of the flyout lands on its trigger, which keeps it open.
-        rt.update(|_, tx| tx.focus(trigger.clone(), true));
-        settle(&mut rt);
-        assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
-        assert_eq!(open_flyout(&rt, &host).as_deref(), Some(id.as_str()), "its trigger keeps the flyout open");
-        key_in(&mut rt, rune::Key::Escape);
-        assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
-        assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
-        assert_eq!(focused(&rt).as_deref(), Some(back.as_str()), "and focuses the flyout's row");
-    }
+    let shift_tab = |rt: &mut rune::Runtime<crate::State>| {
+        rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+        rt.frame(0.016);
+        settle(rt);
+    };
+    // A footer option's flyout: Shift+Tab out of its first choice lands on its trigger (its
+    // row), which keeps it open; Escape there closes the flyout first (`onEscapeKeyDown={focusRow}`).
+    let trigger = format!("{key}-opt-style");
+    click(&mut rt, &trigger);
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
+    key_in(&mut rt, rune::Key::Home);
+    shift_tab(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
+    assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"), "its trigger keeps the flyout open");
+    key_in(&mut rt, rune::Key::Escape);
+    assert_eq!(open_flyout(&rt, &host), None, "Escape closes the flyout first");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "and leaves the panel open");
+    assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()), "and focuses the flyout's row");
     key_in(&mut rt, rune::Key::Escape);
     assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "with no flyout open, Escape closes the panel");
+
+    // The Edit flyout sits after the whole panel in focus order (React portals it after the
+    // panel), so Shift+Tab out of its first choice leaves it for the panel and closes it.
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
+    settle(&mut rt);
+    let row = format!("{key}-model-sonnet");
+    click(&mut rt, &format!("{row}-edit"));
+    assert_eq!(open_flyout(&rt, &host), Some(format!("edit:{row}")));
+    key_in(&mut rt, rune::Key::Home);
+    shift_tab(&mut rt);
+    assert!(focused(&rt).is_some_and(|f| !f.starts_with(&format!("{row}-flyout"))), "focus left the flyout");
+    assert_eq!(open_flyout(&rt, &host), None, "and the flyout closed");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open), "the panel stays open");
 }
 
 /// A select-backed Fast mode (Off | On) and a Context window (200K | 1M).
@@ -1429,4 +1448,139 @@ fn a_mode_category_choice_already_shown_is_not_set_again() {
     let sent = rt.state.sync.sent.len();
     set(&mut rt, "code");
     assert_eq!(rt.state.sync.sent.len(), sent, "nor is the held pick");
+}
+
+/// A footer option the agent may refuse: Style, Terse (current) or Chatty.
+fn style() -> Value {
+    json!({ "id": "style", "name": "Style", "type": "select", "currentValue": "terse",
+            "options": [{ "value": "terse", "name": "Terse" }, { "value": "chatty", "name": "Chatty" }] })
+}
+
+/// The footer's Style choices as (value, unavailable).
+fn style_choices(s: &crate::State, host: &Host) -> Vec<(String, bool)> {
+    let (_, rest) = crate::composer_selector_view::option_sections(&s.selector_ctx(host));
+    rest.iter()
+        .find_map(|section| match section {
+            model::selector::ChoiceSection::Radio { id, choices, .. } if id == "style" => {
+                Some(choices.iter().map(|c| (c.value.clone(), c.unavailable)).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn set_option(rt: &mut rune::Runtime<crate::State>, host: &Host, option_id: &str, value: &str) -> u64 {
+    let act = SelectorAct::SetOption { option_id: option_id.into(), value: value.into() };
+    rt.update(|s, tx| s.selector_act(host, act.clone(), tx));
+    rt.state.sync.last_call()
+}
+
+fn fail(rt: &mut rune::Runtime<crate::State>, call: u64, code: &str) {
+    let error = WsError { code: code.into(), message: "no".into(), details: None };
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply { call, result: Err(error.clone()) });
+        true
+    });
+}
+
+#[test]
+fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is_not() {
+    let (mut rt, host) = live_chat_panel_with(&[style()]);
+    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
+    let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
+    let reads_of = |s: &crate::State| store_calls(s, WsRequestType::StoreRead, 0).into_iter().filter(|(_, k, _)| *k == key).count();
+    let reads = reads_of(&rt.state);
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
+
+    // A dropped socket says nothing about the value: it stays, and nothing is saved.
+    let call = set_option(&mut rt, &host, "style", "chatty");
+    fail(&mut rt, call, "closed");
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
+    // Nor is a Thinking refusal recorded (`onEffort` is not `trySet`).
+    let call = set_option(&mut rt, &host, "effort", "low");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    assert_eq!(reads_of(&rt.state), reads, "neither is saved");
+
+    // The agent refuses it: hidden at once, then saved over the stored record.
+    let call = set_option(&mut rt, &host, "style", "chatty");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false)], "the refused value is hidden");
+    let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, 0).into_iter().rev().find(|(_, k, _)| *k == key).expect("the record is read first");
+    let from = rt.state.sync.sent.len();
+    rt.state.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 2, "value": { "_version": 1, "data": { "mode": ["x"] } } }))) });
+    let writes: Vec<_> = store_calls(&rt.state, WsRequestType::StoreWrite, from).into_iter().filter(|(_, k, _)| *k == key).collect();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].2, json!({ "mode": ["x"], "style": ["chatty"] }), "merged into what is stored");
+}
+
+#[test]
+fn the_panel_opens_with_the_agents_saved_refusals_and_a_refused_current_value_disabled() {
+    let (mut rt, host) = live_chat_panel_with(&[style()]);
+    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
+    let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(false), tx));
+    let from = rt.state.sync.sent.len();
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
+    let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, from)
+        .into_iter()
+        .find(|(_, k, _)| *k == key)
+        .expect("opening the panel reads the agent's refusals");
+    let stored = json!({ "revision": 2, "value": { "_version": 1, "data": { "style": ["terse", "chatty"] } } });
+    rt.state.apply(Output::Reply { call: read, result: Ok(Some(stored)) });
+    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), true)], "the current one stays, disabled");
+}
+
+#[test]
+fn the_edit_flyouts_thinking_and_context_are_named_groups() {
+    let (mut rt, host) = effort_panel_with(&fast_and_context());
+    let row = format!("{}-model-sonnet", host.key());
+    click(&mut rt, &format!("{row}-edit"));
+    for (label, item) in [("Thinking", "thinking-low"), ("Context", "context-1m")] {
+        let item = element(&rt, &format!("{row}-flyout-{item}"));
+        let group = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.role == "group" && e.label.as_deref() == Some(label) && !e.exiting)
+            .unwrap_or_else(|| panic!("no group named {label}"));
+        assert!(item.path.starts_with(&group.path), "{label}'s radios sit in its group");
+    }
+}
+
+/// [`effort_panel`] under the window's reduced-motion setting, settled.
+fn effort_panel_motion(reduced: bool) -> (rune::Runtime<crate::State>, Host) {
+    let (mut rt, host) = effort_panel();
+    rt.set_system_reduced_motion(reduced);
+    settle(&mut rt);
+    (rt, host)
+}
+
+fn exiting(rt: &rune::Runtime<crate::State>, key: &str) -> bool {
+    rt.elements().into_iter().any(|e| e.key.as_deref() == Some(key) && e.exiting)
+}
+
+#[test]
+fn a_model_pick_slides_edit_onto_the_new_row_and_fades_the_old_one_out() {
+    let (mut rt, host) = effort_panel_motion(false);
+    let row = |m: &str| format!("{}-model-{m}", host.key());
+    crate::tests::tap(&mut rt, &format!("{}-btn", row("opus")));
+    let new_edit = element(&rt, &format!("{}-edit", row("opus")));
+    assert!(new_edit.opacity < 1.0, "the new Edit fades in: {}", new_edit.opacity);
+    assert!(new_edit.rect[0] > new_edit.target[0] + 0.5, "from the right: {:?} vs {:?}", new_edit.rect, new_edit.target);
+    assert!(exiting(&rt, &format!("{}-edit", row("sonnet"))), "the old Edit fades out");
+    settle(&mut rt);
+    assert_eq!(element(&rt, &format!("{}-edit", row("opus"))).opacity, 1.0);
+    assert!(!exiting(&rt, &format!("{}-edit", row("sonnet"))));
+}
+
+#[test]
+fn reduced_motion_moves_edit_at_once() {
+    let (mut rt, host) = effort_panel_motion(true);
+    let row = |m: &str| format!("{}-model-{m}", host.key());
+    crate::tests::tap(&mut rt, &format!("{}-btn", row("opus")));
+    let new_edit = element(&rt, &format!("{}-edit", row("opus")));
+    assert_eq!(new_edit.opacity, 1.0, "no fade");
+    assert_eq!(new_edit.rect[0], new_edit.target[0], "no slide");
+    assert!(!exiting(&rt, &format!("{}-edit", row("sonnet"))), "the old Edit goes at once");
 }

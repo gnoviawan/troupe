@@ -18,8 +18,8 @@ const CHAT: &str = "chat-1";
 /// A chat whose turn `t1` runs one tool call, through the real `poll` and `view`.
 fn chat(reduced: bool) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat(CHAT, "agent-1");
     s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);

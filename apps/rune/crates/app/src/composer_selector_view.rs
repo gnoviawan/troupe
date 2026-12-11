@@ -42,6 +42,8 @@ pub(crate) struct SelectorCtx {
     /// `picks` are a live chat's sets still on their way (`useOptimisticSelect`), not values
     /// the selector is handed: favorites read past them ([`SelectorCtx::live_values`]).
     pub picks_unacked: bool,
+    /// The (option, value) pairs the agent the next send runs on refused.
+    pub rejected: BTreeSet<(String, String)>,
 }
 
 /// A catalog as the `model`-category option the panel lists (`modelOption`).
@@ -155,7 +157,7 @@ impl State {
         let entries = sel::resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &configs);
         let cwd = self.selector_cwd(host);
         let text = |v: &Value| v.as_array().cloned().unwrap_or_default();
-        match host {
+        let mut ctx = match host {
             Host::Chat(id) => {
                 let own = self.chat.acp.sessions.get(id);
                 let armed = self.armed_config(id);
@@ -207,6 +209,7 @@ impl State {
                     cwd,
                     pending,
                     picks,
+                    rejected: BTreeSet::new(),
                 }
             }
             Host::Launcher(_) => {
@@ -227,9 +230,12 @@ impl State {
                     picks: config_values(pending.as_ref()),
                     picks_unacked: false,
                     pending,
+                    rejected: BTreeSet::new(),
                 }
             }
-        }
+        };
+        ctx.rejected = self.composer.selector.rejected.of(ctx.effective());
+        ctx
     }
 
     /// A config's last advertised options (`agentOptionsCache`).
@@ -501,7 +507,7 @@ impl State {
 /// `SelectorFooter`'s two groups: the active model's Thinking, Context and Fast mode (its Edit
 /// flyout), and the remaining session options, each showing its [`SelectorCtx::effective_value`].
 pub(crate) fn option_sections(ctx: &SelectorCtx) -> (Vec<ChoiceSection>, Vec<ChoiceSection>) {
-    let rejected = |_: &str, _: &str| false;
+    let rejected = |option: &str, value: &str| ctx.rejected.contains(&(option.to_owned(), value.to_owned()));
     let controls = ctx.controls();
     let mut generic = controls.model_config.clone();
     generic.extend(controls.generic_options.iter().cloned());
