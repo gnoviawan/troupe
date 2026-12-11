@@ -142,23 +142,37 @@ impl State {
     }
 
     /// `restoreExpandedDirs` once the visible project's record is in; from then on the
-    /// record's `expandedDirs` follows the folders opened and closed. Nothing is written while
-    /// the tree shows another project's folder than the workspace (a switch still reading).
+    /// record's `expandedDirs` follows the folders opened and closed.
     fn sync_open_folders(&mut self, root: Option<&str>) {
+        self.note_open_folders();
         let Some(project) = self.workspace.project().map(str::to_owned) else { return };
         let showing = self.active_project().is_some_and(|p| p.id == project);
         if !self.workspace.ready || !showing || root.is_none() || self.explorer.tree.root.as_deref() != root {
             return;
         }
-        if self.explorer_host.restored.as_deref() != Some(project.as_str()) {
-            self.explorer_host.restored = Some(project);
-            let saved = self.workspace.files.expanded_dirs.clone();
-            if !saved.is_empty() {
-                log::info!("[explorer] opening {} saved folders", saved.len());
-            }
-            let fx = self.explorer.tree.restore_open(&saved);
-            self.explorer.effects.extend(fx);
-            self.workspace.files.expanded_dirs = self.explorer.tree.open_dirs();
+        if self.explorer_host.restored.as_deref() == Some(project.as_str()) {
+            return;
+        }
+        self.explorer_host.restored = Some(project);
+        let saved = self.workspace.files.expanded_dirs.clone();
+        if !saved.is_empty() {
+            log::info!("[explorer] opening {} saved folders", saved.len());
+        }
+        let fx = self.explorer.tree.restore_open(&saved);
+        self.explorer.effects.extend(fx);
+        self.workspace.files.expanded_dirs = self.explorer.tree.open_dirs();
+    }
+
+    /// Copies the tree's open folders into the shown project's record entry, while the tree
+    /// is still that project's: its folder, its saved folders opened. A switch calls this
+    /// before it saves the project it leaves.
+    pub(crate) fn note_open_folders(&mut self) {
+        let Some(project) = self.workspace.project() else { return };
+        if !self.workspace.ready || self.explorer_host.restored.as_deref() != Some(project) {
+            return;
+        }
+        let root = self.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| p.path.as_deref());
+        if root.is_none() || self.explorer.tree.root.as_deref() != root {
             return;
         }
         let open = self.explorer.tree.open_dirs();
