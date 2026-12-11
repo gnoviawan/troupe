@@ -289,12 +289,21 @@ fn linked_host_on_saved_quick_can_switch_to_the_connect_address() {
 fn connect_address_is_hidden_with_the_reason_when_unavailable() {
     let mut s = host_admin();
     for (reason, copy) in [
-        ("not-linked", "Link this host to Troupe Connect to use its stable address."),
-        ("e2ee-only", "The Troupe Connect address is off while end-to-end encrypted relay only is on."),
-        ("not-provisioned", "Troupe Connect has not assigned this host an address yet."),
+        ("not-linked", None),
+        ("e2ee-only", Some("The Troupe Connect address is off while end-to-end encrypted relay only is on.")),
+        ("not-provisioned", Some("Troupe Connect has not assigned this host an address yet.")),
     ] {
         s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":{"available":false, "hostname":null, "unavailableReason":reason}})));
         assert_eq!(s.about.tunnel.options().len(), 3, "{reason}");
-        assert_eq!(s.about.tunnel.connect_unavailable, Some(copy));
+        assert_eq!(s.about.tunnel.connect_unavailable, copy, "{reason}");
     }
+}
+
+#[test]
+fn a_saved_connect_address_keeps_its_option_when_the_host_reports_no_hostname() {
+    let mut s = host_admin();
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"managed"}})));
+    assert_eq!(s.about.tunnel.mode, MANAGED);
+    assert_eq!(s.about.tunnel.options().len(), 4, "the selected option always exists");
+    assert_eq!(s.about.tunnel.preview(), None);
 }

@@ -44,7 +44,6 @@ pub const MANAGED: usize = 3;
 /// Mirrors the host's `ConnectTunnelUnavailable::message`.
 pub fn connect_unavailable_message(reason: &str) -> Option<&'static str> {
     match reason {
-        "not-linked" => Some("Link this host to Troupe Connect to use its stable address."),
         "e2ee-only" => Some("The Troupe Connect address is off while end-to-end encrypted relay only is on."),
         "not-provisioned" => Some("Troupe Connect has not assigned this host an address yet."),
         _ => None,
@@ -53,7 +52,7 @@ pub fn connect_unavailable_message(reason: &str) -> Option<&'static str> {
 impl TunnelUi {
     pub fn options(&self) -> Vec<&'static str> {
         let mut options = vec!["Quick tunnel", "Named Cloudflare tunnel", "Use my own URL"];
-        if self.connect_hostname.is_some() { options.push("Troupe Connect address (stable)"); }
+        if self.connect_hostname.is_some() || self.mode == MANAGED { options.push("Troupe Connect address (stable)"); }
         options
     }
     pub fn warning(&self) -> &'static str {

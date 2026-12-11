@@ -206,8 +206,21 @@ describe('Troupe Connect address choice', () => {
     )
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('managed')
   })
+  it('hides the Connect choice without a nag line when the host is not linked', () => {
+    render(
+      <TunnelAddressSettings
+        connectTunnel={{ available: false, hostname: null, unavailableReason: 'not-linked' }}
+        onSave={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('option', { name: 'Troupe Connect address (stable)' })).toBeNull()
+    expect(screen.queryByText(/Troupe Connect/)).toBeNull()
+  })
+  it('keeps a saved Connect address selectable when the host reports no hostname', () => {
+    render(<TunnelAddressSettings saved={{ mode: 'managed' }} onSave={vi.fn()} />)
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('managed')
+  })
   it.each([
-    ['not-linked', 'Link this host to Troupe Connect to use its stable address.'],
     ['e2ee-only', 'The Troupe Connect address is off while end-to-end encrypted relay only is on.'],
     ['not-provisioned', 'Troupe Connect has not assigned this host an address yet.']
   ] as const)('hides the Connect choice and says why when %s', (reason, copy) => {

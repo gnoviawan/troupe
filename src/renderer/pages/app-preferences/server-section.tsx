@@ -181,9 +181,8 @@ function ServerSectionInner(): React.JSX.Element {
 
 const QUICK_TUNNEL: TunnelMode = { mode: 'quick' }
 
-/** Mirrors the host's `ConnectTunnelUnavailable::message`. */
-export const CONNECT_TUNNEL_UNAVAILABLE: Record<ConnectTunnelUnavailable, string> = {
-  'not-linked': 'Link this host to Troupe Connect to use its stable address.',
+/** Why the Connect choice is hidden; an unlinked host says nothing, since Connect is opt-in. */
+export const CONNECT_TUNNEL_UNAVAILABLE: Partial<Record<ConnectTunnelUnavailable, string>> = {
   'e2ee-only': 'The Troupe Connect address is off while end-to-end encrypted relay only is on.',
   'not-provisioned': 'Troupe Connect has not assigned this host an address yet.'
 }
@@ -327,16 +326,17 @@ export function TunnelAddressSettings({
             <SelectItem value="quick">Quick tunnel</SelectItem>
             <SelectItem value="named">Named Cloudflare tunnel</SelectItem>
             <SelectItem value="external">Use my own URL</SelectItem>
-            {connectTunnel?.available && (
+            {(connectTunnel?.available || mode === 'managed') && (
               <SelectItem value="managed">Troupe Connect address (stable)</SelectItem>
             )}
           </SelectContent>
         </Select>
-        {connectTunnel?.unavailableReason && (
-          <p className="text-xs text-muted-foreground">
-            {CONNECT_TUNNEL_UNAVAILABLE[connectTunnel.unavailableReason]}
-          </p>
-        )}
+        {connectTunnel?.unavailableReason &&
+          CONNECT_TUNNEL_UNAVAILABLE[connectTunnel.unavailableReason] && (
+            <p className="text-xs text-muted-foreground">
+              {CONNECT_TUNNEL_UNAVAILABLE[connectTunnel.unavailableReason]}
+            </p>
+          )}
         {mode === 'managed' && connectTunnel?.hostname && (
           <p className="text-sm break-all">https://{connectTunnel.hostname}</p>
         )}
