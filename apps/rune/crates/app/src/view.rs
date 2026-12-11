@@ -312,7 +312,7 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
         return None;
     };
     let html = move |s: &State, path: &str| s.html_preview_pane(t, path, phone);
-    let host = ui::editor::PreviewHost { phone, html: &html };
+    let host = ui::editor::PreviewHost { phone, html: &html, diagrams: Some(crate::editor_diagrams::hooks(s)) };
     ui::viewers::view(s, |s: &State| &s.viewers, |s: &mut State| &mut s.viewers, t, file_path)
         .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }
@@ -646,17 +646,29 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
     let close = shell::rail_button(t, &i::X, "Close panel", 28.0, 13.0, false)
         .key("close-panel")
         .on_press(close_panel);
-    let (mut actions, body) = match tab {
+    let (mut actions, badge, body) = match tab {
         Tab::Explorer => {
             let actions = ui::explorer::header_actions(s, explorer_host::get, explorer_host::lens, t, layer);
             ui::explorer::layer(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks(), layer);
-            (actions, ui::explorer::view(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks()))
+            (actions, None, ui::explorer::view(s, explorer_host::get, explorer_host::lens, t, explorer_host::hooks()))
         }
-        Tab::Changes => (crate::git_view::header_actions(s, t, layer), crate::git_view::changes_panel(s, t, false)),
-        Tab::Github => (Vec::new(), crate::github_view::panel(s, t, false, layer)),
+        Tab::Changes => (crate::git_view::header_actions(s, t, layer), None, crate::git_view::changes_panel(s, t, false)),
+        Tab::Github => (Vec::new(), None, crate::github_view::panel(s, t, false, layer)),
         Tab::Notes => {
             let chat = active_chat_session(s);
-            (Vec::new(), crate::notes_view::panel(s, t, chat.as_deref(), false))
+            // `NotesPanel`'s header badge: the shown chat's note count, above zero only.
+            let count = chat.as_deref().map_or(0, |chat| s.notes_of(chat).len()) as u64;
+            let badge = (count > 0).then(|| {
+                ui::base::CountBadge::new(count)
+                    .max(99)
+                    .text_size(12.0)
+                    .neutral()
+                    .build(t)
+                    .h(16.0)
+                    .min_w(16.0)
+                    .key("notes-panel-count")
+            });
+            (Vec::new(), badge, crate::notes_view::panel(s, t, chat.as_deref(), false))
         }
     };
     actions.push(close);
@@ -668,7 +680,7 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
         .w(s.width(Edge::SidePanel) as f32)
         .h_full()
         .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
-        .child(shell::panel_header(t, tab.label(), actions))
+        .child(shell::panel_header_badge(t, tab.label(), badge, actions))
         .child(body)
         .child(
             shell::resize_handle(t, "Resize side panel")

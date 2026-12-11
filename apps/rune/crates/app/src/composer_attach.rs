@@ -76,6 +76,9 @@ pub struct Arrival {
     pub files: Vec<ReadFile>,
     /// Files the browser could not read.
     pub failed: usize,
+    /// A picker answered (files, or a cancel) for a press that asked for the prompt back, as
+    /// React's add menu does when it closes.
+    pub refocus: bool,
 }
 
 /// Which picker a press asks for (`BrowserPickOptions`): the phone's Camera and Photos take
@@ -111,6 +114,8 @@ pub struct AttachUi {
     /// reads them during the turn, so they are deleted when the session closes.
     pub session_temps: BTreeMap<String, BTreeSet<String>>,
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
+    /// A picker answered: the prompt takes focus on the next poll (`refocus_field_quietly`).
+    pub pick_refocus: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
     /// Tests stage as the web does: no temp files.
@@ -357,19 +362,24 @@ impl State {
     }
 
     /// The Attach row and the phone's tiles: the system picker on the desktop, a file input on
-    /// the web.
-    pub(crate) fn composer_pick_files(&mut self, host: &Host, kind: PickKind, tx: &mut Tx) {
+    /// the web. `refocus` hands the prompt back to the field when the picker closes, as React's
+    /// add menu does on close (the phone sheet keeps focus on its `+` instead).
+    pub(crate) fn composer_pick_files(&mut self, host: &Host, kind: PickKind, tx: &mut Tx, refocus: bool) {
         if self.composer_locked(host) || self.host.is_none() {
             return;
         }
         self.composer.attach.last_host = Some(host.clone());
         log::info!("[composer] attach: opening the file picker ({kind:?})");
+        // The menu has closed: give the prompt back. On the desktop the native dialog takes
+        // focus meanwhile, so the answer below asks again once it has closed.
+        if refocus {
+            self.refocus_field_quietly(host, tx);
+        }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = tx;
             let Some(wake) = self.waker.clone() else { return };
-            let target = (host.clone(), self.host_mount_epoch(host));
-            let ok = crate::composer_attach_web::pick(target, kind, self.composer.attach.inbox.clone(), wake);
+            let answer = self.pick_answer(host, refocus);
+            let ok = crate::composer_attach_web::pick(answer, kind, self.composer.attach.inbox.clone(), wake);
             if !ok {
                 self.toast_error(attach::PICKER_FAILED, "");
             }
@@ -381,15 +391,29 @@ impl State {
                 options = options.filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"]);
             }
             let host = host.clone();
-            tx.open_file(options, move |s: &mut State, answer, _tx| match answer {
-                Ok(Some(path)) => s.attach_paths(&host, &[path]),
-                Ok(None) => log::info!("[composer] attach: picker cancelled"),
-                Err(e) => {
-                    log::warn!("[composer] attach: the file picker failed: {e}");
-                    s.toast_error(attach::PICKER_FAILED, "");
+            tx.open_file(options, move |s: &mut State, answer, tx| {
+                match answer {
+                    Ok(Some(path)) => s.attach_paths(&host, &[path]),
+                    Ok(None) => log::info!("[composer] attach: picker cancelled"),
+                    Err(e) => {
+                        log::warn!("[composer] attach: the file picker failed: {e}");
+                        s.toast_error(attach::PICKER_FAILED, "");
+                    }
+                }
+                // The picker owned focus while it was up: put it back in the prompt.
+                if refocus {
+                    s.refocus_field_quietly(&host, tx);
                 }
             });
         }
+    }
+
+    /// What a web picker opened for `host` answers with: the files it read fill it, and a
+    /// cancel delivers it empty. Either hands the prompt focus back only when the press asked
+    /// (`refocus`); the phone sheet's tiles keep focus on `+`, so no keyboard pops up.
+    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+    pub(crate) fn pick_answer(&self, host: &Host, refocus: bool) -> Arrival {
+        Arrival { host: Some(host.clone()), epoch: self.host_mount_epoch(host), refocus, ..Arrival::default() }
     }
 
     pub(crate) fn host_mount_epoch(&self, host: &Host) -> u64 {
@@ -442,9 +466,19 @@ impl State {
                 log::warn!("[composer] {} file(s) could not be read", arrival.failed);
                 self.toast_error(attach::READ_FAILED, "");
             }
+            if arrival.refocus {
+                // A web picker answered on another turn: the prompt takes focus on the next
+                // poll, once the browser has closed the picker.
+                self.composer.attach.pick_refocus = Some(host.clone());
+            }
             self.attach_files(&host, arrival.files);
         }
         hover || deferred || any
+    }
+
+    /// A web picker answered: the composer whose prompt takes focus back.
+    pub(crate) fn take_pick_refocus(&mut self) -> Option<Host> {
+        self.composer.attach.pick_refocus.take()
     }
 
     /// Files pasted on the web go to the composer whose field had focus when the paste fired

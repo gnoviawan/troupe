@@ -311,6 +311,23 @@ pub fn resolve_source(
     if note.source_gone || history_complete { NoteSource::Gone } else { NoteSource::Unloaded }
 }
 
+/// The colour each message's live excerpt note tints it with (`useThreadNoteHighlights`), by
+/// message id. Resolved once per transcript so a row only looks its message up; the first
+/// note on a message wins.
+pub fn note_marks(
+    notes: &[ThreadNote],
+    messages: &[crate::acp::types::ChatMessage],
+    history_complete: bool,
+) -> std::collections::HashMap<String, NoteColor> {
+    let mut marks = std::collections::HashMap::new();
+    for note in notes.iter().filter(|n| n.excerpt.as_deref().is_some_and(|e| !e.is_empty())) {
+        if let NoteSource::Live { message_id } = resolve_source(note, messages, history_complete) {
+            marks.entry(message_id).or_insert(note.color);
+        }
+    }
+    marks
+}
+
 pub fn valid_comment(text: &str) -> bool {
     !js_trim(text).is_empty() && js_len(text) <= MAX_COMMENT_CHARS
 }

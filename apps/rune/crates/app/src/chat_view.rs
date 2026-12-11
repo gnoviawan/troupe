@@ -40,6 +40,10 @@ pub(crate) fn lenses() -> Lenses<State> {
         worktree_card: |s: &State, t, session_id| s.session_worktree_card(t, session_id),
         select: |s: &mut State, session_id, selected| s.transcript_selected(session_id, selected),
         note_flash: |s: &State, _| s.chat.notes.flash.clone(),
+        note_marks: |s: &State, session_id| {
+            let messages = s.chat.acp.messages.get(session_id).map_or(&[][..], Vec::as_slice);
+            model::notes::note_marks(s.notes_of(session_id), messages, s.chat.acp.history_complete(session_id))
+        },
         message_sheet: |s: &mut State, _, sheet| s.open_message_sheet(sheet),
         keeps_notes: |s: &State, session_id| s.keeps_notes(session_id),
         has_selection: |s: &State, session_id| s.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_visible(h)),

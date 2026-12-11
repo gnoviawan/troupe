@@ -99,6 +99,46 @@ impl State {
         self.projects.store.projects.iter().find(|p| p.id == project_id).map(|p| p.name.clone())
     }
 
+    /// The name a chat notification's body leads with (`notificationCopy`): the live session's
+    /// title, else its index row's, else a title derived from its first message (what the React
+    /// store projects into the index the moment a prompt is sent), else the host list's, else
+    /// none so the copy says "Agent Chat". A just-started chat has no host title yet; without the
+    /// derived step it would announce the placeholder.
+    pub(crate) fn chat_notice_title(&self, session_id: &str) -> Option<String> {
+        let live = self
+            .chat
+            .acp
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.title.as_deref())
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        if live.is_some() {
+            return live;
+        }
+        let indexed = self
+            .chat
+            .acp
+            .session_index
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(session_id))
+            .and_then(|entry| entry.get("title").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        if indexed.is_some() {
+            return indexed;
+        }
+        let derived = self
+            .chat
+            .acp
+            .messages
+            .get(session_id)
+            .and_then(|messages| model::acp::types::derived_title(messages));
+        derived.or_else(|| self.chats.get(session_id).and_then(|c| c.named_title()).map(str::to_owned))
+    }
+
     /// One poll's notifications: settle timers, the chat snapshot, quiet terminals and the
     /// clicks the browser reported. Whether a click changed what shows, and the next timer for
     /// the poll's wake.
@@ -132,9 +172,8 @@ impl State {
                 .and_then(|s| s.rest.get("projectId"))
                 .and_then(Value::as_str)
                 .and_then(|id| self.project_name(id));
-            let indexed = self.chats.get(session_id).map(|c| c.title.as_str());
-            let title = session.and_then(|s| s.title.as_deref()).filter(|t| !t.is_empty()).or(indexed);
-            let notice = crate::push::chat_notice(&event, project.as_deref(), title, self.push.hide_content);
+            let title = self.chat_notice_title(session_id);
+            let notice = crate::push::chat_notice(&event, project.as_deref(), title.as_deref(), self.push.hide_content);
             self.post_notice(notice);
         }
 

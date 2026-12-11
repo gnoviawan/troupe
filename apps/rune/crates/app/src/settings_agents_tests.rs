@@ -387,3 +387,29 @@ fn uploaded_svgs_are_size_checked_and_sanitized() {
     assert_eq!(rt.state.settings_ui.custom_agent.icon, "<svg viewBox=\"0 0 1 1\"><path fill=\"currentColor\" d=\"M0 0h1v1z\"/></svg>");
     assert!(!present(&rt, "custom-agent-icon-picker-dialog"), "a valid upload selects and closes");
 }
+
+#[test]
+fn the_custom_agent_dialog_labels_its_json_field_and_keeps_its_footnote_inside() {
+    let mut rt = opened();
+    tap(&mut rt, "add-custom-agent");
+    let elements = rt.elements();
+    assert!(
+        elements.iter().any(|e| e.text.as_deref() == Some("Agent config JSON")),
+        "React's visible field label"
+    );
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("custom-agent-add-dialog"))
+        .expect("the dialog");
+    let right = dialog.rect[0] + dialog.rect[2];
+    let note = elements
+        .iter()
+        .find(|e| e.text.as_deref().is_some_and(|text| text.starts_with("Saved agents appear")))
+        .expect("the footer hint");
+    assert!(
+        note.rect[0] + note.rect[2] <= right + 0.5,
+        "the hint wraps inside the dialog (hint {:?}, dialog right {right})",
+        note.rect
+    );
+    assert!(note.rect[3] > 20.0, "it wraps onto more than one line: {:?}", note.rect);
+}

@@ -164,6 +164,8 @@ pub struct Pane {
     pub fold_gen: u64,
     /// Fold ranges for the buffer version they were read at.
     fold_cache: RefCell<Option<(Version, Vec<troupe_editor::fold::Span>)>>,
+    /// The toolbar's word count and read time, for the buffer version counted.
+    stats: RefCell<Option<(Version, model::editor::stats::Stats)>>,
 }
 
 impl Pane {
@@ -188,6 +190,7 @@ impl Pane {
             closed: BTreeSet::new(),
             fold_gen: 0,
             fold_cache: RefCell::new(None),
+            stats: RefCell::new(None),
         }
     }
 
@@ -258,6 +261,20 @@ impl Pane {
         *cache = Some((revision, blocks.clone()));
         blocks
     }
+
+    /// `doc`'s word count and read time, counted again only when the text changed.
+    pub fn stats(&self, doc: &store::Doc) -> model::editor::stats::Stats {
+        let revision = doc.version();
+        let mut cache = self.stats.borrow_mut();
+        if let Some((r, stats)) = cache.as_ref()
+            && *r == revision
+        {
+            return *stats;
+        }
+        let stats = model::editor::stats::document_stats(&doc.editor.text());
+        *cache = Some((revision, stats));
+        stats
+    }
 }
 
 /// The open text files and their tabs' view state.
@@ -292,6 +309,8 @@ pub struct Editors {
     /// Files someone asked to save (Ctrl+S, the toolbar, a dialog's Save) since the app last
     /// took them: such a save toasts, even when it waits behind an auto save.
     pub asked: BTreeSet<String>,
+    /// The document view's Mermaid views, by diagram key (`PanZoom`).
+    pub diagram_views: BTreeMap<String, model::diagram_view::PanZoom>,
 }
 
 /// A Save file binding as the app's shortcuts hold it, and whether a key fires it (the

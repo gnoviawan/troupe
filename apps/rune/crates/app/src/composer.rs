@@ -41,6 +41,20 @@ impl Host {
     }
 }
 
+/// The chat dock's horizontal gutters (20 points each, above React's 400-point breakpoint).
+/// React measures the pane (`useComposerToolbarMode` on the composer root, gutters included);
+/// Rune's composer is laid out inside the gutters, so its width is the pane's minus these.
+const CHAT_DOCK_GUTTERS: f32 = 40.0;
+
+/// The width whose narrow side React's breakpoint reads: the pane for a chat, the card for the
+/// launcher (React measures `composerCardRef` there).
+fn composer_outer(host: &Host, width: f32) -> f32 {
+    match host {
+        Host::Chat(_) => width + CHAT_DOCK_GUTTERS,
+        Host::Launcher(_) => width,
+    }
+}
+
 /// One composer's draft and its menu state.
 pub struct Draft {
     pub edit: TextEdit,
@@ -240,6 +254,8 @@ pub struct ComposerUi {
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
     /// The focus the fold last saw (`composer_fold_tick`).
     pub(crate) fold_focus: Option<String>,
+    /// Each composer's laid-out width from the last frame, for React's narrow layout.
+    pub(crate) widths: BTreeMap<Host, f32>,
     /// The drafts saved in this device's store (`composer_drafts`).
     pub(crate) saved: crate::composer_drafts::SavedDrafts,
 }
@@ -253,6 +269,20 @@ impl State {
 
     pub fn draft_mut(&mut self, host: &Host) -> &mut Draft {
         self.composer.drafts.entry(host.clone()).or_default()
+    }
+
+    /// A composer's width after layout; true when it crossed React's narrow breakpoint (the
+    /// view rebuilds), false when only a wide or narrow width moved within its side.
+    pub(crate) fn composer_measured(&mut self, host: &Host, width: f32) -> bool {
+        let narrow = |w: f32| w > 0.0 && composer_outer(host, w) < ui::composer::view::NARROW_PX;
+        let was = self.composer.widths.get(host).copied();
+        self.composer.widths.insert(host.clone(), width);
+        was.map(narrow) != Some(narrow(width))
+    }
+
+    /// The composer's last measured width is below React's narrow breakpoint.
+    pub(crate) fn composer_narrow(&self, host: &Host) -> bool {
+        self.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && composer_outer(host, w) < ui::composer::view::NARROW_PX)
     }
 
     /// The folder the composer's skills and mentions read: a chat's own working folder
@@ -799,7 +829,7 @@ impl State {
                 draft.edit.insert(&format!("{lead}{what}"));
             }
             "attach" => {
-                self.composer_pick_files(host, crate::composer_attach::PickKind::Files, tx);
+                self.composer_pick_files(host, crate::composer_attach::PickKind::Files, tx, true);
                 return;
             }
             id => {
@@ -1061,6 +1091,16 @@ impl State {
                 let host = host.clone();
                 Rc::new(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| {
                     s.composer_history_key(&host, k, tx)
+                })
+            },
+            measured: {
+                let host = host.clone();
+                Rc::new(move |s: &mut State, w: f32, tx: &mut Tx| {
+                    // Only crossing React's narrow breakpoint changes the layout; a resize
+                    // within one side is live-only, as the field's own width is.
+                    if !s.composer_measured(&host, w) {
+                        tx.live_only();
+                    }
                 })
             },
             field_width: {

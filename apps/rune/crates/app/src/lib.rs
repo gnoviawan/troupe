@@ -141,6 +141,8 @@ mod composer_selector_setup;
 mod composer_selector_tests;
 mod composer_selector_view;
 mod composer_sheet;
+#[cfg(test)]
+mod composer_sheet_tests;
 mod composer_slash;
 #[cfg(test)]
 mod composer_slash_tests;
@@ -159,6 +161,9 @@ mod device_trust_view;
 mod editor_autosave;
 #[cfg(test)]
 mod editor_autosave_tests;
+mod editor_diagrams;
+#[cfg(test)]
+mod editor_diagrams_tests;
 mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
@@ -1025,6 +1030,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.drain_attachments();
+    // A web picker answered this poll: the prompt takes focus back now that the browser has
+    // closed it, as React's add menu does when it closes.
+    if let Some(host) = state.take_pick_refocus() {
+        state.refocus_field_quietly(&host, tx);
+    }
     changed |= state.new_project_tick();
     state.new_project_flush();
     let next_picker = state.folder_picker_tick(now);
@@ -1052,10 +1062,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
+    // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
+    state.sync_editors();
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
-    state.sync_editors();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();

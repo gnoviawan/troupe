@@ -5,11 +5,12 @@
 //! so an edit changes only what was typed and an unedited file saves byte for byte.
 
 use rune::{Drag, El, Phase, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::MarkdownStyle;
 use theme::Tokens;
 use troupe_editor::{Command, Selection};
 
 use super::{Editors, HtmlMode};
-use super::view::{Get, Lens, Lines, line_row};
+use super::view::{Get, Lens, Lines, PreviewHost, line_row};
 use crate::type_::sans;
 use model::editor::markdown::{self as md, Block, Kind};
 
@@ -48,7 +49,7 @@ pub(super) fn pieces(blocks: &[Block], caret_line: usize, editing: bool) -> Vec<
 }
 
 /// The document view of `path`, below the toolbar.
-pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str) -> El {
+pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str, host: &PreviewHost<'_, S>) -> El {
     let editors = get(s);
     let (Some(doc), Some(pane)) = (editors.docs.docs.get(path), editors.panes.get(path)) else {
         return el();
@@ -58,11 +59,13 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     let blocks = pane.blocks(doc);
     let caret_line = rope.char_to_line(doc.editor.selection().head);
     let editing = editors.focused.as_deref() == Some(path);
+    // React's container query gives a narrow document a 1.75rem H1 (`@container markdown-editor`).
+    let narrow = if pane.width > 0.0 { pane.width <= 560.0 } else { host.phone };
     let mut page = col().key(format!("markdown-page-{path}")).w_full().max_w(MEASURE).px(PAD_X).py(24.0);
     for (n, piece) in pieces(&blocks, caret_line, editing).into_iter().enumerate() {
         page = page.child(match piece {
             Piece::Source(lines) => source(editors, lens, t, path, lines, n),
-            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, editors.images.as_ref()),
+            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, editors.images.as_ref(), host.diagrams.as_ref(), narrow),
         });
     }
     let end = path.to_owned();
@@ -98,14 +101,20 @@ fn source<S: 'static>(editors: &Editors, lens: Lens<S>, t: &'static Tokens, path
 }
 
 /// A block drawn as the reader sees it; a press puts the caret at its start.
-fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, images: Option<&super::Images>) -> El {
+#[allow(clippy::too_many_arguments)]
+fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, images: Option<&super::Images>, diagrams: Option<&crate::markdown::DiagramHooks<S>>, narrow: bool) -> El {
     let src = md::source(rope, block);
     let start = rope.line_to_char(block.lines.start);
     let frontmatter = block.kind == Kind::Frontmatter;
     let body = if frontmatter {
         super::frontmatter::panel(editors, t, lens, path, &src)
     } else {
-        crate::markdown::markdown::<S>(t, src, false, &hooks(path, images)).render(&crate::markdown::markdown_style(t))
+        let mut markdown = crate::markdown::markdown::<S>(t, src, false, &hooks(path, images, diagrams));
+        if let Some(diagrams) = diagrams {
+            let key = format!("editor-diagram-{path}-{}", block.lines.start);
+            markdown = crate::markdown::diagram_controls(t, markdown, &key, diagrams);
+        }
+        markdown.render(&document_style(t, narrow))
     };
     let pressed = path.to_owned();
     let mut block_el = col()
@@ -114,8 +123,10 @@ fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
         .min_w(0.0)
         .child(body);
     // A press on the properties editor stays in its fields. Other blocks put the caret
-    // at their start so the block becomes source.
-    if !frontmatter {
+    // at their start so the block becomes source. A Mermaid diagram's stage takes the press
+    // for its pan and its zoom controls, so it stays a diagram until the view switches.
+    let diagram = matches!(block.kind, Kind::Fence { mermaid: true });
+    if !frontmatter && !diagram {
         block_el = block_el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
             if d.phase == Phase::Down {
                 lens(s).press(&pressed, start, false);
@@ -126,13 +137,29 @@ fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
     block_el
 }
 
-/// The preview's Markdown hooks: images resolve against `path` through the app's store.
-fn hooks<S>(path: &str, images: Option<&super::Images>) -> crate::markdown::Hooks<S> {
+/// The document view's Markdown type (`index.css` `.markdown-editor`): 1rem body at 1.6,
+/// headings 2 / 1.5 / 1.2 / 1rem at 650 weight and 1.25 line height, H1 1.75rem in a narrow
+/// document (`@container markdown-editor`).
+fn document_style(t: &'static Tokens, narrow: bool) -> MarkdownStyle {
+    let h1 = if narrow { 28.0 } else { 32.0 };
+    crate::markdown::markdown_style(t)
+        .body_font(sans(16.0, 400.0, 25.6))
+        .heading_font(1, sans(h1, 650.0, h1 * 1.25))
+        .heading_font(2, sans(24.0, 650.0, 30.0))
+        .heading_font(3, sans(19.2, 650.0, 24.0))
+        .heading_font(4, sans(16.0, 650.0, 20.0))
+        .strong_weight(650.0)
+}
+
+/// The preview's Markdown hooks: images resolve against `path` through the app's store, and
+/// Mermaid fences get the document view's pan and zoom.
+fn hooks<S>(path: &str, images: Option<&super::Images>, diagrams: Option<&crate::markdown::DiagramHooks<S>>) -> crate::markdown::Hooks<S> {
     let mut hooks = crate::markdown::Hooks::default();
     if let Some(images) = images.cloned() {
         let file = path.to_owned();
         hooks.images = std::rc::Rc::new(move |src: &str| images(&file, src));
     }
+    hooks.diagrams = diagrams.cloned();
     hooks
 }
 
@@ -148,7 +175,7 @@ pub(super) struct Shell {
 
 /// The toolbar of a Markdown file (`EditorToolbar`): its folder and name, the
 /// Preview / Source switch, the outline toggle, and the phone shell's Save button.
-pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell, toc_open: bool) -> El {
+pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell, toc_open: bool, stats: Option<String>) -> El {
     let picked = path.to_owned();
     let switch = crate::Segmented::new("View mode", &["Preview", "Source"], usize::from(!preview)).build(
         t,
@@ -156,7 +183,7 @@ pub(super) fn toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str,
         false,
         move |s: &mut S, i| lens(s).set_preview(&picked, i == 0),
     );
-    bar(t, lens, path, switch, shell, Some(toc_open))
+    bar(t, lens, path, switch, shell, Some(toc_open), stats)
 }
 
 /// The toolbar of an HTML file: Preview / Split / Source, without Split on a phone, where
@@ -172,18 +199,19 @@ pub(super) fn html_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: 
             lens(s).set_html_mode(&picked, *mode);
         }
     });
-    bar(t, lens, path, switch, shell, None)
+    bar(t, lens, path, switch, shell, None, None)
 }
 
 /// The toolbar of a source file: Source is its only view mode, so the switch
 /// is inert; the phone shell's Save button is the same (`EditorToolbar`).
 pub(super) fn source_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, shell: Shell) -> El {
     let switch = crate::Segmented::new("View mode", &["Source"], 0).build(t, &format!("editor-view-mode-{path}"), false, |_: &mut S, _| {});
-    bar(t, lens, path, switch, shell, None)
+    bar(t, lens, path, switch, shell, None, None)
 }
 
-/// The toolbar row: the file's folder and name, then `switch` and the shell actions.
-fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, shell: Shell, toc_open: Option<bool>) -> El {
+/// The toolbar row: the file's folder and name, its word count, then `switch` and the shell
+/// actions.
+fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, shell: Shell, toc_open: Option<bool>, stats: Option<String>) -> El {
     let c = &t.colors;
     let mut parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     let name = parts.pop().unwrap_or(path).to_owned();
@@ -194,6 +222,16 @@ fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, sh
             .child(rune::icon(&theme::icons::CHEVRON_RIGHT, 12.0).color(c.muted_foreground.alpha(0.7)));
     }
     crumbs = crumbs.child(text(name).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
+    if let Some(stats) = stats {
+        crumbs = crumbs
+            .child(el().key(format!("editor-doc-stats-dot-{path}")).w(3.0).h(3.0).radius(1.5).fill(c.muted_foreground.alpha(0.4)).a11y_hidden())
+            .child(
+                text(stats)
+                    .key(format!("editor-doc-stats-{path}"))
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(c.muted_foreground.alpha(0.7)),
+            );
+    }
     row()
         .key(format!("editor-toolbar-{path}"))
         .w_full()
@@ -465,7 +503,7 @@ fn checkerboard(t: &'static Tokens, width: f32, height: f32) -> El {
 pub(super) fn svg_toolbar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, preview: bool, shell: Shell) -> El {
     let picked = path.to_owned();
     let switch = icon_switch(t, path, preview, move |s: &mut S, i| lens(s).set_preview(&picked, i == 0));
-    bar(t, lens, path, switch, shell, None)
+    bar(t, lens, path, switch, shell, None, None)
 }
 
 /// Preview and Source with the Eye and Code2 icons, plus the words (`EditorToolbar`).

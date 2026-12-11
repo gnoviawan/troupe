@@ -220,7 +220,7 @@ fn the_web_refuses_an_image_for_an_agent_without_images() {
 }
 
 fn text_drop() -> Arrival {
-    Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0 }
+    Arrival { host: None, epoch: 0, files: vec![text_file()], failed: 0, refocus: false }
 }
 
 /// A desktop-sized app showing the tabs of `chats`, the last one active.
@@ -588,6 +588,62 @@ fn drop_on(rt: &mut rune::Runtime<State>, key: &str, paths: Vec<PathBuf>) {
     rt.drop_files(paths, Some((x, y)));
     rt.frame(0.016);
     rt.frame(0.016);
+}
+
+fn text_file() -> ReadFile {
+    ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }
+}
+
+#[test]
+fn a_web_pick_from_the_attach_row_hands_focus_back_on_the_next_poll() {
+    let (mut s, host) = chat(true, true);
+    let mut picked = s.pick_answer(&host, true);
+    picked.files = vec![text_file()];
+    s.composer.attach.inbox.borrow_mut().push(picked);
+    assert!(s.drain_attachments(), "the picker's answer is a poll change");
+    assert_eq!(staged(&s, &host).len(), 1, "the picked file stages");
+    assert_eq!(s.take_pick_refocus(), Some(host.clone()), "the poll focuses the prompt once");
+    assert_eq!(s.take_pick_refocus(), None, "and only once");
+
+    let cancelled = s.pick_answer(&host, true);
+    s.composer.attach.inbox.borrow_mut().push(cancelled);
+    assert!(s.drain_attachments(), "a cancel is a poll change too");
+    assert_eq!(s.take_pick_refocus(), Some(host), "a cancel hands the prompt back as well");
+}
+
+#[test]
+fn a_web_pick_from_the_phone_sheet_leaves_the_prompt_unfocused() {
+    let (mut s, host) = chat(true, true);
+    let mut picked = s.pick_answer(&host, false);
+    picked.files = vec![text_file()];
+    s.composer.attach.inbox.borrow_mut().push(picked);
+    assert!(s.drain_attachments(), "the picker's answer is a poll change");
+    assert_eq!(staged(&s, &host).len(), 1, "the picked file stages");
+    assert_eq!(s.take_pick_refocus(), None, "no keyboard pops up after a pick");
+
+    let cancelled = s.pick_answer(&host, false);
+    s.composer.attach.inbox.borrow_mut().push(cancelled);
+    assert!(s.drain_attachments(), "a cancel is a poll change too");
+    assert_eq!(s.take_pick_refocus(), None, "no keyboard pops up after a cancel");
+}
+
+#[test]
+fn the_attach_row_hands_focus_back_to_the_prompt() {
+    let mut rt = open_chat((1280.0, 800.0));
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|s, tx| {
+        s.composer_add(&host, "attach", tx);
+        true
+    });
+    rt.frame(0.06);
+    rt.frame(0.08);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("composer-chat-chat-1-field"),
+        "the picker leaves the prompt focused, so Enter sends"
+    );
 }
 
 #[test]

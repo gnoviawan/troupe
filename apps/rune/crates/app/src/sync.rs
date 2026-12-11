@@ -399,7 +399,9 @@ impl State {
         self.fetch_shells();
         self.ssh_begin();
         // A new chat starts with the registry's servers, so it is read with the connection
-        // (`useAcpMcp`), not only once Connectors or Settings opens.
+        // (`useAcpMcp`), not only once Connectors or Settings opens. A read left pending by a
+        // dropped link never answers: this connection asks again.
+        self.chat.acp.mcp_read_pending = false;
         if !self.chat.acp.mcp_servers_loaded {
             log::info!("[app] reading the MCP registry");
             self.acp_step(model::acp::Event::LoadMcpServers(Vec::new()));
@@ -1420,6 +1422,11 @@ impl State {
         self.run(logs);
         // A request a handler made after this frame's poll began.
         self.run_workspace_requests();
+        for project_id in std::mem::take(&mut self.workspace.parked_changed) {
+            if let Some(record) = self.workspace.parked_record(&project_id) {
+                self.write_workspace_record(project_id, record);
+            }
+        }
         if self.workspace.revision == self.sync.persisted_revision {
             return;
         }
@@ -1430,6 +1437,10 @@ impl State {
         ) else {
             return;
         };
+        self.write_workspace_record(project_id, record);
+    }
+
+    fn write_workspace_record(&mut self, project_id: String, record: persistence::Record) {
         if self.sync.unwritable.contains(&project_id) {
             return;
         }

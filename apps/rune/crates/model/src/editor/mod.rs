@@ -19,6 +19,7 @@ pub mod images;
 pub mod markdown;
 pub mod media;
 pub mod outline;
+pub mod stats;
 
 /// A draft the record kept for a file.
 #[derive(Clone, Debug, PartialEq)]
@@ -246,8 +247,9 @@ pub enum Effect {
     /// `POST /fs/write`; `expected` is the sha256 precondition.
     Write { path: String, content: String, expected: Option<String> },
     /// A save landed (or there was nothing to write). `clean`: the buffer still equals what
-    /// is on disk, so a tab waiting to close may close.
-    Saved { path: String, clean: bool },
+    /// is on disk, so a tab waiting to close may close. `wrote`: a write landed (false when
+    /// there was nothing to write), so the watcher's next change to this path is our own.
+    Saved { path: String, clean: bool, wrote: bool },
     /// A save failed; the buffer stays dirty.
     SaveFailed { path: String, message: String },
     /// The write's reply was lost: read the file to learn whether it landed.
@@ -445,9 +447,14 @@ fn written(doc: &mut Doc, content: &str, now: f64) -> Vec<Effect> {
     doc.external_conflict = false;
     let mut fx = vec![log(Level::Info, format!("editor save succeeded {} {} bytes", name(&doc.path), content.len()))];
     if std::mem::take(&mut doc.queued) {
-        fx.extend(save(doc, false));
+        let mut queued = save(doc, false);
+        // This write landed even when the queued save finds nothing left to write.
+        if let [Effect::Saved { wrote, .. }] = queued.as_mut_slice() {
+            *wrote = true;
+        }
+        fx.extend(queued);
     } else {
-        fx.push(Effect::Saved { path: doc.path.clone(), clean: !doc.is_dirty() });
+        fx.push(Effect::Saved { path: doc.path.clone(), clean: !doc.is_dirty(), wrote: true });
     }
     fx
 }
@@ -473,9 +480,14 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
     if doc.load != Load::Ready {
         return Vec::new();
     }
-    // Overwrite writes even a buffer put back to the last saved text: the disk holds other text.
-    if !overwrite && !doc.is_dirty() {
-        return vec![Effect::Saved { path, clean: true }];
+    // A buffer that matches the last saved text has nothing to write (`if (!file.isDirty)
+    // return true`). An Overwrite still drops the hash as `overwriteFile` does, so the next
+    // save writes over the disk text without a precondition.
+    if !doc.is_dirty() {
+        if overwrite {
+            doc.hash = None;
+        }
+        return vec![Effect::Saved { path, clean: true, wrote: false }];
     }
     let content = doc.disk_text();
     doc.saving = Some(content.clone());

@@ -103,6 +103,25 @@ describe('standalone HTTP tunnel controls', () => {
     expect(result.current.shareUrl).toBe('https://x.example#token=browser-token')
   })
 
+  it('exposes the Connect address choice and requests it without a token', async () => {
+    runtime.desktop = false
+    const connectTunnel = {
+      available: true,
+      hostname: '0123456789abcdef.usetroupe.dev',
+      unavailableReason: null
+    }
+    request.mockResolvedValue({
+      success: true,
+      data: { tunnelMode: { mode: 'quick' }, tunnel: null, connectTunnel }
+    })
+    const { result } = renderHook(() => useTunnelAddress())
+    await waitFor(() => expect(result.current.connectTunnel).toEqual(connectTunnel))
+    await act(async () => {
+      await result.current.save({ mode: 'managed' })
+    })
+    expect(request).toHaveBeenCalledWith('/server/tunnel', { mode: 'managed' })
+  })
+
   it('keeps the ordinary QR fallback when the standalone status read fails', async () => {
     runtime.desktop = false
     request.mockResolvedValue({ success: false, error: 'read-only client' })

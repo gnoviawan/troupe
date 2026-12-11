@@ -39,6 +39,13 @@ fn tunnel_status_read_strips_a_share_token_fragment() {
         lan: None,
         tunnel: Some("https://troupe.example.com#token=secret".to_string()),
         tunnel_running: true,
+        connect_tunnel: crate::remote::tunnel_config::ConnectTunnelChoice {
+            available: false,
+            hostname: None,
+            unavailable_reason: Some(
+                crate::remote::tunnel_config::ConnectTunnelUnavailable::NotLinked,
+            ),
+        },
         remote_writes: false,
     };
     let read = tunnel_status_read(status);

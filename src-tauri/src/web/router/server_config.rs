@@ -414,6 +414,8 @@ pub(crate) struct TunnelStatusRead {
     tunnel: Option<String>,
     /// Whether the selected tunnel is currently advertised as running.
     tunnel_running: bool,
+    /// Whether the Troupe Connect address can be selected, and why not.
+    connect_tunnel: crate::remote::tunnel_config::ConnectTunnelChoice,
 }
 
 fn bare_public_url(url: &str) -> String {
@@ -425,6 +427,7 @@ fn tunnel_status_read(status: crate::web::listeners_api::ListenersStatus) -> Tun
         tunnel_mode: status.tunnel_mode,
         tunnel: status.tunnel.as_deref().map(bare_public_url),
         tunnel_running: status.tunnel_running,
+        connect_tunnel: status.connect_tunnel,
     }
 }
 
@@ -476,7 +479,9 @@ pub(super) async fn server_tunnel_post(
     let Some(listeners) = state.relay.listeners() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if let Err(error) = mode.public_url() {
+    // A managed request carries no token; `start_tunnel` resolves it from Connect.
+    let managed = matches!(mode, crate::remote::TunnelMode::Managed { .. });
+    if let (false, Err(error)) = (managed, mode.public_url()) {
         return Json(IpcBody::<serde_json::Value>::err(error, "REMOTE_TUNNEL_CONFIG_INVALID"))
             .into_response();
     }

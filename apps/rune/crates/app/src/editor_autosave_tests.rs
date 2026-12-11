@@ -185,7 +185,7 @@ fn the_save_shortcut_takes_over_an_auto_save_in_flight() {
 }
 
 #[test]
-fn the_dialogs_save_behind_an_auto_save_in_flight_keeps_its_toast() {
+fn the_dialogs_save_behind_an_auto_save_in_flight_writes_the_later_edits_without_a_toast() {
     let mut s = opened(Some(1000));
     typed(&mut s, "b");
     tick(&mut s, 10.0);
@@ -193,8 +193,10 @@ fn the_dialogs_save_behind_an_auto_save_in_flight_keeps_its_toast() {
     typed(&mut s, "c");
     s.save_and_close(PATH.into());
     answered(&mut s, "ab", Ok(Value::Null));
+    assert_eq!(writing(&s), Some("abc"));
     answered(&mut s, "abc", Ok(Value::Null));
-    assert_eq!(titles(&s), ["main.rs saved"]);
+    assert!(!s.editor_host.closing.contains(PATH), "the tab closed");
+    assert_eq!(titles(&s), Vec::<String>::new(), "React's dialog Save toasts nothing");
 }
 
 #[test]
@@ -210,11 +212,11 @@ fn a_failed_dialog_save_behind_a_failed_auto_save_still_says_so() {
     s.save_and_close(PATH.into());
     answered(&mut s, "ab", refused("WRITE_FAILED"));
     assert!(!s.editor_host.closing.contains(PATH));
-    assert_eq!(titles(&s), ["Auto save failed", "Failed to save main.rs"], "the close does not fail silently");
+    assert_eq!(titles(&s), ["Auto save failed", "Failed to save file. Changes were not discarded."], "the close does not fail silently");
 }
 
 #[test]
-fn bulk_save_and_close_behind_an_auto_save_in_flight_keeps_its_toast() {
+fn bulk_save_and_close_behind_an_auto_save_in_flight_resolves_without_a_toast() {
     let mut s = opened(Some(1000));
     typed(&mut s, "b");
     tick(&mut s, 10.0);
@@ -223,7 +225,8 @@ fn bulk_save_and_close_behind_an_auto_save_in_flight_keeps_its_toast() {
     s.save_and_close_bulk(1, vec![tab]);
     assert!(s.editor_host.bulk.is_some());
     answered(&mut s, "ab", Ok(Value::Null));
-    assert_eq!(titles(&s), ["main.rs saved"]);
+    assert!(s.editor_host.bulk.is_none(), "the bulk close saw its save land");
+    assert_eq!(titles(&s), Vec::<String>::new(), "React's Save & Close toasts nothing");
 }
 
 #[test]
@@ -305,4 +308,21 @@ fn a_save_held_by_a_rename_still_writes_after_the_project_is_left() {
     assert!(s.editor_host.writes.is_empty(), "the save waits for the rename");
     s.explorer_fetched(Fetch::ExplorerOp(rename), Ok(Value::Null));
     assert_eq!(s.editor_host.writes, [(MOVED.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+}
+
+#[test]
+fn discarding_a_file_in_the_frame_its_auto_save_comes_due_never_writes_the_discarded_text() {
+    let mut s = on_alpha_editing();
+    typed(&mut s, "b");
+    tick(&mut s, 10.0);
+    s.sync_drafts(10.0);
+    s.workspace.close(&model::workspace::editor_tab_id(PATH));
+    assert_eq!(s.workspace.confirm_close.as_deref(), Some(PATH), "the unsaved-changes dialog asks");
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.update_if(|s, tx| {
+        s.workspace.discard_and_close();
+        crate::poll(s, 15.0, tx)
+    });
+    assert!(!rt.state.editors.docs.docs.contains_key(PATH), "the discarded file closed");
+    assert!(rt.state.editor_host.writes.is_empty(), "{:?}", rt.state.editor_host.writes);
 }

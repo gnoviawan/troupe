@@ -78,6 +78,64 @@ fn the_web_strip_shows_the_lamp_and_hides_the_browser_button() {
 }
 
 #[test]
+fn the_notes_buttons_show_the_open_chats_note_count_and_its_cards_name_the_author() {
+    use model::notes::{NoteColor, NoteKind, ThreadNote};
+    use serde_json::Value;
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    assert!(s.workspace.ready, "alpha's workspace shows");
+    // The layout record has loaded, so the strip's press opens the side panel. Answering read 1
+    // instead would send the default layout's write as call 9, ahead of the terminals read.
+    s.layout.status = model::shell_layout::Status::Ready;
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.update(|s, _| {
+        s.install_new_chat("chat-1", "agent-1");
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.chat.notes.by_chat.insert(
+            "chat-1".into(),
+            vec![
+                ThreadNote {
+                    id: "n1".into(),
+                    chat_id: "chat-1".into(),
+                    kind: NoteKind::Freeform,
+                    color: NoteColor::Amber,
+                    comment: "remember this".into(),
+                    source_author: Some("You".into()),
+                    created_at: crate::ids::now_ms(),
+                    ..ThreadNote::default()
+                },
+                ThreadNote {
+                    id: "n2".into(),
+                    chat_id: "chat-1".into(),
+                    kind: NoteKind::Freeform,
+                    color: NoteColor::Blue,
+                    comment: "and this".into(),
+                    ..ThreadNote::default()
+                },
+            ],
+        );
+    });
+    rt.frame(0.05);
+    let elements = rt.elements();
+    let button = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("tool-strip-notes") && !e.exiting)
+        .expect("the strip's Notes button");
+    let badge: Vec<&str> = elements
+        .iter()
+        .filter(|e| e.path.starts_with(&button.path) && !e.exiting)
+        .filter_map(|e| e.text.as_deref())
+        .collect();
+    assert_eq!(badge, ["2"], "the strip's Notes button counts the shown chat's notes");
+    tap(&mut rt, "tool-strip-notes");
+    assert!(present(&rt, "notes-panel-count"), "the panel header counts them too");
+    let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|w| w == "You"), "the card names its author: {words:?}");
+    assert!(words.iter().any(|w| w == "now"), "and its age: {words:?}");
+}
+
+#[test]
 fn a_pending_shell_list_keeps_the_saved_shell() {
     let mut s = crate::tests::loaded();
     s.settings

@@ -34,11 +34,22 @@ fn toggle_view(s: &mut State, tab: Tab) {
     }
 }
 
-/// The Changes button's count of changed files (`ToolStrip`'s git badge).
-fn changes_badge(s: &State, tab: Tab) -> Option<u64> {
-    let cwd = s.git_cwd().filter(|_| tab == Tab::Changes)?;
-    let count = model::git::changed_file_count(&s.git.cache, &cwd) as u64;
-    (count > 0).then_some(count)
+/// The Changes button's count of changed files (`ToolStrip`'s git badge), and the Notes
+/// button's count of the shown chat's notes (`ShellToolStrip`'s Notes badge).
+fn views_badge(s: &State, tab: Tab) -> Option<u64> {
+    match tab {
+        Tab::Changes => {
+            let cwd = s.git_cwd()?;
+            let count = model::git::changed_file_count(&s.git.cache, &cwd) as u64;
+            (count > 0).then_some(count)
+        }
+        Tab::Notes => {
+            let chat = crate::view::active_chat_session(s)?;
+            let count = s.notes_of(&chat).len() as u64;
+            (count > 0).then_some(count)
+        }
+        Tab::Explorer | Tab::Github => None,
+    }
 }
 
 fn tip(label: &str, shortcut: Option<&str>, hint: Option<&str>) -> String {
@@ -173,13 +184,14 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         Tab::Notes => &i::NOTE,
     };
     let views = Tab::ALL.map(|tab| {
-        shell::tool_button(
+        shell::tool_button_toned(
             t,
             glyph(tab),
             tab.label(),
             visible && selected == Some(tab),
             !has_path && tab != Tab::Notes,
-            changes_badge(s, tab),
+            views_badge(s, tab),
+            tab == Tab::Notes,
         )
         .key(format!("tool-strip-{}", tab.label().to_lowercase()))
         .on_press(move |s: &mut State| toggle_view(s, tab))

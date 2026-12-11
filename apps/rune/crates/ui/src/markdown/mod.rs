@@ -59,6 +59,7 @@ pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, stri
 pub use highlight::{highlighter, recut};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
 pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_svg, diagram_zoom, fullscreen_fit};
+pub(crate) use mermaid::diagram_controls;
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
@@ -452,7 +453,10 @@ pub(super) fn render_markdown<S: 'static>(t: &'static Tokens, key: &str, src: St
         })
         .diagram_frame(move |card, frame| {
             let key = format!("{diagram_key}-{}", frame.index);
-            let (stage, fullscreen) = mermaid::inline(t, card, &key, frame.source, frame.open || streaming, &diagram_hooks);
+            let (stage, fullscreen) = match &diagram_hooks.diagrams {
+                Some(d) => mermaid::inline(t, card, &key, frame.source, frame.open || streaming, d),
+                None => (card, None),
+            };
             code_card::<S>(t, stage, frame.index, "mermaid", frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks, fullscreen)
         })
         .render(&style)

@@ -161,6 +161,36 @@ pub struct ChatMessage {
     pub rest: Object,
 }
 
+/// The title a chat shows before the agent names it (`deriveTitle` in
+/// `acp-history-persistence.ts`): its first user message with every pill as plain text, trimmed,
+/// then the first line cut to 48 characters. None when there is no readable text, so the caller
+/// falls back to its own placeholder.
+#[must_use]
+pub fn derived_title(messages: &[ChatMessage]) -> Option<String> {
+    let first = messages.iter().find(|message| {
+        message.role == Role::User && message.rest.get("subagentUpdate").is_none_or(Value::is_null)
+    })?;
+    let shown = first
+        .blocks
+        .iter()
+        .map(|block| match block.get("type").and_then(Value::as_str) {
+            Some("text") => block.get("text").and_then(Value::as_str).unwrap_or_default(),
+            _ => "",
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = crate::composer::wire::title_text(&shown);
+    let line = crate::js_trim(text.split('\n').next().unwrap_or_default());
+    if line.is_empty() {
+        return None;
+    }
+    let mut title: String = line.chars().take(48).collect();
+    if line.chars().count() > 48 {
+        title.push('…');
+    }
+    Some(title)
+}
+
 /// Where a record sits in a session's durable log. `log_epoch` is `None`
 /// when the transport has no epoch yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

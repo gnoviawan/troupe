@@ -23,6 +23,9 @@ impl State {
         if self.composer_locked(host) {
             return;
         }
+        // The Connectors row says how many servers are on: read the registry if the
+        // connection's own read has not come back yet, instead of saying "None added".
+        self.read_connectors();
         self.composer.sheet_host = Some(host.clone());
         self.overlays.open(ADD_SHEET);
     }
@@ -113,7 +116,8 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
             }
             s.close(ADD_SHEET);
             if let Some(host) = s.composer.sheet_host.clone() {
-                s.composer_pick_files(&host, kind, tx);
+                // The phone sheet hands focus back to `+`, not the prompt: no keyboard pops up.
+                s.composer_pick_files(&host, kind, tx, false);
             }
         });
     let tile = if enabled { tile } else { tile.opacity(0.5) };

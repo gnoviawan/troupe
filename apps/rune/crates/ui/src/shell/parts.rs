@@ -42,7 +42,19 @@ pub fn controls_inset(caption: f32) -> Option<El> {
 /// The side panel's header (`SidePanelHeader`): the view's title in 12 px medium, its actions,
 /// then `close`.
 pub fn panel_header(t: &Tokens, title: &str, actions: Vec<El>) -> El {
-    row()
+    panel_header_badge(t, title, None, actions)
+}
+
+/// [`panel_header`] with a count beside the title (`SidePanelHeader`'s `badge`, the Notes view).
+pub fn panel_header_badge(t: &Tokens, title: &str, badge: Option<El>, actions: Vec<El>) -> El {
+    let heading = text(title.to_owned())
+        .font(sans(12.0, 500.0, 18.0))
+        .color(t.colors.foreground)
+        .role("heading")
+        .single_line()
+        .truncate()
+        .min_w(0.0);
+    let mut head = row()
         .w_full()
         .h(TOP_ROW)
         .items_center()
@@ -50,18 +62,11 @@ pub fn panel_header(t: &Tokens, title: &str, actions: Vec<El>) -> El {
         .pl(12.0)
         .pr(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        .child(
-            text(title.to_owned())
-                .font(sans(12.0, 500.0, 18.0))
-                .color(t.colors.foreground)
-                .role("heading")
-                .single_line()
-                .truncate()
-                .min_w(0.0)
-                .grow(1.0)
-                .window_drag(),
-        )
-        .children(actions)
+        .child(if badge.is_some() { heading } else { heading.grow(1.0).window_drag() });
+    if let Some(badge) = badge {
+        head = head.child(row().min_w(0.0).grow(1.0).items_center().window_drag().child(badge));
+    }
+    head.children(actions)
 }
 
 /// What the side panel shows while its view loads (`ShellSkeleton`).
@@ -100,6 +105,21 @@ pub fn tool_button(
     disabled: bool,
     badge: Option<u64>,
 ) -> El {
+    tool_button_toned(t, glyph, label, active, disabled, badge, false)
+}
+
+/// [`tool_button`] whose badge is the neutral style (`NeutralCountBadge`, the Notes count)
+/// instead of the blue one.
+#[allow(clippy::too_many_arguments)]
+pub fn tool_button_toned(
+    t: &Tokens,
+    glyph: &'static Icon,
+    label: &str,
+    active: bool,
+    disabled: bool,
+    badge: Option<u64>,
+    neutral: bool,
+) -> El {
     let c = &t.colors;
     let ink = if active {
         c.foreground
@@ -132,15 +152,21 @@ pub fn tool_button(
         e = e.hover(c.row_hover).hover_group().help(label.to_owned());
     }
     match badge {
-        Some(n) if n > 0 => e.child(
-            CountBadge::new(n)
-                .max(99)
-                .text_size(12.0)
-                .build(t)
-                .h(16.0)
-                .min_w(16.0)
-                .pin(None, Some(-3.0), Some(-4.0), None),
-        ),
+        Some(n) if n > 0 => {
+            let mut badge = CountBadge::new(n);
+            if neutral {
+                badge = badge.neutral();
+            }
+            e.child(
+                badge
+                    .max(99)
+                    .text_size(12.0)
+                    .build(t)
+                    .h(16.0)
+                    .min_w(16.0)
+                    .pin(None, Some(-3.0), Some(-4.0), None),
+            )
+        }
         _ => e,
     }
 }

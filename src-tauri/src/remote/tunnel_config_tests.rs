@@ -343,3 +343,71 @@ fn explicit_quick_survives_reload_on_a_connect_eligible_host() {
     TunnelMode::Quick.save(dir.path()).unwrap();
     assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
 }
+
+#[test]
+fn use_connect_clears_a_saved_quick_override() {
+    let dir = tempfile::tempdir().unwrap();
+    TunnelMode::Quick.save(dir.path()).unwrap();
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+
+    let current = TunnelMode::Managed {
+        tunnel_token: "cf_current_token".into(),
+        hostname: "h1.connect.usetroupe.dev".into(),
+    };
+    assert_eq!(TunnelMode::use_connect(dir.path()).unwrap(), current);
+    assert!(!dir.path().join("remote/routes.json").exists());
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), current);
+
+    write_connect_config(dir.path(), false, false, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn use_connect_refuses_unlinked_or_e2ee_hosts_and_keeps_the_saved_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    TunnelMode::Quick.save(dir.path()).unwrap();
+    let error = TunnelMode::use_connect(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("Link this host to Troupe Connect"), "{error}");
+
+    write_connect_config(dir.path(), true, true, Some("cf_current_token"));
+    let error = TunnelMode::use_connect(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("end-to-end encrypted relay only"), "{error}");
+
+    write_connect_config(dir.path(), true, false, None);
+    let error = TunnelMode::use_connect(dir.path()).unwrap_err().to_string();
+    assert!(error.contains("not assigned this host an address"), "{error}");
+    assert!(dir.path().join("remote/routes.json").exists());
+}
+
+#[test]
+fn managed_request_deserializes_without_a_token() {
+    let mode: TunnelMode = serde_json::from_str(r#"{"mode":"managed"}"#).unwrap();
+    assert!(matches!(mode, TunnelMode::Managed { .. }));
+}
+
+#[test]
+fn connect_choice_reports_availability_without_the_token() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        ConnectTunnelChoice::load(dir.path()).unavailable_reason,
+        Some(ConnectTunnelUnavailable::NotLinked)
+    );
+    write_connect_config(dir.path(), true, true, Some("cf_current_token"));
+    assert_eq!(
+        ConnectTunnelChoice::load(dir.path()).unavailable_reason,
+        Some(ConnectTunnelUnavailable::E2eeOnly)
+    );
+    write_connect_config(dir.path(), true, false, None);
+    assert_eq!(
+        ConnectTunnelChoice::load(dir.path()).unavailable_reason,
+        Some(ConnectTunnelUnavailable::NotProvisioned)
+    );
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    let choice = ConnectTunnelChoice::load(dir.path());
+    assert!(choice.available);
+    assert_eq!(choice.hostname.as_deref(), Some("h1.connect.usetroupe.dev"));
+    let json = serde_json::to_string(&choice).unwrap();
+    assert!(!json.contains("cf_current_token"), "{json}");
+    assert!(json.contains("\"unavailableReason\":null"), "{json}");
+}

@@ -342,7 +342,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
     let st = status(p.tool, p.parent);
     let wait = waiting(p.tool, st);
     let id = tool_id(p.tool);
-    let ctx = Ctx { t, session: p.session.to_owned(), rows: Vec::new(), lenses, hooks, phone: p.phone };
+    let ctx = Ctx { t, session: p.session.to_owned(), rows: Vec::new(), lenses, hooks, phone: p.phone, marks: Default::default() };
     let children = child_calls(ctx.tools(state), &id).len();
     let close = {
         let session = p.session.to_owned();

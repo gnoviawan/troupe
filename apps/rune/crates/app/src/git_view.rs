@@ -637,13 +637,17 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 /// The phone sheet's body (`GitPanel`'s mobile variant): the file list with touch rows, or,
-/// with a file selected, that file's diff and a back button.
-pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) -> El {
-    let height = (window.1 * 0.9 - 72.0).max(320.0);
+/// with a file selected, that file's diff and a back button. With `fill`, the panel takes the
+/// sheet's height (`fill()`), so the list scrolls inside it and the commit composer stays at
+/// the sheet's bottom; a short window keeps the sheet's own scroll and the panel's 90 % height
+/// so the commit composer can still be scrolled into view.
+pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>, fill: bool) -> El {
     // The folder the sheet was opened on: a worktree chat's Open in Git shows its own.
     let Some(cwd) = s.git_sheet_cwd() else {
         return parts::empty_changes(t, Some("not a git repository"));
     };
+    let panel_height = (window.1 * 0.9 - 72.0).max(320.0);
+    let outer = |e: El| if fill { e.grow(1.0).min_h(0.0) } else { e.h(panel_height) };
     // Only a file selected in this folder: another working copy's selection is not the sheet's.
     if let Some(file) = s.git.cache.selected_file.clone().filter(|_| s.git.selected_cwd.as_deref() == Some(cwd.as_str())) {
         let c = &t.colors;
@@ -661,7 +665,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
                 s.git_step(model::git::Event::SetSelectedFile(None));
             });
         let body = crate::git_diff::diff_body(s, t, GIT_SHEET, &cwd, &file, s.git.selected_staged);
-        return col().key("git-sheet-diff").w_full().h(height).child(back).child(body);
+        return outer(col().key("git-sheet-diff").w_full().child(back).child(body));
     }
     let mut actions = surface_actions(s, t, layer, &cwd, false);
     let branch = actions.remove(0);
@@ -681,13 +685,14 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
             parts::filter_field(t, &s.git.filter, true, |f| f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, true, None));
-    col()
-        .key("git-sheet-body")
-        .w_full()
-        .h(height)
-        .child(header)
-        .child(ui::base::scroll_area::scroll_area(t, "git-sheet-scroll", body).grow(1.0).min_h(0.0))
-        .child(phone_commit_box(s, t, &cwd, layer))
+    outer(
+        col()
+            .key("git-sheet-body")
+            .w_full()
+            .child(header)
+            .child(ui::base::scroll_area::scroll_area(t, "git-sheet-scroll", body).grow(1.0).min_h(0.0))
+            .child(phone_commit_box(s, t, &cwd, layer)),
+    )
 }
 
 /// The Git pane tab's body (`GitPanel` on desktop): the changes column (branch and stash,

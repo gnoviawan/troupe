@@ -237,13 +237,20 @@ impl State {
                 Effect::Renamed { from, to } => {
                     self.editor_images_forget(&from);
                     self.editor_images_forget(&to);
-                    self.follow_rename(&from, &to);
+                    let owner = self.editor_host.renames.iter().find(|h| h.sent && h.from == from && h.to == to).map(|h| h.project.clone());
+                    match owner {
+                        Some(project) if project != self.workspace.store.active_project_id => {
+                            log::info!("[explorer] a rename answered after its project was left; its parked files follow");
+                            self.workspace.rename_parked(&project, |path| under(path, &from).map(|rest| format!("{to}{rest}")));
+                        }
+                        _ => self.follow_rename(&from, &to),
+                    }
                 }
                 Effect::Deleted { path: gone } => {
                     self.editor_images_forget(&gone);
                     for path in self.open_editor_paths() {
                         if under(&path, &gone).is_some() {
-                            self.workspace.step(model::workspace::Event::RemoveTab(model::workspace::editor_tab_id(&path)));
+                            self.workspace.close_deleted(&path);
                         }
                     }
                     self.canvas_file_changed(&gone);
@@ -287,6 +294,9 @@ impl State {
             if self.editor_host.auto.writing.remove(&path) {
                 self.editor_host.auto.writing.insert(moved.clone());
             }
+            if self.editor_host.overwriting.remove(&path) {
+                self.editor_host.overwriting.insert(moved.clone());
+            }
             if let Some(bulk) = &mut self.editor_host.bulk
                 && bulk.paths.remove(&path)
             {
@@ -310,7 +320,8 @@ impl State {
 
     fn run_op(&mut self, op: Op) {
         if let Op::Rename { from, to } = &op {
-            self.editor_host.renames.push(crate::editor_host::RenameHold::new(from, to));
+            let project = self.workspace.store.active_project_id.clone();
+            self.editor_host.renames.push(crate::editor_host::RenameHold::new(from, to, &project));
             self.send_renames();
             return;
         }

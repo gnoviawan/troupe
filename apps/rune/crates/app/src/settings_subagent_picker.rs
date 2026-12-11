@@ -82,6 +82,23 @@ impl State {
         prepared.or_else(cached).or_else(saved).cloned()
     }
 
+    /// An agent's known config options (Thinking, Fast mode, …): its warm session's, else the
+    /// options cache's, as `composerOptionControls` reads them (`useProfilePicker`'s `effective`).
+    fn subagent_options(&self, agent: &str) -> Vec<Value> {
+        let (cwd, _) = self.subagents_place();
+        let acp = &self.chat.acp;
+        let prepared = (!cwd.is_empty())
+            .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(agent, &cwd)))
+            .flatten()
+            .and_then(|sid| acp.sessions.get(sid))
+            .and_then(|s| s.rest.get("configOptions"))
+            .and_then(Value::as_array);
+        prepared
+            .or_else(|| acp.agent_options_cache.get(agent).and_then(|c| c.get("configOptions")).and_then(Value::as_array))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// `prepare`: start `agent` silently in the open project to read its options, once; a retry
     /// drops the recorded failure first. Its saved model list is read too, here only: the
     /// per-frame [`Self::subagents_tick`] does not ask the store again after a failed read.
@@ -228,6 +245,16 @@ impl State {
         }
     }
 
+    /// A Thinking level or Fast mode picked for the profile (`onSetConfig`): its saved config
+    /// values gain this option, the profile's model and mode stay.
+    pub(crate) fn subagents_pick_option(&mut self, id: &str, option_id: &str, value: &str) {
+        self.subagents_ui.model_menu = None;
+        let Some(profile) = self.subagents_profile(id) else { return };
+        log::info!("[subagents] a profile picked an option");
+        let values = rules::with_option(&profile, option_id, value);
+        self.subagents_edit(id, &[("configOptions", Value::Object(values))]);
+    }
+
     /// A press on the Mode row's chip or one of its modes.
     pub(crate) fn subagents_mode_act(&mut self, id: &str, act: ControlAct) {
         match act {
@@ -246,8 +273,9 @@ fn models_of(catalog: Option<&sel::ModelCatalog>) -> Vec<(String, String)> {
     catalog.map(|c| c.options.iter().map(|m| (m.value.clone(), m.name.clone())).collect()).unwrap_or_default()
 }
 
-/// The profile's model chip (`AgentModelSelector` on the profile row): the saved model, and a
-/// menu of its agent's models, then each other agent's.
+/// The profile's model chip (`AgentModelSelector` on the profile row): the saved model with its
+/// Thinking level, a menu of its agent's models, the agent's Thinking levels and Fast mode,
+/// then each other agent's.
 pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name: &str, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let id = p["id"].as_str().unwrap_or_default().to_owned();
@@ -257,13 +285,24 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
     let current = saved.map(str::to_owned).or_else(|| own_catalog.as_ref().and_then(|c| c.current_value.clone()));
     let choices = rules::with_saved_model(models_of(own_catalog.as_ref()), saved);
     let name = current.as_deref().map(|m| choices.iter().find(|(v, _)| v == m).map_or(m, |(_, n)| n.as_str()).to_owned());
+    // `useProfilePicker`'s `effective`: the agent's options with the profile's saved values on
+    // top, so a saved Thinking level or Fast mode shows before the agent lists it again.
+    let saved_values = p.get("configOptions").and_then(Value::as_object).cloned().unwrap_or_default();
+    let options = rules::with_saved_options(s.subagent_options(&own), &saved_values);
+    let controls = sel::composer_option_controls(None, None, &options);
+    let thinking = controls.thought_level.as_ref().and_then(|option| {
+        let current = sel::stored_config_value(option)?;
+        sel::flatten_config_option_values(option).into_iter().find(|choice| choice.value == current).map(|choice| (current, choice.name))
+    });
     let open = s.subagents_ui.model_menu.as_deref() == Some(id.as_str());
-    let label = name.clone().unwrap_or_else(|| agent_name.to_owned());
+    let base = name.clone().unwrap_or_else(|| agent_name.to_owned());
+    let label = thinking.as_ref().map_or_else(|| base.clone(), |(_, effort)| format!("{base} · {effort}"));
+    let aria = thinking.as_ref().map_or_else(|| format!("Model for {id}: {base}"), |(_, effort)| format!("Model for {id}: {base}. Thinking {effort}"));
     let toggle = id.clone();
     let trigger = row()
         .key("model-chip")
         .role("button")
-        .label(format!("Model for {id}: {label}"))
+        .label(aria)
         .h(28.0)
         .px(8.0)
         .gap(6.0)
@@ -295,6 +334,33 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
         let (pid, agent) = (id.clone(), own.clone());
         let picked = current.as_deref() == Some(value.as_str());
         menu = menu.item(MenuItem::new(model_name).checked(picked).on_select(move |s: &mut State| s.subagents_pick_model(&pid, &agent, &value)));
+    }
+    if let Some(option) = controls.thought_level.as_ref() {
+        let option_id = option.get("id").and_then(Value::as_str).unwrap_or("thought_level").to_owned();
+        let current = sel::stored_config_value(option);
+        let mut flyout = Menu::new(format!("subagent-thinking-menu-{id}")).width(200.0).name("Thinking");
+        for choice in sel::flatten_config_option_values(option) {
+            let (pid, oid, value) = (id.clone(), option_id.clone(), choice.value.clone());
+            flyout = flyout.item(
+                MenuItem::new(choice.name)
+                    .checked(current.as_deref() == Some(choice.value.as_str()))
+                    .on_select(move |s: &mut State| s.subagents_pick_option(&pid, &oid, &value)),
+            );
+        }
+        let heading = thinking.as_ref().map_or_else(|| "Thinking".to_owned(), |(_, effort)| format!("Thinking · {effort}"));
+        menu = menu.separator().item(MenuItem::new(heading).submenu(flyout));
+    }
+    if let Some(option) = controls.fast_mode.as_ref() {
+        let on = sel::is_fast_mode_enabled(option, None);
+        if let Some(next) = sel::opposite_fast_mode_value(option, None) {
+            let option_id = option.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let (pid, oid) = (id.clone(), option_id);
+            menu = menu.item(
+                MenuItem::new("Fast mode")
+                    .switch(on)
+                    .on_select(move |s: &mut State| s.subagents_pick_option(&pid, &oid, &next)),
+            );
+        }
     }
     for (agent, name) in s.subagent_tabs(p, all).into_iter().filter(|(a, _)| *a != own) {
         menu = menu.separator();

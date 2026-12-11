@@ -243,6 +243,10 @@ pub struct State {
     pub mcp_servers: Vec<Object>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mcp_servers_loaded: bool,
+    /// A registry read is in flight: another `loadMcpServers` is ignored until it answers, so
+    /// a late reply cannot replace an optimistic toggle with the list it read before the write.
+    #[serde(skip)]
+    pub mcp_read_pending: bool,
     /// The agent's MCP install requests, by request id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pending_mcp_installs: BTreeMap<String, Value>,

@@ -614,7 +614,7 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
         .json::<crate::remote::TunnelMode>()
         .ipc::<crate::web::listeners_api::ListenersStatus>()
-        .describe("Standalone only. TunnelMode is tagged by mode: quick, named (tunnelId, credentialsFile, hostname), or external (url). Requires the host-local credential from a direct loopback connection; administrator policy can refuse the change."),
+        .describe("Standalone only. TunnelMode is tagged by mode: quick, named (tunnelId, credentialsFile, hostname), external (url), or managed (no fields: the host resolves the Troupe Connect address and clears any saved override). Requires the host-local credential from a direct loopback connection; administrator policy can refuse the change."),
     ApiRoute::post("/server/tunnel/share", Tag::ServerAdmin, "Read the privileged tunnel share URL")
         .ipc::<crate::web::listeners_api::ListenersStatus>()
         .describe("Standalone only. Returns the auxiliary listener share URL including its bearer fragment. Requires direct loopback host-local proof and unrestricted administrator policy, exactly like tunnel administration."),

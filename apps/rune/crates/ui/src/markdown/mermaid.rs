@@ -79,11 +79,10 @@ pub fn diagram_svg(t: &Tokens, source: &str) -> Option<String> {
     rune_kit::mermaid::svg_bare(source, &markdown_style(t))
 }
 
-/// An inline diagram's stage around rune-kit's `card` and its View fullscreen button, or the
-/// bare card and no button when the app keeps no diagram views. `key` names this diagram in the
-/// transcript; `open` while its fence still arrives (View fullscreen waits, `isAnimating`).
-pub(super) fn inline<S: 'static>(t: &'static Tokens, card: El, key: &str, source: &str, open: bool, hooks: &Hooks<S>) -> (El, Option<El>) {
-    let Some(d) = hooks.diagrams.clone() else { return (card, None) };
+/// An inline diagram's stage around rune-kit's `card` and its View fullscreen button. `key`
+/// names this diagram in the transcript; `open` while its fence still arrives (View fullscreen
+/// waits, `isAnimating`).
+pub(super) fn inline<S: 'static>(t: &'static Tokens, card: El, key: &str, source: &str, open: bool, d: &DiagramHooks<S>) -> (El, Option<El>) {
     let view = (d.view)(key);
     let content = col().w_full().items_center().child(card);
     let stage = stage(t, key, content, view, d.act.clone(), false).key(format!("diagram-stage-{key}")).min_h(112.0);
@@ -98,6 +97,19 @@ pub(super) fn inline<S: 'static>(t: &'static Tokens, card: El, key: &str, source
         })
     };
     (stage, Some(full))
+}
+
+/// A document's Mermaid fences (the editor's preview) with the same pan, zoom and Reset view
+/// stage chat replies have, each keyed `<key>-<fence>`. The editor's preview has no
+/// full-window view (React's `MermaidBlock` has none), so the stage keeps its buttons only.
+pub(crate) fn diagram_controls<S: 'static>(t: &'static Tokens, md: rune_kit::Markdown, key: &str, diagrams: &DiagramHooks<S>) -> rune_kit::Markdown {
+    let prefix = key.to_owned();
+    let diagrams = diagrams.clone();
+    md.diagram_frame(move |card, frame| {
+        let key = format!("{prefix}-{}", frame.index);
+        let (stage, _) = inline(t, card, &key, frame.source, frame.open, &diagrams);
+        stage
+    })
 }
 
 /// `PanZoom`: `content` scaled and moved by `view` inside a clipped stage that a drag pans and
