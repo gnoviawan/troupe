@@ -32,6 +32,7 @@ import {
 } from '../active-remote-route'
 import { SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
 import { getJson } from '../ipc/http'
+import { worktreeApi } from '../worktree-api'
 
 const CONNECT_SESSION_KEY = 'troupe.connect.session.v1'
 
@@ -200,6 +201,70 @@ describe('workspace HTTP on an E2EE-only relay', () => {
     })
     expect(await getJson('/fs/read?path=other.txt')).toMatchObject({ code: 'E2EE_ONLY' })
     expect(readCalls()).toBe(0)
+  })
+
+  // Adopting a route also primes the server capability with its own `/health`
+  // fetch; count only the ones made once requests start.
+  let healthBaseline = 0
+  const markHealthBaseline = () => {
+    healthBaseline = fetchMock.mock.calls.filter(([i]) => String(i).endsWith('/health')).length
+  }
+  const healthCalls = () =>
+    fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/health')).length -
+    healthBaseline
+
+  it('probes once when /health answers a non-ok status that is not E2EE_ONLY', async () => {
+    adoptRelay(503, { success: false, code: 'HOST_OFFLINE' })
+    markHealthBaseline()
+    await getJson('/fs/read?path=a.txt')
+    await getJson('/fs/read?path=b.txt')
+    await getJson('/fs/read?path=c.txt')
+    expect(healthCalls()).toBe(1)
+    expect(readCalls()).toBe(3)
+  })
+
+  it('treats a 403 without E2EE_ONLY as forwarded and probes once', async () => {
+    adoptRelay(403, { success: false, code: 'FORBIDDEN' })
+    markHealthBaseline()
+    await getJson('/fs/read?path=a.txt')
+    await getJson('/fs/read?path=b.txt')
+    expect(healthCalls()).toBe(1)
+    expect(readCalls()).toBe(2)
+  })
+
+  it('backs off the probe after a network error instead of probing before every request', async () => {
+    fetchMock.mockImplementation(async (input) => {
+      if (String(input).endsWith('/health')) throw new TypeError('network down')
+      return new Response(JSON.stringify({ success: true, data: 'contents' }), { status: 200 })
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+    markHealthBaseline()
+    await getJson('/fs/read?path=a.txt')
+    await getJson('/fs/read?path=b.txt')
+    await getJson('/fs/read?path=c.txt')
+    expect(healthCalls()).toBe(1)
+    expect(readCalls()).toBe(3)
+  })
+
+  it('never sends a streamed worktree create to an E2EE-only relay', async () => {
+    adoptRelay(403, { success: false, code: 'E2EE_ONLY', error: 'E2EE only' })
+    const onProgress = vi.fn()
+    const result = await worktreeApi.create({
+      projectPath: '/project',
+      name: 'wt',
+      branch: 'chat/wt',
+      isNewBranch: true,
+      progressId: 'prog-1',
+      onProgress
+    })
+    expect(result).toMatchObject({ success: false, code: 'E2EE_ONLY' })
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes('/worktree/create'))
+    ).toHaveLength(0)
   })
 
   it('sends file reads to a relay that forwards plaintext HTTP', async () => {

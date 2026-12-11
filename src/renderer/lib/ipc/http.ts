@@ -44,6 +44,8 @@ import {
   getActiveRemoteAuthHeaders,
   getActiveRemoteHttpBase,
   getActiveRemoteRoute,
+  noteRelayProbeUnreachable,
+  relayProbeBackingOff,
   setActiveRelayPlaintextHttp,
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
@@ -195,7 +197,12 @@ export const E2EE_ONLY_CODE = 'E2EE_ONLY'
 
 let inFlightRelayProbe: { endpointBase: string; promise: Promise<void> } | null = null
 
-/** Ask the relay once, with a bodyless `GET /health`, whether it forwards plaintext HTTP. */
+/**
+ * Ask the relay once, with a bodyless `GET /health`, whether it forwards
+ * plaintext HTTP. Any completed reply other than a 403 `E2EE_ONLY` means the
+ * edge forwarded it, so the verdict is `allowed`; only a network error or a
+ * timeout leaves it `unknown`, and then the probe backs off for that relay.
+ */
 async function probeRelayPlaintextHttp(endpointBase: string): Promise<void> {
   const controller = new AbortController()
   const deadline = setTimeout(() => controller.abort(), SESSION_EXCHANGE_TIMEOUT_MS)
@@ -205,15 +212,15 @@ async function probeRelayPlaintextHttp(endpointBase: string): Promise<void> {
       headers: getActiveRemoteAuthHeaders(),
       signal: controller.signal
     })
-    if (res.ok) {
-      setActiveRelayPlaintextHttp(endpointBase, 'allowed')
-      return
+    let refused = false
+    if (res.status === 403) {
+      const body = (await res.json().catch(() => null)) as { code?: unknown } | null
+      refused = body?.code === E2EE_ONLY_CODE
     }
-    if (res.status !== 403) return
-    const body = (await res.json().catch(() => null)) as { code?: unknown } | null
-    if (body?.code === E2EE_ONLY_CODE) setActiveRelayPlaintextHttp(endpointBase, 'refused')
+    setActiveRelayPlaintextHttp(endpointBase, refused ? 'refused' : 'allowed')
   } catch {
     // Unknown verdict: the request goes out and the edge decides.
+    noteRelayProbeUnreachable(endpointBase)
   } finally {
     clearTimeout(deadline)
   }
@@ -230,6 +237,7 @@ async function relayRefusesPlaintextHttp(signal?: AbortSignal | null): Promise<b
   if (known !== 'unknown') return known === 'refused'
   const endpointBase = remote.endpointBase
   if (inFlightRelayProbe?.endpointBase !== endpointBase) {
+    if (relayProbeBackingOff(endpointBase)) return false
     const promise: Promise<void> = probeRelayPlaintextHttp(endpointBase).finally(() => {
       if (inFlightRelayProbe?.promise === promise) inFlightRelayProbe = null
     })

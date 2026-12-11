@@ -4,11 +4,13 @@
  * (`lib/web-terminal-api.ts`) follow the active machine seamlessly when hosted
  * on `app.usetroupe.dev` or a cross-origin browser tab.
  *
- * Kept as a zero-runtime-import leaf module so `remote-db.ts -> log-api.ts ->
+ * Kept as a leaf module (its only runtime import is the zero-import
+ * `troupe-connect/session-cache.ts`) so `remote-db.ts -> log-api.ts ->
  * ipc/http.ts -> active-remote-route.ts` never forms an import cycle.
  */
 
 import type { Route } from '@shared/types/generated/protocol'
+import { readStoredConnectSession } from './troupe-connect/session-cache'
 
 export interface MinimalHostRoute {
   url: string
@@ -22,7 +24,6 @@ export interface ActiveRemoteRouteState {
   endpointBase: string
 }
 
-const CONNECT_SESSION_STORAGE_KEY = 'troupe.connect.session.v1'
 export const RELAY_CONNECT_AUTH_HEADER = 'X-Troupe-Connect-Authorization'
 
 /**
@@ -133,6 +134,26 @@ export function setActiveRelayPlaintextHttp(
   verdict: Exclude<RelayPlaintextHttp, 'unknown'>
 ): void {
   if (current?.endpointBase === endpointBase) relayPlaintextHttp = verdict
+  relayProbeBackoff.delete(endpointBase)
+}
+
+const RELAY_PROBE_BACKOFF_MIN_MS = 2_000
+const RELAY_PROBE_BACKOFF_MAX_MS = 60_000
+const relayProbeBackoff = new Map<string, { untilMs: number; delayMs: number }>()
+
+/** True while a failed `/health` probe of `endpointBase` is backing off. */
+export function relayProbeBackingOff(endpointBase: string, nowMs = Date.now()): boolean {
+  const entry = relayProbeBackoff.get(endpointBase)
+  return !!entry && entry.untilMs > nowMs
+}
+
+/** A probe of `endpointBase` got no reply (network error or timeout); back off, doubling. */
+export function noteRelayProbeUnreachable(endpointBase: string, nowMs = Date.now()): void {
+  const prev = relayProbeBackoff.get(endpointBase)
+  const delayMs = prev
+    ? Math.min(prev.delayMs * 2, RELAY_PROBE_BACKOFF_MAX_MS)
+    : RELAY_PROBE_BACKOFF_MIN_MS
+  relayProbeBackoff.set(endpointBase, { untilMs: nowMs + delayMs, delayMs })
 }
 
 export function getActiveRemoteHttpBase(): string | null {
@@ -162,16 +183,10 @@ function connectBearerForRelay(route: ActiveRemoteRouteState): string | null {
   if (route.route.kind !== 'relay') return null
   const destination = normalizeRouteUrl(route.endpointBase)
   if (!destination) return null
-  try {
-    const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { sessionToken?: unknown; connectUrl?: unknown }
-    if (typeof parsed.sessionToken !== 'string' || parsed.sessionToken.length === 0) return null
-    if (strictConnectIssuerOrigin(parsed.connectUrl) !== destination) return null
-    return parsed.sessionToken
-  } catch {
-    return null
-  }
+  const stored = readStoredConnectSession()
+  if (!stored) return null
+  if (strictConnectIssuerOrigin(stored.connectUrl) !== destination) return null
+  return stored.sessionToken
 }
 
 /**
@@ -212,4 +227,5 @@ export function __resetActiveRemoteRouteForTesting(): void {
   current = null
   relayPlaintextHttp = 'unknown'
   cachedDeviceSession = null
+  relayProbeBackoff.clear()
 }

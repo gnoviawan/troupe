@@ -42,17 +42,11 @@ import { getJson } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { isHostedFleetLobbyActive } from './troupe-connect/hosted-mode'
+import { readStoredConnectSession } from './troupe-connect/session-cache'
 import { setWebAuthToken } from './web-auth-token'
 
 function hasStoredConnectSession(): boolean {
-  try {
-    const raw = globalThis.localStorage?.getItem('troupe.connect.session.v1')
-    if (!raw) return false
-    const parsed = JSON.parse(raw) as { sessionToken?: unknown }
-    return typeof parsed?.sessionToken === 'string' && parsed.sessionToken.length > 0
-  } catch {
-    return false
-  }
+  return readStoredConnectSession() !== null
 }
 
 export type WebAuthGateStatus =

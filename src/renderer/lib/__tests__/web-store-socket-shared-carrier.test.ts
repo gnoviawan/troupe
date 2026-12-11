@@ -18,10 +18,22 @@ vi.mock('../troupe-connect/hosted-mode', () => ({
   isHostedWebClient: () => hosted.value,
   isHostedFleetLobbyActive: () => false
 }))
+const getHost = vi.hoisted(() =>
+  vi.fn(async (_id: string) => ({
+    id: 'host-2',
+    routes: [{ url: 'https://connect.example', kind: 'relay' }]
+  }))
+)
+vi.mock('../saved-hosts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../saved-hosts')>()),
+  savedHostsStore: () => ({ getHost })
+}))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('../log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 
+import { setActiveHostBaseUrl } from '../active-host-base'
 import { __resetActiveRemoteRouteForTesting, setActiveRemoteRoute } from '../active-remote-route'
+import { setActiveHostId } from '../host-context'
 import { WebStoreSocket } from '../web-store-socket'
 
 const socketCtor = vi.fn()
@@ -99,5 +111,30 @@ describe('WebStoreSocket shared ACP carrier', () => {
     await vi.waitFor(() => expect(socketCtor).toHaveBeenCalled())
     expect(transport.connect).not.toHaveBeenCalled()
     socket.close()
+  })
+
+  it('looks the saved relay route up once per host and base, and again after a route change', async () => {
+    getHost.mockClear()
+    setActiveHostId('host-2')
+    setActiveHostBaseUrl('host-2', 'https://connect.example')
+    try {
+      const socket = new WebStoreSocket()
+      await socket.request('store_read', { key: 'a' })
+      await socket.request('store_read', { key: 'b' })
+      await socket.request('store_read', { key: 'c' })
+      expect(transport.callHostWs).toHaveBeenCalledTimes(3)
+      expect(getHost).toHaveBeenCalledTimes(1)
+
+      setActiveRemoteRoute({
+        hostId: 'host-2',
+        hostPublicSpki: 'spki',
+        route: { url: 'https://connect.example', kind: 'relay' }
+      })
+      setActiveRemoteRoute(null)
+      await socket.request('store_read', { key: 'd' })
+      expect(getHost).toHaveBeenCalledTimes(2)
+    } finally {
+      setActiveHostId('local')
+    }
   })
 })
