@@ -182,6 +182,19 @@ describe('pure history helpers', () => {
     )
   })
 
+  // Rune pins the same input and title pairs (`a_derived_title_reads_pills_as_the_web_client_does`).
+  it.each([
+    ['run tidy  now', 'run (tidy) now'],
+    ['main.rs\u001F/abs/path/main.rs explain this', '(main.rs) explain this'],
+    ['compact keep the plan', '/compact keep the plan'],
+    ['Compare hello%20world with this', 'Compare [Context 1] with this'],
+    ['browser open the docs', 'Browser open the docs'],
+    ['Plan notes\u001Fnote-1 follow this', 'Plan notes follow this'],
+    ['\nFix the build\nthen ship', 'Fix the build']
+  ])('titles %j as %j', (text, title) => {
+    expect(deriveTitle([msg('user', text)], 'fallback')).toBe(title)
+  })
+
   it('groups by recency and scopes by project/cwd with fallback', () => {
     const now = new Date('2026-05-30T12:00:00').getTime()
     const groups = groupSessionsByRecency(
