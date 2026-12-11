@@ -175,5 +175,5 @@ fn framed_chips_wear_their_react_ring_and_static_chips_their_tooltip() {
 fn an_openable_chip_drops_its_static_tooltip() {
     let shown = display(vec![Pill::Skill { name: "review".into(), path: String::new() }]);
     let out = inline(t(), &shown, &hooks(&[("review", "/s/review/SKILL.md")]));
-    assert_eq!(out.chips[0].help, None, "`title={onOpen ? undefined : name}`: the button's own tooltip wins");
+    assert_eq!(out.chips[0].help, None, "React drops the static tooltip when the chip opens: the button's own tooltip wins");
 }
