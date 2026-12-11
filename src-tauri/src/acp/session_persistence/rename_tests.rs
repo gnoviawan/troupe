@@ -111,7 +111,10 @@ async fn the_alias_survives_a_restart() {
 async fn a_blank_title_or_unknown_chat_is_refused() {
     let root = temp_dir("refused");
     let persistence = project_chat(&root).await;
-    assert!(persistence.set_local_alias("session-1", "   ").await.is_err());
+    assert!(persistence
+        .set_local_alias("session-1", "   ")
+        .await
+        .is_err());
     assert!(matches!(
         persistence.set_local_alias("missing", "Name").await,
         Err(SessionPersistenceError::SessionNotFound)
