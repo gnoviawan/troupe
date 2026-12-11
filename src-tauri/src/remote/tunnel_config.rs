@@ -29,7 +29,9 @@ pub enum TunnelMode {
 
 #[path = "tunnel_connect.rs"]
 mod connect;
-pub use connect::{ConnectTunnelChoice, ConnectTunnelUnavailable};
+pub use connect::ConnectTunnelChoice;
+#[cfg(test)]
+pub use connect::ConnectTunnelUnavailable;
 
 impl std::fmt::Debug for TunnelMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

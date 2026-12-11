@@ -418,8 +418,9 @@ impl Listeners {
                     error.to_string()
                 })?;
                 info!(target: "termul::web::listeners", "tunnel switched to the Troupe Connect address");
-                let changed = current.as_ref() != Some(&mode);
-                Ok((mode, changed))
+                // The saved mode can already resolve to Managed while a Quick tunnel started
+                // before linking is still running, so an explicit choice always restarts it.
+                Ok((mode, true))
             }
             Some(mode) => {
                 mode.public_url()?;
