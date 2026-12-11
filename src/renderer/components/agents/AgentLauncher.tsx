@@ -779,7 +779,8 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           values ??
           savedModelValues(
             activeConfigId ? await readComposerOptions(activeConfigId) : null,
-            valueId
+            valueId,
+            effectiveConfigOptions
           )
         if (seq !== modelPickSeqRef.current || activeConfigIdRef.current !== activeConfigId) return
         setPendingOptions((prev) =>

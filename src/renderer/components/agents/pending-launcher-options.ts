@@ -192,7 +192,7 @@ export function restoredLauncherOptions(input: {
   const validate = configOptions.length > 0 && (!modelId || modelId === shownModel)
   const values = {
     ...savedAgentWideValues(saved, configOptions),
-    ...(pick?.values ?? savedModelValues(saved, modelId ?? shownModel))
+    ...(pick?.values ?? savedModelValues(saved, modelId ?? shownModel, configOptions))
   }
   const configValues: OptionValues = {}
   for (const [optionId, valueId] of Object.entries(values)) {

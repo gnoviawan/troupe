@@ -33,7 +33,9 @@ export async function pendingForModelPick(
   configId: string,
   pick: SwitchModelPick
 ): Promise<{ modelId: string; configValues?: OptionValues }> {
-  const values = pick.values ?? savedModelValues(await readComposerOptions(configId), pick.modelId)
+  const options = useAcpStore.getState().agentOptionsCache[configId]?.configOptions ?? []
+  const values =
+    pick.values ?? savedModelValues(await readComposerOptions(configId), pick.modelId, options)
   const configValues = pick.modelConfigId
     ? { ...values, [pick.modelConfigId]: pick.modelId }
     : values
