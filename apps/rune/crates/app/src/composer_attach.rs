@@ -76,8 +76,8 @@ pub struct Arrival {
     pub files: Vec<ReadFile>,
     /// Files the browser could not read.
     pub failed: usize,
-    /// A picker answered (files, or a cancel): the prompt takes focus back, as React's add
-    /// menu does when it closes.
+    /// A picker answered (files, or a cancel) for a press that asked for the prompt back, as
+    /// React's add menu does when it closes.
     pub refocus: bool,
 }
 
@@ -378,8 +378,8 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         {
             let Some(wake) = self.waker.clone() else { return };
-            let target = (host.clone(), self.host_mount_epoch(host));
-            let ok = crate::composer_attach_web::pick(target, kind, self.composer.attach.inbox.clone(), wake);
+            let answer = self.pick_answer(host, refocus);
+            let ok = crate::composer_attach_web::pick(answer, kind, self.composer.attach.inbox.clone(), wake);
             if !ok {
                 self.toast_error(attach::PICKER_FAILED, "");
             }
@@ -406,6 +406,14 @@ impl State {
                 }
             });
         }
+    }
+
+    /// What a web picker opened for `host` answers with: the files it read fill it, and a
+    /// cancel delivers it empty. Either hands the prompt focus back only when the press asked
+    /// (`refocus`); the phone sheet's tiles keep focus on `+`, so no keyboard pops up.
+    #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+    pub(crate) fn pick_answer(&self, host: &Host, refocus: bool) -> Arrival {
+        Arrival { host: Some(host.clone()), epoch: self.host_mount_epoch(host), refocus, ..Arrival::default() }
     }
 
     pub(crate) fn host_mount_epoch(&self, host: &Host) -> u64 {

@@ -139,10 +139,11 @@ fn pasted_files(data: &DataTransfer) -> Vec<File> {
     all
 }
 
-/// Opens the browser's file picker for `target`; false when no input could be made. One
-/// listener hears both `change` and `cancel`; whichever comes first removes the input and the
-/// listener, so neither outlives the pick.
-pub fn pick(target: (Host, u64), kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
+/// Opens the browser's file picker; its files, or a cancel, come back as `answer` (see
+/// `State::pick_answer`). False when no input could be made. One listener hears both `change`
+/// and `cancel`; whichever comes first removes the input and the listener, so neither outlives
+/// the pick.
+pub fn pick(answer: Arrival, kind: PickKind, inbox: Inbox, wake: Waker) -> bool {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else { return false };
     let Some(body) = document.body() else { return false };
     if let Some(stale) = document.get_element_by_id(PICK_INPUT_ID) {
@@ -167,9 +168,9 @@ pub fn pick(target: (Host, u64), kind: PickKind, inbox: Inbox, wake: Waker) -> b
     let listener: Listener = Rc::default();
     let picked = input.clone();
     let own = listener.clone();
-    let mut answer = Some((target, inbox, wake));
+    let mut pending = Some((answer, inbox, wake));
     let on_answer = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-        let Some((target, inbox, wake)) = answer.take() else { return };
+        let Some((answer, inbox, wake)) = pending.take() else { return };
         let files = (event.type_() == "change").then(|| picked.files()).flatten();
         if let Some(callback) = own.borrow().as_ref() {
             let f = callback.as_ref().unchecked_ref();
@@ -183,12 +184,9 @@ pub fn pick(target: (Host, u64), kind: PickKind, inbox: Inbox, wake: Waker) -> b
             own.borrow_mut().take();
         });
         match files {
-            Some(files) if files.length() > 0 => read_into(Some(target), list(&files), inbox, wake, true),
+            Some(files) if files.length() > 0 => read_into(answer, list(&files), inbox, wake),
             _ => {
-                // A cancelled picker still hands focus back to the prompt, as React's add
-                // menu does when it closes.
-                let (host, epoch) = target;
-                inbox.borrow_mut().push(Arrival { host: Some(host), epoch, files: Vec::new(), failed: 0, refocus: true });
+                inbox.borrow_mut().push(answer);
                 wake();
             }
         }
@@ -238,7 +236,7 @@ pub fn install_drop(wake: Waker) {
         };
         log::info!("[composer] {} file(s) dropped on {}", files.len(), host.key());
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
-        read_into(Some((host, epoch)), files, DROPS.with(Rc::clone), wake, false);
+        read_into(Arrival { host: Some(host), epoch, ..Arrival::default() }, files, DROPS.with(Rc::clone), wake);
     });
     let on_leave = Closure::<dyn FnMut(DragEvent)>::new(move |event: DragEvent| {
         // A leave whose related target is set moved onto a child of the window.
@@ -275,7 +273,8 @@ pub fn install_drop(wake: Waker) {
             event.prevent_default();
         }
         let Some(wake) = WAKE.with(|w| w.borrow().clone()) else { return };
-        read_into(Some(target), files, PASTES.with(Rc::clone), wake, false);
+        let (host, epoch) = target;
+        read_into(Arrival { host: Some(host), epoch, ..Arrival::default() }, files, PASTES.with(Rc::clone), wake);
     });
     let _ = window.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref());
     // The page lives as long as the app.
@@ -316,18 +315,13 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
 }
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule
-/// refuses), then hands them over.
-fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: Waker, refocus: bool) {
+/// refuses), then hands them over on `arrival`, which names the composer.
+fn read_into(mut arrival: Arrival, files: Vec<File>, inbox: Inbox, wake: Waker) {
     if files.is_empty() {
         return;
     }
-    let (host, epoch) = match target {
-        Some((h, e)) => (Some(h), e),
-        None => (None, 0),
-    };
     wasm_bindgen_futures::spawn_local(async move {
-        let mut read = Vec::with_capacity(files.len());
-        let mut failed = 0;
+        arrival.files.reserve(files.len());
         for file in files {
             let size = file.size() as usize;
             let mime = Some(file.type_()).filter(|m| !m.is_empty());
@@ -337,16 +331,16 @@ fn read_into(target: Option<(Host, u64)>, files: Vec<File>, inbox: Inbox, wake: 
                     Ok(buffer) => js_sys::Uint8Array::new(&buffer).to_vec(),
                     Err(_) => {
                         log::warn!("[composer] a picked file could not be read");
-                        failed += 1;
+                        arrival.failed += 1;
                         continue;
                     }
                 }
             } else {
                 Vec::new()
             };
-            read.push(ReadFile { name: file.name(), mime, size, bytes });
+            arrival.files.push(ReadFile { name: file.name(), mime, size, bytes });
         }
-        inbox.borrow_mut().push(Arrival { host, epoch, files: read, failed, refocus });
+        inbox.borrow_mut().push(arrival);
         wake();
     });
 }
