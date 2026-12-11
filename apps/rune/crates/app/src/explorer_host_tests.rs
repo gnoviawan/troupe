@@ -388,6 +388,39 @@ fn a_save_asked_for_during_a_rename_that_fails_writes_the_old_path() {
     assert!(s.toasts.visible().iter().any(|t| t.title == "a.rs saved"));
 }
 
+#[test]
+fn an_overwrite_held_by_a_rename_stays_an_overwrite_when_a_save_follows() {
+    let mut s = editing_on_a_host();
+    rename_asked(&mut s);
+    s.editors.step(Event::Overwrite { path: A.into() });
+    s.run_editor_effects();
+    s.editors.save(A);
+    s.run_editor_effects();
+    assert!(s.editor_host.writes.is_empty(), "both wait for the rename");
+    rename_answered(&mut s, Ok(serde_json::Value::Null));
+    assert_eq!(s.editor_host.writes.iter().map(|w| (w.0.as_str(), w.2.as_deref())).collect::<Vec<_>>(), [(B, None)]);
+}
+
+#[test]
+fn a_save_held_by_a_rename_keeps_its_toast_when_an_auto_save_follows() {
+    let mut s = editing_on_a_host();
+    s.set_setting("editorAutoSaveDelayMs", serde_json::json!(1000));
+    s.set_setting("editorAutoSave", serde_json::json!(true));
+    rename_asked(&mut s);
+    s.editors.save(A);
+    s.run_editor_effects();
+    for now in [10.0, 11.0] {
+        s.now = now;
+        s.auto_save_tick(now);
+    }
+    assert!(s.editor_host.auto.writing.contains(A), "an auto save came due meanwhile");
+    assert!(s.editor_host.writes.is_empty());
+    rename_answered(&mut s, Ok(serde_json::Value::Null));
+    let text = s.editors.docs.docs[B].editor.text();
+    write_answered(&mut s, B, &text);
+    assert!(s.toasts.visible().iter().any(|t| t.title == "b.rs saved"));
+}
+
 /// The explorer's new root reads its git status, but not while a git write holds the index:
 /// the read goes out once, after the write settles.
 #[test]

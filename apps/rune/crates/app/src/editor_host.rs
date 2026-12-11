@@ -52,9 +52,19 @@ pub(crate) struct RenameHold {
     pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) sent: bool,
-    /// The files whose write waits, by their path before the rename, and whether the write
-    /// was an Overwrite (no precondition).
-    held: std::collections::BTreeMap<String, bool>,
+    /// The files whose write waits, by their path before the rename.
+    held: std::collections::BTreeMap<String, Held>,
+}
+
+/// A write waiting for a rename. An Overwrite or a user save stays one when a later save of
+/// the same file is held too.
+#[derive(Default)]
+struct Held {
+    overwrite: bool,
+    asked: bool,
+    /// The last held write, sent as is when the file's tab closed meanwhile.
+    content: String,
+    expected: Option<String>,
 }
 
 impl RenameHold {
@@ -162,12 +172,20 @@ impl State {
             return;
         };
         let hold = self.editor_host.renames.remove(at);
-        for (path, overwrite) in hold.held {
+        for (path, held) in hold.held {
             let path = match crate::explorer_host::under(&path, from) {
                 Some(rest) if renamed => format!("{to}{rest}"),
                 _ => path,
             };
-            let event = if overwrite { Event::Overwrite { path } } else { Event::Save { path } };
+            if held.asked {
+                self.editor_host.auto.writing.remove(&path);
+            }
+            if !self.editors.docs.docs.contains_key(&path) {
+                // Its project was left: the write goes as one already sent would have.
+                self.editors.effects.push(Effect::Write { path, content: held.content, expected: held.expected });
+                continue;
+            }
+            let event = if held.overwrite { Event::Overwrite { path } } else { Event::Save { path } };
             self.editors.step(event);
         }
         self.run_editor_effects();
@@ -184,12 +202,17 @@ impl State {
                     }
                 }
                 Effect::Write { path, content, expected } => {
+                    let asked = !self.editor_host.auto.writing.contains(&path);
                     if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
                         log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
                         if let Some(doc) = self.editors.docs.docs.get_mut(&path) {
                             doc.saving = None;
                         }
-                        hold.held.insert(path, expected.is_none());
+                        let held = hold.held.entry(path).or_default();
+                        held.overwrite |= expected.is_none();
+                        held.asked |= asked;
+                        held.content = content;
+                        held.expected = if held.overwrite { None } else { expected };
                         continue;
                     }
                     #[cfg(test)]

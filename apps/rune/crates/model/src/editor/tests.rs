@@ -62,6 +62,20 @@ fn a_refused_save_raises_the_external_change_and_overwrite_drops_the_preconditio
 }
 
 #[test]
+fn overwrite_writes_a_buffer_put_back_to_the_last_saved_text() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("a", 1.0));
+    type_text(&mut docs, "b");
+    step(&mut docs, Event::Save { path: PATH.into() }, 0.0);
+    let refused = Err(("PRECONDITION_FAILED".to_owned(), "changed".to_owned()));
+    step(&mut docs, Event::Written { path: PATH.into(), content: "ab".into(), result: refused }, 0.0);
+    docs.docs.get_mut(PATH).unwrap().editor.apply(Command::Backspace, 0.0);
+    assert!(!docs.docs[PATH].is_dirty());
+    let fx = step(&mut docs, Event::Overwrite { path: PATH.into() }, 0.0);
+    assert_eq!(fx, [Effect::Write { path: PATH.into(), content: "a".into(), expected: None }], "the disk still holds the other text");
+}
+
+#[test]
 fn a_draft_not_older_than_the_disk_file_comes_back_as_an_unsaved_edit() {
     let mut docs = Docs::default();
     open(&mut docs, Some(Draft { content: "draft".into(), saved_at: 10.0 }), read("disk", 5.0));

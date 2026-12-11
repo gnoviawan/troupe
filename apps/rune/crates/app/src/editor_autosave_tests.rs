@@ -272,3 +272,37 @@ fn an_edit_in_the_frame_of_a_project_switch_is_written_before_the_project_is_lef
     s.select_project("p-b");
     assert_eq!(s.editor_host.writes, [(PATH.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
 }
+
+#[test]
+fn a_save_held_by_a_rename_still_writes_after_the_project_is_left() {
+    const MOVED: &str = "/w/alpha/src/lib.rs";
+    let mut s = on_alpha_editing();
+    s.host = Some(crate::host::Host::quiet());
+    let rename = model::explorer::Op::Rename { from: PATH.into(), to: MOVED.into() };
+    s.explorer.effects.push(model::explorer::Effect::Run(rename.clone()));
+    s.run_explorer_effects();
+    assert!(s.editor_host.renames.iter().any(|h| h.sent), "the rename is on the wire");
+    typed(&mut s, "b");
+    s.editors.save(PATH);
+    s.run_editor_effects();
+    s.select_project("p-b");
+    let mut answered = Vec::new();
+    while s.workspace.project() != Some("p-b") || s.workspace.record().is_none() {
+        let read = s.sync.sent.iter().find_map(|c| match c {
+            client::ws::Command::Call { call, payload, .. }
+                if !answered.contains(call) && payload["key"].as_str().is_some_and(|k| k.ends_with("p-b")) =>
+            {
+                Some(*call)
+            }
+            _ => None,
+        });
+        let call = read.expect("beta's reads");
+        answered.push(call);
+        s.apply(client::ws::Output::Reply { call, result: Ok(None) });
+    }
+    s.sync_editors();
+    assert!(!s.editors.docs.docs.contains_key(PATH), "the tab closed with its project");
+    assert!(s.editor_host.writes.is_empty(), "the save waits for the rename");
+    s.explorer_fetched(Fetch::ExplorerOp(rename), Ok(Value::Null));
+    assert_eq!(s.editor_host.writes, [(MOVED.to_owned(), "ab".to_owned(), Some(sha256_hex("a")))]);
+}
