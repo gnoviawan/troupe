@@ -136,6 +136,9 @@ mod imp {
 
         /// The Connect edge header for this route, `None` off a relay or for another issuer.
         pub fn set_relay_auth(&mut self, auth: Option<crate::relay_auth::HeaderPair>) {
+            if self.relay_auth != auth {
+                self.plaintext.connect_session_changed();
+            }
             self.relay_auth = auth;
         }
 
@@ -557,6 +560,9 @@ mod imp {
 
         /// The Connect edge header for this route, `None` off a relay or for another issuer.
         pub fn set_relay_auth(&mut self, auth: Option<crate::relay_auth::HeaderPair>) {
+            if self.relay_auth != auth {
+                self.plaintext.connect_session_changed();
+            }
             self.relay_auth = auth;
         }
 

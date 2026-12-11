@@ -71,7 +71,7 @@ fn an_inconclusive_probe_sends_nothing_and_backs_off_before_asking_again() {
         gate.admit_at(read("/a"), 0.0),
         Admit::Hold { probe: true }
     ));
-    let released = gate.settle_at(&refused(401, "UNAUTHORIZED"), 0.0);
+    let released = gate.settle_at(&refused(503, "HOST_OFFLINE"), 0.0);
     assert_eq!(released.len(), 1);
     assert_eq!(gate.verdict(), PlaintextHttp::Unknown);
     // The held request is refused, retryably, when admitted again; so is the next one.
@@ -249,4 +249,62 @@ fn a_probe_answer_superseded_by_a_newer_verdict_settles_nothing() {
     let asked = gate.probe_generation();
     assert_eq!(gate.settle_probe_at(asked, &Ok(json!({ "ok": true })), 1.0).len(), 1);
     assert_eq!(gate.verdict(), PlaintextHttp::Allowed);
+}
+
+#[test]
+fn an_edge_refusal_expires_so_e2ee_only_turned_off_is_honored() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    assert!(matches!(
+        gate.admit_at(read("/a"), 0.0),
+        Admit::Hold { probe: true }
+    ));
+    gate.settle_at(&refused(403, "E2EE_ONLY"), 0.0);
+    assert_eq!(
+        refusal_code(&gate.admit_at(read("/b"), REFUSED_TTL_MS - 1.0)),
+        Some(E2EE_ONLY_CODE)
+    );
+    // Past the TTL the relay is asked again, and its new answer stands.
+    assert!(matches!(
+        gate.admit_at(read("/c"), REFUSED_TTL_MS),
+        Admit::Hold { probe: true }
+    ));
+    gate.settle_at(&Ok(json!({ "status": "ok" })), REFUSED_TTL_MS);
+    assert!(matches!(
+        gate.admit_at(read("/d"), REFUSED_TTL_MS),
+        Admit::Send(_)
+    ));
+
+    // A refusal a real request got expires the same way.
+    gate.learn_at(&refused(403, "E2EE_ONLY"), 100_000.0);
+    assert_eq!(
+        refusal_code(&gate.admit_at(read("/e"), 100_000.0 + REFUSED_TTL_MS - 1.0)),
+        Some(E2EE_ONLY_CODE)
+    );
+    assert!(matches!(
+        gate.admit_at(read("/f"), 100_000.0 + REFUSED_TTL_MS),
+        Admit::Hold { probe: true }
+    ));
+}
+
+#[test]
+fn a_401_probe_answers_unauthorized_until_the_connect_session_changes() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    assert!(matches!(
+        gate.admit_at(read("/a"), 0.0),
+        Admit::Hold { probe: true }
+    ));
+    gate.settle_at(&refused(401, "UNAUTHORIZED"), 0.0);
+    assert_eq!(
+        refusal_code(&gate.admit_at(read("/b"), 1.0)),
+        Some("UNAUTHORIZED")
+    );
+
+    // Signing in again asks the relay at once instead of waiting out the back-off.
+    gate.connect_session_changed();
+    assert!(matches!(
+        gate.admit_at(read("/c"), 1.0),
+        Admit::Hold { probe: true }
+    ));
 }

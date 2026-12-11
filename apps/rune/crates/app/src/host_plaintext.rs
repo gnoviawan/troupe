@@ -8,8 +8,10 @@
 //! the edge returns only after forwarding to the computer) allows plaintext, and a 403
 //! `E2EE_ONLY` refuses it. Anything else (a 401 for an expired Connect session, another 403, a
 //! 5xx, an unreadable reply, no reply) leaves it unknown: the held requests are refused locally
-//! with a retryable error and the probe backs off. A later `E2EE_ONLY` refusal of any request
-//! still settles the route as refused.
+//! with a retryable error and the probe backs off; after a 401 they are refused as
+//! `UNAUTHORIZED`, and a new Connect session lifts the back-off. A later `E2EE_ONLY` refusal of
+//! any request still settles the route as refused, and the relay is asked again after
+//! `REFUSED_TTL_MS` so E2EE-only turned off is honored too.
 
 use client::http::{HttpError, HttpRequest};
 use serde_json::Value;
@@ -19,6 +21,10 @@ use crate::host::{Fetch, bare_health};
 /// How long a probe's `Allowed` stands (React's `RELAY_PLAINTEXT_ALLOWED_TTL_MS`). The owner
 /// can turn E2EE-only on without changing the route, so the relay is asked again after this.
 pub(crate) const ALLOWED_TTL_MS: f64 = 30_000.0;
+
+/// How long the edge's `E2EE_ONLY` refusal stands (React's `RELAY_PLAINTEXT_REFUSED_TTL_MS`).
+/// The owner can turn E2EE-only off without changing the route, so the relay is asked again.
+pub(crate) const REFUSED_TTL_MS: f64 = 30_000.0;
 
 /// What the Connect edge answers plaintext relay HTTP to an E2EE-only computer with.
 pub(crate) const E2EE_ONLY_CODE: &str = "E2EE_ONLY";
@@ -38,6 +44,16 @@ pub(crate) fn admission_unknown_refusal() -> HttpError {
         status: 503,
         code: RELAY_ADMISSION_UNKNOWN_CODE.to_owned(),
         message: "Could not confirm that the Troupe Connect relay accepts this request yet; try again in a moment".to_owned(),
+    }
+}
+
+/// The refusal a relay request gets after the probe was refused for the Connect session (401):
+/// nothing of it is sent, and signing in again lifts it.
+pub(crate) fn relay_unauthorized_refusal() -> HttpError {
+    HttpError::Refused {
+        status: 401,
+        code: "UNAUTHORIZED".to_owned(),
+        message: "Sign in to Troupe Connect again to reach this computer through the relay".to_owned(),
     }
 }
 
@@ -108,6 +124,10 @@ pub(crate) struct PlaintextGate {
     /// The edge itself refused plaintext (`E2EE_ONLY`): a fleet list read earlier, or not yet
     /// up to date, does not lift it.
     refused_by_edge: bool,
+    /// When the edge's refusal lapses back to `Unknown` and the relay is asked again.
+    refused_until_ms: Option<f64>,
+    /// The back-off follows a probe the edge answered 401 (an expired Connect session).
+    backoff_unauthorized: bool,
     /// The probe a reply must answer: a new probe or newer verdict evidence moves it, so a
     /// superseded probe's late answer settles nothing.
     probe_generation: u64,
@@ -123,6 +143,8 @@ impl Default for PlaintextGate {
             backoff_until_ms: None,
             backoff_delay_ms: 0.0,
             refused_by_edge: false,
+            refused_until_ms: None,
+            backoff_unauthorized: false,
             probe_generation: 0,
         }
     }
@@ -140,6 +162,10 @@ pub(crate) fn probe_verdict(result: &Result<Value, HttpError>) -> Option<Plainte
     }
 }
 
+fn is_unauthorized(result: &Result<Value, HttpError>) -> bool {
+    matches!(result, Err(HttpError::Refused { status: 401, .. }))
+}
+
 fn is_e2ee_only_refusal(result: &Result<Value, HttpError>) -> bool {
     matches!(result, Err(HttpError::Refused { status: 403, code, .. }) if code == E2EE_ONLY_CODE)
 }
@@ -154,11 +180,11 @@ impl PlaintextGate {
     pub(crate) fn set(&mut self, verdict: PlaintextHttp) -> Vec<Held> {
         self.verdict = verdict;
         self.refused_by_edge = false;
+        self.refused_until_ms = None;
         self.allowed_until_ms = None;
         // A probe still out was asked under the old evidence.
         self.probe_generation += 1;
-        self.backoff_until_ms = None;
-        self.backoff_delay_ms = 0.0;
+        self.clear_backoff();
         if verdict == PlaintextHttp::Unknown {
             return Vec::new();
         }
@@ -185,6 +211,21 @@ impl PlaintextGate {
         Some(self.set(verdict))
     }
 
+    fn clear_backoff(&mut self) {
+        self.backoff_until_ms = None;
+        self.backoff_delay_ms = 0.0;
+        self.backoff_unauthorized = false;
+    }
+
+    /// The Connect session changed (signed in again, signed out): a back-off taken under the
+    /// old session no longer holds, so the next request asks the relay again.
+    pub(crate) fn connect_session_changed(&mut self) {
+        if self.backoff_until_ms.is_some() {
+            log::info!("[app] Connect session changed; lifting the relay probe back-off");
+        }
+        self.clear_backoff();
+    }
+
     pub(crate) fn admit(&mut self, held: Held) -> Admit {
         self.admit_at(held, crate::ids::now_ms())
     }
@@ -200,13 +241,27 @@ impl PlaintextGate {
             self.verdict = PlaintextHttp::Unknown;
             self.allowed_until_ms = None;
         }
+        if self.verdict == PlaintextHttp::Refused
+            && self.refused_by_edge
+            && self.refused_until_ms.is_some_and(|until| now_ms >= until)
+        {
+            log::info!("[app] relay E2EE-only refusal expired; asking the relay again");
+            self.verdict = PlaintextHttp::Unknown;
+            self.refused_by_edge = false;
+            self.refused_until_ms = None;
+        }
         match self.verdict {
             PlaintextHttp::Allowed => Admit::Send(held),
             PlaintextHttp::Refused => Admit::Refuse(held, e2ee_only_refusal()),
             PlaintextHttp::Unknown
                 if !self.probing && self.backoff_until_ms.is_some_and(|until| now_ms < until) =>
             {
-                Admit::Refuse(held, admission_unknown_refusal())
+                let refusal = if self.backoff_unauthorized {
+                    relay_unauthorized_refusal()
+                } else {
+                    admission_unknown_refusal()
+                };
+                Admit::Refuse(held, refusal)
             }
             PlaintextHttp::Unknown => {
                 self.held.push(held);
@@ -248,7 +303,7 @@ impl PlaintextGate {
     ) -> Vec<Held> {
         if generation != self.probe_generation || !self.probing {
             log::info!("[app] ignored a superseded relay plaintext probe answer");
-            self.learn(result);
+            self.learn_at(result, now_ms);
             return Vec::new();
         }
         self.settle_at(result, now_ms)
@@ -269,8 +324,8 @@ impl PlaintextGate {
                 log::info!("[app] relay plaintext HTTP probe settled: {verdict:?}");
                 self.verdict = verdict;
                 self.refused_by_edge = verdict == PlaintextHttp::Refused;
-                self.backoff_until_ms = None;
-                self.backoff_delay_ms = 0.0;
+                self.refused_until_ms = self.refused_by_edge.then_some(now_ms + REFUSED_TTL_MS);
+                self.clear_backoff();
                 if verdict == PlaintextHttp::Allowed {
                     self.allowed_until_ms = Some(now_ms + ALLOWED_TTL_MS);
                 }
@@ -283,6 +338,7 @@ impl PlaintextGate {
                     PROBE_BACKOFF_MIN_MS
                 };
                 self.backoff_until_ms = Some(now_ms + self.backoff_delay_ms);
+                self.backoff_unauthorized = is_unauthorized(result);
                 log::warn!(
                     "[app] relay plaintext HTTP probe was inconclusive; workspace HTTP stays local for {} ms",
                     self.backoff_delay_ms
@@ -294,12 +350,17 @@ impl PlaintextGate {
 
     /// Any reply on the route: an `E2EE_ONLY` refusal settles it as refused.
     pub(crate) fn learn(&mut self, result: &Result<Value, HttpError>) {
+        self.learn_at(result, crate::ids::now_ms());
+    }
+
+    pub(crate) fn learn_at(&mut self, result: &Result<Value, HttpError>, now_ms: f64) {
         if is_e2ee_only_refusal(result) {
             if self.verdict != PlaintextHttp::Refused {
                 log::warn!("[app] the relay refused plaintext HTTP; keeping workspace HTTP off it");
             }
             self.verdict = PlaintextHttp::Refused;
             self.refused_by_edge = true;
+            self.refused_until_ms = Some(now_ms + REFUSED_TTL_MS);
             self.allowed_until_ms = None;
         }
     }
