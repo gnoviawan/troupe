@@ -312,12 +312,14 @@ fn webcrypto_pending_signature_completes_before_sealing_e2ee_relay_authenticate(
         socket,
         public_spki,
         transcript,
+        await_commit,
     } = &fx[0]
     else {
         panic!("expected Effect::Sign before E2EE sealing, got {fx:?}");
     };
     assert_eq!(*socket, Attempt(1));
     assert_eq!(public_spki, "browser-device-spki");
+    assert!(*await_commit, "a Connect grant enrolls a new key, so it waits for IndexedDB");
     let expected_challenge: troupe_protocol::ws::AuthChallenge =
         serde_json::from_value(serde_json::from_str::<Value>(&chall_plain).unwrap()["payload"].clone())
             .unwrap();
@@ -408,4 +410,20 @@ fn a_pending_approval_code_survives_route_adoption_and_stays_out_of_debug() {
     let success = authenticated_with(json!({}));
     assert_eq!(success.approval_code, None);
     assert!(crate::raced_ws::authenticated_payload(&success).get("approvalCode").is_none());
+}
+
+#[test]
+fn a_browser_signed_credential_does_not_wait_for_the_indexeddb_commit() {
+    let mut probe = RouteProbe::new(config(json!({
+        "version": 2,
+        "credential": "issued-credential",
+        "publicSpki": "browser-device-spki",
+        "signature": crate::device::WEBCRYPTO_SIGNATURE_PENDING,
+    })));
+    start(&mut probe);
+    let fx = probe.step(text(1, challenge("host-1", "spki-1")), 0.2).into_iter().collect::<Vec<_>>();
+    let [Effect::Sign { await_commit, .. }] = fx.as_slice() else {
+        panic!("expected one Effect::Sign, got {fx:?}");
+    };
+    assert!(!await_commit, "a failing IndexedDB must not hold back an issued credential");
 }

@@ -214,6 +214,9 @@ pub enum Effect<O> {
         socket: Attempt,
         public_spki: String,
         transcript: String,
+        /// Wait for the key's pending IndexedDB commit first: the payload enrolls a
+        /// new key ([`crate::device::enrolls_new_key`]).
+        await_commit: bool,
     },
     Close {
         socket: Attempt,

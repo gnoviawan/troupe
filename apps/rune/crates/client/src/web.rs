@@ -210,7 +210,11 @@ impl<M: Machine> WebDriver<M> {
             self.abort_socket(socket);
             return;
         };
-        let commit = browser_device::pending_commit(&public_spki);
+        // Only a new key's enrollment waits for IndexedDB; an issued credential goes
+        // out now and a refused write is retried on the next handshake.
+        let commit = crate::device::enrolls_new_key(&payload)
+            .then(|| browser_device::pending_commit(&public_spki))
+            .flatten();
         wasm_bindgen_futures::spawn_local(async move {
             if let Err(e) = browser_device::committed(commit).await {
                 log::warn!("[client] {e}; closing the socket before authenticating");
@@ -266,6 +270,7 @@ impl<M: Machine> WebDriver<M> {
                     socket,
                     public_spki,
                     transcript,
+                    await_commit,
                 } => {
                     let Some(promise) = browser_device::sign(&public_spki, &transcript) else {
                         self.queue
@@ -276,7 +281,7 @@ impl<M: Machine> WebDriver<M> {
                     };
                     let queue = self.queue.clone();
                     let notify = self.notify.clone();
-                    let commit = browser_device::pending_commit(&public_spki);
+                    let commit = await_commit.then(|| browser_device::pending_commit(&public_spki)).flatten();
                     wasm_bindgen_futures::spawn_local(async move {
                         let durable = browser_device::committed(commit).await;
                         let signed = match durable {

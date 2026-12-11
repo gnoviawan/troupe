@@ -233,11 +233,13 @@ impl RouteProbe {
             };
             let transcript = crate::device::transcript(&challenge, secret, public_spki);
             let public_spki = public_spki.to_owned();
+            let await_commit = crate::device::enrolls_new_key(&payload);
             self.state = State::WaitingSignature { socket, payload };
             return Effects::one(Effect::Sign {
                 socket,
                 public_spki,
                 transcript,
+                await_commit,
             });
         }
         self.send_authenticate(socket, payload)

@@ -740,6 +740,17 @@ pub fn generate_device_key() -> Result<DeviceKeyRecord, DeviceAuthError> {
     })
 }
 
+/// Whether an authenticate `payload` enrolls a key the host has not issued a
+/// credential for yet (a pairing code, a Connect grant or the shared token). Only
+/// then must the browser wait for the key's IndexedDB commit: an already-issued
+/// `credential` goes out at once, and a failed write is retried on the next
+/// handshake through `take_write_failure`, as native [`DeviceAuth::persist`] does.
+#[must_use]
+pub fn enrolls_new_key(payload: &Value) -> bool {
+    let has = |key: &str| payload.get(key).and_then(Value::as_str).is_some();
+    !has("credential") && ["pairingCode", "connectGrant", "token"].iter().any(|key| has(key))
+}
+
 /// The byte-exact v2 transcript: digests are SHA-256 of the secret and SPKI
 /// strings, unpadded base64url.
 #[must_use]

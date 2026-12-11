@@ -305,8 +305,8 @@ impl RacingWsClient {
             match effect {
                 Effect::Open { url, .. } => fx.push(Effect::Open { socket: external, url }),
                 Effect::Send { text, .. } => fx.push(Effect::Send { socket: external, text }),
-                Effect::Sign { public_spki, transcript, .. } => {
-                    fx.push(Effect::Sign { socket: external, public_spki, transcript })
+                Effect::Sign { public_spki, transcript, await_commit, .. } => {
+                    fx.push(Effect::Sign { socket: external, public_spki, transcript, await_commit })
                 }
                 Effect::Close { .. } => fx.push(Effect::Close { socket: external }),
                 Effect::WakeAt(due) => fx.push(Effect::WakeAt(due)),

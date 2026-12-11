@@ -537,3 +537,13 @@ fn cancelling_device_auth_for_a_host_drops_its_connect_grant_only() {
     assert!(!auth.has_connect_grant("host-1"), "the grant was bound to the cleared key");
     assert!(auth.has_connect_grant("host-2"));
 }
+
+#[test]
+fn only_an_enrolling_payload_waits_for_the_browser_key_commit() {
+    assert!(!enrolls_new_key(&json!({"credential": "c", "publicSpki": "k"})));
+    assert!(!enrolls_new_key(&json!({"credential": "c", "token": "t"})), "a credential wins");
+    assert!(enrolls_new_key(&json!({"pairingCode": "p"})));
+    assert!(enrolls_new_key(&json!({"connectGrant": "g"})));
+    assert!(enrolls_new_key(&json!({"token": "t"})));
+    assert!(!enrolls_new_key(&json!({"publicSpki": "k"})));
+}
