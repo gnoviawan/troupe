@@ -407,6 +407,17 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
 }
 
+/// Where a write to `resolved` lands. `resolve_request_path` keeps a dangling
+/// symlink leaf as is, but the write follows it (`precondition::resolve_symlink`),
+/// so containment and credential checks must see the link's target.
+fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
+    let target = precondition::resolve_symlink(resolved);
+    if target.as_path() == resolved {
+        return Ok(target);
+    }
+    resolve_request_path(&target)
+}
+
 /// Return the file extension (including the leading dot) or `None` for files
 /// without one. Matches `getExtension` in `tauri-filesystem-api.ts` exactly:
 /// for a leading-dot file like `.gitignore` the dot is at index 0, and the
@@ -718,8 +729,14 @@ pub async fn write(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
+    let destination = match resolve_write_destination(&path) {
+        Ok(destination) => destination,
+        Err((msg, code)) => {
+            return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
+        }
+    };
     if let Some(outside) =
-        ensure_remote_within_project_or_scaffolding_root::<()>(&path, peer, &state)
+        ensure_remote_within_project_or_scaffolding_root::<()>(&destination, peer, &state)
     {
         return (StatusCode::OK, Json(outside));
     }

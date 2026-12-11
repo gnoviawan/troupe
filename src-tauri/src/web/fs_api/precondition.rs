@@ -173,7 +173,7 @@ pub fn write_unchecked(path: &Path, content: &[u8]) -> io::Result<()> {
 
 /// The file a write to `path` must update: the symlink's target when `path` is
 /// a link (a dangling link resolves to where it points), else `path` itself.
-fn resolve_symlink(path: &Path) -> PathBuf {
+pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return path.to_path_buf();
     }
