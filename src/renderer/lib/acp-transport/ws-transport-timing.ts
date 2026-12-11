@@ -64,6 +64,8 @@ const IMPORT_SESSION_TIMEOUT_MS = 150_000 // host: 60 s replay + 30 s agent clos
 const AGENT_SPAWN_TIMEOUT_MS = 150_000
 /** Host Antigravity usage check budget is 180 s, its agent start included. */
 const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 210_000
+/** Host Git clone budget is 180 s, plus checkout verification and project registration. */
+const ENSURE_REPO_TIMEOUT_MS = 240_000
 
 const FIXED_REQUEST_TIMEOUTS_MS: Partial<Record<WsRequestType, number>> = {
   install_acp_agent: INSTALL_TIMEOUT_MS,
@@ -75,6 +77,7 @@ const FIXED_REQUEST_TIMEOUTS_MS: Partial<Record<WsRequestType, number>> = {
   spawn_agent: AGENT_SPAWN_TIMEOUT_MS,
   start_antigravity_account_login: AGENT_SPAWN_TIMEOUT_MS,
   check_antigravity_usage: ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS,
+  'projects.ensure_repo': ENSURE_REPO_TIMEOUT_MS,
   authenticate: HANDSHAKE_TIMEOUT_MS
 }
 
