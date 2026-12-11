@@ -729,16 +729,20 @@ pub async fn write(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    let destination = match resolve_write_destination(&path) {
-        Ok(destination) => destination,
-        Err((msg, code)) => {
-            return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
+    // Only a remote peer has a containment check to run on the link target;
+    // a loopback write follows any link, `..` in its target included.
+    if !peer.ip().is_loopback() {
+        let destination = match resolve_write_destination(&path) {
+            Ok(destination) => destination,
+            Err((msg, code)) => {
+                return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
+            }
+        };
+        if let Some(outside) =
+            ensure_remote_within_project_or_scaffolding_root::<()>(&destination, peer, &state)
+        {
+            return (StatusCode::OK, Json(outside));
         }
-    };
-    if let Some(outside) =
-        ensure_remote_within_project_or_scaffolding_root::<()>(&destination, peer, &state)
-    {
-        return (StatusCode::OK, Json(outside));
     }
     let content = req.content;
     let expected = req.expected;

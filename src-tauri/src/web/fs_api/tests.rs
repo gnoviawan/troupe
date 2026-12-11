@@ -705,6 +705,38 @@ async fn write_remote_refuses_scaffolding_symlink_to_outside() {
     assert_eq!(fs::read_to_string(&plain).expect("read written file"), "ok");
 }
 
+/// A loopback write through a relative dangling symlink whose target climbs
+/// out with `..` (`link -> ../other/x`) lands on the target: loopback has no
+/// containment check, so the link target is not resolved and refused.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_loopback_follows_relative_dangling_symlink_with_parent_dir() {
+    let dir = TempDir::new("write-loopback-link");
+    let project = dir.path().join("project");
+    let other = dir.path().join("other");
+    fs::create_dir(&project).expect("create project dir");
+    fs::create_dir(&other).expect("create other dir");
+    let link = project.join("link");
+    std::os::unix::fs::symlink("../other/x", &link).expect("create dangling symlink");
+    let resp = post_json(
+        test_state(),
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "through link" }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(
+        body.success,
+        "loopback write through the link must succeed: {:?}",
+        body.error
+    );
+    assert_eq!(
+        fs::read_to_string(other.join("x")).expect("link target written"),
+        "through link"
+    );
+}
+
 /// Shared-live deployment mode: a loopback peer is REFUSED (the
 /// cloudflared-bypass mitigation — writes denied before peer eval).
 #[tokio::test]
