@@ -356,3 +356,37 @@ fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_s
     let compact_opt = rect_of(&rt, "option1");
     assert!(compact_opt[3] <= 33.0, "default compact option stays single-line (<=32px): {compact_opt:?}");
 }
+
+/// A menu row keeps its whole label. React's `MenuItem` has no `truncate`: a row that does
+/// not fit grows the menu (a menu with a fixed width overflows) instead of reading "New
+/// termi…" with no way to see the full words. The menu's own rows set its width when it has
+/// only a minimum.
+fn long_label_view(_s: &(), _cx: &mut Cx<()>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let opener = Button::new("New tab").build(t).key("opener");
+    let menu = Menu::new("long-label")
+        .width(160.0)
+        .item(MenuItem::new("Attach the selected files to this chat").shortcut("Ctrl+Shift+Alt+T"))
+        .open(true)
+        .build(t, &mut layer, opener);
+    root(col().padding(20.0).child(menu), layer)
+}
+
+#[test]
+fn a_menu_row_keeps_its_whole_label_instead_of_ellipsising_it() {
+    let mut rt = Runtime::new((), long_label_view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let item = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("long-label-item0"))
+        .expect("the row");
+    let label = elements
+        .iter()
+        .find(|e| e.path.starts_with(&item.path) && e.path != item.path && e.text.as_deref() == Some("Attach the selected files to this chat"))
+        .expect("the label");
+    let natural = label.text_size.expect("the label is laid out")[0];
+    assert!(natural > 160.0, "the label is wider than the menu: {natural}");
+    assert!(label.rect[2] >= natural - 0.5, "the whole label is drawn: {} >= {natural}", label.rect[2]);
+}

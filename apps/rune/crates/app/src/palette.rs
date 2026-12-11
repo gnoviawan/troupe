@@ -262,7 +262,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     let first_agent = agent_command.then(|| s.composer.agents.first()).flatten();
     let badge = match (project, first_agent) {
         (Some(p), _) => crate::project_icons::view(s, t, p, 16.0),
-        (None, Some(agent)) => crate::agent_icons::view(s, t, &crate::agent_icons::config_data(agent), 16.0),
+        (None, Some(agent)) => crate::agent_icons::glyph(s, t, &crate::agent_icons::config_data(agent), 16.0),
         (None, None) => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
     };
     if matches!(heading, Heading::Chats | Heading::QuickChats) {
@@ -341,7 +341,7 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
         Some(chat) => crate::rail_live_view::chat_icon(s, t, chat, c.popover, 14.0, false),
         None => {
             let data = crate::agent_icons::chat_data(s, session);
-            crate::agent_icons::view(s, t, &data, 14.0)
+            crate::agent_icons::glyph(s, t, &data, 14.0)
         }
     };
     let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());

@@ -377,6 +377,7 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
             .child(rename_field(t, &r.edit)),
         None => {
             let hovered = s.rail.hovered_project.as_deref() == Some(project.id.as_str())
+                || s.rail.focused_project.as_deref() == Some(project.id.as_str())
                 || menu_open_on(s, &project.id);
             let lead = if collapsed || chats.is_empty() {
                 icon
@@ -391,6 +392,7 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
             let worktree = model::worktrees::active_worktree(project, pick).map(model::worktrees::worktree_label);
             let switch = project.id.clone();
             let hover_id = project.id.clone();
+            let focus_id = project.id.clone();
             let card_id = project.id.clone();
             let drag_id = project.id.clone();
             // A press on the open project's row also folds or unfolds its chats.
@@ -406,7 +408,16 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
                 move |s: &mut State| s.open_worktree_switcher(&switch),
             )
             .key(key)
-            .label(row_label);
+            .label(row_label)
+            // React's row is `group` + `focus-within`: its chevron and row actions show while
+            // the row or one of them has keyboard focus, not only under the pointer.
+            .on_focus_within_change(move |s: &mut State, within: bool, _tx: &mut Tx| {
+                if within {
+                    s.rail.focused_project = Some(focus_id.clone());
+                } else if s.rail.focused_project.as_deref() == Some(&focus_id) {
+                    s.rail.focused_project = None;
+                }
+            });
             // Collapsed, the project card stands in for the name's tooltip.
             if collapsed {
                 project_row.set_help("");
@@ -649,17 +660,18 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
 
 /// A chat row (`RailProjectChatRow`): the agent glyph (or a multi-agent stack) on the label
 /// column, the title, and the live trail (`ChatRowTrail`: running spinner, needs-you or
-/// finished dot, else the age); hovered, a "More actions" button takes the trail's place. The
-/// tooltip and accessible name say the live state.
+/// finished dot, else the age); hovered or focused, a "More actions" button takes the trail's
+/// place. The tooltip and accessible name say the live state.
 fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) -> El {
     let c = &t.colors;
     if let Some(r) = renaming(s, &Paint::Chat(chat.session_id.clone())) {
         return crate::rail_forms::chat_rename_field(t, &r.edit, chat.label());
     }
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
+        || s.rail.focused_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
     // The menu acts on this row as the list rendered it (folded or not).
-    let (hover_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
+    let (hover_id, focus_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
     let rename_id = rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
@@ -678,6 +690,10 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .center()
         .radius(4.0)
         .hover(c.row_hover)
+        // Reachable by Tab like React's `<button>`; the row keeps its actions shown while it
+        // or they have focus (`on_focus_within_change`).
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .opacity(if hovered { 1.0 } else { 0.0 })
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
         .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
@@ -750,6 +766,15 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
                 s.rail.hovered_chat = Some(hover_id.clone());
             } else if s.rail.hovered_chat.as_deref() == Some(&hover_id) {
                 s.rail.hovered_chat = None;
+            }
+        })
+        // React's row is `group/rail-chat` + `focus-within`: its "More actions" and pop-out
+        // show while the row or one of them has keyboard focus, not only under the pointer.
+        .on_focus_within_change(move |s: &mut State, within: bool, _tx: &mut Tx| {
+            if within {
+                s.rail.focused_chat = Some(focus_id.clone());
+            } else if s.rail.focused_chat.as_deref() == Some(&focus_id) {
+                s.rail.focused_chat = None;
             }
         })
         .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {

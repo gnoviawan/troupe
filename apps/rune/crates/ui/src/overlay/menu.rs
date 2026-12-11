@@ -158,7 +158,10 @@ impl MenuItem {
         } else if let Some(glyph) = self.icon {
             e = e.child(icon(glyph, 14.0).key("icon").mr(8.0).color(ink).a11y_hidden());
         }
-        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).truncate().shrink().grow(1.0));
+        // A menu sizes to its rows (`min-w-8` at least), so a row keeps its whole label: the
+        // shortcut or badge beside it must never cut it to "New termi…". React's menu rows
+        // don't truncate either.
+        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).grow(1.0));
         if let Some(on) = self.switch {
             let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).build(t).focusable(false);
             e = e.checked(on).child(row().key("switch").pl(16.0).a11y_hidden().child(mark));

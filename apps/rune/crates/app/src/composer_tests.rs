@@ -922,3 +922,33 @@ fn a_quick_chat_pick_in_a_folderless_project_outlives_the_saved_pick_read() {
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the saved pick read keeps the quick chat's pick");
 }
+
+/// React's phone text floor lifts `text-sm` to 15/24 on a phone, and
+/// `PHONE_CONTEXT_ROW_CLASS` makes the workspace strip regular weight: the launcher's agent
+/// chip and its "Current checkout" read exactly that, not the desktop's 12/16 medium.
+#[test]
+fn the_phone_launcher_text_sits_on_the_phone_text_floor() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "Agent" }])));
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.git_branch = Some("main".into());
+    project.client.is_git_repo = Some(true);
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let elements = rt.elements();
+    let text_under = |key: &str| -> Option<(f32, f32, f32)> {
+        let parent = elements.iter().find(|e| e.key.as_deref() == Some(key))?;
+        elements
+            .iter()
+            .filter(|e| e.path.starts_with(&parent.path) && e.path != parent.path)
+            .find_map(|e| e.text_style.as_ref().map(|style| (style.size, style.line_height, style.weight)))
+    };
+    assert_eq!(text_under("composer-launcher-p-a-agent"), Some((15.0, 24.0, 400.0)), "the agent pill");
+    assert_eq!(
+        text_under("composer-launcher-p-a-strip-workspace"),
+        Some((15.0, 24.0, 400.0)),
+        "Current checkout: 15 px regular"
+    );
+}

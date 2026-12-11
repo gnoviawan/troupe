@@ -319,3 +319,77 @@ fn a_folded_row_keeps_the_conversations_started_by() {
     let row = project_row(&rt, "chat-1");
     assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
 }
+
+/// Keyboard focus on a row reveals what the pointer reveals, as React's
+/// `group-focus-within` does: the "More actions" button and the pop-out replace the trail.
+#[test]
+fn a_focused_chat_row_shows_its_more_actions() {
+    let mut rt = with_chats(2);
+    rt.update_if(|_s, tx| {
+        tx.focus("rail-chat-chat-1", true);
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert_eq!(rt.state.rail.focused_chat.as_deref(), Some("chat-1"));
+    let elements = rt.elements();
+    let row = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-1") && !e.exiting)
+        .expect("the chat row");
+    let more = elements
+        .iter()
+        .find(|e| e.path.starts_with(&row.path) && e.key.as_deref() == Some("more") && !e.exiting)
+        .expect("the More actions button");
+    assert_eq!(more.opacity, 1.0, "the focused row shows its More actions button");
+    assert!(more.focusable, "the More actions button is in the Tab order like React's button");
+}
+
+/// The project row's chevron and "More actions"/settings show with keyboard focus too, and
+/// the row keeps its "New chat" action.
+#[test]
+fn a_focused_project_row_shows_its_chats_toggle_and_actions() {
+    let mut rt = with_chats(2);
+    rt.update_if(|_s, tx| {
+        tx.focus("project-item-p-a", true);
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert_eq!(rt.state.rail.focused_project.as_deref(), Some("p-a"));
+    let elements = rt.elements();
+    let toggle = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("project-chats-toggle-p-a") && !e.exiting)
+        .expect("the chats toggle");
+    assert_eq!(toggle.opacity, 1.0, "the focused row shows its chats toggle");
+    let more = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("project-more-p-a") && !e.exiting)
+        .expect("the project's More actions button");
+    assert_eq!(more.opacity, 1.0, "the focused row shows its More actions button");
+    let plus = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-new-chat-in-p-a") && !e.exiting)
+        .expect("the project's New chat action");
+    assert_eq!(plus.opacity, 1.0, "and its New chat action");
+}
+
+/// `RailChatIcon` is an `AgentGlyph`: an agent with no icon wears the lucide `Bot`, not a
+/// letter tile ("C", "A" or "?"), as React's `AgentGlyph` does.
+#[test]
+fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
+    let rt = with_chats(2);
+    let elements = rt.elements();
+    let row = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
+        .expect("the chat row");
+    let letters: Vec<String> = elements
+        .iter()
+        .filter(|e| e.path.starts_with(&row.path) && e.path != row.path)
+        .filter_map(|e| e.text.clone())
+        .filter(|t| t.chars().count() == 1)
+        .collect();
+    assert!(letters.is_empty(), "no letter badge in the chat row: {letters:?}");
+}
