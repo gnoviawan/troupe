@@ -353,6 +353,7 @@ describe('WsAcpTransport saved-host routes', () => {
     await transport.connect()
     expect(getActiveHostId()).toBe('hostB')
     expect(transport.getConnectionState()).toBe('connected')
+    expect(transport.getAuthenticatedDeviceId()).toBe('device-1')
 
     transport.dispose()
   })

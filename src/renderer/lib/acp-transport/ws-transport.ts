@@ -2703,9 +2703,12 @@ export class WsAcpTransport implements AcpTransport {
 
   private adoptAuthenticatedSocket(winner: RouteRaceWinner<WebSocket>): void {
     this.wireAdoptedSocket(winner.connection)
+    const replyDevice = (winner.rawAuthReply as { device?: { id?: unknown; access?: unknown } })
+      ?.device
     this.finishAuthenticatedHandshake(
       {
         hostId: winner.hostId,
+        ...(replyDevice && typeof replyDevice === 'object' ? { device: replyDevice } : {}),
         historyMode: winner.historyMode,
         runtimePolicy: winner.runtimePolicy
       },
