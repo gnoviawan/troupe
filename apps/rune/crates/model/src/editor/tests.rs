@@ -62,7 +62,7 @@ fn a_refused_save_raises_the_external_change_and_overwrite_drops_the_preconditio
 }
 
 #[test]
-fn overwrite_writes_a_buffer_put_back_to_the_last_saved_text() {
+fn overwrite_of_a_buffer_put_back_to_the_last_saved_text_writes_nothing_and_the_next_save_is_unchecked() {
     let mut docs = Docs::default();
     open(&mut docs, None, read("a", 1.0));
     type_text(&mut docs, "b");
@@ -72,7 +72,11 @@ fn overwrite_writes_a_buffer_put_back_to_the_last_saved_text() {
     docs.docs.get_mut(PATH).unwrap().editor.apply(Command::Backspace, 0.0);
     assert!(!docs.docs[PATH].is_dirty());
     let fx = step(&mut docs, Event::Overwrite { path: PATH.into() }, 0.0);
-    assert_eq!(fx, [Effect::Write { path: PATH.into(), content: "a".into(), expected: None }], "the disk still holds the other text");
+    assert_eq!(fx, [Effect::Saved { path: PATH.into(), clean: true }], "a clean buffer is not written");
+    assert!(!docs.docs[PATH].external_conflict);
+    type_text(&mut docs, "c");
+    let fx = step(&mut docs, Event::Save { path: PATH.into() }, 0.0);
+    assert_eq!(fx, [Effect::Write { path: PATH.into(), content: "ac".into(), expected: None }], "the user chose to overwrite the disk text");
 }
 
 #[test]

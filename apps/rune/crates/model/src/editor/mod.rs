@@ -473,8 +473,13 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
     if doc.load != Load::Ready {
         return Vec::new();
     }
-    // Overwrite writes even a buffer put back to the last saved text: the disk holds other text.
-    if !overwrite && !doc.is_dirty() {
+    // A buffer that matches the last saved text has nothing to write (`if (!file.isDirty)
+    // return true`). An Overwrite still drops the hash as `overwriteFile` does, so the next
+    // save writes over the disk text without a precondition.
+    if !doc.is_dirty() {
+        if overwrite {
+            doc.hash = None;
+        }
         return vec![Effect::Saved { path, clean: true }];
     }
     let content = doc.disk_text();

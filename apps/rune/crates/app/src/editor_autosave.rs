@@ -55,6 +55,7 @@ impl State {
         // Turning auto save on covers buffers that were already dirty (`scheduleAllDirtyAutoSaves`).
         let turned_on = on && !self.editor_host.auto.on;
         self.editor_host.auto.on = on;
+        let held = self.editor_host.held_in(&self.workspace.store.active_project_id);
         let docs = &self.editors.docs.docs;
         let auto = &mut self.editor_host.auto;
         auto.timers.retain(|path, _| docs.contains_key(path));
@@ -71,7 +72,11 @@ impl State {
             } else if turned_on && doc.is_dirty() {
                 entry.1 = Some(now + delay);
             }
-            if flush && entry.1.is_some() {
+            if held.contains(path) {
+                // The save a rename holds writes this buffer once the rename answers, so no
+                // timer runs; a project left takes the latest text into the held save.
+                entry.1 = (flush && doc.is_dirty()).then_some(now);
+            } else if flush && entry.1.is_some() {
                 entry.1 = Some(now);
             }
             if !on {
