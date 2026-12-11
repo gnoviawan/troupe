@@ -7,7 +7,7 @@ import {
   pollDeviceApproval,
   validDeviceChallenge
 } from '../device-auth'
-import { recordDeviceEnrollment } from '../device-auth-persist'
+import { recordDeviceEnrollment, recordDeviceRefusal } from '../device-auth-persist'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import {
   hasStoredDeviceCredential,
@@ -2709,7 +2709,7 @@ export class WsAcpTransport implements AcpTransport {
           this.approvalPollAbort = null
         }
         if (!(error instanceof DeviceApprovalRefusal)) return
-        await this.deviceAuth.refused(error.code)
+        await recordDeviceRefusal(this.deviceAuth, error.code, 'WsAcpTransport.approvalPoll')
         if (!isAttemptActive()) return
         this.haltTokenReconnect('DeviceApproval')
         if (deviceRefusalKind(error.code) === 'rejected') {
@@ -2866,7 +2866,11 @@ export class WsAcpTransport implements AcpTransport {
             ].includes(failure.code)
         )
         if (refusal) {
-          await this.deviceAuth.refused(refusal.code)
+          await recordDeviceRefusal(
+            this.deviceAuth,
+            refusal.code,
+            'WsAcpTransport.wireAdoptedSocket'
+          )
           const refusalKind = deviceRefusalKind(refusal.code)
           if (
             refusalKind === 'revoked' ||
@@ -4235,7 +4239,7 @@ export class WsAcpTransport implements AcpTransport {
         this.finishAuthenticatedHandshake(auth, false, authenticatedWithCredential)
       } catch (err) {
         if (err instanceof AcpTransportError) {
-          await this.deviceAuth.refused(err.code)
+          await recordDeviceRefusal(this.deviceAuth, err.code, 'WsAcpTransport.handshake')
           const refusalKind = deviceRefusalKind(err.code)
           if (
             refusalKind === 'revoked' ||

@@ -737,6 +737,35 @@ async fn write_loopback_follows_relative_dangling_symlink_with_parent_dir() {
     );
 }
 
+/// A loopback write through a dangling project link to an absent host
+/// credential is refused: the credential check runs on the link's target for
+/// every peer, so the write cannot create the protected file.
+#[cfg(unix)]
+#[tokio::test]
+async fn write_loopback_refuses_dangling_symlink_to_absent_host_credential() {
+    let dir = TempDir::new("write-loopback-secret-link");
+    let project = dir.path().join("project");
+    let remote_dir = dir.path().join("state").join("remote");
+    fs::create_dir(&project).expect("create project dir");
+    fs::create_dir_all(&remote_dir).expect("create state dir");
+    let secret = remote_dir.join("connect_pending_request.json");
+    crate::web::host_secrets::protect(&secret);
+    let link = project.join("notes.json");
+    std::os::unix::fs::symlink("../state/remote/connect_pending_request.json", &link)
+        .expect("create dangling symlink");
+    let resp = post_json(
+        test_state(),
+        "/fs/write",
+        &serde_json::json!({ "path": link.to_string_lossy(), "content": "{}" }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: IpcBody<()> = body_as_json(resp.into_body()).await;
+    assert!(!body.success, "write to a host credential must be refused");
+    assert_eq!(body.code.as_deref(), Some("FORBIDDEN"));
+    assert!(!secret.exists(), "the protected file must not be created");
+}
+
 /// Shared-live deployment mode: a loopback peer is REFUSED (the
 /// cloudflared-bypass mitigation — writes denied before peer eval).
 #[tokio::test]
