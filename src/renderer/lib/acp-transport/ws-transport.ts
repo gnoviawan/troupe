@@ -7,6 +7,7 @@ import {
   pollDeviceApproval,
   validDeviceChallenge
 } from '../device-auth'
+import { recordDeviceEnrollment } from '../device-auth-persist'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import {
   hasStoredDeviceCredential,
@@ -2375,9 +2376,11 @@ export class WsAcpTransport implements AcpTransport {
     }
     ensureWinnerStillOpen()
     if (winner.rawAuthReply && typeof winner.rawAuthReply === 'object') {
-      await this.deviceAuth
-        .enrolled(winner.rawAuthReply as { credential?: string; device?: { id?: unknown } })
-        .catch(() => {})
+      await recordDeviceEnrollment(
+        this.deviceAuth,
+        winner.rawAuthReply as { credential?: string; device?: { id?: unknown } },
+        'WsAcpTransport.openRacedSocket'
+      )
     }
     ensureWinnerStillOpen()
     if (isPendingApprovalReply(winner.rawAuthReply)) {
