@@ -15,6 +15,7 @@ const REPLY: &str = "A flow:\n\n```mermaid\ngraph TD\n  A[Start] --> B[End]\n```
 struct S {
     views: HashMap<String, PanZoom>,
     zoomed: Option<ZoomedDiagram>,
+    saved: Vec<(String, String)>,
 }
 
 fn hooks(s: &S) -> Hooks<S> {
@@ -40,6 +41,7 @@ fn hooks(s: &S) -> Hooks<S> {
                 }
             }),
         }),
+        on_download: Some(Rc::new(|s: &mut S, file: super::Download, _tx: &mut rune::Tx| s.saved.push((file.filename, file.contents)))),
         ..Hooks::default()
     }
 }
@@ -131,6 +133,18 @@ fn view_fullscreen_opens_the_diagram_full_window() {
     find(rt, "diagram-zoom-dialog");
     press(rt, "diagram-zoom-exit");
     assert!(rt.state.zoomed.is_none(), "Exit fullscreen closes it");
+}
+
+#[test]
+fn the_full_window_download_saves_the_diagram_source() {
+    let rt = &mut runtime();
+    press(rt, "diagram-fullscreen-");
+    settle(rt);
+    press(rt, "diagram-zoom-download");
+    assert_eq!(rt.state.saved.len(), 1, "one save: {:?}", rt.state.saved);
+    let (name, contents) = &rt.state.saved[0];
+    assert_eq!(name, "file.mermaid");
+    assert!(contents.contains("A[Start] --> B[End]"), "the diagram's source: {contents}");
 }
 
 #[test]

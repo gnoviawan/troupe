@@ -32,7 +32,11 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
 /// The full-window diagram, when one is open.
 pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(zoomed) = s.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
-    let hooks = Hooks::<State> { diagrams: Some(hooks(s, s.chat.diagram_session.as_deref())), ..Hooks::default() };
+    let hooks = Hooks::<State> {
+        diagrams: Some(hooks(s, s.chat.diagram_session.as_deref())),
+        on_download: Some(Rc::new(State::download_markdown_text)),
+        ..Hooks::default()
+    };
     ui::markdown::diagram_zoom(t, zoomed, &hooks, State::close_diagram_zoom, layer);
 }
 

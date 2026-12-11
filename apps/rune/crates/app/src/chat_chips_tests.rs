@@ -24,6 +24,7 @@ fn the_index_keys_names_case_insensitively_and_keeps_the_first_path() {
 #[test]
 fn the_shown_chat_reads_its_projects_index_once_and_its_chips_resolve() {
     let mut rt = claude_chat();
+    rt.state.host = Some(crate::host::Host::quiet());
     rt.state.chat_changes_tick();
     assert!(rt.state.chat.skill_index.contains_key(ROOT), "the chat's project root is being indexed");
     assert_eq!(rt.state.skills_index_root(CHAT), ROOT);
@@ -39,6 +40,7 @@ fn the_shown_chat_reads_its_projects_index_once_and_its_chips_resolve() {
 #[test]
 fn a_failed_read_leaves_every_chip_static() {
     let mut rt = claude_chat();
+    rt.state.host = Some(crate::host::Host::quiet());
     rt.state.chat_changes_tick();
     rt.state.skill_index_read(ROOT.into(), Ok(json!({ "unexpected": true })));
     let chips = hooks(&rt.state, Some(CHAT));

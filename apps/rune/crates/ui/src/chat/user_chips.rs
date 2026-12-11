@@ -159,6 +159,9 @@ pub(super) fn inline<S>(t: &Tokens, display: &str, hooks: &Hooks<S>) -> Inline {
                 (display.clone(), ChipGlyph::Icon(glyph), c.muted_foreground, c.muted_foreground, None, None)
             }
             Pill::Tool { id } => (pill.label(), ChipGlyph::Icon(tool_glyph(id)), c.foreground, c.muted_foreground, None, None),
+            Pill::Canvas { label, .. } => {
+                (label.clone(), ChipGlyph::Icon(&i::LAYERS), c.primary, c.primary, Some(c.primary.alpha(0.10)), None)
+            }
             Pill::Conversation { .. } => {
                 (pill.label(), ChipGlyph::Icon(&i::MESSAGE_SQUARE), c.primary, c.primary, Some(c.primary.alpha(0.10)), None)
             }

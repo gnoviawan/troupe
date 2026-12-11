@@ -55,6 +55,7 @@ fn each_chip_wears_its_react_glyph_and_ink() {
         Pill::Tool { id: "browser".into() },
         Pill::Conversation { title: "Earlier chat".into(), session_id: "s-2".into() },
         Pill::Note { title: "Todo".into(), note_id: "n-1".into() },
+        Pill::Canvas { label: "Hero frame".into(), ids: vec!["1:2".into()] },
     ]);
     let out = inline(t, &shown, &Hooks::<()>::default());
     let seen: Vec<(&str, &str)> = out.chips.iter().map(|chip| (label(&out, chip), glyph(chip))).collect();
@@ -68,6 +69,7 @@ fn each_chip_wears_its_react_glyph_and_ink() {
             ("Browser", "Globe"),
             ("Earlier chat", "MessageSquare"),
             ("Todo", "dot"),
+            ("Hero frame", "Layers"),
         ]
     );
     let inks: Vec<_> = out.chips.iter().map(|chip| chip.ink).collect();
@@ -76,6 +78,7 @@ fn each_chip_wears_its_react_glyph_and_ink() {
     assert_eq!(inks[2], c.muted_foreground, "a file is muted");
     assert_eq!(inks[4], c.muted_foreground, "a tool's glyph is muted");
     assert_eq!(inks[5], c.primary, "a conversation is primary");
+    assert_eq!(inks[7], c.primary, "a canvas mention is primary");
     assert!(out.chips.iter().all(|chip| chip.link.is_none()), "without the skill index every chip is static");
 }
 

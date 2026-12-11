@@ -107,16 +107,14 @@ impl PanZoom {
                 self.pan = [0.0, 0.0];
                 self.touched = false;
             }
-            Action::Grab => {
-                self.grab = Some(self.pan);
-                self.touched = true;
-            }
+            Action::Grab => self.grab = Some(self.pan),
             Action::Drag { dx, dy } => {
                 if let Some([x, y]) = self.grab
                     && dx.is_finite()
                     && dy.is_finite()
                 {
                     self.pan = [x + dx, y + dy];
+                    self.touched = true;
                 }
             }
             Action::Release => self.grab = None,

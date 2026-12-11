@@ -66,6 +66,16 @@ fn a_drag_pans_from_where_the_press_began() {
 }
 
 #[test]
+fn a_press_that_never_moves_leaves_the_view_at_rest() {
+    let mut v = PanZoom::default();
+    v.apply(Action::Grab);
+    v.apply(Action::Release);
+    assert_eq!(v, PanZoom::default());
+    v.set_fit(0.4);
+    assert_eq!(v.zoom, 0.4, "it still follows its fit");
+}
+
+#[test]
 fn a_drag_without_a_press_does_nothing() {
     let mut v = PanZoom::default();
     assert!(!v.apply(Action::Drag { dx: 10.0, dy: 10.0 }));

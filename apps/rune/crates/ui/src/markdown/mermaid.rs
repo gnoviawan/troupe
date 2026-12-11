@@ -12,7 +12,7 @@ use rune::{Cursor, Drag, El, Icon, Phase, col, icon, row};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::{Hooks, copies, markdown_style};
+use super::{Hooks, code_download, copies, markdown_style};
 use crate::overlay::Close;
 use crate::{IconActionButton, IconActionSize, icon_action_group};
 
@@ -130,7 +130,7 @@ fn controls<S: 'static>(t: &'static Tokens, key: &str, view: PanZoom, act: OnDia
     let c = &t.colors;
     let button = |glyph: &'static Icon, label: &str, id: &str, disabled: bool, action: Action| {
         let (act, key) = (act.clone(), key.to_owned());
-        control(t, glyph, label, disabled).key(format!("diagram-{id}-{key}")).on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+        control(t, glyph, label, disabled).key(format!("diagram-{id}-{key}")).on_press(move |s: &mut S, tx: &mut rune::Tx| {
             if !disabled {
                 act(s, &key, action, tx);
             }
@@ -184,9 +184,17 @@ pub fn diagram_zoom<S: 'static>(
     let Some(d) = hooks.diagrams.clone() else { return };
     let c = &t.colors;
     let shut = Close::new(close);
+    let download = IconActionButton::new(&i::DOWNLOAD, "Download diagram").build(t);
+    let download = match hooks.on_download.clone() {
+        Some(save) => {
+            let file = code_download("mermaid", zoomed.source.clone());
+            download.key("diagram-zoom-download").on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+        }
+        None => download,
+    };
     let buttons = vec![
-        IconActionButton::new(&i::DOWNLOAD, "Download diagram").build(t),
-        IconActionButton::new(&i::COPY, "Copy Code").build(t).key("diagram-zoom-copy").on_press_tx(copies::<S>(zoomed.source.clone())),
+        download,
+        IconActionButton::new(&i::COPY, "Copy Code").build(t).key("diagram-zoom-copy").on_press(copies::<S>(zoomed.source.clone())),
         shut.press(IconActionButton::new(&i::X, "Exit fullscreen").build(t).key("diagram-zoom-exit")),
     ];
     let viewport = d.viewport.clone();
@@ -209,5 +217,5 @@ pub fn diagram_zoom<S: 'static>(
         .fill(c.background.alpha(0.95))
         .child(room)
         .child(row().pin(None, Some(16.0), Some(16.0), None).child(icon_action_group(t, false, buttons)));
-    layer.push(shut.modal(body));
+    layer.push(shut.surface(body));
 }

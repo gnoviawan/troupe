@@ -472,6 +472,19 @@ pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, 
     }
 }
 
+/// A fenced block's source as a file: Troupe's `CodeDownloadAction`, where the fence language
+/// itself is the extension.
+pub(crate) fn code_download(language: &str, source: String) -> Download {
+    let ext = if language.is_empty() || language == "text" { "txt" } else { language };
+    Download {
+        filename: format!("file.{ext}"),
+        contents: source,
+        mime: "text/plain;charset=utf-8".to_owned(),
+        title: "Save code".to_owned(),
+        error: "Failed to download".to_owned(),
+    }
+}
+
 /// Streamdown's `CodeBlock`: a rounded card with the language and the Download and Copy
 /// buttons over the code (or a diagram), which sits in its own inset panel.
 #[allow(clippy::too_many_arguments)]
@@ -487,8 +500,6 @@ fn code_card<S: 'static>(
     fullscreen: Option<El>,
 ) -> El {
     let c = &t.colors;
-    // Troupe's `CodeDownloadAction`: the fence language itself is the extension.
-    let ext = if language.is_empty() || language == "text" { "txt" } else { language };
     let download = IconActionButton::new(&i::DOWNLOAD, "Download")
         .size(IconActionSize::Sm)
         .disabled(open)
@@ -496,13 +507,7 @@ fn code_card<S: 'static>(
     let download = if open || source.is_empty() {
         download
     } else if let Some(save) = hooks.on_download.clone() {
-        let file = Download {
-            filename: format!("file.{ext}"),
-            contents: source.clone(),
-            mime: "text/plain;charset=utf-8".to_owned(),
-            title: "Save code".to_owned(),
-            error: "Failed to download".to_owned(),
-        };
+        let file = code_download(language, source.clone());
         download.key(format!("code-download-{parent_key}-{index}")).on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
     } else {
         download

@@ -20,6 +20,8 @@ fn zoomed() -> Runtime<State> {
         true
     });
     settle(&mut rt);
+    // The room's size reaches the state on the frame after its first layout.
+    settle(&mut rt);
     assert!(present(&rt, "diagram-zoom-exit"), "the full-window diagram shows");
     rt
 }
