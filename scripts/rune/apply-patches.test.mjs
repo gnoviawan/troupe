@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { build, run, series } from './apply-patches.mjs'
+import { applyInPlace, build, patchSubject, run, series } from './apply-patches.mjs'
 
 const git = (cwd, ...args) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -55,6 +55,18 @@ test('builds the troupe branch when every patch applies', () => {
   assert.equal(run({ root, source: dir, out }), 0)
   assert.equal(git(out, 'rev-parse', '--abbrev-ref', 'HEAD'), `troupe/${rev}`)
   assert.equal(readFileSync(join(out, 'lib.rs'), 'utf8'), 'fn two() {}\n')
+})
+
+test('applyInPlace edits the worktree once and leaves HEAD on the pin', () => {
+  const { dir, rev, patch } = upstream()
+  const root = troupe(rev, { '0001-rename.patch': patch })
+  const patchDir = join(root, 'apps/rune/patches')
+  assert.equal(patchSubject(patch), 'rename one to two')
+  assert.equal(applyInPlace({ checkout: dir, rev, patchDir, patches: ['0001-rename.patch'] }), null)
+  assert.equal(readFileSync(join(dir, 'lib.rs'), 'utf8'), 'fn two() {}\n')
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), rev)
+  assert.equal(applyInPlace({ checkout: dir, rev, patchDir, patches: ['0001-rename.patch'] }), null)
+  assert.equal(readFileSync(join(dir, 'lib.rs'), 'utf8'), 'fn two() {}\n')
 })
 
 test('exits 1 when a patch no longer applies to the pinned rev', () => {

@@ -1,5 +1,5 @@
 //! The window: 1200x800 by default, 800x600 at least, hidden until its first frame is ready,
-//! the overlay title bar with the traffic lights at (22, 24) on macOS, no native title bar on
+//! the overlay title bar with the traffic lights centred on the top row on macOS, no native title bar on
 //! Windows (the shell's top row is the titlebar, with the caption buttons over the tool strip's
 //! top, `App::titlebar` in `main.rs`), and the frame saved on close and quit and restored at the
 //! next launch (`window.json`, physical pixels). Wayland hides window placement, so nothing is
@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SIZE: (f32, f32) = (1200.0, 800.0);
 pub const MIN_SIZE: (f32, f32) = (800.0, 600.0);
-/// The Tauri app's `trafficLightPosition` (`tauri.conf.json`).
-pub const TRAFFIC_LIGHTS: (f32, f32) = (22.0, 24.0);
+/// Where the traffic lights sit: Rune takes `y` as the close button's top, where the Tauri
+/// app's `trafficLightPosition` y of 24 is tao's offset, so the two values differ.
+pub const TRAFFIC_LIGHTS: (f32, f32) = ui::shell::TRAFFIC_LIGHTS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
@@ -86,13 +87,16 @@ pub fn load(path: &Path) -> Option<Frame> {
 
 /// The options the window opens with: hidden, at its minimum, and where `saved` was.
 pub fn options(saved: Option<&Frame>) -> WindowOptions {
-    WindowOptions {
-        visible: false,
-        min_size: Some(MIN_SIZE),
-        position: saved.map(|f| f.position),
-        physical_size: saved.map(|f| f.size),
-        ..WindowOptions::default()
+    let mut options = WindowOptions::default()
+        .visible(false)
+        .min_size(MIN_SIZE)
+        // The macOS window is transparent, as `tauri.macos.conf.json` is, so the sidebar
+        // material can show the desktop. The shell paints an opaque fill everywhere else.
+        .transparent(cfg!(target_os = "macos"));
+    if let Some(f) = saved {
+        options = options.position(f.position).physical_size(f.size);
     }
+    options
 }
 
 pub fn chrome() -> Chrome {

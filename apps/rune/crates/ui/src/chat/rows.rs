@@ -22,6 +22,10 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let last = n + 1 == ctx.rows.len();
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
+            // A host wake is a timeline event, not the user's bubble (`ChatMessage`).
+            if let Some(update) = model::acp::subagent_update::parse(&m.blocks) {
+                return super::subagent_update::event(ctx.t, s, &m.id, &update, &message_text(m), ctx.lenses);
+            }
             scan_message(ctx, m);
             user(ctx, s, &m.id, &message_text(m), &m.blocks, last)
         }),
@@ -85,7 +89,7 @@ fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pin
             IconActionButton::new(&i::EDIT, "Edit")
                 .size(size)
                 .build(t)
-                .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
+                .on_press(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
         ),
         Second::Retry => buttons.push(
             IconActionButton::new(&i::ROTATE_CCW, "Retry")
@@ -154,7 +158,8 @@ fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> 
 fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
     let items = model::chat_media::attachments(blocks);
     let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
-    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open)
+    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open, clips)
 }
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
@@ -203,7 +208,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 #[allow(clippy::too_many_arguments)]
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
-    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks);
+    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks) {
         content = content.child(media);
@@ -270,7 +275,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         header = header.child(text("· needs attention").font(sans(12.0, 400.0, 16.0)).color(ink));
     }
     let (reader_mut, row_key, toggled) = (ctx.lenses.reader_mut, key.to_owned(), a.clone());
-    let header = header.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+    let header = header.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         reader_mut(s).toggle(&row_key, &toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
@@ -474,7 +479,7 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
         trigger = trigger.child(super::diff::stat(t, added, removed, false, sans(crate::type_::MICRO, 400.0, 18.0)));
     }
     let (reader, toggled) = (ctx.lenses.reader_mut, key.clone());
-    let trigger = trigger.on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
+    let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         reader(s).toggle_tool(&toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
@@ -539,25 +544,27 @@ fn step<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item, active: bool, live_tail: b
         Item::Message(i) => {
             let Some(m) = messages.get(*i) else { return el() };
             scan_message(ctx, m);
-            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks)
+            markdown::prose(t, &format!("md-{}", m.id), &message_text(m), active && m.streaming, &ctx.hooks.for_message(&m.id))
         }
         Item::Switch(_) => el(),
     }
 }
 
 /// `ToolCallCard` for `tool`, with the reader's open result and full diffs.
-fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) -> El {
+pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) -> El {
     let key = format!("tool-{}", tool_id(tool));
     let lenses = ctx.lenses;
     let reader = (lenses.reader)(s);
     let expanded = |n: usize| reader.is_diff_open(&format!("{key}-diff-{n}"));
     let (toggled, expand) = (key.clone(), key.clone());
     let session = ctx.session.clone();
+    // A subagent panel's tool cards open files in the subagent's own checkout.
+    let workspace = ctx.hooks.chat_media.as_ref().and_then(|m| m.workspace.clone());
     let actions = tool_call::Actions {
         toggle: Box::new(move |s: &mut S| (lenses.reader_mut)(s).toggle_tool(&toggled)),
         expand_diff: Rc::new(move |s: &mut S, n| (lenses.reader_mut)(s).open_diff(format!("{expand}-diff-{n}"))),
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
-            (lenses.open_file)(s, &session, line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
+            (lenses.open_file)(s, &session, workspace.as_deref(), line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
         open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };
@@ -569,7 +576,20 @@ fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::types::Object) 
     let id = tool_id(tool);
     let commands = (lenses.acp)(s).sessions.get(&ctx.session).map(super::background::commands).unwrap_or_default();
     let background = commands.iter().find(|c| c.tool_call_id == id);
-    let shown = tool_call::Shown { open: reader.is_tool_open(&key), expanded: &expanded, duration_ms, background, now, images: Some(&ctx.hooks.images) };
+    let mcp_server = super::tool_names::external_mcp_server(tool);
+    let mcp_image = mcp_server.as_deref().and_then(|name| (ctx.hooks.mcp_icon)(name));
+    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
+    let shown = tool_call::Shown {
+        open: reader.is_tool_open(&key),
+        expanded: &expanded,
+        duration_ms,
+        background,
+        now,
+        images: Some(&ctx.hooks.images),
+        mcp_server,
+        mcp_image,
+        clips,
+    };
     tool_call::card(ctx.t, &key, tool, shown, actions)
 }
 

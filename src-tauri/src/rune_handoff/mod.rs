@@ -7,7 +7,9 @@
 //! `troupe-server` take the data-dir lock this app would hold, so the two never run at once.
 //!
 //! A Rune start that ends within [`FAST_EXIT`] with a failure counts in `failedStarts`; two in
-//! a row set `client: "react"` and this app opens with a toast. A newer install from the
+//! a row set `client: "react"` and this app opens with a toast. After each failed start the
+//! handoff waits for the data dir's lock to be free, since a crashed Rune's `troupe-server`
+//! holds it until it notices and stops. A newer install from the
 //! background update is tried first and becomes the version once it starts; the version before
 //! it stays until then. `--classic`, or Shift held on start (macOS, Windows), opens this app
 //! and leaves the choice alone. Every step reads the file and writes it whole, so a repeat is
@@ -123,20 +125,23 @@ pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
     Some(base.join(identifier))
 }
 
-fn log_line(data_dir: &Path, line: &str) {
+pub(crate) fn log_line(data_dir: &Path, line: &str) {
+    let _ = try_log_line(data_dir, line);
+}
+
+/// [`log_line`] for a caller that must know whether the line was written.
+pub(crate) fn try_log_line(data_dir: &Path, line: &str) -> std::io::Result<()> {
     let dir = rune_root(data_dir);
-    let _ = fs::create_dir_all(&dir);
-    if let Ok(mut file) = fs::OpenOptions::new()
+    fs::create_dir_all(&dir)?;
+    let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(LOG_FILE))
-    {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or_default();
-        let _ = writeln!(file, "{secs} pid {} {line}", std::process::id());
-    }
+        .open(dir.join(LOG_FILE))?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    writeln!(file, "{secs} pid {} {line}", std::process::id())
 }
 
 /// Why this app opened instead of Rune, for the toast.
@@ -158,8 +163,8 @@ impl Fallback {
 
     pub fn message(self) -> &'static str {
         match self {
-            Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, About.",
-            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, About.",
+            Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, Experimental.",
+            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, Experimental.",
         }
     }
 }
@@ -286,6 +291,25 @@ pub fn hand_off(data_dir: &Path, spawner: &mut dyn Spawner, fast_exit: Duration)
                         choice.failed_starts
                     ),
                 );
+                // A Rune that crashed leaves the `troupe-server` it spawned holding the data
+                // dir until that server sees its parent gone and stops. Neither the next Rune
+                // start nor this app can take the lock before then (#2645).
+                let waited = Instant::now();
+                let freed = wait_for_unlock(data_dir, WAIT_UNLOCK);
+                if waited.elapsed() >= UNLOCK_POLL {
+                    let how = if freed {
+                        "released"
+                    } else {
+                        "still held; giving up"
+                    };
+                    log_line(
+                        data_dir,
+                        &format!(
+                            "waited {} ms for Rune's server to release the data dir ({how})",
+                            waited.elapsed().as_millis()
+                        ),
+                    );
+                }
                 let previous = choice.rune_version.clone();
                 if previous.as_deref() != Some(version.as_str()) && installs.len() > 1 {
                     // A new install that fails at start goes; the version before it stays.
@@ -337,19 +361,24 @@ fn shift_held() -> bool {
     false
 }
 
+/// How often [`wait_for_unlock`] probes the data dir's lock.
+const UNLOCK_POLL: Duration = Duration::from_millis(100);
+
 /// Waits until no host holds `data_dir` (a quitting app or Rune's server), up to `limit`.
-fn wait_for_unlock(data_dir: &Path, limit: Duration) {
+/// False when a host still holds it at the limit.
+fn wait_for_unlock(data_dir: &Path, limit: Duration) -> bool {
     if !data_dir.is_dir() {
-        return;
+        return true;
     }
     let deadline = Instant::now() + limit;
     loop {
         let mut probe = crate::data_lock::DataLocks::new();
         match probe.lock_dir(data_dir) {
             Err(e) if e.is_busy() && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(100));
+                std::thread::sleep(UNLOCK_POLL);
             }
-            _ => return,
+            Err(e) if e.is_busy() => return false,
+            _ => return true,
         }
     }
 }
@@ -457,7 +486,7 @@ fn data_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "the data folder is unknown".to_owned())
 }
 
-/// Nightly builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
+/// Nightly and stable builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
 /// local builds.
 pub fn available() -> bool {
     install::platform_key().is_some()
@@ -535,7 +564,7 @@ pub fn rune_handoff_take_notice() -> Option<HandoffNotice> {
 #[tauri::command]
 pub async fn rune_handoff_install() -> Result<String, String> {
     if !available() {
-        return Err("Rune is offered on nightly builds only".into());
+        return Err("Rune is not offered on this build".into());
     }
     let root = rune_root(&data_dir()?);
     let (version, installed) = install::fetch_and_install(&root, &install::Source::from_env())

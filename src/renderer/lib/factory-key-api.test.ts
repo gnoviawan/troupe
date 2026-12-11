@@ -9,7 +9,9 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@/lib/web-auth-token', () => ({ authHeader }))
 vi.mock('@/lib/tauri-runtime', () => ({ isTauriContext }))
 
+import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from './active-host-base'
 import { factoryKeyApi } from './factory-key-api'
+import { __resetHostAuthenticationForTesting, setActiveHostId } from './host-context'
 
 const config = {
   name: 'Factory Droid',
@@ -101,5 +103,31 @@ describe('factoryKeyApi', () => {
       'Could not check Factory API key status (HTTP 503)'
     )
     fetchSpy.mockRestore()
+  })
+
+  it('targets the active saved host route instead of window.location.origin when switched to host B', async () => {
+    isTauriContext.mockReturnValue(false)
+    setActiveHostId('host-b')
+    setActiveHostBaseUrl('host-b', 'https://host-b.example')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ configured: true })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true })
+      } as Response)
+    try {
+      expect(await factoryKeyApi.status()).toBe(true)
+      await factoryKeyApi.save(config, 'fk-host-b')
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe('https://host-b.example/acp/factory-key')
+      expect(fetchSpy.mock.calls[1]?.[0]).toBe('https://host-b.example/acp/factory-key')
+    } finally {
+      __resetActiveHostRouteForTesting()
+      __resetHostAuthenticationForTesting()
+      fetchSpy.mockRestore()
+    }
   })
 })

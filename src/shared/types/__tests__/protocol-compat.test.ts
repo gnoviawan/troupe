@@ -32,8 +32,11 @@ type ExtraEventTypes =
   | 'authChallenge'
   | 'routes.changed'
   | 'device.paired'
+  | 'device.approved'
+  | 'device.revoked'
   | 'question_request'
   | 'question_cancelled'
+  | 'permission_resolved'
   | 'elicitation_request'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
@@ -197,6 +200,12 @@ describe('troupe-protocol fixtures', () => {
     const events = Object.fromEntries(fixtures('ws-event.json')) as Record<string, G.WsEvent>
     expect(mismatch(replies['pairing.create'].payload, schema.$defs.PairingCreateReply)).toBeNull()
     expect(mismatch(events['device.paired'].payload, schema.$defs.DevicePairedEvent)).toBeNull()
+    expect(mismatch(events['device.approved'].payload, schema.$defs.DeviceApprovedEvent)).toBeNull()
+    expect(mismatch(events['device.revoked'].payload, schema.$defs.DeviceRevokedEvent)).toBeNull()
+    expect(mismatch(replies['devices.list'].payload, schema.$defs.DevicesListReply)).toBeNull()
+    expect(mismatch(replies['devices.revoke'].payload, schema.$defs.DevicesRevokeReply)).toBeNull()
+    expect(mismatch(replies['devices.approve'].payload, schema.$defs.DevicePublic)).toBeNull()
+    expect(mismatch(replies['devices.reject'].payload, schema.$defs.DevicesRejectReply)).toBeNull()
   })
 
   it('a watch frame carries exactly one of state and delta', () => {
@@ -235,6 +244,7 @@ describe('generated constants', () => {
     expect(WsEventTypeValues.slice(WS_EVENT_TYPES.length)).toEqual([
       'question_request',
       'question_cancelled',
+      'permission_resolved',
       'elicitation_request',
       'mcp_install_request',
       'mcp_install_resolved',
@@ -245,7 +255,9 @@ describe('generated constants', () => {
       'antigravity_limit_action',
       'authChallenge',
       'routes.changed',
-      'device.paired'
+      'device.paired',
+      'device.approved',
+      'device.revoked'
     ])
   })
 })

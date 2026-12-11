@@ -9,6 +9,16 @@ import { mkdir, rm } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { seededServerArgs } from '../../tests/e2e/seeded-server-args'
+import { hostShell } from './shell'
+
+/**
+ * `env` with `SHELL` set to `shell`, or without `SHELL` when there is none, so the server
+ * falls back to the passwd login shell.
+ */
+function withShell(env: NodeJS.ProcessEnv, shell: string | undefined): NodeJS.ProcessEnv {
+  const { SHELL: _unset, ...rest } = env
+  return shell ? { ...rest, SHELL: shell } : rest
+}
 
 export const REPO_DIR = path.resolve(import.meta.dir, '../..')
 
@@ -66,6 +76,8 @@ export async function startTestServer(opts: {
   token: string
   stateDir: string
   binary?: string
+  /** `troupe-server --desktop`: host-local SSH, with profiles in `stateDir/ssh-profiles.json`. */
+  desktop?: boolean
 }): Promise<TestServer> {
   const binary = opts.binary ?? defaultServerBinary()
   await rm(opts.stateDir, { recursive: true, force: true })
@@ -76,10 +88,13 @@ export async function startTestServer(opts: {
   const home = path.join(opts.stateDir, 'home')
   await mkdir(home, { recursive: true })
   const child = Bun.spawn(
-    [binary, ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir })],
+    [
+      binary,
+      ...seededServerArgs({ port: opts.port, stateDir: opts.stateDir, desktop: opts.desktop })
+    ],
     {
       env: {
-        ...process.env,
+        ...withShell(process.env, hostShell()),
         HOME: home,
         XDG_CONFIG_HOME: path.join(home, '.config'),
         XDG_DATA_HOME: path.join(home, '.local/share'),

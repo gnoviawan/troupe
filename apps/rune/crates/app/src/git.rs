@@ -47,7 +47,11 @@ enum Then {
     Stash { cwd: String, ok: String, fail: &'static str },
     Commit { amend: bool, cwd: String },
     Push,
-    Discard { paths: Vec<String> },
+    /// A discard of files; on success the selection of the surface it came from clears.
+    Discard { paths: Vec<String>, surface: Option<String> },
+    /// A stage or unstage of files (`runStage`, `runUnstage`): on success the selection of
+    /// the surface it came from clears, as `use-git-actions` does after the write lands.
+    Index { fail: &'static str, surface: Option<String> },
     /// A chat's Changes panel's Discard all.
     ChatDiscard { session: String, cwd: String, root: String },
     /// The diff read for this key ended.
@@ -137,6 +141,12 @@ pub struct GitUi {
     pub stash_untracked: bool,
     /// Whether the selected file's staged side is the one shown.
     pub selected_staged: bool,
+    /// The Changes lists' multi-selections (`use-git-selection.ts`), one per surface as each
+    /// React panel has its own: `"panel"` for the side panel and the phone sheet, else the
+    /// Git tab's id.
+    pub selections: HashMap<String, model::git::selection::Selection>,
+    /// The surface the open discard confirm was asked from.
+    pub(crate) discard_surface: Option<String>,
     /// The working copy the poll last refreshed, and when (seconds).
     read: Option<(String, f64)>,
     /// Per diff tab: the diff text its view was built from, the view, and its hunk actions.
@@ -228,9 +238,14 @@ fn to_http(route: git::Route, command_id: Option<String>) -> HttpRequest {
 }
 
 impl State {
-    /// The active project's folder: the working copy the panel shows.
+    /// `useColumnWorkingCopy`: the working copy the panel shows, the switcher's listed worktree
+    /// pick, else the active project's folder.
     pub fn git_cwd(&self) -> Option<String> {
-        self.active_project()?.path.clone().filter(|p| !p.is_empty())
+        let project = self.active_project()?;
+        if let Some(worktree) = model::worktrees::active_worktree(project, self.worktree_pick(&project.id)) {
+            return Some(worktree.path.clone());
+        }
+        project.path.clone().filter(|p| !p.is_empty())
     }
 
     /// Whether `cwd`'s commit box is the panel's (`summary`, `description`, `amend`).
@@ -441,6 +456,17 @@ impl State {
                     }
                 }
             }
+            Then::Index { fail, surface } => {
+                self.git.mutating = false;
+                match failed {
+                    Some(error) => self.toast_error(&format!("{fail}: {error}"), ""),
+                    None => {
+                        if let Some(surface) = surface {
+                            self.git.selections.remove(&surface);
+                        }
+                    }
+                }
+            }
             Then::Push => {
                 self.git.pushing = false;
                 match failed {
@@ -448,7 +474,7 @@ impl State {
                     None => self.git_toast(ToastKind::Success, "Pushed to remote"),
                 }
             }
-            Then::Discard { paths } => {
+            Then::Discard { paths, surface } => {
                 self.git.mutating = false;
                 self.overlays.close(DISCARD_CONFIRM);
                 self.git.discard.clear();
@@ -457,6 +483,9 @@ impl State {
                     None => {
                         if self.git.cache.selected_file.as_ref().is_some_and(|f| paths.contains(f)) {
                             self.git_step(Event::SetSelectedFile(None));
+                        }
+                        if let Some(surface) = surface {
+                            self.git.selections.remove(&surface);
                         }
                     }
                 }
@@ -501,6 +530,15 @@ impl State {
         if self.status != client::link::Status::Live {
             return None;
         }
+        // A worktree picked during a write resets its commit box now, not over what is typed next.
+        if let Some(cwd) = self.git_cwd() {
+            self.git_reset_drafts(&cwd);
+        }
+        // `unstageFiles` awaits each path's write before the next: a read sent between them
+        // holds `.git/index.lock` and fails the next write, so reads wait for the batch.
+        if self.git.mutating {
+            return None;
+        }
         let now_ms = self.now * 1000.0;
         let due: Vec<String> = {
             let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.git.due).into_iter().partition(|(_, at)| *at <= now_ms);
@@ -511,21 +549,27 @@ impl State {
             self.git_step(Event::DiffStatDue(cwd));
         }
         let cwd = self.git_cwd()?;
+        // The project takes its own folder's branch even while the panel shows a worktree.
+        let folder = self.active_project().and_then(|p| p.path.clone()).filter(|p| !p.is_empty());
         let fresh = matches!(&self.git.read, Some((read, at)) if *read == cwd && self.now - at < POLL_SECS);
         if !fresh {
             let first = self.git.read.as_ref().is_none_or(|(read, _)| *read != cwd);
             self.git.read = Some((cwd.clone(), self.now));
             if first {
-                self.git_reset_drafts(&cwd);
                 self.git_step(Event::WatchDiffStat(cwd.clone()));
                 self.git_step(Event::FetchStashes(cwd.clone()));
                 self.git_step(Event::FetchBranches(cwd.clone()));
             }
             self.git_step(Event::RefreshWorkingCopy(cwd.clone()));
+            if let Some(folder) = folder.as_ref().filter(|f| normalize_path(f) != normalize_path(&cwd)) {
+                self.git_step(Event::FetchCommitContext(folder.clone()));
+            }
         }
         let tab_next = self.refresh_tab_cwds(&cwd);
         self.read_open_diffs();
-        self.copy_branch(&cwd);
+        if let Some(folder) = folder {
+            self.copy_branch(&folder);
+        }
         let next = self.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min);
         let trailing = self.git.due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
         [next, trailing].into_iter().flatten().reduce(f64::min)
@@ -578,12 +622,20 @@ impl State {
         if self.git.draft_cwd.as_deref() == Some(cwd) {
             return;
         }
-        self.git.draft_cwd = Some(cwd.to_owned());
+        let left = self.git.draft_cwd.replace(cwd.to_owned());
         // A generation still running answers into nothing: its token is stale now.
         self.git.generation_token += 1;
-        self.git.summary = TextEdit::default();
-        self.git.description = TextEdit::default();
-        self.git.amend = false;
+        // A Git tab holds its own message, as each `GitPanel` does: the one on the working copy
+        // the panel leaves keeps the shared box, and the one it moves onto brings its own.
+        let incoming = self.git.others.remove(&normalize_path(cwd)).unwrap_or_default();
+        let outgoing = CommitDraft {
+            summary: std::mem::replace(&mut self.git.summary, incoming.summary),
+            description: std::mem::replace(&mut self.git.description, incoming.description),
+            amend: std::mem::replace(&mut self.git.amend, incoming.amend),
+        };
+        if let Some(left) = left.filter(|l| self.git_other_cwds().iter().any(|c| normalize_path(c) == normalize_path(l))) {
+            self.git.others.insert(normalize_path(&left), outgoing);
+        }
         self.git.filter = TextEdit::default();
         self.git.discard.clear();
         self.git.pending_branch = None;
@@ -591,6 +643,8 @@ impl State {
         self.git.stash_message = TextEdit::default();
         self.git.selected_staged = false;
         self.git.selected_cwd = None;
+        self.git.selections.clear();
+        self.git.discard_surface = None;
         self.git.dialog_cwd = None;
         self.git.amend_cwd = None;
         let menus = [BRANCH_MENU, STASH_MENU, TAB_BRANCH_MENU, TAB_STASH_MENU, PUSH_MENU];
@@ -711,20 +765,18 @@ impl State {
             })
     }
 
-    pub(crate) fn git_stage(&mut self, cwd: String, paths: Vec<String>) {
+    /// Stages (`stage`) or unstages `paths`; a landed write clears `surface`'s selection.
+    pub(crate) fn git_index(&mut self, stage: bool, cwd: String, paths: Vec<String>, surface: Option<String>) {
         if paths.is_empty() || self.git.busy() {
             return;
         }
         self.git.mutating = true;
-        self.git_action(Event::StageFiles(cwd, paths), Then::Toast { ok: None, fail: "Failed to stage" });
-    }
-
-    pub(crate) fn git_unstage(&mut self, cwd: String, paths: Vec<String>) {
-        if paths.is_empty() || self.git.busy() {
-            return;
-        }
-        self.git.mutating = true;
-        self.git_action(Event::UnstageFiles(cwd, paths), Then::Toast { ok: None, fail: "Failed to unstage" });
+        let (event, fail) = if stage {
+            (Event::StageFiles(cwd, paths), "Failed to stage")
+        } else {
+            (Event::UnstageFiles(cwd, paths), "Failed to unstage")
+        };
+        self.git_action(event, Then::Index { fail, surface });
     }
 
     /// `runStageHunk`: apply the single-hunk patch captured when the diff was drawn.
@@ -759,6 +811,7 @@ impl State {
         }
         self.git.dialog_cwd = Some(cwd);
         self.git.discard = paths;
+        self.git.discard_surface = None;
         self.overlays.open(DISCARD_CONFIRM);
     }
 
@@ -770,7 +823,8 @@ impl State {
             return;
         }
         self.git.mutating = true;
-        self.git_action(Event::DiscardFiles(cwd, paths.clone()), Then::Discard { paths });
+        let surface = self.git.discard_surface.take();
+        self.git_action(Event::DiscardFiles(cwd, paths.clone()), Then::Discard { paths, surface });
     }
 
     /// `handleToggleAmend` on the panel's working copy.

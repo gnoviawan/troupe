@@ -4,11 +4,11 @@ import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 
 /**
- * The service worker must leave the Rune web client (`/rune`, `/rune/*`) and
- * the `?ui=` client switch to the network: the server picks the client from
- * the `troupe_ui` cookie, and the React offline shell must never answer a
- * Rune navigation. The real `public/sw.js` runs in a `vm` sandbox with a
- * stubbed `self`, `caches` and `fetch`.
+ * The service worker keeps the React offline shell (`/`) and the Rune web
+ * client (`/rune`, `/rune/*`) isolated and leaves `?ui=` client switches to
+ * the network: the server picks the client from `troupe_ui`, and the React
+ * offline shell must never answer a Rune navigation. The real `public/sw.js`
+ * runs in a `vm` sandbox with a stubbed `self`, `caches` and `fetch`.
  */
 
 const SW_SOURCE = readFileSync(resolve(import.meta.dir, '../../public/sw.js'), 'utf8')
@@ -16,13 +16,21 @@ const ORIGIN = 'https://troupe.example'
 
 type Handler = (event: object) => void
 
-function loadWorker() {
+function loadWorker(options?: { runeAvailable?: boolean }) {
+  const runeAvailable = options?.runeAvailable ?? true
   const handlers = new Map<string, Handler[]>()
   const store = new Map<string, Response>()
   const keyOf = (input: string | { url: string }) =>
     new URL(typeof input === 'string' ? input : input.url, ORIGIN).href
   const cache = {
     add: async (url: string) => {
+      if (url === '/rune/' || url.startsWith('/rune/')) {
+        if (!runeAvailable) {
+          throw new TypeError('rune unavailable')
+        }
+        store.set(keyOf(url), new Response('RUNE_SHELL'))
+        return
+      }
       store.set(keyOf(url), new Response('REACT_SHELL'))
     },
     match: async (input: string | { url: string }) => store.get(keyOf(input))?.clone(),
@@ -97,18 +105,29 @@ function loadWorker() {
   }
 }
 
-describe('public/sw.js leaves the Rune client to the network', () => {
-  it('does not answer /rune/ from cache when offline, even with the React shell cached', async () => {
-    const worker = loadWorker()
+describe('public/sw.js isolates the Rune client from the React shell', () => {
+  it('never falls back to the React shell for /rune/ when offline', async () => {
+    const worker = loadWorker({ runeAvailable: false })
     await worker.fire('install')
     worker.goOffline()
     expect(await (await worker.navigate('/'))?.text()).toBe('REACT_SHELL')
 
     for (const path of ['/rune/', '/rune', '/rune/index.html', '/rune/app_bg.wasm']) {
-      expect(await worker.navigate(path)).toBeNull()
+      const response = await worker.navigate(path)
+      expect(response?.type).toBe('error')
     }
     // The React shell still covers its own offline navigations.
     expect(await (await worker.navigate('/projects/1'))?.text()).toBe('REACT_SHELL')
+  })
+
+  it('serves the cached Rune shell for /rune/ offline without ever falling back to React', async () => {
+    const worker = loadWorker({ runeAvailable: true })
+    await worker.fire('install')
+    worker.goOffline()
+    expect(await (await worker.navigate('/'))?.text()).toBe('REACT_SHELL')
+    expect(await (await worker.navigate('/rune/'))?.text()).toBe('RUNE_SHELL')
+    expect(await (await worker.navigate('/rune'))?.text()).toBe('RUNE_SHELL')
+    expect(await (await worker.navigate('/rune/?host=h1&chat=c1'))?.text()).toBe('RUNE_SHELL')
   })
 
   it('does not intercept ?ui= switch navigations', async () => {
@@ -121,14 +140,18 @@ describe('public/sw.js leaves the Rune client to the network', () => {
     expect(await worker.navigate('/?ui=rune')).toBeNull()
   })
 
-  it('never stores a Rune response', async () => {
-    const worker = loadWorker()
+  it('caches Rune shell and static assets under /rune/ without touching the React shell entry', async () => {
+    const worker = loadWorker({ runeAvailable: true })
     await worker.fire('install')
-    const before = [...worker.store.keys()]
     await worker.navigate('/rune/')
     await worker.navigate('/rune/app.js', 'cors')
-    expect([...worker.store.keys()]).toEqual(before)
-    expect([...worker.store.keys()].some((key) => key.includes('/rune'))).toBe(false)
+    expect(await worker.store.get(`${ORIGIN}/`)?.clone().text()).toBe('REACT_SHELL')
+    expect(await worker.store.get(`${ORIGIN}/rune/`)?.clone().text()).toBe(
+      `NETWORK ${ORIGIN}/rune/`
+    )
+    expect(await worker.store.get(`${ORIGIN}/rune/app.js`)?.clone().text()).toBe(
+      `NETWORK ${ORIGIN}/rune/app.js`
+    )
   })
 
   it('keeps intercepting React navigations whose path only starts with "rune"', async () => {

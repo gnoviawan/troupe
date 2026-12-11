@@ -84,6 +84,11 @@ pub struct AcpRuntimePolicy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteSessionPayload {
     pub session_id: String,
+    /// Delete only a chat with no messages yet (the empty-chat discard after a
+    /// first-send restart). A chat another client has sent to stays, and the
+    /// reply is `{ "deleted": false, "kept": true }`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_if_empty: bool,
 }
 
 /// `record_agent_switch` request payload: the host appends one durable
@@ -140,6 +145,9 @@ pub struct SessionSubscribeReply {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_state: Option<Value>,
 }
 
 /// Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`.
@@ -160,6 +168,9 @@ pub struct SessionSnapshotEvent {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comu_state: Option<Value>,
 }
 
 /// `get_session_cursor` reply. An unknown session has no epoch and no head.
@@ -331,6 +342,31 @@ pub struct StoreDeletePayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct StoreDeleteReply {
     pub existed: bool,
+}
+
+/// `store_migrate_legacy_device` request payload.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StoreMigrateLegacyDevicePayload {
+    pub legacy_token: String,
+}
+
+impl std::fmt::Debug for StoreMigrateLegacyDevicePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreMigrateLegacyDevicePayload")
+            .field("legacy_token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// `store_migrate_legacy_device` reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreMigrateLegacyDeviceReply {
+    pub done: bool,
+    pub already_done: bool,
+    pub copied: u64,
+    pub skipped: u64,
 }
 
 /// `add_project` request payload.
@@ -622,6 +658,81 @@ pub struct DevicePairedEvent {
     pub approval_code: Option<String>,
     #[serde(default, skip_serializing_if = "bool_is_false")]
     pub legacy: bool,
+}
+
+/// `devices.list` request payload: no fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesListPayload {}
+
+/// `devices.list` reply payload: public device records only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct DevicesListReply(pub Vec<DevicePublic>);
+
+/// `devices.revoke` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRevokePayload {
+    pub device_id: String,
+}
+
+/// `devices.revoke` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesRevokeReply {
+    pub device_id: String,
+    pub revoked: True,
+}
+
+/// `devices.approve` request payload. `approval_code` is the six-digit
+/// human-comparison code issued at pairing, not an authentication secret.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesApprovePayload {
+    pub device_id: String,
+    pub approval_code: String,
+    pub access: DeviceAccess,
+}
+
+impl std::fmt::Debug for DevicesApprovePayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DevicesApprovePayload")
+            .field("device_id", &self.device_id)
+            .field("approval_code", &"<redacted>")
+            .field("access", &self.access)
+            .finish()
+    }
+}
+
+/// `devices.reject` request payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesRejectPayload {
+    pub device_id: String,
+}
+
+/// `devices.reject` reply payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesRejectReply {
+    pub device_id: String,
+    pub rejected: True,
+}
+
+/// `device.approved` event payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceApprovedEvent {
+    pub device_id: String,
+    pub access: DeviceAccess,
+}
+
+/// `device.revoked` event payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRevokedEvent {
+    pub device_id: String,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

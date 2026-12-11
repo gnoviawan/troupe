@@ -130,7 +130,17 @@ mod drawn {
             None
         });
         let expanded = |_| false;
-        let shown = Shown { open: s.open, expanded: &expanded, duration_ms: s.duration_ms, background: s.background.as_ref(), now: 70_000.0, images: Some(&images) };
+        let shown = Shown {
+            open: s.open,
+            expanded: &expanded,
+            duration_ms: s.duration_ms,
+            background: s.background.as_ref(),
+            now: 70_000.0,
+            images: Some(&images),
+            mcp_server: None,
+            mcp_image: None,
+            clips: None,
+        };
         let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
     }
@@ -155,6 +165,73 @@ mod drawn {
         let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
         assert!(help.contains(&format!("Ran {LONG}")), "hover text: {help:?}");
         assert!(texts(&rt).contains(&"2.4s".to_owned()), "duration: {:?}", texts(&rt));
+    }
+
+    #[test]
+    fn a_multi_line_command_keeps_its_row_one_line_tall() {
+        let command = "cd /tmp/x && python3 - <<'EOF'\nprint(1)\nprint(2)\nprint(3)\nprint(4)\nprint(5)\nprint(6)\nprint(7)\nEOF";
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": command } }), Some(900.0), None, false);
+        let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-label")).expect("the row label").rect;
+        assert!(label[3] <= 28.0, "a heredoc command must not grow the collapsed row, got {label:?}");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Ran {command}")), "hover keeps the whole command: {help:?}");
+    }
+
+    /// Every drawn text that carries `needle` ends inside the 360 pt column.
+    fn stays_in_the_column(rt: &Runtime<S>, needle: &str) {
+        let drawn: Vec<_> = rt.elements().into_iter().filter(|e| e.text.as_deref().is_some_and(|t| t.contains(needle))).collect();
+        assert!(!drawn.is_empty(), "the text draws");
+        for e in drawn {
+            assert!(e.rect[0] + e.rect[2] <= 360.5, "{:?} overflows the column: {:?}", e.text, e.rect);
+        }
+    }
+
+    /// A running command's shimmering label cuts with "…" inside its row, as a settled one does,
+    /// instead of running past the chat column to the window's edge.
+    #[test]
+    fn a_running_command_truncates_inside_the_column() {
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "in_progress", "rawInput": { "command": LONG } }), None, None, false);
+        let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-label")).expect("the row label").rect;
+        assert!(label[0] + label[2] <= 360.5, "the label row stays in the column: {label:?}");
+        let want = format!("Running {LONG}\u{2026}");
+        let copies: Vec<_> = rt.elements().into_iter().filter(|e| e.text.as_deref() == Some(want.as_str())).collect();
+        assert_eq!(copies.len(), 2, "the dim label and its bright copy");
+        for e in &copies {
+            assert!(e.rect[2] <= label[2] + 0.5, "{:?} is wider than its row ({label:?})", e.rect);
+        }
+        assert!((copies[0].rect[2] - copies[1].rect[2]).abs() < 0.5, "the copy cuts where the label does");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Running {LONG}")), "hover keeps the whole command: {help:?}");
+    }
+
+    /// A result holding one long unbroken token (a path, a hash, base64) breaks inside the
+    /// token rather than widening the card.
+    #[test]
+    fn an_open_result_with_a_long_token_stays_in_the_column() {
+        let token = "/Users/someone/dev/a-project-with-a-long-name/node_modules/.pnpm/some-package@1.2.3/dist/index.cjs";
+        let output = format!("{token}{token}");
+        let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": "ls" }, "rawOutput": output });
+        let (rt, _) = draw(tool, None, None, true);
+        stays_in_the_column(&rt, token);
+        let mcp = json!({ "toolCallId": "x", "kind": "other", "title": "mcp__x__y", "status": "completed", "content": [
+            { "type": "content", "content": { "type": "text", "text": output } }
+        ] });
+        let (rt, _) = draw(mcp, None, None, true);
+        stays_in_the_column(&rt, token);
+    }
+
+    /// An edit whose line is one long token (minified code, a data URL) and whose file name is
+    /// long keeps its diff card inside the column.
+    #[test]
+    fn an_edit_with_a_long_line_and_name_stays_in_the_column() {
+        let token = "const%20DATA%3D%22aGVsbG8gd29ybGQgdGhpcyBpcyBhIHZlcnkgbG9uZyB0b2tlbg%3D%3DaGVsbG8gd29ybGQgdGhpcyBpcyBh%22";
+        let name = "a-really-quite-long-component-file-name-that-will-not-fit.generated.tsx";
+        let tool = json!({ "toolCallId": "x", "kind": "edit", "status": "completed", "content": [
+            { "type": "diff", "path": format!("/w/{name}"), "oldText": "a\n", "newText": format!("a\n{token}\n") }
+        ] });
+        let (rt, _) = draw(tool, None, None, false);
+        stays_in_the_column(&rt, token);
+        stays_in_the_column(&rt, name);
     }
 
     #[test]
@@ -204,5 +281,22 @@ mod drawn {
         assert!(!texts(&rt).iter().any(|t| t.starts_with("Answered") || t == "Dismissed"), "{:?}", texts(&rt));
         let (rt, _) = draw(ask("completed", json!("{\"answers\":[],\"free_text\":null,\"cancelled\":true}")), None, None, false);
         assert!(texts(&rt).contains(&"Dismissed".to_owned()), "{:?}", texts(&rt));
+    }
+
+    /// #2473: the drawn card, not just the helpers, prints an MCP tool's JSON result indented
+    /// once it opens, and a closed card draws no result at all, so nothing is formatted.
+    #[test]
+    fn an_open_mcp_card_draws_its_json_result_indented() {
+        let tool = |content: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "content": content });
+        let text = json!([{ "type": "content", "content": { "type": "text", "text": "{\"agents\":[{\"id\":\"codex\"}]}" } }]);
+        let pretty = "{\n  \"agents\": [\n    {\n      \"id\": \"codex\"\n    }\n  ]\n}";
+        let (rt, _) = draw(tool(text.clone()), None, None, true);
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t == pretty), "the open card draws the indented JSON: {shown:?}");
+        let (rt, _) = draw(tool(text), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.contains("codex")), "a closed card draws no result: {:?}", texts(&rt));
+        let raw = json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "rawOutput": "{\"ok\":true}" });
+        let (rt, _) = draw(raw, None, None, true);
+        assert!(texts(&rt).iter().any(|t| t == "{\n  \"ok\": true\n}"), "a raw output result too: {:?}", texts(&rt));
     }
 }

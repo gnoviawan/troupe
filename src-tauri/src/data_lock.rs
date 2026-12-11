@@ -326,6 +326,11 @@ impl StandalonePaths {
     pub fn lock(&self) -> Result<DataLocks, DataLockError> {
         let mut locks = DataLocks::new();
         locks.lock_dir(&self.state_dir)?;
+        // The remote device registry lives under the state dir but is locked
+        // explicitly: owner-only offline administration uses that directory
+        // lock as its single-writer witness, so the running server must hold
+        // it for the same lifetime as the state dir.
+        locks.lock_dir(&self.state_dir.join("remote"))?;
         if let Some(sessions) = &self.sessions_dir {
             locks.lock_dir(sessions)?;
         }
@@ -341,12 +346,13 @@ impl StandalonePaths {
 
 /// Lock everything the desktop host keeps under `app_data_dir`: the directory
 /// itself plus the stores a standalone server could be pointed at by override
-/// (`acp-sessions`, `acp-catalog`, `acp-registry-binaries`,
+/// (`acp-sessions`, `acp-catalog`, `acp-registry-binaries`, `remote`,
 /// `store.json`, `projects.json`), so an
 /// override into the desktop's data dir is detected too.
 pub fn lock_desktop_data(app_data_dir: &Path) -> Result<DataLocks, DataLockError> {
     let mut locks = DataLocks::new();
     locks.lock_dir(app_data_dir)?;
+    locks.lock_dir(&app_data_dir.join("remote"))?;
     locks.lock_dir(&app_data_dir.join("acp-sessions"))?;
     locks.lock_dir(&app_data_dir.join("acp-catalog"))?;
     locks.lock_dir(&app_data_dir.join(ACP_INSTALL_DIR_NAME))?;

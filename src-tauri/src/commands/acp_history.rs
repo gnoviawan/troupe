@@ -170,6 +170,61 @@ pub async fn acp_history_get_tail(
     }
 }
 
+/// The next older page of a transcript. Mirrors `get_session_payload_before`:
+/// messages at or before `before_seq`, including the anchor and at most
+/// `limit` messages before it. Desktop history uses this command; the web
+/// client uses the same read on `/ws`.
+#[tauri::command]
+pub async fn acp_history_get_before(
+    session_id: String,
+    before_seq: u64,
+    limit: Option<u32>,
+    host: State<'_, HostHistoryStore>,
+) -> Result<IpcResult<Option<serde_json::Value>>, String> {
+    let redacted = crate::logging::redact_session_id(&session_id);
+    let limit = limit.unwrap_or(50).clamp(1, 500) as usize;
+    log::info!(
+        "[acp-history] get_before start session_id={} before_seq={} limit={}",
+        redacted,
+        before_seq,
+        limit
+    );
+    let Some(persistence) = host.0.as_ref().map(Arc::clone) else {
+        log::info!("[acp-history] get_before not_found session_id={}", redacted);
+        return Ok(IpcResult::success(None));
+    };
+    match persistence
+        .session_payload_before_async(&session_id, before_seq, limit)
+        .await
+    {
+        Ok(payload) => {
+            log::info!(
+                "[acp-history] get_before success session_id={} messages={} exhausted={}",
+                redacted,
+                payload.messages.len(),
+                payload.exhausted.unwrap_or(false)
+            );
+            let value = serde_json::to_value(&payload).map_err(|error| error.to_string())?;
+            Ok(IpcResult::success(Some(value)))
+        }
+        Err(crate::acp::SessionPersistenceError::SessionNotFound) => {
+            log::info!("[acp-history] get_before not_found session_id={}", redacted);
+            Ok(IpcResult::success(None))
+        }
+        Err(error) => {
+            log::error!(
+                "[acp-history] get_before failure session_id={} error={}",
+                redacted,
+                error
+            );
+            Ok(IpcResult::error(
+                error.to_string(),
+                "ACP_HISTORY_GET_FAILED",
+            ))
+        }
+    }
+}
+
 /// Legacy write path (renderer wipe-migration only). Live sessions are authored
 /// by the host event/session layer and never flow through this command. The
 /// payload lands in the legacy `ChatHistoryStore`; the incremental host import
@@ -217,12 +272,53 @@ pub async fn acp_history_save(
 #[tauri::command]
 pub async fn acp_history_delete(
     session_id: String,
+    only_if_empty: Option<bool>,
     host: State<'_, HostHistoryStore>,
     ws_relay: State<'_, Arc<crate::web::WsRelaySink>>,
     acp: State<'_, Arc<crate::acp::AcpManager>>,
 ) -> Result<IpcResult<bool>, String> {
     let log_session_id = crate::logging::redact_session_id(&session_id);
     log::info!("[acp-history] delete start session_id={}", log_session_id);
+    // #2529: the empty-chat discard, the same host check `delete_session`
+    // makes with `onlyIfEmpty`. A chat that has messages is kept and reported
+    // with its own code.
+    if only_if_empty == Some(true) {
+        if let Some(persistence) = &host.0 {
+            match acp
+                .delete_persisted_session_if_empty(persistence, &session_id)
+                .await
+            {
+                Ok(crate::acp::manager::EmptyChatDiscard::Kept) => {
+                    return Ok(IpcResult::error(
+                        "the chat has messages".to_string(),
+                        "ACP_HISTORY_NOT_EMPTY",
+                    ));
+                }
+                Ok(crate::acp::manager::EmptyChatDiscard::Deleted) => {
+                    ws_relay.inner().forget_chat_activity(&session_id);
+                    crate::web::watch::publish_chat_history(
+                        ws_relay.inner(),
+                        &[session_id.as_str()],
+                    );
+                    log::info!("[acp-history] empty chat deleted session_id={}", log_session_id);
+                    return Ok(IpcResult::success(true));
+                }
+                // Absent: the plain delete below reports it.
+                Err(crate::acp::SessionPersistenceError::SessionNotFound) => {}
+                Err(error) => {
+                    log::error!(
+                        "[acp-history] empty-chat delete failure session_id={} error={}",
+                        log_session_id,
+                        error
+                    );
+                    return Ok(IpcResult::error(
+                        error.to_string(),
+                        "ACP_HISTORY_DELETE_FAILED",
+                    ));
+                }
+            }
+        }
+    }
     match &host.0 {
         Some(persistence) => match acp.delete_persisted_session(persistence, &session_id).await {
             Ok(()) => {

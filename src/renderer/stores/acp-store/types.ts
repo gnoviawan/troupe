@@ -43,6 +43,7 @@ import type {
   ModeUpdateEvent,
   PermissionOption,
   PermissionRequestEvent,
+  PermissionResolvedEvent,
   PlanEntry,
   PlanUpdateEvent,
   ProbeStatus,
@@ -1175,6 +1176,7 @@ export interface AcpState {
   _onSessionInfoUpdate: (e: SessionInfoUpdateEvent) => void
   _onUsageUpdate: (e: UsageUpdateEvent) => void
   _onPermissionRequest: (e: PermissionRequestEvent, eventSeq?: number) => void
+  _onPermissionResolved: (e: PermissionResolvedEvent) => void
   _onQuestionRequest: (e: AskUserQuestionEvent, eventSeq?: number) => void
   _onQuestionCancelled: (e: QuestionCancelledEvent) => void
   _onElicitationRequest: (e: ElicitationRequestEvent, eventSeq?: number) => void

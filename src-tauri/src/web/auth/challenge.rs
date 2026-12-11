@@ -2,8 +2,11 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use subtle::ConstantTimeEq;
+use crate::web::capabilities::WriteFlags;
+use crate::web::host_policy::RemotePolicy;
 use super::{identity::HostIdentity, registry::{Access, Approval, Credential, Device, DeviceOrigin, DeviceRegistry}, principal::RemoteAuth, WebAuthToken};
 use troupe_protocol::ws::{AuthDevice, AuthHost, DeviceAccess, DeviceApproval, DeviceAuthCapabilities, DeviceAuthenticateReply};
 
@@ -44,26 +47,69 @@ pub struct Challenge {
     host: HostIdentity,
     auth: std::sync::Arc<RemoteAuth>,
     carrier: String,
-    peer: String,
+    rate_peer: String,
+    write_peer: SocketAddr,
+    write_flags: WriteFlags,
     nonce: String,
     expires: u64,
     consumed: bool,
-    policy_override: Option<super::super::host_policy::RemotePolicy>,
+    policy: RemotePolicy,
 }
 impl Challenge {
+    #[cfg(test)]
     pub fn new(dir: PathBuf, carrier: &str) -> Result<Self, Error> {
-        Self::new_for_peer(dir, carrier, "unknown")
+        // Fail closed: the default write peer is a non-loopback TEST-NET-1
+        // address, so `redeem_pairing` caps FullControl grants to view-only.
+        // Tests that need a write-capable redemption opt in explicitly via
+        // `new_for_peer` with a loopback peer.
+        Self::new_for_peer(
+            dir,
+            carrier,
+            "unknown",
+            SocketAddr::from(([192, 0, 2, 1], 0)),
+            WriteFlags {
+                allow_remote_writes: false,
+                shared_live_writes_denied: false,
+            },
+            crate::web::host_policy::current(),
+        )
     }
 
-    pub fn new_for_peer(dir: PathBuf, carrier: &str, peer: impl Into<String>) -> Result<Self, Error> {
+    pub fn new_for_peer(
+        dir: PathBuf,
+        carrier: &str,
+        rate_peer: impl Into<String>,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
+        policy: RemotePolicy,
+    ) -> Result<Self, Error> {
         let auth = RemoteAuth::shared(dir.clone()).map_err(|_| Error::Unavailable)?;
         let host = auth.host().clone();
         let mut bytes = [0; 32];
         getrandom::getrandom(&mut bytes).map_err(|_| Error::Unavailable)?;
-        Ok(Self { host, auth, carrier: carrier.into(), peer: peer.into(), nonce: B64.encode(bytes), expires: now() + 30_000, consumed: false, policy_override: None })
+        Ok(Self {
+            host,
+            auth,
+            carrier: carrier.into(),
+            rate_peer: rate_peer.into(),
+            write_peer,
+            write_flags,
+            nonce: B64.encode(bytes),
+            expires: now() + 30_000,
+            consumed: false,
+            policy,
+        })
     }
-    pub(crate) fn http(dir: PathBuf, nonce: String, expires: u64) -> Result<Self, Error> {
-        let mut challenge = Self::new(dir, "http")?;
+    pub(crate) fn http(
+        dir: PathBuf,
+        nonce: String,
+        expires: u64,
+        write_peer: SocketAddr,
+        write_flags: WriteFlags,
+        policy: RemotePolicy,
+    ) -> Result<Self, Error> {
+        let mut challenge =
+            Self::new_for_peer(dir, "http", "unknown", write_peer, write_flags, policy)?;
         challenge.nonce = nonce;
         challenge.expires = expires;
         Ok(challenge)
@@ -74,8 +120,8 @@ impl Challenge {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_policy_for_test(mut self, policy: super::super::host_policy::RemotePolicy) -> Self {
-        self.policy_override = Some(policy);
+    pub(crate) fn with_policy_for_test(mut self, policy: RemotePolicy) -> Self {
+        self.policy = policy;
         self
     }
 
@@ -190,9 +236,10 @@ impl Challenge {
             key,
             p["name"].as_str(),
             p["platform"].as_str(),
+            p["deviceId"].as_str(),
             access,
             time,
-            self.policy_override.unwrap_or_else(crate::web::host_policy::current),
+            self.policy,
         )?;
         log::info!("Remote legacy token challenge accepted");
         Ok((enrollment.device, enrollment.credential, enrollment.created))
@@ -211,9 +258,11 @@ impl Challenge {
             key,
             p["name"].as_str(),
             p["platform"].as_str(),
-            &self.peer,
+            &self.rate_peer,
+            self.write_peer,
+            self.write_flags,
             time,
-            self.policy_override.unwrap_or_else(crate::web::host_policy::current),
+            self.policy,
         )?;
         log::info!("Remote pairing redemption accepted");
         Ok((redemption.device, redemption.credential, redemption.approval_code, redemption.recovered))

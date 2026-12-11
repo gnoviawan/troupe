@@ -1,4 +1,5 @@
 use super::*;
+use rune::{Env, Runtime};
 
 #[test]
 fn project_colours_follow_their_names_and_fall_back_to_gray() {
@@ -9,7 +10,99 @@ fn project_colours_follow_their_names_and_fall_back_to_gray() {
 }
 
 #[test]
+fn an_offline_lamp_is_a_retry_button() {
+    fn view(_: &(), _: &mut rune::Cx<()>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        connection_lamp(
+            t,
+            LampTone::Offline,
+            "Host offline".into(),
+            "Host offline. Select to retry.".into(),
+            true,
+        )
+    }
+    let mut rt = Runtime::new((), view, (80.0, 80.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let lamp = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("connection-lamp"))
+        .expect("the connection lamp");
+    assert_eq!(lamp.role, "button");
+    assert_eq!(lamp.label.as_deref(), Some("Host offline. Select to retry."));
+}
+
+#[test]
 fn the_mark_is_a_square_icon() {
     assert_eq!(TROUPE_MARK.view, 569.0);
     assert!(TROUPE_MARK.body.contains("currentColor"));
+}
+
+/// The launcher question in a pane `width` wide, inset 20 px a side as both launchers inset it
+/// (`px-5`): its presented rect.
+fn question_at(width: f32, project: &str) -> [f32; 4] {
+    fn view(project: &String, _: &mut rune::Cx<String>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        rune::col().w_full().h_full().px(20.0).child(launcher_heading(t, project))
+    }
+    let mut rt = rune::Runtime::new(project.to_owned(), view, (width, 640.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.elements().into_iter().find(|e| e.role == "heading").expect("the launcher question").rect
+}
+
+/// `break-words text-center`: on a 320 px phone the question wraps onto a second centred line
+/// inside the pane's inset instead of running past the screen's edges.
+#[test]
+fn the_launcher_question_wraps_inside_a_320_px_phone() {
+    let narrow = question_at(320.0, "alpha");
+    assert_eq!(narrow[3], 56.0, "two 28 px lines at 320 px: {narrow:?}");
+    assert!(narrow[0] >= 20.0 && narrow[0] + narrow[2] <= 300.0, "inside the 20 px inset: {narrow:?}");
+    let long = question_at(320.0, "a-project-name-with-no-spaces-at-all");
+    assert!(long[0] + long[2] <= 300.0 && long[3] >= 84.0, "a long name breaks inside the word: {long:?}");
+    let wide = question_at(1280.0, "alpha");
+    assert_eq!(wide[3], 28.0, "one line on a desktop pane: {wide:?}");
+}
+
+fn header_rects(collapsed: bool, lights: f32) -> Vec<(String, [f32; 4])> {
+    fn view(&(collapsed, lights): &(bool, f32), _: &mut rune::Cx<(bool, f32)>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        let toggle = (!collapsed).then(|| rune::el().key("toggle").w(28.0).h(28.0));
+        rail_header(t, collapsed, toggle, lights)
+    }
+    let mut rt = Runtime::new((collapsed, lights), view, (248.0, TOP_ROW), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.elements().into_iter().filter_map(|e| e.key.map(|k| (k.to_string(), e.rect))).collect()
+}
+
+fn rect_of(rects: &[(String, [f32; 4])], key: &str) -> Option<[f32; 4]> {
+    rects.iter().find(|(k, _)| k == key).map(|(_, r)| *r)
+}
+
+#[test]
+fn the_expanded_header_puts_the_mark_clear_of_the_traffic_lights() {
+    // macOS 26: three 14 pt lights on a 23 pt pitch from x = 22 end at x = 82.
+    let rects = header_rects(false, 82.0);
+    assert_eq!(rect_of(&rects, "rail-traffic-lights"), Some([0.0, 0.0, 86.0, 44.0]));
+    let mark = rect_of(&rects, "rail-header-mark").expect("the mark");
+    assert_eq!(mark[0], 86.0, "4 pt after the lights");
+    assert_eq!(mark[2], 28.0);
+    let toggle = rect_of(&rects, "toggle").expect("the toggle");
+    assert_eq!(toggle[0] + toggle[2], 248.0 - 16.0, "the toggle keeps its 16 pt from the edge");
+}
+
+#[test]
+fn without_traffic_lights_or_collapsed_the_mark_centres_on_the_icon_column() {
+    for (collapsed, lights) in [(false, 0.0), (true, 0.0), (true, 82.0)] {
+        let rects = header_rects(collapsed, lights);
+        assert_eq!(rect_of(&rects, "rail-traffic-lights"), None);
+        let mark = rect_of(&rects, "rail-header-mark").expect("the mark");
+        assert_eq!([mark[0], mark[2]], [0.0, COLLAPSED_RAIL], "collapsed {collapsed}, lights {lights}");
+    }
+}
+
+#[test]
+fn the_traffic_lights_centre_on_the_top_row() {
+    assert_eq!(TRAFFIC_LIGHTS.1 + 14.0 / 2.0, TOP_ROW / 2.0);
+    assert_eq!(mac_titlebar().traffic_lights_origin(), Some(TRAFFIC_LIGHTS));
+    assert_eq!(mac_titlebar().height(), TOP_ROW);
 }

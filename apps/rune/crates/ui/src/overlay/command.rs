@@ -110,22 +110,14 @@ impl<'a> Command<'a> {
             .placeholder(self.placeholder.clone(), c.muted_foreground)
             .color(c.foreground)
             .single_line()
+            .align_y(rune::Align::Center)
             .grow(1.0)
             .no_focus_ring();
         if let Some(h) = self.edit_handler {
             field = h(field);
         }
-        let band = row()
-            .key("band")
-            .w_full()
-            .h(band + 1.0)
-            .px(12.0)
-            .pb(1.0)
-            .items_center()
-            .gap(8.0)
-            .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-            .child(icon(search, glyph).color(c.foreground).opacity(0.5).a11y_hidden())
-            .child(field);
+        // `CommandInput`'s `BAND_FOCUS_CLASS`: the hairline turns `focus-ring` while the field has focus.
+        let band = crate::base::panel_styles::focus_band(t, "band", band + 1.0, 12.0, vec![icon(search, glyph).color(c.foreground).opacity(0.5).a11y_hidden(), field]);
         let mut list = col().key("list").role("listbox").label("Suggestions").focus_group().w_full().items_stretch();
         let mut any = false;
         for (g, (heading, items)) in self.groups.into_iter().enumerate() {
@@ -204,7 +196,7 @@ impl<'a> Command<'a> {
             .border(1.0, c.border)
             .clip_rounded(16.0)
             .child(self.shell(t, true));
-        let card = close.modal(shadows(card, &t.shadows.elevation_lg));
+        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim(format!("{key}-scrim"), c.overlay.alpha(0.9)));
         layer.push(col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));
     }

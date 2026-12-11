@@ -42,7 +42,7 @@ fn square(t: &'static Tokens) -> El {
 /// then "···" when some do not fit. Resting on the list opens the chat peek.
 pub(crate) fn collapsed_chats(s: &State, t: &'static Tokens, project: &Project, chats: &[&Chat], still: bool) -> El {
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(&project.id);
     let hidden = hidden_count(chats.len(), pinned);
     let pid = project.id.clone();
@@ -95,7 +95,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
     if let Some(dot) = shell::chat_status_dot(t, facts.state, still) {
         boxed = boxed.child(dot);
     }
-    let (hover_id, open_id, menu_id) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone());
+    let (hover_id, open_id, menu_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone());
     let icon_row = square(t)
         .key(format!("rail-chat-{}", chat.session_id))
         .label(crate::rail_live_view::chat_label(chat, &facts))
@@ -114,7 +114,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
             // A chat opened from the collapsed rail closes its peek, as the peek's rows do.
             s.rail.peek.close();
         })
-        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_id, at));
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_chat_menu(&menu_row, at));
     let icon_row = if open { ui::paint::shadows(icon_row, &t.shadows.rail_keycap_shadow) } else { icon_row };
     crate::rail_drag::draggable(s, chat, false, icon_row)
 }
@@ -196,7 +196,8 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     match dragged_from.as_ref().or(s.rail.peek.shown()) {
         Some(Target::Chats(id)) => {
             let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
-            let chats = s.rail_project_chats(project);
+            let folded = s.rail_project_chats(project);
+            let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
             let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
             if chats.is_empty() || hidden {
                 return;
@@ -205,7 +206,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let panel = panel(t, "rail-chat-peek", project)
                 .child(panel_project_row(s, t, project, trail))
                 .children(crate::rail_view::chat_list(s, t, &project.id, chats, true, true));
-            layer.push(if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
+            crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
         }
         Some(Target::Card(id)) => {
             let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
@@ -232,7 +233,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         .single_line(),
                 );
             }
-            layer.push(panel(t, "rail-project-card", project).child(panel_project_row(s, t, project, trail)));
+            crate::view::push_floating(layer, panel(t, "rail-project-card", project).child(panel_project_row(s, t, project, trail)));
         }
         None => {}
     }

@@ -129,6 +129,8 @@ pub struct WorktreesUi {
     pub offline: bool,
     /// Each launcher's Workspace pick, by project.
     pub picks: crate::worktree_launch::Picks,
+    /// Empty chats' working-copy picks, by session (`useChatStartPickStore`).
+    pub start_picks: crate::chat_start_pick::StartPicks,
     /// A launch's worktree being made.
     pub launch: Option<crate::worktree_launch::LaunchCreate>,
     /// The progress card a chat launched into a new worktree shows, by session.
@@ -138,6 +140,11 @@ pub struct WorktreesUi {
     /// Launchers waiting for their agent's saved picks to restore the worktree choice: project
     /// to config.
     pub restore_waiting: BTreeMap<String, String>,
+    /// Empty chats whose first send makes a worktree and waits for their project's branch
+    /// list, by session, with what the Send captured.
+    pub start_waiting: BTreeMap<String, crate::chat_start_pick::StartWaiting>,
+    /// The empty chat whose waiting send is running again: it does not wait twice.
+    pub start_resuming: Option<String>,
 }
 
 fn epoch_ms() -> f64 {

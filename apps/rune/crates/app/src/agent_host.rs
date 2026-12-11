@@ -40,6 +40,11 @@ impl State {
                 WsRequestType::RespondElicitation,
                 json!({ "agentId": agent_id, "requestId": request_id, "action": action }),
             ),
+            Effect::Logout { agent_id } => (WsRequestType::LogoutAgent, json!({ "agentId": agent_id })),
+            Effect::AnswerBrowserConsent { request_id, option_id, agent_id, .. } => (
+                WsRequestType::RespondPermission,
+                json!({ "agentId": agent_id, "requestId": request_id, "optionId": option_id }),
+            ),
             Effect::Authenticate { agent_id, method_id, input, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "methodId": method_id });
                 for (key, value) in input.as_ref().and_then(Value::as_object).into_iter().flatten() {
@@ -172,6 +177,7 @@ impl State {
                     && self.settle_delete(session_id)
                 {
                     self.chats.remove(session_id);
+                    self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }
                 self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null)));

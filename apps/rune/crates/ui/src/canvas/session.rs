@@ -156,6 +156,8 @@ pub(super) enum Waiter {
     MarkSaved,
     /// A fire-and-forget host call (`host.file`, `host.theme`, `host.locale`).
     Fire(&'static str),
+    /// A call this window made itself ([`Canvases::local_call`](super::Canvases::local_call)).
+    Local { tag: u64 },
 }
 
 pub struct Session {

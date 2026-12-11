@@ -228,7 +228,7 @@ fn jump_button<S: 'static>(t: &Tokens, key: &str, target: String) -> El {
         .fill(c.background)
         .focusable(true)
         .child(icon(&i::ARROW_DOWN, 13.0).color(c.muted_foreground).a11y_hidden())
-        .on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
+        .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
     shadows(button, &t.shadows.shadow_control).pin(None, None, Some(6.0), Some(6.0))
 }
 

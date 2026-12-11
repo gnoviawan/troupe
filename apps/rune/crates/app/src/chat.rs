@@ -27,6 +27,15 @@ fn is_turn_in_progress(e: &WsError) -> bool {
     e.code == "rate_limited" || e.message.contains("ACP_TURN_IN_PROGRESS")
 }
 
+/// `isOutcomeUncertainError`: the socket dropped, timed out, or halted before
+/// the reply, or the host no longer knows the outcome. The turn stays open.
+fn is_outcome_uncertain(e: &WsError) -> bool {
+    matches!(
+        e.code.as_str(),
+        "closed" | "timeout" | "agent_crashed" | "unauthorized" | "outcome_unknown" | "command_in_progress"
+    )
+}
+
 /// The table Download menu the app has open: the table payload plus the chat whose button
 /// opened it, so a chat switch lets it go.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +90,9 @@ pub struct ChatUi {
     /// The chat sessions the last view build drew a body for (`chat_view::tab_body` fills it,
     /// `view` clears it first), so the subagent tick follows what is on screen.
     pub(crate) drawn: std::cell::RefCell<Vec<String>>,
+    /// Where each chat that showed its start screen stands in the first-send morph
+    /// (`chat-start-morph.tsx`).
+    pub(crate) start_morph: std::cell::RefCell<BTreeMap<String, crate::chat_start::Morph>>,
     /// The Changes panels: which is open, Discard all, the seen dots.
     pub changes: crate::chat_changes::ChatChanges,
     /// The transcript's selection that "Add to context" would add.
@@ -95,6 +107,10 @@ pub struct ChatUi {
     pub(crate) deferred: Vec<Event>,
     /// Busy-queue retries the model asked for: (due on the frame clock, session, generation).
     retries: Vec<(f64, String, u64)>,
+    /// Prompt resends the model asked for: (due on the frame clock, session, generation).
+    prompt_resends: Vec<(f64, String, u64)>,
+    /// Factory key reads in flight (`ReadFactoryKeyStatus`). One HTTP reply answers every one.
+    pub(crate) factory_key: Vec<model::acp::Effect>,
     /// One-shot timers the model started (`StartOneShotTimer`): (due on the frame clock, the
     /// effect `OneShotTimerDue` hands back).
     pub(crate) oneshot_timers: Vec<(f64, Effect)>,
@@ -111,6 +127,8 @@ pub struct ChatUi {
     pub(crate) pending_arm: std::collections::BTreeMap<String, (String, f64)>,
     /// Pictures for images in replies; set up with the app's waker.
     pub images: Option<std::rc::Rc<crate::chat_images::ChatImages>>,
+    /// Inline video and audio. Shared so a view can read a clip without borrowing the state.
+    pub clips: std::rc::Rc<crate::chat_clips::ChatClips>,
     /// Link-chip previews for this renderer session.
     pub previews: std::rc::Rc<std::cell::RefCell<model::link_previews::LinkPreviews>>,
     /// Bare links reported by rendered rows, scanned once per message version.
@@ -136,6 +154,7 @@ fn action(kind: WsEventType) -> Option<&'static str> {
         WsEventType::ModelsUpdate => "_onModelsUpdate",
         WsEventType::ConfigOptionsUpdate => "_onConfigOptionsUpdate",
         WsEventType::PermissionRequest => "_onPermissionRequest",
+        WsEventType::PermissionResolved => "_onPermissionResolved",
         WsEventType::QuestionRequest => "_onQuestionRequest",
         WsEventType::QuestionCancelled => "_onQuestionCancelled",
         WsEventType::ElicitationRequest => "_onElicitationRequest",
@@ -274,7 +293,7 @@ impl State {
             last_error_code: None,
             last_error_data: None,
             background_commands: None,
-            rest: ["cwd", "projectId"]
+            rest: ["cwd", "projectId", "kind", "worktreePath", "worktreeBranch"]
                 .into_iter()
                 .filter_map(|k| Some((k.to_owned(), meta.get(k).filter(|v| !v.is_null())?.clone())))
                 .collect(),
@@ -329,7 +348,7 @@ impl State {
             let ns = meta.get("stableAgentNamespace").and_then(Value::as_str)?;
             ns.strip_prefix("config:").map(|id| json!(id))
         });
-        for (key, value) in [("agentConfigId", config), ("projectId", meta.get("projectId").cloned()), ("cwd", meta.get("cwd").cloned())] {
+        for (key, value) in [("agentConfigId", config), ("projectId", meta.get("projectId").cloned()), ("cwd", meta.get("cwd").cloned()), ("kind", meta.get("kind").cloned())] {
             if let Some(value) = value.filter(|v| !v.is_null()) {
                 entry.entry(key).or_insert(value);
             }
@@ -358,6 +377,8 @@ impl State {
                 "cwd": launch.cwd,
                 "projectId": launch.project_id,
                 "agentConfigId": launch.config_id,
+                "worktreePath": launch.worktree.as_ref().map(|w| &w.path),
+                "worktreeBranch": launch.worktree.as_ref().map(|w| &w.branch),
             })
         };
         self.install_chat(session_id, meta);
@@ -371,7 +392,7 @@ impl State {
         self.follow_session(session_id);
     }
 
-    fn install_chat(&mut self, session_id: &str, meta: Value) {
+    pub(crate) fn install_chat(&mut self, session_id: &str, meta: Value) {
         self.chat.requested.insert(session_id.to_owned());
         let payload = json!({ "messages": [], "toolCalls": [], "metadata": meta });
         self.chat_payload(session_id.to_owned(), Ok(Some(payload)));
@@ -421,7 +442,9 @@ impl State {
                     _ => log::info!("[{source}] {message}"),
                 },
                 Effect::EndTurn(end) => self.chat.deferred.push(Event::TurnEnd(end)),
-                Effect::PersistSession { .. } => {}
+                Effect::PersistSession { session_id } => {
+                    self.persist_offline_cached_chat(&session_id);
+                }
                 Effect::DispatchPrompt { agent_id, session_id, turn_id, blocks, display_blocks } => {
                     self.follow_oneshot_session(&session_id);
                     if let Some(notice) = self.composer.limits.notice_send.as_mut() {
@@ -444,6 +467,10 @@ impl State {
                     if crate::chat_restore::is_request(request) =>
                 {
                     self.run_restore_effect(effect);
+                }
+                Effect::ActionResolved { request, value } if self.is_bug_draft(request) => self.bug_draft_resolved(&value),
+                Effect::ActionRejected { request: Some(request), .. } if self.is_bug_draft(request) => {
+                    self.bug_draft_failed();
                 }
                 Effect::ActionResolved { request, value } if self.is_generation(request) => self.git_generation_resolved(&value),
                 Effect::ActionRejected { message, request: Some(request) } if self.is_generation(request) => {
@@ -475,6 +502,9 @@ impl State {
                 Effect::RetryQueueAfter { session_id, delay_ms, generation } => {
                     self.chat.retries.push((self.now + delay_ms / 1000.0, session_id, generation));
                 }
+                Effect::PromptResendAfter { session_id, delay_ms, generation } => {
+                    self.chat.prompt_resends.push((self.now + delay_ms / 1000.0, session_id, generation));
+                }
                 Effect::Answer(answer) => self.send_answer(answer),
                 Effect::PersistComposerOptions { config_id, patch } => self.save_picks(config_id, patch),
                 Effect::PublishBrowserPolicyChange { payload } => {
@@ -498,7 +528,8 @@ impl State {
                 Effect::ActionResolved { request, .. } if self.is_resume(request) => self.resume_settled(request),
                 other => {
                     if let Some(other) = self
-                        .run_control(other)
+                        .run_session_effect(other)
+                        .and_then(|other| self.run_control(other))
                         .and_then(|other| self.run_agent_command(other))
                         .and_then(|other| self.run_history_effect(other))
                         .and_then(|other| self.run_mcp_effect(other))
@@ -519,6 +550,10 @@ impl State {
         let outcome = match result {
             Ok(reply) => DispatchOutcome::Answered(reply.unwrap_or(Value::Null)),
             Err(e) if is_turn_in_progress(&e) => DispatchOutcome::Busy,
+            Err(e) if is_outcome_uncertain(&e) => {
+                log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code);
+                DispatchOutcome::Uncertain { message: e.message, outcome_unknown: e.code == "outcome_unknown" }
+            }
             Err(e) => {
                 log::warn!("[chat] the prompt for {session_id} was refused: {}: {}", e.code, e.message);
                 let agent_dead = AGENT_DEAD.iter().any(|m| e.message.contains(m));
@@ -537,12 +572,18 @@ impl State {
         let (due, waiting): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.chat.retries).into_iter().partition(|r| r.0 <= now);
         self.chat.retries = waiting;
+        let (resends, waiting_resends): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.chat.prompt_resends).into_iter().partition(|r| r.0 <= now);
+        self.chat.prompt_resends = waiting_resends;
         let (timers, later): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.chat.oneshot_timers).into_iter().partition(|t| t.0 <= now);
         self.chat.oneshot_timers = later;
-        let fired = !due.is_empty() || !timers.is_empty();
+        let fired = !due.is_empty() || !resends.is_empty() || !timers.is_empty();
         for (_, session_id, generation) in due {
             self.acp_step(Event::QueueRetryDue(session_id, generation));
+        }
+        for (_, session_id, generation) in resends {
+            self.acp_step(Event::PromptResendDue(session_id, generation));
         }
         for (_, timer) in timers {
             self.acp_step(Event::OneShotTimerDue(timer));
@@ -550,7 +591,12 @@ impl State {
         self.sweep_oneshot_sessions();
         let (restore_fired, next_restore) = self.restore_tick(now);
         let next_retry = self.chat.retries.iter().map(|r| r.0);
-        let next = next_retry.chain(self.chat.oneshot_timers.iter().map(|t| t.0)).chain(next_restore).reduce(f64::min);
+        let next_resend = self.chat.prompt_resends.iter().map(|r| r.0);
+        let next = next_retry
+            .chain(next_resend)
+            .chain(self.chat.oneshot_timers.iter().map(|t| t.0))
+            .chain(next_restore)
+            .reduce(f64::min);
         (fired || restore_fired, next)
     }
 
@@ -643,11 +689,13 @@ impl State {
 
     /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
     /// closes when that chat is no longer the one shown, and a table whose overlay went some
-    /// other way is let go.
-    pub(crate) fn table_zoom_tick(&mut self) {
+    /// other way is let go. True when a Download menu or the full-window table closed, so the
+    /// poll repaints. A clear that does not mark the poll leaves the menu up until the next
+    /// dirty frame (#2479).
+    pub(crate) fn table_zoom_tick(&mut self) -> bool {
         let zoom_open = self.overlays.is_open(ui::markdown::TABLE_ZOOM);
         if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() {
-            return;
+            return false;
         }
         // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
         let shown = match &self.new_chat.quick {
@@ -657,19 +705,25 @@ impl State {
             },
             None => crate::view::active_chat_session(self),
         };
+        let mut changed = false;
         if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+            log::info!("[chat] table download menu closed: its chat is no longer shown");
             self.chat.table_download = None;
+            changed = true;
         }
         if !zoom_open {
             if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
                 self.table_zoom_closed();
+                changed = true;
             }
-            return;
+            return changed;
         }
         if self.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window table closed: its chat is no longer shown");
             self.close_table_zoom();
+            changed = true;
         }
+        changed
     }
 }
 

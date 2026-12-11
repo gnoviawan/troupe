@@ -7,9 +7,12 @@ mod group;
 #[cfg(test)]
 #[path = "notice_tests.rs"]
 mod notice_tests;
+#[cfg(test)]
+#[path = "filter_tests.rs"]
+mod filter_tests;
 pub mod pages;
 
-pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, page, section, split, split_heading, split_row};
+pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_heading, split_row};
 
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -92,7 +95,7 @@ fn inline_setting(t: &Tokens, key: &str, label: &str, description: &str, control
     if let Some(control) = control {
         r = r.child(row().key("control").gap(8.0).items_center().child(control));
     }
-    r
+    mark(t, key, r)
 }
 
 /// `SettingsRow` in a narrow column (below 35rem): the label and help, then the control on its
@@ -103,7 +106,7 @@ pub fn setting_stacked(t: &Tokens, key: &str, label: &str, description: &str, co
     if !description.is_empty() {
         words = words.child(text(description).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
     }
-    col()
+    let r = col()
         .key(key.to_owned())
         .role("group")
         .label(label.to_owned())
@@ -113,7 +116,10 @@ pub fn setting_stacked(t: &Tokens, key: &str, label: &str, description: &str, co
         .gap(10.0)
         .items_stretch()
         .child(words)
-        .child(row().key("control").w_full().gap(8.0).items_center().child(control))
+        // `min_w(0)` lets a wrapping control stay inside the card. The default minimum is
+        // the control's content width, which is wider than a narrow card.
+        .child(row().key("control").w_full().min_w(0.0).gap(8.0).items_center().child(control));
+    mark(t, key, r)
 }
 
 /// `SettingsSwitchRow`: a setting whose control is a switch named by its label. The caller adds
@@ -222,6 +228,11 @@ pub enum Tone {
 
 /// `SettingsNotice` in `tone`: the tone's edge, wash and glyph.
 pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
+    toned_notice_with(t, key, tone, body, None)
+}
+
+/// [`toned_notice`] with its `action`, a button that resolves it, centred at the right.
+pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
     let c = &t.colors;
     let (glyph, ink, edge, wash) = match tone {
         Tone::Info => ("Info", c.muted_foreground, c.border, c.foreground.alpha(0.03)),
@@ -250,6 +261,7 @@ pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
+        .children(action.map(|a| row().key("action").self_center().child(a)))
 }
 
 /// `SettingsEmptyState`: an icon, what goes here, one line on what it is for, and the button
@@ -293,7 +305,9 @@ pub fn filter(
     let font = if coarse { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) };
     let field = text_input(edit, font)
         .single_line()
-        .key("input")
+        .align_y(rune::Align::Center)
+        // Unique per filter, so the text field menu refocuses this field and not another.
+        .key(format!("{key}-input"))
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -303,13 +317,15 @@ pub fn filter(
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)
         .fill(c.muted)
-        .focus_ring(2.0, -1.0, c.focus_ring);
+        // `FOCUS_RING_CLASS` is `focus-visible:`, which a text field matches on any focus.
+        .focus_within_ring(2.0, -1.0, c.focus_ring);
     let search = theme::icons::named("Search").expect("bundled icon");
     let mut out = row()
         .key(key.to_owned())
         .min_w(0.0)
         .child(wire_input(field))
-        .child(icon(search, 14.0).color(c.muted_foreground).pin(Some(10.0), None, Some(if coarse { 15.0 } else { 9.0 }), None).a11y_hidden());
+        // `left-2.5 top-1/2 -translate-y-1/2`: centred in the 32 (44) px field.
+        .child(icon(search, 14.0).key("search-icon").color(c.muted_foreground).pin(Some(10.0), Some(if coarse { 15.0 } else { 9.0 }), None, None).a11y_hidden());
     if !edit.text.is_empty() {
         let x = theme::icons::named("X").expect("bundled icon");
         let side = if coarse { 44.0 } else { 24.0 };

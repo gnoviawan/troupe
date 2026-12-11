@@ -28,6 +28,27 @@ pub enum ScreenshotPurpose {
 
 use super::controls::{FilePick, FindBar};
 
+/// Why a loopback port probe was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeKind {
+    /// Open or navigate once the port accepts a connection.
+    Gate,
+    /// Clear the offline page and load the page once the port accepts one.
+    Recover,
+}
+
+/// One `browser_check_local_port` call. `seq` drops a reply after a newer probe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortProbe {
+    pub tab_id: String,
+    pub url: String,
+    pub host: String,
+    pub port: u16,
+    pub seq: u64,
+    pub notify: bool,
+    pub kind: ProbeKind,
+}
+
 /// Pending `/ws` calls made by the browser pane host.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserWsPending {
@@ -46,6 +67,9 @@ pub enum BrowserWsPending {
     Dialog { tab_id: String },
     FileChooser { tab_id: String },
     LocalServers,
+    /// `browser_check_local_port` before a loopback navigation, or while the
+    /// offline page waits for that port.
+    CheckPort(PortProbe),
     DebugEval {
         tab_id: String,
         expression: String,
@@ -166,6 +190,16 @@ pub struct PaneRuntime {
     pub annotation_next_poll_ms: u64,
     /// Latest applied ruler-guide stream snapshot `(stream, revision)`.
     pub guide_revision: Option<(String, f64)>,
+    /// Bumped by each loopback port probe so an older reply cannot win.
+    pub probe_seq: u64,
+    /// A `browser_check_local_port` call is in flight.
+    pub probe_inflight: bool,
+    /// `State::now` (seconds) when the offline page may probe again.
+    pub next_probe_at: f64,
+    /// The address the host was already showing when the offline page opened.
+    /// A later view of that same address is stale. Any other address is a
+    /// real navigation (Back, a redirect, an agent) and replaces the page.
+    pub stale_host_url: Option<String>,
 }
 
 impl PaneRuntime {
@@ -209,6 +243,10 @@ impl PaneRuntime {
             page_focus_seq: 0,
             annotation_next_poll_ms: 0,
             guide_revision: None,
+            probe_seq: 0,
+            probe_inflight: false,
+            next_probe_at: 0.0,
+            stale_host_url: None,
         }
     }
 }
@@ -238,9 +276,6 @@ pub struct BrowserUi {
     pub(crate) pending_copy_rich: Vec<rune::ClipboardContent>,
     /// External URLs queued to open in the system browser on the next `pump_browsers(tx)`.
     pub(crate) pending_open_url: Vec<String>,
-    /// When (State::now, ms) each consent ticket first showed in a pane strip;
-    /// its answers arm [`controls::CONSENT_ARM_DELAY_MS`] later.
-    pub(crate) consent_shown: BTreeMap<String, f64>,
     /// Embedded panes drawn in the latest `view` pass; `sync_browser_panes` adds them to
     /// the visible set.
     pub(crate) embedded_now: RefCell<BTreeSet<String>>,

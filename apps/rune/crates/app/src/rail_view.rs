@@ -31,13 +31,14 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 /// The rail's body. `toggle` is false in the phone drawer, which has its own close button;
-/// `still` is Reduce Motion.
+/// `still` is Reduce Motion; `lights` is the macOS traffic lights' reach (`shell::rail_header`).
 pub fn body(
     s: &State,
     t: &'static Tokens,
     collapsed: bool,
     still: bool,
     toggle: Option<El>,
+    lights: f32,
     layer: &mut Vec<El>,
 ) -> El {
     let active = s.active_project();
@@ -78,6 +79,7 @@ pub fn body(
                 !has_project,
             )
             .key("rail-automations")
+            .label("Open automations")
             .on_press(|s: &mut State| s.open_automations()),
         );
 
@@ -145,13 +147,19 @@ pub fn body(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(nav)
-        .child(el().h(22.0));
+        .child(nav);
     crate::worktree_switcher::layer(s, t, collapsed, layer);
     crate::rail_peek_view::layer(s, t, layer);
     if collapsed {
-        body = body.child(projects);
+        // The Projects header becomes `RailSectionDivider`, whose 12 px top pad stands in for
+        // 12 of the 22 px over the expanded header, so the project rows keep their y.
+        body = body
+            .child(el().h(10.0))
+            .child(shell::section_divider(t))
+            .child(el().h(2.0))
+            .child(projects);
     } else {
+        body = body.child(el().h(22.0));
         let add = shell::rail_button(
             t,
             &i::PLUS,
@@ -232,12 +240,14 @@ pub fn body(
         .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
     ];
     let footer = if collapsed {
+        // `flex-col-reverse` (`RailFooter`): Settings sits in the bottom corner, the shortcuts
+        // menu on top.
         col()
             .w_full()
             .items_center()
             .gap(6.0)
             .pb(10.0)
-            .children(footer_items)
+            .children(footer_items.into_iter().rev())
     } else {
         row()
             .w_full()
@@ -249,7 +259,7 @@ pub fn body(
     col()
         .w_full()
         .h_full()
-        .child(shell::rail_header(t, collapsed, toggle))
+        .child(shell::rail_header(t, collapsed, toggle, lights))
         .child(body.scroll(rune::ScrollSpec {
             stick_bottom: false,
         }).on_layout_tx(crate::rail_project_drag::watch_rail))
@@ -348,7 +358,8 @@ fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool) -> El {
 fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: bool, still: bool) -> Vec<El> {
     let is_active = s.active_project().is_some_and(|a| a.id == project.id);
     // `useProjectChats`: scoped by the project's worktree pick.
-    let chats: Vec<&Chat> = s.rail_project_chats(project);
+    let folded = s.rail_project_chats(project);
+    let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
     let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
     let id = project.id.clone();
     let menu_id = project.id.clone();
@@ -493,7 +504,8 @@ fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hov
         .child(
             icon(glyph("ChevronRight"), 14.0)
                 .color(c.muted_foreground)
-                .rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .key(format!("project-chats-chevron-{}", project.id))
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
                 .a11y_hidden(),
         )
         .on_press(move |s: &mut State| s.toggle_project_chats(&id));
@@ -583,7 +595,7 @@ pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
 /// project row; `peek` draws the collapsed rail's chat peek, whose keys start `rail-peek-`.
 pub(crate) fn chat_list(s: &State, t: &'static Tokens, key: &str, chats: Vec<&Chat>, nested: bool, peek: bool) -> Vec<El> {
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
     let all = if peek { s.rail.peek.shown_all() || s.rail.drag.peek_shows_all() } else { s.rail.shown_all.contains(key) };
     let hidden = hidden_count(chats.len(), pinned);
@@ -645,12 +657,8 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
     }
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
-    let (hover_id, menu_id, more_id, open_id) = (
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-    );
+    // The menu acts on this row as the list rendered it (folded or not).
+    let (hover_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
         && s.rail.chat.as_deref() == Some(&chat.session_id);
     // The "More actions" button is always there for keyboards and screen readers; it shows,
@@ -669,10 +677,14 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .hover(c.row_hover)
         .opacity(if hovered { 1.0 } else { 0.0 })
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
-        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_id));
+        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let trailing = if hovered {
-        more
+        let mut actions = row().key("rail-chat-actions").gap(4.0).items_center();
+        if let Some(popout) = crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
+            actions = actions.child(popout);
+        }
+        actions.child(more)
     } else {
         el().child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
             .child(more.absolute(0.0, -2.0))
@@ -718,11 +730,14 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(crate::rail_live_view::chat_icon(s, t, chat, surface, 12.0, false))
         .child(
+            // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
+            // ending in "…", so two similar titles stay readable.
             text(chat.label().to_owned())
+                .key("rail-chat-title")
                 .font(sans(12.0, 400.0, 16.0))
                 .color(c.secondary_foreground)
                 .single_line()
-                .truncate()
+                .truncate_fade_width(2.0)
                 .min_w(0.0)
                 .grow(1.0),
         )
@@ -742,7 +757,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
             }
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
-            s.open_chat_menu(&menu_id, at)
+            s.open_chat_menu(&menu_row, at)
         });
     let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     let e = crate::rail_drag::draggable(s, chat, peek, e);

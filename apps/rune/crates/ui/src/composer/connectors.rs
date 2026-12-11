@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, icon, row, text};
+use rune::{El, Image, SurfaceFit, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -12,13 +12,15 @@ use crate::overlay::{Menu, MenuItem, Placement};
 use crate::type_::sans;
 
 /// One MCP server in the menu (`ConnectorRow`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ConnectorRow {
     pub id: String,
     pub name: String,
     pub on: bool,
     /// The probe answered `authRequired`: the row also offers Sign in.
     pub needs_sign_in: bool,
+    /// The host's resolved icon, when it has decoded.
+    pub icon: Option<Image>,
 }
 
 /// What a change does, under the rows (`ConnectorsFootnote`).
@@ -32,7 +34,7 @@ pub enum Footnote {
     ReloadChat { blocked: Option<String> },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Connectors {
     pub rows: Vec<ConnectorRow>,
     pub footnote: Footnote,
@@ -117,21 +119,38 @@ pub fn logo(t: &Tokens, brand: Brand, size: f32) -> El {
     icon(glyph, size).color(t.colors.foreground).a11y_hidden()
 }
 
-/// `ConnectorTile`: a server's logo, else its first letter on a 14-point muted tile.
-fn tile(t: &Tokens, name: &str) -> El {
+/// A server's mark at `size` points: the built-in brand, else the host's icon, else the letter tile.
+pub fn server_mark(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> El {
     if let Some(brand) = brand_of(name) {
-        return logo(t, brand, 14.0);
+        return logo(t, brand, size);
+    }
+    if let Some(image) = icon.filter(|image| image.is_ready() && image.error().is_none()) {
+        return el()
+            .size(size, size)
+            .shrink()
+            .radius(4.0)
+            .a11y_hidden()
+            .pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
     let c = &t.colors;
     let initial = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
     row()
-        .w(14.0)
-        .h(14.0)
+        .w(size)
+        .h(size)
         .center()
         .radius(4.0)
         .fill(c.muted)
         .a11y_hidden()
-        .child(text(initial).font(sans(12.0, 600.0, 14.0)).color(c.muted_foreground))
+        .child(text(initial).font(sans(12.0, 600.0, size)).color(c.muted_foreground))
+}
+
+/// Brand logo or resolved icon, and none when the row would be a letter tile.
+/// A tool-call row keeps the plug glyph in that case.
+pub fn server_logo(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> Option<El> {
+    if brand_of(name).is_none() && icon.filter(|image| image.is_ready() && image.error().is_none()).is_none() {
+        return None;
+    }
+    Some(server_mark(t, name, icon, size))
 }
 
 pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: &OnConnectors<S>, layer: &mut Vec<El>) -> El {
@@ -151,7 +170,9 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
         .hover(c.muted)
         .child(text("Connectors").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
     if !lit.is_empty() {
-        let mut logos = row().gap(6.0).items_center().children(lit.iter().take(MAX_FOOT_LOGOS).map(|r| tile(t, &r.name)));
+        let mut logos = row().gap(6.0).items_center().children(
+            lit.iter().take(MAX_FOOT_LOGOS).map(|r| server_mark(t, &r.name, r.icon.as_ref(), 14.0)),
+        );
         if lit.len() > MAX_FOOT_LOGOS {
             logos = logos.child(text(format!("+{}", lit.len() - MAX_FOOT_LOGOS)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
         }
@@ -176,7 +197,12 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
         menu = menu.label("No connectors yet");
     }
     for r in &model.rows {
-        menu = menu.item(MenuItem::new(r.name.clone()).switch(r.on).on_select(act(ConnectorsAct::Toggle(r.id.clone(), !r.on))));
+        menu = menu.item(
+            MenuItem::new(r.name.clone())
+                .leading(server_mark(t, &r.name, r.icon.as_ref(), 16.0))
+                .switch(r.on)
+                .on_select(act(ConnectorsAct::Toggle(r.id.clone(), !r.on))),
+        );
         if r.needs_sign_in {
             menu = menu.item(MenuItem::new("Needs sign-in").shortcut("Sign in").on_select(act(ConnectorsAct::Manage)));
         }

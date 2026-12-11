@@ -61,6 +61,7 @@ const TAIL_DEEPEN_MAX_LINES: usize = 16_384;
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 mod controls;
+mod cwd;
 mod diff_stat;
 mod imported;
 mod jsonl;
@@ -68,6 +69,7 @@ mod model;
 mod normalize;
 mod session_cache;
 mod sweep;
+mod before_page;
 mod tail_scan;
 mod types;
 mod worktree_branch;
@@ -2808,6 +2810,8 @@ fn continuation_in_scope(
 #[cfg(test)]
 mod continued_from_tests;
 #[cfg(test)]
+mod cwd_tests;
+#[cfg(test)]
 mod diff_stat_tests;
 #[cfg(test)]
 mod model_tests;
@@ -2825,5 +2829,7 @@ mod jsonl_tests;
 mod log_scan_tests;
 #[cfg(test)]
 mod store_hygiene_tests;
+#[cfg(test)]
+mod before_page_tests;
 #[cfg(test)]
 mod tail_scan_tests;

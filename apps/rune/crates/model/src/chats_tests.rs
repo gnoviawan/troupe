@@ -73,3 +73,31 @@ fn a_null_or_placeholder_title_is_not_a_name() {
     let named: Vec<Option<&str>> = chats.iter().map(Chat::named_title).collect();
     assert_eq!(named, [None, None, Some("Fix the login form")]);
 }
+
+#[test]
+fn a_switch_chain_folds_to_its_newest_session() {
+    let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
+        { "sessionId": "b", "projectId": "p", "title": "Untitled Chat", "continuedFrom": "a", "createdAt": 5.0, "lastActivityAt": 30.0 },
+        { "sessionId": "c", "projectId": "p", "title": "Alone", "createdAt": 1.0, "lastActivityAt": 20.0 },
+        { "sessionId": "a", "projectId": "p", "title": "First", "createdAt": 2.0, "lastActivityAt": 40.0 }
+    ]))
+    .unwrap();
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.clone());
+    let ids: Vec<&str> = rows.iter().map(|c| c.session_id.as_str()).collect();
+    assert_eq!(ids, ["b", "c"]);
+    assert_eq!(rows[0].title, "First", "the newest real title of the chain");
+    assert_eq!((rows[0].created_at, rows[0].last_activity_at), (2.0, 40.0));
+    assert_eq!(rows[0].absorbed, ["a"]);
+    assert!(rows[0].shows("a") && rows[0].shows("b") && !rows[0].shows("c"));
+}
+
+#[test]
+fn an_edge_to_an_unlisted_chat_leaves_the_row_alone() {
+    let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
+        { "sessionId": "b", "projectId": "p", "title": "B", "continuedFrom": "gone", "lastActivityAt": 3.0 }
+    ]))
+    .unwrap();
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.clone());
+    assert!(matches!(rows[0], std::borrow::Cow::Borrowed(_)));
+    assert!(rows[0].absorbed.is_empty());
+}

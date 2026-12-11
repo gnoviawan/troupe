@@ -3,6 +3,7 @@
 //! in-pane consent strip (`BrowserConsentStrip`), the page's script dialog
 //! drawn over the viewport, and the file chooser.
 
+use ui::overlay::FieldMenu as _;
 use model::browser::{
     BrowserDialogKind, MAX_BROWSER_ZOOM, MIN_BROWSER_ZOOM, ViewportOrientation, ViewportPreset,
     dialog_title, display_host, find_status, resolve_viewport_dimensions,
@@ -358,6 +359,7 @@ impl State {
         let (prev_id, next_id, close_id) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
         let input = text_input(&find.edit, sans(12.0, 400.0, 18.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(format!("browser-find-input-{tab_id}"))
             .role("searchbox")
             .label("Find in page")
@@ -374,7 +376,7 @@ impl State {
                 let backward = tx.mods().shift;
                 s.browser_find(&submit_id, backward);
             })
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.find.get_or_insert_with(Default::default).edit
             });
@@ -517,7 +519,7 @@ impl State {
                     .truncate(),
             );
         }
-        let armed = self.browser_consent_armed(&request);
+        let armed = self.consent_drawn(crate::consent_host::Surface::Strip, &request);
         let options: Vec<String> = ticket
             .get("options")
             .and_then(Value::as_array)
@@ -541,7 +543,7 @@ impl State {
                     .build(t)
                     .key(format!("browser-consent-strip-{option}"))
                     .px(if phone { 12.0 } else { 8.0 })
-                    .on_press(move |s: &mut State| s.browser_consent_answer(request.clone(), opt.clone()))
+                    .on_press(move |s: &mut State| s.browser_consent_answer(crate::consent_host::Surface::Strip, request.clone(), opt.clone()))
             })
             .collect();
         let body = if phone {
@@ -615,6 +617,7 @@ impl State {
                 card = card.child(
                     text_input(&rt.prompt_edit, sans(13.0, 400.0, 20.0))
                         .single_line()
+                        .align_y(rune::Align::Center)
                         .key(format!("browser-dialog-input-{tab_id}"))
                         .role("textbox")
                         .label("Answer")
@@ -626,7 +629,7 @@ impl State {
                         .border(1.0, c.border)
                         .autofocus()
                         .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_answer_dialog(&submit_id, true))
-                        .on_edit(move |s: &mut State| {
+                        .on_edit_menu(move |s: &mut State| {
                             &mut s.browser.panes.get_mut(&edit_id).expect("browser pane").prompt_edit
                         }),
                 );
@@ -690,6 +693,7 @@ impl State {
             (tab_id.clone(), tab_id.clone(), tab_id.clone(), tab_id.clone(), tab_id.clone());
         let input = text_input(&pick.edit, sans(13.0, 400.0, 20.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key("browser-file-pick-input")
             .role("textbox")
             .label("Files")
@@ -702,7 +706,7 @@ impl State {
             .border(1.0, c.border)
             .autofocus()
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_submit_file_pick(&submit_id))
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.file_pick.as_mut().expect("file chooser open").edit
             });

@@ -198,13 +198,15 @@ impl State {
     /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
-    /// counts as looking at its changes. Returns when it wants to run next.
-    pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
-        self.table_zoom_tick();
-        self.diagram_zoom_tick();
+    /// counts as looking at its changes. Returns whether a table, its Download menu or a
+    /// full-window diagram closed, and when this tick wants to run next.
+    pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
+        let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
         self.skill_index_tick();
         let visible = crate::view::active_chat_session(self);
-        if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
+        // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
+        // `selection_visible` counts it, not only the active pane's tab.
+        if self.chat.selection.held.as_ref().is_some_and(|h| !self.chat.drawn.borrow().iter().any(|d| *d == h.session)) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.chat.selection.drop_held();
         }
@@ -213,17 +215,19 @@ impl State {
         self.chat.changes.first_read_since.retain(|s, _| visible.as_ref() == Some(s));
         if self.status != client::link::Status::Live {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
-        let session = visible?;
+        let Some(session) = visible else {
+            return (changed, None);
+        };
         // A closed chat's agent changes nothing more: no reads, no watch.
         if self.chat.acp.sessions.get(&session).is_none_or(|s| s.status == SessionStatus::Closed) {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
         let Some(cwd) = self.chat_cwd(&session) else {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         };
         let skeleton = self.time_first_read(&session);
         let tools = self.chat.acp.tool_calls.get(&session).map_or(&[][..], Vec::as_slice);
@@ -234,7 +238,7 @@ impl State {
             Some(r) if r.cwd == cwd => {
                 let due = now + REFRESH_DEBOUNCE;
                 self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: Some(due) });
-                return [Some(due), skeleton].into_iter().flatten().reduce(f64::min);
+                return (changed, [Some(due), skeleton].into_iter().flatten().reduce(f64::min));
             }
             _ => true,
         };
@@ -246,7 +250,7 @@ impl State {
             self.mark_changes_seen(&session);
         }
         let due = self.chat.changes.refreshed.get(&session).and_then(|r| r.due);
-        [due, skeleton].into_iter().flatten().reduce(f64::min)
+        (changed, [due, skeleton].into_iter().flatten().reduce(f64::min))
     }
 
     fn refresh_chat_folder(&mut self, session: &str, cwd: &str) {
@@ -415,11 +419,28 @@ impl State {
         self.selection_visible(held) && crate::chat_view::composer_shown(self, &held.session)
     }
 
-    /// Whether the held selection's chat is the one on screen and laid out. Save to Notes
-    /// needs only this: a question card in the composer's place does not stop it.
+    /// Whether the held selection's chat is on screen and laid out: drawn last frame in any
+    /// pane, not only the active one, as React's per-chat `SelectionContextLayer` acts in
+    /// whichever pane holds it. Save to Notes needs only this: a question card in the
+    /// composer's place does not stop it.
     pub(crate) fn selection_visible(&self, held: &Held) -> bool {
-        crate::view::active_chat_session(self).as_deref() == Some(held.session.as_str())
+        self.chat.drawn.borrow().iter().any(|d| *d == held.session)
             && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
+    }
+
+    /// Makes the pane holding `session`'s chat the active one, as a press inside it does: the
+    /// selection bar floats above the panes, so a press on it reaches no pane.
+    pub(crate) fn focus_chat_pane(&mut self, session: &str) {
+        // The pane showing it: the one whose active tab is the chat.
+        let pane = model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| {
+            leaf.tabs.iter().any(|tab| {
+                matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == session)
+                    && leaf.active_tab_id.as_deref() == Some(tab.id())
+            })
+        });
+        if let Some(pane) = pane.map(|leaf| leaf.id.clone()) {
+            self.workspace.focus_pane(&pane);
+        }
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.
@@ -440,11 +461,15 @@ impl State {
         }
         self.chat.selection.drop_held();
         self.chat.selection.hover = false;
+        // The composer takes the keyboard, so its pane becomes the active one.
+        self.focus_chat_pane(&held.session);
         let kind = if held.context.language.is_some() { "code" } else { "text" };
         log::info!("[chat] added a selection context ({kind}, {} chars)", held.context.text.chars().count());
         let pill = Pill::Context { text: held.context.text, language: held.context.language };
         let host = Host::Chat(held.session);
         ui::composer::field::insert_pill_at_caret(&mut self.draft_mut(&host).edit, &pill);
+        // Same as a note pill: the browse must end, or Undo revives it (#2471).
+        self.composer_changed(&host);
         tx.clear_text_selection();
         tx.focus(format!("{}-field", host.key()), true);
         true

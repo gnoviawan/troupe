@@ -1,6 +1,8 @@
 //! One module per base component of `src/renderer/components/ui/`.
 
 pub mod accordion;
+#[cfg(test)]
+mod accordion_tests;
 pub mod badge;
 pub mod bubble;
 pub mod button;

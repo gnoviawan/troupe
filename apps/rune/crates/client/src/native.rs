@@ -18,6 +18,7 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::Value;
 use tungstenite::client::IntoClientRequest;
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
@@ -32,6 +33,8 @@ const READ_SLICE: Duration = Duration::from_millis(5);
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How long one write may block on a peer that stopped reading.
 const WRITE_BUDGET: Duration = Duration::from_secs(10);
+/// The largest frame or message the host may send.
+const MAX_MESSAGE: usize = 1 << 30;
 
 enum Outgoing {
     Text(String),
@@ -204,7 +207,14 @@ fn connect(url: &str, budget: Duration) -> Result<WebSocket<MaybeTlsStream<TcpSt
     } else {
         MaybeTlsStream::Plain(tcp)
     };
-    let (ws, _) = tungstenite::client(request, stream).map_err(|e| e.to_string())?;
+    // tungstenite caps a frame at 16 MiB by default, and the host sends a
+    // large chat's history as one bigger frame. The cap stays finite so a bad
+    // length header fails the socket instead of one huge allocation.
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_MESSAGE))
+        .max_message_size(Some(MAX_MESSAGE));
+    let (ws, _) = tungstenite::client::client_with_config(request, stream, Some(config))
+        .map_err(|e| e.to_string())?;
     let tcp = match ws.get_ref() {
         MaybeTlsStream::Plain(tcp) => tcp,
         MaybeTlsStream::Rustls(tls) => tls.get_ref(),
@@ -490,8 +500,14 @@ pub const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 /// `<img>`: no Troupe credentials, redirects followed, the body capped at
 /// [`MAX_IMAGE_BYTES`]. The bytes on a 2xx, else a network error naming the status.
 pub fn http_get_image(url: &str) -> Result<Vec<u8>, HttpError> {
+    http_get_https(url, MAX_IMAGE_BYTES)
+}
+
+/// `GET url` for an `https:` body, no Troupe credentials, redirects kept on https, capped at
+/// `max_bytes`. A chat video uses the host's video limit.
+pub fn http_get_https(url: &str, max_bytes: u64) -> Result<Vec<u8>, HttpError> {
     if !url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
-        return Err(HttpError::Network("only https images load".into()));
+        return Err(HttpError::Network("only https resources load".into()));
     }
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
@@ -511,9 +527,9 @@ pub fn http_get_image(url: &str) -> Result<Vec<u8>, HttpError> {
     if !(200..300).contains(&status) {
         return Err(HttpError::Network(format!("HTTP {status}")));
     }
-    let bytes = response.body_mut().with_config().limit(MAX_IMAGE_BYTES + 1).read_to_vec().map_err(network)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(HttpError::Network("the image is too large".into()));
+    let bytes = response.body_mut().with_config().limit(max_bytes + 1).read_to_vec().map_err(network)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(HttpError::Network("the response is too large".into()));
     }
     Ok(bytes)
 }

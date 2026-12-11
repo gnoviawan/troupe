@@ -5,7 +5,7 @@ use client::ws::{Command, Output};
 use rune::Runtime;
 use serde_json::{Value, json};
 
-use super::tests::{state_with_agent_tab, state_with_project, stop_agent};
+use super::tests::{accept_local_probe, state_with_agent_tab, state_with_project, stop_agent};
 use crate::State;
 use crate::tests::present;
 
@@ -13,6 +13,7 @@ use crate::tests::present;
 pub(super) fn live_tab() -> (State, String) {
     let mut s = state_with_project();
     s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    accept_local_probe(&mut s, true);
     let call = s
         .sync
         .sent
@@ -260,21 +261,50 @@ fn with_consent(s: &mut State) {
 
 #[test]
 fn consent_strip_hosts_the_ticket_in_the_pane_and_arms_before_answers_count() {
+    use crate::consent_host::Surface;
     let mut s = state_with_agent_tab();
     with_consent(&mut s);
     let tab = "agent-tab-9";
     let (host, _) = s.browser_consent_host().expect("the focused browser tab hosts the strip");
     assert_eq!(host, tab);
-
-    let mut tx = rune::Tx::default();
     s.now = 10.0;
-    s.pump_browsers(&mut tx);
-    s.browser_consent_answer("host:ticket-1".into(), "deny".into());
-    assert!(s.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
+    let mut rt = render(s, (1280.0, 800.0));
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(10.0);
+        s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
+        false
+    });
+    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "too early: ignored");
+    rt.update_if(|s, _| {
+        s.now = 11.0;
+        s.browser_consent_answer(Surface::Chat, "host:ticket-1".into(), "deny".into());
+        false
+    });
+    assert!(rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "no chat card drew it: its arming is not the strip's");
+    rt.update_if(|s, _| {
+        s.browser_consent_answer(Surface::Strip, "host:ticket-1".into(), "deny".into());
+        true
+    });
+    assert!(!rt.state.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
+}
 
-    s.now = 11.0;
-    s.browser_consent_answer("host:ticket-1".into(), "deny".into());
-    assert!(!s.chat.acp.pending_browser_consents.contains_key("host:ticket-1"), "armed: answered");
+#[test]
+fn a_strip_on_a_route_not_drawn_is_not_shown_and_never_arms() {
+    use crate::consent_host::Surface;
+    let mut s = state_with_agent_tab();
+    with_consent(&mut s);
+    s.route = crate::Route::Snapshots;
+    s.now = 10.0;
+    let mut rt = render(s, (1280.0, 800.0));
+    assert!(!present(&rt, "browser-consent-strip-agent-tab-9"), "another route: no strip on screen");
+    rt.update_if(|s, _| {
+        s.consent_arm_tick(10.0);
+        s.now = 11.0;
+        s.consent_arm_tick(11.0);
+        false
+    });
+    assert!(rt.state.browser_consent_host().is_some(), "the workspace still holds the browser tab");
+    assert!(!rt.state.consent_armed(Surface::Strip, "host:ticket-1"), "a strip not drawn counts as not shown");
 }
 
 #[test]
@@ -344,4 +374,36 @@ fn the_answer_carries_the_id_of_the_dialog_the_user_saw() {
     let sent = raw(&s, "browser_tab_dialog");
     assert_eq!(sent.len(), 1);
     assert_eq!((sent[0]["dialogId"].clone(), sent[0]["action"].clone()), (json!(4), json!("accept")));
+}
+
+/// The file chooser dialog is built late in the frame: the text field menu draws after it, so
+/// a right-click on its Files input opens a menu whose rows act on that input.
+#[test]
+fn the_text_field_menu_draws_above_the_file_chooser() {
+    ui::overlay::text_menu::close();
+    let (mut s, tab) = live_tab();
+    s.browser.menu_point = Some((40.0, 60.0));
+    let mut tx = rune::Tx::default();
+    s.browser_context_action(&tab, ui::browser::ContextAction::ChooseFiles, &mut tx);
+    s.browser.panes.get_mut(&tab).unwrap().file_pick.as_mut().unwrap().edit = rune::TextEdit::new("docs/a.pdf");
+    let mut rt = render(s, (1280.0, 800.0));
+    let (x, y) = rt.find("browser-file-pick-input").expect("the Files input");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.role == "menuitem" && e.label.as_deref() == Some("Select All"))
+        .and_then(|e| e.key)
+        .expect("the Select All row");
+    let (x, y) = rt.find(&row).expect("the row on screen");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.064);
+    rt.frame(0.080);
+    let edit = &rt.state.browser.panes[&tab].file_pick.as_ref().expect("the chooser stays open").edit;
+    assert_eq!(edit.range(), (0, 10), "Select All reached the Files input");
+    ui::overlay::text_menu::close();
 }

@@ -821,6 +821,7 @@ type PromptSliceState = Pick<
   | 'answerQuestion'
   | 'respondElicitation'
   | '_onPermissionRequest'
+  | '_onPermissionResolved'
   | '_onQuestionRequest'
   | '_onQuestionCancelled'
   | '_onElicitationRequest'
@@ -1263,10 +1264,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     try {
       await acpApi.respondPermission(pending.agentId, requestId, optionId)
     } catch (err) {
-      // Another connection already answered this ticket, or its turn or session
-      // ended: the request is gone for good, so restoring it would resurrect a
-      // modal nobody can answer. Mirrors the desktop command's idempotent resolve.
-      if (isAlreadyResolved(err)) return
+      // Another connection (or Troupe MCP) already answered this ticket, or
+      // its turn or session ended: keep the card removed (restoring it would
+      // resurrect an unanswerable modal), and propagate so the UI informs the
+      // user instead of pretending their click applied.
+      if (isAlreadyResolved(err)) throw err
       // Restore the entry so the user can retry.
       set((s) => ({ pendingPermissions: { ...s.pendingPermissions, [requestId]: pending } }))
       throw err
@@ -1456,6 +1458,15 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           }
         }
       }
+    })
+  },
+
+  _onPermissionResolved: (e) => {
+    set((s) => {
+      if (!s.pendingPermissions[e.requestId]) return {}
+      const pendingPermissions = { ...s.pendingPermissions }
+      delete pendingPermissions[e.requestId]
+      return { pendingPermissions }
     })
   },
 

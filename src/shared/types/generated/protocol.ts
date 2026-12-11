@@ -251,6 +251,12 @@ export type ChatTurnEnd = {
  * deleted and `false` when it was already absent.
  */
 export type DeleteSessionPayload = {
+  /**
+   * Delete only a chat with no messages yet (the empty-chat discard after a
+   * first-send restart). A chat another client has sent to stays, and the
+   * reply is `{ "deleted": false, "kept": true }`.
+   */
+  onlyIfEmpty?: boolean
   sessionId: string
 }
 
@@ -263,6 +269,12 @@ export const DeviceAccessValues = ['view-only', 'full-control'] as const
 export type DeviceApproval = 'pending' | 'approved' | 'rejected'
 
 export const DeviceApprovalValues = ['pending', 'approved', 'rejected'] as const
+
+/** `device.approved` event payload. */
+export type DeviceApprovedEvent = {
+  access: DeviceAccess
+  deviceId: string
+}
 
 /** The write and host-local capabilities resolved for one authenticated socket. */
 export type DeviceAuthCapabilities = {
@@ -341,6 +353,49 @@ export type DevicePublic = {
   platform: string
   requiresTokenRotation?: boolean
   revoked: boolean
+}
+
+/** `device.revoked` event payload. */
+export type DeviceRevokedEvent = {
+  deviceId: string
+}
+
+/**
+ * `devices.approve` request payload. `approval_code` is the six-digit
+ * human-comparison code issued at pairing, not an authentication secret.
+ */
+export type DevicesApprovePayload = {
+  access: DeviceAccess
+  approvalCode: string
+  deviceId: string
+}
+
+/** `devices.list` request payload: no fields. */
+export type DevicesListPayload = Record<string, never>
+
+/** `devices.list` reply payload: public device records only. */
+export type DevicesListReply = Array<DevicePublic>
+
+/** `devices.reject` request payload. */
+export type DevicesRejectPayload = {
+  deviceId: string
+}
+
+/** `devices.reject` reply payload. */
+export type DevicesRejectReply = {
+  deviceId: string
+  rejected: true
+}
+
+/** `devices.revoke` request payload. */
+export type DevicesRevokePayload = {
+  deviceId: string
+}
+
+/** `devices.revoke` reply payload. */
+export type DevicesRevokeReply = {
+  deviceId: string
+  revoked: true
 }
 
 /** One debounced batch of changed paths under the project root. */
@@ -458,6 +513,40 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+export type PushConfigPayload = Record<string, never>
+
+export type PushConfigReply = {
+  publicKey: string
+  supported: true
+}
+
+export type PushKeys = {
+  auth: string
+  p256dh: string
+}
+
+export type PushSubscribePayload = {
+  hideContent: boolean
+  origin: string
+  subscription: PushSubscription
+}
+
+export type PushSubscribeReply = {
+  id: string
+}
+
+export type PushSubscription = {
+  endpoint: string
+  expirationTime?: number
+  keys: PushKeys
+}
+
+export type PushUnsubscribePayload = {
+  id: string
+}
+
+export type PushUnsubscribeReply = Record<string, never>
+
 /**
  * `record_agent_switch` request payload: the host appends one durable
  * `agent_switch` record built from it.
@@ -527,6 +616,8 @@ export type SessionCursorReply = {
 
 /** Atomic stale-recovery payload: the next cursor is `(logEpoch, watermark)`. */
 export type SessionSnapshotEvent = {
+  /** The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`. */
+  comuState?: unknown
   events: Array<WsEvent>
   headSeq: number
   logEpoch: string
@@ -544,6 +635,8 @@ export type SessionSnapshotEvent = {
  * still waiting for an answer, in queue order.
  */
 export type SessionSubscribeReply = {
+  /** The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`. */
+  comuState?: unknown
   headSeq: number
   logEpoch: string
   pendingElicitations?: Array<unknown>
@@ -676,6 +769,19 @@ export type StoreDeleteReply = {
 /** `store_write` reply for a device key. */
 export type StoreDeviceWriteReply = {
   revision: number
+}
+
+/** `store_migrate_legacy_device` request payload. */
+export type StoreMigrateLegacyDevicePayload = {
+  legacyToken: string
+}
+
+/** `store_migrate_legacy_device` reply. */
+export type StoreMigrateLegacyDeviceReply = {
+  alreadyDone: boolean
+  copied: number
+  done: boolean
+  skipped: number
 }
 
 /** `store_read` request payload. */
@@ -1252,6 +1358,7 @@ export type WsEventType =
   | 'heartbeat'
   | 'question_request'
   | 'question_cancelled'
+  | 'permission_resolved'
   | 'elicitation_request'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
@@ -1263,6 +1370,8 @@ export type WsEventType =
   | 'authChallenge'
   | 'routes.changed'
   | 'device.paired'
+  | 'device.approved'
+  | 'device.revoked'
 
 export const WsEventTypeValues = [
   'agent_spawned',
@@ -1292,6 +1401,7 @@ export const WsEventTypeValues = [
   'heartbeat',
   'question_request',
   'question_cancelled',
+  'permission_resolved',
   'elicitation_request',
   'mcp_install_request',
   'mcp_install_resolved',
@@ -1302,7 +1412,9 @@ export const WsEventTypeValues = [
   'antigravity_limit_action',
   'authChallenge',
   'routes.changed',
-  'device.paired'
+  'device.paired',
+  'device.approved',
+  'device.revoked'
 ] as const
 
 /**
@@ -1377,6 +1489,13 @@ export type WsRequestType =
   | 'authenticate'
   | 'get_auth_status'
   | 'pairing.create'
+  | 'push.config'
+  | 'push.subscribe'
+  | 'push.unsubscribe'
+  | 'devices.list'
+  | 'devices.revoke'
+  | 'devices.approve'
+  | 'devices.reject'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1391,6 +1510,7 @@ export type WsRequestType =
   | 'recover_session_snapshot'
   | 'get_session_cursor'
   | 'get_session_payload_tail'
+  | 'get_session_payload_before'
   | 'list_acp_catalog'
   | 'set_catalog_opt_in'
   | 'fetch_acp_registry_snapshot'
@@ -1408,6 +1528,7 @@ export type WsRequestType =
   | 'store_read'
   | 'store_write'
   | 'store_delete'
+  | 'store_migrate_legacy_device'
   | 'add_project'
   | 'update_project'
   | 'remove_project'
@@ -1510,6 +1631,13 @@ export const WsRequestTypeValues = [
   'authenticate',
   'get_auth_status',
   'pairing.create',
+  'push.config',
+  'push.subscribe',
+  'push.unsubscribe',
+  'devices.list',
+  'devices.revoke',
+  'devices.approve',
+  'devices.reject',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',
@@ -1524,6 +1652,7 @@ export const WsRequestTypeValues = [
   'recover_session_snapshot',
   'get_session_cursor',
   'get_session_payload_tail',
+  'get_session_payload_before',
   'list_acp_catalog',
   'set_catalog_opt_in',
   'fetch_acp_registry_snapshot',
@@ -1541,6 +1670,7 @@ export const WsRequestTypeValues = [
   'store_read',
   'store_write',
   'store_delete',
+  'store_migrate_legacy_device',
   'add_project',
   'update_project',
   'remove_project',

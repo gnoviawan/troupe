@@ -6,6 +6,7 @@
 //! [`SelectorHooks`].
 
 pub mod chip;
+pub mod options;
 pub mod panel;
 pub mod rows;
 pub mod setup;
@@ -21,6 +22,7 @@ use crate::agent_icon::{AgentIconData, AgentIcons};
 
 pub use chip::selector_chip;
 pub use panel::selector_panel;
+pub use options::{edit_flyout_id, flyout_focus_keys, is_edit_flyout};
 pub use rows::tab_icon_data;
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
@@ -42,6 +44,10 @@ pub struct SignInView<'a> {
     pub api_key_edit: &'a TextEdit,
     pub gateway_url_edit: &'a TextEdit,
     pub gateway_key_edit: &'a TextEdit,
+    /// The Factory API key form is open under the auth methods.
+    pub factory_open: bool,
+    pub factory_saving: bool,
+    pub factory_key_edit: &'a TextEdit,
 }
 
 /// In-picker agent setup view (`PanelAgentSetup`).
@@ -58,6 +64,23 @@ pub struct ContextSummaryView {
     pub conversation_used: f64,
     pub conversation_size: f64,
     pub percent: f64,
+    /// The whole window (`totalSize`), setup included.
+    pub total_size: f64,
+    /// The reported cost, formatted, for the row's hover text.
+    pub cost: Option<String>,
+}
+
+impl ContextSummaryView {
+    /// The row's `title`: "Context window: 200K tokens. 150K remaining. Reported cost: $0.12."
+    pub fn title(&self) -> String {
+        let remaining = (self.conversation_size - self.conversation_used).max(0.0);
+        let cost = self.cost.as_ref().map(|c| format!(" Reported cost: {c}.")).unwrap_or_default();
+        format!(
+            "Context window: {} tokens. {} remaining.{cost}",
+            super::controls::token_count(self.total_size),
+            super::controls::token_count(remaining)
+        )
+    }
 }
 
 /// Everything the desktop selector chip and `SelectorPanelV2` popover draw.
@@ -84,7 +107,7 @@ pub struct SelectorSpec<'a> {
     pub pinned_name: String,
     /// Set of `favorite_id` keys currently starred.
     pub starred_ids: BTreeSet<String>,
-    /// Open flyout id (`"edit"` or a footer option id).
+    /// Open flyout id: a row's [`edit_flyout_id`] or a footer option id.
     pub open_flyout: Option<String>,
     /// When set, replaces the list body with `PanelAgentSetup`.
     pub setup: Option<SetupView<'a>>,
@@ -166,6 +189,12 @@ pub enum SelectorAct {
         config_id: String,
         method_id: String,
     },
+    /// Show the inline Factory API key form.
+    OpenFactoryKey { config_id: String },
+    /// Validate and store the typed Factory key, then reconnect.
+    SaveFactoryKey { config_id: String },
+    /// Hide the form and drop the typed key.
+    CancelFactoryKey,
     Wait,
     CancelTurnAndSwitch,
     CancelSwitch,
@@ -182,6 +211,7 @@ pub struct SelectorHooks<S> {
     pub api_key_edit: EditAccess<S>,
     pub gateway_url_edit: EditAccess<S>,
     pub gateway_key_edit: EditAccess<S>,
+    pub factory_key_edit: EditAccess<S>,
 }
 
 impl<S> Clone for SelectorHooks<S> {
@@ -192,6 +222,7 @@ impl<S> Clone for SelectorHooks<S> {
             api_key_edit: self.api_key_edit.clone(),
             gateway_url_edit: self.gateway_url_edit.clone(),
             gateway_key_edit: self.gateway_key_edit.clone(),
+            factory_key_edit: self.factory_key_edit.clone(),
         }
     }
 }

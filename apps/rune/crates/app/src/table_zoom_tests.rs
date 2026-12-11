@@ -125,6 +125,45 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
 }
 
 #[test]
+fn a_chat_switch_closes_the_download_menu_and_marks_the_frame() {
+    let mut rt = zoomed();
+    tap(&mut rt, "table-zoom-download");
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_some());
+    rt.update_if(|s, _| {
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        true
+    });
+    assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "chat-2 shows now");
+    let (changed, _) = rt.state.chat_changes_tick();
+    assert!(changed, "closing the menu marks the poll so the frame drops it");
+    assert!(rt.state.chat.table_download.is_none(), "chat-2 does not keep chat-1's Download menu");
+    let (again, _) = rt.state.chat_changes_tick();
+    assert!(!again, "a second tick changes nothing");
+}
+
+#[test]
+fn keys_from_a_folded_activity_row_close_the_inline_download_menu() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.chat.table_download = Some(super::TableDownloadMenu {
+            table: ui::markdown::TableDownload { key: "md-a1-table-0-download".into(), drawn: "| A |\n".into() },
+            session: Some(CHAT.into()),
+        });
+        true
+    });
+    let report = crate::chat_view::hooks(&rt.state, Some(CHAT)).visible_rows.expect("a row report");
+    let mut closed = false;
+    rt.update_if(|s, _| {
+        // A folded Activity row reports its own key and not the narration message inside it.
+        closed = report(s, CHAT, vec!["activity:u1".into()]);
+        closed
+    });
+    assert!(closed, "the menu closes when its table's row is not on screen");
+    assert!(rt.state.chat.table_download.is_none());
+}
+
+#[test]
 fn an_inline_table_download_trigger_names_its_transcript_row() {
     assert_eq!(crate::chat_view::table_menu_row_key("md-message-1-table-3-download"), Some("message-1"));
     assert_eq!(crate::chat_view::table_menu_row_key("md-id-with-table-text-table-12-download"), Some("id-with-table-text"));

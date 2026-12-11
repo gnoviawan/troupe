@@ -17,6 +17,7 @@ impl Ids for Counter {
 struct S {
     ws: Workspace,
     chat: ChatTab,
+    slot: crate::editor::EditorSlot,
 }
 
 fn lens(s: &mut S) -> &mut Workspace {
@@ -28,6 +29,8 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
     let mut layer = Vec::new();
     let empty = || text("empty");
     let chat = s.chat;
+    let slot = s.slot;
+    let busy = matches!(slot, crate::editor::EditorSlot::Saving | crate::editor::EditorSlot::Reloading);
     let body = super::view(
         &s.ws,
         lens,
@@ -43,7 +46,8 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             badge: &|_| 0,
             glyph: &|_| None,
             chat_tab: &move |_| chat,
-            editor_busy: &|_| false,
+            editor_busy: &move |_| busy,
+            editor_slot: &move |_| slot,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,
             dark: true,
@@ -85,11 +89,62 @@ fn fixture(chat: ChatTab) -> Runtime<S> {
     let mut ws = Workspace::new(Box::new(Counter(0)));
     let hydrated = hydrated_project(&mut ws);
     ws.activate("p", Some(hydrated));
-    let mut rt = Runtime::new(S { ws, chat }, view, (1000.0, 700.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(S { ws, chat, slot: crate::editor::EditorSlot::Idle }, view, (1000.0, 700.0), Env::new(true, 1.0));
     for _ in 0..3 {
         rt.frame(0.016);
     }
     rt
+}
+
+#[test]
+fn an_editor_tab_close_slot_says_saving_and_draws_the_spinner() {
+    let mut ws = Workspace::new(Box::new(Counter(0)));
+    let record = json!({
+        "_version": 1,
+        "data": {
+            "openFiles": [{
+                "filePath": "/p/notes.md",
+                "cursorPosition": { "line": 1, "col": 1 },
+                "scrollTop": 0,
+                "viewMode": "code",
+                "isDirty": false,
+                "lastModified": 1
+            }],
+            "activeFilePath": "/p/notes.md",
+            "expandedDirs": [],
+            "activeTabId": "edit-/p/notes.md",
+            "paneLayout": {
+                "type": "leaf",
+                "id": "left",
+                "tabs": [{ "type": "editor", "id": "edit-/p/notes.md", "filePath": "/p/notes.md" }],
+                "activeTabId": "edit-/p/notes.md"
+            },
+            "activePaneId": "left"
+        }
+    });
+    let hydrated = hydrate(Some(record), Some("/p"), &[], None, ws.ids(), &mut Vec::new());
+    ws.activate("p", Some(hydrated));
+    let mut rt = Runtime::new(
+        S { ws, chat: ChatTab::default(), slot: crate::editor::EditorSlot::Saving },
+        view,
+        (1000.0, 700.0),
+        Env::new(true, 1.0),
+    );
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    let close = element(&rt, "tab-close-edit-/p/notes.md").expect("the close slot");
+    assert_eq!(close.label.as_deref(), Some("Saving file"));
+    assert!(!close.focusable, "a save in flight does not take the close");
+    assert!(element(&rt, "tab-busy-edit-/p/notes.md").is_some(), "the slot draws the spinner");
+    rt.update_if(|s, _| {
+        s.slot = crate::editor::EditorSlot::Saved;
+        true
+    });
+    rt.frame(0.016);
+    let close = element(&rt, "tab-close-edit-/p/notes.md").expect("the close slot");
+    assert_eq!(close.label.as_deref(), Some("Close notes.md"));
+    assert!(element(&rt, "tab-saved-edit-/p/notes.md").is_some(), "saved draws the check");
 }
 
 fn element(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {

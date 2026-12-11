@@ -18,6 +18,7 @@ troupe-editor = { path = "../editor" }
 troupe-flow = { path = "../flow", default-features = false }
 unicode-normalization = "0.1"
 url = "2"
+troupe-protocol = { path = "../../../../crates/troupe-protocol" }
 
 [dev-dependencies]
 sha1 = "0.10"

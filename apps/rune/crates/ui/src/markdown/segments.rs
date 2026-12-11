@@ -128,21 +128,7 @@ fn blocks(src: &str) -> (Vec<usize>, Vec<std::ops::Range<usize>>) {
 /// inside a block quote or list item is written out from its parsed label, destination and
 /// title instead: its own lines carry the container's `>` or marker.
 pub(super) fn shared_definitions(src: &str, parts: &[Segment]) -> Vec<String> {
-    let parser = Parser::new_ext(src, options());
-    let mut defs: Vec<(std::ops::Range<usize>, String)> = parser
-        .reference_definitions()
-        .iter()
-        .filter_map(|(label, d)| {
-            let line = src[..d.span.start].rfind('\n').map_or(0, |n| n + 1);
-            let text = if src[line..d.span.start].trim().is_empty() {
-                src.get(d.span.clone())?.trim().to_owned()
-            } else {
-                written_definition(label, &d.dest, d.title.as_deref())
-            };
-            Some((d.span.clone(), text))
-        })
-        .collect();
-    defs.sort_by_key(|(r, _)| r.start);
+    let defs = collected_definitions(src);
     let mut at = 0;
     parts
         .iter()
@@ -165,6 +151,41 @@ pub(super) fn shared_definitions(src: &str, parts: &[Segment]) -> Vec<String> {
             out
         })
         .collect()
+}
+
+/// Every reference definition in `src`, as Markdown to put before a piece parsed on its own.
+/// A gallery splits one reply, so a link before the images still needs a definition that sits after them.
+pub(super) fn definition_prefix(src: &str) -> String {
+    let defs = collected_definitions(src);
+    if defs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for (_, text) in defs {
+        out.push_str(&text);
+        out.push('\n');
+    }
+    out.push('\n');
+    out
+}
+
+fn collected_definitions(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let parser = Parser::new_ext(src, options());
+    let mut defs: Vec<(std::ops::Range<usize>, String)> = parser
+        .reference_definitions()
+        .iter()
+        .filter_map(|(label, d)| {
+            let line = src[..d.span.start].rfind('\n').map_or(0, |n| n + 1);
+            let text = if src[line..d.span.start].trim().is_empty() {
+                src.get(d.span.clone())?.trim().to_owned()
+            } else {
+                written_definition(label, &d.dest, d.title.as_deref())
+            };
+            Some((d.span.clone(), text))
+        })
+        .collect();
+    defs.sort_by_key(|(r, _)| r.start);
+    defs
 }
 
 /// `[label]: <dest> "title"`, escaped so it parses back to the same definition.

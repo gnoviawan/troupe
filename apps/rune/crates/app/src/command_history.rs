@@ -6,6 +6,8 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
+use ui::overlay::FieldMenu as _;
+use ui::overlay::ModalSurface;
 use std::collections::BTreeMap;
 
 use model::workspace::{Query, Reply, Tab};
@@ -259,6 +261,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(filter);
     let field = text_input(&h.query, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("command-history-search")
         .label("Search commands")
         .placeholder("Search commands...".to_owned(), c.muted_foreground)
@@ -269,7 +272,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .radius(4.0)
         .fill(c.background)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.history_key(None))
         .on_input_key(|s: &mut State, key: &rune::KeyEvent, _tx: &mut rune::Tx| {
@@ -281,10 +284,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             s.history_key(Some(step));
             true
         })
-        .on_edit(|s: &mut State| {
-            s.terms.history.lit = 0;
-            &mut s.terms.history.query
-        });
+        .on_edit_menu(|s: &mut State| &mut s.terms.history.query)
+        // A new query lights the first match; Copy or Select All from the menu keeps the row.
+        .on_input_change(|s: &mut State, _| s.terms.history.lit = 0);
     let entries = s.history_entries();
     let lit = h.lit.min(entries.len().saturating_sub(1));
     let now = crate::ids::now_ms();
@@ -386,7 +388,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(col().w_full().padding(8.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border).child(field))
         .child(body)
         .child(footer.child(clear))
-        .modal(true, |s: &mut State| s.close(KEY));
+        .modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(
         el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
     );

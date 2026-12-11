@@ -79,13 +79,14 @@ impl State {
 
     /// Each frame: the full-window diagram belongs to its chat's message, as the table does,
     /// so it closes when that chat is no longer the one shown, and one whose overlay went some
-    /// other way is let go.
-    pub(crate) fn diagram_zoom_tick(&mut self) {
+    /// other way is let go. Returns whether it closed one.
+    pub(crate) fn diagram_zoom_tick(&mut self) -> bool {
         if !self.overlays.is_open(DIAGRAM_ZOOM) {
-            if self.chat.zoomed_diagram.is_some() || self.chat.diagram_session.is_some() {
+            let held = self.chat.zoomed_diagram.is_some() || self.chat.diagram_session.is_some();
+            if held {
                 self.diagram_zoom_closed();
             }
-            return;
+            return held;
         }
         let shown = match &self.new_chat.quick {
             Some(_) => match self.quick_chat_tab() {
@@ -97,7 +98,9 @@ impl State {
         if self.chat.diagram_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window diagram closed: its chat is no longer shown");
             self.close_diagram_zoom();
+            return true;
         }
+        false
     }
 }
 

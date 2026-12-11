@@ -1,5 +1,6 @@
 //! The page debug console drawer opened from the browser's More menu.
 
+use ui::overlay::FieldMenu as _;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
@@ -26,6 +27,7 @@ impl State {
         let close_id = tab_id.to_owned();
         let input = text_input(&rt.debug_edit, mono(12.0, 400.0, 17.0))
             .single_line()
+            .align_y(rune::Align::Center)
             .key(format!("browser-debug-input-{tab_id}"))
             .role("textbox")
             .label("Debug console expression")
@@ -41,7 +43,7 @@ impl State {
             .radius(6.0)
             .fill(c.secondary.alpha(0.5))
             .on_submit(move |s: &mut State, _tx: &mut Tx| s.browser_eval_debug(&submit_id))
-            .on_edit(move |s: &mut State| {
+            .on_edit_menu(move |s: &mut State| {
                 let rt = s.browser.panes.get_mut(&edit_id).expect("browser pane");
                 &mut rt.debug_edit
             });

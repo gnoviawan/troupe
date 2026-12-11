@@ -32,8 +32,15 @@ impl ConnectionAccess {
         self.capabilities = self.policy.resolve(host_credential);
     }
 
-    pub(super) fn restrict_device(&mut self, view_only: bool) {
-        if view_only { self.capabilities.write = false; self.capabilities.host_local = false; }
+    /// A view-only or pending signed device loses write and host-local.
+    /// `host_credential` keeps both when this socket is the direct desktop
+    /// channel: that credential is the operator, and [`CapabilityPolicy::direct_desktop`]
+    /// already refuses a remote or proxied peer.
+    pub(super) fn restrict_signed_device(&mut self, limited: bool, host_credential: bool) {
+        if limited && !self.policy.direct_desktop(host_credential) {
+            self.capabilities.write = false;
+            self.capabilities.host_local = false;
+        }
     }
 
     pub(super) fn carrier(&self) -> Carrier {
@@ -55,7 +62,11 @@ impl ConnectionAccess {
 
     /// The device ceiling a legacy bearer token may enroll on this connection.
     pub(super) fn legacy_token_access(&self) -> crate::web::auth::registry::Access {
-        crate::web::auth::legacy::token_access(self.policy.flags, self.policy.remote_policy)
+        crate::web::auth::legacy::token_access(
+            self.policy.peer,
+            self.policy.flags,
+            self.policy.remote_policy,
+        )
     }
 
     /// The administrator policy pinned for this connection.

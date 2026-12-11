@@ -85,7 +85,13 @@ export const CHROME: Surface[] = [
       ),
       step(
         'c-confirm',
-        [click(css('a[href^="https://reactrouter.com"]'))],
+        [
+          click({
+            css: 'a[href^="https://reactrouter.com"]',
+            // Rune mirrors the paragraph as one text run, and the diagram above holds the word too.
+            mirror: { text: 'The router docs cover the hash variant', part: 'createHashRouter' }
+          })
+        ],
         see('Open external link?')
       )
     ]
@@ -107,5 +113,32 @@ export const CHROME: Surface[] = [
     blocked:
       'the shared-live host is desktop only; the web client shows its connection status in that slot',
     steps: []
+  },
+  {
+    id: 'remote.host-switcher',
+    area: 'remote',
+    title: 'Saved host switcher popover',
+    source: { overlay: ['components/HostSwitcher.tsx'] },
+    steps: [DASHBOARD, step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host'))]
+  },
+  {
+    id: 'remote.host-remove',
+    area: 'remote',
+    title: 'Remove saved host confirmation',
+    source: { overlay: ['components/HostSwitcher.tsx'] },
+    steps: [
+      DASHBOARD,
+      step('b-switcher', [click(label('Switch host'))], see('Hosts', 'Add host')),
+      step(
+        'c-confirm',
+        [click(label('Remove Troupe'))],
+        see(
+          'Remove host',
+          'Remove "Troupe" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.',
+          'Cancel',
+          'Remove'
+        )
+      )
+    ]
   }
 ]

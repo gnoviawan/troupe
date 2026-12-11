@@ -63,6 +63,17 @@ describe('useAcpHistory chat-history watch', () => {
     return mockSubscribe.mock.calls[0]?.[1] as HistoryHandlers
   }
 
+  it('reports a failed first index read, and a successful one', async () => {
+    const onInitialLoad = vi.fn()
+    loadSessionIndex.mockRejectedValueOnce(new Error('offline'))
+    renderHook(() => useAcpHistory({ onInitialLoad }))
+    await waitFor(() => expect(onInitialLoad).toHaveBeenCalledWith({ ok: false }))
+
+    loadSessionIndex.mockResolvedValue(undefined)
+    renderHook(() => useAcpHistory({ onInitialLoad }))
+    await waitFor(() => expect(onInitialLoad).toHaveBeenCalledWith({ ok: true }))
+  })
+
   it('installs the host index from the watch state', async () => {
     renderHook(() => useAcpHistory())
     await waitFor(() => expect(mockSubscribe).toHaveBeenCalled())

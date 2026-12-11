@@ -46,7 +46,6 @@ pub mod git_history_api;
 pub mod git_hunk_api;
 pub mod github_api;
 pub mod host_allow;
-#[cfg(unix)]
 pub mod hosted_browser;
 pub mod host_local;
 pub mod host_policy;
@@ -60,7 +59,9 @@ pub mod mcp_catalog_api;
 #[cfg(test)]
 pub(crate) mod log_capture;
 pub mod mcp_oauth_api;
+pub mod chat_image_api;
 pub mod link_preview_api;
+pub mod mcp_server_icon_api;
 pub mod listeners_api;
 #[cfg(test)]
 mod listeners_api_tests;
@@ -68,6 +69,8 @@ mod listeners_api_tests;
 mod html_preview_api_tests;
 #[cfg(test)]
 mod link_preview_api_tests;
+#[cfg(test)]
+mod mcp_server_icon_api_tests;
 pub mod mcp_probe_api;
 pub mod mcp_registry;
 pub mod openapi;
@@ -79,6 +82,7 @@ pub(crate) mod plugin_store_file;
 pub mod permissions;
 pub mod presence;
 pub mod project_icon_api;
+pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
 #[cfg(test)]
@@ -297,11 +301,34 @@ pub async fn serve(
         host_allow::HostAllowList::from_origins(&cfg.allowed_origins)
     };
 
+    // Every standalone server mints the owner-only host-local credential,
+    // gated or not: the devices CLI uses it for loopback control even on an
+    // unauthenticated loopback deployment. When the legacy bearer gate exists
+    // it also accepts the credential for host-local socket carriers.
+    let host_local_credential = match host_local::issue(&cfg.service_account_state_dir()) {
+        Ok((credential, path)) => {
+            if let Some(auth) = web_auth.as_ref() {
+                auth.set_host_local_credential(credential.clone());
+            }
+            info!(
+                "troupe-server: host-local credential written to {}",
+                path.display()
+            );
+            Some(credential)
+        }
+        Err(error) => {
+            warn!("troupe-server: no host-local clients this run: {error}");
+            None
+        }
+    };
+
     // gh-1105: the standalone `termul-server` exposes the `/server/config`
     // reconfigure routes + the `/health` `setupRequired` flag — build the
     // admin context BEFORE `cfg` is moved into `serve_router`. The desktop
     // shared-live host calls `serve_router` directly and passes `None`.
-    let server_admin = Some(server_config_file::ServerAdminContext::from_config(&cfg));
+    let mut server_admin_context = server_config_file::ServerAdminContext::from_config(&cfg);
+    server_admin_context.host_local_credential = host_local_credential;
+    let server_admin = Some(server_admin_context);
     let (_addr, handle) = serve_router(
         acp.clone(),
         pty.clone(),
@@ -482,6 +509,22 @@ pub async fn serve_router(
 
     let listener = TcpListener::bind(bind_addr).await?;
     let addr = listener.local_addr()?;
+    let control_discovery_dir = server_admin.as_ref().map(|admin| admin.state_dir.clone());
+    if let Some(dir) = control_discovery_dir.as_ref() {
+        let control_available = server_admin
+            .as_ref()
+            .is_some_and(|admin| admin.host_local_credential.is_some());
+        if control_available {
+            if let Err(error) = crate::server_devices::write_control_discovery(dir, addr.port()) {
+                warn!("troupe-server: local device-control discovery unavailable: {error}");
+            }
+        } else {
+            // Without this boot's host-local credential the control routes are
+            // closed; never leave a stale discovery file pointing clients at
+            // a port where their credential can only fail.
+            crate::server_devices::remove_control_discovery(dir);
+        }
+    }
     let owned_port = crate::host_perimeter::OwnedPort::claim(addr.port());
     // The router serves `/preview/<token>/`; the browser host may load those
     // pages (and nothing else) from this own port (`perimeter::Policy`).
@@ -536,6 +579,8 @@ pub async fn serve_router(
         .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
     let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
     let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
+    ws_relay.set_push_state_dir(route_dir.clone());
+    let push_dispatcher = push::lifecycle::PushDispatcherLease::start(&route_dir);
     // A serve start is a new host epoch for the watch hub: a client that sees
     // the epoch change rebuilds its watched state from a fresh full-state frame.
     ws_relay.watches().renew_epoch();
@@ -601,6 +646,7 @@ pub async fn serve_router(
         .inspect_err(|e| error!("ACP web server error: {}", e));
 
         drop(advertised_routes);
+        push_dispatcher.stop().await;
         // Also reached when the server errored rather than being stopped.
         socket_shutdown.begin();
         let stragglers = socket_shutdown.drain(SOCKET_DRAIN_BOUND).await;
@@ -612,6 +658,9 @@ pub async fn serve_router(
         match serve_result {
             Ok(()) => info!("ACP web server stopped"),
             Err(e) => error!("ACP web server stopped with error: {}", e),
+        }
+        if let Some(dir) = control_discovery_dir.as_ref() {
+            crate::server_devices::remove_control_discovery(dir);
         }
     });
 

@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
 vi.mock('@/lib/web-auth-gate', () => ({
+  flagDeviceAuthenticated: vi.fn(),
+  flagDeviceRejected: vi.fn(),
+  flagDeviceWaiting: vi.fn(),
   flagWebAuthUnauthorized: vi.fn(),
   getWebAuthGateState: () => ({ status: 'ok', submitting: false })
 }))
@@ -19,6 +22,12 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 import type { RouteProbe } from '@/lib/route-racer'
 import type { SavedHost, SavedHostRoute } from '@/lib/saved-hosts'
 import { isOutcomeUncertainError, WsAcpTransport } from '../acp-transport'
+import {
+  __resetHostAuthenticationForTesting,
+  getActiveHostId,
+  setActiveHostId
+} from '../host-context'
+import { handlePushDeepLink, parsePushDeepLinkFromSearch } from '../push-deep-link'
 import { AcpTransportError } from './types'
 
 interface Frame {
@@ -39,6 +48,9 @@ interface HostConn {
 
 class FakeHost {
   conns: HostConn[] = []
+  hostId?: string
+  partialHostId?: string
+  challengeHostId?: string
   authPayloads: Array<Record<string, unknown>> = []
   hold = new Set<string>()
   private held: Array<{ conn: HostConn; id: string; type: string }> = []
@@ -66,6 +78,28 @@ class FakeHost {
   }
 
   greet(conn: HostConn): void {
+    if (this.challengeHostId) {
+      conn.emit({
+        type: 'events',
+        events: [
+          { sid: null, seq: 0, type: 'auth_required', payload: {} },
+          {
+            sid: null,
+            seq: 0,
+            type: 'authChallenge',
+            payload: {
+              version: 2,
+              hostId: this.challengeHostId,
+              publicSpki: 'spki-challenge',
+              nonce: 'nonce-1',
+              carrier: 'ws',
+              expiresAt: Date.now() + 30_000
+            }
+          }
+        ]
+      })
+      return
+    }
     conn.emit({ sid: null, seq: 0, type: 'auth_required', payload: {} })
   }
 
@@ -79,7 +113,25 @@ class FakeHost {
     switch (frame.type) {
       case 'authenticate':
         this.authPayloads.push(frame.payload)
-        conn.emit({ id: frame.id, ok: true, payload: { historyMode: 'live_only' } })
+        conn.emit({
+          id: frame.id,
+          ok: true,
+          payload: {
+            historyMode: 'live_only',
+            ...(this.partialHostId
+              ? { host: { id: this.partialHostId } }
+              : this.hostId
+                ? {
+                    host: {
+                      id: this.hostId,
+                      displayName: 'Host',
+                      publicSpki: 'key',
+                      generation: 1
+                    }
+                  }
+                : {})
+          }
+        })
         return
       case 'subscribe':
         conn.emit({
@@ -148,6 +200,7 @@ async function until(condition: () => boolean): Promise<void> {
 
 describe('WsAcpTransport saved-host routes', () => {
   beforeEach(() => {
+    __resetHostAuthenticationForTesting()
     vi.useFakeTimers()
   })
 
@@ -160,7 +213,7 @@ describe('WsAcpTransport saved-host routes', () => {
     const lan = route('http://192.168.1.20:8080', 'lan')
     const tunnel = route('https://host.example.ts.net', 'tunnel')
     const savedHost: SavedHost = {
-      id: 'host-1',
+      id: 'hostB',
       displayName: 'Host One',
       publicSpki: 'spki-1',
       routes: [lan, tunnel],
@@ -174,7 +227,7 @@ describe('WsAcpTransport saved-host routes', () => {
       }
       const socket = new ProbeSocket(host, candidate.url)
       return {
-        hostId: 'host-1',
+        hostId: 'hostB',
         connection: socket as unknown as WebSocket,
         historyMode: 'live_only',
         runtimePolicy: {
@@ -194,6 +247,7 @@ describe('WsAcpTransport saved-host routes', () => {
     })
 
     await transport.connect()
+    expect(getActiveHostId()).toBe('hostB')
     expect(host.conns).toHaveLength(1)
     expect(host.conns[0].routeUrl).toBe(lan.url)
 
@@ -274,6 +328,125 @@ describe('WsAcpTransport saved-host routes', () => {
     transport.dispose()
   })
 
+  it.each(['A', 'B'])('auth for %s keeps only the same host running', async (id) => {
+    setActiveHostId('A')
+    const host = new FakeHost()
+    host.hostId = id
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      if (id === 'A') {
+        await transport.connect()
+        expect(reload).toHaveBeenCalledTimes(0)
+        expect(host.conns[0].closedByClient).toBe(false)
+      } else {
+        await expect(transport.connect()).rejects.toBeDefined()
+        expect(reload).toHaveBeenCalledTimes(1)
+        expect(host.conns[0].closedByClient).toBe(true)
+        expect(host.conns[0].received.map((frame) => frame.type)).toEqual(['authenticate'])
+        expect(sessionStorage.getItem('troupe.activeHostId')).toBe('B')
+      }
+    } finally {
+      transport.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('keeps desktop authentication in the local namespace', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} })
+    const host = new FakeHost()
+    host.hostId = 'remote-id'
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await transport.connect()
+      expect(getActiveHostId()).toBe('local')
+      expect(host.conns[0].closedByClient).toBe(false)
+    } finally {
+      transport.dispose()
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__
+    }
+  })
+
+  it('rejects hostless authentication for a restored remote namespace', async () => {
+    setActiveHostId('A')
+    const host = new FakeHost()
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    await expect(transport.connect()).rejects.toMatchObject({
+      code: 'closed'
+    })
+    expect(host.conns[0].closedByClient).toBe(true)
+    expect(host.conns[0].received.map((frame) => frame.type)).toEqual(['authenticate'])
+    expect(getActiveHostId()).toBe('A')
+    transport.dispose()
+  })
+
+  it('reloads when host A authenticates after hostless local activation before mount', async () => {
+    const firstHost = new FakeHost()
+    const secondHost = new FakeHost()
+    secondHost.hostId = 'A'
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+    const localTransport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(firstHost, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    const remoteTransport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(secondHost, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await localTransport.connect()
+      expect(getActiveHostId()).toBe('local')
+      expect(reload).toHaveBeenCalledTimes(0)
+      await expect(remoteTransport.connect()).rejects.toMatchObject({ code: 'closed' })
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(secondHost.conns[0].closedByClient).toBe(true)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('A')
+    } finally {
+      localTransport.dispose()
+      remoteTransport.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
   it('uses the unchanged page-origin legacy handshake when no host is saved', async () => {
     const host = new FakeHost()
     const routeProbe = vi.fn<RouteProbe<WebSocket>>()
@@ -289,6 +462,7 @@ describe('WsAcpTransport saved-host routes', () => {
 
     await transport.connect()
 
+    expect(getActiveHostId()).toBe('local')
     expect(host.conns).toHaveLength(1)
     expect(host.conns[0].routeUrl).toBe('ws://origin.test/ws')
     expect(host.authPayloads).toHaveLength(1)
@@ -450,10 +624,208 @@ describe('WsAcpTransport saved-host routes', () => {
 
     await transport.connect()
 
+    expect(getActiveHostId()).toBe('local')
     expect(host.conns).toHaveLength(1)
     expect(host.conns[0].routeUrl).toBe('ws://origin.test/ws')
     expect(host.authPayloads).toHaveLength(1)
     expect(host.authPayloads[0]).toMatchObject({ token: 'dev' })
     transport.dispose()
+  })
+
+  it('activates challenge hostId on unsigned legacy auth when reply omits host (plain-http LAN parity)', async () => {
+    // Plain-http LAN lacks WebCrypto subtle -> deviceSecurityState() === 'secureContextRequired'.
+    vi.stubGlobal('crypto', { randomUUID: crypto.randomUUID.bind(crypto) })
+    const host = new FakeHost()
+    host.challengeHostId = 'lan-host-1'
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+
+    try {
+      const initial = new WsAcpTransport({
+        url: 'ws://192.168.1.20:8080/ws',
+        WebSocketImpl: class extends ProbeSocket {
+          constructor(url: string) {
+            super(host, url)
+          }
+        } as unknown as typeof WebSocket
+      })
+      try {
+        await initial.connect()
+        expect(getActiveHostId()).toBe('lan-host-1')
+        expect(reload).toHaveBeenCalledTimes(0)
+        expect(host.authPayloads[0]).not.toHaveProperty('version')
+      } finally {
+        initial.dispose()
+      }
+
+      // Restored after reload on the same host: connects cleanly with no throw or reload loop.
+      __resetHostAuthenticationForTesting()
+      setActiveHostId('lan-host-1')
+      const restored = new WsAcpTransport({
+        url: 'ws://192.168.1.20:8080/ws',
+        WebSocketImpl: class extends ProbeSocket {
+          constructor(url: string) {
+            super(host, url)
+          }
+        } as unknown as typeof WebSocket
+      })
+      try {
+        await restored.connect()
+        expect(getActiveHostId()).toBe('lan-host-1')
+        expect(reload).toHaveBeenCalledTimes(0)
+        expect(host.conns[1].closedByClient).toBe(false)
+      } finally {
+        restored.dispose()
+      }
+
+      // Restored on lan-host-1, server challenge now identifies lan-host-2: triggers reload to lan-host-2.
+      __resetHostAuthenticationForTesting()
+      setActiveHostId('lan-host-1')
+      host.challengeHostId = 'lan-host-2'
+      const switched = new WsAcpTransport({
+        url: 'ws://192.168.1.20:8080/ws',
+        WebSocketImpl: class extends ProbeSocket {
+          constructor(url: string) {
+            super(host, url)
+          }
+        } as unknown as typeof WebSocket
+      })
+      try {
+        await expect(switched.connect()).rejects.toMatchObject({ code: 'closed' })
+        expect(reload).toHaveBeenCalledTimes(1)
+        expect(sessionStorage.getItem('troupe.activeHostId')).toBe('lan-host-2')
+      } finally {
+        switched.dispose()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('activates host id even when reply carries a partial host object without full v2 metadata', async () => {
+    const host = new FakeHost()
+    host.partialHostId = 'partial-host-1'
+    const originalLocation = window.location
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, reload }
+    })
+
+    const initial = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    const seenHostIds: Array<string | null> = []
+    initial.onAuthenticatedHostChange((id) => seenHostIds.push(id))
+    try {
+      await initial.connect()
+      expect(getActiveHostId()).toBe('partial-host-1')
+      expect(initial.getAuthenticatedHostId()).toBe('partial-host-1')
+      expect(seenHostIds).toEqual(['partial-host-1'])
+      expect(reload).toHaveBeenCalledTimes(0)
+    } finally {
+      initial.dispose()
+    }
+
+    __resetHostAuthenticationForTesting()
+    setActiveHostId('other-host')
+    const mismatched = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: class extends ProbeSocket {
+        constructor(url: string) {
+          super(host, url)
+        }
+      } as unknown as typeof WebSocket
+    })
+    try {
+      await expect(mismatched.connect()).rejects.toMatchObject({ code: 'closed' })
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem('troupe.activeHostId')).toBe('partial-host-1')
+    } finally {
+      mismatched.dispose()
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+    }
+  })
+
+  it('notifies onAuthenticatedHostChange on route-raced authentication so a cold push deep link resolves', async () => {
+    const host = new FakeHost()
+    const lan = route('http://192.168.1.20:8080', 'lan')
+    const tunnel = route('https://host-race.example.ts.net', 'tunnel')
+    const savedHost: SavedHost = {
+      id: 'host-race-1',
+      displayName: 'Raced Host',
+      publicSpki: 'spki-race-1',
+      routes: [lan, tunnel],
+      archived: false
+    }
+    const probe: RouteProbe<WebSocket> = async (candidate) => {
+      const socket = new ProbeSocket(host, candidate.url)
+      return {
+        hostId: 'host-race-1',
+        connection: socket as unknown as WebSocket,
+        historyMode: 'live_only'
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://origin.test/ws',
+      WebSocketImpl: ProbeSocket as unknown as typeof WebSocket,
+      savedHost,
+      routeProbe: probe
+    })
+
+    const notifiedHostIds: Array<string | null> = []
+    const navigatedChats: string[] = []
+    const target = parsePushDeepLinkFromSearch('?host=host-race-1&chat=chat-raced-42')!
+    const deps = {
+      getAuthenticatedHostId: () => transport.getAuthenticatedHostId(),
+      getStoredHostId: () => null,
+      findSavedHostIdForOrigin: async () => null,
+      findSavedHostRouteUrl: async () => null,
+      navigateToSavedHost: vi.fn(),
+      origin: 'https://host-race.example.ts.net',
+      isOnline: () => true,
+      hasCachedSession: () => false,
+      openCachedChat: vi.fn(),
+      navigateToChat: (chatId: string) => {
+        navigatedChats.push(chatId)
+      },
+      openHostHome: vi.fn()
+    }
+
+    try {
+      // Cold start before route-race finishes: deep link waits as pending-host.
+      expect(transport.getAuthenticatedHostId()).toBeNull()
+      const initialOutcome = await handlePushDeepLink(target, deps)
+      expect(initialOutcome).toBe('pending-host')
+      expect(navigatedChats).toEqual([])
+
+      let resolvedAfterRace: Promise<string> | null = null
+      transport.onAuthenticatedHostChange((hostId) => {
+        notifiedHostIds.push(hostId)
+        if (hostId) {
+          resolvedAfterRace = handlePushDeepLink(target, deps)
+        }
+      })
+
+      await transport.connect()
+
+      expect(transport.getAuthenticatedHostId()).toBe('host-race-1')
+      expect(notifiedHostIds).toEqual(['host-race-1'])
+      expect(resolvedAfterRace).not.toBeNull()
+      expect(await resolvedAfterRace!).toBe('navigated')
+      expect(navigatedChats).toEqual(['chat-raced-42'])
+    } finally {
+      transport.dispose()
+    }
   })
 })

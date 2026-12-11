@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use super::identity::HostIdentity;
 use super::persistence::{Error, Result};
@@ -66,13 +67,40 @@ pub enum LiveDeviceState {
 /// the crash-safe files; after that every socket operation reads this cheap
 /// shared handle. Mutations go through this service so a revoke or approval
 /// is visible to every live socket as soon as it is committed.
+pub(crate) struct DeviceSocketCancellation {
+    pub(crate) device_id: String,
+    pub(crate) connection_id: String,
+    pub(crate) token: CancellationToken,
+    pub(crate) teardown: tokio::sync::watch::Receiver<bool>,
+}
+
+/// Removes a signed socket's cancellation entry when its connection drops.
+pub(crate) struct DeviceSocketRegistration {
+    auth: Weak<RemoteAuth>,
+    connection_id: String,
+    teardown: tokio::sync::watch::Sender<bool>,
+}
+
+impl Drop for DeviceSocketRegistration {
+    fn drop(&mut self) {
+        if let Some(auth) = self.auth.upgrade() {
+            auth.device_cancellations
+                .lock()
+                .retain(|socket| socket.connection_id != self.connection_id);
+        }
+        let _ = self.teardown.send(true);
+    }
+}
+
 pub struct RemoteAuth {
+    pub(crate) push: Mutex<crate::web::push::subscriptions::Subscriptions>,
     dir: PathBuf,
     pub(crate) storage_dir: PathBuf,
     host: HostIdentity,
     pub(crate) registry: RwLock<DeviceRegistry>,
     pub(crate) pairing: Mutex<super::pairing::PairingStore>,
     pub(crate) trust_sockets: Mutex<Vec<super::pairing::TrustSocket>>,
+    pub(crate) device_cancellations: Mutex<Vec<DeviceSocketCancellation>>,
 }
 
 impl RemoteAuth {
@@ -81,12 +109,14 @@ impl RemoteAuth {
         let host = HostIdentity::load_or_create(&dir, "Troupe")?;
         let registry = DeviceRegistry::load(&dir)?;
         Ok(Arc::new(Self {
+            push: Mutex::new(crate::web::push::subscriptions::Subscriptions::default()),
             dir: normalized_dir,
             storage_dir: dir,
             host,
             registry: RwLock::new(registry),
             pairing: Mutex::new(super::pairing::PairingStore::new()),
             trust_sockets: Mutex::new(Vec::new()),
+            device_cancellations: Mutex::new(Vec::new()),
         }))
     }
 
@@ -143,7 +173,60 @@ impl RemoteAuth {
     }
 
     pub fn revoke(&self, id: &str) -> Result<()> {
-        self.registry.write().revoke(&self.storage_dir, id)
+        self.registry.write().revoke(&self.storage_dir, id)?;
+        if self.push.lock().revoke(self, id).is_err() { log::warn!("Remote push cleanup failed after revocation"); }
+        crate::web::push::events::notify_device_revoked(&self.host.id, id);
+        Ok(())
+    }
+
+    /// Register one signed socket for targeted revocation. `/ws` additionally
+    /// uses its trust-socket outbound queue so its close frame is typed and
+    /// ordered; this token is the shared cancellation signal every surface
+    /// watches while its connection owns teardown.
+    pub(crate) fn register_device_cancellation(
+        self: &Arc<Self>,
+        connection_id: String,
+        device_id: String,
+        token: CancellationToken,
+    ) -> DeviceSocketRegistration {
+        let (teardown_tx, teardown_rx) = tokio::sync::watch::channel(false);
+        let mut sockets = self.device_cancellations.lock();
+        sockets.retain(|socket| socket.connection_id != connection_id);
+        sockets.push(DeviceSocketCancellation {
+            device_id,
+            connection_id: connection_id.clone(),
+            token,
+            teardown: teardown_rx,
+        });
+        DeviceSocketRegistration {
+            auth: Arc::downgrade(self),
+            connection_id,
+            teardown: teardown_tx,
+        }
+    }
+
+    /// Cancel every signed socket belonging to `device_id`. The caller
+    /// invokes this only after the registry mutation has committed.
+    /// Cancel every signed socket belonging to `device_id` except one
+    /// connection. The excluded self-revoking `/ws` connection still converges
+    /// through its live-state watchdog after its acknowledgement is queued.
+    pub(crate) fn cancel_device_sockets_except(
+        &self,
+        device_id: &str,
+        except: Option<&str>,
+    ) -> Vec<tokio::sync::watch::Receiver<bool>> {
+        let targets: Vec<(CancellationToken, tokio::sync::watch::Receiver<bool>)> = self
+            .device_cancellations
+            .lock()
+            .iter()
+            .filter(|socket| socket.device_id == device_id)
+            .filter(|socket| except != Some(socket.connection_id.as_str()))
+            .map(|socket| (socket.token.clone(), socket.teardown.clone()))
+            .collect();
+        for (token, _) in &targets {
+            token.cancel();
+        }
+        targets.into_iter().map(|(_, teardown)| teardown).collect()
     }
 
     pub fn live_state(&self, id: &str) -> LiveDeviceState {
@@ -193,10 +276,45 @@ fn wire_approval(approval: &Approval) -> DeviceApproval {
 
 pub(crate) fn normalized_state_dir(dir: &Path) -> PathBuf {
     let absolute = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+    if let Ok(canonical) = std::fs::canonicalize(&absolute) {
+        return canonical;
+    }
+    // Canonicalize the nearest existing ancestor so symlinked parents produce
+    // the same key before and after `dir` is created, without creating dirs.
+    let mut suffix = Vec::new();
+    let mut ancestor = absolute.as_path();
+    while let Some(name) = ancestor.file_name() {
+        suffix.push(name.to_os_string());
+        let Some(parent) = ancestor.parent() else {
+            break;
+        };
+        if let Ok(mut canonical) = std::fs::canonicalize(parent) {
+            for component in suffix.into_iter().rev() {
+                canonical.push(component);
+            }
+            return canonical;
+        }
+        ancestor = parent;
+    }
+    absolute
 }
 
 static REGISTRIES: OnceLock<RwLock<HashMap<PathBuf, Weak<RemoteAuth>>>> = OnceLock::new();
+
+/// Whether a socket authenticated with `authenticated_approval` must be
+/// disconnected for `state`. Pending sockets stay open so they can poll
+/// `get_auth_status`; an approved socket closes when the registry no longer
+/// says Approved, and every signed socket closes on rejection or revocation.
+pub(crate) fn device_socket_must_close(
+    state: LiveDeviceState,
+    authenticated_approval: &Approval,
+) -> bool {
+    match state {
+        LiveDeviceState::Approved => false,
+        LiveDeviceState::Pending => matches!(authenticated_approval, Approval::Approved),
+        LiveDeviceState::Rejected | LiveDeviceState::Revoked => true,
+    }
+}
 
 /// The refusal for a live registry state. `Approved` has no refusal.
 pub fn state_refusal(state: LiveDeviceState) -> Option<(&'static str, &'static str)> {

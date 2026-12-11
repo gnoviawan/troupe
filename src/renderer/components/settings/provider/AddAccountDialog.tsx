@@ -21,6 +21,8 @@ interface AddAccountDialogProps {
   onChanged: () => Promise<void>
   /** Read the new Account's usage after it signed in. */
   onSignedIn: (account: ClaudeAccount) => Promise<void>
+  /** Persist the new default Account and propagate to follower Projects. */
+  onSetDefault?: (accountId: string) => Promise<void>
 }
 
 /**
@@ -28,12 +30,16 @@ interface AddAccountDialogProps {
  * (closing the dialog cancels that login); a browser client shows the link
  * sign-in, which stops its own sign-in when it closes.
  */
-export function AddAccountDialog({ usage, ...props }: AddAccountDialogProps): React.JSX.Element {
+export function AddAccountDialog({
+  usage,
+  onSetDefault,
+  ...props
+}: AddAccountDialogProps): React.JSX.Element {
   const flow = claudeAccountsApi.signInFlow()
   const provider: AddAccountProvider<ClaudeAccount> = {
     id: 'claude',
     create: (name) => claudeAccountsApi.add(name),
-    setDefault: (id) => claudeAccountsApi.setDefault(id),
+    setDefault: (id) => (onSetDefault ? onSetDefault(id) : claudeAccountsApi.setDefault(id)),
     summary: (account) => {
       const read = usage[account.id]
       const primary = primaryUsageWindow(read)

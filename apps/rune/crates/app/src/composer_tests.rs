@@ -146,6 +146,9 @@ fn a_second_command_is_refused() {
 fn return_in_the_launcher_starts_a_chat() {
     use rune::{Key, KeyEvent, Mods};
     let mut s = crate::tests::showing_alpha();
+    // The field stays disabled, and so unfocusable, until a host is set. A quiet host starts no
+    // socket thread.
+    s.host = Some(crate::host::Host::quiet());
     s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
@@ -551,6 +554,7 @@ fn a_pick_made_while_the_saved_agent_read_is_out_stays() {
     s.composer_pick_agent(&host, "cfg-b", &mut rune::Tx::default());
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     assert_eq!(s.agent_label(&host).as_deref(), Some("B"));
+    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the pick is the selected agent");
     assert!(s.composer.picked_read, "the launch may start");
 }
 
@@ -563,7 +567,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None, worktree: None, handoff: None,
+        worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w".into(),
         config_id: "cfg-b".into(),
         send: ui::composer::Send::Text { text: "go".into() },
@@ -625,10 +629,10 @@ fn a_composer_foot_names_its_project_branch_only_when_read() {
     use ui::composer::view::Foot;
     let (mut s, host) = chat();
     let launcher = Host::Launcher("p-a".into());
-    assert_eq!(s.foot(&host), Foot::Chat { branch: None });
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: None, branch: None });
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.git_branch = Some("feature/login".into());
-    assert_eq!(s.foot(&host), Foot::Chat { branch: Some("feature/login".into()) });
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: None, branch: Some("feature/login".into()) });
     assert_eq!(s.foot(&launcher), Foot::Launcher { branch: Some("feature/login".into()), workspace: None }, "not a git repo: no strip");
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
@@ -665,7 +669,7 @@ fn launching_in_alpha(s: &mut crate::State) {
         project_id: "p-a".into(),
         pane: None,
         spawn: serde_json::Value::Null,
-        worktree_progress: None, worktree: None, handoff: None,
+        worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
@@ -746,6 +750,8 @@ fn the_launcher_composer_flies_down_into_the_new_chat() {
     let (launcher, _) = rt.presented("composer-launcher-p-a-tray").expect("the launcher's composer shows");
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
+        // A launched chat carries its first prompt, so it opens on its transcript.
+        crate::tests::with_history(s, "chat-1");
         s.composer.morphed.insert("chat-1".into(), "p-a".into());
         s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
@@ -770,4 +776,84 @@ fn a_send_while_another_launch_runs_says_so_and_keeps_that_launch() {
     assert!(titles.contains(&"A chat is still starting".to_owned()), "{titles:?}");
     assert_eq!(s.composer.launching.as_ref().map(|l| l.project_id.as_str()), Some("p-a"), "alpha's launch goes on");
     assert_eq!(s.sync.sent.len(), sent, "nothing is spawned");
+}
+
+/// The desktop composer's raised card sits flush with the tray's top and sides, so the two
+/// read as one rounded shape with the foot row under it (`COMPOSER_TRAY_CLASS`).
+#[test]
+fn the_raised_card_is_flush_with_the_tray() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let (tray, _) = rt.presented("composer-launcher-p-a-tray").expect("the tray");
+    let (card, _) = rt.presented("composer-launcher-p-a-card").expect("the raised card");
+    // Presented rects are [x, y, width, height].
+    assert!((card[0] - tray[0]).abs() <= 1.0 && (card[1] - tray[1]).abs() <= 1.0, "no inset: tray {tray:?}, card {card:?}");
+    assert!((card[2] - tray[2]).abs() <= 2.0, "as wide as the tray: tray {tray:?}, card {card:?}");
+    assert!(card[3] < tray[3] - 30.0, "the foot row stays under the card");
+}
+
+/// A running turn lights the desktop composer along the raised card's top and sides too: the
+/// card is opaque and flush with the tray, so the tray's own beam would only show by the foot.
+#[test]
+fn a_running_turn_lights_the_flush_card_too() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.install_new_chat("chat-1", "agent-1");
+    s.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
+    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.contains("beam") && !k.contains("sweep") && !k.contains("cover")).collect();
+    let card_beam = keys.iter().find(|k| k.ends_with("-card-beam")).unwrap_or_else(|| panic!("no beam on the card: {keys:?}"));
+    let card_key = card_beam.trim_end_matches("-beam");
+    let (beam, _) = rt.presented(card_beam).expect("drawn");
+    let (card, _) = rt.presented(card_key).expect("the card");
+    assert_eq!(beam, card, "the card's beam spans the card");
+    assert!(keys.iter().any(|k| k.ends_with("-beam") && !k.ends_with("-card-beam")), "the tray keeps its beam for the foot row: {keys:?}");
+}
+
+/// `ComposerWorktreeLabel`: a worktree chat names its worktree folder and branch, never the
+/// project's checkout.
+#[test]
+fn a_worktree_chat_foot_names_its_worktree_and_branch() {
+    use ui::composer::view::Foot;
+    let (mut s, host) = chat();
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.git_branch = Some("main".into());
+    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+    session.rest.insert("projectId".into(), json!("p-a"));
+    session.rest.insert("worktreePath".into(), json!("/w/alpha/.termul/worktrees/3c913d1e"));
+    session.rest.insert("worktreeBranch".into(), json!("chat/3c913d1e"));
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.worktrees = Some(vec![serde_json::from_value(json!({ "id": "3c913d1e", "name": "3c913d1e", "branch": "renamed", "path": "/w/alpha/.termul/worktrees/3c913d1e", "createdAt": "" })).unwrap()]);
+    assert_eq!(s.foot(&host), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("renamed".into()) }, "the listed worktree's branch wins");
+}
+
+/// `ComposerWorktreeLabel` reads the session the launch created, before the chat list lists it.
+#[test]
+fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
+    use ui::composer::view::Foot;
+    const WT: &str = "/w/alpha/.termul/worktrees/3c913d1e";
+    let mut s = loaded();
+    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    project.client.git_branch = Some("main".into());
+    let launch = crate::launch::Launch {
+        project_id: "p-a".into(),
+        pane: None,
+        spawn: Value::Null,
+        worktree_progress: None,
+        worktree: Some(crate::launch::LaunchWorktree { path: WT.into(), branch: "chat/3c913d1e".into() }),
+        handoff: None,
+        replaces: None,
+        config_id: "claude".into(),
+        cwd: WT.into(),
+        send: ui::composer::Send::Text { text: String::new() },
+    };
+    s.install_launched_chat("chat-w", "agent-1", &launch);
+    assert_eq!(s.foot(&Host::Chat("chat-w".into())), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });
 }

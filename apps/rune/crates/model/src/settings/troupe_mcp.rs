@@ -229,6 +229,19 @@ pub fn endpoint_meta(status: &Status) -> String {
     }
 }
 
+pub const SERVER_UNREACHABLE_ERROR: &str =
+    "Could not reach Troupe. Check that the server is running and try again.";
+
+/// Turn an HTTP failure into words suited for the Settings → Troupe MCP banner.
+#[must_use]
+pub fn describe_error(code: &str, error: &str) -> String {
+    if code == "NETWORK_ERROR" {
+        SERVER_UNREACHABLE_ERROR.to_owned()
+    } else {
+        error.to_owned()
+    }
+}
+
 pub const TITLE_SWITCH: &str = "Let other AI apps use Troupe";
 pub const TITLE_SWITCH_HELP: &str = "Claude Code, Cursor, Codex, ChatGPT and other AI apps can start and watch chats here. Not the same as MCP servers, which are tools Troupe's own agents use.";
 pub const APPROVALS: &str = "Let connected AI answer permission requests";

@@ -7,7 +7,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useIsStandaloneServer } from '@/hooks/use-is-standalone-server'
 import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
 import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
-import { useTunnelAddress } from '@/hooks/use-tunnel-address'
 import { logFrontendError } from '@/lib/log-api'
 import { shareLinkAllowsWrites } from '@/lib/server-qr-url'
 import { isTauriContext, retryServerRemotePolicy } from '@/lib/tauri-runtime'
@@ -19,8 +18,10 @@ import { webSetupApi } from '@/lib/web-setup-api'
  *
  * Explicitly gated off on Tauri desktop (`isTauriContext()` — desktop owns
  * `RemoteAccessPopover` instead) and on desktop shared-live remote hosts
- * (`!useIsStandaloneServer()`). Lazy-fetches `GET /server/config` on first
- * open so it adds zero boot traffic.
+ * (`!useIsStandaloneServer()`). `pairing.create` authoritatively chooses the
+ * live LAN/tunnel route (or returns `PAIRING_UNAVAILABLE`); `GET /server/config`
+ * is fetched best-effort on open only to learn `allowRemoteWrites` for loopback
+ * browsers and never blocks pairing.
  */
 export function ServerQrPopover(): React.JSX.Element | null {
   const isStandalone = useIsStandaloneServer()
@@ -30,37 +31,27 @@ export function ServerQrPopover(): React.JSX.Element | null {
 
 function ServerQrPopoverInner(): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const tunnel = useTunnelAddress(open)
   const [config, setConfig] = useState<ServerSetupAnswers | null>(null)
-  const [lanHost, setLanHost] = useState<string | undefined>(undefined)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const admitsWrites = useServerAdmitsRemoteWrites()
   const remotePolicy = useServerRemotePolicy()
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt intentionally re-runs the load (Try again button)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt intentionally re-runs the best-effort config read on retry
   useEffect(() => {
     if (!open) return
     let cancelled = false
-    setLoading(true)
-    setError(null)
     void webSetupApi
       .getServerConfig()
       .then((res) => {
         if (cancelled) return
         if (res.success) {
           setConfig(res.data.config)
-          setLanHost(res.data.lanHost)
-          setLoading(false)
         } else {
           void logFrontendError({
             level: 'warn',
             source: 'ServerQrPopover',
             message: `GET /server/config failed (code ${res.code})`
           })
-          setError('Could not load the server address.')
-          setLoading(false)
         }
       })
       .catch((err) => {
@@ -70,8 +61,6 @@ function ServerQrPopoverInner(): React.JSX.Element {
           source: 'ServerQrPopover',
           message: `GET /server/config threw: ${err instanceof Error ? err.message : String(err)}`
         })
-        setError('Could not load the server address.')
-        setLoading(false)
       })
     return () => {
       cancelled = true
@@ -101,22 +90,17 @@ function ServerQrPopoverInner(): React.JSX.Element {
           <div>
             <h4 className="font-medium text-sm text-foreground">Connect another device</h4>
             <p className="text-xs text-muted-foreground mt-1">
-              Scan the QR code to open this Troupe server on a phone or tablet.
+              Scan the QR code to pair a phone or tablet with this Troupe server.
             </p>
           </div>
           <ServerQrPanel
-            shareUrl={tunnel.shareUrl}
-            config={config}
-            lanHost={lanHost}
-            loading={loading || (tunnel.loading && !tunnel.error)}
-            error={error ?? tunnel.error}
+            enabled={open}
             onRetry={() => {
               retryServerRemotePolicy()
               setAttempt((n) => n + 1)
-              tunnel.retry()
             }}
             allowWrites={allowWrites}
-            remotePolicy={remotePolicy === 'unresolved' ? 'off' : remotePolicy}
+            remotePolicy={remotePolicy}
           />
         </div>
       </PopoverContent>

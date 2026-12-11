@@ -1,9 +1,12 @@
 import type { ShellInfo } from '@shared/types/ipc.types'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { CanvasMountLayer } from '@/components/canvas/CanvasMountLayer'
+import { DevicePendingScreen } from '@/components/DevicePendingScreen'
+import { OfflineHostScreen } from '@/components/OfflineHostScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
+import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
 import { ShellFrame } from '@/components/shell/ShellFrame'
 import { WebTokenGateScreen } from '@/components/WebTokenGateScreen'
 import { type NewTabActions, NewTabActionsProvider } from '@/components/workspace/new-tab-actions'
@@ -34,8 +37,16 @@ import { WorkspaceLoadingScreen } from '@/layouts/workspace-layout/WorkspaceLoad
 import { WorkspaceMain } from '@/layouts/workspace-layout/WorkspaceMain'
 import { WorkspaceModals } from '@/layouts/workspace-layout/WorkspaceModals'
 import { startCanvasGateway } from '@/lib/canvas-gateway'
+import { getActiveHostId } from '@/lib/host-context'
+import { LOCAL_HOST_ID } from '@/lib/host-management'
+import {
+  getPendingOfflineCachedChat,
+  subscribePendingOfflineCachedChat
+} from '@/lib/push-deep-link'
+import { isTauriContext } from '@/lib/tauri-runtime'
 import { useWebAuthGate } from '@/lib/web-auth-gate'
 import { isWorkspaceRoutePath } from '@/lib/workspace-route'
+import { useShownConnectionStore } from '@/stores/connection-status-store'
 import { useGitSheetStore } from '@/stores/git-sheet-store'
 import {
   useActiveProject,
@@ -69,6 +80,8 @@ export default function WorkspaceLayout(): React.JSX.Element {
   const isLoaded = useProjectsLoaded()
 
   const webAuthGate = useWebAuthGate()
+  const controlChannel = useShownConnectionStore((state) => state.controlChannel)
+  const [offlineScreenLatched, setOfflineScreenLatched] = useState(false)
   const onboarding = useOnboardingGate()
 
   const projects = useProjects()
@@ -207,13 +220,72 @@ export default function WorkspaceLayout(): React.JSX.Element {
     closeTerminalTabByTabId: terminalClose.closeTerminalTabByTabId
   })
 
+  const activeHostId = getActiveHostId()
+  const pendingOfflineChat = useSyncExternalStore(
+    subscribePendingOfflineCachedChat,
+    getPendingOfflineCachedChat,
+    getPendingOfflineCachedChat
+  )
+  const [latchedOfflineFallbackHostId, setLatchedOfflineFallbackHostId] = useState<string | null>(
+    null
+  )
+  const hostUnreachable =
+    !isTauriContext() &&
+    activeHostId !== LOCAL_HOST_ID &&
+    (webAuthGate.status === 'network-error' ||
+      controlChannel === 'host-offline' ||
+      controlChannel === 'disconnected')
+
+  // Latch OfflineHostScreen while !isLoaded so background/manual reconnect
+  // retries keep showing the offline screen with its Reconnecting state
+  // instead of flashing back to WorkspaceLoadingScreen.
+  useEffect(() => {
+    if (isLoaded) {
+      setOfflineScreenLatched(false)
+      setLatchedOfflineFallbackHostId(null)
+    } else {
+      if (hostUnreachable) setOfflineScreenLatched(true)
+      if (!isTauriContext() && pendingOfflineChat && pendingOfflineChat.hostId !== LOCAL_HOST_ID) {
+        setLatchedOfflineFallbackHostId(pendingOfflineChat.hostId)
+      }
+    }
+  }, [isLoaded, hostUnreachable, pendingOfflineChat])
+
+  // Mid-session the same screen latches until the channel is proven
+  // 'connected': 'reconnecting' between attempts must not keep remounting it
+  // (the cached-chat reader's selection is local state), and an early
+  // 'disconnected' must not drop it before the gate screens take over.
+  const [loadedOfflineLatched, setLoadedOfflineLatched] = useState(false)
+  useEffect(() => {
+    if (hostUnreachable) setLoadedOfflineLatched(true)
+    else if (controlChannel === 'connected') setLoadedOfflineLatched(false)
+  }, [hostUnreachable, controlChannel])
+
   // Show loading state while projects are loading.
   if (!isLoaded) {
+    if (webAuthGate.status === 'policy-off') {
+      return <RemotePolicyOffScreen />
+    }
+    if (webAuthGate.status === 'waiting' || webAuthGate.status === 'rejected') {
+      return <DevicePendingScreen />
+    }
     // #854: a token-gated server refusing our (absent/rotated) token shows
     // the token-entry screen INSTEAD of the Loading state — the missing UX
     // that made the web client hang forever on an installed PWA.
     if (webAuthGate.status === 'unauthorized') {
       return <WebTokenGateScreen />
+    }
+    const offlineFallbackHostId = !isTauriContext()
+      ? pendingOfflineChat && pendingOfflineChat.hostId !== LOCAL_HOST_ID
+        ? pendingOfflineChat.hostId
+        : latchedOfflineFallbackHostId
+      : null
+    if (
+      hostUnreachable ||
+      (offlineScreenLatched && !isTauriContext() && activeHostId !== LOCAL_HOST_ID) ||
+      offlineFallbackHostId
+    ) {
+      return <OfflineHostScreen hostId={offlineFallbackHostId ?? activeHostId} />
     }
     return <WorkspaceLoadingScreen isMobileWebShell={isMobileWebShell} />
   }
@@ -278,13 +350,32 @@ export default function WorkspaceLayout(): React.JSX.Element {
   // fresh iframe under a session the store still calls ready would show an
   // empty document that autosave could write over the file. Sits BEFORE the
   // mobile branch so web/PWA users get the same re-surface.
-  if (webAuthGate.status === 'unauthorized') {
+  if (
+    webAuthGate.status === 'unauthorized' ||
+    webAuthGate.status === 'waiting' ||
+    webAuthGate.status === 'rejected' ||
+    webAuthGate.status === 'policy-off'
+  ) {
     return (
       <>
-        <WebTokenGateScreen />
+        {webAuthGate.status === 'unauthorized' ? (
+          <WebTokenGateScreen />
+        ) : webAuthGate.status === 'policy-off' ? (
+          <RemotePolicyOffScreen />
+        ) : (
+          <DevicePendingScreen />
+        )}
         <CanvasMountLayer key="canvas-mount-layer" />
       </>
     )
+  }
+
+  // The same `hostUnreachable` flag that gates the loading branch fires
+  // mid-session (#2380 v1a). While onboarding is up there is no workspace to
+  // preserve, so the offline screen simply replaces it.
+  const offlineOverlay = hostUnreachable || loadedOfflineLatched
+  if (offlineOverlay && (onboarding.state === 'pending' || onboarding.state === 'show')) {
+    return <OfflineHostScreen hostId={activeHostId} />
   }
 
   // First run replaces the shell on every surface, after the token screen and
@@ -297,55 +388,62 @@ export default function WorkspaceLayout(): React.JSX.Element {
     return <Onboarding onClose={onboarding.close} />
   }
 
-  if (isMobileWebShell) {
-    return (
-      <>
-        <MobileWorkspaceShell
-          activeProject={activeProject}
-          activeProjectId={activeProjectId}
-          gitSheetOpen={gitSheetOpen}
-          gitSheetCwd={gitSheetCwd}
-          openGitSheet={openGitSheet}
-          closeGitSheet={closeGitSheet}
-          handleOpenAgentChat={tabOpeners.handleOpenAgentChat}
-          handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
-          handleAddTerminal={tabOpeners.handleAddTerminal}
-          handleCloseTerminal={terminalClose.handleCloseTerminal}
-          handleCloseEditorTab={editorTabClose.handleCloseEditorTab}
-          handleOpenProjectSettings={overlayActions.handleOpenProjectSettings}
-          handleOpenCommandHistory={overlayActions.handleOpenCommandHistory}
-          handleCreateTerminalInPane={tabOpeners.handleCreateTerminalInPane}
-          setIsCommandPaletteOpen={setIsCommandPaletteOpen}
-          setIsNewProjectModalOpen={setIsNewProjectModalOpen}
-          workspaceMain={workspaceMain}
-          appModals={appModals}
-        />
-        <CanvasMountLayer key="canvas-mount-layer" />
-      </>
-    )
-  }
+  const shell = isMobileWebShell ? (
+    <MobileWorkspaceShell
+      activeProject={activeProject}
+      activeProjectId={activeProjectId}
+      gitSheetOpen={gitSheetOpen}
+      gitSheetCwd={gitSheetCwd}
+      openGitSheet={openGitSheet}
+      closeGitSheet={closeGitSheet}
+      handleOpenAgentChat={tabOpeners.handleOpenAgentChat}
+      handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
+      handleAddTerminal={tabOpeners.handleAddTerminal}
+      handleCloseTerminal={terminalClose.handleCloseTerminal}
+      handleCloseEditorTab={editorTabClose.handleCloseEditorTab}
+      handleOpenProjectSettings={overlayActions.handleOpenProjectSettings}
+      handleOpenCommandHistory={overlayActions.handleOpenCommandHistory}
+      handleCreateTerminalInPane={tabOpeners.handleCreateTerminalInPane}
+      setIsCommandPaletteOpen={setIsCommandPaletteOpen}
+      setIsNewProjectModalOpen={setIsNewProjectModalOpen}
+      workspaceMain={workspaceMain}
+      appModals={appModals}
+    />
+  ) : (
+    <ShellFrame
+      projects={projects}
+      activeProject={activeProject}
+      activeProjectId={activeProjectId}
+      ssh={ssh}
+      isShortcutMenuOpen={isShortcutMenuOpen}
+      setIsShortcutMenuOpen={setIsShortcutMenuOpen}
+      setIsCommandPaletteOpen={setIsCommandPaletteOpen}
+      setIsNewProjectModalOpen={setIsNewProjectModalOpen}
+      onSelectProject={handleSelectProject}
+      handleAddGitTab={tabOpeners.handleAddGitTab}
+      handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
+      handleToggleThemePicker={handleToggleThemePicker}
+      handleOpenCanvas={tabOpeners.handleOpenCanvas}
+      handleNewTerminal={handleNewTerminal}
+      handleNewBrowserTab={handleNewBrowserTab}
+      workspaceMain={workspaceMain}
+      appModals={appModals}
+    />
+  )
 
+  // Once the transport's unreachable budget is exhausted the offline screen
+  // (cached chats + reconnect + host switch) covers the shell — but the shell
+  // stays MOUNTED, only hidden: unmounting it mid-session would flush the
+  // composer's debounced draft to a dead host and drop it, and remount every
+  // pane + canvas document on recovery. `display:none` keeps React state,
+  // scroll positions and iframe documents alive while blocking input, focus
+  // and the a11y tree — the same property the canvas mount layer relies on.
+  // The layer stays a keyed TOP-LEVEL sibling so it matches the gate screens'
+  // copy and the iframes' documents survive every swap.
   return (
     <>
-      <ShellFrame
-        projects={projects}
-        activeProject={activeProject}
-        activeProjectId={activeProjectId}
-        ssh={ssh}
-        isShortcutMenuOpen={isShortcutMenuOpen}
-        setIsShortcutMenuOpen={setIsShortcutMenuOpen}
-        setIsCommandPaletteOpen={setIsCommandPaletteOpen}
-        setIsNewProjectModalOpen={setIsNewProjectModalOpen}
-        onSelectProject={handleSelectProject}
-        handleAddGitTab={tabOpeners.handleAddGitTab}
-        handleAddGitHistoryTab={tabOpeners.handleAddGitHistoryTab}
-        handleToggleThemePicker={handleToggleThemePicker}
-        handleOpenCanvas={tabOpeners.handleOpenCanvas}
-        handleNewTerminal={handleNewTerminal}
-        handleNewBrowserTab={handleNewBrowserTab}
-        workspaceMain={workspaceMain}
-        appModals={appModals}
-      />
+      <div className={offlineOverlay ? 'hidden' : 'contents'}>{shell}</div>
+      {offlineOverlay ? <OfflineHostScreen hostId={activeHostId} /> : null}
       <CanvasMountLayer key="canvas-mount-layer" />
     </>
   )

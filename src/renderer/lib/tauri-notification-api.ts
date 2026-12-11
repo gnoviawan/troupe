@@ -98,6 +98,11 @@ export type DesktopNotificationOptions = {
    * `window.focus()` first. Desktop click focus is handled by `notification_show`.
    */
   onClick?: () => void
+  /**
+   * Shared correlation tag (e.g. `eventId`) so browser notifications dedupe
+   * with Web Push notifications carrying the same `tag`.
+   */
+  tag?: string
 }
 
 /**
@@ -144,7 +149,10 @@ export async function sendDesktopNotification(
   if (typeof Notification === 'undefined') return
 
   try {
-    const notification = new Notification(title, { body })
+    const notification = new Notification(
+      title,
+      options?.tag ? { body, tag: options.tag } : { body }
+    )
     if (notification && typeof notification === 'object') {
       notification.onclick = () => {
         // Runs after the outer try has returned, so it needs its own boundary:

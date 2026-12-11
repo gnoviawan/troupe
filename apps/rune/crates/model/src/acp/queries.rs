@@ -59,6 +59,15 @@ pub fn last_own_user_prompt_blocks(messages: &[ChatMessage]) -> Option<&[Value]>
         .map(|message| message.blocks.as_slice())
 }
 
+/// The id of the chat's last own user prompt (the turn a stopped chat's Retry sends again).
+pub fn last_own_user_prompt_id(messages: &[ChatMessage]) -> Option<&str> {
+    messages
+        .iter()
+        .rev()
+        .find(|message| super::subagent_update::is_user_turn(message) && !message.id.starts_with(SPLICE_PREFIX))
+        .map(|message| message.id.as_str())
+}
+
 impl State {
     /// `isEphemeralAcpSession`: a warm-pool or other backend session that is
     /// not a saved chat.

@@ -33,6 +33,9 @@ pub struct Toast {
     pub description: Option<String>,
     /// An action button's label (`action: { label }`); the app handles its press.
     pub action: Option<String>,
+    /// A cancel button's label (`cancel: { label }`), drawn before the action; the app handles
+    /// its press.
+    pub cancel: Option<String>,
     /// When it leaves, in the app's clock seconds; None while it waits off screen. Its clock
     /// starts once it shows.
     pub until: Option<f64>,
@@ -59,6 +62,7 @@ impl Toasts {
             title: title.into(),
             description: description.map(str::to_owned),
             action: None,
+            cancel: None,
             until: None,
             sticky: false,
             duration: DURATION,
@@ -104,6 +108,18 @@ impl Toasts {
         }
     }
 
+    /// Gives toast `id` a cancel button.
+    pub fn cancel(&mut self, id: u64, label: impl Into<String>) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            t.cancel = Some(label.into());
+        }
+    }
+
+    /// Whether toast `id` is still in the stack.
+    pub fn contains(&self, id: u64) -> bool {
+        self.list.iter().any(|t| t.id == id)
+    }
+
     /// Closes toast `id`. A toast that moves on screen in its place starts its clock at the
     /// next [`Toasts::expire`].
     pub fn dismiss(&mut self, id: u64) {
@@ -147,6 +163,18 @@ impl Toasts {
         close: impl Fn(u64) -> Box<dyn Fn(&mut S)>,
         action: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
     ) -> El {
+        self.build_with_actions(t, close, action, |_| None)
+    }
+
+    /// [`Toasts::build_with_action`], with `cancel` giving each cancel button's handler
+    /// (`cancel.onClick`).
+    pub fn build_with_actions<S: 'static>(
+        &self,
+        t: &Tokens,
+        close: impl Fn(u64) -> Box<dyn Fn(&mut S)>,
+        action: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
+        cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
+    ) -> El {
         let c = &t.colors;
         let mut region = col().key("toaster").role("region").label("Notifications").w(356.0).gap(14.0);
         for toast in self.visible() {
@@ -176,6 +204,13 @@ impl Toasts {
                 card = card.child(icon(theme::icons::named(name).expect("bundled icon"), 16.0).color(ink).a11y_hidden());
             }
             card = card.child(body);
+            if let Some(label) = &toast.cancel {
+                let mut button = Button::new(label.clone()).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key("cancel");
+                if let Some(press) = cancel(toast.id) {
+                    button = button.on_press(press);
+                }
+                card = card.child(button);
+            }
             if let Some(label) = &toast.action {
                 let mut button = Button::new(label.clone()).variant(ButtonVariant::Default).size(ButtonSize::Xs).build(t).key("action");
                 if let Some(press) = action(toast.id) {

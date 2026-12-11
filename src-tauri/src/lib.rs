@@ -10,7 +10,6 @@ pub mod automation;
 // TROUPE_* environment variables with the TERMUL_* names as a fallback.
 pub mod brand_env;
 mod browser_automation;
-#[cfg(unix)]
 mod browser_host;
 mod browser_tab_manager;
 mod browser_tab_permissions;
@@ -44,7 +43,13 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+// Renames a macOS bundle still installed as "Termul Manager.app" to
+// "Troupe.app" at start; pure decisions tested on every CI platform.
+mod macos_bundle_name;
+#[cfg(test)]
+mod macos_bundle_name_tests;
 pub mod mcp_catalog;
+pub mod mcp_server_icon;
 mod media_bytes;
 mod migrations;
 // macOS: lift WKWebView's 60 fps pacing so the UI runs at the panel's rate.
@@ -52,12 +57,14 @@ mod migrations;
 mod native_frame_rate;
 mod path_validation;
 // Console-window hiding + Windows kill-on-close Job Objects for spawned processes.
+mod chat_image;
 mod link_preview;
 mod process_util;
 mod project_icon;
 mod pty;
 mod remote;
 mod rune_handoff;
+mod secrets;
 mod secure_storage;
 // Opt-in `termul-server` self-update subsystem. The library module itself is
 // intentionally NOT feature-gated so its full test suite — including signature
@@ -74,6 +81,12 @@ pub mod onboard;
 // Unconditionally compiled so its tests run under default `cargo test`;
 // only the standalone CLI wiring in `server_main.rs` is gated by `standalone-server`.
 pub mod server_qr;
+// Owner-only `troupe-server devices` CLI + loopback control routes.
+// Unconditionally compiled so its tests run under default `cargo test`; only
+// the standalone CLI dispatch in `server_main.rs` is feature-gated.
+pub mod server_devices;
+pub(crate) mod server_devices_control;
+pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;
@@ -1239,6 +1252,15 @@ pub fn run() {
     // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
     // window (rune_handoff).
     let context: tauri::Context<tauri::Wry> = app_context();
+    // Before rune_handoff, which hands the Rune child this binary's path: a
+    // bundle still named "Termul Manager.app" is renamed and started again
+    // from "Troupe.app", and this process ends here.
+    let app_identifier = context.config().identifier.clone();
+    let bundle_rename = macos_bundle_name::apply(&app_identifier);
+    if bundle_rename.ends_startup() {
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+        return;
+    }
     let updater_pubkey = context
         .config()
         .plugins
@@ -1249,6 +1271,8 @@ pub fn run() {
     if let rune_handoff::Startup::Exit =
         rune_handoff::at_startup(&context.config().identifier, updater_pubkey)
     {
+        // The logger never starts on this path.
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
         return;
     }
     // Before any webview exists: the engines read these at creation.
@@ -1388,6 +1412,7 @@ pub fn run() {
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
                 );
             }
+            macos_bundle_name::log_outcome(&bundle_rename, &app_identifier);
             if webkit_dmabuf_disabled {
                 log::info!(
                     "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",
@@ -1722,6 +1747,8 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("failed to resolve app data directory: {error}"))?
                 .join("mcp-catalog");
+            // MCP server icons (gh-2533) persist next to the catalog's icons.
+            crate::mcp_server_icon::init(mcp_catalog_root.join("server-icons"));
             tauri::async_runtime::spawn(crate::mcp_catalog::McpCatalogService::run(
                 mcp_catalog_root,
             ));
@@ -2152,6 +2179,13 @@ pub fn run() {
             let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
             ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
+            ws_relay.set_push_state_dir(app_data_dir.clone());
+            app.manage(Arc::new(tokio::sync::Mutex::new(Some(
+                web::push::lifecycle::PushDispatcherLease::start_on(
+                    &app_data_dir,
+                    tauri::async_runtime::handle().inner(),
+                ),
+            ))));
 
             // Register default migrations
             migrations::register_default_migrations(migration_manager.as_ref());
@@ -2454,6 +2488,8 @@ pub fn run() {
             commands::project_icon_resolve,
             // Link preview (favicon + title) for links written in agent chat
             commands::link_preview_resolve,
+            // MCP server icons for the Connectors menu and tool-call rows
+            commands::mcp_server_icons_resolve,
             // Secure storage commands
             secure_storage::secure_storage_set,
             secure_storage::secure_storage_get,
@@ -2514,6 +2550,7 @@ pub fn run() {
             commands::acp_history_get,
             commands::acp_history_save,
             commands::acp_history_get_tail,
+            commands::acp_history_get_before,
             commands::acp_history_delete,
             commands::acp_history_flush,
             commands::acp_history_mark_legacy_import_complete,
@@ -2591,6 +2628,9 @@ pub fn run() {
             let remote_state = app_handle
                 .try_state::<Arc<RemoteServerState>>()
                 .map(|state| state.inner().clone());
+            let push_dispatcher = app_handle
+                .try_state::<Arc<tokio::sync::Mutex<Option<web::push::lifecycle::PushDispatcherLease>>>>()
+                .map(|state| state.inner().clone());
 
             let acp_manager = app_handle
                 .try_state::<Arc<AcpManager>>()
@@ -2621,6 +2661,11 @@ pub fn run() {
                 }
                 if let Some(remote_state) = remote_state {
                     let _ = remote_state.stop().await;
+                }
+                if let Some(push_dispatcher) = push_dispatcher {
+                    if let Some(lease) = push_dispatcher.lock().await.take() {
+                        lease.stop().await;
+                    }
                 }
                 if let Some(ws_channel_host) = &ws_channel_host {
                     ws_channel_host.drain().await;

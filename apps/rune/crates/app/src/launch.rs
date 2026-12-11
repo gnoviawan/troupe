@@ -27,7 +27,7 @@ pub(crate) const STARTING: &str = "Starting the chat…";
 /// The launcher's placeholder while another launcher's chat starts: one launch runs at a time.
 pub(crate) const STARTING_ELSEWHERE: &str = "Another chat is starting…";
 /// What a Send says while a launch runs.
-const STILL_STARTING: &str = "A chat is still starting";
+pub(crate) const STILL_STARTING: &str = "A chat is still starting";
 
 /// A new chat's first prompt, held until the launcher's model and option picks are applied
 /// (`AgentLauncher` awaits `applyPendingLauncherOptions` before it sends).
@@ -57,6 +57,9 @@ pub struct Launch {
     pub worktree: Option<LaunchWorktree>,
     /// A GitHub hand-off's own part (`runGithubHandoff`); None for the launcher's Send.
     pub handoff: Option<Box<crate::github_handoff::HandoffLaunch>>,
+    /// The empty chat this launch starts again in its picked place (`sendFromChatStart`): the
+    /// new chat takes its tab once it opens.
+    pub replaces: Option<String>,
 }
 
 /// A launch's worktree, sent as `worktreePath` and `worktreeBranch` (`PrepareLaunchWorktreeResult`).
@@ -75,6 +78,7 @@ impl Launch {
 
 impl State {
     pub(crate) fn launch_from(&mut self, host: &Host) {
+        self.note_explicit_send(host);
         let Host::Launcher(project_id) = host else { return };
         if self.composer.launching.is_some() {
             // One launch at a time: say so instead of dropping the Send.
@@ -86,13 +90,31 @@ impl State {
             return;
         }
         let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
+        if !self.skills_ready_for(host, &token_text) {
+            return;
+        }
+        if self.launch_target_moved(host) {
+            // The agent or checkout changed while a read the Send waited on was out (a canvas
+            // layer or a mentioned chat): the user sends again with the new pick.
+            log::info!("[launch] the launcher's agent or checkout changed while its Send waited; dropped");
+            self.drop_send_reads(host);
+            return;
+        }
+        // The canvas first: its reads keep their result, while taking the mentioned chats'
+        // contexts uses them up, so they must not be taken for a send that still waits.
+        if self.canvas_waiting(host, &token_text) {
+            return;
+        }
         let chats = match self.mention_contexts(host, &token_text) {
             crate::composer_mention_contexts::MentionContexts::Ready(chats) => chats,
             crate::composer_mention_contexts::MentionContexts::Waiting => return,
         };
+        let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
-        let send = match ui::composer::compose(&doc, &[], chats.as_ref(), &draft.attachments) {
+        // A skill pill keeps only its name in the field: its path comes from the skills list.
+        let skills = self.skill_paths(host);
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -147,7 +169,7 @@ impl State {
         } else {
             json!({ "config": config, "projectId": project_id })
         };
-        let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None };
+        let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None, replaces: None };
         self.composer.launch_chats = chats;
         // The project folder's warm session becomes the chat, as `AgentLauncher` claims it
         // before `launchChat`: starting another agent would leave the warm one idle.
@@ -187,6 +209,12 @@ impl State {
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
+        // `launch_ended` drops these only while `launching` is still set. A cancel has already
+        // taken it, so the on-screen picks would stay and a later restart with none would
+        // apply them.
+        if let Some(old) = &launch.replaces {
+            self.composer.restart_shown.remove(old);
+        }
         if let Some(c) = self.worktrees.launch.take() {
             self.worktrees.ops.remove(&c.progress);
             match c.path {
@@ -239,6 +267,9 @@ impl State {
     /// A launch that did not start a chat: a quick chat's placeholder goes back to its
     /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
     pub(crate) fn launch_ended(&mut self) {
+        if let Some(old) = self.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
+            self.composer.restart_shown.remove(&old);
+        }
         self.composer.launching = None;
         self.composer.launch_chats = None;
         if self.new_chat.quick == Some(QuickView::Starting) {
@@ -371,6 +402,29 @@ impl State {
         if let Some(handoff) = launch.handoff.clone() {
             return self.handoff_opened(session_id, launch, *handoff);
         }
+        if let Some(old) = launch.replaces.clone() {
+            // An empty chat started again in its picked place: the new chat takes its tab.
+            self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
+            self.composer.launched.insert(session_id.clone(), crate::composer::Launched { project_id: launch.project_id.clone(), cwd: launch.cwd.clone() });
+            if self.workspace.project() != Some(launch.project_id.as_str()) {
+                // The old chat's tab is in its project's tree: bring that tree on screen first.
+                self.select_project(&launch.project_id);
+            }
+            self.chat_start_replaced(&old, &session_id);
+            if let Some(picks) = self.composer.restart_shown.remove(&old) {
+                match serde_json::from_value(picks) {
+                    Ok(picks) => {
+                        let ui = &mut self.composer;
+                        ui.launch_hold_seq += 1;
+                        let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
+                        ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
+                        self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
+                    }
+                    Err(e) => log::warn!("[chat-start] unreadable on-screen picks: {e}"),
+                }
+            }
+            return self.send_launch(session_id, launch.send);
+        }
         // The model and options the launcher's selector picked (`applyPendingLauncherOptions`).
         if let Some(picks) = self.take_launcher_picks(&launch.project_id, &launch.config_id) {
             match serde_json::from_value(picks) {
@@ -470,6 +524,25 @@ impl State {
     /// The launch's send again, after the launcher's images were linked by path: None where
     /// nothing changed (the web), Err when a temp file could not be written.
     fn relink_launch_images(&mut self, launch: &Launch) -> Result<Option<Send>, ()> {
+        // An empty chat starting again relinks its own draft's images, never the launcher's. Its
+        // send stays the one captured at Send (notes, skills and mentioned chats as they were):
+        // only each image block becomes its link.
+        if let Some(old) = &launch.replaces {
+            let host = Host::Chat(old.clone());
+            let blocks = |s: &Self| s.draft(&host).map(|d| d.attachments.iter().map(ui::composer::Attachment::block).collect::<Vec<_>>()).unwrap_or_default();
+            let before = blocks(self);
+            if !self.link_launcher_images(&host)? {
+                return Ok(None);
+            }
+            let after = blocks(self);
+            let swap = |list: &[Value]| -> Vec<Value> {
+                list.iter().map(|b| before.iter().position(|x| x == b).and_then(|i| after.get(i)).unwrap_or(b).clone()).collect()
+            };
+            return Ok(match &launch.send {
+                Send::Blocks { wire, display } => Some(Send::Blocks { wire: swap(wire), display: display.as_deref().map(swap) }),
+                Send::Text { .. } => None,
+            });
+        }
         let host = Host::Launcher(launch.project_id.clone());
         if !self.link_launcher_images(&host)? {
             return Ok(None);
@@ -477,7 +550,8 @@ impl State {
         let Some(draft) = self.draft(&host) else { return Ok(None) };
         let doc = field::doc_of(&draft.edit);
         let chats = self.composer.launch_chats.as_ref();
-        Ok(ui::composer::compose(&doc, &[], chats, &draft.attachments).ok().flatten())
+        let skills = self.skill_paths(&host);
+        Ok(ui::composer::compose(&doc, &skills, chats, &draft.attachments).ok().flatten())
     }
 
     fn dispatch_launch(&mut self, session_id: String, send: Send) {
