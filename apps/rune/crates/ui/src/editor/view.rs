@@ -70,12 +70,14 @@ pub struct PreviewHost<'a, S> {
     pub phone: bool,
     /// The preview pane of the HTML file at the path.
     pub html: &'a dyn Fn(&S, &str) -> El,
+    /// The document view's Mermaid pan and zoom views, as chat replies have them.
+    pub diagrams: Option<crate::markdown::DiagramHooks<S>>,
 }
 
 /// One editor tab for `path`, or None while the app holds no such file; an HTML file's
 /// preview pane draws empty.
 pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str) -> Option<El> {
-    view_with(s, get, lens, t, path, &PreviewHost { phone: false, html: &|_, _| el() })
+    view_with(s, get, lens, t, path, &PreviewHost { phone: false, html: &|_, _| el(), diagrams: None })
 }
 
 /// [`view`], with the app's HTML preview pane.
@@ -114,7 +116,8 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         read_only: doc.read_only(),
     };
     if pane.markdown {
-        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open));
+        let stats = (!host.phone).then(|| model::editor::stats::format(pane.stats(doc)));
+        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open, stats));
     } else if pane.svg {
         body = body.child(super::markdown::svg_toolbar(t, lens, path, pane.preview, shell));
     } else if pane.html {
@@ -137,7 +140,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         let image = editors.svg.as_ref().map(|raster| raster(&text));
         super::markdown::svg_preview(t, name, image.as_ref(), w, h)
     } else if preview {
-        super::markdown::preview(s, get, lens, t, path)
+        super::markdown::preview(s, get, lens, t, path, host)
     } else {
         code_viewport(get, lens, t, path, lines, gutter, fold_gen)
     };

@@ -33,6 +33,34 @@ fn view(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     super::view(s, |e| e, |e| e, t, &path).unwrap_or_else(rune::el)
 }
 
+/// The document view with the app's Mermaid views, as the shell gives it.
+fn view_with_diagrams(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
+    let t = theme::tokens("termul", true);
+    let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
+    let pane = |_: &Editors, _: &str| rune::el();
+    let host = super::PreviewHost { phone: false, html: &pane, diagrams: Some(diagram_hooks()) };
+    super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
+}
+
+/// The phone shell's document view, where `EditorToolbar` hides the stats line.
+fn view_phone(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
+    let t = theme::tokens("termul", true);
+    let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
+    let pane = |_: &Editors, _: &str| rune::el();
+    let host = super::PreviewHost { phone: true, html: &pane, diagrams: None };
+    super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
+}
+
+fn diagram_hooks() -> crate::markdown::DiagramHooks<Editors> {
+    use std::rc::Rc;
+    crate::markdown::DiagramHooks {
+        view: Rc::new(|_: &str| model::diagram_view::PanZoom::default()),
+        act: Rc::new(|_: &mut Editors, _: &str, _: model::diagram_view::Action, _: &mut rune::Tx| {}),
+        open: Rc::new(|_: &mut Editors, _: crate::markdown::ZoomedDiagram| {}),
+        viewport: Rc::new(|_: &mut Editors, _: [f32; 2]| {}),
+    }
+}
+
 /// `path` opened with `disk` read from the host, in a headless window.
 fn open(path: &str, disk: &str) -> Runtime<Editors> {
     let mut e = Editors::default();
@@ -42,6 +70,20 @@ fn open(path: &str, disk: &str) -> Runtime<Editors> {
     e.effects.clear();
     e.focused = Some(path.to_owned());
     let mut rt = Runtime::new(e, view, (1000.0, 2400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt
+}
+
+/// [`open`], with the app's Mermaid views in the document view.
+fn open_with_diagrams(path: &str, disk: &str) -> Runtime<Editors> {
+    let mut e = Editors::default();
+    e.open(path, None);
+    let read = Read { content: disk.to_owned(), modified_at: 1.0, content_hash: Some(sha256_hex(disk)) };
+    e.step(Event::Loaded { path: path.to_owned(), result: Ok(read) });
+    e.effects.clear();
+    e.focused = Some(path.to_owned());
+    let mut rt = Runtime::new(e, view_with_diagrams, (1000.0, 2400.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
     rt
@@ -147,6 +189,42 @@ fn the_caret_block_draws_as_source_and_a_mermaid_fence_as_a_diagram_elsewhere() 
 }
 
 #[test]
+fn a_mermaid_fence_in_the_document_view_has_the_chat_zoom_toolbar() {
+    let path = "/p/flow.md";
+    let disk = "```mermaid\ngraph TD\n  A-->B\n```\n";
+    let mut rt = open_with_diagrams(path, disk);
+    rt.update(|e, _| e.focused = None);
+    rt.frame(0.016);
+    let shown = keys(&rt);
+    assert!(shown.iter().any(|k| k.starts_with("diagram-zoom-in-")), "Zoom in on the document's diagram");
+    assert!(shown.iter().any(|k| k.starts_with("diagram-zoom-out-")), "Zoom out");
+    assert!(shown.iter().any(|k| k.starts_with("diagram-reset-")), "Reset view");
+    assert!(!shown.iter().any(|k| k.starts_with("diagram-fullscreen-")), "React's editor preview has no fullscreen");
+}
+
+#[test]
+fn the_document_toolbar_shows_word_count_and_read_time_on_desktop() {
+    let path = "/p/docs/guide.md";
+    let rt = open(path, "# Hello world\n");
+    assert!(rt.find(&format!("editor-doc-stats-{path}")).is_some(), "the stats line is drawn");
+}
+
+#[test]
+fn the_document_toolbar_has_no_stats_line_on_a_phone() {
+    let path = "/p/docs/guide.md";
+    let mut e = Editors::default();
+    e.open(path, None);
+    let disk = "# Hello world\n";
+    let read = Read { content: disk.to_owned(), modified_at: 1.0, content_hash: Some(sha256_hex(disk)) };
+    e.step(Event::Loaded { path: path.to_owned(), result: Ok(read) });
+    e.effects.clear();
+    let mut rt = Runtime::new(e, view_phone, (390.0, 844.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    assert!(rt.find(&format!("editor-doc-stats-{path}")).is_none(), "EditorToolbar hides it on the mobile shell");
+}
+
+#[test]
 fn an_svg_preview_uses_the_files_own_size() {
     assert_eq!(super::svg_points(r#"<svg width="32" height="16"></svg>"#), (32.0, 16.0));
     assert_eq!(super::svg_points(r#"<svg width="32px" height="16px"></svg>"#), (32.0, 16.0));
@@ -209,7 +287,7 @@ fn html_view(s: &Editors, _cx: &mut rune::Cx<Editors>, phone: bool) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, p: &str| rune::el().key(format!("app-preview-{p}"));
-    let host = super::PreviewHost { phone, html: &pane };
+    let host = super::PreviewHost { phone, html: &pane, diagrams: None };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
