@@ -64,6 +64,20 @@ fn switching_to_another_chat_closes_the_table() {
 
 
 #[test]
+fn a_thread_window_keeps_its_own_chats_table() {
+    let mut rt = zoomed();
+    rt.state.route = crate::Route::ThreadWindow(CHAT.into());
+    rt.state.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+    rt.state.chat_changes_tick();
+    assert!(rt.state.overlays.is_open(TABLE_ZOOM), "the thread window still shows its chat");
+    assert_eq!(rt.state.chat.zoomed_session.as_deref(), Some(CHAT));
+    rt.state.route = crate::Route::Snapshots;
+    rt.state.chat_changes_tick();
+    assert!(!rt.state.overlays.is_open(TABLE_ZOOM), "no chat is shown under Snapshots");
+    assert!(rt.state.chat.zoomed_table.is_none());
+}
+
+#[test]
 fn the_zoomed_tables_download_opens_csv_and_markdown_and_a_pick_closes_it() {
     let mut rt = zoomed();
     assert!(rt.state.chat.table_download.is_none());

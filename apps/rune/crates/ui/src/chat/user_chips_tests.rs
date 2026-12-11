@@ -131,6 +131,49 @@ fn chips_carry_no_muted_tint() {
     let shown = display(vec![Pill::Skill { name: "review".into(), path: String::new() }, Pill::Note { title: "Todo".into(), note_id: "n-1".into() }]);
     let out = inline(t, &shown, &hooks(&[]));
     // `SkillChip` is coloured text only; a note chip sits on `bg-foreground/[0.04]`.
-    assert_eq!(out.spans[0].bg, None, "no wash behind a skill chip");
-    assert_eq!(out.spans[1].bg, Some(t.colors.foreground.alpha(0.04)), "the note chip keeps its faint wash");
+    assert!(out.spans.iter().all(|span| span.bg.is_none()), "no chip's wash is a span tint: the framed chips draw it as their pill");
+    assert_eq!(out.chips[0].paint, None, "a skill chip is bare text");
+    let paint = out.chips[1].paint.expect("the note chip is framed");
+    assert_eq!(paint.bg, t.colors.foreground.alpha(0.04), "the note chip keeps its faint wash");
+}
+
+#[test]
+fn framed_chips_wear_their_react_ring_and_static_chips_their_tooltip() {
+    let t = t();
+    let c = &t.colors;
+    let shown = display(vec![
+        Pill::Note { title: "Todo".into(), note_id: "n-1".into() },
+        Pill::Conversation { title: "Earlier chat".into(), session_id: "s-2".into() },
+        Pill::Canvas { label: "Hero frame".into(), ids: vec!["12".into()] },
+        Pill::File { display: "src/main.rs".into(), abs_path: "/p/src/main.rs".into() },
+        Pill::Tool { id: "browser".into() },
+        Pill::Skill { name: "review".into(), path: String::new() },
+        Pill::Command { name: "compact".into() },
+    ]);
+    let out = inline(t, &shown, &hooks(&[]));
+    // `border-[0.5px] border-note-violet/35` on the note (the index hues n-1 violet).
+    let note = out.chips[0].paint.expect("the note chip is framed");
+    assert_eq!(note.ring_width, 0.5);
+    assert_eq!(note.ring, super::user_chips::note_hue(t, model::notes::NoteColor::Violet).alpha(0.35));
+    // `border border-primary/35 bg-primary/10` on the conversation and canvas chips.
+    for chip in &out.chips[1..3] {
+        let paint = chip.paint.expect("a primary chip is framed");
+        assert_eq!((paint.bg, paint.ring, paint.ring_width), (c.primary.alpha(0.10), c.primary.alpha(0.35), 1.0));
+    }
+    // `title`: the note reads "… (note)", the file its name, the tool its wire text, the
+    // static skill and command their labels.
+    assert_eq!(out.chips[0].help.as_deref(), Some("Todo (note)"));
+    assert_eq!(out.chips[1].help.as_deref(), Some("Earlier chat"));
+    assert_eq!(out.chips[2].help.as_deref(), Some("Hero frame"));
+    assert_eq!(out.chips[3].help.as_deref(), Some("src/main.rs"));
+    assert_eq!(out.chips[4].help.as_deref(), Some("(Use the browser tool from the troupe MCP server)"));
+    assert_eq!(out.chips[5].help.as_deref(), Some("review"));
+    assert_eq!(out.chips[6].help.as_deref(), Some("/compact"));
+}
+
+#[test]
+fn an_openable_chip_drops_its_static_tooltip() {
+    let shown = display(vec![Pill::Skill { name: "review".into(), path: String::new() }]);
+    let out = inline(t(), &shown, &hooks(&[("review", "/s/review/SKILL.md")]));
+    assert_eq!(out.chips[0].help, None, "`title={onOpen ? undefined : name}`: the button's own tooltip wins");
 }

@@ -97,6 +97,35 @@ fn switching_to_another_chat_closes_the_diagram() {
 }
 
 #[test]
+fn the_zoomed_diagrams_download_opens_svg_png_and_mmd_and_a_pick_closes_it() {
+    let mut rt = zoomed();
+    assert!(rt.state.chat.mermaid_download.is_none());
+    tap(&mut rt, "diagram-zoom-download");
+    settle(&mut rt);
+    let menu = rt.state.chat.mermaid_download.clone().expect("Download opens its format menu");
+    assert_eq!(menu.diagram.key, "diagram-zoom-download");
+    assert_eq!(menu.diagram.source, SOURCE);
+    assert!(present(&rt, "chat-mermaid-download-item0"), "SVG shows");
+    assert!(present(&rt, "chat-mermaid-download-item1"), "PNG shows");
+    assert!(present(&rt, "chat-mermaid-download-item2"), "MMD shows");
+    tap(&mut rt, "chat-mermaid-download-item2");
+    settle(&mut rt);
+    assert!(rt.state.chat.mermaid_download.is_none(), "a pick closes the menu");
+}
+
+#[test]
+fn closing_the_zoomed_diagram_lets_its_download_menu_go() {
+    let mut rt = zoomed();
+    tap(&mut rt, "diagram-zoom-download");
+    settle(&mut rt);
+    assert!(rt.state.chat.mermaid_download.is_some());
+    rt.update_if(|s, _| s.close_top());
+    settle(&mut rt);
+    let_go(&rt);
+    assert!(rt.state.chat.mermaid_download.is_none(), "the zoom-anchored menu goes with it");
+}
+
+#[test]
 fn a_thread_window_keeps_its_own_chats_diagram() {
     let mut rt = zoomed();
     rt.state.route = crate::Route::ThreadWindow(CHAT.into());

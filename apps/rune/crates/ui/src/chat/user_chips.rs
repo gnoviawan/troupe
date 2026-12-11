@@ -15,7 +15,7 @@ use theme::icons as i;
 
 use crate::composer::{Part, Pill, parse_display};
 use crate::markdown::{FILE_SCHEME, Hooks, LinkChipView};
-use crate::{BubbleChip, BubbleLink, ChipGlyph, ChipLink};
+use crate::{BubbleChip, BubbleLink, ChipGlyph, ChipLink, ChipPaint};
 
 /// The skill index lookup: a skill's (or skill-backed command's) bare name to its `SKILL.md`.
 pub type SkillFile = Rc<dyn Fn(&str) -> Option<String>>;
@@ -143,31 +143,42 @@ pub(super) fn inline<S>(t: &Tokens, display: &str, hooks: &Hooks<S>) -> Inline {
             }
         };
         let start = out.text.len();
-        // (label, glyph, label ink, glyph ink, wash, link)
-        let (label, glyph, ink, glyph_ink, wash, link) = match &pill {
+        // (label, glyph, label ink, glyph ink, framed wash and ring, tooltip, link)
+        let (label, glyph, ink, glyph_ink, paint, help, link) = match &pill {
             Pill::Skill { name, path } => {
                 let link = skill_path(chips_hooks, name, path).map(|p| opens(name, p));
-                (name.clone(), ChipGlyph::Icon(&i::SPARKLES), c.primary, c.primary, None, link)
+                // `title={onOpen ? undefined : name}`: only the static chip carries it.
+                let help = link.is_none().then(|| name.clone());
+                (name.clone(), ChipGlyph::Icon(&i::SPARKLES), c.primary, c.primary, None, help, link)
             }
             Pill::Command { name } => {
                 let skill = command_skill_name(name);
                 let link = skill_path(chips_hooks, skill, "").map(|p| opens(skill, p));
-                (format!("/{name}"), ChipGlyph::Icon(&i::TERMINAL_SQUARE), c.muted_foreground, c.muted_foreground, None, link)
+                let help = link.is_none().then(|| format!("/{name}"));
+                (format!("/{name}"), ChipGlyph::Icon(&i::TERMINAL_SQUARE), c.muted_foreground, c.muted_foreground, None, help, link)
             }
             Pill::File { display, abs_path } => {
                 let glyph = if abs_path.ends_with('/') { &i::FOLDER } else { &i::FILE };
-                (display.clone(), ChipGlyph::Icon(glyph), c.muted_foreground, c.muted_foreground, None, None)
+                (display.clone(), ChipGlyph::Icon(glyph), c.muted_foreground, c.muted_foreground, None, Some(display.clone()), None)
             }
-            Pill::Tool { id } => (pill.label(), ChipGlyph::Icon(tool_glyph(id)), c.foreground, c.muted_foreground, None, None),
+            Pill::Tool { id } => {
+                let wire = crate::composer::wire::tool(id).map(|tool| tool.wire.to_owned());
+                (pill.label(), ChipGlyph::Icon(tool_glyph(id)), c.foreground, c.muted_foreground, None, wire, None)
+            }
             Pill::Canvas { label, .. } => {
-                (label.clone(), ChipGlyph::Icon(&i::LAYERS), c.primary, c.primary, Some(c.primary.alpha(0.10)), None)
+                let paint = ChipPaint { bg: c.primary.alpha(0.10), ring: c.primary.alpha(0.35), ring_width: 1.0 };
+                (label.clone(), ChipGlyph::Icon(&i::LAYERS), c.primary, c.primary, Some(paint), Some(label.clone()), None)
             }
             Pill::Conversation { .. } => {
-                (pill.label(), ChipGlyph::Icon(&i::MESSAGE_SQUARE), c.primary, c.primary, Some(c.primary.alpha(0.10)), None)
+                let paint = ChipPaint { bg: c.primary.alpha(0.10), ring: c.primary.alpha(0.35), ring_width: 1.0 };
+                let label = pill.label();
+                (label.clone(), ChipGlyph::Icon(&i::MESSAGE_SQUARE), c.primary, c.primary, Some(paint), Some(label), None)
             }
             Pill::Note { title, note_id } => {
                 let color = chips_hooks.and_then(|h| (h.note_color)(note_id)).unwrap_or(model::notes::NoteColor::Neutral);
-                (title.clone(), ChipGlyph::Dot(dot(note_hue(t, color))), c.foreground, c.foreground, Some(c.foreground.alpha(0.04)), None)
+                // `border-[0.5px] border-note-<color>/35 bg-foreground/[0.04]`, `${label} (note)`.
+                let paint = ChipPaint { bg: c.foreground.alpha(0.04), ring: note_hue(t, color).alpha(0.35), ring_width: 0.5 };
+                (title.clone(), ChipGlyph::Dot(dot(note_hue(t, color))), c.foreground, c.foreground, Some(paint), Some(format!("{title} (note)")), None)
             }
             // `SelectionContextChip` keeps its own card; the bubble shows its preview.
             Pill::Context { .. } => {
@@ -177,12 +188,11 @@ pub(super) fn inline<S>(t: &Tokens, display: &str, hooks: &Hooks<S>) -> Inline {
             }
         };
         out.text.push_str(&truncate(&label, PILL_MAX));
-        let mut span = rune::Span::new(start, out.text.len()).color(ink).weight(500.0);
-        if let Some(wash) = wash {
-            span = span.bg(wash, 3.0);
-        }
+        // The framed chips' wash and ring are the pill's (`rounded-md`); a bare chip keeps
+        // its ink on the span alone.
+        let span = rune::Span::new(start, out.text.len()).color(ink).weight(500.0);
         out.spans.push(span);
-        out.chips.push(BubbleChip { range: start..out.text.len(), glyph, ink: glyph_ink, link });
+        out.chips.push(BubbleChip { range: start..out.text.len(), glyph, ink: glyph_ink, link, paint, help });
     }
     out
 }
