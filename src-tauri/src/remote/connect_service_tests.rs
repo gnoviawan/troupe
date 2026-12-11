@@ -184,6 +184,11 @@ fn managed_tunnel_mode_omits_token_on_wire_but_persists_losslessly_on_disk() {
     assert!(wire.get("tunnelToken").is_none());
 
     mode.save(dir.path()).unwrap();
+    let mut cfg = ConnectConfigFile::default();
+    cfg.linked = true;
+    cfg.managed_hostname = Some("h1.connect.usetroupe.dev".into());
+    cfg.managed_tunnel_token = Some("cf_managed_secret_token_xyz".into());
+    cfg.save(dir.path()).unwrap();
     let loaded = TunnelMode::load(dir.path()).unwrap();
     assert_eq!(loaded, mode);
 }

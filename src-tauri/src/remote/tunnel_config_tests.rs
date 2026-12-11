@@ -280,3 +280,64 @@ fn cli_rejects_a_missing_value() {
         "missing value for --tunnel-name"
     );
 }
+
+fn write_connect_config(state: &Path, linked: bool, e2ee_only: bool, token: Option<&str>) {
+    let mut cfg = crate::web::auth::connect_grant::ConnectConfigFile::default();
+    cfg.linked = linked;
+    cfg.e2ee_only = e2ee_only;
+    cfg.managed_hostname = Some("h1.connect.usetroupe.dev".into());
+    cfg.managed_tunnel_token = token.map(str::to_string);
+    cfg.save(state).unwrap();
+}
+
+fn stale_managed() -> TunnelMode {
+    TunnelMode::Managed {
+        tunnel_token: "cf_stale_token".into(),
+        hostname: "old.connect.usetroupe.dev".into(),
+    }
+}
+
+#[test]
+fn saved_managed_falls_back_to_quick_after_unlink() {
+    let dir = tempfile::tempdir().unwrap();
+    stale_managed().save(dir.path()).unwrap();
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+
+    write_connect_config(dir.path(), false, false, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn saved_managed_falls_back_to_quick_when_e2ee_only() {
+    let dir = tempfile::tempdir().unwrap();
+    stale_managed().save(dir.path()).unwrap();
+    write_connect_config(dir.path(), true, true, Some("cf_current_token"));
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
+
+#[test]
+fn saved_managed_uses_current_connect_credentials_not_the_persisted_token() {
+    let dir = tempfile::tempdir().unwrap();
+    stale_managed().save(dir.path()).unwrap();
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert_eq!(
+        TunnelMode::load(dir.path()).unwrap(),
+        TunnelMode::Managed {
+            tunnel_token: "cf_current_token".into(),
+            hostname: "h1.connect.usetroupe.dev".into(),
+        }
+    );
+}
+
+#[test]
+fn explicit_quick_survives_reload_on_a_connect_eligible_host() {
+    let dir = tempfile::tempdir().unwrap();
+    write_connect_config(dir.path(), true, false, Some("cf_current_token"));
+    assert!(matches!(
+        TunnelMode::load(dir.path()).unwrap(),
+        TunnelMode::Managed { .. }
+    ));
+
+    TunnelMode::Quick.save(dir.path()).unwrap();
+    assert_eq!(TunnelMode::load(dir.path()).unwrap(), TunnelMode::Quick);
+}
