@@ -94,8 +94,22 @@ pub fn normalize_route_url(raw: &str) -> Option<String> {
     Some(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// Effective HTTP/WS base URL for a saved route (`{origin}/v1/relay/{host_id}` for `RouteKind::Relay`).
+#[must_use]
+pub fn route_endpoint_base(route: &SavedHostRoute, host_id: &str) -> Option<String> {
+    let base = normalize_route_url(&route.url)?;
+    if route.kind == RouteKind::Relay {
+        Some(format!("{base}/v1/relay/{host_id}"))
+    } else {
+        Some(base)
+    }
+}
+
 fn route_kind(kind: &RouteKind) -> bool {
-    matches!(kind, RouteKind::Lan | RouteKind::Tailnet | RouteKind::Tunnel | RouteKind::Custom)
+    matches!(
+        kind,
+        RouteKind::Lan | RouteKind::Tailnet | RouteKind::Tunnel | RouteKind::Custom | RouteKind::Relay
+    )
 }
 
 fn normalize_advertised(route: &Route, now: u64) -> Option<SavedHostRoute> {
@@ -211,6 +225,12 @@ impl SavedHosts {
 
     #[must_use]
     pub fn find_by_url(&self, raw_url: &str, now: u64) -> Option<SavedHost> {
+        if let Ok(parsed) = Url::parse(raw_url)
+            && let Some(rest) = parsed.path().strip_prefix("/v1/relay/")
+            && let Some(host_id) = rest.split('/').next().filter(|id| !id.is_empty())
+        {
+            return self.get(host_id, now).filter(|h| !h.archived);
+        }
         let url = normalize_route_url(raw_url)?;
         self.hosts
             .values()
@@ -219,7 +239,18 @@ impl SavedHosts {
                     && host
                         .routes
                         .iter()
-                        .any(|route| normalize_route_url(&route.url).as_deref() == Some(url.as_str()))
+                        .any(|route| {
+                            route.kind != RouteKind::Relay
+                                && normalize_route_url(&route.url).as_deref() == Some(url.as_str())
+                        })
+            })
+            .or_else(|| {
+                self.hosts.values().find(|host| {
+                    !host.archived
+                        && host.routes.iter().any(|route| {
+                            normalize_route_url(&route.url).as_deref() == Some(url.as_str())
+                        })
+                })
             })
             .map(|host| self.pruned(&host.clone(), now))
     }
@@ -429,11 +460,12 @@ pub fn plan_route_race(
         .filter(|route| Some(&route.url) != last_url.as_ref() && is_direct(route))
         .cloned()
         .collect();
-    let fallback: Vec<SavedHostRoute> = permitted
+    let mut fallback: Vec<SavedHostRoute> = permitted
         .iter()
         .filter(|route| Some(&route.url) != last_url.as_ref() && !is_direct(route))
         .cloned()
         .collect();
+    fallback.sort_by_key(|route| usize::from(route.kind == RouteKind::Relay));
     let mut candidates = Vec::new();
     if let Some(route) = last {
         candidates.push(PlannedRoute { route, delayed: false });
@@ -712,7 +744,12 @@ impl RouteSwitchPolicy {
         if current_failed {
             return true;
         }
-        if !is_direct(candidate) || !matches!(current.kind, RouteKind::Tunnel | RouteKind::Custom) {
+        if !is_direct(candidate)
+            || !matches!(
+                current.kind,
+                RouteKind::Tunnel | RouteKind::Custom | RouteKind::Relay
+            )
+        {
             return false;
         }
         let current_url = normalize_route_url(&current.url);

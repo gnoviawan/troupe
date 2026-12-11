@@ -71,7 +71,7 @@ impl Host {
                 Effect::Send { text, .. } => self.sent.push(serde_json::from_str(&text).unwrap()),
                 Effect::Output(output) => out.push(output),
                 Effect::Close { socket } => self.closed.push(socket),
-                Effect::WakeAt(_) => {}
+                Effect::Sign { .. } | Effect::WakeAt(_) => {}
             }
         }
         out

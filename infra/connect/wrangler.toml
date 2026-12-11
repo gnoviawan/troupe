@@ -1,6 +1,7 @@
 name = "troupe-connect"
 main = "src/worker.ts"
 compatibility_date = "2025-03-01"
+routes = [{ pattern = "connect.usetroupe.dev", custom_domain = true }]
 
 [vars]
 DEFAULT_MAX_HOSTS = "3"
@@ -24,6 +25,7 @@ crons = ["*/5 * * * *"]
 
 [env.staging]
 name = "troupe-connect-dev"
+routes = [{ pattern = "connect-dev.usetroupe.dev", custom_domain = true }]
 [env.staging.vars]
 DEFAULT_MAX_HOSTS = "3"
 PRO_MAX_HOSTS = "15"

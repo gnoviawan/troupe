@@ -37,6 +37,9 @@ pub struct SettingsUi {
     pub search: TextEdit,
     /// The row a search jump marks and when the mark ends (`data-settings-target`).
     pub target: Option<(&'static str, f64)>,
+    /// A row a search jump marks arrived after the jump (its page's data loaded late); the
+    /// next poll scrolls to it again.
+    pub rescroll: bool,
     pub shortcut_filter: TextEdit,
     /// Disclosures the user opened ("terminal-advanced", "agents-limits").
     pub open: Vec<&'static str>,
@@ -109,6 +112,8 @@ impl State {
                     self.device_trust_left_about();
                 }
                 self.settings_ui.page = Some(id);
+                self.settings_ui.target = None;
+                self.settings_ui.rescroll = false;
                 self.stop_recording();
                 self.settings_page_opened();
             }
@@ -162,6 +167,9 @@ impl State {
         }
         if self.settings_page().id == crate::settings_comu::PAGE {
             self.comu_page_opened();
+        }
+        if self.settings_page().id == crate::settings_troupe_connect::PAGE {
+            self.troupe_connect_opened();
         }
         if self.settings_page().id == model::settings::troupe_mcp::PAGE {
             self.troupe_mcp_opened();

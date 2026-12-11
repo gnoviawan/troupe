@@ -88,8 +88,20 @@ impl State {
             self.toasts.push(self.now, ui::overlay::ToastKind::Info, STILL_STARTING, Some("Send again once it opens."));
             return;
         }
-        if !self.launcher_ready(project_id) {
-            return;
+        let target_host_id = (project_id != QUICK)
+            .then(|| self.resolve_different_target_host_id())
+            .flatten();
+        let target_repo = (project_id != QUICK)
+            .then(|| self.troupe_connect.model.composer_target_repo.clone())
+            .flatten();
+        if target_host_id.is_none() {
+            if target_repo.is_some() {
+                if !self.composer.picked_read && !self.launcher_ready(project_id) {
+                    return;
+                }
+            } else if !self.launcher_ready(project_id) {
+                return;
+            }
         }
         let token_text = self.draft(host).map(|d| field::doc_of(&d.edit).display_text()).unwrap_or_default();
         if !self.skills_ready_for(host, &token_text) {
@@ -112,6 +124,11 @@ impl State {
             crate::composer_mention_contexts::MentionContexts::Waiting => return,
         };
         let Some(chats) = self.with_canvas_contexts(host, &token_text, chats) else { return };
+        let has_local_file_attachment = self.draft(host).is_some_and(|d| {
+            d.attachments
+                .iter()
+                .any(|a| matches!(a, ui::composer::Attachment::FileRef { .. }))
+        });
         let Some(draft) = self.draft(host) else { return };
         let doc = field::doc_of(&draft.edit);
         // A skill pill keeps only its name in the field: its path comes from the skills list.
@@ -124,6 +141,57 @@ impl State {
                 return;
             }
         };
+
+        if let Some(dest_host_id) = target_host_id {
+            if self.troupe_connect.cross_host_intent.is_some() {
+                // Another Send is still on its way to a computer: it is not replaced.
+                self.toast_error(crate::settings_troupe_connect::HANDOFF_PENDING, "");
+                return;
+            }
+            if has_local_file_attachment || sends_block(&send, "resource_link") {
+                self.toast_error(
+                    "Remove local file attachments before switching computers",
+                    "Inline images and pasted text snippets transfer across computers, but local file paths only exist on this computer.",
+                );
+                return;
+            }
+            let (preferred_agent_id, preferred_agent_name) = match self.shown_agent(host) {
+                Some(agent) => (Some(agent.id.clone()), Some(agent.name.clone())),
+                None => (None, None),
+            };
+            let (make_worktree, base_branch) = match &target_repo {
+                Some(repo) => self.target_repo_checkout(project_id, repo),
+                None => match self.launch_checkout(project_id) {
+                    Ok(crate::worktree_launch::Checkout::New(base)) => (true, Some(base)),
+                    _ => (false, None),
+                },
+            };
+            let draft = self.draft_mut(host);
+            let source = crate::settings_troupe_connect::SourceDraft {
+                host: host.clone(),
+                edit: draft.edit.clone(),
+                attachments: draft.attachments.clone(),
+            };
+            draft.edit.clear();
+            draft.attachments.clear();
+            self.troupe_connect.model.composer_target_host_id = None;
+            self.troupe_connect.model.composer_target_repo = None;
+            self.troupe_connect.cross_host_intent =
+                Some(crate::settings_troupe_connect::CrossHostLaunchIntent {
+                    target_host_id: dest_host_id.clone(),
+                    send,
+                    source: Some(source),
+                    repo: target_repo,
+                    preferred_agent_id,
+                    preferred_agent_name,
+                    make_worktree,
+                    base_branch,
+                    expires_at: self.now + crate::settings_troupe_connect::CROSS_HOST_INTENT_TTL_S,
+                });
+            self.troupe_connect_switch_to_host(&dest_host_id);
+            return;
+        }
+
         let picked = self.composer.picked.clone();
         let agents = &self.composer.agents;
         let Some((config_id, config)) = picked
@@ -134,6 +202,42 @@ impl State {
             self.toast_error("No agent to start", "Add an agent in Settings first.");
             return;
         };
+
+        if let Some(repo) = target_repo {
+            let (make_worktree, worktree_base) = self.target_repo_checkout(project_id, &repo);
+            self.clear_failed_launch_card(project_id);
+            self.troupe_connect.model.composer_target_repo = None;
+            self.composer.launch_seq += 1;
+            let seq = self.composer.launch_seq;
+            self.troupe_connect.launch_source_project_id = Some(project_id.clone());
+            self.composer.launch_chats = chats;
+            self.composer.launching = Some(Launch {
+                project_id: project_id.clone(),
+                config_id,
+                cwd: String::new(),
+                send,
+                pane: None,
+                spawn: json!({ "config": config, "projectId": project_id }),
+                worktree_progress: None,
+                worktree: None,
+                handoff: None,
+                replaces: None,
+            });
+            log::info!(
+                "[launch] preparing GitHub repository {} before launch (seq={seq})",
+                repo.full_name
+            );
+            self.troupe_connect_begin_repo_prep(
+                seq,
+                &repo.full_name,
+                Some(repo.default_branch.as_str()),
+                make_worktree,
+                worktree_base,
+                Some(repo.clone()),
+            );
+            return;
+        }
+
         let root = self
             .projects
             .store
@@ -176,6 +280,7 @@ impl State {
         } else {
             json!({ "config": config, "projectId": project_id })
         };
+        self.troupe_connect.launch_source_project_id = None;
         let launch = Launch { project_id: project_id.clone(), config_id, cwd, send, pane, spawn, worktree_progress: None, worktree, handoff: None, replaces: None };
         self.composer.launch_chats = chats;
         // The project folder's warm session becomes the chat, as `AgentLauncher` claims it
@@ -202,6 +307,40 @@ impl State {
         self.launch_spawn();
     }
 
+    pub(crate) fn try_claim_warm_for_active_launch(&mut self) -> bool {
+        let Some(launch) = self.composer.launching.clone() else {
+            return false;
+        };
+        if launch.quick() || launch.worktree.is_some() || launch.replaces.is_some() {
+            return false;
+        }
+        let Some((session_id, agent_id)) = self.claim_warm_chat(&launch) else {
+            return false;
+        };
+        log::info!("[launch] chat {session_id} on warm agent {agent_id}");
+        let Some(launch) = self.composer.launching.take() else {
+            return false;
+        };
+        self.install_claimed_chat(&session_id, &launch);
+        self.composer.launch_chats = None;
+        self.open_launched_chat(session_id, launch);
+        true
+    }
+
+    /// `launchBaseBranch`: a launch into a GitHub target repo makes a worktree when the
+    /// Workspace pick says New worktree, based on the target's default branch. The branch
+    /// picker lists the open project's branches, so its pick belongs to another repository.
+    pub(crate) fn target_repo_checkout(
+        &self,
+        project_id: &str,
+        repo: &model::connect::ConnectRemoteRepo,
+    ) -> (bool, Option<String>) {
+        if project_id == QUICK || self.effective_pick(project_id).0 != ui::composer::view::Mode::New {
+            return (false, None);
+        }
+        (true, Some(repo.default_branch.clone()).filter(|b| !b.is_empty()))
+    }
+
     /// Starts the launch's agent once its checkout is ready.
     pub(crate) fn launch_spawn(&mut self) {
         let Some(spawn) = self.composer.launching.as_ref().map(|l| l.spawn.clone()) else { return };
@@ -213,9 +352,15 @@ impl State {
     /// ([`Self::cancelled_launch_replied`]).
     pub(crate) fn cancel_launch(&mut self, reason: &str) {
         self.composer.launch_chats = None;
+        // A launch another computer handed over left no draft anywhere: keep its Send.
+        let handed_off = self.troupe_connect_take_intent_launch_send();
+        self.troupe_connect_clear_pending_launch();
         let Some(launch) = self.composer.launching.take() else {
             return;
         };
+        if let Some((send, _, attachments)) = handed_off {
+            self.troupe_connect_keep_cancelled_handoff(&send, attachments);
+        }
         // `launch_ended` drops these only while `launching` is still set. A cancel has already
         // taken it, so the on-screen picks would stay and a later restart with none would
         // apply them.
@@ -274,6 +419,14 @@ impl State {
     /// A launch that did not start a chat: a quick chat's placeholder goes back to its
     /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
     pub(crate) fn launch_ended(&mut self) {
+        self.launch_ended_saying(None);
+    }
+
+    /// `launch_ended`, with `error` as the one toast that explains why: a handed-over prompt
+    /// that found no launcher gets it together with the Copy prompt hint.
+    pub(crate) fn launch_ended_saying(&mut self, error: Option<&str>) {
+        let handed_off = self.troupe_connect_take_intent_launch_send();
+        self.troupe_connect_clear_pending_launch();
         if let Some(old) = self.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
             self.composer.restart_shown.remove(&old);
         }
@@ -281,6 +434,18 @@ impl State {
         self.composer.launch_chats = None;
         if self.new_chat.quick == Some(QuickView::Starting) {
             self.new_chat.quick = Some(QuickView::Launcher);
+        }
+        // A launch another computer handed over left no draft here: its prompt comes back.
+        let kept = handed_off.map(|(send, project, attachments)| {
+            self.troupe_connect_restore_intent_prompt(&send, project, attachments)
+        });
+        match (kept, error) {
+            (Some(kept), Some(error)) => self.troupe_connect_abort_toast(error, &kept, false),
+            (Some(kept), None) if kept.recovery.is_some() => {
+                self.troupe_connect_abort_toast(crate::settings_troupe_connect_restore::COPY_HINT, &kept, true)
+            }
+            (None, Some(error)) => self.toast_error(error, ""),
+            _ => {}
         }
     }
 
@@ -412,6 +577,12 @@ impl State {
 
     /// A launch's chat exists: the launcher's picks apply, its tab opens and the first prompt goes.
     fn open_launched_chat(&mut self, session_id: String, launch: Launch) {
+        let source_project = self
+            .troupe_connect
+            .launch_source_project_id
+            .take()
+            .unwrap_or_else(|| launch.project_id.clone());
+        self.troupe_connect_clear_pending_launch();
         if let Some(progress) = launch.worktree_progress.clone() {
             self.worktrees.session_cards.insert(session_id.clone(), progress);
         }
@@ -423,10 +594,10 @@ impl State {
             self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
             self.composer.launched.insert(session_id.clone(), crate::composer::Launched { project_id: launch.project_id.clone(), cwd: launch.cwd.clone() });
             if self.workspace.project() != Some(launch.project_id.as_str()) {
-                // The old chat's tab is in its project's tree: bring that tree on screen first.
+                // The target project's tree must be on screen so the replacement tab lands there.
                 self.select_project(&launch.project_id);
             }
-            self.chat_start_replaced(&old, &session_id);
+            self.chat_start_replaced(&old, &session_id, &source_project, &launch.project_id);
             if let Some(picks) = self.composer.restart_shown.remove(&old) {
                 match serde_json::from_value(picks) {
                     Ok(picks) => {
@@ -441,7 +612,7 @@ impl State {
         // The model and options the launcher shows: its own picks over the agent's saved record.
         // A saved-picks read still out holds them, and the first prompt, until it lands; React
         // would start on the launcher's displayed model instead (`launchPending`).
-        let pending = self.take_launcher_picks(&launch.project_id, &launch.config_id);
+        let pending = self.take_launcher_picks(&source_project, &launch.config_id);
         let request = self.hold_launch(&session_id);
         if matches!(self.chat.saved_picks.get(&launch.config_id), Some(crate::controls::SavedPicks::Reading(_))) {
             log::info!("[launch] the launcher's picks wait for the agent's saved picks");
@@ -472,7 +643,7 @@ impl State {
             // project, as the web client's route to the new chat does.
             self.select_project(&launch.project_id);
         }
-        let host = Host::Launcher(launch.project_id.clone());
+        let host = Host::Launcher(source_project);
         let draft = self.draft_mut(&host);
         draft.edit.clear();
         let sent = std::mem::take(&mut draft.attachments);
@@ -565,7 +736,12 @@ impl State {
                 Send::Text { .. } => None,
             });
         }
-        let host = Host::Launcher(launch.project_id.clone());
+        let source_project = self
+            .troupe_connect
+            .launch_source_project_id
+            .clone()
+            .unwrap_or_else(|| launch.project_id.clone());
+        let host = Host::Launcher(source_project);
         if !self.link_launcher_images(&host)? {
             return Ok(None);
         }
@@ -616,8 +792,8 @@ pub(crate) fn create_payload(agent_id: &str, launch: &Launch, mcp_servers: &[Val
     create
 }
 
-/// Whether the send carries a block of `kind` (`image`, or an embedded `resource`).
-fn sends_block(send: &Send, kind: &str) -> bool {
+/// Whether the send carries a block of `kind` (`image`, `resource_link`, or an embedded `resource`).
+pub(crate) fn sends_block(send: &Send, kind: &str) -> bool {
     match send {
         Send::Text { .. } => false,
         Send::Blocks { wire, .. } => wire.iter().any(|b| b.get("type").and_then(Value::as_str) == Some(kind)),

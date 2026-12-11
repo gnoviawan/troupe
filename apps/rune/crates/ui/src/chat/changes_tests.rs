@@ -14,6 +14,7 @@ struct S {
     phase: Phase,
     files: usize,
     turn_active: bool,
+    git_busy: bool,
     error: Option<String>,
     opened: Vec<String>,
     git: usize,
@@ -47,6 +48,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         error: s.error.as_deref(),
         phase: s.phase,
         turn_active: s.turn_active,
+        git_busy: s.git_busy,
         writable: true,
     };
     let actions = Actions {
@@ -86,6 +88,14 @@ fn find(rt: &Runtime<S>, words: &str) -> Option<(f32, f32)> {
         .into_iter()
         .find(|e| !e.exiting && (e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words)))
         .map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0))
+}
+
+/// The tooltip an element with `words` carries, as the pointer resting on it reads it.
+fn help_of(rt: &Runtime<S>, words: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && (e.label.as_deref() == Some(words) || e.text.as_deref() == Some(words)))
+        .and_then(|e| e.help)
 }
 
 fn press(rt: &mut Runtime<S>, words: &str) {
@@ -149,6 +159,32 @@ fn a_running_turn_holds_the_discard() {
     let mut rt = runtime(S { open: true, files: 2, turn_active: true, ..S::default() });
     press(&mut rt, "Discard all");
     assert_eq!(rt.state.phase, Phase::Idle);
+}
+
+#[test]
+fn a_git_write_holds_the_discard_and_says_while() {
+    let mut rt = runtime(S { open: true, files: 2, git_busy: true, ..S::default() });
+    assert_eq!(help_of(&rt, "Discard all").as_deref(), Some("Wait for the Git write to finish"));
+    press(&mut rt, "Discard all");
+    assert_eq!(rt.state.phase, Phase::Idle, "no confirm while a git write runs");
+    rt.update_if(|s, _| {
+        s.git_busy = false;
+        true
+    });
+    settle(&mut rt);
+    press(&mut rt, "Discard all");
+    assert_eq!(rt.state.phase, Phase::Confirm, "the write settles and the ask opens");
+}
+
+#[test]
+fn a_write_that_starts_under_the_confirm_holds_its_discard() {
+    let mut rt = runtime(S { open: true, files: 2, phase: Phase::Confirm, git_busy: true, ..S::default() });
+    assert_eq!(help_of(&rt, "Discard 2 files").as_deref(), Some("Wait for the Git write to finish"));
+    press(&mut rt, "Discard 2 files");
+    assert_eq!(rt.state.discarded, 0, "no discard while a git write runs");
+    assert_eq!(rt.state.phase, Phase::Confirm, "the confirm waits for the write");
+    press(&mut rt, "Cancel");
+    assert_eq!(rt.state.phase, Phase::Idle, "Cancel still backs out");
 }
 
 #[test]

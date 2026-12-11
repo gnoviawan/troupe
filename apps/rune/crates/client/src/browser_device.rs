@@ -131,11 +131,19 @@ impl DeviceCredentialStore for BrowserDeviceStore {
     }
 
     fn save(&self, host_id: &str, record: &DeviceKeyRecord) {
-        self.memory.save(host_id, record);
+        if self.try_save(host_id, record).is_err() {
+            self.memory.save(host_id, record);
+        }
+    }
+
+    fn try_save(&self, host_id: &str, record: &DeviceKeyRecord) -> Result<(), String> {
         let metadata = metadata(record).to_string();
         if call2("save", host_id, &metadata).and_then(|value| value.as_bool()) != Some(true) {
             log::warn!("[client] browser device credential persistence is unavailable");
+            return Err("browser device credential persistence is unavailable".to_owned());
         }
+        self.memory.save(host_id, record);
+        Ok(())
     }
 
     fn clear(&self, host_id: &str) {
