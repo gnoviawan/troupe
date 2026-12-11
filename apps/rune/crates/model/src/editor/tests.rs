@@ -180,7 +180,7 @@ fn a_lost_reply_reads_the_file_back_and_counts_the_write_if_it_landed() {
     assert_eq!(fx, [Effect::ReadBack { path: PATH.into(), content: "ab".into() }]);
     assert_eq!(step(&mut docs, Event::Save { path: PATH.into() }, 0.0), [], "no second write while the read back runs");
     let fx = step(&mut docs, Event::ReadBack { path: PATH.into(), content: "ab".into(), disk: Some("ab".into()) }, 0.0);
-    assert_eq!(fx.last(), Some(&Effect::Saved { path: PATH.into(), clean: true, wrote: false }), "the queued save finds nothing left");
+    assert_eq!(fx.last(), Some(&Effect::Saved { path: PATH.into(), clean: true, wrote: true }), "the queued save finds nothing left");
     assert!(!docs.docs[PATH].external_conflict);
 }
 
