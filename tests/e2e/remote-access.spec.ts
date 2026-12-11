@@ -744,29 +744,42 @@ test('remote policy off: "Try again" opens the app once access is restored', asy
       localStorage.setItem('termul.renameNotice', 'dismissed')
       localStorage.setItem('termul.webAuthToken', token)
     }, E2E_TOKEN)
-    // Hold the transport's auto-recovery off: its host-offline monitor only
-    // reconnects once /health answers, so aborting every /health keeps the
-    // gate screen up across the restore — the explicit retry is the only
-    // way out.
-    await page.route('**/health', (route) => route.abort())
+    // Hold the transport's auto-recovery off: it recovers only once a /ws
+    // authenticate answers, so refusing every page-side socket keeps the gate
+    // screen up across the restore — the explicit retry (a plain GET
+    // /projects probe) is then the only way out.
+    let blockWs = true
+    await page.routeWebSocket(/\/ws$/, (ws) => {
+      if (blockWs) {
+        void ws.close()
+        return
+      }
+      // connectToServer() forwards messages (and closes) both ways by default.
+      ws.connectToServer()
+    })
     await page.goto(`${proxy.baseUrl}/`)
     await expect(
       page.getByRole('heading', { name: 'Turned off by your administrator' })
     ).toBeVisible()
 
     await server.restart('allow')
-    // Even a settled window later the probe could not answer: still gated.
+    // A settled window later no channel could have authenticated: still gated.
     await sleep(2_000)
     await expect(
       page.getByRole('heading', { name: 'Turned off by your administrator' })
     ).toBeVisible()
 
-    // The explicit retry's own /projects probe leaves the gate and opens the
-    // workspace — this is the click the auto-recovery test never exercises.
+    // The explicit retry's own /projects probe flips the gate — at that
+    // instant no /ws could have authenticated, so the click is provably the
+    // driver. Releasing the socket route then lets the workspace load (and
+    // the reconnecting transport reload the page onto the restored host).
     await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Turned off by your administrator' })
+    ).not.toBeVisible()
+    blockWs = false
     await expect(page.locator('nav[aria-label="Projects"]')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('[aria-label^="Project: proj-remote"]').first()).toBeVisible()
-    await page.unroute('**/health')
   } finally {
     await proxy.close()
     await server.stop()
