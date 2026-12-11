@@ -16,8 +16,8 @@ The address bar changes into the annotation toolbar. From left to right it has:
 - **Done**, which ends annotation and brings the address bar back. Your notes stay.
 - The tools: **Comment**, **Rectangle**, and **Ruler**.
 - **Area** and **Visible**, which copy a screenshot to the clipboard.
-- **Pause animations**, **Hide annotations & guides** (the eye), and **Copy feedback**.
-- The number of notes, and **Send to chat**.
+- **Pause animations** and **Hide annotations & guides** (the eye).
+- The number of notes, which appears once you add a note or a ruler guide, and **Copy**.
 
 ## Add notes to a page
 
@@ -25,7 +25,7 @@ Pick a tool, then use it on the page:
 
 - **Comment** (`C`): click an element, such as a button or a heading.
 - **Rectangle** (`R`): drag a box around a part of the page.
-- **Ruler** (`M`): see [Mark alignment and spacing with the ruler](#mark-alignment-and-spacing-with-the-ruler).
+- **Ruler** (`M`): click it and pick **Vertical ruler** or **Horizontal ruler**. See [Mark alignment and spacing with the ruler](#mark-alignment-and-spacing-with-the-ruler).
 
 A box opens next to what you picked. The part you picked stays outlined while the box is open. Type your note in it, then click **Add comment** or press `Ctrl+Enter` (`Cmd+Enter` on macOS). Press `Esc` or click **Cancel** to close the box without a note.
 
@@ -40,7 +40,7 @@ With **Ruler** on, a dashed guide line follows your pointer, so you can see wher
 - To move a guide, drag its line or the handle on it. The box for the guide hides while you drag and opens again 2 seconds after you let go.
 - When you place a guide or click one, a box opens where you can describe the change. Click **Remove guide** to take the guide away. When there is another guide that runs the same way, **Save spacing** opens a new box for the distance between the two guides. Type your note and click **Add comment** to save it as a measurement.
 
-Guides and measurements go into your notes like other notes.
+Every guide you place goes into your notes, even if you don't write anything for it. A guide without a note shows as a guide with its position in the list, and you can delete it there. A guide that you wrote a note for shows once, as that note. Guides are removed when the page changes or reloads.
 
 ## Take a screenshot
 
@@ -55,20 +55,21 @@ Troupe copies the image to the clipboard and shows **Screenshot copied to clipbo
 
 ## Check your notes
 
-Click the number next to **Send to chat** to see the notes you collected. Each one shows its number, your note, the element, and the screenshot if it has one.
+Click the number next to **Copy** to see the notes you collected. Each one shows its number, your note, the element, and the screenshot if it has one. Ruler guides without a note show their direction and position, such as **Vertical guide · x = 240px**.
 
-- Click the trash button on a note to delete it.
-- **Clear all** deletes every note.
+- Click the trash button on a note or a guide to delete it.
+- **Clear all** deletes every note and guide.
+- **Copy** at the bottom of the list copies them, the same as **Copy** in the toolbar.
 
 ## Give the notes to an agent
 
-1. Click **Send to chat**. Troupe copies the notes to the clipboard and removes them from the list.
+1. Click **Copy**. Troupe copies the notes to the clipboard and shows how many it copied. The notes stay in the list, so you can copy them again or delete them with **Clear all** when you're done.
 2. Open the chat with your agent.
 3. Paste the notes into the message box with `Ctrl+V` (`Cmd+V` on macOS), add any instructions, and send.
 
 The agent receives one line per note, with the element's selector or the area, and your comment. When Troupe saved a screenshot for a note, the line also has the path of the image file, so the agent can open it.
 
-**Copy feedback** copies the same text but keeps the notes in the list.
+Ruler guides come after the notes, under **Ruler guides**, with each guide's direction and position, the element it is near, and how many pixels off it is. When there are two or more guides that run the same way, **Guide spacing** lists the distance between each pair of neighboring guides.
 
 Troupe also keeps a copy of your notes in a local database on your computer. Agents don't read it on their own, so always paste the notes into the chat.
 
