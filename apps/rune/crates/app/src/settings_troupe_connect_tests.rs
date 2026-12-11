@@ -1083,3 +1083,93 @@ fn a_failed_repo_download_keeps_the_empty_chat_draft_its_attachments_and_target_
         "Send again goes to the same repository"
     );
 }
+
+fn intent_here(text: &str, repo: Option<ConnectRemoteRepo>, expires_at: f64) -> crate::settings_troupe_connect::CrossHostLaunchIntent {
+    crate::settings_troupe_connect::CrossHostLaunchIntent {
+        target_host_id: "host-here".into(),
+        send: ui::composer::Send::Text { text: text.into() },
+        repo,
+        preferred_agent_id: None,
+        preferred_agent_name: None,
+        make_worktree: false,
+        base_branch: None,
+        expires_at,
+    }
+}
+
+/// A window that has arrived on the intent's computer, with everything a launch waits for read.
+fn arrived_with(s: &mut crate::State, intent: crate::settings_troupe_connect::CrossHostLaunchIntent) {
+    s.troupe_connect.orig_local_host_id = Some("host-here".into());
+    s.troupe_connect.cross_host_intent = Some(intent);
+}
+
+fn without_folder(s: &mut crate::State, ids: &[&str]) {
+    for p in s.projects.store.projects.iter_mut().filter(|p| ids.contains(&p.id.as_str())) {
+        p.path = None;
+    }
+}
+
+fn launcher_text(s: &crate::State, project: &str) -> String {
+    s.draft(&Host::Launcher(project.into())).map(|d| d.edit.text.clone()).unwrap_or_default()
+}
+
+#[test]
+fn an_expired_cross_computer_launch_puts_its_prompt_back_in_the_launcher() {
+    let mut s = ready();
+    s.now = 200.0;
+    arrived_with(&mut s, intent_here("ship the release notes", None, 120.0));
+    let (changed, _) = s.troupe_connect_cross_host_tick(200.0);
+    assert!(changed);
+    assert!(s.troupe_connect.cross_host_intent.is_none());
+    assert!(s.composer.launching.is_none(), "an expired launch starts nothing");
+    assert_eq!(launcher_text(&s, "p-a"), "ship the release notes", "the prompt was kept");
+}
+
+#[test]
+fn a_cross_computer_launch_runs_in_the_first_project_with_a_folder_using_its_own_path() {
+    let mut s = ready();
+    without_folder(&mut s, &["p-a"]);
+    arrived_with(&mut s, intent_here("fix the build", None, 1.0e9));
+    s.troupe_connect_cross_host_tick(10.0);
+    let launch = s.composer.launching.as_ref().expect("launch started");
+    assert_eq!(
+        (launch.project_id.as_str(), launch.cwd.as_str()),
+        ("p-b", "/w/beta"),
+        "the active project has no folder, so id and path both come from p-b"
+    );
+    assert_eq!(launch.spawn["projectId"], json!("p-b"));
+}
+
+#[test]
+fn a_cross_computer_launch_with_no_project_folder_aborts_and_keeps_the_prompt() {
+    let mut s = ready();
+    without_folder(&mut s, &["p-a", "p-b", "p-c"]);
+    arrived_with(&mut s, intent_here("fix the build", None, 1.0e9));
+    s.troupe_connect_cross_host_tick(10.0);
+    assert!(s.composer.launching.is_none(), "no quick chat starts in place of a folder");
+    assert!(calls(&s, WsRequestType::SpawnAgent).is_empty());
+    assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "fix the build");
+}
+
+#[test]
+fn a_cross_computer_launch_whose_repo_download_fails_puts_its_prompt_back() {
+    let mut s = ready();
+    arrived_with(&mut s, intent_here("scaffold the API", Some(sample_repo("acme/new-service")), 1.0e9));
+    s.troupe_connect_cross_host_tick(10.0);
+    let seq = s.composer.launch_seq;
+    assert!(s.troupe_connect.pending_repo_prep.is_some());
+    s.troupe_connect_fetched(
+        ConnectFetch::EnsureRepoLaunch { seq },
+        Err(client::http::HttpError::Refused {
+            status: 502,
+            code: "CLONE_FAILED".into(),
+            message: "git clone failed".into(),
+        }),
+    );
+    assert!(s.composer.launching.is_none());
+    assert_eq!(launcher_text(&s, "p-a"), "scaffold the API");
+    assert!(
+        s.troupe_connect.model.composer_target_repo.is_none(),
+        "a handed-over repo was never this computer's composer pick"
+    );
+}

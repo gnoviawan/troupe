@@ -92,6 +92,9 @@ pub struct TroupeConnectUi {
     pub pending_repo_prep: Option<PendingRepoPrep>,
     pub waiting_workspace_launch: Option<WaitingWorkspaceLaunch>,
     pub launch_source_project_id: Option<String>,
+    /// The launch a cross-computer intent started: if it ends without a chat, its prompt goes
+    /// back to a launcher here (`restorePromptOnAbort`).
+    pub intent_launch_seq: Option<u64>,
     pub cross_host_intent: Option<CrossHostLaunchIntent>,
     pub switch_seq: u64,
     pub(crate) remote_device_auth: Option<client::DeviceAuth>,
@@ -125,6 +128,7 @@ impl Default for TroupeConnectUi {
             pending_repo_prep: None,
             waiting_workspace_launch: None,
             launch_source_project_id: None,
+            intent_launch_seq: None,
             cross_host_intent: None,
             switch_seq: 0,
             remote_device_auth: None,

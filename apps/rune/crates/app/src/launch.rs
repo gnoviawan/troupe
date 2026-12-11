@@ -401,6 +401,7 @@ impl State {
     /// A launch that did not start a chat: a quick chat's placeholder goes back to its
     /// launcher, where the draft still is (`rollbackLaunchPlaceholder`).
     pub(crate) fn launch_ended(&mut self) {
+        let handed_off = self.troupe_connect_take_intent_launch_send();
         self.troupe_connect_clear_pending_launch();
         if let Some(old) = self.composer.launching.as_ref().and_then(|launch| launch.replaces.clone()) {
             self.composer.restart_shown.remove(&old);
@@ -409,6 +410,10 @@ impl State {
         self.composer.launch_chats = None;
         if self.new_chat.quick == Some(QuickView::Starting) {
             self.new_chat.quick = Some(QuickView::Launcher);
+        }
+        // A launch another computer handed over left no draft here: its prompt comes back.
+        if let Some(send) = handed_off {
+            self.troupe_connect_restore_intent_prompt(&send);
         }
     }
 

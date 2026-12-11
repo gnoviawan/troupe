@@ -7,7 +7,7 @@ use model::connect::{ConnectRemoteRepo, normalize_connect_url};
 use rune::Tx;
 use serde_json::json;
 
-use crate::new_chat::{QUICK, QuickView};
+use crate::new_chat::QUICK;
 use crate::settings_troupe_connect::{
     ConnectFetch, PendingRepoPrep, WaitingWorkspaceLaunch,
 };
@@ -17,6 +17,20 @@ use crate::settings_troupe_connect_api::{
     ConnectApiError, parse_connect_response, push_inbox,
 };
 use crate::{Route, State};
+
+const LAUNCH_EXPIRED: &str = "The chat launch timed out and was not started. Your prompt was kept.";
+const LAUNCH_NO_AGENT: &str = "Configure an agent on this computer to start the chat.";
+const LAUNCH_NO_PROJECT: &str = "Select a GitHub repository or open a folder on this computer first.";
+
+/// The text a launch's prompt showed (`displayPromptText ?? promptText`).
+fn send_display_text(send: &ui::composer::Send) -> String {
+    match send {
+        ui::composer::Send::Text { text } => text.clone(),
+        ui::composer::Send::Blocks { wire, display } => {
+            ui::composer::send::display_token_text(display.as_deref().unwrap_or(wire))
+        }
+    }
+}
 
 impl State {
     /// True target computer id only when the user picked a fleet computer different from this window's.
@@ -515,16 +529,49 @@ impl State {
         (changed, next)
     }
 
-    fn troupe_connect_cross_host_tick(&mut self, now: f64) -> (bool, Option<f64>) {
+    /// `resolveLaunchProject`: where a received cross-computer launch runs. The active project
+    /// when it has a folder, else the first project with one; id and path from that project.
+    pub(crate) fn resolve_launch_project(&self) -> Option<(String, String)> {
+        let has_folder = |p: &&model::projects::Project| p.path.as_deref().is_some_and(|d| !d.is_empty());
+        self.active_project()
+            .filter(has_folder)
+            .or_else(|| self.projects.store.projects.iter().find(has_folder))
+            .map(|p| (p.id.clone(), p.path.clone().unwrap_or_default()))
+    }
+
+    /// `restorePromptOnAbort`: a cross-computer launch that opened nothing puts its prompt back
+    /// in a launcher on this computer, the launch project's or else the quick chat's.
+    pub(crate) fn troupe_connect_restore_intent_prompt(&mut self, send: &ui::composer::Send) {
+        let text = send_display_text(send);
+        if text.trim().is_empty() {
+            return;
+        }
+        let project = self.resolve_launch_project().map(|(id, _)| id);
+        log::info!("[troupe-connect] restored the prompt of a cross-computer launch that did not start");
+        self.open_new_chat(project.as_deref(), None, "connect-launch-restore");
+        let host = crate::composer::Host::Launcher(project.unwrap_or_else(|| QUICK.to_owned()));
+        self.restore_saved_text(&host, text.trim());
+    }
+
+    /// The prompt of the current launch when a cross-computer intent started it: if the launch
+    /// ends without a chat, it goes back to a launcher here.
+    pub(crate) fn troupe_connect_take_intent_launch_send(&mut self) -> Option<ui::composer::Send> {
+        let seq = self.troupe_connect.intent_launch_seq.take()?;
+        if seq != self.composer.launch_seq {
+            return None;
+        }
+        self.composer.launching.as_ref().map(|l| l.send.clone())
+    }
+
+    pub(crate) fn troupe_connect_cross_host_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let Some(intent) = self.troupe_connect.cross_host_intent.clone() else {
             return (false, None);
         };
         if now >= intent.expires_at {
             self.troupe_connect.cross_host_intent = None;
-            self.toast_error(
-                "Timed out connecting to target computer",
-                "Open the computer in Settings → Troupe Connect first, then try again.",
-            );
+            log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
+            self.troupe_connect_restore_intent_prompt(&intent.send);
+            self.toast_error(LAUNCH_EXPIRED, "");
             return (true, None);
         }
         let on_dest = self
@@ -565,20 +612,25 @@ impl State {
             .or_else(|| agents.first())
             .map(|a| (a.id.clone(), crate::launch::spawn_config(&a.raw)));
         let Some((config_id, config)) = chosen else {
-            self.toast_error(
-                "No agent configured on target computer",
-                "Add an agent in Settings on that computer first.",
-            );
+            log::warn!("[troupe-connect] cross-computer launch found no agent on this computer");
+            self.troupe_connect_restore_intent_prompt(&intent.send);
+            self.toast_error(LAUNCH_NO_AGENT, "");
             return (true, None);
         };
 
+        let project = self.resolve_launch_project();
+        if intent.repo.is_none() && project.is_none() {
+            log::warn!("[troupe-connect] cross-computer launch has no repo and no project folder here");
+            self.troupe_connect_restore_intent_prompt(&intent.send);
+            self.toast_error(LAUNCH_NO_PROJECT, "");
+            return (true, None);
+        }
         self.composer.launch_seq += 1;
         let seq = self.composer.launch_seq;
+        self.troupe_connect.intent_launch_seq = Some(seq);
         self.troupe_connect.launch_source_project_id = None;
         if let Some(repo) = intent.repo {
-            let fallback_proj = self
-                .active_project()
-                .map_or_else(String::new, |p| p.id.clone());
+            let fallback_proj = project.map_or_else(String::new, |(id, _)| id);
             self.composer.launching = Some(crate::launch::Launch {
                 project_id: fallback_proj.clone(),
                 config_id,
@@ -602,48 +654,29 @@ impl State {
             return (true, None);
         }
 
-        if let Some((proj_id, proj_path)) = self
-            .active_project()
-            .or_else(|| self.projects.store.projects.first())
-            .map(|p| (p.id.clone(), p.path.clone().unwrap_or_default()))
-        {
-            self.composer.launching = Some(crate::launch::Launch {
-                project_id: proj_id.clone(),
-                config_id,
-                cwd: proj_path.clone(),
-                send: intent.send,
-                pane: None,
-                spawn: json!({ "config": config, "projectId": proj_id }),
-                worktree_progress: None,
-                worktree: None,
-                handoff: None,
-                replaces: None,
-            });
-            self.troupe_connect.waiting_workspace_launch = Some(WaitingWorkspaceLaunch {
-                seq,
-                project_id: proj_id,
-                project_path: proj_path,
-                make_worktree: intent.make_worktree,
-                worktree_base: intent.base_branch,
-            });
-            self.troupe_connect_check_waiting_launch();
+        let Some((proj_id, proj_path)) = project else {
             return (true, None);
-        }
-
+        };
         self.composer.launching = Some(crate::launch::Launch {
-            project_id: QUICK.to_owned(),
+            project_id: proj_id.clone(),
             config_id,
-            cwd: String::new(),
+            cwd: proj_path.clone(),
             send: intent.send,
             pane: None,
-            spawn: json!({ "config": config }),
+            spawn: json!({ "config": config, "projectId": proj_id }),
             worktree_progress: None,
             worktree: None,
             handoff: None,
             replaces: None,
         });
-        self.new_chat.quick = Some(QuickView::Starting);
-        self.launch_spawn();
+        self.troupe_connect.waiting_workspace_launch = Some(WaitingWorkspaceLaunch {
+            seq,
+            project_id: proj_id,
+            project_path: proj_path,
+            make_worktree: intent.make_worktree,
+            worktree_base: intent.base_branch,
+        });
+        self.troupe_connect_check_waiting_launch();
         (true, None)
     }
 }
