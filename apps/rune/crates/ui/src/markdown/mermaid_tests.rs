@@ -164,9 +164,12 @@ fn without_diagram_hooks_the_card_stays_still() {
 
 #[test]
 fn the_inline_download_opens_the_format_menu_when_the_app_has_one() {
-    let mut rt = runtime();
-    rt.state.menu_hook = true;
-    settle(&mut rt);
+    // The hook is on before the first frame: a memoized card keeps the handlers its build
+    // captured, so turning it on later would leave the direct download wired.
+    let mut rt = Runtime::new(S { menu_hook: true, ..S::default() }, view, (760.0, 1200.0), Env::new(true, 1.0));
+    for _ in 0..60 {
+        rt.frame(1.0 / 30.0);
+    }
     press(&mut rt, "code-download-reply-seg1-0");
     let menu = rt.state.menu.clone().expect("the download opens its format menu");
     assert_eq!(menu.key, "code-download-reply-seg1-0");
