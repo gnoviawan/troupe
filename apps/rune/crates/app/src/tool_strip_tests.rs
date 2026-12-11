@@ -117,10 +117,17 @@ fn the_notes_buttons_show_the_open_chats_note_count_and_its_cards_name_the_autho
         );
     });
     rt.frame(0.05);
-    assert!(
-        rt.elements().iter().any(|e| e.text.as_deref() == Some("2")),
-        "the strip's Notes button counts the shown chat's notes"
-    );
+    let elements = rt.elements();
+    let button = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("tool-strip-notes") && !e.exiting)
+        .expect("the strip's Notes button");
+    let badge: Vec<&str> = elements
+        .iter()
+        .filter(|e| e.path.starts_with(&button.path) && !e.exiting)
+        .filter_map(|e| e.text.as_deref())
+        .collect();
+    assert_eq!(badge, ["2"], "the strip's Notes button counts the shown chat's notes");
     tap(&mut rt, "tool-strip-notes");
     assert!(present(&rt, "notes-panel-count"), "the panel header counts them too");
     let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();

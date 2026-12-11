@@ -139,9 +139,8 @@ fn a_saved_excerpt_marks_its_source_row() {
             ..ThreadNote::default()
         }],
     );
-    let lenses = crate::chat_view::lenses();
-    assert_eq!((lenses.note_mark)(&s, CHAT, "msg-m1"), Some(NoteColor::Amber), "the note's row is tinted");
-    assert_eq!((lenses.note_mark)(&s, CHAT, "msg-m2"), None, "another row keeps the plain background");
+    let marks = (crate::chat_view::lenses().note_marks)(&s, CHAT);
+    assert_eq!(marks, std::collections::HashMap::from([("m1".to_owned(), NoteColor::Amber)]), "only the note's message is tinted");
 }
 
 #[test]

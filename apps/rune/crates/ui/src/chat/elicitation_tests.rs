@@ -127,7 +127,7 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
             worktree_card: |_, _, _| None,
             select: |_, _, _| {},
             note_flash: |_, _| None,
-            note_mark: |_, _, _| None,
+            note_marks: |_, _| Default::default(),
             message_sheet: |_, _, _| {},
             keeps_notes: |_, _| false,
             has_selection: |_, _| false,

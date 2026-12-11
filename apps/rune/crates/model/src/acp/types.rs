@@ -162,26 +162,25 @@ pub struct ChatMessage {
 }
 
 /// The title a chat shows before the agent names it (`deriveTitle` in
-/// `acp-history-persistence.ts`): the first line of its first user message, cut to 48
-/// characters, with the composer's private-use pill sentinels stripped. None when that first
-/// message has no readable text, so the caller falls back to its own placeholder.
+/// `acp-history-persistence.ts`): its first user message with every pill as plain text, trimmed,
+/// then the first line cut to 48 characters. None when there is no readable text, so the caller
+/// falls back to its own placeholder.
 #[must_use]
 pub fn derived_title(messages: &[ChatMessage]) -> Option<String> {
     let first = messages.iter().find(|message| {
         message.role == Role::User && message.rest.get("subagentUpdate").is_none_or(Value::is_null)
     })?;
-    let shown: String = first
+    let shown = first
         .blocks
         .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .map(|block| match block.get("type").and_then(Value::as_str) {
+            Some("text") => block.get("text").and_then(Value::as_str).unwrap_or_default(),
+            _ => "",
+        })
         .collect::<Vec<_>>()
         .join(" ");
-    let shown: String = shown
-        .chars()
-        .filter(|c| !('\u{E000}'..='\u{E00F}').contains(c) && *c != '\u{2007}')
-        .collect();
-    let line = shown.split(['\r', '\n']).next().unwrap_or_default().trim();
+    let text = crate::composer::wire::title_text(&shown);
+    let line = crate::js_trim(text.split('\n').next().unwrap_or_default());
     if line.is_empty() {
         return None;
     }

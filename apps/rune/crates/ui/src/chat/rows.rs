@@ -46,7 +46,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let mut out = col().w_full().child(body.unwrap_or_else(el));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
-    if let Some(color) = (ctx.lenses.note_mark)(s, &ctx.session, &r.key) {
+    if let Some(&color) = ctx.marks.get(&r.key) {
         let ink = super::user_chips::note_hue(ctx.t, color);
         out = out.radius(6.0).fill(ink.alpha(0.06));
     }

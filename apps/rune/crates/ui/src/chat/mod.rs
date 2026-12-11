@@ -498,8 +498,9 @@ pub struct Lenses<S> {
     pub select: fn(&mut S, &str, Option<Selected>),
     /// The message a note jump is flashing, and its note colour (`NOTE_FLASH_MS`).
     pub note_flash: fn(&S, &str) -> Option<(String, model::notes::NoteColor)>,
-    /// The colour a row's live excerpt note paints over it (`NoteHighlight`), by row key.
-    pub note_mark: fn(&S, &str, &str) -> Option<model::notes::NoteColor>,
+    /// The colour each message's live excerpt note paints over it (`useThreadNoteHighlights`),
+    /// by message id. Read once per transcript build.
+    pub note_marks: fn(&S, &str) -> std::collections::HashMap<String, model::notes::NoteColor>,
     /// Phone: a long press or the row's More opens the message's actions sheet
     /// (`MessageActionsContextMenu`).
     pub message_sheet: fn(&mut S, &str, MessageSheet),
@@ -635,6 +636,8 @@ pub(crate) struct Ctx<S> {
     pub hooks: Hooks<S>,
     /// The phone shell: message actions come from a long press and a sheet.
     pub phone: bool,
+    /// Each tinted row's note colour, by row key ([`Lenses::note_marks`]).
+    pub marks: std::collections::HashMap<String, model::notes::NoteColor>,
 }
 
 impl<S> Ctx<S> {
@@ -737,7 +740,8 @@ pub fn transcript_on<S: 'static>(
     let away = (lenses.reader)(state).is_away(session_id);
     let new = (lenses.reader)(state).new_rows(session_id, count);
     let step = lenses.step;
-    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone });
+    let marks = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
+    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone, marks });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
     let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());

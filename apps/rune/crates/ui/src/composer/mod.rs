@@ -9,7 +9,6 @@ pub mod attach;
 mod beam;
 pub mod connectors;
 pub mod controls;
-pub mod doc;
 pub mod field;
 pub mod limit_dock;
 mod foot;
@@ -18,10 +17,11 @@ pub mod mentions;
 pub mod queue;
 pub mod selector;
 pub mod send;
-mod uri;
 pub mod view;
 pub mod viewer;
-pub mod wire;
+
+pub use model::composer::{doc, wire};
+use model::composer::uri;
 
 #[cfg(test)]
 mod attach_tests;
