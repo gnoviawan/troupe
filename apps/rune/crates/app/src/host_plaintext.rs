@@ -13,6 +13,10 @@ use serde_json::Value;
 
 use crate::host::{Fetch, bare_health};
 
+/// How long a probe's `Allowed` stands (React's `RELAY_PLAINTEXT_ALLOWED_TTL_MS`). The owner
+/// can turn E2EE-only on without changing the route, so the relay is asked again after this.
+pub(crate) const ALLOWED_TTL_MS: f64 = 30_000.0;
+
 /// What the Connect edge answers plaintext relay HTTP to an E2EE-only computer with.
 pub(crate) const E2EE_ONLY_CODE: &str = "E2EE_ONLY";
 
@@ -70,6 +74,8 @@ pub(crate) struct PlaintextGate {
     verdict: PlaintextHttp,
     held: Vec<Held>,
     probing: bool,
+    /// When a probe's `Allowed` lapses back to `Unknown`.
+    allowed_until_ms: Option<f64>,
 }
 
 impl Default for PlaintextGate {
@@ -78,6 +84,7 @@ impl Default for PlaintextGate {
             verdict: PlaintextHttp::Allowed,
             held: Vec::new(),
             probing: false,
+            allowed_until_ms: None,
         }
     }
 }
@@ -111,6 +118,7 @@ impl PlaintextGate {
     /// verdict when one is known.
     pub(crate) fn set(&mut self, verdict: PlaintextHttp) -> Vec<Held> {
         self.verdict = verdict;
+        self.allowed_until_ms = None;
         if verdict == PlaintextHttp::Unknown {
             return Vec::new();
         }
@@ -119,8 +127,19 @@ impl PlaintextGate {
     }
 
     pub(crate) fn admit(&mut self, held: Held) -> Admit {
+        self.admit_at(held, crate::ids::now_ms())
+    }
+
+    pub(crate) fn admit_at(&mut self, held: Held, now_ms: f64) -> Admit {
         if held.is_bare_health() {
             return Admit::Send(held);
+        }
+        if self.verdict == PlaintextHttp::Allowed
+            && self.allowed_until_ms.is_some_and(|until| now_ms >= until)
+        {
+            log::info!("[app] relay plaintext HTTP verdict expired; asking the relay again");
+            self.verdict = PlaintextHttp::Unknown;
+            self.allowed_until_ms = None;
         }
         match self.verdict {
             PlaintextHttp::Allowed => Admit::Send(held),
@@ -137,11 +156,19 @@ impl PlaintextGate {
     /// The probe answered: settle the verdict and hand back what was held. With no reply the
     /// held requests go and the edge decides.
     pub(crate) fn settle(&mut self, result: &Result<Value, HttpError>) -> Vec<Held> {
+        self.settle_at(result, crate::ids::now_ms())
+    }
+
+    pub(crate) fn settle_at(&mut self, result: &Result<Value, HttpError>, now_ms: f64) -> Vec<Held> {
         self.probing = false;
+        self.allowed_until_ms = None;
         match probe_verdict(result) {
             Some(verdict) => {
                 log::info!("[app] relay plaintext HTTP probe settled: {verdict:?}");
                 self.verdict = verdict;
+                if verdict == PlaintextHttp::Allowed {
+                    self.allowed_until_ms = Some(now_ms + ALLOWED_TTL_MS);
+                }
             }
             None => {
                 log::warn!("[app] relay plaintext HTTP probe got no reply; the edge decides");
@@ -156,6 +183,7 @@ impl PlaintextGate {
         if self.verdict != PlaintextHttp::Refused && is_e2ee_only_refusal(result) {
             log::warn!("[app] the relay refused plaintext HTTP; keeping workspace HTTP off it");
             self.verdict = PlaintextHttp::Refused;
+            self.allowed_until_ms = None;
         }
     }
 }

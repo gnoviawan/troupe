@@ -1,7 +1,8 @@
 //! Literal device-credential vectors and native store behavior. These values are
 //! copied from the server's `challenge_tests.rs`; byte equality is the contract.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::json;
@@ -270,6 +271,63 @@ fn ensure_key_record_propagates_store_failure_and_does_not_cache_unpersisted_key
     assert!(!auth.restore("host"));
     assert!(!auth.has_credential("host"));
     assert!(auth.records().is_empty(), "unpersisted key must not be cached");
+}
+
+/// Writes fail while `failing` is set; successful writes are kept.
+#[derive(Default)]
+struct FlakyDeviceStore {
+    failing: std::sync::atomic::AtomicBool,
+    saved: Mutex<BTreeMap<String, DeviceKeyRecord>>,
+    writes: std::sync::atomic::AtomicUsize,
+}
+
+impl DeviceCredentialStore for FlakyDeviceStore {
+    fn load(&self, host_id: &str) -> Option<DeviceKeyRecord> {
+        self.saved.lock().unwrap().get(host_id).cloned()
+    }
+
+    fn save(&self, host_id: &str, record: &DeviceKeyRecord) {
+        let _ = self.try_save(host_id, record);
+    }
+
+    fn try_save(&self, host_id: &str, record: &DeviceKeyRecord) -> Result<(), String> {
+        self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("transaction aborted".into());
+        }
+        self.saved.lock().unwrap().insert(host_id.to_owned(), record.clone());
+        Ok(())
+    }
+
+    fn clear(&self, host_id: &str) {
+        self.saved.lock().unwrap().remove(host_id);
+    }
+}
+
+#[test]
+fn a_failed_enrollment_write_is_retried_on_the_next_handshake() {
+    use std::sync::atomic::Ordering;
+    let store = Arc::new(FlakyDeviceStore::default());
+    let auth = DeviceAuth::new(store.clone());
+    auth.ensure_key_record("host", Some(PUBLIC_SPKI)).unwrap();
+    auth.set_connect_grant("host", Some("grant-jwt".into()));
+
+    store.failing.store(true, Ordering::SeqCst);
+    auth.enrolled("host", &json!({"credential":"enrolled-cred","device":{"id":"dev-1"}}));
+    assert_eq!(store.load("host").and_then(|r| r.credential), None);
+    assert!(auth.has_credential("host"), "the issued credential stays in memory");
+
+    store.failing.store(false, Ordering::SeqCst);
+    let payload = auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(payload["credential"], json!("enrolled-cred"));
+    assert_eq!(
+        store.load("host").and_then(|r| r.credential).as_deref(),
+        Some("enrolled-cred")
+    );
+
+    let writes = store.writes.load(Ordering::SeqCst);
+    auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(store.writes.load(Ordering::SeqCst), writes, "saved records are not rewritten");
 }
 
 #[test]

@@ -1323,3 +1323,34 @@ fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
     );
     assert!(host.fetched().is_empty(), "the request is sent, not refused");
 }
+
+#[test]
+fn e2ee_only_turned_on_in_a_fleet_refresh_keeps_workspace_http_off_the_live_relay() {
+    let mut s = loaded();
+    on_relay_of(&mut s, false);
+    s.connect(crate::host::Host::quiet());
+    let _ = s.host.as_mut().expect("host").fetched();
+
+    let mut listed = s.troupe_connect.model.fleet_hosts[0].clone();
+    listed.e2ee_only = true;
+    let fleet = serde_json::json!({
+        "user": { "githubUserId": 1, "githubLogin": "gnoviawan", "avatarUrl": null },
+        "entitlement": { "plan": "free", "maxHosts": 3, "activeHosts": 1 },
+        "issuerPublicSpki": "spki",
+        "hosts": [serde_json::to_value(&listed).unwrap()],
+    });
+    let connect_url = s.troupe_connect.model.connect_url.clone();
+    s.troupe_connect_control_replied(ConnectControlAsk::Fleet { connect_url }, Ok(fleet));
+
+    let host = s.host.as_mut().expect("host");
+    host.request(
+        client::http::HttpRequest::get("/connect/status"),
+        crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),
+    );
+    match host.fetched().as_slice() {
+        [(crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus), Err(client::http::HttpError::Refused { code, .. }))] => {
+            assert_eq!(code, "E2EE_ONLY");
+        }
+        other => panic!("expected an E2EE_ONLY refusal, got {other:?}"),
+    }
+}
