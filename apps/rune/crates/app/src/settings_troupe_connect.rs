@@ -346,9 +346,12 @@ impl State {
                                     self.troupe_connect_fetch_control_plane();
                                 }
                             }
+                            let first_status = self.troupe_connect.model.host_status.is_none();
                             self.troupe_connect.model.host_status = Some(status);
-                            // This computer and the encrypted-relay row draw only now.
-                            self.settings_row_arrived();
+                            if first_status {
+                                // This computer and the encrypted-relay row draw only now.
+                                self.settings_row_arrived();
+                            }
                             if matches!(tag, ConnectFetch::LinkHost | ConnectFetch::UnlinkHost)
                                 && self.troupe_connect.model.session.is_some()
                             {

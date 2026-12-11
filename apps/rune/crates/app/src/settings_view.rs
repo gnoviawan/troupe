@@ -112,6 +112,8 @@ impl State {
                     self.device_trust_left_about();
                 }
                 self.settings_ui.page = Some(id);
+                self.settings_ui.target = None;
+                self.settings_ui.rescroll = false;
                 self.stop_recording();
                 self.settings_page_opened();
             }

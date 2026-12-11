@@ -67,7 +67,8 @@ impl State {
     /// waits for the host status) asks the jump to scroll again while its mark lasts, as React's
     /// `openResult` waits up to `SETTINGS_ANCHOR_WAIT_FRAMES` for a late row.
     pub(crate) fn settings_row_arrived(&mut self) {
-        if self.settings_target().is_some() {
+        if let Some(key) = self.settings_target() {
+            self.settings_ui.target = Some((key, self.now + TARGET_SECS));
             self.settings_ui.rescroll = true;
         }
     }

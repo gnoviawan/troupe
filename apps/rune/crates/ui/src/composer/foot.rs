@@ -106,7 +106,8 @@ pub enum Foot {
     /// the worktree folder's name in its place for a chat in a worktree.
     Chat { worktree: Option<String>, branch: Option<String> },
     /// The launcher's context strip: Troupe Connect target pickers plus the Workspace pick and
-    /// what it needs; `workspace` is None for a folder that is not a git repo.
+    /// what it needs; `workspace` is None for a folder that is not a git repo when Connect has
+    /// no pickers to show.
     Launcher { branch: Option<String>, workspace: Option<Workspace> },
     /// A quick chat's launcher: it runs in a folder the host owns, so it has no strip.
     Quick,

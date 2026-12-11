@@ -839,3 +839,32 @@ fn a_search_jump_to_this_computer_scrolls_again_when_the_host_status_arrives() {
     s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val));
     assert!(!s.settings_ui.rescroll);
 }
+
+#[test]
+fn a_late_row_gets_the_full_mark_and_a_refresh_does_not_scroll_again() {
+    let mut s = loaded();
+    s.now = 10.0;
+    s.settings_ui.target = Some(("troupe-connect-this-computer", s.now + 2.0));
+    s.now = 11.5;
+    let status_val =
+        serde_json::to_value(sample_host_status("https://connect.usetroupe.dev")).unwrap();
+    s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val.clone()));
+    assert_eq!(s.settings_ui.target, Some(("troupe-connect-this-computer", 13.5)), "the mark lasts two seconds from the row's arrival");
+
+    s.settings_ui.rescroll = false;
+    s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val));
+    assert!(!s.settings_ui.rescroll, "the row was already drawn, so a refresh does not scroll");
+}
+
+#[test]
+fn picking_another_settings_page_drops_a_pending_search_jump() {
+    let mut s = loaded();
+    s.now = 10.0;
+    s.settings_ui.target = Some(("troupe-connect-this-computer", s.now + 2.0));
+    s.pick_page(crate::settings_view::Window::App, "preferences");
+    assert_eq!(s.settings_ui.target, None);
+    let status_val =
+        serde_json::to_value(sample_host_status("https://connect.usetroupe.dev")).unwrap();
+    s.troupe_connect_fetched(ConnectFetch::HostStatus, Ok(status_val));
+    assert!(!s.settings_ui.rescroll, "a jump the user left does not scroll the row it waited for");
+}
