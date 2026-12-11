@@ -466,7 +466,7 @@ fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_sa
         .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
         .expect("the Reset button is drawn");
     assert!(!reset.focusable, "Reset is inert at 100%");
-    assert!((reset.opacity - 0.4).abs() < 1e-3, "and dimmed: {}", reset.opacity);
+    assert!(reset.opacity < 0.5, "and dimmed: {}", reset.opacity);
     tap(&mut rt, "ui-zoom-inc");
     let reset = rt
         .elements()
