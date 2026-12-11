@@ -789,13 +789,16 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     let narrow = spec.narrow && spec.place != Place::Phone;
     let chip_slot = |key: String, chip: El| -> El {
         if narrow {
+            // A leading grow spacer keeps the chip at the right when it fits; when it is wider
+            // than the slot it starts at the slot's left, so the whole chip scrolls into view
+            // (flex-end alignment would put its leading text out of reach).
             row()
                 .key(key)
                 .grow(1.0)
                 .min_w(0.0)
                 .items_center()
-                .justify_end()
                 .scroll_x()
+                .child(el().grow(1.0))
                 .child(chip)
         } else {
             chip

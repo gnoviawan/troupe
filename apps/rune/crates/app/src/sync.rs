@@ -399,7 +399,9 @@ impl State {
         self.fetch_shells();
         self.ssh_begin();
         // A new chat starts with the registry's servers, so it is read with the connection
-        // (`useAcpMcp`), not only once Connectors or Settings opens.
+        // (`useAcpMcp`), not only once Connectors or Settings opens. A read left pending by a
+        // dropped link never answers: this connection asks again.
+        self.chat.acp.mcp_read_pending = false;
         if !self.chat.acp.mcp_servers_loaded {
             log::info!("[app] reading the MCP registry");
             self.acp_step(model::acp::Event::LoadMcpServers(Vec::new()));

@@ -194,7 +194,3 @@ pub fn add_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut 
     }
     sheet.build(t, window, layer);
 }
-
-#[cfg(test)]
-#[path = "composer_sheet_tests.rs"]
-mod tests;

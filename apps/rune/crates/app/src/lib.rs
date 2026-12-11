@@ -141,6 +141,8 @@ mod composer_selector_setup;
 mod composer_selector_tests;
 mod composer_selector_view;
 mod composer_sheet;
+#[cfg(test)]
+mod composer_sheet_tests;
 mod composer_slash;
 #[cfg(test)]
 mod composer_slash_tests;

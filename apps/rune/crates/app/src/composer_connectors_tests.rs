@@ -80,6 +80,8 @@ fn opening_the_menu_reads_a_registry_not_read_yet() {
     rt.update_if(|s, _| {
         s.chat.acp.mcp_servers.clear();
         s.chat.acp.mcp_servers_loaded = false;
+        // The connection's own read already failed (or never left): a new ask is allowed.
+        s.chat.acp.mcp_read_pending = false;
         true
     });
     rt.frame(0.1);

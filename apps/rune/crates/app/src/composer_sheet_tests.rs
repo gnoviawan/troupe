@@ -20,12 +20,12 @@ fn server(id: &str, name: &str, enabled: bool) -> serde_json::Map<String, serde_
 }
 
 #[test]
-fn the_phone_add_sheet_reads_a_registry_not_read_yet() {
+fn the_phone_add_sheet_does_not_read_twice_while_a_read_is_pending() {
     let (mut s, host) = chat();
-    assert!(!s.chat.acp.mcp_servers_loaded);
+    assert!(s.chat.acp.mcp_read_pending, "the connection's read is in flight");
     s.sync.sent.clear();
     s.open_add_sheet(&host);
-    assert!(s.overlays.is_open(super::ADD_SHEET));
+    assert!(s.overlays.is_open(crate::composer_sheet::ADD_SHEET));
     let reads = s
         .sync
         .sent
@@ -35,7 +35,27 @@ fn the_phone_add_sheet_reads_a_registry_not_read_yet() {
                 if payload["key"] == model::settings::mcp::KEY)
         })
         .count();
-    assert_eq!(reads, 1, "the + sheet reads the MCP registry before it describes the connectors");
+    assert_eq!(reads, 0, "a late second reply could replace an optimistic connector toggle");
+}
+
+#[test]
+fn the_phone_add_sheet_retries_a_registry_read_that_failed() {
+    let (mut s, host) = chat();
+    // A failed (or dropped) read clears the in-flight guard and keeps the list unloaded.
+    s.chat.acp.mcp_read_pending = false;
+    s.chat.acp.mcp_servers_loaded = false;
+    s.sync.sent.clear();
+    s.open_add_sheet(&host);
+    let reads = s
+        .sync
+        .sent
+        .iter()
+        .filter(|command| {
+            matches!(command, Command::Call { kind: WsRequestType::StoreRead, payload, .. }
+                if payload["key"] == model::settings::mcp::KEY)
+        })
+        .count();
+    assert_eq!(reads, 1, "the + sheet asks again so its Connectors row can count the servers");
 }
 
 #[test]
