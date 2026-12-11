@@ -181,9 +181,10 @@ pub fn filter_expanded_dirs(dirs: &[String], root: Option<&str>) -> Vec<String> 
         return Vec::new();
     };
     let root = root.replace('\\', "/");
+    let inside = format!("{}/", root.trim_end_matches('/'));
     dirs.iter()
         .map(|dir| dir.replace('\\', "/"))
-        .filter(|dir| *dir == root || dir.starts_with(&format!("{root}/")))
+        .filter(|dir| *dir == root || dir.starts_with(&inside))
         .collect()
 }
 
