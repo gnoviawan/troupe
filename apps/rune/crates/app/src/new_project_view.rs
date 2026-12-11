@@ -88,7 +88,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .w_full()
         .gap(8.0)
         .child(
-            field(t, &r.project_path, "No directory selected", "Root Directory", phone)
+            field(t, &r.project_path, "No directory selected", "Root directory", phone)
                 .key("project-path")
                 .grow(1.0)
                 .min_w(0.0)
@@ -97,7 +97,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project()),
         )
         .child(browse);
-    let name = field(t, &r.project_name, "My Project", "Project Name", phone)
+    let name = field(t, &r.project_name, "My project", "Project name", phone)
         .key("project-name")
         .on_edit_menu(|s: &mut State| &mut s.rail.project_name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project());
@@ -119,11 +119,11 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .child(text("Advanced options").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
         .on_press(|s: &mut State| s.new_project.advanced = !s.new_project.advanced);
     let mut pops = Vec::new();
-    let mut modal = Modal::new(NEW_PROJECT, "Create New Project")
+    let mut modal = Modal::new(NEW_PROJECT, "Create new project")
         .width(520.0)
         .max_height(window_h)
-        .child(col().w_full().child(caption(t, "Root Directory")).child(path))
-        .child(col().w_full().child(caption(t, "Project Name")).child(name).children(warning))
+        .child(col().w_full().child(caption(t, "Root directory")).child(path))
+        .child(col().w_full().child(caption(t, "Project name")).child(name).children(warning))
         .child(advanced);
     if ui.advanced {
         modal = modal.child(advanced_options(s, t, phone, &mut pops));

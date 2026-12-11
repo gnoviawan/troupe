@@ -196,9 +196,9 @@ describe('MobileChatShell hand-off to a settings or New project modal', () => {
 
     const nameField = await screen.findByPlaceholderText('No directory selected')
     nameField.focus()
-    const header = screen.getByText('Create New Project').parentElement as HTMLElement
+    const header = screen.getByText('Create new project').parentElement as HTMLElement
     fireEvent.click(header.querySelector('button') as HTMLElement)
-    await waitFor(() => expect(screen.queryByText('Create New Project')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Create new project')).not.toBeInTheDocument())
 
     await waitFor(() => expect(document.activeElement).toBe(subtitle))
   })

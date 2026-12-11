@@ -357,7 +357,7 @@ export function CommandPalette({
               id: 'open-shortcut-menu',
               category: 'tools' as const,
               icon: <Keyboard aria-hidden="true" size={16} />,
-              label: 'Open Shortcut Menu',
+              label: 'Open shortcut menu',
               description: 'View and edit common keyboard shortcuts',
               keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keys'],
               execute: onOpenShortcutMenu

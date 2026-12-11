@@ -3,9 +3,18 @@ use serde_json::json;
 
 use crate::State;
 use crate::bug_report::{Collect, KEY, Step};
+use crate::tests::{present, runtime_with};
 
 fn context() -> serde_json::Value {
     json!({ "appVersion": "0.6.0", "os": "linux", "arch": "x86_64", "channel": "release", "runId": "r", "collectedAt": "now", "logAvailable": false, "logTruncated": false, "logTail": "" })
+}
+
+#[test]
+fn the_dialog_title_carries_the_bug_glyph() {
+    let mut s = State::default();
+    s.open_bug_report();
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "bug-title-icon"), "the title row draws the bug glyph before 'Report a bug'");
 }
 
 #[test]

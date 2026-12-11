@@ -137,7 +137,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     themes.shortcut = s.shortcut_label("colorThemePicker");
     out.push(themes);
     if !phone {
-        out.push(command("open-shortcut-menu", Tools, "Open Shortcut Menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
+        out.push(command("open-shortcut-menu", Tools, "Open shortcut menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
     }
     out.push(command("report-bug", Tools, "Report a Bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
     out.extend(crate::palette_launch::ssh_rows(s));

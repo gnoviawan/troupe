@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
-use crate::tests::{loaded, read_reply};
+use crate::tests::{loaded, read_reply, runtime_with};
 
 /// The Rune key event the desktop build gets for a binding such as `ctrl+shift+p`. Off macOS
 /// Ctrl also sets `cmd`. On macOS a `ctrl` binding fires from Cmd (Control alone belongs to the
@@ -192,4 +192,32 @@ fn a_rail_collapsed_on_load_expands_from_its_shortcut() {
     assert!(!s.layout.record.rail_expanded);
     key(&mut s, &press("ctrl+b"));
     assert!(s.layout.record.rail_expanded);
+}
+
+/// #2525 item 19: the web build leaves Command history unbound; the Shortcut menu shows "Not
+/// set" as plain text instead of an empty 88 px keycap.
+#[test]
+fn an_unbound_shortcut_in_the_menu_shows_not_set_without_a_keycap() {
+    let mut s = loaded();
+    let (_, command_history) = s
+        .shortcuts
+        .shortcuts
+        .0
+        .iter_mut()
+        .find(|(id, _)| id == "commandHistory")
+        .expect("Command history is a default shortcut");
+    command_history.default_key.clear();
+    command_history.custom_key = None;
+    s.overlays.open(super::MENU);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    let elements = rt.elements();
+    let cell = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("record-commandHistory"))
+        .expect("the menu's Command history row");
+    assert!(cell.border_color.is_none(), "no keycap edge around an unbound shortcut");
+    assert!(
+        elements.iter().any(|e| e.path.starts_with(&cell.path) && e.text.as_deref() == Some("Not set")),
+        "the row says Not set"
+    );
 }

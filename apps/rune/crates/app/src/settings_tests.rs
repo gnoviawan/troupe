@@ -453,3 +453,37 @@ fn the_time_limits_are_read_only_and_set_on_the_server() {
         assert!(!shows(&rt, gone), "no editable row for {gone}");
     }
 }
+
+/// #2525 item 12: React disables Reset at 100% (`disabled={value === resetValue}`), keeps the
+/// Auto save select at `text-xs` (12 px) and rings the chosen default-colour swatch.
+#[test]
+fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_save_select() {
+    let mut rt = desktop();
+    open(&mut rt);
+    let element = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} drawn"))
+    };
+    let reset = element("ui-zoom-reset");
+    assert!(!reset.focusable, "Reset is inert at 100%");
+    assert!((reset.opacity - 0.4).abs() < 1e-3, "and dimmed: {}", reset.opacity);
+    tap(&mut rt, "ui-zoom-inc");
+    assert!(element("ui-zoom-reset").focusable, "a changed zoom enables Reset");
+    tap(&mut rt, "ui-zoom-reset");
+    assert_eq!(written(&rt).last().expect("a write")["uiZoomLevel"], json!(1.0));
+
+    let auto_save = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("After 1 second"))
+        .expect("the Auto save select shows its value");
+    assert_eq!(auto_save.text_style.expect("text style").size, 12.0);
+
+    let t = theme::tokens("termul", true);
+    let ring = element("swatch-ring-blue");
+    assert_eq!(ring.rect[2], 32.0, "a 2 px offset plus a 2 px ring around 24: {:?}", ring.rect);
+    assert_eq!(ring.fill, t.colors.card, "the ring's offset reads as the card");
+    assert_eq!(ring.border_color, Some(t.colors.project_blue), "the ring is the swatch's colour");
+}

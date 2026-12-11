@@ -297,7 +297,7 @@ const JOURNEYS: Surface[] = [
     step(
       'd-modal',
       [type('New Project'), click(css('[role="option"]:has-text("New Project")'))],
-      see('Create New Project')
+      see('Create new project')
     )
   ]),
   journey('shell-header', 'rail', 'Header subtitle opens the project sheet', [

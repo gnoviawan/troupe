@@ -25,6 +25,7 @@ pub struct Select {
     label: String,
     group: Option<String>,
     width: f32,
+    text_size: Option<f32>,
     wrap_options: bool,
     disabled: bool,
     touch: bool,
@@ -44,6 +45,7 @@ impl Select {
             label: String::new(),
             group: None,
             width: 224.0,
+            text_size: None,
             wrap_options: false,
             disabled: false,
             touch: false,
@@ -73,6 +75,11 @@ impl Select {
     }
     pub fn width(mut self, w: f32) -> Self {
         self.width = w;
+        self
+    }
+    /// The trigger's text size; unset keeps 14 (touch stays 15).
+    pub fn text_size(mut self, size: f32) -> Self {
+        self.text_size = Some(size);
         self
     }
     /// Bound the listbox to the trigger (and window) width and wrap long option text instead of
@@ -129,7 +136,7 @@ impl Select {
             .expanded(self.open);
         let trigger = if self.touch { trigger.w_full() } else { trigger.w(self.width) };
         let trigger = if self.wrap_options { trigger.min_w(0.0).gap(8.0) } else { trigger };
-        let font = if self.touch { 15.0 } else { 14.0 };
+        let font = if self.touch { 15.0 } else { self.text_size.unwrap_or(14.0) };
         let mut trigger = trigger
             .h(if self.touch { 44.0 } else { 40.0 })
             .pl(13.0)

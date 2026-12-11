@@ -468,7 +468,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
             {/* Header */}
             <div className="px-4 py-3 border-b border-border flex justify-between items-center bg-secondary/50 flex-shrink-0">
               <h3 id={`${dialogId}-title`} className="text-sm font-semibold text-foreground">
-                Create New Project
+                Create new project
               </h3>
               <button
                 type="button"
@@ -481,13 +481,13 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
             </div>
 
             <div className={`p-4 space-y-4 flex-1 ${PHONE_MODAL_BODY_CLASS}`}>
-              {/* Root Directory first — the flow starts with picking a folder. */}
+              {/* Root directory first — the flow starts with picking a folder. */}
               <div>
                 <label
                   htmlFor={`${dialogId}-path`}
                   className="block text-xs font-medium text-muted-foreground mb-1"
                 >
-                  Root Directory
+                  Root directory
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -517,14 +517,14 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
                   htmlFor={`${dialogId}-name`}
                   className="block text-xs font-medium text-muted-foreground mb-1"
                 >
-                  Project Name
+                  Project name
                 </label>
                 <input
                   id={`${dialogId}-name`}
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="My Project"
+                  placeholder="My project"
                   className={`w-full bg-secondary border border-border rounded px-3 py-1.5 text-sm text-foreground placeholder-muted-foreground ${TOUCH_FIELD_CLASS} ${FIELD_FOCUS_CLASS}`}
                 />
                 {nameWarning && (

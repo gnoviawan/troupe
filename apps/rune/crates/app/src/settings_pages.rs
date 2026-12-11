@@ -3,7 +3,7 @@
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
 use model::settings::{Event, IdleNote, project};
-use rune::{El, col, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::Select;
@@ -74,6 +74,7 @@ pub(crate) fn select_raw(
         .value(value)
         .label(label)
         .width(180.0)
+        .text_size(12.0)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {
@@ -124,6 +125,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             increment: "Increase interface zoom",
             at_min: zoom <= 0.5,
             at_max: zoom >= 3.0,
+            at_reset: (zoom * 100.0).round() == 100.0,
             reset: Some("Reset to 100%"),
         },
         |key, e| {
@@ -370,6 +372,7 @@ pub(crate) fn swatches(
         .items_center();
     for colour in COLOURS {
         let name = format!("{}{}", colour[..1].to_uppercase(), &colour[1..]);
+        let ink = ui::shell::project_color(t, colour);
         let mut dot = row()
             .key("dot")
             .w(24.0)
@@ -377,26 +380,40 @@ pub(crate) fn swatches(
             .radius(12.0)
             .items_center()
             .justify_center()
-            .fill(ui::shell::project_color(t, colour));
+            .fill(ink);
         if colour == chosen {
             dot = dot.child(icon(check, 12.0).color(t.colors.background).a11y_hidden());
         }
         let hit = if coarse { 44.0 } else { 24.0 };
-        group = group.child(
-            row()
-                .key(format!("swatch-{colour}"))
-                .role("radio")
-                .label(name)
-                .checked(colour == chosen)
-                .w(hit)
-                .h(hit)
-                .radius(hit / 2.0)
-                .items_center()
-                .justify_center()
-                .focusable(true)
-                .on_press(move |s: &mut State| pick(s, colour))
-                .child(dot),
-        );
+        let mut cell = row()
+            .key(format!("swatch-{colour}"))
+            .role("radio")
+            .label(name)
+            .checked(colour == chosen)
+            .w(hit)
+            .h(hit)
+            .radius(hit / 2.0)
+            .items_center()
+            .justify_center()
+            .focusable(true)
+            .on_press(move |s: &mut State| pick(s, colour));
+        if colour == chosen {
+            // `data-[state=checked]:ring-2 ring-current ring-offset-2 ring-offset-card`: a 2 px
+            // card-coloured gap, then a 2 px ring in the swatch's colour, drawn outside the
+            // 24 px dot so the swatch's box does not grow.
+            let offset = (hit - 32.0) / 2.0;
+            cell = cell.child(
+                el()
+                    .key(format!("swatch-ring-{colour}"))
+                    .absolute(offset, offset)
+                    .size(32.0, 32.0)
+                    .radius(16.0)
+                    .fill(t.colors.card)
+                    .border(2.0, ink)
+                    .a11y_hidden(),
+            );
+        }
+        group = group.child(cell.child(dot));
     }
     group
 }
@@ -496,6 +513,7 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
             increment: "Increase font size",
             at_min: size <= 10.0,
             at_max: size >= 24.0,
+            at_reset: false,
             reset: None,
         },
         |key, e| {

@@ -233,7 +233,7 @@ vi.mock('@/hooks/use-command-history', () => ({
 
 // The stub exposes which optional commands the layout wired so the desktop
 // row can prove "New Project" stays off the desktop palette while "Open
-// Shortcut Menu" stays on it.
+// Shortcut menu" stays on it.
 vi.mock('@/components/CommandPalette', () => ({
   CommandPalette: ({
     isOpen,
@@ -635,7 +635,7 @@ describe('WorkspaceLayout mobile breakpoint (real useMobileWebShell hook)', () =
 // The mobile shell fixes (split collapse, palette New Project) are gated on
 // the mobile shell. At desktop width the layout must behave exactly as before:
 // a split goes to PaneRenderer whole, a fullscreen leaf keeps its own path, and
-// the palette keeps "Open Shortcut Menu" and does not gain "New Project".
+// the palette keeps "Open shortcut menu" and does not gain "New Project".
 describe('WorkspaceLayout desktop parity for the mobile shell fixes', () => {
   const leafA: LeafNode = {
     type: 'leaf',
@@ -728,7 +728,7 @@ describe('WorkspaceLayout desktop parity for the mobile shell fixes', () => {
     expect(switchToSpy).not.toHaveBeenCalled()
   })
 
-  it('keeps Open Shortcut Menu wired and New Project off the desktop palette', async () => {
+  it('keeps Open shortcut menu wired and New Project off the desktop palette', async () => {
     renderDesktop()
 
     fireEvent.click(await screen.findByLabelText('Open projects'))

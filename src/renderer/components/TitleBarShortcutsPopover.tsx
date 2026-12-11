@@ -167,7 +167,7 @@ export function TitleBarShortcutsPopover({
                     className="flex items-center gap-2 text-sm font-semibold text-foreground"
                   >
                     <Keyboard aria-hidden="true" size={15} />
-                    Shortcut Menu
+                    Shortcut menu
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
                     View and edit common workspace shortcuts.

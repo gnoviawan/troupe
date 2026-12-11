@@ -116,7 +116,7 @@ export const RAIL: Surface[] = [
       step(
         'b-confirm',
         [betaMenu, click(label('Delete', 'menuitem'))],
-        see('Delete Project', 'Are you sure you want to delete "beta"?')
+        see('Delete project', 'Delete "beta"?')
       )
     ]
   },
@@ -147,7 +147,7 @@ export const RAIL: Surface[] = [
       step(
         'c-modal',
         [click(txt('New project', false))],
-        see('Create New Project', 'Root Directory')
+        see('Create new project', 'Root directory')
       )
     ]
   },
@@ -158,7 +158,7 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/NewProjectModal.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create New Project'))
+      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create new project'))
     ]
   },
   {
@@ -168,7 +168,7 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/DirectoryPicker.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create New Project')),
+      step('b-modal', [addMenu, click(id('header-new-project'))], see('Create new project')),
       step('c-picker', [click(txt('Browse'))], see('Select'))
     ]
   },
@@ -179,7 +179,7 @@ export const RAIL: Surface[] = [
     source: { overlay: ['components/NewGroupModal.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-modal', [addMenu, click(id('header-new-group'))], see('Create New Group'))
+      step('b-modal', [addMenu, click(id('header-new-group'))], see('Create new group'))
     ]
   },
   {

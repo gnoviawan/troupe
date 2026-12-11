@@ -396,11 +396,11 @@ export function ProjectSidebar({
       {/* Group Delete Confirmation Dialog */}
       <ConfirmDialog
         isOpen={groupDeleteConfirm !== null}
-        title="Delete Group Folder"
+        title="Delete group folder"
         message={
           groupDeleteConfirm?.deleteProjects
-            ? `Are you sure you want to delete the group folder "${groupDeleteConfirm.group.name}" and all projects inside it? This action cannot be undone.`
-            : `Are you sure you want to delete the group folder "${groupDeleteConfirm?.group.name ?? ''}"? Projects inside this group will be moved to the root folder list.`
+            ? `Delete the group folder "${groupDeleteConfirm.group.name}" and all projects inside it? This action cannot be undone.`
+            : `Delete the group folder "${groupDeleteConfirm?.group.name ?? ''}"? Projects inside this group will be moved to the root folder list.`
         }
         confirmLabel="Delete"
         cancelLabel="Cancel"
@@ -423,8 +423,8 @@ export function ProjectSidebar({
       {/* Delete Confirmation Dialog */}
       <ConfirmDialog
         isOpen={deleteTarget !== null}
-        title="Delete Project"
-        message={`Are you sure you want to delete "${deleteTarget?.name ?? ''}"? This action cannot be undone.`}
+        title="Delete project"
+        message={`Delete "${deleteTarget?.name ?? ''}"? This action cannot be undone.`}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         variant="danger"
