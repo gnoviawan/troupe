@@ -363,7 +363,7 @@ fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
 }
 
 #[test]
-fn projects_ensure_repo_fingerprint_excludes_ephemeral_clone_token_and_clone_base_url() {
+fn projects_ensure_repo_fingerprint_keeps_clone_target_but_not_the_token() {
     let fp_with_token = |tok: &str, url: &str| {
         Fingerprint::of(
             "projects.ensure_repo",
@@ -378,8 +378,13 @@ fn projects_ensure_repo_fingerprint_excludes_ephemeral_clone_token_and_clone_bas
     };
     assert_eq!(
         fp_with_token("ghs_secret_1", "https://github.com"),
-        fp_with_token("ghs_refreshed_secret_2", "https://ghe.example.com"),
-        "ephemeralCloneToken and cloneBaseUrl must never affect command fingerprint"
+        fp_with_token("ghs_refreshed_secret_2", "https://github.com"),
+        "a refreshed ephemeralCloneToken is the same command"
+    );
+    assert_ne!(
+        fp_with_token("ghs_secret_1", "https://github.com"),
+        fp_with_token("ghs_secret_1", "https://git.example.com"),
+        "a different clone host is a different repository"
     );
 
     let fp_no_wt = Fingerprint::of(
@@ -387,7 +392,8 @@ fn projects_ensure_repo_fingerprint_excludes_ephemeral_clone_token_and_clone_bas
         &json!({
             "repoFullName": "gnoviawan/troupe",
             "baseBranch": "dev",
-            "createWorktree": false
+            "createWorktree": false,
+            "cloneBaseUrl": "https://github.com"
         }),
     );
     assert_ne!(
@@ -403,5 +409,27 @@ fn store_migrate_legacy_device_is_an_idempotent_write_kept_out_of_the_ledger() {
     assert_eq!(
         (class.kind, class.replay, class.ledgered()),
         (ClassKind::Idempotent, None, false)
+    );
+}
+
+#[test]
+fn the_handwritten_ensure_repo_request_carries_a_valid_command_id() {
+    let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../crates/troupe-protocol/fixtures/handwritten.json"
+    ))
+    .expect("handwritten.json");
+    let frame = fixtures
+        .iter()
+        .find(|e| e["file"] == "ws-request.json" && e["name"] == "projects.ensure_repo")
+        .map(|e| &e["frame"])
+        .expect("projects.ensure_repo request fixture");
+    assert!(class_of("projects.ensure_repo").unwrap().1.ledgered());
+    let command_id = frame["command_id"].as_str().expect("a ledgered request needs command_id");
+    assert!(
+        (1..=128).contains(&command_id.len())
+            && command_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+        "{command_id:?}"
     );
 }

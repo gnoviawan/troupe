@@ -223,6 +223,20 @@ fn save_err(ctx: &str, e: impl std::fmt::Debug) -> (String, String) {
     ("CONNECT_SAVE_ERROR".into(), format!("Cannot save Troupe Connect {ctx}: {e:?}"))
 }
 
+/// Load the configuration for a read-modify-write. Only an absent file falls
+/// back to defaults; an unreadable one is an error so it is never overwritten.
+fn load_for_update(state_dir: &Path) -> Result<ConnectConfigFile, (String, String)> {
+    ConnectConfigFile::load(state_dir)
+        .map(Option::unwrap_or_default)
+        .map_err(|e| {
+            log::warn!("Troupe Connect configuration is unreadable: {e:?}");
+            (
+                "CONNECT_CONFIG_UNREADABLE".into(),
+                "The Troupe Connect configuration (remote/connect.json) is unreadable; repair or remove it, then retry.".into(),
+            )
+        })
+}
+
 fn with_connect_state_lock<T>(
     state_dir: &Path,
     f: impl FnOnce() -> Result<T, (String, String)>,
@@ -241,8 +255,13 @@ pub(crate) fn clear_pending_headless_if_matching(state_dir: &Path, request_id: &
         .as_ref()
         .is_some_and(|p| p.request_id == request_id)
     {
-        PendingHeadlessRequest::clear(state_dir);
-        true
+        match PendingHeadlessRequest::remove(state_dir) {
+            Ok(()) => true,
+            Err(err) => {
+                log::warn!("Cannot remove the pending Troupe Connect link request: {err:?}");
+                false
+            }
+        }
     } else {
         false
     }
@@ -284,7 +303,7 @@ pub async fn link_host(
     registry: Option<&ProjectRegistry>,
     input: LinkHostInput,
 ) -> Result<ConnectLinkStatus, (String, String)> {
-    let initial = ConnectConfigFile::load_or_default(state_dir);
+    let initial = load_for_update(state_dir)?;
     let url = match input.connect_url.as_deref() {
         Some(u) if !u.trim().is_empty() => validate_connect_url(u)?,
         _ => validate_connect_url(&initial.connect_url).unwrap_or_else(|_| DEFAULT_CONNECT_URL.into()),
@@ -357,24 +376,32 @@ pub async fn link_host(
         .json()
         .await
         .map_err(|e| ("CONNECT_PROTOCOL_ERROR".into(), format!("Unexpected Troupe Connect link reply: {e}")))?;
+    let host_link_token = linked.host_link_token.trim().to_string();
+    let issuer_public_spki = [linked.issuer_public_spki.trim(), me.issuer_public_spki.trim()]
+        .into_iter()
+        .find(|spki| valid_spki(spki).is_ok())
+        .map(str::to_string);
+    let Some(issuer_public_spki) = issuer_public_spki.filter(|_| !host_link_token.is_empty()) else {
+        log::warn!("Troupe Connect link rejected: missing host link token or invalid issuer key");
+        return Err((
+            "CONNECT_PROTOCOL_ERROR".into(),
+            "Troupe Connect returned an incomplete or invalid link reply.".into(),
+        ));
+    };
     let app_public_url = fetch_app_public_url(&client, &url).await;
 
     with_connect_state_lock(state_dir, || {
-        let mut cfg = ConnectConfigFile::load_or_default(state_dir);
+        let mut cfg = load_for_update(state_dir)?;
         cfg.linked = true;
-        cfg.pending_unlink = None;
+        cfg.pending_unlinks.retain(|p| !(p.connect_url == url && p.host_id == host.id));
         cfg.connect_url = url;
         cfg.app_public_url = app_public_url;
         cfg.workspace_root = validated_ws;
-        cfg.issuer_public_spki = if linked.issuer_public_spki.is_empty() {
-            me.issuer_public_spki
-        } else {
-            linked.issuer_public_spki
-        };
+        cfg.issuer_public_spki = issuer_public_spki;
         cfg.display_name = Some(display_name);
         cfg.github_user_id = Some(linked.github_user_id);
         cfg.github_login = Some(linked.github_login);
-        cfg.host_link_token = Some(linked.host_link_token);
+        cfg.host_link_token = Some(host_link_token);
         cfg.e2ee_only = e2ee_only;
         cfg.managed_hostname = if e2ee_only { None } else { linked.managed_hostname };
         cfg.managed_tunnel_token = if e2ee_only { None } else { linked.managed_tunnel_token };
@@ -407,46 +434,65 @@ async fn perform_remote_unlink_http(target: &PendingRemoteUnlink) -> bool {
     }
 }
 
-pub(crate) async fn retry_pending_unlink(state_dir: &Path) -> bool {
-    let Some(cfg) = ConnectConfigFile::load(state_dir).ok().flatten() else { return true };
-    if cfg.linked {
-        return true;
-    }
-    let Some(pending) = cfg.pending_unlink else { return true };
-    if !perform_remote_unlink_http(&pending).await {
-        return false;
-    }
-    let _ = with_connect_state_lock(state_dir, || {
-        let mut latest = ConnectConfigFile::load_or_default(state_dir);
-        if !latest.linked && latest.pending_unlink.as_ref() == Some(&pending) {
-            latest.pending_unlink = None;
+/// Drop `pending` from the deferred revocations once its control plane has
+/// confirmed the removal.
+fn forget_deferred_unlink(state_dir: &Path, pending: &PendingRemoteUnlink) -> Result<(), (String, String)> {
+    with_connect_state_lock(state_dir, || {
+        let mut latest = load_for_update(state_dir)?;
+        let before = latest.pending_unlinks.len();
+        latest.pending_unlinks.retain(|p| p != pending);
+        if latest.pending_unlinks.len() != before {
             latest.save(state_dir).map_err(|e| save_err("configuration", e))?;
         }
         Ok(())
-    });
-    log::info!("Troupe Connect deferred remote unlink completed");
-    true
+    })
+}
+
+/// Retry every deferred revocation against its own control plane and host
+/// identity. Returns `true` when none is left outstanding.
+async fn revoke_deferred(state_dir: &Path, targets: &[PendingRemoteUnlink]) -> bool {
+    let mut all_done = true;
+    for pending in targets {
+        if !perform_remote_unlink_http(pending).await {
+            all_done = false;
+            continue;
+        }
+        if let Err((_, msg)) = forget_deferred_unlink(state_dir, pending) {
+            log::warn!("Troupe Connect remote unlink confirmed, but the record was not removed: {msg}");
+            all_done = false;
+        } else {
+            log::info!("Troupe Connect deferred remote unlink completed");
+        }
+    }
+    all_done
+}
+
+pub(crate) async fn retry_pending_unlink(state_dir: &Path) -> bool {
+    match ConnectConfigFile::load(state_dir) {
+        Ok(Some(cfg)) => revoke_deferred(state_dir, &cfg.pending_unlinks).await,
+        Ok(None) => true,
+        Err(_) => false,
+    }
 }
 
 pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String, String)> {
     let rt = runtime_for_dir(state_dir);
-    let target_unlink = with_connect_state_lock(state_dir, || {
-        let mut cfg = ConnectConfigFile::load_or_default(state_dir);
-        let pending = if cfg.linked {
+    let (targets, cancelled) = with_connect_state_lock(state_dir, || {
+        let mut cfg = load_for_update(state_dir)?;
+        if cfg.linked {
             if let Some(tok) = cfg.host_link_token.take().filter(|t| !t.trim().is_empty()) {
                 let host = HostIdentity::load_or_create(state_dir, &default_host_display_name())
                     .map_err(|e| ("HOST_IDENTITY_ERROR".into(), format!("Cannot load host identity: {e:?}")))?;
-                Some(PendingRemoteUnlink {
+                let record = PendingRemoteUnlink {
                     connect_url: cfg.connect_url.clone(),
                     host_id: host.id,
                     host_link_token: tok,
-                })
-            } else {
-                cfg.pending_unlink.take()
+                };
+                if !cfg.pending_unlinks.contains(&record) {
+                    cfg.pending_unlinks.push(record);
+                }
             }
-        } else {
-            cfg.pending_unlink.take()
-        };
+        }
         cfg.linked = false;
         cfg.app_public_url = None;
         cfg.host_link_token = None;
@@ -455,31 +501,27 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
         cfg.github_user_id = None;
         cfg.github_login = None;
         cfg.active_hosts = None;
-        cfg.pending_unlink = pending.clone();
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
-        PendingHeadlessRequest::clear(state_dir);
-        Ok(pending)
+        Ok((cfg.pending_unlinks.clone(), PendingHeadlessRequest::remove(state_dir)))
     })?;
 
     rt.relay_connected.store(false, Ordering::Relaxed);
     *rt.last_error.lock() = None;
     notify_config_changed(state_dir);
 
-    if let Some(pending) = target_unlink {
-        if !perform_remote_unlink_http(&pending).await {
-            return Err((
-                "CONNECT_REMOTE_UNLINK_INCOMPLETE".into(),
-                "Disconnected locally, but remote removal failed; run unlink again to retry.".into(),
-            ));
-        }
-        with_connect_state_lock(state_dir, || {
-            let mut cfg = ConnectConfigFile::load_or_default(state_dir);
-            if !cfg.linked && cfg.pending_unlink.as_ref() == Some(&pending) {
-                cfg.pending_unlink = None;
-                cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
-            }
-            Ok(())
-        })?;
+    let remote_done = revoke_deferred(state_dir, &targets).await;
+    if let Err(err) = cancelled {
+        log::warn!("Troupe Connect unlink could not cancel the pending link request: {err:?}");
+        return Err((
+            "CONNECT_PENDING_CANCEL_INCOMPLETE".into(),
+            "Disconnected locally, but the pending link request could not be removed; run unlink again to retry.".into(),
+        ));
+    }
+    if !remote_done {
+        return Err((
+            "CONNECT_REMOTE_UNLINK_INCOMPLETE".into(),
+            "Disconnected locally, but remote removal failed; run unlink again to retry.".into(),
+        ));
     }
     log::info!("Computer unlinked from Troupe Connect");
     Ok(current_status(state_dir))
@@ -508,7 +550,7 @@ pub async fn update_settings(
         None => None,
     };
     let is_linked = with_connect_state_lock(state_dir, || {
-        let mut cfg = ConnectConfigFile::load_or_default(state_dir);
+        let mut cfg = load_for_update(state_dir)?;
         if let Some(url) = validated_url {
             if cfg.linked {
                 let current_origin = validate_connect_url(&cfg.connect_url)
@@ -569,7 +611,20 @@ struct HeartbeatReplyWire {
     app_public_url: Option<String>,
 }
 
+/// Publish a heartbeat and apply its reply. Failures are logged here so
+/// callers that only schedule the next beat still leave a record.
 pub async fn send_heartbeat(
+    state_dir: &Path,
+    registry: Option<&ProjectRegistry>,
+) -> Result<(), String> {
+    let result = send_heartbeat_inner(state_dir, registry).await;
+    if let Err(err) = &result {
+        log::warn!("Troupe Connect heartbeat failed: {err}");
+    }
+    result
+}
+
+async fn send_heartbeat_inner(
     state_dir: &Path,
     registry: Option<&ProjectRegistry>,
 ) -> Result<(), String> {
@@ -609,8 +664,9 @@ pub async fn send_heartbeat(
         return Err(format!("heartbeat returned HTTP {}", resp.status()));
     }
     if let Ok(reply) = resp.json::<HeartbeatReplyWire>().await {
-        let _ = with_connect_state_lock(state_dir, || {
-            if let Ok(Some(mut latest)) = ConnectConfigFile::load(state_dir) {
+        with_connect_state_lock(state_dir, || {
+            let latest = ConnectConfigFile::load(state_dir).map_err(|e| save_err("configuration", e))?;
+            if let Some(mut latest) = latest {
                 if latest.linked
                     && latest.host_link_token.as_deref() == Some(sent_token.as_str())
                     && latest.connect_url == sent_url
@@ -632,13 +688,14 @@ pub async fn send_heartbeat(
                         latest.managed_hostname = next_host;
                         latest.managed_tunnel_token = next_tok;
                         latest.app_public_url = next_app_url;
-                        let _ = latest.save(state_dir);
+                        latest.save(state_dir).map_err(|e| save_err("configuration", e))?;
                         *rt.linked_app_origins.lock() = allowed_app_origins_for_config(&latest);
                     }
                 }
             }
             Ok(())
-        });
+        })
+        .map_err(|(_, msg)| msg)?;
     }
     Ok(())
 }
@@ -776,6 +833,9 @@ pub async fn poll_headless_link_once(
                 ));
             };
             let app_public_url = fetch_app_public_url(&client, connect_url).await;
+            let host_id = HostIdentity::load_or_create(state_dir, &default_host_display_name())
+                .map_err(|e| ("HOST_IDENTITY_ERROR".to_string(), format!("Cannot load host identity: {e:?}")))?
+                .id;
             with_connect_state_lock(state_dir, || {
                 if !PendingHeadlessRequest::load(state_dir)
                     .as_ref()
@@ -786,9 +846,9 @@ pub async fn poll_headless_link_once(
                         "Link request was superseded or cancelled.".into(),
                     ));
                 }
-                let mut cfg = ConnectConfigFile::load_or_default(state_dir);
+                let mut cfg = load_for_update(state_dir)?;
                 cfg.linked = true;
-                cfg.pending_unlink = None;
+                cfg.pending_unlinks.retain(|p| !(p.connect_url == connect_url && p.host_id == host_id));
                 cfg.connect_url = connect_url.to_string();
                 cfg.app_public_url = app_public_url;
                 cfg.issuer_public_spki = spki;

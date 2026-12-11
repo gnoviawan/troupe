@@ -342,7 +342,9 @@ pub fn class_of(request_type: &str) -> Option<(&'static str, CommandClass)> {
 /// The payload fields that identify WHAT a request of this type acts on:
 /// entity names only (dotted paths reach into objects). Never args, env, text,
 /// urls, tokens or any other content, so a fingerprint derives from nothing
-/// secret.
+/// secret. The one url is `projects.ensure_repo`'s `cloneBaseUrl`: it names
+/// which Git host the repository lives on, and a url carrying credentials is
+/// refused before any clone.
 fn identifying_fields(request_type: &str) -> &'static [&'static str] {
     match request_type {
         "create_session" => &["agentId", "cwd", "projectId", "kind"],
@@ -391,7 +393,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["request.connectionId", "request.remotePath"]
         }
         "sftp_rename" => &["request.connectionId", "request.oldPath", "request.newPath"],
-        "projects.ensure_repo" => &["repoFullName", "baseBranch", "createWorktree"],
+        "projects.ensure_repo" => &["repoFullName", "baseBranch", "createWorktree", "cloneBaseUrl"],
         _ => &[],
     }
 }

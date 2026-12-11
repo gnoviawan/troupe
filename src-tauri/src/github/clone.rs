@@ -14,20 +14,18 @@ use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine};
 use parking_lot::Mutex;
-use serde::Deserialize;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
-use troupe_protocol::ws::{
-    EnsureGithubRepoReply, EnsureGithubRepoRequest, GithubAccessibleRepo, GithubReposReply,
-};
+use troupe_protocol::ws::{EnsureGithubRepoReply, EnsureGithubRepoRequest};
 
 use crate::web::project_registry::{AddProject, ProjectHost, ProjectRegistry, ProjectSummary};
 use crate::worktree::WorktreeManager;
 
+pub use super::repo_list::list_accessible_repos;
+
 const PROJECT_COLORS: &[&str] = &["blue", "cyan", "green", "amber", "purple", "rose"];
 const CLONE_TIMEOUT: Duration = Duration::from_secs(180);
 const VERIFY_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(5);
-const GH_LIST_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoIdentity {
@@ -252,8 +250,19 @@ fn read_origin_url_from_git_dir(project_dir: &Path) -> Option<String> {
     None
 }
 
-async fn run_git_probe(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+/// A `git` command that ignores inherited repository-location variables
+/// (`GIT_DIR`, `GIT_WORK_TREE`, ...), so it acts on the directory it is
+/// pointed at rather than the repository the host was launched from.
+pub(crate) fn git_command() -> Command {
     let mut cmd = Command::new("git");
+    for key in crate::worktree::git::REPOSITORY_LOCATION_ENV {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
+async fn run_git_probe(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
+    let mut cmd = git_command();
     cmd.kill_on_drop(true);
     cmd.arg("-C")
         .arg(dir)
@@ -267,6 +276,31 @@ async fn run_git_probe(dir: &Path, args: &[&str]) -> Option<std::process::Output
         .await
         .ok()?
         .ok()
+}
+
+/// The worktree start point for `branch`: the local branch when it exists,
+/// else the commit of `origin/<branch>` (a reused checkout may only have the
+/// remote-tracking ref), else `branch` unchanged for Git to resolve.
+pub(crate) async fn resolve_start_ref(repo: &Path, branch: &str) -> String {
+    let local = format!("refs/heads/{branch}");
+    if run_git_probe(repo, &["rev-parse", "--verify", "--quiet", local.as_str()])
+        .await
+        .is_some_and(|o| o.status.success())
+    {
+        return branch.to_string();
+    }
+    let remote = format!("refs/remotes/origin/{branch}^{{commit}}");
+    if let Some(out) = run_git_probe(repo, &["rev-parse", "--verify", "--quiet", remote.as_str()])
+        .await
+        .filter(|o| o.status.success())
+    {
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !sha.is_empty() {
+            log::info!("Troupe Connect worktree starts from origin/{branch} (no local branch)");
+            return sha;
+        }
+    }
+    branch.to_string()
 }
 
 pub(crate) async fn verify_usable_checkout(dir: &Path, expected: &RepoIdentity) -> bool {
@@ -335,155 +369,67 @@ pub fn registered_repo_slugs(registry: &ProjectRegistry) -> Vec<String> {
         .collect()
 }
 
-#[derive(Deserialize)]
-struct GhOwner { login: String, #[serde(rename = "type", default)] kind: String }
-
-#[derive(Deserialize)]
-struct GhBranchRef { name: String }
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhRepoItem {
-    name_with_owner: String,
-    name: String,
-    owner: GhOwner,
-    default_branch_ref: Option<GhBranchRef>,
-    is_private: bool,
-    description: Option<String>,
+fn outside_workspace(path: &Path) -> (String, String) {
+    log::warn!("Troupe Connect clone target escapes the workspace through a symlink");
+    (
+        "CLONE_TARGET_OUTSIDE_WORKSPACE".to_string(),
+        format!("{} is a link that points outside the workspace folder.", path.display()),
+    )
 }
 
-#[derive(Deserialize)]
-struct GhApiRepoItem {
-    full_name: String,
-    owner: Option<GhOwner>,
-    default_branch: Option<String>,
-    #[serde(default)]
-    private: bool,
-    description: Option<String>,
-    #[allow(dead_code)]
-    updated_at: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ListedGhRepo {
-    pub full_name: String,
-    pub owner: String,
-    pub name: String,
-    pub default_branch: String,
-    pub is_private: bool,
-    pub description: Option<String>,
-    pub user_owned: bool,
-}
-
-pub(crate) fn parse_gh_api_repos(bytes: &[u8]) -> Option<Vec<ListedGhRepo>> {
-    let raw = serde_json::from_slice::<Vec<GhApiRepoItem>>(bytes).ok()?;
-    let mut out = Vec::with_capacity(raw.len());
-    for item in raw {
-        let Ok((slug_owner, name)) = validate_repo_slug(&item.full_name) else { continue };
-        let user_owned = item.owner.as_ref().is_some_and(|o| o.kind.eq_ignore_ascii_case("User"));
-        let owner = item.owner.map(|o| o.login).unwrap_or(slug_owner);
-        out.push(ListedGhRepo {
-            full_name: item.full_name,
-            owner,
-            name,
-            default_branch: item.default_branch.filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "main".into()),
-            is_private: item.private,
-            description: item.description.filter(|d| !d.trim().is_empty()),
-            user_owned,
-        });
+/// `<workspace>/<owner>/<repo>` with the workspace canonicalized and neither
+/// the owner folder nor the repo folder allowed to be a symlink, so staging
+/// and the final rename cannot land outside the workspace.
+pub(crate) fn contained_clone_target(
+    workspace_root: &Path,
+    owner: &str,
+    repo: &str,
+) -> Result<PathBuf, (String, String)> {
+    let io_err = |path: &Path, e: std::io::Error| {
+        (
+            "CLONE_IO_ERROR".to_string(),
+            format!("Cannot create workspace folder {}: {e}", path.display()),
+        )
+    };
+    std::fs::create_dir_all(workspace_root).map_err(|e| io_err(workspace_root, e))?;
+    let root = std::fs::canonicalize(workspace_root).map_err(|e| io_err(workspace_root, e))?;
+    let owner_dir = root.join(owner);
+    match std::fs::symlink_metadata(&owner_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(outside_workspace(&owner_dir)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&owner_dir).map_err(|e| io_err(&owner_dir, e))?;
+        }
+        Err(e) => return Err(io_err(&owner_dir, e)),
     }
-    Some(out)
+    let owner_canon = std::fs::canonicalize(&owner_dir).map_err(|e| io_err(&owner_dir, e))?;
+    if owner_canon.parent() != Some(root.as_path()) {
+        return Err(outside_workspace(&owner_dir));
+    }
+    let target = crate::path_validation::strip_verbatim_path(owner_canon.join(repo));
+    if std::fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(outside_workspace(&target));
+    }
+    Ok(target)
 }
 
-pub(crate) fn parse_gh_list_repos(bytes: &[u8]) -> Option<Vec<ListedGhRepo>> {
-    let raw = serde_json::from_slice::<Vec<GhRepoItem>>(bytes).ok()?;
-    Some(raw.into_iter().map(|item| ListedGhRepo {
-        full_name: item.name_with_owner,
-        owner: item.owner.login,
-        name: item.name,
-        default_branch: item.default_branch_ref.map(|b| b.name).filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "main".into()),
-        is_private: item.is_private,
-        description: item.description.filter(|d| !d.trim().is_empty()),
-        user_owned: true,
-    }).collect())
-}
+const STDERR_CAPTURE_LIMIT: usize = 16_384;
 
-async fn run_gh_stdout(args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("gh");
-    cmd.args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .env("GH_PROMPT_DISABLED", "1");
-    crate::process_util::background_command_hygiene(&mut cmd);
-    let out = tokio::time::timeout(GH_LIST_TIMEOUT, cmd.output()).await.ok()?.ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
-async fn try_list_via_gh() -> Option<Vec<ListedGhRepo>> {
-    if let Some(bytes) = run_gh_stdout(&[
-        "api",
-        "user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
-    ]).await {
-        if let Some(repos) = parse_gh_api_repos(&bytes) {
-            return Some(repos);
+/// Read `reader` to EOF, keeping only its first `limit` bytes. Stopping at
+/// the limit would leave the pipe full and block a chatty Git child forever.
+pub(crate) async fn drain_capped<R: AsyncRead + Unpin>(reader: &mut R, limit: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let room = limit.saturating_sub(kept.len());
+                kept.extend_from_slice(&chunk[..n.min(room)]);
+            }
         }
     }
-    let bytes = run_gh_stdout(&[
-        "repo", "list", "--json", "nameWithOwner,name,owner,defaultBranchRef,isPrivate,description", "--limit", "100",
-    ]).await?;
-    parse_gh_list_repos(&bytes)
-}
-
-pub async fn list_accessible_repos(
-    registry: &ProjectRegistry,
-    linked_login: Option<String>,
-) -> GithubReposReply {
-    let registered = registered_repo_projects(registry);
-    let gh_items = try_list_via_gh().await.unwrap_or_default();
-    let mut seen = BTreeMap::new();
-    let mut repos = Vec::with_capacity(gh_items.len() + registered.len());
-    let first_owner = gh_items
-        .iter()
-        .find(|i| i.user_owned)
-        .or_else(|| gh_items.first())
-        .map(|i| i.owner.clone());
-    for item in gh_items {
-        let key = item.full_name.to_ascii_lowercase();
-        let existing = registered.get(&key);
-        seen.insert(key, ());
-        repos.push(GithubAccessibleRepo {
-            full_name: item.full_name,
-            owner: item.owner,
-            name: item.name,
-            default_branch: item.default_branch,
-            is_private: item.is_private,
-            description: item.description,
-            local_project_id: existing.map(|(_, p)| p.id.clone()),
-            local_path: existing.and_then(|(_, p)| p.path.clone()),
-        });
-    }
-    for (key, (slug, project)) in &registered {
-        if seen.contains_key(key) {
-            continue;
-        }
-        if let Ok((owner, name)) = validate_repo_slug(slug) {
-            repos.push(GithubAccessibleRepo {
-                full_name: slug.clone(),
-                owner,
-                name,
-                default_branch: "main".to_string(),
-                is_private: false,
-                description: None,
-                local_project_id: Some(project.id.clone()),
-                local_path: project.path.clone(),
-            });
-        }
-    }
-    GithubReposReply {
-        repos,
-        login: linked_login.or(first_owner),
-    }
+    kept
 }
 
 pub fn default_git_base_url() -> String {
@@ -510,7 +456,7 @@ fn scrub_secret(text: &str, token: Option<&str>) -> String {
 }
 
 async fn ensure_git_installed() -> Result<(), (String, String)> {
-    let mut cmd = Command::new("git");
+    let mut cmd = git_command();
     cmd.arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -563,7 +509,6 @@ pub(crate) async fn ensure_github_repo_with_timeout(
     let lock = inflight_lock(&slug_lower);
     let _guard = lock.lock().await;
 
-    let target_dir = workspace_root.join(&owner).join(&repo);
     let mut existing_match = None;
     for candidate in host.registry.snapshot().projects {
         if candidate.is_archived {
@@ -582,6 +527,7 @@ pub(crate) async fn ensure_github_repo_with_timeout(
         (found, false)
     } else {
         ensure_git_installed().await?;
+        let target_dir = contained_clone_target(workspace_root, &owner, &repo)?;
         let target_exists = std::fs::symlink_metadata(&target_dir).is_ok();
         let already_on_disk = if target_exists {
             if verify_usable_checkout(&target_dir, &expected).await {
@@ -638,7 +584,7 @@ pub(crate) async fn ensure_github_repo_with_timeout(
                 .map(|t| t.token.trim())
                 .filter(|s| !s.is_empty());
 
-            let mut cmd = Command::new("git");
+            let mut cmd = git_command();
             cmd.kill_on_drop(true);
             if let Some(tok) = token_str {
                 let auth_b64 = B64_STD.encode(format!("x-access-token:{tok}"));
@@ -672,7 +618,7 @@ pub(crate) async fn ensure_github_repo_with_timeout(
             let wait_outcome = tokio::time::timeout(clone_timeout, async {
                 let drain = async {
                     if let Some(pipe) = stderr_pipe.as_mut() {
-                        let _ = pipe.take(16_384).read_to_end(&mut stderr_buf).await;
+                        stderr_buf = drain_capped(pipe, STDERR_CAPTURE_LIMIT).await;
                     }
                 };
                 let (_, status) = tokio::join!(drain, child.wait());
@@ -749,7 +695,10 @@ pub(crate) async fn ensure_github_repo_with_timeout(
         let short_id = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let wt_name = format!("wt-{short_id}");
         let wt_branch = format!("troupe/{short_id}");
-        let base_ref = req.base_branch.clone();
+        let base_ref = match req.base_branch.as_deref() {
+            Some(branch) => Some(resolve_start_ref(Path::new(&project_path), branch).await),
+            None => None,
+        };
         let root_for_wt = project_path.clone();
         let wt_name_ret = wt_name.clone();
         let entry = tokio::task::spawn_blocking(move || {
@@ -787,7 +736,3 @@ pub(crate) async fn ensure_github_repo_with_timeout(
         worktree_branch,
     })
 }
-
-#[cfg(test)]
-#[path = "clone_tests.rs"]
-mod tests;

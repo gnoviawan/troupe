@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::remote::connect_service::{
-    current_status, link_host, now_ms, poll_headless_link_once, start_headless_link_request,
-    unlink_host, LinkHostInput,
+    clear_pending_headless_if_matching, current_status, link_host, now_ms,
+    poll_headless_link_once, start_headless_link_request, unlink_host, LinkHostInput,
 };
 use crate::web::auth::connect_grant::{ConnectConfigFile, PendingHeadlessRequest};
 
@@ -208,7 +208,7 @@ pub(crate) async fn wait_for_pending_approval(
             }
         }
     }
-    PendingHeadlessRequest::clear(state_dir);
+    clear_pending_headless_if_matching(state_dir, request_id);
     eprintln!("troupe-server connect request timed out waiting for approval");
     ExitCode::from(1)
 }
@@ -338,7 +338,7 @@ pub fn run(args: &[String]) -> ExitCode {
             ConnectCommand::Wait => {
                 if let Some(pending) = PendingHeadlessRequest::load(&state_dir) {
                     if now_ms() >= pending.expires_at_ms {
-                        PendingHeadlessRequest::clear(&state_dir);
+                        clear_pending_headless_if_matching(&state_dir, &pending.request_id);
                         eprintln!("troupe-server connect wait: pending link request has expired");
                         return ExitCode::from(1);
                     }

@@ -10,23 +10,15 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
-use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio_tungstenite::{
-    tungstenite::{client::IntoClientRequest, http::HeaderValue, Message as WsMessage},
-    WebSocketStream,
-};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use crate::remote::connect_service::{
     allowed_app_origins_for_config, clear_pending_headless_if_matching, normalized_key, now_ms,
@@ -39,6 +31,18 @@ use crate::web::auth::{
     identity::HostIdentity,
 };
 use crate::web::project_registry::ProjectRegistry;
+
+#[path = "connect_relay_budget.rs"]
+mod budget;
+#[path = "connect_relay_ws.rs"]
+mod ws;
+
+use ws::connect_ws;
+
+use budget::{
+    BudgetedRx, ChannelInbox, RelayOutbox, CHANNEL_IN_BUDGET_BYTES, OUT_ENQUEUE_TIMEOUT,
+    RELAY_OUT_BUDGET_BYTES,
+};
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const RECONNECT_BACKOFF: Duration = Duration::from_secs(2);
@@ -56,105 +60,6 @@ impl Drop for AbortOnDrop {
             handle.abort();
         }
     }
-}
-
-pub(crate) enum MaybeTls {
-    Plain(TcpStream),
-    Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
-}
-
-impl AsyncRead for MaybeTls {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_read(cx, buf),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for MaybeTls {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_write(cx, buf),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
-        }
-    }
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_flush(cx),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
-        }
-    }
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_shutdown(cx),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
-        }
-    }
-}
-
-fn tls_connector() -> &'static tokio_rustls::TlsConnector {
-    static CONNECTOR: OnceLock<tokio_rustls::TlsConnector> = OnceLock::new();
-    CONNECTOR.get_or_init(|| {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let cfg = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("TLS 1.2/1.3 supported")
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        tokio_rustls::TlsConnector::from(Arc::new(cfg))
-    })
-}
-
-pub(crate) async fn connect_ws(
-    ws_url: &str,
-    extra_headers: &[(&'static str, &str)],
-) -> Result<WebSocketStream<MaybeTls>, String> {
-    let parsed = url::Url::parse(ws_url).map_err(|e| format!("invalid ws url: {e}"))?;
-    let raw_host = parsed.host_str().ok_or_else(|| "missing host in ws url".to_string())?;
-    let dial_host = raw_host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(raw_host)
-        .to_string();
-    let is_tls = match parsed.scheme() {
-        "wss" => true,
-        "ws" => false,
-        s => return Err(format!("unsupported ws scheme: {s}")),
-    };
-    let port = parsed.port().unwrap_or(if is_tls { 443 } else { 80 });
-
-    let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((dial_host.as_str(), port)))
-        .await
-        .map_err(|_| "ws tcp connect timed out".to_string())?
-        .map_err(|e| format!("ws tcp connect failed: {e}"))?;
-    let _ = tcp.set_nodelay(true);
-
-    let stream = if is_tls {
-        let server_name = rustls_pki_types::ServerName::try_from(dial_host)
-            .map_err(|_| "invalid TLS server name".to_string())?;
-        let tls = tokio::time::timeout(Duration::from_secs(10), tls_connector().connect(server_name, tcp))
-            .await
-            .map_err(|_| "ws TLS handshake timed out".to_string())?
-            .map_err(|e| format!("ws TLS handshake failed: {e}"))?;
-        MaybeTls::Tls(Box::new(tls))
-    } else {
-        MaybeTls::Plain(tcp)
-    };
-
-    let mut req = ws_url.into_client_request().map_err(|e| format!("ws request build failed: {e}"))?;
-    for (k, v) in extra_headers {
-        let hv = HeaderValue::from_str(v).map_err(|_| "invalid ws header value".to_string())?;
-        req.headers_mut().insert(*k, hv);
-    }
-
-    let (ws, _) = tokio::time::timeout(Duration::from_secs(10), tokio_tungstenite::client_async(req, stream))
-        .await
-        .map_err(|_| "ws upgrade timed out".to_string())?
-        .map_err(|e| format!("ws upgrade failed: {e}"))?;
-    Ok(ws)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -186,7 +91,9 @@ enum ControlFrame {
 }
 
 struct ActiveConnectDaemon {
-    refs: usize,
+    /// Listener endpoints in start order; the first is the port the daemon serves.
+    leases: Vec<(u64, u16)>,
+    port_tx: tokio::sync::watch::Sender<u16>,
     stop_tx: Option<tokio::sync::watch::Sender<bool>>,
     join: Option<JoinHandle<()>>,
 }
@@ -197,11 +104,23 @@ fn active_daemons() -> &'static parking_lot::Mutex<HashMap<PathBuf, ActiveConnec
     DAEMONS.get_or_init(parking_lot::Mutex::default)
 }
 
-fn release_daemon_key(key: &Path) -> Option<ActiveConnectDaemon> {
+fn release_daemon_key(key: &Path, lease_id: u64) -> Option<ActiveConnectDaemon> {
     let mut daemons = active_daemons().lock();
     let entry = daemons.get_mut(key)?;
-    if entry.refs > 1 {
-        entry.refs -= 1;
+    let pos = entry.leases.iter().position(|(id, _)| *id == lease_id)?;
+    entry.leases.remove(pos);
+    if let Some(&(_, next_port)) = entry.leases.first() {
+        if pos == 0 {
+            runtime_for_dir(key).local_port.store(next_port, Ordering::Relaxed);
+            let moved = entry.port_tx.send_if_modified(|port| {
+                let changed = *port != next_port;
+                *port = next_port;
+                changed
+            });
+            if moved {
+                log::info!("Troupe Connect relay moving to remaining listener port {next_port}");
+            }
+        }
         return None;
     }
     let mut entry = daemons.remove(key)?;
@@ -216,7 +135,10 @@ fn release_daemon_key(key: &Path) -> Option<ActiveConnectDaemon> {
 
 pub struct ConnectDaemonLease {
     key: Option<PathBuf>,
+    id: u64,
 }
+
+static NEXT_LEASE_ID: AtomicU64 = AtomicU64::new(1);
 
 impl ConnectDaemonLease {
     pub fn start(
@@ -224,39 +146,42 @@ impl ConnectDaemonLease {
         local_addr: SocketAddr,
         registry: Arc<ProjectRegistry>,
     ) -> Self {
+        let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
         if state_dir.as_os_str().is_empty() {
-            return Self { key: None };
+            return Self { key: None, id };
         }
         let key = normalized_key(state_dir);
         let mut daemons = active_daemons().lock();
         if let Some(entry) = daemons.get_mut(&key) {
-            entry.refs += 1;
-            return Self { key: Some(key) };
+            entry.leases.push((id, local_addr.port()));
+            return Self { key: Some(key), id };
         }
         let rt = runtime_for_dir(&key);
         rt.local_port.store(local_addr.port(), Ordering::Relaxed);
 
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let (port_tx, port_rx) = tokio::sync::watch::channel(local_addr.port());
         let dir_for_task = key.clone();
         let join = tokio::spawn(async move {
-            run_daemon_loop(dir_for_task, local_addr.port(), registry, stop_rx).await;
+            run_daemon_loop(dir_for_task, port_rx, registry, stop_rx).await;
         });
         daemons.insert(
             key.clone(),
             ActiveConnectDaemon {
-                refs: 1,
+                leases: vec![(id, local_addr.port())],
+                port_tx,
                 stop_tx: Some(stop_tx),
                 join: Some(join),
             },
         );
-        Self { key: Some(key) }
+        Self { key: Some(key), id }
     }
 
     pub async fn stop(mut self) {
         let Some(key) = self.key.take() else {
             return;
         };
-        if let Some(mut entry) = release_daemon_key(&key) {
+        if let Some(mut entry) = release_daemon_key(&key, self.id) {
             if let Some(mut join) = entry.join.take() {
                 if tokio::time::timeout(Duration::from_secs(3), &mut join)
                     .await
@@ -275,7 +200,7 @@ impl Drop for ConnectDaemonLease {
         let Some(key) = self.key.take() else {
             return;
         };
-        if let Some(mut entry) = release_daemon_key(&key) {
+        if let Some(mut entry) = release_daemon_key(&key, self.id) {
             if let Some(join) = entry.join.take() {
                 join.abort();
             }
@@ -286,15 +211,17 @@ impl Drop for ConnectDaemonLease {
 #[cfg(test)]
 pub(crate) fn active_daemon_refs_for_test(state_dir: &Path) -> usize {
     let key = normalized_key(state_dir);
-    active_daemons().lock().get(&key).map_or(0, |e| e.refs)
+    active_daemons().lock().get(&key).map_or(0, |e| e.leases.len())
 }
 
+/// The settings a live relay session depends on. Display name, workspace root
+/// and `e2ee_only` are read per heartbeat or per request (`evaluate_http_gate`),
+/// so changing them keeps the session open.
 #[derive(PartialEq, Eq)]
 struct LinkFingerprint {
     linked: bool,
     connect_url: String,
     host_link_token: Option<String>,
-    e2ee_only: bool,
 }
 
 impl LinkFingerprint {
@@ -303,7 +230,6 @@ impl LinkFingerprint {
             linked: cfg.linked,
             connect_url: cfg.connect_url.clone(),
             host_link_token: cfg.host_link_token.clone(),
-            e2ee_only: cfg.e2ee_only,
         }
     }
 }
@@ -322,7 +248,7 @@ async fn wait_stopped(stop_rx: &mut tokio::sync::watch::Receiver<bool>) {
 
 async fn run_daemon_loop(
     state_dir: PathBuf,
-    local_port: u16,
+    mut port_rx: tokio::sync::watch::Receiver<u16>,
     registry: Arc<ProjectRegistry>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -342,7 +268,7 @@ async fn run_daemon_loop(
 
         if !cfg.linked || cfg.host_link_token.is_none() {
             rt.relay_connected.store(false, Ordering::Relaxed);
-            if cfg.pending_unlink.is_some() && tokio::time::Instant::now() >= next_unlink_retry_at {
+            if cfg.has_pending_unlink() && tokio::time::Instant::now() >= next_unlink_retry_at {
                 tokio::select! {
                     _ = wait_stopped(&mut stop_rx) => break,
                     done = retry_pending_unlink(&state_dir) => if !done {
@@ -395,6 +321,14 @@ async fn run_daemon_loop(
             }
         }
 
+        if cfg.has_pending_unlink() && tokio::time::Instant::now() >= next_unlink_retry_at {
+            next_unlink_retry_at = tokio::time::Instant::now() + PENDING_UNLINK_RETRY;
+            let dir = state_dir.clone();
+            tokio::spawn(async move {
+                retry_pending_unlink(&dir).await;
+            });
+        }
+
         tokio::select! {
             _ = wait_stopped(&mut stop_rx) => {
                 rt.relay_connected.store(false, Ordering::Relaxed);
@@ -413,31 +347,40 @@ async fn run_daemon_loop(
             continue;
         }
 
+        let local_port = *port_rx.borrow_and_update();
+        let session_fp = LinkFingerprint::from_cfg(&cfg);
         let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry);
-        tokio::select! {
-            _ = wait_stopped(&mut stop_rx) => {
-                rt.relay_connected.store(false, Ordering::Relaxed);
-                break;
-            }
-            _ = wake_rx.changed() => {
-                rt.relay_connected.store(false, Ordering::Relaxed);
-                continue;
-            }
-            outcome = session_fut => {
-                rt.relay_connected.store(false, Ordering::Relaxed);
-                match outcome {
-                    Ok(RelayExit::ConfigChanged) => continue,
-                    Ok(RelayExit::Closed) => {}
-                    Err(err) => {
-                        *rt.last_error.lock() = Some(err);
+        tokio::pin!(session_fut);
+        let outcome = loop {
+            tokio::select! {
+                _ = wait_stopped(&mut stop_rx) => break None,
+                _ = port_rx.changed() => {
+                    log::info!("Troupe Connect relay listener changed; retiring the session");
+                    break Some(Ok(RelayExit::ConfigChanged));
+                }
+                _ = wake_rx.changed() => {
+                    let latest = ConnectConfigFile::load_or_default(&state_dir);
+                    *rt.linked_app_origins.lock() = allowed_app_origins_for_config(&latest);
+                    if LinkFingerprint::from_cfg(&latest) != session_fp {
+                        break Some(Ok(RelayExit::ConfigChanged));
                     }
                 }
-                tokio::select! {
-                    _ = wait_stopped(&mut stop_rx) => break,
-                    _ = wake_rx.changed() => continue,
-                    _ = tokio::time::sleep(RECONNECT_BACKOFF) => {}
-                }
+                outcome = &mut session_fut => break Some(outcome),
             }
+        };
+        rt.relay_connected.store(false, Ordering::Relaxed);
+        match outcome {
+            None => break,
+            Some(Ok(RelayExit::ConfigChanged)) => continue,
+            Some(Ok(RelayExit::Closed)) => {}
+            Some(Err(err)) => {
+                *rt.last_error.lock() = Some(err);
+            }
+        }
+        tokio::select! {
+            _ = wait_stopped(&mut stop_rx) => break,
+            _ = wake_rx.changed() => continue,
+            _ = tokio::time::sleep(RECONNECT_BACKOFF) => {}
         }
     }
 }
@@ -498,8 +441,8 @@ async fn run_relay_session(
     log::info!("Troupe Connect outbound E2EE relay connected");
 
     let (mut relay_sink, mut relay_stream) = ws.split();
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ControlFrame>();
-    let mut channels: HashMap<String, mpsc::UnboundedSender<String>> = HashMap::new();
+    let (outbox, mut out_rx) = RelayOutbox::new(RELAY_OUT_BUDGET_BYTES, OUT_ENQUEUE_TIMEOUT);
+    let mut channels: HashMap<String, ChannelInbox> = HashMap::new();
     let http_client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(20))
@@ -534,13 +477,11 @@ async fn run_relay_session(
                     return Ok(RelayExit::ConfigChanged);
                 }
             }
-            Some(frame) = out_rx.recv() => {
-                if let Ok(json) = serde_json::to_string(&frame) {
-                    let sent = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Text(json.into()))).await;
-                    if !matches!(sent, Ok(Ok(()))) {
-                        log::warn!("Troupe Connect relay write failed or timed out; reconnecting");
-                        return Err("relay socket write failed or timed out".into());
-                    }
+            Some(queued) = out_rx.recv() => {
+                let sent = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Text(queued.item.into()))).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    log::warn!("Troupe Connect relay write failed or timed out; reconnecting");
+                    return Err("relay socket write failed or timed out".into());
                 }
             }
             incoming = relay_stream.next() => {
@@ -556,23 +497,24 @@ async fn run_relay_session(
                                     "/terminal/ws" | "terminal_ws" => "/terminal/ws",
                                     _ => "/ws",
                                 };
-                                let (ch_tx, ch_rx) = mpsc::unbounded_channel::<String>();
-                                channels.insert(channel_id.clone(), ch_tx);
-                                let (host_c, out_c) = (host.clone(), out_tx.clone());
+                                let (inbox, ch_rx) = ChannelInbox::new(CHANNEL_IN_BUDGET_BYTES);
+                                channels.insert(channel_id.clone(), inbox);
+                                let (host_c, out_c) = (host.clone(), outbox.clone());
                                 tokio::spawn(run_e2ee_ws_channel(channel_id, local_port, subpath, host_c, ch_rx, out_c));
                             }
                             ControlFrame::WsFrame { channel_id, data, .. } => {
-                                if channels.get(&channel_id).is_some_and(|tx| tx.send(data).is_err()) {
+                                if channels.get(&channel_id).is_some_and(|inbox| !inbox.try_push(data)) {
+                                    log::warn!("Troupe Connect relay channel ended or overran its inbound budget; closing it");
                                     channels.remove(&channel_id);
                                 }
                             }
                             ControlFrame::WsClose { channel_id } => { channels.remove(&channel_id); }
                             ControlFrame::HttpReq { req_id, method, path, headers, body_b64 } => {
                                 let gate = evaluate_http_gate(state_dir, &path);
-                                let (client_c, out_c) = (http_client.clone(), out_tx.clone());
+                                let (client_c, out_c) = (http_client.clone(), outbox.clone());
                                 tokio::spawn(async move {
                                     let res = forward_local_http(&client_c, local_port, gate, req_id, &method, &path, headers, &body_b64).await;
-                                    let _ = out_c.send(res);
+                                    send_frame(&out_c, &res).await;
                                 });
                             }
                             ControlFrame::HttpRes { .. } => {}
@@ -592,17 +534,24 @@ async fn run_relay_session(
     }
 }
 
-fn send_ws_data(
-    tx: &mpsc::UnboundedSender<ControlFrame>,
-    channel_id: &str,
-    data: String,
-) -> bool {
-    tx.send(ControlFrame::WsFrame {
+async fn send_frame(out: &RelayOutbox, frame: &ControlFrame) -> bool {
+    match serde_json::to_string(frame) {
+        Ok(json) => out.send(json).await,
+        Err(_) => false,
+    }
+}
+
+async fn send_ws_data(out: &RelayOutbox, channel_id: &str, data: String) -> bool {
+    let frame = ControlFrame::WsFrame {
         channel_id: channel_id.to_string(),
         data,
         binary: false,
-    })
-    .is_ok()
+    };
+    send_frame(out, &frame).await
+}
+
+async fn send_ws_close(out: &RelayOutbox, channel_id: String) {
+    send_frame(out, &ControlFrame::WsClose { channel_id }).await;
 }
 
 async fn run_e2ee_ws_channel(
@@ -610,23 +559,23 @@ async fn run_e2ee_ws_channel(
     local_port: u16,
     subpath: &'static str,
     host: HostIdentity,
-    mut from_relay_rx: mpsc::UnboundedReceiver<String>,
-    to_relay_tx: mpsc::UnboundedSender<ControlFrame>,
+    mut from_relay_rx: BudgetedRx,
+    to_relay_tx: RelayOutbox,
 ) {
     let local_url = format!("ws://127.0.0.1:{local_port}{subpath}");
     let Ok(local_ws) = connect_ws(&local_url, &[("x-forwarded-for", RELAY_FORWARDED_IP)]).await
     else {
-        let _ = to_relay_tx.send(ControlFrame::WsClose { channel_id });
+        send_ws_close(&to_relay_tx, channel_id).await;
         return;
     };
     let Ok((pending, hello)) = HostE2eePending::start(&host, &channel_id) else {
-        let _ = to_relay_tx.send(ControlFrame::WsClose { channel_id });
+        send_ws_close(&to_relay_tx, channel_id).await;
         return;
     };
     let Ok(hello_json) = serde_json::to_string(&hello) else {
         return;
     };
-    if !send_ws_data(&to_relay_tx, &channel_id, hello_json) {
+    if !send_ws_data(&to_relay_tx, &channel_id, hello_json).await {
         return;
     }
 
@@ -635,17 +584,17 @@ async fn run_e2ee_ws_channel(
         .ok()
         .flatten()
     else {
-        let _ = to_relay_tx.send(ControlFrame::WsClose { channel_id });
+        send_ws_close(&to_relay_tx, channel_id).await;
         return;
     };
-    let Ok(client_frame) = serde_json::from_str::<E2eeClientFrame>(&first_msg) else {
+    let Ok(client_frame) = serde_json::from_str::<E2eeClientFrame>(&first_msg.item) else {
         log::warn!("Relay client refused: invalid E2EE handshake frame");
-        let _ = to_relay_tx.send(ControlFrame::WsClose { channel_id });
+        send_ws_close(&to_relay_tx, channel_id).await;
         return;
     };
     let Ok(mut cipher) = pending.complete(&client_frame) else {
         log::warn!("Relay client refused: E2EE key agreement failed");
-        let _ = to_relay_tx.send(ControlFrame::WsClose { channel_id });
+        send_ws_close(&to_relay_tx, channel_id).await;
         return;
     };
 
@@ -657,7 +606,7 @@ async fn run_e2ee_ws_channel(
                     let _ = local_sink.send(WsMessage::Close(None)).await;
                     break;
                 };
-                match cipher.open_text(&encrypted) {
+                match cipher.open_text(&encrypted.item) {
                     Ok(pt) => {
                         if local_sink.send(WsMessage::Text(pt.into())).await.is_err() {
                             break;
@@ -676,12 +625,12 @@ async fn run_e2ee_ws_channel(
                 match msg {
                     WsMessage::Text(text) => {
                         let Ok(sealed) = cipher.seal_text(&text) else { break };
-                        if !send_ws_data(&to_relay_tx, &channel_id, sealed) { break; }
+                        if !send_ws_data(&to_relay_tx, &channel_id, sealed).await { break; }
                     }
                     WsMessage::Binary(bin) => {
                         let b64_inner = format!("__bin__:{}", B64.encode(&bin));
                         let Ok(sealed) = cipher.seal_text(&b64_inner) else { break };
-                        if !send_ws_data(&to_relay_tx, &channel_id, sealed) { break; }
+                        if !send_ws_data(&to_relay_tx, &channel_id, sealed).await { break; }
                     }
                     WsMessage::Close(_) => break,
                     _ => {}
@@ -689,7 +638,7 @@ async fn run_e2ee_ws_channel(
             }
         }
     }
-    let _ = to_relay_tx.send(ControlFrame::WsClose { channel_id });
+    send_ws_close(&to_relay_tx, channel_id).await;
 }
 
 fn json_http_res(req_id: String, status: u16, body: &[u8]) -> ControlFrame {
@@ -810,3 +759,7 @@ fn urlencoding_simple(s: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "connect_relay_tests.rs"]
+mod tests;
