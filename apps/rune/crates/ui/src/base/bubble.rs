@@ -187,9 +187,11 @@ impl Bubble {
         for chip in self.chips {
             if let Some(paint) = chip.paint {
                 // `inline-flex h-[1.3em] items-center gap-1 rounded-md border px-1`: the pill's
-                // own leading mark, so no inline icon.
+                // own leading mark, so no inline icon. Its ink is the chip's (`text-primary`):
+                // unset, the pill would paint its icon in the bubble's foreground.
                 let style = rune::PillStyle::new()
                     .bg(paint.bg)
+                    .fg(chip.ink)
                     .ring(paint.ring, paint.ring_width)
                     .radius(6.0)
                     .pad_x(4.0)

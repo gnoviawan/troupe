@@ -73,10 +73,17 @@ pub fn fullscreen_fit(t: &Tokens, source: &str, viewport: [f32; 2]) -> f32 {
 
 
 /// `source` as a static, self-contained SVG document in the chat's diagram style
-/// (`downloadSVG`'s re-render), or None when it is outside the supported subset.
+/// (`downloadSVG`'s re-render) on its card's surface, or None when it is outside the
+/// supported subset.
 pub fn diagram_svg(t: &Tokens, source: &str) -> Option<String> {
-    // React downloads mermaid's own render of the chart, without the card it sits in.
-    rune_kit::mermaid::svg_bare(source, &markdown_style(t))
+    // React downloads mermaid's own render of the chart, without the card it sits in. The
+    // chat draws its diagrams in the dark palette (`markdown_style`), so the file keeps the
+    // card's fill: on a viewer's white page the light labels would vanish.
+    let mut svg = rune_kit::mermaid::svg_bare(source, &markdown_style(t))?;
+    let surface = rune_kit::Kit::neutral(true).c.bg_base.hex();
+    let after_root = svg.find(">\n")? + 2;
+    svg.insert_str(after_root, &format!("  <rect width=\"100%\" height=\"100%\" fill=\"{}\"/>\n", &surface[..7]));
+    Some(svg)
 }
 
 /// An inline diagram's stage around rune-kit's `card` and its View fullscreen button. `key`

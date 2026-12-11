@@ -200,3 +200,26 @@ fn opening_a_table_full_window_drops_the_last_full_window_copy_tick() {
     assert!(!rt.state.chat.copy_ticks.contains_key(ui::markdown::TABLE_ZOOM_COPY), "the new table's Copy reads Copy");
     assert!(rt.state.chat.copy_ticks.contains_key("copy:md-m1-seg0:code:0"), "other Copy ticks keep theirs");
 }
+
+#[test]
+fn a_table_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        let first = s.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
+        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some("other"), "the other pane is the active one");
+    rt.update_if(|s, _| {
+        let open = crate::chat_view::hooks(s, Some(CHAT)).on_table_download_menu.expect("chat replies open a menu");
+        open(s, ui::markdown::TableDownload { key: "table-zoom-download".into(), drawn: "| A |\n".into() });
+        true
+    });
+    settle(&mut rt);
+    rt.state.chat_changes_tick();
+    settle(&mut rt);
+    assert!(rt.state.chat.table_download.is_some(), "the menu outlives the next tick");
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its chat's pane is the active one");
+}

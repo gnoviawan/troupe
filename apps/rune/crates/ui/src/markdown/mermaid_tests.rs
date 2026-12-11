@@ -194,6 +194,13 @@ fn diagram_svg_is_a_self_contained_document() {
     let svg = super::diagram_svg(t, "graph TD\n  A[Start] --> B[End]\n").expect("a flowchart renders");
     assert!(svg.starts_with("<svg"), "a document, not a fragment: {}", &svg[..svg.len().min(80)]);
     assert!(svg.contains("width=\"") && svg.contains("height=\""), "the root declares its drawing size");
+    // The labels are the chat's light-on-dark ink: the file brings its dark card behind them,
+    // painted first, or a white viewer page swallows them.
+    let root_end = svg.find(">\n").expect("the root tag closes") + 2;
+    let backdrop = svg[root_end..].strip_prefix("  <rect width=\"100%\" height=\"100%\" fill=\"#").expect("a full-size backdrop comes first");
+    let channel = |at: usize| u8::from_str_radix(&backdrop[at..at + 2], 16).expect("a hex fill");
+    let fill = [channel(0), channel(2), channel(4)];
+    assert!(fill.iter().all(|c| *c < 0x40), "the backdrop is the dark card, not white: {fill:?}");
     assert!(super::diagram_svg(t, "this is not a diagram").is_none(), "an unknown diagram type renders nothing");
 }
 

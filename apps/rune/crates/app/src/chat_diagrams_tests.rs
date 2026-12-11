@@ -105,13 +105,70 @@ fn the_zoomed_diagrams_download_opens_svg_and_mmd_and_a_pick_closes_it() {
     let menu = rt.state.chat.mermaid_download.clone().expect("Download opens its format menu");
     assert_eq!(menu.diagram.key, "diagram-zoom-download");
     assert_eq!(menu.diagram.source, SOURCE);
-    // No PNG pick: rune's rasterizer has no fonts, so a raster would drop every label.
+    // No PNG pick: rune builds resvg/usvg without their `text` feature, so a raster would drop
+    // every label.
     assert!(present(&rt, "chat-mermaid-download-item0"), "SVG shows");
     assert!(present(&rt, "chat-mermaid-download-item1"), "MMD shows");
     assert!(!present(&rt, "chat-mermaid-download-item2"), "no PNG pick until the rasterizer can draw text");
     tap(&mut rt, "chat-mermaid-download-item1");
     settle(&mut rt);
     assert!(rt.state.chat.mermaid_download.is_none(), "a pick closes the menu");
+    assert_eq!(save(&mut rt, "diagram.mmd"), SOURCE, "MMD saves the source as written");
+
+    tap(&mut rt, "diagram-zoom-download");
+    settle(&mut rt);
+    tap(&mut rt, "chat-mermaid-download-item0");
+    settle(&mut rt);
+    let svg = save(&mut rt, "diagram.svg");
+    assert!(svg.starts_with("<svg") && svg.contains(">Start</text>"), "SVG saves the re-rendered drawing: {}", &svg[..svg.len().min(120)]);
+}
+
+/// Answers the save dialog a Download pick opened, checking the name it offers, and returns
+/// what landed on disk.
+fn save(rt: &mut Runtime<State>, offered: &str) -> String {
+    let name = rt.file_dialog().and_then(|(_, options)| options.file_name.clone());
+    assert_eq!(name.as_deref(), Some(offered), "the save dialog offers the file's name");
+    let dest = std::env::temp_dir().join(format!("troupe-diagram-download-{}-{offered}", std::process::id()));
+    rt.resolve_file_dialog(Some(dest.clone())).expect("a save dialog is open");
+    settle(rt);
+    let saved = std::fs::read_to_string(&dest).expect("the pick wrote the file");
+    let _ = std::fs::remove_file(&dest);
+    saved
+}
+
+#[test]
+fn each_download_pick_names_its_file_and_type() {
+    use crate::chat_diagrams::{DiagramFormat, diagram_download};
+    let t = theme::tokens("termul", true);
+    let mmd = diagram_download(t, SOURCE, DiagramFormat::Mmd).expect("the source always downloads");
+    assert_eq!((mmd.filename.as_str(), mmd.mime.as_str(), mmd.contents.as_str()), ("diagram.mmd", "text/plain", SOURCE));
+    let svg = diagram_download(t, SOURCE, DiagramFormat::Svg).expect("a flowchart renders");
+    assert_eq!((svg.filename.as_str(), svg.mime.as_str()), ("diagram.svg", "image/svg+xml"));
+    assert!(svg.contents.starts_with("<svg"));
+    assert_eq!(diagram_download(t, "not a diagram", DiagramFormat::Svg), None, "a source that no longer renders saves nothing");
+}
+
+#[test]
+fn a_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open() {
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        let first = s.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
+        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some("other"), "the other pane is the active one");
+    rt.update_if(|s, _| {
+        let open = crate::chat_view::hooks(s, Some(CHAT)).on_mermaid_download_menu.expect("chat replies open a menu");
+        open(s, ui::markdown::MermaidDownload { key: "code-download-md-m1-seg0-0".into(), source: SOURCE.into() });
+        true
+    });
+    settle(&mut rt);
+    rt.state.chat_changes_tick();
+    settle(&mut rt);
+    assert!(rt.state.chat.mermaid_download.is_some(), "the menu outlives the next tick");
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its chat's pane is the active one, as a press inside it makes it");
 }
 
 #[test]

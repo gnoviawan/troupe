@@ -28,6 +28,29 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
     }
 }
 
+/// A diagram's Download pick (Streamdown's `DownloadMenu`, less PNG).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DiagramFormat {
+    Svg,
+    Mmd,
+}
+
+/// The file a Download pick saves: `diagram.svg` re-rendered, or `diagram.mmd` the source as
+/// written. None when the source no longer renders.
+pub(crate) fn diagram_download(t: &Tokens, source: &str, format: DiagramFormat) -> Option<ui::markdown::Download> {
+    let (filename, contents, mime) = match format {
+        DiagramFormat::Svg => ("diagram.svg", ui::markdown::diagram_svg(t, source)?, "image/svg+xml"),
+        DiagramFormat::Mmd => ("diagram.mmd", source.to_owned(), "text/plain"),
+    };
+    Some(ui::markdown::Download {
+        filename: filename.to_owned(),
+        contents,
+        mime: mime.to_owned(),
+        title: "Save diagram".to_owned(),
+        error: "Failed to download diagram".to_owned(),
+    })
+}
+
 /// The full-window diagram, when one is open.
 pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(zoomed) = s.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
@@ -40,6 +63,9 @@ pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 s.chat.mermaid_download = None;
             } else {
                 s.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: session.clone() });
+                if let Some(session) = session.as_deref() {
+                    s.focus_chat_pane(session);
+                }
             }
         })),
         ..Hooks::default()

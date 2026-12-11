@@ -15,6 +15,7 @@ use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM};
 use ui::type_::sans;
 
 use crate::State;
+use crate::chat_diagrams::{DiagramFormat, diagram_download};
 
 pub(crate) fn lenses() -> Lenses<State> {
     Lenses {
@@ -107,6 +108,11 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
                 s.chat.table_download = None;
             } else {
                 s.chat.table_download = Some(crate::chat::TableDownloadMenu { table: menu, session: download_session.clone() });
+                // The button's press reaches no pane, and the tick closes a menu whose chat is
+                // not the active pane's: a split pane's menu would shut on the next frame.
+                if let Some(session) = download_session.as_deref() {
+                    s.focus_chat_pane(session);
+                }
             }
         })),
         on_mermaid_download_menu: Some(Rc::new(move |s: &mut State, menu| {
@@ -114,6 +120,9 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
                 s.chat.mermaid_download = None;
             } else {
                 s.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: mermaid_session.clone() });
+                if let Some(session) = mermaid_session.as_deref() {
+                    s.focus_chat_pane(session);
+                }
             }
         })),
         on_copy: Some(Rc::new(|s: &mut State, key: &str, text: String, tx: &mut rune::Tx| {
@@ -811,41 +820,25 @@ fn table_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 /// the Mermaid source), anchored to the diagram button that opened it.
 fn mermaid_download_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(open) = s.chat.mermaid_download.clone() else { return };
-    // Streamdown's PNG pick is missing: rune's SVG rasterizer has no fonts, so a PNG would
-    // drop every label (its usvg font database is empty). SVG and MMD only, until it can.
-    let (svg_src, mmd_src) = (open.diagram.source.clone(), open.diagram.source.clone());
+    // Streamdown's PNG pick is missing: rune builds resvg/usvg without their `text` feature,
+    // so a rasterized diagram would drop every label. SVG and MMD only, until it can.
+    let pick = |format: DiagramFormat| {
+        let source = open.diagram.source.clone();
+        move |s: &mut State, tx: &mut rune::Tx| {
+            s.chat.mermaid_download = None;
+            match diagram_download(t, &source, format) {
+                Some(file) => s.download_markdown_text(file, tx),
+                None => s.toast_error("Failed to download diagram", ""),
+            }
+        }
+    };
     Menu::new("chat-mermaid-download")
         .name("Download diagram")
         .open(true)
         .placement(ui::overlay::Placement::BottomEnd)
         .min_width(120.0)
-        .item(MenuItem::new("SVG").help("Download diagram as SVG").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
-            s.chat.mermaid_download = None;
-            match ui::markdown::diagram_svg(t, &svg_src) {
-                Some(svg) => {
-                    let file = ui::markdown::Download {
-                        filename: "diagram.svg".to_owned(),
-                        contents: svg,
-                        mime: "image/svg+xml".to_owned(),
-                        title: "Save diagram".to_owned(),
-                        error: "Failed to download diagram".to_owned(),
-                    };
-                    s.download_markdown_text(file, tx);
-                }
-                None => s.toast_error("Failed to download diagram", ""),
-            }
-        }))
-        .item(MenuItem::new("MMD").help("Download diagram as Mermaid source").on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
-            s.chat.mermaid_download = None;
-            let file = ui::markdown::Download {
-                filename: "diagram.mmd".to_owned(),
-                contents: mmd_src.clone(),
-                mime: "text/plain".to_owned(),
-                title: "Save diagram".to_owned(),
-                error: "Failed to download diagram".to_owned(),
-            };
-            s.download_markdown_text(file, tx);
-        }))
+        .item(MenuItem::new("SVG").help("Download diagram as SVG").on_select_tx(pick(DiagramFormat::Svg)))
+        .item(MenuItem::new("MMD").help("Download diagram as MMD").on_select_tx(pick(DiagramFormat::Mmd)))
         .on_close(|s: &mut State| s.chat.mermaid_download = None)
         .overlay(t, layer, &open.diagram.key);
 }

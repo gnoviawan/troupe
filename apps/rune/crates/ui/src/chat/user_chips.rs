@@ -95,10 +95,9 @@ thread_local! {
     static DOTS: RefCell<HashMap<String, Pixels>> = RefCell::new(HashMap::new());
 }
 
-/// One pixel of `color`, which the chip rounds into its `size-1.5 rounded-full` dot.
-/// The note colour dot as a circle in the pixels themselves, so it is round whether the
-/// renderer rounds an inline image (unpainted chips) or not (a pill's image slot). The circle
-/// takes 45% of the bitmap: a pill draws its image in the leading icon's slot, 95% of the
+/// The note colour dot (`size-1.5 rounded-full`) as a circle in the pixels themselves, so it
+/// is round whether the renderer rounds an inline image (unpainted chips) or not (a pill's
+/// image slot). The circle takes 45% of the bitmap: a pill draws its image in the leading icon's slot, 95% of the
 /// text size, so the dot lands at React's `size-1.5` (6 px at the bubble's 14 px).
 fn dot(color: Color) -> Pixels {
     let hex = color.hex();
