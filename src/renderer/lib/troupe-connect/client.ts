@@ -120,7 +120,12 @@ export function buildConnectApiUrl(connectUrl: string, apiPath: `/v1/${string}`)
   return target.href
 }
 
+// Holds the session when localStorage refuses the write (private browsing,
+// quota), so a consumed OAuth fragment still signs this page in.
+let unpersistedSession: ConnectPersistedSession | null = null
+
 export function loadPersistedConnectSession(): ConnectPersistedSession | null {
+  if (unpersistedSession) return unpersistedSession
   try {
     const raw = globalThis.localStorage?.getItem(SESSION_STORAGE_KEY)
     if (!raw) return null
@@ -138,14 +143,19 @@ export function loadPersistedConnectSession(): ConnectPersistedSession | null {
 }
 
 export function savePersistedConnectSession(session: ConnectPersistedSession | null): void {
+  unpersistedSession = null
   try {
     if (!session) {
       globalThis.localStorage?.removeItem(SESSION_STORAGE_KEY)
       return
     }
-    globalThis.localStorage?.setItem(SESSION_STORAGE_KEY, JSON.stringify(session))
+    if (!globalThis.localStorage) {
+      unpersistedSession = session
+      return
+    }
+    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session))
   } catch {
-    // Ignore storage quota / private browsing errors
+    if (session) unpersistedSession = session
   }
 }
 
