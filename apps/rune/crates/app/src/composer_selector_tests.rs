@@ -499,6 +499,7 @@ fn a_launch_prompt_held_for_picks_that_never_settle_goes_after_the_timeout() {
             session_id: "chat-9".into(),
             send: Some(ui::composer::Send::Text { text: "go".into() }),
             since: 0.0,
+            awaiting: None,
         },
     );
     assert_eq!(s.launch_holds_tick(10.0), Some(30.0), "it waits");

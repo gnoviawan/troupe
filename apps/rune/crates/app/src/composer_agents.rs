@@ -187,10 +187,22 @@ impl State {
             .collect()
     }
 
-    /// The agent configs (`acp/agents`) as read.
+    /// The agent configs (`acp/agents`) as the host holds them: its read reply or a change it
+    /// pushed. Only that counts as the list's first read.
     pub(crate) fn agents_loaded(&mut self, data: Option<Value>) {
         let first = !self.composer.agents_read;
         self.composer.agents_read = true;
+        self.agents_edited(data);
+        // `useAcpAgents` selects once the configs load; a later change (a removed agent) keeps
+        // the selection until the next project switch or pick.
+        if first {
+            self.sync_selected_agent();
+        }
+    }
+
+    /// The agent configs as this client changed them (a save shown before the host answers,
+    /// or its rollback): the list only, which may come before the host's first reply.
+    pub(crate) fn agents_edited(&mut self, data: Option<Value>) {
         self.composer.agents = data
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()
@@ -204,11 +216,6 @@ impl State {
         log::info!("[composer] {} agent configs", self.composer.agents.len());
         let configs = self.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
-        // `useAcpAgents` selects once the configs load; a later change (a removed agent) keeps
-        // the selection until the next project switch or pick.
-        if first {
-            self.sync_selected_agent();
-        }
         self.import_agents_changed();
     }
 

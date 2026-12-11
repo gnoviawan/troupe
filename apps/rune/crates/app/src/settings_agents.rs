@@ -284,7 +284,7 @@ impl State {
             self.agents_ui.before = Some(self.raw_agents());
         }
         self.agents_ui.saves.push(save);
-        self.agents_loaded(Some(Value::Array(next.clone())));
+        self.agents_edited(Some(Value::Array(next.clone())));
         self.write_shared(Shared::AcpAgents, Value::Array(next));
     }
 
@@ -298,7 +298,7 @@ impl State {
         if result.is_err()
             && let Some(before) = before
         {
-            self.agents_loaded(Some(Value::Array(before)));
+            self.agents_edited(Some(Value::Array(before)));
         }
         for save in std::mem::take(&mut self.agents_ui.saves) {
             self.agents_settle(save, result.clone());

@@ -328,6 +328,7 @@ impl State {
         let (cwd, worktree, new_base) = match self.start_target(session) {
             Target::Stay => {
                 self.worktrees.start_picks.remove(session);
+                self.remember_switched_agent(session);
                 return StartSend::Normal(send);
             }
             Target::Blocked(why) => {
@@ -387,10 +388,7 @@ impl State {
                 self.composer.restart_shown.remove(session);
             }
         }
-        if self.chat_config_id(session).as_deref() != Some(config_id.as_str()) {
-            // The empty chat moves to another agent (`replaceEmptyChat`): new chats start on it.
-            self.remember_new_chat_agent(&config_id);
-        }
+        self.remember_switched_agent(session);
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
@@ -444,6 +442,15 @@ impl State {
             // An older host refuses the unknown `onlyIfEmpty` field; it gets the plain delete.
             Err(e) if e.code == "unsupported" => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
             Err(e) => log::warn!("[chat-start] could not discard the empty chat: {}: {}", e.code, e.message),
+        }
+    }
+
+    /// An empty chat sent on another agent, started again or switched in place, moves to it
+    /// (`replaceEmptyChat`): new chats start on it.
+    fn remember_switched_agent(&mut self, session: &str) {
+        let Some(config_id) = self.restart_config_id(session) else { return };
+        if self.chat_config_id(session).as_deref() != Some(config_id.as_str()) {
+            self.remember_new_chat_agent(&config_id);
         }
     }
 

@@ -234,6 +234,7 @@ mod launch_claim_tests;
 mod launch_saved_picks_tests;
 #[cfg(test)]
 mod launch_tests;
+mod launcher_saved_picks;
 mod limits;
 #[cfg(test)]
 mod limits_tests;

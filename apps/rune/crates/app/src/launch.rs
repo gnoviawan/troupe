@@ -37,6 +37,8 @@ pub(crate) struct LaunchHold {
     /// The send, once the launch reached it.
     pub send: Option<Send>,
     pub since: f64,
+    /// The launcher's picks, while the agent's saved picks are still being read.
+    pub awaiting: Option<crate::launcher_saved_picks::AwaitingSaved>,
 }
 
 /// A launch in flight: the draft's send, waiting for its session.
@@ -428,10 +430,7 @@ impl State {
             if let Some(picks) = self.composer.restart_shown.remove(&old) {
                 match serde_json::from_value(picks) {
                     Ok(picks) => {
-                        let ui = &mut self.composer;
-                        ui.launch_hold_seq += 1;
-                        let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
-                        ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
+                        let request = self.hold_launch(&session_id);
                         self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
                     }
                     Err(e) => log::warn!("[chat-start] unreadable on-screen picks: {e}"),
@@ -439,28 +438,18 @@ impl State {
             }
             return self.send_launch(session_id, launch.send);
         }
-        // The model and options the launcher shows: its own picks over the agent's saved record
-        // (`applyPendingLauncherOptions`), against the lists the chat's session advertises.
-        let pending = self.take_launcher_picks(&launch.project_id, &launch.config_id).and_then(|picks| {
-            serde_json::from_value(picks).map_err(|e| log::warn!("[launch] unreadable launcher picks: {e}")).ok()
-        });
-        let picks = {
-            let saved = match self.chat.saved_picks.get(&launch.config_id) {
-                Some(crate::controls::SavedPicks::Read(saved)) => Some(saved),
-                _ => None,
-            };
-            let rest = self.chat.acp.sessions.get(&session_id).map(|s| &s.rest);
-            let listed = |key: &str| rest.and_then(|r| r.get(key)).filter(|v| !v.is_null());
-            let options = listed("configOptions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-            model::acp::launch_picks(pending, saved, listed("models"), listed("modes"), options)
-        };
-        if let Some(picks) = picks {
-            log::info!("[launch] chat {session_id} takes the launcher's picks");
-            let ui = &mut self.composer;
-            ui.launch_hold_seq += 1;
-            let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
-            ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
-            self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
+        // The model and options the launcher shows: its own picks over the agent's saved record.
+        // A saved-picks read still out holds them, and the first prompt, until it lands; React
+        // would start on the launcher's displayed model instead (`launchPending`).
+        let pending = self.take_launcher_picks(&launch.project_id, &launch.config_id);
+        let request = self.hold_launch(&session_id);
+        if matches!(self.chat.saved_picks.get(&launch.config_id), Some(crate::controls::SavedPicks::Reading(_))) {
+            log::info!("[launch] the launcher's picks wait for the agent's saved picks");
+            if let Some(hold) = self.composer.launch_holds.get_mut(&request) {
+                hold.awaiting = Some(crate::launcher_saved_picks::AwaitingSaved { config_id: launch.config_id.clone(), pending });
+            }
+        } else {
+            self.apply_launch_picks(request, &launch.config_id, pending);
         }
         if launch.quick() {
             self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
@@ -509,6 +498,15 @@ impl State {
             log::info!("[launch] the quick chat view closed; quick chat {session_id} opens from the rail");
         }
         self.send_launch(session_id, launch.send);
+    }
+
+    /// Holds a new chat's first prompt while its picks are applied; returns the hold's request.
+    fn hold_launch(&mut self, session_id: &str) -> u64 {
+        let ui = &mut self.composer;
+        ui.launch_hold_seq += 1;
+        let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
+        ui.launch_holds.insert(request, LaunchHold { session_id: session_id.to_owned(), send: None, since: self.now, awaiting: None });
+        request
     }
 
     /// Sends the first prompt, or holds it while the launcher's picks are still applied.
