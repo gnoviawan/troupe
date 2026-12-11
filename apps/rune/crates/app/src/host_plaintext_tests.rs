@@ -16,31 +16,33 @@ fn read(path: &str) -> Held {
 }
 
 #[test]
-fn a_completed_reply_other_than_e2ee_only_allows_plaintext() {
+fn only_a_2xx_allows_plaintext_and_only_e2ee_only_refuses_it() {
     assert_eq!(
         probe_verdict(&Ok(json!({ "status": "ok" }))),
-        Some(PlaintextHttp::Allowed)
-    );
-    assert_eq!(
-        probe_verdict(&refused(403, "FORBIDDEN")),
-        Some(PlaintextHttp::Allowed)
-    );
-    assert_eq!(
-        probe_verdict(&refused(503, "HOST_OFFLINE")),
-        Some(PlaintextHttp::Allowed)
-    );
-    assert_eq!(
-        probe_verdict(&Err(HttpError::Network("HTTP 502".into()))),
         Some(PlaintextHttp::Allowed)
     );
     assert_eq!(
         probe_verdict(&refused(403, "E2EE_ONLY")),
         Some(PlaintextHttp::Refused)
     );
-    assert_eq!(
-        probe_verdict(&Err(HttpError::Network("connection refused".into()))),
-        None
-    );
+    // An expired Connect session, another refusal, an error status or no reply is not
+    // evidence that the edge forwards plaintext.
+    for inconclusive in [
+        refused(401, "UNAUTHORIZED"),
+        refused(403, "FORBIDDEN"),
+        refused(503, "HOST_OFFLINE"),
+        Err(HttpError::Network("HTTP 502".into())),
+        Err(HttpError::Network("connection refused".into())),
+    ] {
+        assert_eq!(probe_verdict(&inconclusive), None, "{inconclusive:?}");
+    }
+}
+
+fn refusal_code(admit: &Admit) -> Option<&str> {
+    match admit {
+        Admit::Refuse(_, HttpError::Refused { code, .. }) => Some(code.as_str()),
+        _ => None,
+    }
 }
 
 #[test]
@@ -58,29 +60,50 @@ fn an_unknown_route_holds_requests_behind_one_probe() {
     let released = gate.settle(&refused(403, "E2EE_ONLY"));
     assert_eq!(released.len(), 2);
     assert_eq!(gate.verdict(), PlaintextHttp::Refused);
-    assert!(matches!(gate.admit(read("/c")), Admit::Refuse(_)));
+    assert_eq!(refusal_code(&gate.admit(read("/c"))), Some(E2EE_ONLY_CODE));
 }
 
 #[test]
-fn a_probe_with_no_reply_lets_the_edge_decide_and_does_not_probe_again() {
+fn an_inconclusive_probe_sends_nothing_and_backs_off_before_asking_again() {
     let mut gate = PlaintextGate::default();
     gate.set(PlaintextHttp::Unknown);
     assert!(matches!(
-        gate.admit(read("/a")),
+        gate.admit_at(read("/a"), 0.0),
         Admit::Hold { probe: true }
     ));
+    let released = gate.settle_at(&refused(401, "UNAUTHORIZED"), 0.0);
+    assert_eq!(released.len(), 1);
+    assert_eq!(gate.verdict(), PlaintextHttp::Unknown);
+    // The held request is refused, retryably, when admitted again; so is the next one.
+    for held in released {
+        assert_eq!(
+            refusal_code(&gate.admit_at(held, 0.0)),
+            Some(RELAY_ADMISSION_UNKNOWN_CODE)
+        );
+    }
     assert_eq!(
-        gate.settle(&Err(HttpError::Network("timed out".into())))
-            .len(),
-        1
-    );
-    assert!(
-        matches!(gate.admit(read("/b")), Admit::Send(_)),
+        refusal_code(&gate.admit_at(read("/b"), PROBE_BACKOFF_MIN_MS - 1.0)),
+        Some(RELAY_ADMISSION_UNKNOWN_CODE),
         "no probe before every request"
     );
+    // After the back-off the relay is asked again.
+    assert!(matches!(
+        gate.admit_at(read("/c"), PROBE_BACKOFF_MIN_MS),
+        Admit::Hold { probe: true }
+    ));
+    gate.settle_at(
+        &Err(HttpError::Network("timed out".into())),
+        PROBE_BACKOFF_MIN_MS,
+    );
+    assert_eq!(
+        refusal_code(&gate.admit_at(read("/d"), PROBE_BACKOFF_MIN_MS * 3.0 - 1.0)),
+        Some(RELAY_ADMISSION_UNKNOWN_CODE),
+        "the back-off doubles"
+    );
     gate.learn(&refused(403, "E2EE_ONLY"));
-    assert!(
-        matches!(gate.admit(read("/c")), Admit::Refuse(_)),
+    assert_eq!(
+        refusal_code(&gate.admit_at(read("/e"), PROBE_BACKOFF_MIN_MS * 3.0)),
+        Some(E2EE_ONLY_CODE),
         "the edge's refusal settles it"
     );
 }
@@ -117,7 +140,7 @@ fn a_probed_allowed_verdict_expires_so_e2ee_only_turned_on_later_is_honored() {
     assert_eq!(released.len(), 1);
     assert!(matches!(
         gate.admit_at(read("/d"), ALLOWED_TTL_MS + 1.0),
-        Admit::Refuse(_)
+        Admit::Refuse(..)
     ));
 }
 

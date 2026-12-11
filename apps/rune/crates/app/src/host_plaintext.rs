@@ -1,12 +1,15 @@
 //! Whether a route forwards plaintext workspace HTTP: React's relay E2EE guard
-//! (`relayRefusesPlaintextHttp` in `lib/ipc/http.ts`).
+//! (`relayPlaintextAdmission` in `lib/ipc/http.ts`).
 //!
 //! An E2EE-only computer's Connect relay refuses plaintext HTTP, and the request's path, query
 //! and body would still reach the relay, so workspace HTTP is not sent there. When the fleet
 //! list does not say yet (a saved relay host right after start), the first workspace request
-//! is held and one bare `GET /health` asks the relay. Any reply other than a 403 `E2EE_ONLY`
-//! means the edge forwards plaintext; a network error leaves it to the edge, and a later
-//! `E2EE_ONLY` refusal of any request still settles the route as refused.
+//! is held and one bare `GET /health` asks the relay. Only evidence of admission (a 2xx, which
+//! the edge returns only after forwarding to the computer) allows plaintext, and a 403
+//! `E2EE_ONLY` refuses it. Anything else (a 401 for an expired Connect session, another 403, a
+//! 5xx, an unreadable reply, no reply) leaves it unknown: the held requests are refused locally
+//! with a retryable error and the probe backs off. A later `E2EE_ONLY` refusal of any request
+//! still settles the route as refused.
 
 use client::http::{HttpError, HttpRequest};
 use serde_json::Value;
@@ -19,6 +22,24 @@ pub(crate) const ALLOWED_TTL_MS: f64 = 30_000.0;
 
 /// What the Connect edge answers plaintext relay HTTP to an E2EE-only computer with.
 pub(crate) const E2EE_ONLY_CODE: &str = "E2EE_ONLY";
+
+/// React's `RELAY_ADMISSION_UNKNOWN_CODE`: a request held back because the relay has not
+/// shown that it forwards plaintext yet.
+pub(crate) const RELAY_ADMISSION_UNKNOWN_CODE: &str = "RELAY_ADMISSION_UNKNOWN";
+
+/// The probe back-off after an inconclusive answer (React's `RELAY_PROBE_BACKOFF_*_MS`).
+const PROBE_BACKOFF_MIN_MS: f64 = 2_000.0;
+const PROBE_BACKOFF_MAX_MS: f64 = 60_000.0;
+
+/// The retryable refusal a relay request gets while plaintext admission is unknown: nothing
+/// of it is sent.
+pub(crate) fn admission_unknown_refusal() -> HttpError {
+    HttpError::Refused {
+        status: 503,
+        code: RELAY_ADMISSION_UNKNOWN_CODE.to_owned(),
+        message: "Could not confirm that the Troupe Connect relay accepts this request yet; try again in a moment".to_owned(),
+    }
+}
 
 /// The refusal an E2EE-only relay route gets instead of sending workspace HTTP: the request
 /// (its path, query and body) never leaves this client in plaintext. Only the bare `/health`
@@ -62,7 +83,8 @@ impl Held {
 #[derive(Debug)]
 pub(crate) enum Admit {
     Send(Held),
-    Refuse(Held),
+    /// Kept off the relay, with the refusal to report.
+    Refuse(Held, HttpError),
     /// Held until the probe answers; `probe` asks for the probe to be sent now.
     Hold {
         probe: bool,
@@ -76,6 +98,9 @@ pub(crate) struct PlaintextGate {
     probing: bool,
     /// When a probe's `Allowed` lapses back to `Unknown`.
     allowed_until_ms: Option<f64>,
+    /// After an inconclusive probe: no new probe before this, and requests are refused.
+    backoff_until_ms: Option<f64>,
+    backoff_delay_ms: f64,
 }
 
 impl Default for PlaintextGate {
@@ -85,22 +110,20 @@ impl Default for PlaintextGate {
             held: Vec::new(),
             probing: false,
             allowed_until_ms: None,
+            backoff_until_ms: None,
+            backoff_delay_ms: 0.0,
         }
     }
 }
 
-/// The verdict a completed `/health` probe gives, `None` when it got no reply.
+/// The verdict a `/health` probe gives, `None` when it shows neither admission nor an
+/// `E2EE_ONLY` refusal (an authentication refusal, another error status, no reply).
 pub(crate) fn probe_verdict(result: &Result<Value, HttpError>) -> Option<PlaintextHttp> {
     match result {
         Ok(_) => Some(PlaintextHttp::Allowed),
         Err(HttpError::Refused {
             status: 403, code, ..
         }) if code == E2EE_ONLY_CODE => Some(PlaintextHttp::Refused),
-        Err(HttpError::Refused { .. }) => Some(PlaintextHttp::Allowed),
-        // `http_get_bytes` reports a non-envelope error status as `HTTP <status>`: a reply.
-        Err(HttpError::Network(message)) if message.starts_with("HTTP ") => {
-            Some(PlaintextHttp::Allowed)
-        }
         Err(_) => None,
     }
 }
@@ -119,6 +142,8 @@ impl PlaintextGate {
     pub(crate) fn set(&mut self, verdict: PlaintextHttp) -> Vec<Held> {
         self.verdict = verdict;
         self.allowed_until_ms = None;
+        self.backoff_until_ms = None;
+        self.backoff_delay_ms = 0.0;
         if verdict == PlaintextHttp::Unknown {
             return Vec::new();
         }
@@ -143,7 +168,12 @@ impl PlaintextGate {
         }
         match self.verdict {
             PlaintextHttp::Allowed => Admit::Send(held),
-            PlaintextHttp::Refused => Admit::Refuse(held),
+            PlaintextHttp::Refused => Admit::Refuse(held, e2ee_only_refusal()),
+            PlaintextHttp::Unknown
+                if !self.probing && self.backoff_until_ms.is_some_and(|until| now_ms < until) =>
+            {
+                Admit::Refuse(held, admission_unknown_refusal())
+            }
             PlaintextHttp::Unknown => {
                 self.held.push(held);
                 let probe = !self.probing;
@@ -153,8 +183,9 @@ impl PlaintextGate {
         }
     }
 
-    /// The probe answered: settle the verdict and hand back what was held. With no reply the
-    /// held requests go and the edge decides.
+    /// The probe answered: settle the verdict and hand back what was held. An inconclusive
+    /// answer keeps the verdict unknown and starts the back-off, so the held requests are
+    /// refused when admitted again.
     pub(crate) fn settle(&mut self, result: &Result<Value, HttpError>) -> Vec<Held> {
         self.settle_at(result, crate::ids::now_ms())
     }
@@ -166,13 +197,24 @@ impl PlaintextGate {
             Some(verdict) => {
                 log::info!("[app] relay plaintext HTTP probe settled: {verdict:?}");
                 self.verdict = verdict;
+                self.backoff_until_ms = None;
+                self.backoff_delay_ms = 0.0;
                 if verdict == PlaintextHttp::Allowed {
                     self.allowed_until_ms = Some(now_ms + ALLOWED_TTL_MS);
                 }
             }
             None => {
-                log::warn!("[app] relay plaintext HTTP probe got no reply; the edge decides");
-                self.verdict = PlaintextHttp::Allowed;
+                self.verdict = PlaintextHttp::Unknown;
+                self.backoff_delay_ms = if self.backoff_delay_ms > 0.0 {
+                    (self.backoff_delay_ms * 2.0).min(PROBE_BACKOFF_MAX_MS)
+                } else {
+                    PROBE_BACKOFF_MIN_MS
+                };
+                self.backoff_until_ms = Some(now_ms + self.backoff_delay_ms);
+                log::warn!(
+                    "[app] relay plaintext HTTP probe was inconclusive; workspace HTTP stays local for {} ms",
+                    self.backoff_delay_ms
+                );
             }
         }
         std::mem::take(&mut self.held)
@@ -205,13 +247,11 @@ pub(crate) fn admit<H: GatedHost>(host: &mut H, held: Held) {
         Admit::Send(Held::Request(request, tag)) => host.send_request(request, tag),
         Admit::Send(Held::Stream(request, tag)) => host.send_stream(request, tag),
         Admit::Send(Held::Media(path)) => host.send_media(path),
-        Admit::Refuse(held) => {
-            log::warn!("[app] kept workspace HTTP off an E2EE-only relay");
+        Admit::Refuse(held, refusal) => {
+            log::warn!("[app] kept workspace HTTP off the relay: {refusal}");
             match held {
-                Held::Request(_, tag) | Held::Stream(_, tag) => {
-                    host.push_refused(tag, e2ee_only_refusal());
-                }
-                Held::Media(path) => host.push_media_refused(path, e2ee_only_refusal()),
+                Held::Request(_, tag) | Held::Stream(_, tag) => host.push_refused(tag, refusal),
+                Held::Media(path) => host.push_media_refused(path, refusal),
             }
         }
         Admit::Hold { probe } => {

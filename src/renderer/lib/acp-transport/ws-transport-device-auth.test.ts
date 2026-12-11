@@ -37,6 +37,7 @@ import { __resetHostAuthenticationForTesting, setActiveHostId } from '@/lib/host
 import type { SavedHost } from '@/lib/saved-hosts'
 import {
   flagDeviceAuthenticated,
+  flagDeviceRejected,
   flagDeviceWaiting,
   flagWebAuthUnauthorized
 } from '@/lib/web-auth-gate'
@@ -46,6 +47,7 @@ import {
   isSharedTokenMigrated,
   setWebAuthToken
 } from '@/lib/web-auth-token'
+import { clearDeviceCredential } from '../device-credential-store'
 import { WsAcpTransport } from './ws-transport'
 
 const challenge = {
@@ -299,6 +301,28 @@ describe('WsAcpTransport device challenge wire order', () => {
 
     expect(ScriptSocket.instances).toHaveLength(1)
     expect((transport as unknown as { reconnectTimer: unknown }).reconnectTimer ?? null).toBeNull()
+
+    transport.dispose()
+    await initialConnect
+  })
+
+  it('still halts and flags the rejection when the credential delete aborts after a polled rejection', async () => {
+    deviceApproval = 'pending'
+    ScriptSocket.statusApprovals = ['rejected']
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    vi.mocked(clearDeviceCredential).mockRejectedValueOnce(
+      new DOMException('aborted', 'AbortError')
+    )
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: null
+    })
+    const initialConnect = transport.connect().catch((error: unknown) => error)
+    await until(() => vi.mocked(flagDeviceWaiting).mock.calls.length > 0)
+    await until(() => vi.mocked(clearDeviceCredential).mock.calls.length > 0)
+    await until(() => vi.mocked(flagDeviceRejected).mock.calls.length > 0)
+    expect((transport as unknown as { tokenHalted: boolean }).tokenHalted).toBe(true)
 
     transport.dispose()
     await initialConnect

@@ -129,6 +129,7 @@ import { dialogApi, persistenceApi } from '@/lib/api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import { fileMentionBlocks } from '@/lib/composer/retry-wire'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
+import { mergeRecoveredPrompt, onRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
 import { logFrontendError } from '@/lib/log-api'
 import { replaceCommandTokensInline } from '@/lib/skill-tokens'
 import { platform as osPlatform } from '@/lib/tauri-os'
@@ -706,6 +707,19 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
       cancelled = true
     }
   }, [launchDraftKey])
+  // A cross-computer launch that could not start puts its prompt back while
+  // this composer is already mounted and hydrated; the hydration effect above
+  // only runs on a key change, so take the prompt directly.
+  useEffect(
+    () =>
+      onRecoveredLaunchDraft((draft) => {
+        if (!paneId || draft.paneId !== paneId || draft.projectId !== activeProjectId) return
+        const next = mergeRecoveredPrompt(launchDraftValueRef.current, draft.text)
+        launchDraftValueRef.current = next
+        setPrompt(next)
+      }),
+    [paneId, activeProjectId]
+  )
   useEffect(() => {
     if (!launchDraftKey) return
     if (!launchDraftHydratedRef.current) return

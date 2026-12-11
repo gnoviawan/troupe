@@ -48,6 +48,7 @@ import {
   getRemoteRouteConnectHeaders,
   isActiveRemoteRoute,
   noteRelayProbeUnreachable,
+  type RelayPlaintextHttp,
   relayProbeBackingOff,
   setActiveRelayPlaintextHttp,
   setActiveRemoteDeviceSession
@@ -217,9 +218,11 @@ let inFlightRelayProbe: { endpointBase: string; promise: Promise<void> } | null 
 
 /**
  * Ask the relay once, with a bodyless `GET /health`, whether it forwards
- * plaintext HTTP. Any completed reply other than a 403 `E2EE_ONLY` means the
- * edge forwarded it, so the verdict is `allowed`; only a network error or a
- * timeout leaves it `unknown`, and then the probe backs off for that relay.
+ * plaintext HTTP. Only evidence of admission (a 2xx, which the edge returns
+ * only after forwarding to the host) records `allowed`, and only a 403
+ * `E2EE_ONLY` records `refused`. Everything else (a 401 for an expired Connect
+ * session, another 403, a 5xx, an unreadable body, a network error, a
+ * timeout) leaves it `unknown` and backs off for that relay.
  */
 async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<void> {
   const endpointBase = remote.endpointBase
@@ -231,14 +234,20 @@ async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<
       headers: getRemoteRouteConnectHeaders(remote),
       signal: controller.signal
     })
-    let refused = false
+    if (res.ok) {
+      setActiveRelayPlaintextHttp(endpointBase, 'allowed')
+      return
+    }
     if (res.status === 403) {
       const body = (await res.json().catch(() => null)) as { code?: unknown } | null
-      refused = body?.code === E2EE_ONLY_CODE
+      if (body?.code === E2EE_ONLY_CODE) {
+        setActiveRelayPlaintextHttp(endpointBase, 'refused')
+        return
+      }
     }
-    setActiveRelayPlaintextHttp(endpointBase, refused ? 'refused' : 'allowed')
+    noteRelayProbeUnreachable(endpointBase)
   } catch {
-    // Unknown verdict: the request goes out and the edge decides.
+    // Unknown verdict: workspace requests stay local until a probe succeeds.
     noteRelayProbeUnreachable(endpointBase)
   } finally {
     clearTimeout(deadline)
@@ -246,29 +255,45 @@ async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<
 }
 
 /**
- * True when `remote` is a Connect relay to an E2EE-only host. Workspace
- * requests (paths, file bodies) are never sent to such a relay in plaintext.
- * An `allowed` verdict expires (`RELAY_PLAINTEXT_ALLOWED_TTL_MS`) and an
- * `E2EE_ONLY` refusal of a real request flips it, so turning E2EE-only on is
- * honored without a route change.
+ * Whether `remote` admits plaintext workspace requests (paths, file bodies).
+ * Non-relay routes are always `allowed`. On a relay, `refused` means an
+ * E2EE-only host and `unknown` means no evidence of admission yet; neither
+ * sends the body. An `allowed` verdict expires
+ * (`RELAY_PLAINTEXT_ALLOWED_TTL_MS`) and an `E2EE_ONLY` refusal of a real
+ * request flips it, so turning E2EE-only on is honored without a route change.
  */
-async function relayRefusesPlaintextHttp(
+async function relayPlaintextAdmission(
   remote: ActiveRemoteRouteState,
   signal?: AbortSignal | null
-): Promise<boolean> {
-  if (remote.route.kind !== 'relay') return false
+): Promise<RelayPlaintextHttp> {
+  if (remote.route.kind !== 'relay') return 'allowed'
   const known = getActiveRelayPlaintextHttp()
-  if (known !== 'unknown') return known === 'refused'
+  if (known !== 'unknown') return known
   const endpointBase = remote.endpointBase
   if (inFlightRelayProbe?.endpointBase !== endpointBase) {
-    if (relayProbeBackingOff(endpointBase)) return false
+    if (relayProbeBackingOff(endpointBase)) return 'unknown'
     const promise: Promise<void> = probeRelayPlaintextHttp(remote).finally(() => {
       if (inFlightRelayProbe?.promise === promise) inFlightRelayProbe = null
     })
     inFlightRelayProbe = { endpointBase, promise }
   }
   await awaitWithAbort(inFlightRelayProbe.promise, signal)
-  return getActiveRelayPlaintextHttp() === 'refused'
+  return getActiveRelayPlaintextHttp()
+}
+
+/** Code for a relay request held back because plaintext admission is not yet known. */
+export const RELAY_ADMISSION_UNKNOWN_CODE = 'RELAY_ADMISSION_UNKNOWN'
+
+function relayAdmissionUnknownResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: RELAY_ADMISSION_UNKNOWN_CODE,
+      error:
+        'Could not confirm that the Troupe Connect relay accepts this request yet; try again in a moment'
+    }),
+    { status: 503, headers: { 'content-type': 'application/json' } }
+  )
 }
 
 function e2eeOnlyResponse(): Response {
@@ -356,7 +381,9 @@ export async function fetchServerWithAuth(
   if (!remote) {
     return deviceFetch(`${base}${path}`, buildInit, signal)
   }
-  if (await relayRefusesPlaintextHttp(remote, signal)) return e2eeOnlyResponse()
+  const admission = await relayPlaintextAdmission(remote, signal)
+  if (admission === 'refused') return e2eeOnlyResponse()
+  if (admission === 'unknown') return relayAdmissionUnknownResponse()
   if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   await noteE2eeOnlyRefusal(remote, res)

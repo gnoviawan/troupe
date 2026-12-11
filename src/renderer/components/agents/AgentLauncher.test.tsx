@@ -29,6 +29,7 @@ import {
 } from '@/lib/agents/supported-acp-agents'
 import { SKILL_PAD_DEFAULT } from '@/lib/composer/doc-to-prompt'
 import type { ConversationContexts } from '@/lib/conversation-transcript'
+import { announceRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
 import { commandToken, conversationToken, fileToken, skillToken } from '@/lib/skill-tokens'
 import { isTauriContext, type ServerCapabilityState } from '@/lib/tauri-runtime'
 import { mockAcpSession } from '@/lib/test-utils/acp'
@@ -4226,6 +4227,35 @@ describe('AgentLauncher placeholder', () => {
     // sent launch never lingers for the next open.
     fireEvent.click(screen.getByLabelText('Start agent chat'))
     await waitFor(() => expect(mockPersistDelete).toHaveBeenCalledWith('last-launch-draft/p1'))
+  })
+
+  it('shows a recovered cross-computer prompt in an already hydrated composer', async () => {
+    acpStateRef.current.agentConfigs = [ACP_CONFIG]
+    mockPersistRead.mockImplementation((key: string) => {
+      if (key.startsWith('last-launch-draft/')) {
+        return Promise.resolve({ success: true as const, data: undefined })
+      }
+      return Promise.resolve({
+        success: true as const,
+        data: { agentId: 'acp-registry:claude-acp', mode: 'acp' }
+      })
+    })
+    renderLauncher()
+    await screen.findByLabelText('Agent prompt')
+    await waitFor(() => expect(mockPersistRead).toHaveBeenCalledWith('last-launch-draft/p1'))
+    expect(getComposerValue()).toBe('')
+
+    // Another pane's or project's recovery leaves this composer alone.
+    act(() => {
+      announceRecoveredLaunchDraft({ projectId: 'p1', paneId: 'other-pane', text: 'not mine' })
+      announceRecoveredLaunchDraft({ projectId: 'p2', paneId: 'pane1', text: 'not mine' })
+    })
+    expect(getComposerValue()).toBe('')
+
+    act(() => {
+      announceRecoveredLaunchDraft({ projectId: 'p1', paneId: 'pane1', text: 'recovered prompt' })
+    })
+    await waitFor(() => expect(getComposerValue()).toBe('recovered prompt'))
   })
 
   it('drops the previous project prompt on a project switch instead of saving it under the new one', async () => {

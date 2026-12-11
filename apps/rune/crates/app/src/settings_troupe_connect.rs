@@ -95,6 +95,10 @@ pub struct TroupeConnectUi {
     /// The launch a cross-computer intent started: if it ends without a chat, its prompt goes
     /// back to a launcher here (`restorePromptOnAbort`).
     pub intent_launch_seq: Option<u64>,
+    /// The intent launch targets a repository whose project is not resolved yet: until the
+    /// ensure-repo reply names it, the launch's project id is only the fallback project's,
+    /// and an aborted launch must not put the prompt in that unrelated launcher.
+    pub intent_launch_repo_pending: bool,
     pub cross_host_intent: Option<CrossHostLaunchIntent>,
     pub switch_seq: u64,
     /// Send order of fleet reads (`ConnectControlAsk::Fleet`).
@@ -134,6 +138,7 @@ impl Default for TroupeConnectUi {
             waiting_workspace_launch: None,
             launch_source_project_id: None,
             intent_launch_seq: None,
+            intent_launch_repo_pending: false,
             cross_host_intent: None,
             switch_seq: 0,
             fleet_seq: 0,
@@ -428,6 +433,7 @@ impl State {
                             .launch_source_project_id
                             .as_deref()
                             == Some(reply.project_id.as_str());
+                        self.troupe_connect.intent_launch_repo_pending = false;
                         if let Some(launch) = self.composer.launching.as_mut() {
                             launch.project_id = reply.project_id.clone();
                             launch.cwd = reply.project_path.clone();

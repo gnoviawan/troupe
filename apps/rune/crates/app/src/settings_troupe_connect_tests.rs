@@ -1208,11 +1208,30 @@ fn a_cross_computer_launch_whose_repo_download_fails_puts_its_prompt_back() {
         }),
     );
     assert!(s.composer.launching.is_none());
-    assert_eq!(launcher_text(&s, "p-a"), "scaffold the API");
+    assert_eq!(
+        launcher_text(&s, "p-a"),
+        "",
+        "the fallback project is unrelated to the repository and keeps its launcher"
+    );
+    assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "scaffold the API");
     assert!(
         s.troupe_connect.model.composer_target_repo.is_none(),
         "a handed-over repo was never this computer's composer pick"
     );
+}
+
+#[test]
+fn an_expired_repository_launch_never_lands_in_the_fallback_project_launcher() {
+    let mut s = ready();
+    s.now = 200.0;
+    arrived_with(
+        &mut s,
+        intent_here("scaffold the API", Some(sample_repo("acme/new-service")), 120.0),
+    );
+    s.troupe_connect_cross_host_tick(200.0);
+    assert!(s.composer.launching.is_none(), "an expired launch starts nothing");
+    assert_eq!(launcher_text(&s, "p-a"), "");
+    assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "scaffold the API");
 }
 
 #[test]
