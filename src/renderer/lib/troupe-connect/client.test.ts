@@ -7,6 +7,7 @@ import {
   buildGithubOAuthStartUrl,
   ConnectApiError,
   DEFAULT_CONNECT_URL,
+  loadPersistedConnectSession,
   normalizeConnectServerUrl,
   savePersistedConnectSession,
   signOutFromConnect,
@@ -101,5 +102,27 @@ describe('signOutFromConnect', () => {
     const payload = JSON.stringify(logFrontendError.mock.calls[0])
     expect(payload).toContain('logout')
     expect(payload).not.toContain('tcs_secret_token')
+  })
+
+  it('gives up on a logout request that never answers', async () => {
+    savePersistedConnectSession({
+      connectUrl: SELF_HOSTED,
+      sessionToken: 'tcs_1',
+      issuerPublicSpki: '',
+      user: null
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+          })
+      )
+    )
+
+    await expect(signOutFromConnect(20)).resolves.toBeUndefined()
+    expect(loadPersistedConnectSession()).toBeNull()
+    expect(JSON.stringify(logFrontendError.mock.calls[0])).toContain('logout')
   })
 })
