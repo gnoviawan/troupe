@@ -145,6 +145,7 @@ fn the_phone_rename_tap_focuses_the_field_with_the_old_name() {
     assert_eq!(rt.state.snapshots.rename.text, "Beta");
     // The keys land in the field, not the page.
     rt.key(rune::KeyEvent { key: rune::Key::Text("!".into()), mods: rune::Mods::default() });
+    rt.frame(0.05);
     assert_eq!(rt.state.snapshots.rename.text, "Beta!");
 }
 
