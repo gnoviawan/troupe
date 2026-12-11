@@ -221,6 +221,62 @@ describe('SettingsLayout', () => {
     expect(screen.getByText('Font row')).toHaveAttribute('data-settings-target')
   })
 
+  it('waits for a row that mounts after its page loads, then marks it', () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextId = 1
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextId++
+      frames.set(id, cb)
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      frames.delete(id)
+    })
+    const runFrames = (): void => {
+      act(() => {
+        const pending = [...frames.entries()]
+        frames.clear()
+        for (const [, frame] of pending) frame(0)
+      })
+    }
+    function LatePages({ loaded }: { loaded: boolean }): React.JSX.Element {
+      return (
+        <>
+          <SettingsSection id="appearance">
+            <div id="setting-font">Font row</div>
+          </SettingsSection>
+          <SettingsSection id="shell">
+            {loaded && <div id="setting-shell">Shell row</div>}
+          </SettingsSection>
+        </>
+      )
+    }
+    const view = render(
+      <SettingsLayout title="Settings" categories={categories} searchIndex={searchIndex}>
+        <LatePages loaded={false} />
+      </SettingsLayout>
+    )
+
+    fireEvent.change(screen.getByRole('textbox', { name: /search settings/i }), {
+      target: { value: 'bash' }
+    })
+    fireEvent.click(within(nav()).getByRole('button', { name: /Default shell/ }))
+    runFrames()
+    runFrames()
+    expect(frames.size).toBe(1)
+
+    view.rerender(
+      <SettingsLayout title="Settings" categories={categories} searchIndex={searchIndex}>
+        <LatePages loaded />
+      </SettingsLayout>
+    )
+    runFrames()
+
+    expect(screen.getByText('Shell row')).toHaveAttribute('data-settings-target')
+    expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled()
+    expect(frames.size).toBe(0)
+  })
+
   it('cancels a pending jump when the layout unmounts', () => {
     const frames = new Map<number, FrameRequestCallback>()
     let nextId = 1
