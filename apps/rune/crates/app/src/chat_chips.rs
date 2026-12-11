@@ -28,11 +28,10 @@ pub(crate) struct SkillIndex {
 }
 
 impl SkillIndex {
-    /// Reused as is: a read went out, or a good one landed, under the TTL ago. A failed read is
-    /// never fresh, and neither is one whose reply a replaced host lost, so a later mount
-    /// retries them.
+    /// Reused as is: a read is out, or a good one landed under the TTL ago. A failed read is
+    /// never fresh, so a later mount retries it.
     fn fresh(&self, now: f64) -> bool {
-        now - self.fetched_at < INDEX_TTL_SECS && (self.loading || self.index.is_some())
+        self.loading || (self.index.is_some() && now - self.fetched_at < INDEX_TTL_SECS)
     }
 }
 
@@ -116,6 +115,15 @@ impl State {
         if let Some(host) = &mut self.host {
             host.fetch(path, crate::host::Fetch::SkillIndex(root));
         }
+    }
+
+    /// A new host drops the replies of the reads the old one had out: none is pending any
+    /// more, and every drawn chat mounts again on the new host.
+    pub(crate) fn skill_index_host_replaced(&mut self) {
+        for entry in self.chat.skill_index.values_mut() {
+            entry.loading = false;
+        }
+        self.chat.skill_index_shown.clear();
     }
 
     /// The skill index for `root` is in; a failed read leaves every chip static, as React's

@@ -107,17 +107,18 @@ fn a_note_chip_takes_its_notes_colour() {
 }
 
 #[test]
-fn a_read_whose_reply_never_comes_is_sent_again_after_the_ttl() {
+fn a_read_out_is_never_repeated_until_a_new_host_drops_it() {
     let mut rt = claude_chat();
     rt.state.host = Some(crate::host::Host::quiet());
     let start = rt.state.now;
     rt.state.chat_changes_tick();
     assert!(loading(&rt));
+    rt.state.now += INDEX_TTL_SECS + 1.0;
     show_chat_of_the_project(&mut rt, "chat-2");
     rt.state.chat_changes_tick();
-    assert_eq!(fetched_at(&rt), start, "a read still out is not repeated");
-    rt.state.now += INDEX_TTL_SECS + 1.0;
-    show_chat_of_the_project(&mut rt, "chat-3");
+    assert_eq!(fetched_at(&rt), start, "a slow read on the live host is not sent twice");
+    rt.state.skill_index_host_replaced();
     rt.state.chat_changes_tick();
-    assert_eq!(fetched_at(&rt), rt.state.now, "one lost with a replaced host is sent again");
+    assert_eq!(fetched_at(&rt), rt.state.now, "the new host reads it again for the drawn chat");
+    assert!(loading(&rt));
 }

@@ -332,6 +332,7 @@ impl State {
         self.chat.previews.borrow_mut().requeue_inflight();
         if self.host.is_some() {
             self.new_project_link_replaced();
+            self.skill_index_host_replaced();
         }
         self.host = Some(host);
         self.reset_host_probe();
