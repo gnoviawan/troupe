@@ -189,13 +189,16 @@ fn rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
     )
 }
 
-/// The title the host last stored for a chat being renamed, and whether it was the user's own
-/// (`localAlias`): what a refused rename puts back.
+/// The title the host last stored for a chat being renamed, and where it came from
+/// (`titleSource`, `local_alias` for the user's own): what a refused rename puts back.
 #[derive(Clone, Debug)]
 pub(crate) struct Confirmed {
     pub title: String,
-    pub alias: bool,
+    pub source: Option<String>,
 }
+
+/// `titleSource` of a title the user chose.
+const LOCAL_ALIAS: &str = "local_alias";
 
 impl State {
     /// The Recents sheet's row.
@@ -278,13 +281,16 @@ impl State {
         // Only the first request in a run remembers the title the host last stored, and
         // whether it was the user's own.
         let confirmed = self.phone.renaming.get(session_id).map_or_else(
-            || Confirmed { title: previous.to_owned(), alias: self.chats.get(session_id).is_some_and(Chat::is_local_alias) },
+            || Confirmed {
+                title: previous.to_owned(),
+                source: self.chats.get(session_id).and_then(|c| c.title_source.clone()),
+            },
             |(_, c)| c.clone(),
         );
         self.phone.renaming.insert(session_id.to_owned(), (seq, confirmed));
         // Provisionally the user's own, so a folded chain shows it at once (`localAlias`).
         self.set_chat_title(session_id, title);
-        self.set_local_alias(session_id, true);
+        self.set_title_source(session_id, Some(LOCAL_ALIAS.to_owned()));
         log::info!("[chat-rename] renaming a chat");
         self.call(
             WsRequestType::RenameSession,
@@ -313,10 +319,10 @@ impl State {
                     self.phone.renaming.remove(session_id);
                     // Always, even when unchanged: a list refresh may have landed in between.
                     self.set_chat_title(session_id, &canonical);
-                    self.set_local_alias(session_id, true);
+                    self.set_title_source(session_id, Some(LOCAL_ALIAS.to_owned()));
                 } else if let Some((_, confirmed)) = self.phone.renaming.get_mut(session_id) {
                     // A superseded stored rename is still the user's own title.
-                    *confirmed = Confirmed { title: canonical, alias: true };
+                    *confirmed = Confirmed { title: canonical, source: Some(LOCAL_ALIAS.to_owned()) };
                 }
             }
             Err(message) => {
@@ -324,16 +330,16 @@ impl State {
                 self.toast_error("Could not rename the chat. Try again.", "");
                 if newest && let Some((_, confirmed)) = self.phone.renaming.remove(session_id) {
                     self.set_chat_title(session_id, &confirmed.title);
-                    self.set_local_alias(session_id, confirmed.alias);
+                    self.set_title_source(session_id, confirmed.source);
                 }
             }
         }
     }
 
-    /// Marks the listed chat's title as the user's own (`titleSource: local_alias`) or not.
-    fn set_local_alias(&mut self, session_id: &str, alias: bool) {
+    /// Sets the listed chat's `titleSource` (`local_alias` marks the user's own title).
+    fn set_title_source(&mut self, session_id: &str, source: Option<String>) {
         if let Some(chat) = self.chats.list.iter_mut().find(|c| c.session_id == session_id) {
-            chat.title_source = alias.then(|| "local_alias".to_owned());
+            chat.title_source = source;
         }
     }
 

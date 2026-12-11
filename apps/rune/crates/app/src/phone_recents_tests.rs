@@ -514,6 +514,20 @@ fn an_edit_left_as_the_shown_title_renames_nothing_and_a_refusal_restores_the_st
 }
 
 #[test]
+fn a_refused_rename_puts_back_the_title_source_it_replaced() {
+    let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    if let Some(chat) = s.chats.list.iter_mut().find(|c| c.session_id == "c1") {
+        chat.title_source = Some("derived_first_message".into());
+    }
+    assert!(s.rename_chat("c1", "Untitled Chat 9", "Title c1", "Title c1"));
+    assert!(s.chats.get("c1").is_some_and(model::chats::Chat::is_local_alias), "pending: the user's own title");
+    s.chat_renamed("c1", s.phone.rename_seq, "Untitled Chat 9", Err("refused".into()));
+    let chat = s.chats.get("c1").expect("the chat");
+    assert_eq!(chat.title, "Title c1");
+    assert_eq!(chat.title_source.as_deref(), Some("derived_first_message"), "the source it had, not none");
+}
+
+#[test]
 fn an_older_failed_rename_never_undoes_a_newer_one() {
     let mut s = seeded(&[("q1", None, 1.0)], json!({}));
     assert!(s.rename_chat("q1", "One", "Title q1", "Title q1"));
