@@ -312,7 +312,7 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
         return None;
     };
     let html = move |s: &State, path: &str| s.html_preview_pane(t, path, phone);
-    let host = ui::editor::PreviewHost { phone, html: &html };
+    let host = ui::editor::PreviewHost { phone, html: &html, diagrams: Some(crate::editor_diagrams::hooks(s)) };
     ui::viewers::view(s, |s: &State| &s.viewers, |s: &mut State| &mut s.viewers, t, file_path)
         .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }

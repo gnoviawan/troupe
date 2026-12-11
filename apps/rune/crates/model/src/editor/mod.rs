@@ -19,6 +19,7 @@ pub mod images;
 pub mod markdown;
 pub mod media;
 pub mod outline;
+pub mod stats;
 
 /// A draft the record kept for a file.
 #[derive(Clone, Debug, PartialEq)]

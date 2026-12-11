@@ -161,6 +161,9 @@ mod device_trust_view;
 mod editor_autosave;
 #[cfg(test)]
 mod editor_autosave_tests;
+mod editor_diagrams;
+#[cfg(test)]
+mod editor_diagrams_tests;
 mod editor_host;
 #[cfg(test)]
 mod editor_host_tests;
