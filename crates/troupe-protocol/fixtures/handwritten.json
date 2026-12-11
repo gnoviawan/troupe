@@ -1842,7 +1842,8 @@
       "payload": {
         "repoFullName": "gnoviawan/troupe",
         "createWorktree": false
-      }
+      },
+      "command_id": "fixture-ensure-repo"
     }
   },
   {
