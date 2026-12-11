@@ -16,7 +16,7 @@ Troupe is a free, open-source desktop app for AI coding agents. Plan, review and
 [![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 
-[Getting Started](#-getting-started) · [Features](#-features) · [Documentation](#-documentation) · [Contributing](CONTRIBUTING.md) · [Report Bug](https://github.com/gnoviawan/troupe/issues/new?template=bug_report.md) · [Request Feature](https://github.com/gnoviawan/troupe/issues/new?template=feature_request.md)
+[Getting Started](#-getting-started) · [Features](#-features) · [Documentation](#-documentation) · [Contributing](CONTRIBUTING.md) · [Report Bug](https://github.com/gnoviawan/troupe/issues/new?template=bug_report.yml) · [Request Feature](https://github.com/gnoviawan/troupe/issues/new?template=feature_request.yml)
 
 </div>
 
@@ -414,7 +414,14 @@ Design and decisions: [`docs/ssh-native.md`](docs/ssh-native.md).
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) for details on our code of conduct and the process for submitting pull requests.
+Contributions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) for the development workflow and the process for submitting pull requests.
+
+Before you open a PR:
+
+- Target the `dev` branch.
+- Troupe is moving to Rune, a Rust client in `apps/rune/` that will replace the React renderer and the Tauri shell. A new feature or user-visible change ships in both clients. See [Moving to Rune](CONTRIBUTING.md#moving-to-rune).
+- Every PR needs a `Proof` section with evidence for each claim. See [Proof, not approval](CONTRIBUTING.md#proof-not-approval).
+- [`AGENTS.md`](AGENTS.md) holds the full repository rules.
 
 ## 📄 License
 
