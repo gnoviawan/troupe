@@ -118,6 +118,41 @@ export function getActiveRemoteHttpBase(): string | null {
   return current?.endpointBase ?? null
 }
 
+function strictConnectIssuerOrigin(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const url = new URL(raw)
+    if (url.username || url.password) return null
+    const loopback =
+      url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]'
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The stored Connect session token, only when `route` is a relay route on the
+ * same origin as the issuer that minted it. Saved hosts outlive account and
+ * issuer switches, so a relay on another issuer never receives the bearer.
+ */
+function connectBearerForRelay(route: ActiveRemoteRouteState): string | null {
+  if (route.route.kind !== 'relay') return null
+  const destination = normalizeRouteUrl(route.endpointBase)
+  if (!destination) return null
+  try {
+    const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { sessionToken?: unknown; connectUrl?: unknown }
+    if (typeof parsed.sessionToken !== 'string' || parsed.sessionToken.length === 0) return null
+    if (strictConnectIssuerOrigin(parsed.connectUrl) !== destination) return null
+    return parsed.sessionToken
+  } catch {
+    return null
+  }
+}
+
 /**
  * Build auth headers for an active remote host without ever leaking the page
  * origin's `termul.webAuthToken` across hosts. Relayed HTTP requests attach
@@ -130,19 +165,8 @@ export function getActiveRemoteAuthHeaders(
   const targetHostId = current?.hostId ?? fallbackHostId
   if (!targetHostId) return {}
   const headers: Record<string, string> = {}
-  if (current?.endpointBase.includes('/v1/relay/')) {
-    try {
-      const raw = globalThis.localStorage?.getItem(CONNECT_SESSION_STORAGE_KEY)
-      if (raw) {
-        const parsed = JSON.parse(raw) as { sessionToken?: unknown }
-        if (typeof parsed.sessionToken === 'string' && parsed.sessionToken.length > 0) {
-          headers[RELAY_CONNECT_AUTH_HEADER] = `Bearer ${parsed.sessionToken}`
-        }
-      }
-    } catch {
-      // localStorage unavailable or malformed
-    }
-  }
+  const bearer = current ? connectBearerForRelay(current) : null
+  if (bearer) headers[RELAY_CONNECT_AUTH_HEADER] = `Bearer ${bearer}`
   if (
     cachedDeviceSession &&
     cachedDeviceSession.hostId === targetHostId &&

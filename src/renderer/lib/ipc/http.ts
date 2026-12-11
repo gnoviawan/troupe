@@ -46,7 +46,7 @@ import {
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
 import { runCommand } from '../command-engine'
-import { deviceFetch } from '../device-session'
+import { awaitWithAbort, deviceFetch, SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 import { authHeader } from '../web-auth-token'
@@ -75,15 +75,23 @@ let inFlightDeviceSession: Promise<boolean> | null = null
  * instead; this path exists because relayed requests also carry the Connect
  * edge header and target the relay endpoint base, not the page origin.
  */
-async function mintActiveRemoteDeviceSession(): Promise<boolean> {
-  if (inFlightDeviceSession) return inFlightDeviceSession
+async function mintActiveRemoteDeviceSession(signal?: AbortSignal | null): Promise<boolean> {
+  if (inFlightDeviceSession) return awaitWithAbort(inFlightDeviceSession, signal)
   const remote = getActiveRemoteRoute()
   if (!remote) return false
   const targetHostId = remote.hostId
   const endpointBase = remote.endpointBase
   if (!targetHostId || !endpointBase) return false
 
-  inFlightDeviceSession = (async () => {
+  const controller = new AbortController()
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<boolean>((resolve) => {
+    deadline = setTimeout(() => {
+      controller.abort(new Error('Remote device session exchange timed out'))
+      resolve(false)
+    }, SESSION_EXCHANGE_TIMEOUT_MS)
+  })
+  const exchange = (async () => {
     try {
       const [{ loadDeviceCredential }, { signDeviceChallenge }] = await Promise.all([
         import('../device-credential-store'),
@@ -95,7 +103,8 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
       const relayHeaders = getActiveRemoteAuthHeaders()
       const challengeRes = await fetch(`${endpointBase}/api/auth/session/challenge`, {
         method: 'POST',
-        headers: relayHeaders
+        headers: relayHeaders,
+        signal: controller.signal
       })
       if (!challengeRes.ok) return false
       const challengeBody = (await challengeRes.json()) as {
@@ -125,7 +134,8 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
           publicSpki: record.publicSpki,
           signature,
           nonce: challengeBody.nonce
-        })
+        }),
+        signal: controller.signal
       })
       if (!sessionRes.ok) return false
       const sessionBody = (await sessionRes.json()) as {
@@ -133,15 +143,19 @@ async function mintActiveRemoteDeviceSession(): Promise<boolean> {
         expiresAt?: number
       }
       if (!sessionBody.session || typeof sessionBody.expiresAt !== 'number') return false
+      if (controller.signal.aborted) return false
       setActiveRemoteDeviceSession(targetHostId, sessionBody.session, sessionBody.expiresAt)
       return true
     } catch {
       return false
-    } finally {
-      inFlightDeviceSession = null
     }
   })()
-  return inFlightDeviceSession
+  const shared: Promise<boolean> = Promise.race([exchange, timedOut]).finally(() => {
+    clearTimeout(deadline)
+    if (inFlightDeviceSession === shared) inFlightDeviceSession = null
+  })
+  inFlightDeviceSession = shared
+  return awaitWithAbort(shared, signal)
 }
 
 /**
@@ -193,7 +207,7 @@ export async function fetchServerWithAuth(
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   if (res.status === 401) {
     clearActiveRemoteDeviceSession()
-    if (await mintActiveRemoteDeviceSession()) {
+    if (await mintActiveRemoteDeviceSession(signal)) {
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
     }
   }
