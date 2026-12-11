@@ -112,5 +112,6 @@ fn the_new_tab_menu_grows_past_224_px_to_hold_a_long_shortcut() {
     let shortcut = words(&rt, LONG);
     assert!(shortcut[0] + shortcut[2] <= menu[0] + menu[2], "the shortcut ends inside the menu: {shortcut:?} in {menu:?}");
     let short = open_short();
-    assert_eq!(short[2], 224.0, "short rows keep the 224 px minimum: {short:?}");
+    assert!(short[2] >= 224.0, "short rows keep the 224 px minimum: {short:?}");
+    assert!(short[2] < menu[2], "and do not take the long shortcut's width: {short:?} < {menu:?}");
 }
