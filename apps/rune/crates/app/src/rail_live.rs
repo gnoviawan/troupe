@@ -209,12 +209,10 @@ impl State {
 
     /// The row a menu or sheet acts on: the row its list rendered (React's `entry`), so a
     /// folded list's row reads the chain and an unfolded list's row reads its own session;
-    /// without one, the chat itself.
+    /// without one, the chat itself. A chat gone from the list has none, so its menu closes.
     pub(crate) fn listed_row<'a>(&'a self, session_id: &str, row: Option<&'a Chat>) -> Option<Cow<'a, Chat>> {
-        match row.filter(|r| r.session_id == session_id) {
-            Some(row) => Some(Cow::Borrowed(row)),
-            None => self.chats.get(session_id).map(Cow::Borrowed),
-        }
+        let listed = self.chats.get(session_id)?;
+        Some(Cow::Borrowed(row.filter(|r| r.session_id == session_id).unwrap_or(listed)))
     }
 
     /// The desktop chat menu's (and chat delete confirm's) row.

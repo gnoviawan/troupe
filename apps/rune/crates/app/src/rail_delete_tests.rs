@@ -297,3 +297,36 @@ fn an_index_reload_during_a_delete_the_host_refuses_keeps_the_row() {
     assert!(present(&rt, "rail-chat-q1"), "the refused delete keeps the row to retry from");
     assert!(rt.state.rail.deleting.is_empty());
 }
+
+#[test]
+fn the_delete_confirm_closes_once_its_chat_leaves_the_list() {
+    let mut rt = switched_quick_rows();
+    open_delete(&mut rt, "q0");
+    assert!(present(&rt, "confirm"));
+    // Another device deletes q0.
+    rt.update_if(|s, _| {
+        s.chats.list.retain(|c| c.session_id != "q0");
+        true
+    });
+    rt.frame(0.3);
+    assert!(rt.state.menu_row().is_none(), "a gone chat has no row to act on");
+    assert!(!present(&rt, "confirm"), "the confirm closed with its chat");
+}
+
+#[test]
+fn a_row_menu_closes_once_its_chat_leaves_the_list() {
+    let mut rt = switched_quick_rows();
+    let (x, y) = rt.find("rail-chat-q1").expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    let items = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item"))).count();
+    assert!(items(&rt) > 0, "the menu is open");
+    rt.update_if(|s, _| {
+        s.chats.list.retain(|c| c.session_id != "q1");
+        true
+    });
+    rt.frame(0.3);
+    assert_eq!(items(&rt), 0, "the menu closed with its chat");
+}

@@ -58,7 +58,7 @@ pub(crate) fn project_groups(s: &State, t: &'static Tokens, chats: Vec<&Chat>) -
 pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -> El {
     let c = &t.colors;
     let sheet_row = chat.clone();
-    let target = chat.session_id.clone();
+    let target = chat.clone();
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let now = ids::now_ms();
     let at = chat.created_at;
@@ -109,7 +109,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
 
 /// The row actions sheet.
 pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(chat) = s.recents_row() else {
+    let (Some(listed), Some(chat)) = (s.recents_row(), s.recents_sheet_row()) else {
         return;
     };
     let c = &t.colors;
@@ -136,13 +136,13 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
             s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Chat reference copied", Some(&copied));
         },
     ));
-    if let Some((tab, _)) = open_chat_tabs(s).into_iter().find(|(_, session)| *session == id) {
+    if let Some((tab, _)) = open_chat_tabs(s).into_iter().find(|(_, session)| chat.shows(session)) {
         rows.push(mobile::sheet_row(t, glyph("X"), "Close chat", false).key("recents-close").on_press(move |s: &mut State| {
             s.close(RECENTS);
             s.recents_close_chat(&tab);
         }));
     }
-    let (delete_id, delete_row) = (id.clone(), chat.clone().into_owned());
+    let (delete_id, delete_row) = (id.clone(), listed.into_owned());
     sheet(RECENTS, chat.label().to_owned(), s)
         .child(col().w_full().gap(0.0).items_stretch().children(rows))
         .child(el().w_full().h(0.5).fill(c.border).my(4.0))
@@ -194,10 +194,22 @@ impl State {
         self.listed_row(self.phone.chat.as_deref()?, self.phone.chat_row.as_ref())
     }
 
-    /// A row's press: an open chat's tab shows, any other chat opens; the drawer closes.
-    pub(crate) fn recents_open(&mut self, session_id: &str, open: bool) {
+    /// The sheet's row, a quick chat's title read from its newest session now (React's
+    /// `indexedActionsTitle`), so a rename here or on another device shows while it is open.
+    pub(crate) fn recents_sheet_row(&self) -> Option<Cow<'_, Chat>> {
+        let row = self.recents_row()?;
+        let live = row.is_quick().then(|| self.chats.get(&row.session_id)).flatten().map(|c| c.title.as_str());
+        Some(match live.filter(|title| !title.is_empty() && *title != row.title) {
+            Some(title) => Cow::Owned(Chat { title: title.to_owned(), ..row.into_owned() }),
+            None => row,
+        })
+    }
+
+    /// A row's press: the open tab on any session of the row's chat shows, any other chat
+    /// opens; the drawer closes.
+    pub(crate) fn recents_open(&mut self, row: &Chat, open: bool) {
         self.close(DRAWER);
-        if open && let Some((tab, _)) = open_chat_tabs(self).into_iter().find(|(_, s)| s == session_id) {
+        if open && let Some((tab, _)) = open_chat_tabs(self).into_iter().find(|(_, s)| row.shows(s)) {
             self.leave_quick_view("mobile-recents");
             self.route = crate::Route::Workspace;
             if let Some(leaf) = model::workspace::find_pane_containing_tab(self.workspace.root(), &tab) {
@@ -210,7 +222,7 @@ impl State {
             }
             return;
         }
-        self.open_chat(session_id);
+        self.open_chat(&row.session_id);
     }
 
     /// Close chat (`closePaneTab`): the tab goes as its ✕ would; the host stops the idle agent
@@ -233,7 +245,7 @@ impl State {
     /// sheet closing commits too, as React's field does on blur.
     pub(crate) fn recents_end_rename(&mut self, commit: bool) -> bool {
         let Some(edit) = self.phone.chat_rename.take() else { return false };
-        let Some(row) = self.recents_row().map(Cow::into_owned) else { return false };
+        let Some(row) = self.recents_sheet_row().map(Cow::into_owned) else { return false };
         commit && self.rename_quick_chat(&row.session_id, &edit.text, &row.title)
     }
 
