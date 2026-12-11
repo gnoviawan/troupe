@@ -2,14 +2,20 @@ import { PersistenceKeys } from '@shared/types/persistence.types'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { launchChat } from '@/components/agents/launcher/launch-chat'
+import type { ContentBlock } from '@/lib/acp-api'
 import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import {
   popPendingLaunchForActiveHost,
-  provisionGithubRepoForLaunch
+  provisionGithubRepoForLaunch,
+  resolveLaunchProject
 } from '@/lib/troupe-connect/launch-handoff'
-import { saveCrossHostLaunchIntent, useTroupeConnectStore } from '@/lib/troupe-connect/store'
+import {
+  isCrossHostLaunchIntentExpired,
+  saveCrossHostLaunchIntent,
+  useTroupeConnectStore
+} from '@/lib/troupe-connect/store'
 import { useWebAuthGateOk } from '@/lib/web-auth-gate'
 import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
@@ -51,7 +57,8 @@ export function useTroupeConnectBoot(): void {
 
     void (async () => {
       let placeholderId: string | null = null
-      let resolvedProjectId: string | null = activeProjectId
+      const fallbackProject = resolveLaunchProject(projects, activeProjectId)
+      let resolvedProjectId: string | null = fallbackProject?.projectId ?? null
 
       const restorePromptOnAbort = async (): Promise<void> => {
         const draft = (intent.displayPromptText ?? intent.promptText).trim()
@@ -61,6 +68,9 @@ export function useTroupeConnectBoot(): void {
             await persistenceApi.write(PersistenceKeys.lastLaunchDraft(resolvedProjectId), draft)
           } catch {
             // Ignore persistence write failures during recovery
+          }
+          if (useProjectStore.getState().activeProjectId !== resolvedProjectId) {
+            useProjectStore.getState().selectProject(resolvedProjectId)
           }
           const activePaneId = useWorkspaceStore.getState().activePaneId
           if (activePaneId) {
@@ -72,10 +82,15 @@ export function useTroupeConnectBoot(): void {
         }
       }
 
+      if (isCrossHostLaunchIntentExpired(intent)) {
+        await restorePromptOnAbort()
+        toast.error('The chat launch timed out and was not started. Your prompt was kept.')
+        return
+      }
+
       try {
-        let projectId = activeProjectId
-        let projectPath =
-          projects.find((p) => p.id === activeProjectId)?.path ?? projects[0]?.path ?? null
+        let projectId = fallbackProject?.projectId ?? null
+        let projectPath = fallbackProject?.projectPath ?? null
 
         if (intent.repoFullName) {
           const reply = await provisionGithubRepoForLaunch({
@@ -84,10 +99,6 @@ export function useTroupeConnectBoot(): void {
           })
           projectId = reply.projectId
           projectPath = reply.projectPath
-          resolvedProjectId = projectId
-        } else if (!projectId && projects[0]) {
-          projectId = projects[0].id
-          projectPath = projects[0].path ?? null
           resolvedProjectId = projectId
         }
 
@@ -112,12 +123,14 @@ export function useTroupeConnectBoot(): void {
           return
         }
 
-        const wireBlocks =
-          intent.promptText.trim().length > 0
+        const wireBlocks: ContentBlock[] = [
+          ...(intent.promptText.trim().length > 0
             ? [{ type: 'text' as const, text: intent.promptText }]
-            : []
+            : []),
+          ...(intent.contextBlocks ?? [])
+        ]
         const displaySource = intent.displayPromptText ?? intent.promptText
-        const displayBlocks =
+        const displayBlocks: ContentBlock[] =
           displaySource.trim().length > 0
             ? [{ type: 'text' as const, text: displaySource }]
             : wireBlocks
