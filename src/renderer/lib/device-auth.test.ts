@@ -158,3 +158,24 @@ it('pairs with a matching fingerprint and stores its host credential', async () 
   )
   vi.stubGlobal('location', undefined)
 })
+it('retries a failed enrollment write instead of losing the issued credential', async () => {
+  const auth = new DeviceAuth()
+  await auth.payload(challenge, 'legacy-secret')
+  vi.mocked(saveDeviceCredential).mockClear()
+  vi.mocked(saveDeviceCredential).mockRejectedValueOnce(new DOMException('aborted', 'AbortError'))
+  await expect(
+    auth.enrolled({ credential: 'device-secret', device: { id: 'server-device-1' } })
+  ).rejects.toThrow('aborted')
+
+  // The next handshake writes the memory record again.
+  const next = await auth.payload(challenge, 'legacy-secret', true)
+  expect(next.credential).toBe('device-secret')
+  expect(saveDeviceCredential).toHaveBeenCalledTimes(2)
+  expect(saveDeviceCredential).toHaveBeenLastCalledWith(
+    'host-a',
+    expect.objectContaining({ credential: 'device-secret', deviceId: 'server-device-1' })
+  )
+  // Once saved, later handshakes do not write again.
+  await auth.payload(challenge, 'legacy-secret', true)
+  expect(saveDeviceCredential).toHaveBeenCalledTimes(2)
+})

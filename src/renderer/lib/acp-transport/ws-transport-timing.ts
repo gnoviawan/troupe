@@ -64,7 +64,10 @@ const IMPORT_SESSION_TIMEOUT_MS = 150_000 // host: 60 s replay + 30 s agent clos
 const AGENT_SPAWN_TIMEOUT_MS = 150_000
 /** Host Antigravity usage check budget is 180 s, its agent start included. */
 const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 210_000
-/** Host Git clone budget is 180 s, plus checkout verification and project registration. */
+/**
+ * Host Git clone budget is 180 s after at most 30 s queued behind another
+ * ensure of the same repository, plus checkout verification and registration.
+ */
 const ENSURE_REPO_TIMEOUT_MS = 240_000
 
 const FIXED_REQUEST_TIMEOUTS_MS: Partial<Record<WsRequestType, number>> = {

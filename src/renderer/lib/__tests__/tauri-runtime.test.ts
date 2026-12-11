@@ -30,6 +30,7 @@ import { __resetActiveRemoteRouteForTesting, setActiveRemoteRoute } from '../act
 import {
   __resetServerCapabilityCache,
   getServerCapabilitySnapshot,
+  isStandaloneServer,
   primeServerCapability,
   retryServerRemotePolicy,
   serverAdmitsRemoteWrites,
@@ -358,6 +359,34 @@ describe('relay /health probe authentication (web branch)', () => {
       method: 'GET',
       headers: { 'X-Troupe-Connect-Authorization': 'Bearer tcs_abc' }
     })
+  })
+
+  it('drops every capability of the previous host when the route changes', async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse({
+        status: 'ok',
+        allowRemoteWrites: false,
+        caseInsensitivePaths: false,
+        standaloneServer: true,
+        remotePolicy: 'view-only'
+      })
+    )
+    primeServerCapability()
+    await flushMicrotasks()
+    expect(serverRemotePolicy()).toBe('view-only')
+    expect(serverPathsCaseInsensitive()).toBe(false)
+    expect(isStandaloneServer()).toBe(true)
+
+    mockFetch.mockReturnValue(new Promise(() => {}))
+    setActiveRemoteRoute({
+      hostId: 'host-2',
+      hostPublicSpki: 'spki',
+      route: { url: 'https://other.example', kind: 'direct' }
+    })
+    expect(serverRemotePolicy()).toBe('unresolved')
+    expect(serverPathsCaseInsensitive()).toBe(true)
+    expect(isStandaloneServer()).toBe(false)
+    expect(serverAdmitsRemoteWrites()).toBe(false)
   })
 
   it('keeps the same-origin /health probe unauthenticated', () => {

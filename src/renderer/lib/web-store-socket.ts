@@ -238,6 +238,10 @@ export class WebStoreSocket {
   async connect(): Promise<void> {
     const shared = await this.sharedCarrier()
     if (shared) return this.connectSharedCarrier(shared)
+    return this.connectOwnSocket()
+  }
+
+  private async connectOwnSocket(): Promise<void> {
     if (this.halted) throw this.halted
     const deviceHalt = this.activeDeviceHalt()
     if (deviceHalt) throw deviceHalt
@@ -273,11 +277,13 @@ export class WebStoreSocket {
   }
 
   async request<T>(type: WsRequestType, payload: unknown): Promise<T> {
+    // One carrier decision for dispatch: `connect()` would decide again, and a
+    // relay adopted in between would leave this request on an unopened socket.
     const shared = await this.sharedCarrier()
     if (shared?.callHostWs) {
       return shared.callHostWs<T>(type, (payload ?? {}) as Record<string, unknown>)
     }
-    await this.connect()
+    await this.connectOwnSocket()
     return new Promise<T>((resolve, reject) => {
       const id = randomUUID()
       const frame: WsRequest = { id, type, payload }

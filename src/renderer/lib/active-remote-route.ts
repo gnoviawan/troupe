@@ -34,6 +34,13 @@ export type RelayPlaintextHttp = 'unknown' | 'allowed' | 'refused'
 
 let current: ActiveRemoteRouteState | null = null
 let relayPlaintextHttp: RelayPlaintextHttp = 'unknown'
+let relayPlaintextHttpAtMs = 0
+/**
+ * How long an `allowed` verdict stands. The owner can turn E2EE-only on at any
+ * time without changing the endpoint, so a positive verdict is re-checked
+ * before it can admit plaintext workspace HTTP for long.
+ */
+export const RELAY_PLAINTEXT_ALLOWED_TTL_MS = 30_000
 let cachedDeviceSession: { hostId: string; bearer: string; expiresAtMs: number } | null = null
 const listeners = new Set<() => void>()
 
@@ -124,16 +131,48 @@ export function getActiveRemoteRoute(): ActiveRemoteRouteState | null {
   return current
 }
 
-export function getActiveRelayPlaintextHttp(): RelayPlaintextHttp {
-  return current?.route.kind === 'relay' ? relayPlaintextHttp : 'allowed'
+export function getActiveRelayPlaintextHttp(nowMs = Date.now()): RelayPlaintextHttp {
+  if (current?.route.kind !== 'relay') return 'allowed'
+  if (
+    relayPlaintextHttp === 'allowed' &&
+    nowMs - relayPlaintextHttpAtMs >= RELAY_PLAINTEXT_ALLOWED_TTL_MS
+  ) {
+    return 'unknown'
+  }
+  return relayPlaintextHttp
+}
+
+/** True while `route` is still the adopted route (same host and endpoint). */
+export function isActiveRemoteRoute(route: ActiveRemoteRouteState): boolean {
+  return (
+    current === route ||
+    (current !== null &&
+      current.hostId === route.hostId &&
+      current.endpointBase === route.endpointBase)
+  )
+}
+
+/**
+ * The Connect edge header for `route` alone, read from that route rather than
+ * whatever route is adopted when a slow exchange gets around to sending.
+ */
+export function getRemoteRouteConnectHeaders(
+  route: ActiveRemoteRouteState
+): Record<string, string> {
+  const bearer = connectBearerForRelay(route)
+  return bearer ? { [RELAY_CONNECT_AUTH_HEADER]: `Bearer ${bearer}` } : {}
 }
 
 /** Record the verdict for `endpointBase`; ignored once the route has moved on. */
 export function setActiveRelayPlaintextHttp(
   endpointBase: string,
-  verdict: Exclude<RelayPlaintextHttp, 'unknown'>
+  verdict: Exclude<RelayPlaintextHttp, 'unknown'>,
+  nowMs = Date.now()
 ): void {
-  if (current?.endpointBase === endpointBase) relayPlaintextHttp = verdict
+  if (current?.endpointBase === endpointBase) {
+    relayPlaintextHttp = verdict
+    relayPlaintextHttpAtMs = nowMs
+  }
   relayProbeBackoff.delete(endpointBase)
 }
 
@@ -226,6 +265,7 @@ export function getActiveRemoteWsUrl(subpath: '/ws' | '/terminal/ws'): string | 
 export function __resetActiveRemoteRouteForTesting(): void {
   current = null
   relayPlaintextHttp = 'unknown'
+  relayPlaintextHttpAtMs = 0
   cachedDeviceSession = null
   relayProbeBackoff.clear()
 }

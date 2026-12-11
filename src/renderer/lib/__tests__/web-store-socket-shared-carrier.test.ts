@@ -7,7 +7,7 @@ const { transport, hosted } = vi.hoisted(() => ({
     getAuthenticatedHostId: vi.fn(() => 'host-1' as string | null),
     getAuthenticatedDeviceId: vi.fn(() => 'server-device' as string | null)
   },
-  hosted: { value: false }
+  hosted: { value: false, sequence: [] as boolean[] }
 }))
 
 vi.mock('../acp-transport', () => ({
@@ -15,7 +15,7 @@ vi.mock('../acp-transport', () => ({
   resolveWsUrl: () => 'ws://page.test/ws'
 }))
 vi.mock('../troupe-connect/hosted-mode', () => ({
-  isHostedWebClient: () => hosted.value,
+  isHostedWebClient: () => hosted.sequence.shift() ?? hosted.value,
   isHostedFleetLobbyActive: () => false
 }))
 const getHost = vi.hoisted(() =>
@@ -41,6 +41,7 @@ const socketCtor = vi.fn()
 describe('WebStoreSocket shared ACP carrier', () => {
   beforeEach(() => {
     hosted.value = false
+    hosted.sequence = []
     __resetActiveRemoteRouteForTesting()
     transport.connect.mockClear()
     transport.callHostWs.mockClear()
@@ -110,6 +111,18 @@ describe('WebStoreSocket shared ACP carrier', () => {
     void socket.connect().catch(() => {})
     await vi.waitFor(() => expect(socketCtor).toHaveBeenCalled())
     expect(transport.connect).not.toHaveBeenCalled()
+    socket.close()
+  })
+
+  it('sends on its own socket when the shared carrier appears after the dispatch decision', async () => {
+    // The dispatch check sees no shared carrier; any later check would see one.
+    hosted.sequence = [false]
+    hosted.value = true
+    const socket = new WebStoreSocket()
+    void socket.request('store_read', { key: 'k' }).catch(() => {})
+    await vi.waitFor(() => expect(socketCtor).toHaveBeenCalled())
+    expect(transport.connect).not.toHaveBeenCalled()
+    expect(transport.callHostWs).not.toHaveBeenCalled()
     socket.close()
   })
 

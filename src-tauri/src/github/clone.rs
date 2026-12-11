@@ -26,6 +26,10 @@ pub use super::repo_list::list_accessible_repos;
 const PROJECT_COLORS: &[&str] = &["blue", "cyan", "green", "amber", "purple", "rose"];
 const CLONE_TIMEOUT: Duration = Duration::from_secs(180);
 const VERIFY_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest wait for another ensure of the same repository. Queueing plus the
+/// clone must stay inside the client's 240 s `projects.ensure_repo` timer, or
+/// the client drops the reply while the host keeps working.
+const INFLIGHT_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoIdentity {
@@ -42,7 +46,7 @@ impl RepoIdentity {
 static INFLIGHT_CLONES: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     OnceLock::new();
 
-fn inflight_lock(slug_lower: &str) -> Arc<tokio::sync::Mutex<()>> {
+pub(crate) fn inflight_lock(slug_lower: &str) -> Arc<tokio::sync::Mutex<()>> {
     let map = INFLIGHT_CLONES.get_or_init(|| Mutex::new(HashMap::new()));
     map.lock()
         .entry(slug_lower.to_string())
@@ -507,7 +511,18 @@ pub(crate) async fn ensure_github_repo_with_timeout(
     let slug = format!("{owner}/{repo}");
     let slug_lower = slug.to_ascii_lowercase();
     let lock = inflight_lock(&slug_lower);
-    let _guard = lock.lock().await;
+    let lock_wait = INFLIGHT_LOCK_WAIT.min(clone_timeout);
+    let Ok(_guard) = tokio::time::timeout(lock_wait, lock.lock()).await else {
+        log::warn!(
+            "ensure_github_repo: another ensure of {slug} still holds the lock after {}s",
+            lock_wait.as_secs()
+        );
+        return Err((
+            "CLONE_IN_PROGRESS".to_string(),
+            "This repository is still being set up by another request. Try again when it finishes."
+                .to_string(),
+        ));
+    };
 
     let mut existing_match = None;
     for candidate in host.registry.snapshot().projects {
