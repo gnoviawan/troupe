@@ -181,3 +181,34 @@ fn an_openable_chip_drops_its_static_tooltip() {
     let out = inline(t(), &shown, &hooks(&[("review", "/s/review/SKILL.md")]));
     assert_eq!(out.chips[0].help, None, "React drops the static tooltip when the chip opens: the button's own tooltip wins");
 }
+
+/// The user bubble (`rows.rs`: tinted, foreground body ink) with one chip, painted on the CPU.
+fn painted_bubble(pill: &Pill, _: &mut rune::Cx<Pill>) -> rune::El {
+    let t = t();
+    let Inline { text, spans, links, chips } = inline(t, &display(vec![pill.clone()]), &Hooks::<()>::default());
+    let bubble = crate::Bubble::new(text).spans(spans).links(links).chips(chips).variant(crate::BubbleVariant::Tinted).build(t);
+    rune::col().px(20.0).py(20.0).child(bubble.key("bubble"))
+}
+
+/// Red channel of every pixel: the termul dark primary (`#3b9eff`) never passes 0x3b, the
+/// foreground (`#e5e5e6`) sits at 0xe5.
+fn reds(pill: Pill) -> Vec<u8> {
+    let mut rt = rune::Runtime::new(pill, painted_bubble, (400.0, 120.0), rune::Env::new(true, 2.0));
+    rt.frame(1.0 / 60.0);
+    let pixels = rt.capture_subtree_pixels("bubble").expect("the bubble paints on the CPU");
+    pixels.rgba().chunks_exact(4).filter(|px| px[3] > 0).map(|px| px[0]).collect()
+}
+
+#[test]
+fn conversation_and_canvas_chip_icons_paint_in_primary() {
+    for pill in [
+        Pill::Conversation { title: "Earlier chat".into(), session_id: "s-2".into() },
+        Pill::Canvas { label: "Hero frame".into(), ids: vec!["12".into()] },
+    ] {
+        let name = pill.label();
+        let reds = reds(pill);
+        assert!(!reds.is_empty(), "{name}: the bubble paints");
+        let bright = reds.iter().filter(|r| **r > 0x80).count();
+        assert_eq!(bright, 0, "{name}: no pixel in the foreground ink; the chip's label and icon are both text-primary");
+    }
+}
