@@ -10,6 +10,7 @@ import { usePaneDnd } from '@/hooks/use-pane-dnd'
 import { isContextMenuKey, openContextMenuFrom } from '@/lib/context-menu-key'
 import { formatRailRelativeTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
+import { useAcpStore } from '@/stores/acp-store'
 import { useProjectChatsHidden } from '@/stores/shell-layout-store'
 import type { Project } from '@/types/project'
 import type { ChatCardData } from '../chat-cards'
@@ -25,6 +26,13 @@ import { type ChatRowMenuActions, useChatRowMenuActions } from '../use-chat-row-
 import { isOpenChatCard, useChatLiveState, useProjectChats } from '../use-project-chats'
 import { RailChatAgents, stackAgentIds } from './rail-agent-stack'
 import { RailChatMenu } from './rail-chat-menu'
+import {
+  isRenameKey,
+  RAIL_CHAT_ROW_ATTR,
+  type RailChatRename,
+  RailChatRenameField,
+  useRailChatRename
+} from './rail-chat-rename'
 import {
   RailChatGroup,
   RailChatIcon,
@@ -72,6 +80,8 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
   onDragChatEnd: () => void
   menuActions: Omit<ChatRowMenuActions, 'onDelete'>
   onRequestDelete: (entry: ProjectChatEntry) => void
+  /** Opens the row's inline rename field (menu "Rename" or F2). */
+  onRequestRename: (entry: ProjectChatEntry) => void
   onMenuOpenChange: (open: boolean) => void
 }
 
@@ -82,6 +92,7 @@ interface RailProjectChatRowProps extends React.ComponentPropsWithoutRef<'button
  * into a pane to open the chat there. Right-click, Shift+F10 or the "…"
  * button (shown on hover, in place of the trail) opens the chat row menu; the
  * pop out button beside it opens the chat in a window of its own (#2476).
+ * "Rename" in the menu, or F2 on the focused row, renames the chat in place.
  */
 function RailProjectChatRow({
   card,
@@ -93,6 +104,7 @@ function RailProjectChatRow({
   onDragChatEnd,
   menuActions,
   onRequestDelete,
+  onRequestRename,
   onMenuOpenChange,
   ...props
 }: RailProjectChatRowProps): React.JSX.Element {
@@ -109,6 +121,7 @@ function RailProjectChatRow({
       entry={entry}
       actions={menuActions}
       onRequestDelete={onRequestDelete}
+      onRename={onRequestRename}
       onOpenChange={onMenuOpenChange}
     >
       <RailChatRowFrame>
@@ -144,7 +157,13 @@ function RailProjectChatRow({
               if (endedAt !== null && performance.now() - endedAt < CLICK_AFTER_DRAG_MS) return
               onOpenChat(entry)
             }}
+            {...{ [RAIL_CHAT_ROW_ATTR]: entry.id }}
             onKeyDown={(event) => {
+              if (isRenameKey(event)) {
+                event.preventDefault()
+                onRequestRename(entry)
+                return
+              }
               // WebKit sends no contextmenu event for Shift+F10.
               if (!isContextMenuKey(event)) return
               event.preventDefault()
@@ -258,6 +277,11 @@ interface RailProjectChatsProps {
   onRequestDelete?: (entry: ProjectChatEntry) => void
   /** Peek only: a row menu opened or closed (the peek stays open meanwhile). */
   onChatMenuOpenChange?: (open: boolean) => void
+  /**
+   * Peek only: the owner's rename state, so a rename started in the peek
+   * keeps the peek open and outlives a peek re-render.
+   */
+  rename?: RailChatRename
 }
 
 /**
@@ -281,7 +305,8 @@ export function RailProjectChats({
   onChatDragStart,
   onChatDragEnd,
   onRequestDelete,
-  onChatMenuOpenChange
+  onChatMenuOpenChange,
+  rename: renameProp
 }: RailProjectChatsProps): React.JSX.Element | null {
   const collapsed = useRailCollapsed()
   const { cards, openChatId } = useProjectChats(project)
@@ -294,6 +319,20 @@ export function RailProjectChats({
   const groupRef = useRef<HTMLDivElement>(null)
   const requestDelete = onRequestDelete ?? setDeleteTarget
   const changeChatMenuOpen = onChatMenuOpenChange ?? setChatMenuOpen
+  // A folded chain's card shows its root's title; a refused rename puts back
+  // the title stored on the renamed (terminal) session itself.
+  const storedTitleOf = useCallback(
+    (id: string) => {
+      if (!cards.some((card) => card.entry.id === id)) return undefined
+      const stored = useAcpStore.getState().sessionIndex.find((entry) => entry.id === id)
+      return stored?.title ?? ''
+    },
+    [cards]
+  )
+  const ownRename = useRailChatRename(storedTitleOf)
+  const rename = renameProp ?? ownRename
+  // A collapsed row is a bare icon: its rename field shows in the peek.
+  const showRenameField = (id: string): boolean => rename.editingId === id && (!collapsed || peek)
   const { startChatDrag, dragPayload } = usePaneDnd()
   const [hoveredChatId, setHoveredChatId] = useState<string | null>(null)
   const [peekOpen, setPeekOpen] = useState(false)
@@ -371,30 +410,35 @@ export function RailProjectChats({
         {cards.map((card, index) => {
           const id = card.entry.id
           return (
-            <RailChatItem key={id} index={index}>
-              <RailProjectChatRow
-                card={card}
-                open={isOpenChatCard(card, openChatId)}
-                dragging={id === draggedChatId}
-                canDrag={isOpenProject}
-                onOpenChat={openChat}
-                onDragChat={dragChat}
-                onDragChatEnd={endDragChat}
-                menuActions={menuActions}
-                onRequestDelete={requestDelete}
-                onMenuOpenChange={changeChatMenuOpen}
-                data-highlighted={(peek && id === highlightedChatId) || undefined}
-                className={cn(
-                  peek &&
-                    'hover:bg-foreground/[0.06] group-hover/rail-chat:bg-foreground/[0.06] group-data-[state=open]/rail-chat:bg-foreground/[0.06] data-[highlighted]:bg-foreground/[0.06]'
-                )}
-                onPointerEnter={collapsed ? () => setHoveredChatId(id) : undefined}
-                onPointerLeave={
-                  collapsed
-                    ? () => setHoveredChatId((current) => (current === id ? null : current))
-                    : undefined
-                }
-              />
+            <RailChatItem key={id} index={index} keepShown={showRenameField(id)}>
+              {showRenameField(id) ? (
+                <RailChatRenameField id={id} title={card.entry.title} rename={rename} />
+              ) : (
+                <RailProjectChatRow
+                  card={card}
+                  open={isOpenChatCard(card, openChatId)}
+                  dragging={id === draggedChatId}
+                  canDrag={isOpenProject}
+                  onOpenChat={openChat}
+                  onDragChat={dragChat}
+                  onDragChatEnd={endDragChat}
+                  menuActions={menuActions}
+                  onRequestDelete={requestDelete}
+                  onRequestRename={rename.onStart}
+                  onMenuOpenChange={changeChatMenuOpen}
+                  data-highlighted={(peek && id === highlightedChatId) || undefined}
+                  className={cn(
+                    peek &&
+                      'hover:bg-foreground/[0.06] group-hover/rail-chat:bg-foreground/[0.06] group-data-[state=open]/rail-chat:bg-foreground/[0.06] data-[highlighted]:bg-foreground/[0.06]'
+                  )}
+                  onPointerEnter={collapsed ? () => setHoveredChatId(id) : undefined}
+                  onPointerLeave={
+                    collapsed
+                      ? () => setHoveredChatId((current) => (current === id ? null : current))
+                      : undefined
+                  }
+                />
+              )}
             </RailChatItem>
           )
         })}
@@ -413,7 +457,10 @@ export function RailProjectChats({
 
   return (
     <>
-      <RailHoverPanel open={peekOpen || chatMenuOpen} onOpenChange={setPeekOpen}>
+      <RailHoverPanel
+        open={peekOpen || chatMenuOpen || rename.editingId !== null}
+        onOpenChange={setPeekOpen}
+      >
         <RailHoverPanelTrigger asChild>{group}</RailHoverPanelTrigger>
         <RailHoverPanelContent
           alignOffset={PEEK_ALIGN_OFFSET}
@@ -438,6 +485,7 @@ export function RailProjectChats({
               onChatDragEnd={endPeekDrag}
               onRequestDelete={setDeleteTarget}
               onChatMenuOpenChange={setChatMenuOpen}
+              rename={rename}
             />
           </RailDensityProvider>
         </RailHoverPanelContent>

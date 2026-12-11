@@ -12,7 +12,7 @@ const openHistory = vi.fn()
 const deleteHistory = vi.fn()
 
 vi.mock('@/lib/acp-api', () => ({
-  acpRenameQuickChat: (...args: unknown[]) => rename(...args)
+  acpRenameChat: (...args: unknown[]) => rename(...args)
 }))
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))

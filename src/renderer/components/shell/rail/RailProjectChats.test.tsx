@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   openHistorySession: vi.fn(),
   deleteHistorySession: vi.fn(),
   logFrontendError: vi.fn(),
+  renameChat: vi.fn(),
+  toastError: vi.fn(),
   paneDnd: {
     startChatDrag: vi.fn(),
     dragPayload: null as { type: 'chat'; sessionId: string } | null
@@ -36,7 +38,11 @@ const render = (ui: React.ReactElement) => rtlRender(ui, { wrapper: TooltipProvi
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.logFrontendError }))
 vi.mock('@/hooks/use-pane-dnd', () => ({ usePaneDnd: () => mocks.paneDnd }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: mocks.toastError } }))
+vi.mock('@/lib/acp-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/acp-api')>()),
+  acpRenameChat: mocks.renameChat
+}))
 
 const project = {
   id: 'p1',
@@ -66,6 +72,7 @@ beforeEach(() => {
   mocks.paneDnd.dragPayload = null
   mocks.openHistorySession.mockResolvedValue(undefined)
   mocks.deleteHistorySession.mockResolvedValue(undefined)
+  mocks.renameChat.mockResolvedValue(undefined)
   resetShellLayoutStoreForTests()
   useShellLayoutStore.setState({ status: 'ready' })
   resetChatActivity()
@@ -314,6 +321,7 @@ describe('RailProjectChats row menu', () => {
       'Copy path',
       'Copy chat reference',
       'Copy chat ID',
+      'Rename',
       'Delete chat'
     ])
   })
@@ -363,6 +371,115 @@ describe('RailProjectChats row menu', () => {
     expect(mocks.logFrontendError).toHaveBeenCalledWith(
       expect.objectContaining({ message: expect.stringContaining('delete chat a') })
     )
+  })
+
+  it('renames the chat in place from the row menu: Enter stores the new title', async () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 1)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Chat a' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByRole('textbox', { name: 'Rename Chat a' })
+    expect(input).toHaveValue('Chat a')
+    fireEvent.change(input, { target: { value: '  Login fix  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(mocks.renameChat).toHaveBeenCalledWith('a', 'Login fix')
+    expect(mocks.renameChat).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Login fix' })).toBeInTheDocument()
+    expect(useAcpStore.getState().sessionIndex[0]?.title).toBe('Login fix')
+  })
+
+  it('opens the rename field with F2 on the row; Escape keeps the title', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 1)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'F2' })
+    const input = screen.getByRole('textbox', { name: 'Rename Chat a' })
+    fireEvent.change(input, { target: { value: 'Nope' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    fireEvent.blur(input)
+    expect(mocks.renameChat).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Chat a' })).toBeInTheDocument()
+  })
+
+  it('saves when the field loses focus, and a blank title changes nothing', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 1), entry('b', 2)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'F2' })
+    const blank = screen.getByRole('textbox', { name: 'Rename Chat a' })
+    fireEvent.change(blank, { target: { value: '   ' } })
+    fireEvent.blur(blank)
+    expect(mocks.renameChat).not.toHaveBeenCalled()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'F2' })
+    const input = screen.getByRole('textbox', { name: 'Rename Chat b' })
+    fireEvent.change(input, { target: { value: 'Notes' } })
+    fireEvent.blur(input)
+    expect(mocks.renameChat).toHaveBeenCalledWith('b', 'Notes')
+  })
+
+  it('puts the old title back and tells the user when the host refuses', async () => {
+    mocks.renameChat.mockRejectedValue(new Error('disk full'))
+    useAcpStore.setState({ sessionIndex: [entry('a', 1)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'F2' })
+    const input = screen.getByRole('textbox', { name: 'Rename Chat a' })
+    fireEvent.change(input, { target: { value: 'Login fix' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Chat a' })).toBeInTheDocument())
+    expect(mocks.toastError).toHaveBeenCalledWith('Could not rename the chat. Try again.')
+  })
+
+  it('puts focus back on the row after Enter, so F2 works again', async () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 1)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'F2' })
+    const input = screen.getByRole('textbox', { name: 'Rename Chat a' })
+    fireEvent.change(input, { target: { value: 'Renamed' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Renamed' }))
+    )
+  })
+
+  it('closes the field when its chat is deleted elsewhere', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 1), entry('b', 2)] })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'F2' })
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    act(() => useAcpStore.setState({ sessionIndex: [entry('b', 2)] }))
+    act(() => useAcpStore.setState({ sessionIndex: [entry('a', 1), entry('b', 2)] }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(mocks.renameChat).not.toHaveBeenCalled()
+  })
+
+  it('keeps a row past "Show more" on screen while it is renamed', () => {
+    useAcpStore.setState({
+      sessionIndex: Array.from({ length: 7 }, (_, i) => entry(`c${i}`, i))
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat c0' }), { key: 'F2' })
+    fireEvent.click(screen.getByRole('button', { name: 'Show less' }))
+    expect(screen.getByRole('textbox', { name: 'Rename Chat c0' })).toBeInTheDocument()
+  })
+
+  it('rolls a folded chain back to the title stored on the renamed session', async () => {
+    mocks.renameChat.mockRejectedValue(new Error('refused'))
+    useAcpStore.setState({
+      sessionIndex: [
+        { ...entry('root', 1), title: 'Plans' },
+        { ...entry('tip', 2), title: '', continuedFrom: 'root' } as never
+      ]
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    const row = rows()[0] as HTMLElement
+    fireEvent.keyDown(row, { key: 'F2' })
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'New name' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
+    const tip = useAcpStore.getState().sessionIndex.find((e) => e.id === 'tip')
+    await waitFor(() => expect(tip?.title ?? '').not.toBe('New name'))
+    expect(useAcpStore.getState().sessionIndex.find((e) => e.id === 'tip')?.title).toBe('')
   })
 
   it('keeps the chat when the confirm is cancelled', async () => {

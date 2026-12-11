@@ -623,3 +623,7 @@ impl State {
         self.config_to_live_agent.get(&key).and_then(Value::as_str).map(str::to_owned)
     }
 }
+
+#[cfg(test)]
+#[path = "warm_tests.rs"]
+mod tests;

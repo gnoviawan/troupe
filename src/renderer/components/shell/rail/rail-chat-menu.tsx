@@ -28,7 +28,7 @@ interface RailChatMenuProps {
   actions: Omit<ChatRowMenuActions, 'onDelete'>
   /** Opens the delete confirm. The menu never deletes by itself. */
   onRequestDelete: (entry: ProjectChatEntry) => void
-  /** Quick chats only: store a local alias. */
+  /** Project and quick chats: rename in place (a host local alias). Older chats have none. */
   onRename?: (entry: ProjectChatEntry) => void
   /**
    * A quick or older chat. It has no project pane, so "Open in split" and
@@ -44,8 +44,8 @@ interface RailChatMenuProps {
  * The right-click menu of a Rail chat row (Paper "Chat row menu"): reload,
  * split and open in a new window (browser clients only, #2476), then the
  * chat's folder (terminal, file manager, path), then its reference and id,
- * then Delete chat behind a confirm. A chat with no cwd keeps the folder
- * items, disabled.
+ * then Rename (project and quick chats) and Delete chat behind a confirm. A
+ * chat with no cwd keeps the folder items, disabled.
  */
 export function RailChatMenu({
   entry,

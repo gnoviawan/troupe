@@ -92,6 +92,17 @@ fn a_switch_chain_folds_to_its_newest_session() {
 }
 
 #[test]
+fn a_chosen_title_shows_even_when_it_reads_like_the_placeholder() {
+    let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
+        { "sessionId": "b", "projectId": "p", "title": "Untitled Chat 2", "titleSource": "local_alias", "continuedFrom": "a", "lastActivityAt": 30.0 },
+        { "sessionId": "a", "projectId": "p", "title": "Plans", "lastActivityAt": 20.0 }
+    ]))
+    .unwrap();
+    let rows = fold_chains(list.iter().collect(), |c| c.continued_from.clone());
+    assert_eq!(rows[0].title, "Untitled Chat 2", "the user's own title (`localAlias`)");
+}
+
+#[test]
 fn an_edge_to_an_unlisted_chat_leaves_the_row_alone() {
     let list: Vec<Chat> = serde_json::from_value(serde_json::json!([
         { "sessionId": "b", "projectId": "p", "title": "B", "continuedFrom": "gone", "lastActivityAt": 3.0 }

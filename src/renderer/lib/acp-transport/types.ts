@@ -571,7 +571,7 @@ export interface AcpTransport {
    * both leave no record.
    */
   deleteEmptySession?(sessionId: SessionId): Promise<EmptySessionDelete>
-  /** Quick-chat local rename. Sets the host `LocalAlias` title. */
+  /** Chat rename (project or quick). Sets the host `LocalAlias` title. */
   renameSession?(sessionId: SessionId, title: string): Promise<{ title?: string | null }>
   newSession(
     agentId: AgentId,

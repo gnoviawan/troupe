@@ -123,8 +123,8 @@ pub fn rename_field(t: &Tokens, edit: &TextEdit) -> El {
         })
 }
 
-/// A quick chat row's rename field (`ChatList`'s input): 30 px tall, inset 8 px, Return or
-/// focus leaving it saves, and Escape cancels.
+/// A chat row's rename field (`RailChatRenameField`), for project and quick chats: 30 px
+/// tall, inset 8 px, Return or focus leaving it saves, and Escape cancels.
 pub fn chat_rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
     let c = &t.colors;
     rune::el().w_full().px(8.0).child(
@@ -139,7 +139,7 @@ pub fn chat_rename_field(t: &Tokens, edit: &TextEdit, title: &str) -> El {
 }
 
 impl State {
-    /// `onBlur={() => onRenameSave(id)}` on the quick chat rename field: once the field has
+    /// `onBlur={() => onSave(id)}` on the chat rename field: once the field has
     /// held focus, focus anywhere else saves like Return. Escape and Return already closed the
     /// field, so they never reach here. True when it saved.
     pub(crate) fn chat_rename_blur_tick(&mut self, focused: Option<&str>) -> bool {
@@ -155,7 +155,7 @@ impl State {
             return false;
         }
         self.rail.rename_focused = false;
-        log::info!("[rail] the quick chat rename field lost focus; saving");
+        log::info!("[rail] the chat rename field lost focus; saving");
         self.save_rename();
         true
     }
@@ -182,6 +182,24 @@ impl State {
         self.close(NEW_GROUP);
     }
 
+    /// Opens a chat row's rename field holding `shown`, the title the row shows (a folded
+    /// chain shows its root's title, not its newest session's).
+    pub fn start_chat_rename(&mut self, session_id: &str, shown: &str, tx: &mut Tx) {
+        if self.chats.get(session_id).is_none() {
+            return;
+        }
+        log::info!("[chat-rename] rename field opened");
+        let mut edit = TextEdit::new(shown);
+        edit.anchor = 0;
+        edit.focus = shown.len();
+        self.rail.rename = Some(Rename { target: Paint::Chat(session_id.to_owned()), edit });
+        self.rail.rename_shown = Some(shown.to_owned());
+        self.rail.rename_focused = false;
+        // A collapsed rail draws the field in its chat peek.
+        self.open_peek_for_chat(session_id);
+        tx.focus_when_shown(RENAME_FIELD, false);
+    }
+
     /// Turns a row's name into the rename field, holding the current name.
     pub fn start_rename(&mut self, target: Paint, tx: &mut Tx) {
         let name = match &target {
@@ -206,6 +224,7 @@ impl State {
         edit.anchor = 0;
         edit.focus = name.len();
         self.rail.rename = Some(Rename { target, edit });
+        self.rail.rename_shown = None;
         self.rail.rename_focused = false;
         tx.focus_when_shown(RENAME_FIELD, false);
     }
@@ -214,11 +233,14 @@ impl State {
         let Some(Rename { target, edit }) = self.rail.rename.take() else {
             return;
         };
+        let shown = self.rail.rename_shown.take();
         if let Paint::Chat(id) = &target {
-            // `renameQuickChat`: trims, and a blank or unchanged title does nothing.
-            // `saveRename`: the previous title is the Quick row's, and that list is not folded.
+            // `renameChat`: trims, and a blank or unchanged title does nothing. `onSave`: a
+            // refusal goes back to the title stored on this session (`storedTitleOf`); an
+            // unchanged edit compares with the title the row showed.
             let previous = self.chats.get(id).map(|c| c.title.clone()).unwrap_or_default();
-            self.rename_quick_chat(id, &edit.text, &previous);
+            let shown = shown.unwrap_or_else(|| previous.clone());
+            self.rename_chat(id, &edit.text, &previous, &shown);
             return;
         }
         let name = edit.text.trim().to_owned();

@@ -1178,7 +1178,7 @@ impl State {
                     &title,
                     result
                         .as_ref()
-                        .map(|_| ())
+                        .map(|reply| reply.as_ref().and_then(|r| r.get("title")).and_then(Value::as_str).map(str::to_owned))
                         .map_err(|e| format!("{}: {}", e.code, e.message)),
                 );
             }
@@ -1265,8 +1265,13 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
+        let active = self.projects.store.active_project_id.clone();
         let out = projects::step(&mut self.projects, event, &mut Uuid);
         self.run(out.effects);
+        if self.projects.store.active_project_id != active {
+            // `useAcpAgents` runs again on a project switch.
+            self.sync_selected_agent();
+        }
         self.show_active_project();
         self.project_settings_check_target();
     }

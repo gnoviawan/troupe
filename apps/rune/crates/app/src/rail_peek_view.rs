@@ -96,6 +96,8 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
         boxed = boxed.child(dot);
     }
     let (hover_id, open_id, menu_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone());
+    // F2 on the focused icon renames the chat in the peek, as on the expanded row.
+    let rename = crate::rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let icon_row = square(t)
         .key(format!("rail-chat-{}", chat.session_id))
         .label(crate::rail_live_view::chat_label(chat, &facts))
@@ -108,6 +110,14 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
             } else if s.rail.hovered_chat.as_deref() == Some(&hover_id) {
                 s.rail.hovered_chat = None;
             }
+        })
+        .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            let Some((id, shown)) = rename.as_ref() else { return false };
+            if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
+                return false;
+            }
+            s.start_chat_rename(id, shown, tx);
+            true
         })
         .on_press(move |s: &mut State| {
             s.open_chat(&open_id);

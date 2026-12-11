@@ -146,3 +146,87 @@ fn a_failed_check_focuses_the_fields_own_control() {
     assert_eq!(focus_key(&question("tags", "multi-enum", None)), "elicitation-field-tags-0");
     assert_eq!(focus_key(&text("note", true)), "elicitation-field-note");
 }
+
+#[test]
+fn long_field_title_wraps_within_narrow_width() {
+    use model::acp;
+    use rune::{Cx, El, Env, Runtime, col};
+
+    use super::elicitation::Hooks;
+    use super::elicitation_questions::stepper;
+    use super::{Lenses, Reader};
+    use crate::overlay::root;
+
+    const LONG_TITLE: &str =
+        "Use the incremental workspace-scoped migration pipeline with automatic rollback checkpoints across sessions";
+
+    #[derive(Default)]
+    struct S {
+        acp: acp::State,
+        reader: Reader,
+        form: Form,
+    }
+
+    fn view(s: &S, _cx: &mut Cx<S>) -> El {
+        let t = theme::tokens("termul", true);
+        let layer = Vec::new();
+        let lenses = Lenses {
+            acp: |s: &S| &s.acp,
+            reader: |s: &S| &s.reader,
+            reader_mut: |s: &mut S| &mut s.reader,
+            step: |_, _| {},
+            stop_subagent: |_, _, _| {},
+            open_file: |_, _, _, _| {},
+            agent_glyph: |_, t, agent_id, _, name, size| {
+                crate::agent_icon::fallback_view_or_bot(
+                    t,
+                    crate::agent_icon::AgentIconInput { agent_id: Some(agent_id), name, ..crate::agent_icon::AgentIconInput::default() },
+                    size,
+                )
+            },
+            session_glyph: |_, t, session_id, size| {
+                crate::agent_icon::fallback_view(
+                    t,
+                    crate::agent_icon::AgentIconInput { agent_id: Some(session_id), ..crate::agent_icon::AgentIconInput::default() },
+                    size,
+                )
+            },
+            edit_message: |_, _, _, _| {},
+            can_retry: |_, _| false,
+            retry: |_, _| {},
+            worktree_card: |_, _, _| None,
+            select: |_, _, _| {},
+            note_flash: |_, _| None,
+            message_sheet: |_, _, _| {},
+            keeps_notes: |_, _| false,
+            has_selection: |_, _| false,
+            save_selection: |_, _| false,
+            exit_select: |_| {},
+        };
+        let hooks = Hooks {
+            toast: |_, _| {},
+            request_link: |_, _| {},
+            form: |s: &mut S, _| &mut s.form,
+        };
+        let mut q = question("scope", "enum", Some(LONG_TITLE));
+        q.description = Some("Choose a scope".into());
+        let shape = question_shape(&[q]).expect("question batch");
+        let card = stepper(t, "q-wrap", shape, None, false, &s.form, false, lenses, hooks);
+        root(col().w_full().padding(16.0).child(card), layer)
+    }
+
+    let mut rt = Runtime::new(S::default(), view, (360.0, 480.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+
+    let title_rect = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some(LONG_TITLE))
+        .expect("the long field title")
+        .rect;
+
+    assert!(
+        title_rect[0] + title_rect[2] <= 352.0 && title_rect[3] > 16.0,
+        "a long field title should wrap inside the stepper instead of running past its edge, got {title_rect:?}"
+    );
+}

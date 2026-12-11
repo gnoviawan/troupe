@@ -70,6 +70,10 @@ pub struct ChatHistoryIndexEntry {
     /// The chat whose agent started this one (`start_chat`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
+    /// `true` when the user chose the title (host `TitleSource::LocalAlias`), so
+    /// a folded chain shows it even when it reads like "Untitled Chat N".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_alias: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

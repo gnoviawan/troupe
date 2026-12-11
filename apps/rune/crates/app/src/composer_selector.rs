@@ -536,7 +536,7 @@ impl State {
         }
         log::info!("[composer] the launcher picked an agent");
         self.composer.picked = Some(config_id.to_owned());
-        self.sync_selected_agent();
+        self.launcher_selects(host, config_id);
         self.composer
             .selector
             .launcher_picks

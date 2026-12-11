@@ -473,7 +473,8 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
     if doc.load != Load::Ready {
         return Vec::new();
     }
-    if !doc.is_dirty() {
+    // Overwrite writes even a buffer put back to the last saved text: the disk holds other text.
+    if !overwrite && !doc.is_dirty() {
         return vec![Effect::Saved { path, clean: true }];
     }
     let content = doc.disk_text();

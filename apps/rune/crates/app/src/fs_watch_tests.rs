@@ -447,6 +447,7 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
     );
     s.now = 20.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
+    read_at_its_hash(&mut s, "/w/alpha/a.rs");
     s.editors.save("/w/alpha/a.rs");
     s.run_editor_effects();
     s.editor_fetched(
@@ -471,6 +472,11 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
     assert!(s.toasts.visible().iter().all(|t| t.id != id));
     let doc = &s.editors.docs.docs["/w/alpha/a.rs"];
     assert_eq!((doc.saving.as_deref(), doc.external_conflict), (Some("xdisk"), false));
+    assert_eq!(
+        s.editor_host.writes.iter().map(|(_, content, expected)| (content.as_str(), expected.is_some())).collect::<Vec<_>>(),
+        [("xdisk", true), ("xdisk", false)],
+        "the save carried the hash it was read at; Overwrite carries none"
+    );
 }
 
 #[test]
@@ -513,4 +519,34 @@ fn a_change_during_a_git_write_refreshes_git_once_the_write_settles() {
     s.sync_fs_watch();
     let paths: Vec<&str> = s.git.unsent.iter().map(|(_, req)| req.path.as_str()).collect();
     assert_eq!(paths, vec!["/git/status"], "{paths:?}");
+}
+
+/// `path` as read with the host's hash of "disk", so a save carries it as its precondition.
+fn read_at_its_hash(s: &mut State, path: &str) {
+    s.editors.docs.docs.get_mut(path).expect("open").hash = Some(model::editor::sha256_hex("disk"));
+}
+
+#[test]
+fn the_overwrite_button_on_the_refused_saves_toast_overwrites() {
+    let mut s = crate::tests::loaded();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    read_at_its_hash(&mut s, "/w/alpha/a.rs");
+    s.editors.save("/w/alpha/a.rs");
+    s.run_editor_effects();
+    s.editor_fetched(
+        crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
+        Err(client::http::HttpError::Refused { status: 409, code: "PRECONDITION_FAILED".into(), message: String::new() }),
+    );
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    let button = |rt: &rune::Runtime<State>| {
+        rt.elements().iter().find(|e| e.key.as_deref() == Some("cancel") && e.label.as_deref() == Some("Overwrite") && !e.exiting).map(|e| e.rect)
+    };
+    let [x, y, w, h] = button(&rt).expect("the notice draws its Overwrite button");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.05);
+    rt.frame(0.1);
+    assert_eq!(rt.state.editor_host.writes.last().map(|(_, c, e)| (c.as_str(), e.clone())), Some(("xdisk", None)));
+    assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "File changed externally"), "the notice closes");
 }

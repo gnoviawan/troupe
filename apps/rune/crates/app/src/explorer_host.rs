@@ -284,6 +284,14 @@ impl State {
             if self.editor_host.closing.remove(&path) {
                 self.editor_host.closing.insert(moved.clone());
             }
+            if self.editor_host.auto.writing.remove(&path) {
+                self.editor_host.auto.writing.insert(moved.clone());
+            }
+            if let Some(bulk) = &mut self.editor_host.bulk
+                && bulk.paths.remove(&path)
+            {
+                bulk.paths.insert(moved.clone());
+            }
             self.workspace.step(model::workspace::Event::RenameEditorTab(path, moved));
         }
         self.workspace.revision += 1;
@@ -301,6 +309,30 @@ impl State {
     }
 
     fn run_op(&mut self, op: Op) {
+        if let Op::Rename { from, to } = &op {
+            self.editor_host.renames.push(crate::editor_host::RenameHold::new(from, to));
+            self.send_renames();
+            return;
+        }
+        self.send_op(op);
+    }
+
+    /// Sends each rename on hold once no write at or under its path is in flight.
+    pub(crate) fn send_renames(&mut self) {
+        let mut ready = Vec::new();
+        for hold in &mut self.editor_host.renames {
+            let writing = self.editors.docs.docs.values().any(|doc| doc.saving.is_some() && under(&doc.path, &hold.from).is_some());
+            if !hold.sent && !writing {
+                hold.sent = true;
+                ready.push(Op::Rename { from: hold.from.clone(), to: hold.to.clone() });
+            }
+        }
+        for op in ready {
+            self.send_op(op);
+        }
+    }
+
+    fn send_op(&mut self, op: Op) {
         // A new file is written only where nothing is: the host refuses to replace one.
         let (path, body) = match &op {
             Op::Create { path, kind: Kind::File } => ("/fs/write", json!({ "path": path, "content": "", "expected": "absent" })),
@@ -316,7 +348,15 @@ impl State {
         let request = HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id };
         match &mut self.host {
             Some(host) => host.request(request, Fetch::ExplorerOp(op)),
-            None => self.explorer.step(Event::Done { op, result: Err("No server".into()) }),
+            None => {
+                if let Op::Rename { from, to } = &op {
+                    let (from, to) = (from.clone(), to.clone());
+                    self.explorer.step(Event::Done { op, result: Err("No server".into()) });
+                    self.rename_answered(&from, &to, false);
+                } else {
+                    self.explorer.step(Event::Done { op, result: Err("No server".into()) });
+                }
+            }
         }
     }
 
@@ -350,7 +390,17 @@ impl State {
                     HttpError::Refused { message, .. } => message,
                     other => other.to_string(),
                 });
+                let rename = match &op {
+                    Op::Rename { from, to } => Some((from.clone(), to.clone(), result.is_ok())),
+                    _ => None,
+                };
                 self.explorer.step(Event::Done { op, result });
+                if let Some((from, to, renamed)) = rename {
+                    // The open files follow the rename before the saves it held write.
+                    self.run_explorer_effects();
+                    self.rename_answered(&from, &to, renamed);
+                    return;
+                }
             }
             _ => return,
         }
@@ -370,7 +420,7 @@ impl State {
 }
 
 /// `path` at or under `dir`: what follows `dir` in it.
-fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+pub(crate) fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     let rest = path.strip_prefix(dir)?;
     (rest.is_empty() || rest.starts_with(['/', '\\'])).then_some(rest)
 }

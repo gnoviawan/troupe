@@ -79,8 +79,11 @@ pub struct RailUi {
     /// deletes the whole conversation; the desktop rail's quick and older rows delete only
     /// their own session.
     pub delete_from_recents: bool,
-    /// The quick chat rename field has held focus, so focus leaving it saves (`onBlur`).
+    /// The chat rename field has held focus, so focus leaving it saves (`onBlur`).
     pub rename_focused: bool,
+    /// The title the renamed chat's row showed when its field opened (a folded chain shows its
+    /// root's title): the field starts with it, and an unchanged edit renames nothing.
+    pub rename_shown: Option<String>,
     pub project_path: TextEdit,
     pub project_name: TextEdit,
     pub project_colour: Option<&'static str>,

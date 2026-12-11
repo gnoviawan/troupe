@@ -602,7 +602,8 @@ pub(crate) fn chat_list(s: &State, t: &'static Tokens, key: &str, chats: Vec<&Ch
     let mut out: Vec<El> = chats
         .iter()
         .enumerate()
-        .filter(|(i, _)| row_shown(*i, pinned, all))
+        // A row being renamed stays, past the limit too (React's `keepShown`).
+        .filter(|(i, chat)| row_shown(*i, pinned, all) || renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
         .map(|(i, chat)| chat_row(s, t, chat, Some(i) == pinned, peek))
         .collect();
     if hidden > 0 || all {
@@ -659,6 +660,8 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         || s.rail.chat.as_deref() == Some(&chat.session_id);
     // The menu acts on this row as the list rendered it (folded or not).
     let (hover_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
+    // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
+    let rename_id = rail_menus::can_rename(chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
         && s.rail.chat.as_deref() == Some(&chat.session_id);
     // The "More actions" button is always there for keyboards and screen readers; it shows,
@@ -748,6 +751,14 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
             } else if s.rail.hovered_chat.as_deref() == Some(&hover_id) {
                 s.rail.hovered_chat = None;
             }
+        })
+        .on_key(move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
+            let Some((id, shown)) = rename_id.as_ref() else { return false };
+            if key.key != rune::Key::Function(2) || key.mods != rune::Mods::default() {
+                return false;
+            }
+            s.start_chat_rename(id, shown, tx);
+            true
         })
         .on_press(move |s: &mut State| {
             s.open_chat(&open_id);

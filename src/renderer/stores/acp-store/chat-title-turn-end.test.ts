@@ -149,6 +149,25 @@ describe('mergeSessionIndexEntries protects the host title from a local placehol
     expect(merged.title).toBe('Renamed locally')
   })
 
+  it('takes a newer host title the user chose, even one that reads like a placeholder', () => {
+    const local = [indexEntry({ title: 'Old title', lastActivityAt: T0 })]
+    const host = [
+      indexEntry({ title: 'Untitled Chat 2', lastActivityAt: T0 + 1000, localAlias: true })
+    ]
+    const [merged] = mergeSessionIndexEntries(local, host, new Set(['s1']))
+    expect(merged.title).toBe('Untitled Chat 2')
+    expect(merged.localAlias).toBe(true)
+  })
+
+  it('keeps a newer local title the user chose over a host title', () => {
+    const local = [
+      indexEntry({ title: 'Untitled Chat 2', lastActivityAt: T0 + 1000, localAlias: true })
+    ]
+    const host = [indexEntry({ title: 'Fix the login bug', lastActivityAt: T0 })]
+    const [merged] = mergeSessionIndexEntries(local, host, new Set(['s1']))
+    expect(merged.title).toBe('Untitled Chat 2')
+  })
+
   it('keeps a newer local placeholder only when the host is also a placeholder', () => {
     const local = [indexEntry({ title: 'Untitled Chat 2', lastActivityAt: T0 + 1000 })]
     const host = [indexEntry({ title: 'Untitled Chat', lastActivityAt: T0 })]

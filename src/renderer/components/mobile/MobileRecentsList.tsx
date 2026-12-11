@@ -11,10 +11,10 @@ import { useChatLiveState } from '@/components/shell/use-project-chats'
 import { ChatRowTrail, type ProjectChatLiveState } from '@/components/sidebar/project-chat-row'
 import { Button } from '@/components/ui/button'
 import { useMobileTabActions } from '@/hooks/use-mobile-tab-actions'
-import { QUICK_CHATS_GROUP, quickSessions } from '@/lib/acp-history-persistence'
+import { olderChats, QUICK_CHATS_GROUP } from '@/lib/acp-history-persistence'
 import { copyChatReference } from '@/lib/chat-reference'
+import { renameChat } from '@/lib/chat-rename'
 import { logFrontendError } from '@/lib/log-api'
-import { renameQuickChat } from '@/lib/quick-chat-rename'
 import { formatChatCreatedTime } from '@/lib/relative-time'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
@@ -396,10 +396,15 @@ export function MobileRecentsList({
 }: MobileRecentsListProps): React.JSX.Element {
   const baseId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
-  const quickIds = useAcpStore(
-    useShallow((state) => quickSessions(state.sessionIndex).map((entry) => entry.id))
+  // Chats that take a rename: project and quick chats the host stores. Older
+  // (legacy no-project) chats are read-only.
+  const renamableIds = useAcpStore(
+    useShallow((state) => {
+      const older = new Set(olderChats(state.sessionIndex).map((entry) => entry.id))
+      return state.sessionIndex.filter((entry) => !older.has(entry.id)).map((entry) => entry.id)
+    })
   )
-  const quickIdSet = useMemo(() => new Set(quickIds), [quickIds])
+  const renamableIdSet = useMemo(() => new Set(renamableIds), [renamableIds])
   const quickOpenId = useQuickChatSessionId()
   // The phone's way to start a quick chat (the desktop Rail has its `+`).
   const newQuickChat = (): void => {
@@ -505,11 +510,11 @@ export function MobileRecentsList({
   )
 
   const [actionsTarget, setActionsTarget] = useState<ActionsTarget | null>(null)
-  // A quick chat's title now, not the one captured when the sheet opened: a
-  // rename in the sheet changes it while the sheet stays open. Other chats
+  // A renamable chat's title now, not the one captured when the sheet opened:
+  // a rename in the sheet changes it while the sheet stays open. Other chats
   // keep the title their row showed (an open chat's live title).
   const indexedActionsTitle = useAcpStore((state) =>
-    actionsTarget && quickIdSet.has(actionsTarget.entryId)
+    actionsTarget && renamableIdSet.has(actionsTarget.entryId)
       ? state.sessionIndex.find((entry) => entry.id === actionsTarget.entryId)?.title
       : undefined
   )
@@ -696,8 +701,8 @@ export function MobileRecentsList({
           }
         }}
         onRename={
-          actionsTarget && quickIdSet.has(actionsTarget.entryId)
-            ? (title) => renameQuickChat(actionsTarget.entryId, title, actionsTitle)
+          actionsTarget && renamableIdSet.has(actionsTarget.entryId)
+            ? (title) => renameChat(actionsTarget.entryId, title, actionsTitle)
             : undefined
         }
         onCloseChat={

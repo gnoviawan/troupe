@@ -236,13 +236,22 @@ The desktop app talks to the host through Tauri IPC, not these HTTP or WebSocket
 
 ## Rune web client preview
 
-The Rune web client is a wasm build of the new UI. It is experimental and off by default. While it is off, `/rune/` answers `404` and `/?ui=rune` loads the React client as usual. Nothing is embedded in the binary yet, so the operator builds the bundle and names its directory:
+The Rune web client is a wasm build of the new UI. It is experimental. React stays the default client on every device.
+
+The desktop app and the standalone `troupe-server` embed the Rune bundle in nightly builds and in stable builds from 0.7.0, so they serve it at `/rune/` without any setting. The `troupe-server` packed in the Rune archives does not embed it. On that server the client is off unless the operator builds the bundle and names its directory:
 
 ```bash
-troupe-server --experimental-rune-client --rune-web-dir /path/to/rune-web
+troupe-server --rune-web-dir /path/to/rune-web
 ```
 
-`TROUPE_EXPERIMENTAL_RUNE_CLIENT=true` and `TROUPE_RUNE_WEB_DIR` do the same. The server then serves that directory at `/rune/` (`*_bg.wasm` as `application/wasm`) and redirects `/?ui=rune` there. Either setting alone leaves the client off and logs a startup warning. The desktop shared-live server never serves it.
+`TROUPE_RUNE_WEB_DIR` does the same. A named directory takes priority over an embedded bundle. To turn the client off on a server that embeds the bundle, set `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` (or `0`). `--experimental-rune-client` overrides that. The server logs a startup warning when a bundle directory is set but `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns the client off, and when `--experimental-rune-client` is on with no embedded bundle and no directory. It does not check that the named directory exists, so a wrong path leaves the client on while `/rune/` answers `404`. Check the path yourself. While the client is off, `/rune/` answers `404`, `/?ui=rune` loads the React client, and `/health` reports `runeClient: false`.
+
+When the client is on, each device picks its own client:
+
+- In the React client, **Settings** > **Experimental** has **Try the Rune client**. It opens `/?ui=rune`, which sets the `troupe_ui` cookie and redirects to `/rune/`. While the cookie is set, `/` redirects that device to `/rune/`.
+- In Rune, **Settings** > **Experimental** and **Settings** > **About** have **Switch back to the classic client**, and so does the command palette. It opens `/?ui=react`, which clears the cookie and loads React.
+
+The choice lives only in that browser's cookie, not in synced settings, so other devices keep their own client. The cookie only picks which client loads. The auth token check is the same for both. The desktop remote-access host and the onboarded server use the same rules, so phones on remote access can reach `/rune/` when the build embeds the bundle.
 
 ## Run in Docker
 
