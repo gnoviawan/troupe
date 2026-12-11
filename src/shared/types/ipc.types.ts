@@ -720,6 +720,8 @@ export interface RemoteStatus {
   /** Persisted selection and load failure are included in status replies. */
   tunnelMode?: TunnelMode | null
   tunnelConfigError?: string | null
+  /** Whether the Troupe Connect address can be selected, and why not. */
+  connectTunnel?: ConnectTunnelChoice | null
   running: boolean
   url: string | null
   port: number | null
@@ -742,6 +744,17 @@ export type TunnelMode =
   | { mode: 'quick' }
   | { mode: 'named'; tunnelId: string; credentialsFile: string; hostname: string }
   | { mode: 'external'; url: string }
+  /** Sent without fields: the host resolves the Troupe Connect address. */
+  | { mode: 'managed'; hostname?: string }
+
+export type ConnectTunnelUnavailable = 'not-linked' | 'e2ee-only' | 'not-provisioned'
+
+/** Non-secret Troupe Connect address state from the host's tunnel status. */
+export interface ConnectTunnelChoice {
+  available: boolean
+  hostname: string | null
+  unavailableReason: ConnectTunnelUnavailable | null
+}
 
 /** Options for starting the desktop-hosted shared-live server. */
 export interface RemoteServerStartOptions {

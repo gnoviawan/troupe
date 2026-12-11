@@ -14,15 +14,24 @@ pub enum TunnelMode {
         credentials_file: String,
         hostname: String,
     },
+    /// Clients request this mode without a token or hostname; the host
+    /// resolves both from the current Troupe Connect config.
     Managed {
-        #[serde(skip_serializing)]
+        #[serde(default, skip_serializing)]
         tunnel_token: String,
+        #[serde(default)]
         hostname: String,
     },
     External {
         url: String,
     },
 }
+
+#[path = "tunnel_connect.rs"]
+mod connect;
+pub use connect::ConnectTunnelChoice;
+#[cfg(test)]
+pub use connect::ConnectTunnelUnavailable;
 
 impl std::fmt::Debug for TunnelMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

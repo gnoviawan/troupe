@@ -178,3 +178,59 @@ it.each(['', 'https://invalid.example'])('rejects invalid named hostname %s', (h
   expect(screen.getByRole('alert').textContent).toBe('invalid named tunnel configuration')
   expect(onSave).not.toHaveBeenCalled()
 })
+
+describe('Troupe Connect address choice', () => {
+  const linked = {
+    available: true,
+    hostname: '0123456789abcdef.usetroupe.dev',
+    unavailableReason: null
+  } as const
+  it('lets a linked host on a saved Quick tunnel switch to the Connect address', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    render(
+      <TunnelAddressSettings saved={{ mode: 'quick' }} connectTunnel={linked} onSave={onSave} />
+    )
+    choose('managed')
+    expect(screen.getByText('https://0123456789abcdef.usetroupe.dev')).toBeTruthy()
+    expect(screen.getByText('This address stays the same across restarts')).toBeTruthy()
+    save()
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ mode: 'managed' }))
+  })
+  it('shows a saved Connect address as selected', () => {
+    render(
+      <TunnelAddressSettings
+        saved={{ mode: 'managed', hostname: linked.hostname }}
+        connectTunnel={linked}
+        onSave={vi.fn()}
+      />
+    )
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('managed')
+  })
+  it('hides the Connect choice without a nag line when the host is not linked', () => {
+    render(
+      <TunnelAddressSettings
+        connectTunnel={{ available: false, hostname: null, unavailableReason: 'not-linked' }}
+        onSave={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('option', { name: 'Troupe Connect address (stable)' })).toBeNull()
+    expect(screen.queryByText(/Troupe Connect/)).toBeNull()
+  })
+  it('keeps a saved Connect address selectable when the host reports no hostname', () => {
+    render(<TunnelAddressSettings saved={{ mode: 'managed' }} onSave={vi.fn()} />)
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('managed')
+  })
+  it.each([
+    ['e2ee-only', 'The Troupe Connect address is off while end-to-end encrypted relay only is on.'],
+    ['not-provisioned', 'Troupe Connect has not assigned this host an address yet.']
+  ] as const)('hides the Connect choice and says why when %s', (reason, copy) => {
+    render(
+      <TunnelAddressSettings
+        connectTunnel={{ available: false, hostname: null, unavailableReason: reason }}
+        onSave={vi.fn()}
+      />
+    )
+    expect(screen.queryByRole('option', { name: 'Troupe Connect address (stable)' })).toBeNull()
+    expect(screen.getByText(copy)).toBeTruthy()
+  })
+})

@@ -1,4 +1,8 @@
-import type { TunnelMode } from '@shared/types/ipc.types'
+import type {
+  ConnectTunnelChoice,
+  ConnectTunnelUnavailable,
+  TunnelMode
+} from '@shared/types/ipc.types'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -177,6 +181,12 @@ function ServerSectionInner(): React.JSX.Element {
 
 const QUICK_TUNNEL: TunnelMode = { mode: 'quick' }
 
+/** Why the Connect choice is hidden; an unlinked host says nothing, since Connect is opt-in. */
+export const CONNECT_TUNNEL_UNAVAILABLE: Partial<Record<ConnectTunnelUnavailable, string>> = {
+  'e2ee-only': 'The Troupe Connect address is off while end-to-end encrypted relay only is on.',
+  'not-provisioned': 'Troupe Connect has not assigned this host an address yet.'
+}
+
 export function TunnelAddressSettings({
   saved = QUICK_TUNNEL,
   loading = false,
@@ -184,10 +194,12 @@ export function TunnelAddressSettings({
   disabled = false,
   adminText = 'Turned off by your administrator',
   running = false,
+  connectTunnel = null,
   onSave,
   onRetry
 }: {
   saved?: TunnelMode
+  connectTunnel?: ConnectTunnelChoice | null
   loading?: boolean
   error?: string | null
   running?: boolean
@@ -225,7 +237,9 @@ export function TunnelAddressSettings({
         ? { mode, tunnelId, credentialsFile, hostname }
         : mode === 'external'
           ? { mode, url }
-          : { mode }
+          : mode === 'managed'
+            ? { mode }
+            : { mode: 'quick' }
     if (mode === 'external') {
       try {
         const parsed = new URL(url)
@@ -312,8 +326,20 @@ export function TunnelAddressSettings({
             <SelectItem value="quick">Quick tunnel</SelectItem>
             <SelectItem value="named">Named Cloudflare tunnel</SelectItem>
             <SelectItem value="external">Use my own URL</SelectItem>
+            {(connectTunnel?.available || mode === 'managed') && (
+              <SelectItem value="managed">Troupe Connect address (stable)</SelectItem>
+            )}
           </SelectContent>
         </Select>
+        {connectTunnel?.unavailableReason &&
+          CONNECT_TUNNEL_UNAVAILABLE[connectTunnel.unavailableReason] && (
+            <p className="text-xs text-muted-foreground">
+              {CONNECT_TUNNEL_UNAVAILABLE[connectTunnel.unavailableReason]}
+            </p>
+          )}
+        {mode === 'managed' && connectTunnel?.hostname && (
+          <p className="text-sm break-all">https://{connectTunnel.hostname}</p>
+        )}
         {mode === 'named' && (
           <>
             <Label htmlFor="tunnel-id">Tunnel ID</Label>
