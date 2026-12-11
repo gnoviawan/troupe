@@ -20,6 +20,11 @@ use crate::host::Fetch;
 /// 300 ms change debounce.
 const DRAFT_DEBOUNCE: f64 = 0.3;
 
+/// The unsaved-changes dialog's Save failed (`use-editor-tab-close.ts`).
+pub(crate) const DIALOG_SAVE_FAILED: &str = "Failed to save file. Changes were not discarded.";
+/// Bulk close's Save & Close failed (`use-bulk-tab-close.ts`).
+pub(crate) const BULK_SAVE_FAILED: &str = "Failed to save file. No tabs were closed.";
+
 /// One bulk close's saves on the wire. The token is the workspace dialog's token: a late
 /// completion from a project the user already left must not resolve the next project's dialog.
 pub(crate) struct BulkSave {
@@ -39,6 +44,9 @@ pub struct EditorHost {
     pub(crate) auto: crate::editor_autosave::AutoSave,
     /// Explorer renames on hold or on the wire (`renamesInFlight`).
     pub(crate) renames: Vec<RenameHold>,
+    /// Files whose write in flight is the "File changed externally" toast's Overwrite, which
+    /// toasts nothing (`overwriteFile` has no toast of its own).
+    pub(crate) overwriting: BTreeSet<String>,
     /// Every write sent: its path, text and precondition.
     #[cfg(test)]
     pub(crate) writes: Vec<(String, String, Option<String>)>,
@@ -51,17 +59,19 @@ pub struct EditorHost {
 pub(crate) struct RenameHold {
     pub(crate) from: String,
     pub(crate) to: String,
+    /// The project the rename was asked in: its open files follow the rename.
+    pub(crate) project: String,
     pub(crate) sent: bool,
-    /// The files whose write waits, by their path before the rename.
-    held: std::collections::BTreeMap<String, Held>,
+    /// The files whose write waits, by the project that asked for it and the file's path
+    /// before the rename. Only a close in that project drops it, and two projects with the
+    /// same file open each keep their own.
+    held: std::collections::BTreeMap<(String, String), Held>,
 }
 
 /// A write waiting for a rename. An Overwrite or a user save stays one when a later save of
 /// the same file is held too.
 #[derive(Default)]
 struct Held {
-    /// The project that asked for the write: only a close in that project drops it.
-    project: String,
     overwrite: bool,
     asked: bool,
     /// The last held write, sent as is when the file's tab closed meanwhile.
@@ -70,8 +80,15 @@ struct Held {
 }
 
 impl RenameHold {
-    pub(crate) fn new(from: &str, to: &str) -> Self {
-        Self { from: from.to_owned(), to: to.to_owned(), sent: false, held: std::collections::BTreeMap::new() }
+    pub(crate) fn new(from: &str, to: &str, project: &str) -> Self {
+        Self { from: from.to_owned(), to: to.to_owned(), project: project.to_owned(), sent: false, held: std::collections::BTreeMap::new() }
+    }
+}
+
+impl EditorHost {
+    /// The open files of `project` whose save a rename holds.
+    pub(crate) fn held_in(&self, project: &str) -> BTreeSet<String> {
+        self.renames.iter().flat_map(|hold| hold.held.keys()).filter(|(p, _)| p == project).map(|(_, path)| path.clone()).collect()
     }
 }
 
@@ -148,6 +165,7 @@ impl State {
         for path in gone {
             self.editors.close(&path);
             self.editor_host.drafted.remove(&path);
+            self.editor_host.overwriting.remove(&path);
         }
         let gone: Vec<String> = self.viewers.files.keys().filter(|p| !shown.contains(*p)).cloned().collect();
         for path in gone {
@@ -158,8 +176,10 @@ impl State {
     }
 
     pub(crate) fn run_editor_effects(&mut self) {
+        // A save the user asked for owns its toast, over an auto save's or Overwrite's silence.
         for path in std::mem::take(&mut self.editors.asked) {
             self.editor_host.auto.writing.remove(&path);
+            self.editor_host.overwriting.remove(&path);
         }
         // An effect may ask for more (a tab waiting to close saves again).
         while !self.editors.effects.is_empty() {
@@ -176,18 +196,20 @@ impl State {
             return;
         };
         let hold = self.editor_host.renames.remove(at);
-        for (path, held) in hold.held {
+        let visible = self.workspace.store.active_project_id.clone();
+        for ((project, path), held) in hold.held {
             let path = match crate::explorer_host::under(&path, from) {
                 Some(rest) if renamed => format!("{to}{rest}"),
                 _ => path,
             };
+            if project != visible || !self.editors.docs.docs.contains_key(&path) {
+                // Its project was left: the write goes as one already sent would have, even
+                // when the project on screen has the same file open.
+                self.write_file(project, path, held.content, held.expected, held.asked);
+                continue;
+            }
             if held.asked {
                 self.editor_host.auto.writing.remove(&path);
-            }
-            if !self.editors.docs.docs.contains_key(&path) {
-                // Its project was left: the write goes as one already sent would have.
-                self.editors.effects.push(Effect::Write { path, content: held.content, expected: held.expected });
-                continue;
             }
             let event = if held.overwrite { Event::Overwrite { path } } else { Event::Save { path } };
             self.editors.step(event);
@@ -201,9 +223,9 @@ impl State {
     /// still write, even when another project closes the same path.
     fn drop_closed_saves(&mut self) {
         for closed in std::mem::take(&mut self.workspace.closed_files) {
+            let key = (closed.project, closed.path);
             for hold in &mut self.editor_host.renames {
-                if hold.held.get(&closed.path).is_some_and(|held| held.project == closed.project) {
-                    hold.held.remove(&closed.path);
+                if hold.held.remove(&key).is_some() {
                     log::info!("[editor] a save held by a rename was dropped: its file was closed");
                 }
             }
@@ -223,31 +245,7 @@ impl State {
                 Effect::Write { path, content, expected } => {
                     let asked = !self.editor_host.auto.writing.contains(&path);
                     let project = self.workspace.store.active_project_id.clone();
-                    if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
-                        log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
-                        if let Some(doc) = self.editors.docs.docs.get_mut(&path) {
-                            doc.saving = None;
-                        }
-                        let held = hold.held.entry(path).or_default();
-                        held.project = project;
-                        held.overwrite |= expected.is_none();
-                        held.asked |= asked;
-                        held.content = content;
-                        held.expected = if held.overwrite { None } else { expected };
-                        continue;
-                    }
-                    #[cfg(test)]
-                    self.editor_host.writes.push((path.clone(), content.clone(), expected.clone()));
-                    self.note_self_save(&path);
-                    let mut body = json!({ "path": path, "content": content });
-                    if let Some(hash) = expected {
-                        body["expected"] = json!({ "sha256": hash });
-                    }
-                    let command_id = Some(self.workspace.ids().next_id());
-                    let request = HttpRequest { method: Method::Post, path: "/fs/write".into(), body: Some(body), command_id };
-                    if let Some(host) = &mut self.host {
-                        host.request(request, Fetch::FileWrite { path, content });
-                    }
+                    self.write_file(project, path, content, expected, asked);
                 }
                 Effect::ReadBack { path, content } => {
                     let url = format!("/fs/read?path={}", ui::composer::encode_query(&path));
@@ -256,10 +254,17 @@ impl State {
                         None => self.editors.step(Event::ReadBack { path, content, disk: None }),
                     }
                 }
-                Effect::Saved { path, clean } => {
-                    self.note_self_save(&path);
+                Effect::Saved { path, clean, wrote } => {
+                    if wrote {
+                        self.note_self_save(&path);
+                    }
                     self.editor_images_forget(&path);
-                    if !self.auto_save_landed(&path) {
+                    let auto = self.auto_save_landed(&path);
+                    let overwrite = self.editor_host.overwriting.remove(&path);
+                    // The unsaved-changes dialog and bulk close save without a toast of their own.
+                    let closing = self.editor_host.closing.contains(&path)
+                        || self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
+                    if !auto && !overwrite && !closing {
                         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                         self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
                     }
@@ -293,15 +298,27 @@ impl State {
                     }
                 }
                 Effect::SaveFailed { path, .. } => {
-                    if !self.auto_save_failed(&path) {
-                        let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-                        self.toast_error(&format!("Failed to save {name}"), "");
-                    }
-                    self.editor_host.closing.remove(&path);
-                    if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
-                        && let Some(bulk) = self.editor_host.bulk.take()
-                    {
-                        self.workspace.bulk_close_failed(bulk.token);
+                    let auto = self.auto_save_failed(&path);
+                    let overwrite = self.editor_host.overwriting.remove(&path);
+                    let closing = self.editor_host.closing.remove(&path);
+                    let bulk = match self.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
+                        Some(bulk) => {
+                            self.workspace.bulk_close_failed(bulk.token);
+                            true
+                        }
+                        None => false,
+                    };
+                    let message = if auto || overwrite {
+                        None
+                    } else if closing {
+                        Some(DIALOG_SAVE_FAILED.to_owned())
+                    } else if bulk {
+                        Some(BULK_SAVE_FAILED.to_owned())
+                    } else {
+                        Some(format!("Failed to save {}", path.rsplit(['/', '\\']).next().unwrap_or(&path)))
+                    };
+                    if let Some(message) = message {
+                        self.toast_error(&message, "");
                     }
                 }
                 Effect::ExternalChange { path } => {
@@ -320,6 +337,37 @@ impl State {
                     Level::Info => log::info!("[editor] {message}"),
                 },
             }
+        }
+    }
+
+    /// Sends a write `project` asked for, or holds it while a rename moves its file. `asked`:
+    /// the user asked for it, so it toasts.
+    fn write_file(&mut self, project: String, path: String, content: String, expected: Option<String>, asked: bool) {
+        if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
+            log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
+            if let Some(doc) = self.editors.docs.docs.get_mut(&path)
+                && project == self.workspace.store.active_project_id
+            {
+                doc.saving = None;
+            }
+            let held = hold.held.entry((project, path)).or_default();
+            held.overwrite |= expected.is_none();
+            held.asked |= asked;
+            held.content = content;
+            held.expected = if held.overwrite { None } else { expected };
+            return;
+        }
+        #[cfg(test)]
+        self.editor_host.writes.push((path.clone(), content.clone(), expected.clone()));
+        self.note_self_save(&path);
+        let mut body = json!({ "path": path, "content": content });
+        if let Some(hash) = expected {
+            body["expected"] = json!({ "sha256": hash });
+        }
+        let command_id = Some(self.workspace.ids().next_id());
+        let request = HttpRequest { method: Method::Post, path: "/fs/write".into(), body: Some(body), command_id };
+        if let Some(host) = &mut self.host {
+            host.request(request, Fetch::FileWrite { path, content });
         }
     }
 
@@ -396,8 +444,8 @@ impl State {
             self.workspace.saved(&path);
         } else {
             self.editor_host.closing.remove(&path);
-            log::warn!("[editor] save and close: {path} has a draft but no open file to save it with");
-            self.toast_error("Save failed", "Open the file's tab and save it there");
+            log::warn!("[editor] save and close: a draft has no open file to save it with");
+            self.toast_error(DIALOG_SAVE_FAILED, "");
         }
         self.run_editor_effects();
     }

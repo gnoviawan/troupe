@@ -93,7 +93,7 @@ fn twenty_fixtures_open_walk_and_save_byte_for_byte() {
         let (k, m) = ctrl('s');
         key(&mut rt, &path, k, m);
         let doc = &rt.state.docs.docs[&path];
-        assert_eq!(rt.state.effects, [Effect::Saved { path: path.clone(), clean: true }], "{name}: nothing to write");
+        assert_eq!(rt.state.effects, [Effect::Saved { path: path.clone(), clean: true, wrote: false }], "{name}: nothing to write");
         assert_eq!(doc.disk_text().as_bytes(), bytes.as_slice(), "{name}: the buffer is the file's bytes");
     }
 }

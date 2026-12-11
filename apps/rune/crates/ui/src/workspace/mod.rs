@@ -234,6 +234,8 @@ pub struct Workspace {
     /// Don't Save) or already written, so a save that project still holds for one must not
     /// write. A project switch parks its files instead of closing them.
     pub closed_files: Vec<ClosedFile>,
+    /// Parked projects whose record changed off screen, for the app to write.
+    pub parked_changed: Vec<String>,
     /// Log lines the store produced, for the app to write.
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
@@ -265,6 +267,7 @@ impl Workspace {
             confirm_terminal: None,
             requests: Vec::new(),
             closed_files: Vec::new(),
+            parked_changed: Vec::new(),
             logs: Vec::new(),
             revision: 0,
             seen_active_tabs: BTreeMap::new(),
@@ -445,6 +448,56 @@ impl Workspace {
     fn close_file(&mut self, path: &str) {
         self.files.close(path);
         self.closed_files.push(ClosedFile { project: self.store.active_project_id.clone(), path: path.to_owned() });
+    }
+
+    /// The explorer deleted `path`: one of its editor tabs closes without asking, and the last
+    /// one closes the file (`closeFile`), so a save a rename still holds for it never writes.
+    pub fn close_deleted(&mut self, path: &str) {
+        if let Some(tab) = self.tab(&store::editor_tab_id(path)) {
+            self.close_now(None, &tab);
+        }
+    }
+
+    /// An explorer rename that answered after `project` was left: its parked tabs and open
+    /// files follow the rename (`renameOpenFile`); `moved` maps a path to where it went.
+    pub fn rename_parked(&mut self, project: &str, moved: impl Fn(&str) -> Option<String>) {
+        let Some(tree) = self.store.parked_trees.remove(project) else {
+            return;
+        };
+        let mut parked = store::State { active_project_id: project.to_owned(), parked_trees: BTreeMap::new(), tree };
+        let files = self.parked_files.entry(project.to_owned()).or_default();
+        let mut paths: Vec<String> = files.open.iter().map(|f| f.file_path.clone()).collect();
+        for leaf in store::leaves(&parked.tree.root) {
+            for tab in &leaf.tabs {
+                if let Tab::Editor { file_path, .. } = tab
+                    && !paths.contains(file_path)
+                {
+                    paths.push(file_path.clone());
+                }
+            }
+        }
+        for path in paths {
+            let Some(to) = moved(&path) else { continue };
+            files.open.retain(|f| f.file_path != to);
+            if let Some(file) = files.open.iter_mut().find(|f| f.file_path == path) {
+                file.file_path.clone_from(&to);
+            }
+            let out = store::step(&mut parked, Event::RenameEditorTab(path, to), self.ids.as_mut());
+            self.logs.extend(out.effects);
+        }
+        files.follow(&parked.tree);
+        self.store.parked_trees.insert(project.to_owned(), parked.tree);
+        if !self.parked_changed.iter().any(|p| p == project) {
+            self.parked_changed.push(project.to_owned());
+        }
+    }
+
+    /// The record of a parked project, as [`Self::record`] is the visible one's.
+    #[must_use]
+    pub fn parked_record(&self, project: &str) -> Option<Record> {
+        let tree = self.store.parked_trees.get(project)?;
+        let empty = Files::default();
+        Some(persistence::record(tree, self.parked_files.get(project).unwrap_or(&empty)))
     }
 
     /// The unsaved-changes dialog's Discard.

@@ -1422,6 +1422,11 @@ impl State {
         self.run(logs);
         // A request a handler made after this frame's poll began.
         self.run_workspace_requests();
+        for project_id in std::mem::take(&mut self.workspace.parked_changed) {
+            if let Some(record) = self.workspace.parked_record(&project_id) {
+                self.write_workspace_record(project_id, record);
+            }
+        }
         if self.workspace.revision == self.sync.persisted_revision {
             return;
         }
@@ -1432,6 +1437,10 @@ impl State {
         ) else {
             return;
         };
+        self.write_workspace_record(project_id, record);
+    }
+
+    fn write_workspace_record(&mut self, project_id: String, record: persistence::Record) {
         if self.sync.unwritable.contains(&project_id) {
             return;
         }

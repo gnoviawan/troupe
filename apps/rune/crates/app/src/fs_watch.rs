@@ -101,6 +101,7 @@ impl State {
         };
         self.toasts.dismiss(toast);
         log::info!("[fs-watch] overwrite {path}");
+        self.editor_host.overwriting.insert(path.clone());
         self.editors.step(model::editor::Event::Overwrite { path });
         self.run_editor_effects();
     }

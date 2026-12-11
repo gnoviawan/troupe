@@ -1059,10 +1059,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
+    // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
+    state.sync_editors();
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
-    state.sync_editors();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
