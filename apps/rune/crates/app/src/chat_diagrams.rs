@@ -31,9 +31,17 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
 /// The full-window diagram, when one is open.
 pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(zoomed) = s.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
+    let session = s.chat.diagram_session.clone();
     let hooks = Hooks::<State> {
         diagrams: Some(hooks(s, s.chat.diagram_session.as_deref())),
         on_download: Some(Rc::new(State::download_markdown_text)),
+        on_mermaid_download_menu: Some(Rc::new(move |s: &mut State, menu| {
+            if s.chat.mermaid_download.as_ref().is_some_and(|open| open.diagram.key == menu.key) {
+                s.chat.mermaid_download = None;
+            } else {
+                s.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: session.clone() });
+            }
+        })),
         ..Hooks::default()
     };
     ui::markdown::diagram_zoom(t, zoomed, &hooks, State::close_diagram_zoom, layer);
@@ -78,6 +86,9 @@ impl State {
     pub(crate) fn diagram_zoom_closed(&mut self) {
         self.chat.zoomed_diagram = None;
         self.chat.diagram_session = None;
+        if self.chat.mermaid_download.as_ref().is_some_and(|menu| menu.diagram.key == "diagram-zoom-download") {
+            self.chat.mermaid_download = None;
+        }
     }
 
     /// Each frame: the full-window diagram belongs to its chat's message, as the table does,

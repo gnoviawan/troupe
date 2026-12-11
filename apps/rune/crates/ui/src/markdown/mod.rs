@@ -58,7 +58,7 @@ pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
-pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_zoom, fullscreen_fit};
+pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_png, diagram_svg, diagram_zoom, fullscreen_fit};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
@@ -93,6 +93,8 @@ pub type Copied = Rc<dyn Fn(&str) -> bool>;
 pub type OnCopy<S> = Rc<dyn Fn(&mut S, &str, String, &mut rune::Tx)>;
 /// Opens a table Download menu anchored to its trigger.
 pub type OnTableDownloadMenu<S> = Rc<dyn Fn(&mut S, TableDownload)>;
+/// Opens a Mermaid Download menu anchored to its trigger.
+pub type OnMermaidDownloadMenu<S> = Rc<dyn Fn(&mut S, MermaidDownload)>;
 
 /// A text file a Markdown Download button saves (`downloadCodeFile`, the table downloads).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +116,14 @@ pub struct TableDownload {
     pub drawn: String,
 }
 
+/// The diagram whose Download menu is open: the trigger key it anchors to and its Mermaid
+/// source (`ye()`'s default `diagram` file name is the app's to choose a format for).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MermaidDownload {
+    pub key: String,
+    pub source: String,
+}
+
 /// What a reply's Markdown hands back to the app.
 pub struct Hooks<S> {
     pub on_link: OnLink<S>,
@@ -128,6 +138,8 @@ pub struct Hooks<S> {
     pub on_copy: Option<OnCopy<S>>,
     /// Opens the table Download format menu. Chat transcripts set it.
     pub on_table_download_menu: Option<OnTableDownloadMenu<S>>,
+    /// Opens the Mermaid Download format menu. Chat transcripts set it.
+    pub on_mermaid_download_menu: Option<OnMermaidDownloadMenu<S>>,
     pub images: Images,
     /// Link-chip lookup. Chat replies set it; Markdown outside chat leaves it None.
     pub link_chips: Option<LinkChips>,
@@ -189,6 +201,7 @@ impl<S> Clone for Hooks<S> {
             copied: self.copied.clone(),
             on_copy: self.on_copy.clone(),
             on_table_download_menu: self.on_table_download_menu.clone(),
+            on_mermaid_download_menu: self.on_mermaid_download_menu.clone(),
             images: self.images.clone(),
             link_chips: self.link_chips.clone(),
             link_scan: self.link_scan.clone(),
@@ -211,6 +224,7 @@ impl<S> Default for Hooks<S> {
             copied: None,
             on_copy: None,
             on_table_download_menu: None,
+            on_mermaid_download_menu: None,
             images: Rc::new(|_| None),
             link_chips: None,
             link_scan: None,
@@ -504,11 +518,16 @@ fn code_card<S: 'static>(
         .size(IconActionSize::Sm)
         .disabled(open)
         .build(t);
+    let trigger = format!("code-download-{parent_key}-{index}");
     let download = if open || source.is_empty() {
         download
+    } else if language == "mermaid" && hooks.on_mermaid_download_menu.is_some() {
+        let open_menu = hooks.on_mermaid_download_menu.clone().expect("checked above");
+        let menu = MermaidDownload { key: trigger, source: source.clone() };
+        download.key(menu.key.clone()).on_press(move |s: &mut S| open_menu(s, menu.clone()))
     } else if let Some(save) = hooks.on_download.clone() {
         let file = code_download(language, source.clone());
-        download.key(format!("code-download-{parent_key}-{index}")).on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
+        download.key(trigger).on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
     } else {
         download
     };

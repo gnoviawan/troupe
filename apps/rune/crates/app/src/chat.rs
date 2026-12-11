@@ -44,6 +44,14 @@ pub(crate) struct TableDownloadMenu {
     pub session: Option<String>,
 }
 
+/// The Mermaid Download menu the app has open: the diagram payload plus the chat whose button
+/// opened it, so a chat switch lets it go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MermaidDownloadMenu {
+    pub diagram: ui::markdown::MermaidDownload,
+    pub session: Option<String>,
+}
+
 /// The chat side of the app state.
 #[derive(Default)]
 pub struct ChatUi {
@@ -61,6 +69,8 @@ pub struct ChatUi {
     pub zoomed_table: Option<ui::markdown::ZoomedTable>,
     /// The table whose Download format menu is open.
     pub table_download: Option<TableDownloadMenu>,
+    /// The Mermaid diagram whose Download format menu is open.
+    pub mermaid_download: Option<MermaidDownloadMenu>,
     /// The image viewer, while it is open (`ImageGalleryLightbox`).
     pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
@@ -712,7 +722,7 @@ impl State {
     /// dirty frame (#2479).
     pub(crate) fn table_zoom_tick(&mut self) -> bool {
         let zoom_open = self.overlays.is_open(ui::markdown::TABLE_ZOOM);
-        if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() {
+        if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() && self.chat.mermaid_download.is_none() {
             return false;
         }
         let shown = self.shown_chat_session();
@@ -720,6 +730,11 @@ impl State {
         if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
             log::info!("[chat] table download menu closed: its chat is no longer shown");
             self.chat.table_download = None;
+            changed = true;
+        }
+        if self.chat.mermaid_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+            log::info!("[chat] diagram download menu closed: its chat is no longer shown");
+            self.chat.mermaid_download = None;
             changed = true;
         }
         if !zoom_open {
