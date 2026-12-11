@@ -410,12 +410,50 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
 /// Where a write to `resolved` lands. `resolve_request_path` keeps a dangling
 /// symlink leaf as is, but the write follows it (`precondition::resolve_symlink`),
 /// so containment and credential checks must see the link's target.
+///
+/// The link target comes from the filesystem, not the request, so a `..` in
+/// it is not request traversal: resolve it the way the kernel will, by
+/// canonicalizing its deepest existing ancestor (which applies `..` after the
+/// preceding components) and re-attaching the missing tail.
 fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
     let target = precondition::resolve_symlink(resolved);
     if target.as_path() == resolved {
         return Ok(target);
     }
-    resolve_request_path(&target)
+    resolve_existing_ancestor(&target)
+}
+
+/// Canonicalize the deepest existing ancestor of `path` and re-attach the
+/// missing tail. `..` and `.` may appear in the existing part (the kernel
+/// resolves them); the missing tail must be plain names, because the write
+/// could not create a path through a missing `..` either.
+fn resolve_existing_ancestor(path: &Path) -> Result<PathBuf, (String, &'static str)> {
+    let mut existing = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        match existing.components().next_back() {
+            Some(Component::Normal(name)) => {
+                tail.push(name.to_os_string());
+                existing.pop();
+            }
+            _ => {
+                return Err((
+                    format!("cannot resolve write destination '{}'", path.display()),
+                    "PATH_TRAVERSAL",
+                ));
+            }
+        }
+    }
+    let mut out = existing.canonicalize().map_err(|e| {
+        (
+            format!("failed to resolve path '{}': {e}", path.display()),
+            "READ_ERROR",
+        )
+    })?;
+    for name in tail.iter().rev() {
+        out.push(name);
+    }
+    Ok(out)
 }
 
 /// Return the file extension (including the leading dot) or `None` for files
@@ -1166,6 +1204,55 @@ pub async fn copy(
     (StatusCode::OK, Json(body))
 }
 
+/// Where `git init` in `cwd` writes its metadata, when `cwd/.git` redirects
+/// it: the target of a `.git` symlink, or the `gitdir:` of a `.git` file.
+/// `Ok(None)` for an ordinary `.git` directory or no `.git` at all.
+fn git_metadata_redirect(cwd: &Path) -> Result<Option<PathBuf>, (String, &'static str)> {
+    let dot_git = cwd.join(".git");
+    let Ok(meta) = fs::symlink_metadata(&dot_git) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() {
+        let target = precondition::resolve_symlink(&dot_git);
+        return resolve_existing_ancestor(&target).map(Some);
+    }
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&dot_git).map_err(|e| {
+        (
+            format!("failed to read '{}': {e}", dot_git.display()),
+            "READ_ERROR",
+        )
+    })?;
+    let Some(gitdir) = content
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|gitdir| !gitdir.is_empty())
+    else {
+        // Git refuses a `.git` file without a `gitdir:` line, so nothing is
+        // written through it.
+        return Ok(None);
+    };
+    resolve_existing_ancestor(&cwd.join(gitdir)).map(Some)
+}
+
+/// Refuse `git init` in a scaffolding `cwd` whose `.git` redirects metadata
+/// outside the scaffolding workspace and every registered project root.
+fn ensure_git_metadata_within_allowed_roots<T>(cwd: &Path, state: &AppState) -> Option<IpcBody<T>> {
+    let destination = match git_metadata_redirect(cwd) {
+        Ok(None) => return None,
+        Ok(Some(destination)) => destination,
+        Err((msg, code)) => return Some(IpcBody::err(msg, code)),
+    };
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(state, &destination)
+    {
+        return None;
+    }
+    crate::web::git_api::ensure_within_project_boundary::<T>(&destination, &state.registry)
+}
+
 /// `POST /git/init` — initialize a git repository in `cwd`. Reuses
 /// `GitTracker::run_git_command(&cwd, &["init"])` (same call the
 /// `#[tauri::command] git_init` makes). Returns `{ success: true }` or
@@ -1202,12 +1289,23 @@ pub async fn git_init(
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
         }
     };
-    if !crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(&state, &resolved) {
-        if let Some(err) =
-            super::git_api::ensure_within_project_boundary::<()>(&resolved, &state.registry)
-        {
+    if crate::web::connect_api::is_within_linked_connect_scaffolding_workspace(&state, &resolved) {
+        // The scaffolding exemption covers `cwd`, but `git init` writes into
+        // `cwd/.git`, which a symlink or a `gitdir:` file can redirect
+        // elsewhere. Admit the redirect only when its destination is itself
+        // inside an allowed root.
+        if let Some(err) = ensure_git_metadata_within_allowed_roots::<()>(&resolved, &state) {
+            tracing::warn!(
+                target: "termul::web::fs_api",
+                route = "/git/init",
+                "git init refused: .git redirects outside the allowed roots",
+            );
             return (StatusCode::OK, Json(err));
         }
+    } else if let Some(err) =
+        super::git_api::ensure_within_project_boundary::<()>(&resolved, &state.registry)
+    {
+        return (StatusCode::OK, Json(err));
     }
     let cwd = match resolved.to_str() {
         Some(s) if !s.is_empty() => s.to_string(),
