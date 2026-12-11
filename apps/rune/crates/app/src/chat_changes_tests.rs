@@ -348,8 +348,11 @@ fn a_checklist_item_toggles_in_the_note_body() {
     assert_eq!(rt.state.notes_of(CHAT)[0].comment, "todo\n- [x] ship it", "a prose line is left alone");
 }
 
+/// The reads sent since the last call; writes stay queued.
 fn reads(s: &mut State) -> Vec<String> {
-    s.git.unsent.drain(..).map(|(_, r)| r.path).filter(|p| p != "/git/discard").collect()
+    let (writes, reads) = std::mem::take(&mut s.git.unsent).into_iter().partition(|(_, r)| r.path == "/git/discard");
+    s.git.unsent = writes;
+    reads.into_iter().map(|(_, r)| r.path).collect()
 }
 
 /// `useGitChangedFiles` reads through the git status store, which holds reads while a write

@@ -241,6 +241,10 @@ impl State {
             }
             _ => true,
         };
+        // A git write in flight holds the index; the read runs once it settles.
+        if refresh && self.git.mutating {
+            return (changed, skeleton);
+        }
         if refresh {
             self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: None });
             self.refresh_chat_folder(&session, &cwd);
@@ -352,7 +356,7 @@ impl State {
     pub(crate) fn discard_chat_changes(&mut self, session: &str) {
         let Some(view) = self.chat_changes(session) else { return };
         let busy = ui::chat::turn_active(&self.chat.acp, session) || self.chat.changes.phase(session) == Phase::Running;
-        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || !self.writes_admitted() {
+        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || self.git.mutating || !self.writes_admitted() {
             return;
         }
         let root = view.changes.row_base.clone();
