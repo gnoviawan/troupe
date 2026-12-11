@@ -412,8 +412,8 @@ impl State {
             self.new_chat.quick = Some(QuickView::Launcher);
         }
         // A launch another computer handed over left no draft here: its prompt comes back.
-        if let Some(send) = handed_off {
-            self.troupe_connect_restore_intent_prompt(&send);
+        if let Some((send, project)) = handed_off {
+            self.troupe_connect_restore_intent_prompt(&send, project);
         }
     }
 
