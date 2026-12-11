@@ -2692,6 +2692,11 @@ export class WsAcpTransport implements AcpTransport {
         if (this.approvalPollAbort === abortController) {
           this.approvalPollAbort = null
         }
+        // The host just answered the poll: the approval wait is not downtime.
+        // Start a fresh unreachable budget; the reconnect still authenticates
+        // again on a new socket.
+        this.firstUnreachableAt = null
+        this.unreachableAttempts = 0
         if (pollSocket && this.socket === pollSocket) {
           pollSocket.close()
         } else if (this.socket && !this.authed) {

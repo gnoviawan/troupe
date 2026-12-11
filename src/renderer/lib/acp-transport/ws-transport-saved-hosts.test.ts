@@ -367,6 +367,57 @@ describe('WsAcpTransport saved-host routes', () => {
     transport.dispose()
   })
 
+  it('reconnects after a slow approval instead of counting the wait as host downtime', async () => {
+    setActiveHostId('hostB')
+    const host = new FakeHost()
+    host.hostId = 'hostB'
+    const savedHost: SavedHost = {
+      id: 'hostB',
+      displayName: 'Host One',
+      publicSpki: 'spki-1',
+      routes: [route('http://192.168.1.20:8080', 'lan')],
+      archived: false
+    }
+    const probe: RouteProbe<WebSocket> = async (candidate) => {
+      const socket = new ProbeSocket(host, candidate.url)
+      const pending = host.approval === 'pending'
+      return {
+        hostId: 'hostB',
+        connection: socket as unknown as WebSocket,
+        historyMode: 'live_only',
+        rawAuthReply: {
+          host: { id: 'hostB' },
+          device: { id: 'device-1', approval: pending ? 'pending' : 'approved' },
+          ...(pending ? { approvalCode: 'ABC-123' } : {})
+        }
+      }
+    }
+    // No explicit URL: the page-origin client that starts the unreachable clock.
+    const transport = new WsAcpTransport({
+      WebSocketImpl: ProbeSocket as unknown as typeof WebSocket,
+      savedHost,
+      routeProbe: probe
+    })
+    const states: string[] = []
+    transport.setConnectionStateListener((state) => states.push(state))
+    try {
+      await expect(transport.connect()).rejects.toMatchObject({ code: 'DEVICE_PENDING' })
+      // The owner approves well past the 10 s unreachable budget.
+      await vi.advanceTimersByTimeAsync(12_000)
+      host.approval = 'approved'
+      await vi.advanceTimersByTimeAsync(1_000)
+      await until(() => host.conns[0].closedByClient)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await until(() => host.conns.length === 2)
+      await transport.connect()
+      expect(transport.getConnectionState()).toBe('connected')
+      expect(states).not.toContain('host-offline')
+    } finally {
+      transport.dispose()
+      setActiveHostId('local')
+    }
+  })
+
   it.each([
     'DEVICE_REVOKED',
     'DEVICE_PENDING',
