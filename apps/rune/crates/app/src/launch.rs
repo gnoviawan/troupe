@@ -157,6 +157,11 @@ impl State {
         // A new launch replaces the failed worktree card the launcher showed.
         self.clear_failed_launch_card(project_id);
         log::info!("[launch] starting {config_id} in {project_id}");
+        // The new chat takes the agent's saved picks. A quick launcher never read them (it
+        // restores no worktree choice), so they are read while the agent starts.
+        if matches!(self.chat.saved_picks.get(&config_id), None | Some(crate::controls::SavedPicks::Unread(_))) {
+            self.read_saved_picks(config_id.clone());
+        }
         let quick = project_id == QUICK;
         let pane = (!quick).then(|| {
             self.workspace

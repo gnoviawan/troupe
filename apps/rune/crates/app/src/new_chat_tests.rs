@@ -278,6 +278,39 @@ fn quick_launch_spawning() -> State {
 }
 
 #[test]
+fn a_quick_chat_starts_on_the_agents_saved_model() {
+    let mut s = alpha_with_a_tab();
+    s.open_new_quick_chat("test");
+    // A cold quick launcher: no launcher has read the agent's saved picks.
+    s.chat.saved_picks.remove("cfg-a");
+    let host = Host::Launcher(QUICK.into());
+    s.draft_mut(&host).edit.insert("hi");
+    let before = s.sync.sent.len();
+    s.composer_send(&host);
+    let read = s.sync.sent[before..]
+        .iter()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
+                if payload["key"].as_str().is_some_and(|k| k.ends_with("agents/composer-options/cfg-a")) =>
+            {
+                Some(*call)
+            }
+            _ => None,
+        })
+        .expect("the launch reads the agent's saved picks");
+    s.apply(read_reply(read, json!({ "modelId": "opus" })));
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-q" }))));
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [
+        { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
+    ]});
+    s.launch_created("agent-q".into(), Ok(Some(json!({ "sessionId": "chat-q", "models": models }))));
+    s.flush_chat();
+    let set = calls(&s, WsRequestType::SetModel);
+    assert_eq!(set.last().map(|p| (p["sessionId"].clone(), p["modelId"].clone())), Some((json!("chat-q"), json!("opus"))));
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty(), "the first prompt waits for the saved model");
+}
+
+#[test]
 fn escape_closes_the_quick_chat_launcher_but_not_a_quick_chat() {
     let mut s = alpha_with_a_tab();
     s.open_new_quick_chat("test");
