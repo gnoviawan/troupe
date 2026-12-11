@@ -159,7 +159,7 @@ fn the_chat_menu_copies_the_reference_and_deletes_after_confirming() {
         reference,
         "Troupe chat: How does the web client decide\nChat ID: chat-1\nProject: alpha (ID p-a)\nRead it with the Troupe read_chat tool."
     );
-    tap(&mut rt, "chat-menu-item10");
+    tap(&mut rt, "chat-menu-item11");
     assert_eq!(rt.state.overlays.top(), Some(DELETE_CHAT));
     tap(&mut rt, "confirm");
     let sent = call_ids(&rt, WsRequestType::DeleteSession);
@@ -222,7 +222,7 @@ fn deleting_a_switched_chat_deletes_every_session_of_the_conversation() {
     });
     rt.frame(0.016);
     secondary(&mut rt, "rail-chat-chat-1");
-    tap(&mut rt, "chat-menu-item10");
+    tap(&mut rt, "chat-menu-item11");
     tap(&mut rt, "confirm");
     let forget = call_ids(&rt, WsRequestType::DeleteAgentSession);
     assert_eq!(
@@ -258,7 +258,7 @@ fn deleting_a_conversation_never_opened_here_follows_the_host_list() {
     rt.frame(0.016);
     assert!(rt.state.chat.acp.session_index.iter().all(|e| e["id"] != json!("chat-0")), "listing alone leaves the chat index as it was");
     secondary(&mut rt, "rail-chat-chat-1");
-    tap(&mut rt, "chat-menu-item10");
+    tap(&mut rt, "chat-menu-item11");
     tap(&mut rt, "confirm");
     assert_eq!(
         calls(&rt, WsRequestType::DeleteAgentSession),
@@ -278,7 +278,7 @@ fn deleting_a_conversation_never_opened_here_follows_the_host_list() {
 fn a_refused_history_delete_keeps_the_row() {
     let mut rt = desktop();
     secondary(&mut rt, "rail-chat-chat-1");
-    tap(&mut rt, "chat-menu-item10");
+    tap(&mut rt, "chat-menu-item11");
     tap(&mut rt, "confirm");
     let sent = call_ids(&rt, WsRequestType::DeleteSession);
     answer(&mut rt, sent[0].0, Err("disk full"));
@@ -293,7 +293,7 @@ fn a_retry_in_flight_survives_the_first_attempts_refusal() {
     let mut rt = desktop();
     for _ in 0..2 {
         secondary(&mut rt, "rail-chat-chat-1");
-        tap(&mut rt, "chat-menu-item10");
+        tap(&mut rt, "chat-menu-item11");
         tap(&mut rt, "confirm");
     }
     let sent = call_ids(&rt, WsRequestType::DeleteSession);
@@ -311,7 +311,7 @@ fn a_second_success_drops_a_row_an_older_list_put_back() {
     let listed = rt.state.chats.list.clone();
     for _ in 0..2 {
         secondary(&mut rt, "rail-chat-chat-1");
-        tap(&mut rt, "chat-menu-item10");
+        tap(&mut rt, "chat-menu-item11");
         tap(&mut rt, "confirm");
     }
     let sent = call_ids(&rt, WsRequestType::DeleteSession);
