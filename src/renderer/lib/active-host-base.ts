@@ -1,3 +1,4 @@
+import { __resetActiveRemoteRouteForTesting } from './active-remote-route'
 import { getActiveHostId } from './host-context'
 import { isTauriContext } from './tauri-context'
 
@@ -48,4 +49,5 @@ export function isSamePageOrigin(url: string): boolean {
 /** Test seam: clear the cached winning route URL between tests. */
 export function __resetActiveHostRouteForTesting(): void {
   activeHostBase = null
+  __resetActiveRemoteRouteForTesting()
 }

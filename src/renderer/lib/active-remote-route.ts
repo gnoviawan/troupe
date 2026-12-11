@@ -162,3 +162,8 @@ export function getActiveRemoteWsUrl(subpath: '/ws' | '/terminal/ws'): string | 
   url.hash = ''
   return url.toString()
 }
+
+export function __resetActiveRemoteRouteForTesting(): void {
+  current = null
+  cachedDeviceSession = null
+}
