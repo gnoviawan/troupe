@@ -20,6 +20,12 @@ export interface GithubChatLink {
   item: GuardedItem
   /** ISO 8601. */
   createdAt: string
+  /**
+   * Review only: the PR head the review read. A push moves the head, and
+   * Review then starts a fresh chat instead of reopening a stale one. Absent
+   * on links written before this was recorded.
+   */
+  headSha?: string
 }
 
 /** Most links kept per project; the oldest drop first. */

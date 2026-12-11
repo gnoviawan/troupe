@@ -48,6 +48,10 @@ pub enum AutoFetch {
     Edit(String, crate::automation_editor::EditFetch),
     /// The Secrets dialog's list read and its writes (`automation_secrets`).
     Vault(crate::automation_secrets::VaultFetch),
+    /// The trigger inspector's next-runs preview. `key` is the schedule JSON it asked about.
+    SchedulePreview {
+        key: String,
+    },
 }
 
 /// A button's call, as `AutomationDetail`'s `act` names it.
@@ -399,7 +403,11 @@ impl State {
             return;
         }
         let looped = key.as_ref().and_then(|(node, _)| {
-            let steps = self.automations.steps.of(&run.id).map_or(&[][..], Vec::as_slice);
+            let steps = self
+                .automations
+                .steps
+                .of(&run.id)
+                .map_or(&[][..], Vec::as_slice);
             model::automations::run::overlay(run, steps, &self.automations.picks)
                 .loop_of
                 .get(node)
@@ -494,6 +502,7 @@ impl State {
             AutoFetch::Act(act) => self.automation_acted(act, result),
             AutoFetch::Edit(id, edit) => self.automation_edit_replied(id, edit, result),
             AutoFetch::Vault(fetch) => self.secret_replied(fetch, result),
+            AutoFetch::SchedulePreview { key } => self.schedule_preview_replied(key, result),
         }
     }
 
@@ -583,9 +592,11 @@ impl State {
 
     /// The rail's and the phone drawer's Automations: the active project's tab.
     pub fn open_automations(&mut self) {
+        self.leave_ssh_workspace_if_open();
         let Some(id) = self.active_project().map(|p| p.id.clone()) else {
             return;
         };
+        self.leave_quick_view("open-automations");
         self.workspace
             .step(model::workspace::Event::AddAutomationsTab(id, None));
     }

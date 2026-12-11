@@ -25,7 +25,7 @@ fn describes_each_kind_as_the_renderer_does() {
     let search = obj(json!({ "toolCallId": "s", "kind": "search", "status": "pending", "rawInput": { "pattern": "/c/" } }));
     assert_eq!(describe(&search), summary("Searching", "/c/", None, None));
     let other = obj(json!({ "toolCallId": "o", "status": "completed", "title": "mcp__x__y" }));
-    assert_eq!(describe(&other), summary("", "mcp__x__y", None, None));
+    assert_eq!(describe(&other), summary("", "Y", Some("x"), None));
     let dispatch = obj(json!({ "toolCallId": "d", "kind": "think", "subagent": { "title": "Explore" } }));
     assert_eq!(describe(&dispatch), summary("", "Explore", None, None));
 }
@@ -57,4 +57,246 @@ fn a_run_rolls_up_by_category() {
     assert_eq!(super::tool_call::summarize(&refs[..5], 0), Some(("Read 1 file, edited 1 file, ran 2 commands, ran 1 search".into(), 1, 1)));
     assert_eq!(super::tool_call::summarize(&refs, 2), Some(("Thought 2 times, read 1 file, edited 1 file, ran 2 commands, and 2 more".into(), 1, 1)));
     assert_eq!(super::tool_call::summarize(&[], 0), None);
+}
+
+/// `formatDuration`.
+#[test]
+fn a_settled_call_reads_its_duration_as_react_does() {
+    use super::tool_call::format_duration;
+    assert_eq!(format_duration(840.4), "840ms");
+    assert_eq!(format_duration(-3.0), "0ms");
+    assert_eq!(format_duration(2_449.0), "2.4s");
+    assert_eq!(format_duration(75_400.0), "75s");
+}
+
+/// `endedAt` is stamped only on a settle the view saw; a call first seen settled gets none.
+#[test]
+fn the_settle_stamp_is_taken_only_on_an_observed_settle() {
+    let reader = super::Reader::default();
+    assert_eq!(reader.tool_settled_at("tool-h", true, 5.0), None, "loaded settled: no duration");
+    assert_eq!(reader.tool_settled_at("tool-h", true, 9.0), None);
+    assert_eq!(reader.tool_settled_at("tool-l", false, 5.0), None, "running: none yet");
+    assert_eq!(reader.tool_settled_at("tool-l", true, 7_000.0), Some(7_000.0), "seen to settle");
+    assert_eq!(reader.tool_settled_at("tool-l", true, 9_000.0), Some(7_000.0), "the stamp holds");
+}
+
+/// `chatMediaFromBlock` for an image block: inline base64 under its MIME type, or a data URL.
+#[test]
+fn an_image_block_becomes_a_data_source() {
+    use super::tool_call::image_source;
+    assert_eq!(image_source(&json!({ "type": "image", "data": "QUJD", "mimeType": "image/jpeg" })).as_deref(), Some("data:image/jpeg;base64,QUJD"));
+    assert_eq!(image_source(&json!({ "type": "image", "data": "data:image/gif;base64,R0" })).as_deref(), Some("data:image/gif;base64,R0"));
+    assert_eq!(image_source(&json!({ "type": "image", "data": "QUJD" })).as_deref(), Some("data:image/png;base64,QUJD"));
+    assert_eq!(image_source(&json!({ "type": "image", "uri": "https://x/y.png" })), None);
+}
+
+/// `BackgroundCommandElapsed` ticks while the command runs: the chat clock that ticks subagent
+/// timers counts it, and stops once it ended.
+#[test]
+fn a_running_background_command_ticks_the_chat_clock() {
+    let held = |state: &str| json!({ "agentId": "a1", "commands": [{ "toolCallId": "x", "title": "Dev", "state": state, "startedAtMs": 1_000.0, "endedAtMs": 3_000.0 }] });
+    let mut acp = model::acp::State::default();
+    let session = |state: &str| serde_json::from_value(json!({ "id": "c1", "agentId": "a1", "cwd": "/w", "status": "active", "activeTurn": false, "backgroundCommands": held(state) })).unwrap();
+    acp.sessions.insert("c1".into(), session("running"));
+    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (vec![42], Some(600.0)));
+    let unstamped = json!({ "agentId": "a1", "commands": [{ "toolCallId": "x", "title": "Dev", "state": "running" }] });
+    acp.sessions.insert("c1".into(), serde_json::from_value(json!({ "id": "c1", "agentId": "a1", "cwd": "/w", "status": "active", "activeTurn": false, "backgroundCommands": unstamped })).unwrap());
+    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (Vec::new(), None), "no start stamp, no tick");
+    acp.sessions.insert("c1".into(), session("ended"));
+    assert_eq!(super::subagents::clock(&acp, "c1", 43_400.0), (Vec::new(), None));
+}
+
+mod drawn {
+    use std::rc::Rc;
+
+    use rune::{Cx, El, Env, Runtime};
+    use serde_json::{Value, json};
+
+    use super::super::background::Command;
+    use super::super::tool_call::{Actions, Shown, card};
+
+    struct S {
+        tool: model::acp::types::Object,
+        open: bool,
+        duration_ms: Option<f64>,
+        background: Option<Command>,
+        seen: Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    fn view(s: &S, _cx: &mut Cx<S>) -> El {
+        let seen = s.seen.clone();
+        let images: crate::markdown::Images = Rc::new(move |src: &str| {
+            seen.borrow_mut().push(src.to_owned());
+            None
+        });
+        let expanded = |_| false;
+        let shown = Shown {
+            open: s.open,
+            expanded: &expanded,
+            duration_ms: s.duration_ms,
+            background: s.background.as_ref(),
+            now: 70_000.0,
+            images: Some(&images),
+            mcp_server: None,
+            mcp_image: None,
+            clips: None,
+        };
+        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
+        card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
+    }
+
+    fn draw(tool: Value, duration_ms: Option<f64>, background: Option<Command>, open: bool) -> (Runtime<S>, Rc<std::cell::RefCell<Vec<String>>>) {
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s = S { tool: serde_json::from_value(tool).unwrap(), open, duration_ms, background, seen: seen.clone() };
+        let mut rt = Runtime::new(s, view, (360.0, 400.0), Env::new(true, 1.0));
+        rt.frame(1.0 / 60.0);
+        (rt, seen)
+    }
+
+    fn texts(rt: &Runtime<S>) -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.text).collect()
+    }
+
+    const LONG: &str = "cargo test -p model -p ui -p troupe-app --target-dir /tmp/somewhere/quite/long/indeed -- --nocapture";
+
+    #[test]
+    fn the_row_carries_its_whole_label_as_hover_text_and_its_duration() {
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": LONG } }), Some(2_449.0), None, false);
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Ran {LONG}")), "hover text: {help:?}");
+        assert!(texts(&rt).contains(&"2.4s".to_owned()), "duration: {:?}", texts(&rt));
+    }
+
+    #[test]
+    fn a_multi_line_command_keeps_its_row_one_line_tall() {
+        let command = "cd /tmp/x && python3 - <<'EOF'\nprint(1)\nprint(2)\nprint(3)\nprint(4)\nprint(5)\nprint(6)\nprint(7)\nEOF";
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": command } }), Some(900.0), None, false);
+        let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-label")).expect("the row label").rect;
+        assert!(label[3] <= 28.0, "a heredoc command must not grow the collapsed row, got {label:?}");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Ran {command}")), "hover keeps the whole command: {help:?}");
+    }
+
+    /// Every drawn text that carries `needle` ends inside the 360 pt column.
+    fn stays_in_the_column(rt: &Runtime<S>, needle: &str) {
+        let drawn: Vec<_> = rt.elements().into_iter().filter(|e| e.text.as_deref().is_some_and(|t| t.contains(needle))).collect();
+        assert!(!drawn.is_empty(), "the text draws");
+        for e in drawn {
+            assert!(e.rect[0] + e.rect[2] <= 360.5, "{:?} overflows the column: {:?}", e.text, e.rect);
+        }
+    }
+
+    /// A running command's shimmering label cuts with "…" inside its row, as a settled one does,
+    /// instead of running past the chat column to the window's edge.
+    #[test]
+    fn a_running_command_truncates_inside_the_column() {
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "in_progress", "rawInput": { "command": LONG } }), None, None, false);
+        let label = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x-label")).expect("the row label").rect;
+        assert!(label[0] + label[2] <= 360.5, "the label row stays in the column: {label:?}");
+        let want = format!("Running {LONG}\u{2026}");
+        let copies: Vec<_> = rt.elements().into_iter().filter(|e| e.text.as_deref() == Some(want.as_str())).collect();
+        assert_eq!(copies.len(), 2, "the dim label and its bright copy");
+        for e in &copies {
+            assert!(e.rect[2] <= label[2] + 0.5, "{:?} is wider than its row ({label:?})", e.rect);
+        }
+        assert!((copies[0].rect[2] - copies[1].rect[2]).abs() < 0.5, "the copy cuts where the label does");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&format!("Running {LONG}")), "hover keeps the whole command: {help:?}");
+    }
+
+    /// A result holding one long unbroken token (a path, a hash, base64) breaks inside the
+    /// token rather than widening the card.
+    #[test]
+    fn an_open_result_with_a_long_token_stays_in_the_column() {
+        let token = "/Users/someone/dev/a-project-with-a-long-name/node_modules/.pnpm/some-package@1.2.3/dist/index.cjs";
+        let output = format!("{token}{token}");
+        let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": "ls" }, "rawOutput": output });
+        let (rt, _) = draw(tool, None, None, true);
+        stays_in_the_column(&rt, token);
+        let mcp = json!({ "toolCallId": "x", "kind": "other", "title": "mcp__x__y", "status": "completed", "content": [
+            { "type": "content", "content": { "type": "text", "text": output } }
+        ] });
+        let (rt, _) = draw(mcp, None, None, true);
+        stays_in_the_column(&rt, token);
+    }
+
+    /// An edit whose line is one long token (minified code, a data URL) and whose file name is
+    /// long keeps its diff card inside the column.
+    #[test]
+    fn an_edit_with_a_long_line_and_name_stays_in_the_column() {
+        let token = "const%20DATA%3D%22aGVsbG8gd29ybGQgdGhpcyBpcyBhIHZlcnkgbG9uZyB0b2tlbg%3D%3DaGVsbG8gd29ybGQgdGhpcyBpcyBh%22";
+        let name = "a-really-quite-long-component-file-name-that-will-not-fit.generated.tsx";
+        let tool = json!({ "toolCallId": "x", "kind": "edit", "status": "completed", "content": [
+            { "type": "diff", "path": format!("/w/{name}"), "oldText": "a\n", "newText": format!("a\n{token}\n") }
+        ] });
+        let (rt, _) = draw(tool, None, None, false);
+        stays_in_the_column(&rt, token);
+        stays_in_the_column(&rt, name);
+    }
+
+    #[test]
+    fn a_call_loaded_settled_shows_no_duration() {
+        let (rt, _) = draw(json!({ "toolCallId": "x", "kind": "read", "status": "completed", "rawInput": { "path": "/a/b.rs" } }), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.ends_with('s') && t.chars().next().is_some_and(|c| c.is_ascii_digit())), "{:?}", texts(&rt));
+    }
+
+    #[test]
+    fn a_command_left_running_reads_running_in_background_with_its_elapsed_time() {
+        let bg = Command { tool_call_id: "x".into(), title: "Dev server".into(), command: Some("bun dev".into()), running: true, started_ms: 5_000.0, ended_ms: None };
+        let tool = json!({ "toolCallId": "x", "kind": "execute", "status": "completed", "rawInput": { "command": "bun dev &" } });
+        let (rt, _) = draw(tool.clone(), Some(900.0), Some(bg.clone()), false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Running in background bun dev".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"1m 05s".to_owned()), "background elapsed, not the call's duration: {shown:?}");
+        let help: Vec<String> = rt.elements().into_iter().filter_map(|e| e.help).collect();
+        assert!(help.contains(&"bun dev".to_owned()), "{help:?}");
+        let spinner = rt.presented_pose("tool-x-spinner").expect("the background row draws the shared spinner");
+        assert!(spinner.moving(), "the spinner turns on a repeating loop, not a still loader glyph");
+        let ended = Command { running: false, ended_ms: Some(17_000.0), ..bg };
+        let (rt, _) = draw(tool, Some(900.0), Some(ended), false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Ran bun dev &".to_owned()) && shown.contains(&"12s".to_owned()), "an ended command keeps its total: {shown:?}");
+    }
+
+    #[test]
+    fn an_image_result_draws_a_tile_from_the_chat_image_cache() {
+        let tool = json!({ "toolCallId": "x", "kind": "other", "title": "screenshot", "status": "completed", "content": [
+            { "type": "content", "content": { "type": "image", "data": "QUJD", "mimeType": "image/png" } }
+        ] });
+        let (rt, seen) = draw(tool, None, None, true);
+        assert_eq!(seen.borrow().as_slice(), ["data:image/png;base64,QUJD"]);
+        let tile = rt.elements().into_iter().find(|e| e.label.as_deref() == Some("Image")).expect("an image tile");
+        assert_eq!((tile.rect[2], tile.rect[3]), (96.0, 96.0));
+    }
+
+    #[test]
+    fn an_answered_ask_user_keeps_its_question_and_answers_on_the_row() {
+        let ask = |status: &str, output: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__ask_user", "status": status, "rawInput": { "question": "Which branch?" }, "rawOutput": output });
+        let answered = json!([{ "type": "text", "text": "{\"answers\":[\"main\"],\"free_text\":\"and dev\",\"cancelled\":false}" }]);
+        let (rt, _) = draw(ask("completed", answered), None, None, false);
+        let shown = texts(&rt);
+        assert!(shown.contains(&"Asked Which branch?".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"Answered main, and dev".to_owned()), "{shown:?}");
+        let (rt, _) = draw(ask("in_progress", Value::Null), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.starts_with("Answered") || t == "Dismissed"), "{:?}", texts(&rt));
+        let (rt, _) = draw(ask("completed", json!("{\"answers\":[],\"free_text\":null,\"cancelled\":true}")), None, None, false);
+        assert!(texts(&rt).contains(&"Dismissed".to_owned()), "{:?}", texts(&rt));
+    }
+
+    /// #2473: the drawn card, not just the helpers, prints an MCP tool's JSON result indented
+    /// once it opens, and a closed card draws no result at all, so nothing is formatted.
+    #[test]
+    fn an_open_mcp_card_draws_its_json_result_indented() {
+        let tool = |content: Value| json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "content": content });
+        let text = json!([{ "type": "content", "content": { "type": "text", "text": "{\"agents\":[{\"id\":\"codex\"}]}" } }]);
+        let pretty = "{\n  \"agents\": [\n    {\n      \"id\": \"codex\"\n    }\n  ]\n}";
+        let (rt, _) = draw(tool(text.clone()), None, None, true);
+        let shown = texts(&rt);
+        assert!(shown.iter().any(|t| t == pretty), "the open card draws the indented JSON: {shown:?}");
+        let (rt, _) = draw(tool(text), None, None, false);
+        assert!(!texts(&rt).iter().any(|t| t.contains("codex")), "a closed card draws no result: {:?}", texts(&rt));
+        let raw = json!({ "toolCallId": "x", "kind": "other", "title": "mcp__troupe__subagent_list_agents", "status": "completed", "rawOutput": "{\"ok\":true}" });
+        let (rt, _) = draw(raw, None, None, true);
+        assert!(texts(&rt).iter().any(|t| t == "{\n  \"ok\": true\n}"), "a raw output result too: {:?}", texts(&rt));
+    }
 }

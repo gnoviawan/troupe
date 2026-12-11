@@ -11,6 +11,8 @@
 //! - Rune's modal stack (`El::modal`) traps focus in the top surface, makes the rest inert,
 //!   hands Escape and presses outside to the top surface only, and returns focus to where it
 //!   was when the surface opened.
+//! - [`corner`] hangs a surface from a point every modal surface carries, which keeps it
+//!   pressable above the top modal.
 //! - [`Overlays`] is the app's back stack of open keys. A surface's close handler closes its
 //!   own key, so Escape closes one surface at a time, top first.
 //! - [`history`] maps that stack to the browser's history in the web build.
@@ -25,6 +27,7 @@
 //! ```
 
 pub mod command;
+pub mod datetime;
 pub mod dialog;
 pub mod floating;
 pub mod history;
@@ -34,17 +37,20 @@ pub mod modal;
 pub mod select;
 pub mod sheet;
 pub mod stack;
+pub mod text_menu;
 pub mod toast;
 
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Color, El, el};
+use rune::{Align, Color, El, Side, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
+pub use datetime::{DateTimeField, Minute};
 pub use dialog::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind};
 pub use floating::{HoverCard, Placement, Popover, Tooltip, at_anchor, at_point};
 pub use menu::{Menu, MenuEntry, MenuItem};
@@ -53,13 +59,62 @@ pub use modal::Modal;
 pub use select::Select;
 pub use sheet::{Sheet, SheetSide};
 pub use stack::{HistorySentinels, HistoryStep, Overlays};
+pub use text_menu::FieldMenu;
 pub use toast::{Toast, ToastKind, Toasts};
 
 use crate::paint::shadows;
 
 /// Mounts `layer` above `base`, in paint and hit order: what is pushed last draws on top.
 pub fn root(base: El, layer: Vec<El>) -> El {
-    el().key("overlay-root").w_full().h_full().child(base.w_full().h_full()).children(layer)
+    let point = el().key(CORNER_POINT).pin(None, None, Some(CORNER_INSET), Some(CORNER_INSET)).a11y_hidden();
+    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).children(layer)
+}
+
+/// How far a [`corner`] surface sits from the window's right and bottom edges (`right-4 bottom-4`).
+pub const CORNER_INSET: f32 = 16.0;
+
+/// The key of the point [`corner`] surfaces hang from. [`root`] puts it first, at the window's
+/// corner, so an anchor lookup finds that one; every modal surface carries a copy too, which
+/// brings what hangs from it into the modal's input scope.
+const CORNER_POINT: &str = "overlay-corner-point";
+
+/// Puts `e` at the window's bottom-right corner, [`CORNER_INSET`] in, over the rest of the layer
+/// (push it last). Rune's modal stack makes everything outside the top modal inert, except the
+/// overlays anchored inside it: `e` hangs from the corner point, which every modal surface
+/// carries, so it takes presses while a modal is open, and the modal keeps focus, typing and
+/// Escape, as React's `z-60` Computer Use corner host sits above its `z-50` dialogs.
+pub fn corner(e: El) -> El {
+    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0)
+}
+
+thread_local! {
+    static MODAL_BUILT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`El::modal`] for every modal surface the views build: it carries the corner point, so a
+/// [`corner`] surface stays pressable above it, and it is noted for [`take_modal_built`], as
+/// Rune has no query for an open modal.
+pub fn modal<S: 'static>(e: El, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El {
+    MODAL_BUILT.with(|m| m.set(true));
+    let point = el().key(CORNER_POINT).absolute(0.0, 0.0).a11y_hidden();
+    e.child(point).modal(click_outside, dismiss)
+}
+
+/// [`modal`] as a method, for a surface built in one chain.
+pub trait ModalSurface {
+    fn modal_surface<S: 'static>(self, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El;
+}
+
+impl ModalSurface for El {
+    fn modal_surface<S: 'static>(self, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El {
+        modal(self, click_outside, dismiss)
+    }
+}
+
+/// Whether a modal surface was built (with [`modal`]) since the last call; the call starts the
+/// count again. The view calls it once before it builds, and again where it needs the answer.
+pub fn take_modal_built() -> bool {
+    MODAL_BUILT.with(|m| m.replace(false))
 }
 
 /// The full-window wash under a modal (`bg-overlay/{alpha}`); presses on it reach the modal's
@@ -85,12 +140,13 @@ impl Close {
     pub(crate) fn new<S: 'static>(f: impl Fn(&mut S) + Clone + 'static) -> Close {
         let dismiss = f.clone();
         Close {
-            modal: Rc::new(move |e: El| e.modal(true, dismiss.clone())),
+            modal: Rc::new(move |e: El| modal(e, true, dismiss.clone())),
             press: Rc::new(move |e: El| e.on_press(f.clone())),
         }
     }
 
-    pub(crate) fn modal(&self, e: El) -> El {
+    /// `e` as the modal surface this request closes.
+    pub(crate) fn surface(&self, e: El) -> El {
         (self.modal)(e)
     }
 

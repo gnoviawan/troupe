@@ -61,7 +61,7 @@ export function StashMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuItem disabled={!canStash || writesOff} onSelect={onStash}>
-          <Archive className="mr-2 size-3.5" aria-hidden="true" />
+          <Archive className="size-3.5" aria-hidden="true" />
           Stash changes
         </DropdownMenuItem>
         {stashes.length > 0 ? (
@@ -78,11 +78,11 @@ export function StashMenu({
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="w-44">
                   <DropdownMenuItem disabled={writesOff} onSelect={() => onApply(stash.index)}>
-                    <ClipboardPaste className="mr-2 size-3.5" aria-hidden="true" />
+                    <ClipboardPaste className="size-3.5" aria-hidden="true" />
                     Apply
                   </DropdownMenuItem>
                   <DropdownMenuItem disabled={writesOff} onSelect={() => onPop(stash.index)}>
-                    <ArchiveRestore className="mr-2 size-3.5" aria-hidden="true" />
+                    <ArchiveRestore className="size-3.5" aria-hidden="true" />
                     Pop
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
@@ -91,7 +91,7 @@ export function StashMenu({
                     className="text-destructive focus:bg-destructive/10 focus:text-destructive"
                     onSelect={() => onDrop(stash.index)}
                   >
-                    <Trash2 className="mr-2 size-3.5" aria-hidden="true" />
+                    <Trash2 className="size-3.5" aria-hidden="true" />
                     Drop
                   </DropdownMenuItem>
                 </DropdownMenuSubContent>

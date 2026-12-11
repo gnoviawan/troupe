@@ -1,6 +1,6 @@
 //! Engine-neutral CDP logic over a [`CdpTransport`]. Two transports use
 //! it: WebView2's `CallDevToolsProtocolMethod` and the Chromium engine's
-//! `--remote-debugging-pipe` connection.
+//! CDP connection.
 //!
 //! Helpers run in an isolated world of the main frame: the page shares
 //! its DOM with that world but none of its globals, prototypes or
@@ -16,14 +16,16 @@ pub mod input;
 
 /// Closed CDP method allow-list: a transport can issue nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(unix),
-    allow(dead_code, reason = "the page, target and fetch methods serve the Chromium engine, which is Unix only")
-)]
 pub enum CdpMethod {
     PageGetFrameTree,
     PageCreateIsolatedWorld,
     RuntimeCallFunctionOn,
+    /// Main-world evaluation for the browser pane's debug console, which
+    /// exists only in debug builds (as the desktop app's DevTools do).
+    #[cfg(debug_assertions)]
+    RuntimeEvaluate,
+    #[cfg(debug_assertions)]
+    RuntimeReleaseObjectGroup,
     InputDispatchMouseEvent,
     InputDispatchKeyEvent,
     InputInsertText,
@@ -39,6 +41,7 @@ pub enum CdpMethod {
     PageSetInterceptFileChooserDialog,
     PageNavigate,
     PageReload,
+    PageStopLoading,
     PageGetNavigationHistory,
     PageNavigateToHistoryEntry,
     PageHandleJavaScriptDialog,
@@ -70,6 +73,10 @@ impl CdpMethod {
             CdpMethod::PageGetFrameTree => "Page.getFrameTree",
             CdpMethod::PageCreateIsolatedWorld => "Page.createIsolatedWorld",
             CdpMethod::RuntimeCallFunctionOn => "Runtime.callFunctionOn",
+            #[cfg(debug_assertions)]
+            CdpMethod::RuntimeEvaluate => "Runtime.evaluate",
+            #[cfg(debug_assertions)]
+            CdpMethod::RuntimeReleaseObjectGroup => "Runtime.releaseObjectGroup",
             CdpMethod::InputDispatchMouseEvent => "Input.dispatchMouseEvent",
             CdpMethod::InputDispatchKeyEvent => "Input.dispatchKeyEvent",
             CdpMethod::InputInsertText => "Input.insertText",
@@ -85,6 +92,7 @@ impl CdpMethod {
             CdpMethod::PageSetInterceptFileChooserDialog => "Page.setInterceptFileChooserDialog",
             CdpMethod::PageNavigate => "Page.navigate",
             CdpMethod::PageReload => "Page.reload",
+            CdpMethod::PageStopLoading => "Page.stopLoading",
             CdpMethod::PageGetNavigationHistory => "Page.getNavigationHistory",
             CdpMethod::PageNavigateToHistoryEntry => "Page.navigateToHistoryEntry",
             CdpMethod::PageHandleJavaScriptDialog => "Page.handleJavaScriptDialog",

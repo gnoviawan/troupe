@@ -20,6 +20,7 @@ pub mod browser_shim;
 pub mod stderr_sign_in;
 pub mod catalog;
 pub mod chat_history_store;
+pub mod chat_turn;
 pub mod claude_accounts;
 pub mod claude_admin;
 pub mod claude_agent;
@@ -57,6 +58,7 @@ pub mod session_payload;
 pub mod session_persistence;
 pub(crate) mod subagents;
 pub mod terminal;
+pub mod thread_control;
 pub mod troupe_overlay;
 pub mod worker_chats;
 

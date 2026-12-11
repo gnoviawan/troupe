@@ -9,7 +9,7 @@ import { checksToFetchLogs, fixCiPrompt } from './fix-ci'
 import { buildReadOnlyGuard, splitReadOnlyGuard } from './read-only-guard'
 import { resolveCommentsPrompt } from './resolve-comments'
 import { reviewPrPrompt } from './review'
-import { startIssuePrompt } from './start'
+import { issueBranchSlug, startIssuePrompt } from './start'
 import {
   RECORD_TRUNCATION_MARKER,
   renderHandoffPrompt,
@@ -152,6 +152,7 @@ describe('reviewPrPrompt', () => {
     expect(prompt.instructions).toBe(
       'Review pull request acme/app#15.\n' +
         'Read it with `gh pr view 15 --repo acme/app --comments`, `gh pr diff 15 --repo acme/app` and `gh pr checks 15 --repo acme/app`.\n' +
+        'Review the PR head abc123. The local checkout may be on another branch: take the change from `gh pr diff`, and read local files only as surrounding context.\n' +
         'Report correctness bugs, risky changes and missing tests, most severe first, each with its file and line.\n' +
         'Do not post the review or any comment to GitHub, and do not change files.'
     )
@@ -338,5 +339,34 @@ describe('read-only guard', () => {
     })
     const plain = [{ type: 'text', text: 'mentions <<<TERMUL_READ_ONLY_GUARD>>> later' }]
     expect(splitReadOnlyGuard(plain)).toEqual({ guard: null, blocks: plain })
+  })
+})
+
+describe('issueBranchSlug', () => {
+  // The host accepts `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 48 characters.
+  const VALID = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
+  it('names the branch after the issue number and title', () => {
+    expect(issueBranchSlug(15, 'Fix the crash on start')).toBe('issue-15-fix-the-crash-on-start')
+  })
+
+  it('drops punctuation and accents, and keeps only a-z0-9 runs', () => {
+    const slug = issueBranchSlug(7, '  Crash: “café” — [WIP] /canvas/ v2.1!  ')
+    expect(slug).toBe('issue-7-crash-cafe-wip-canvas-v2-1')
+    expect(slug).toMatch(VALID)
+  })
+
+  it('cuts at a word boundary within 48 characters', () => {
+    const slug = issueBranchSlug(
+      1234,
+      'Add every primitive on one pan and zoom canvas for the gallery'
+    )
+    expect(slug.length).toBeLessThanOrEqual(48)
+    expect(slug).toMatch(VALID)
+    expect(slug).toBe('issue-1234-add-every-primitive-on-one-pan-and')
+  })
+
+  it('falls back to the number for a title with no letters or digits', () => {
+    expect(issueBranchSlug(9, '🚀 —')).toBe('issue-9')
   })
 })

@@ -13,6 +13,7 @@ import {
   css,
   DASHBOARD,
   label,
+  press,
   rclick,
   see,
   step,
@@ -154,6 +155,26 @@ const PHONE_OVERLAYS: Surface[] = [
     [MORE, TERMINAL, step('d-sheet', [click(label('Terminal actions'))], see('Terminal 1'))]
   ),
   phone(
+    'drawer-editors',
+    'rail',
+    'Drawer Editors section',
+    // MobileDrawerSectionList is no overlay mount site: the drawer-home e2e journey covers this section.
+    { journey: 'tests/e2e/mobile-drawer-home.spec.ts' },
+    [
+      step(
+        'b-editors',
+        [openDrawer, click(label('Editors'))],
+        see('No open editors', 'Browse files')
+      ),
+      step('c-files', [click(txt('Browse files')), wait(1000)], see('notes.txt')),
+      step(
+        'd-open',
+        [click(label('Open notes.txt')), wait(1500), openDrawer],
+        see('notes.txt', 'Browse files')
+      )
+    ]
+  ),
+  phone(
     'git-sheet',
     'git',
     'Git changes sheet',
@@ -248,8 +269,10 @@ const JOURNEYS: Surface[] = [
   }),
   journey('mobile-terminal-screen-reader-mode', 'settings', 'Terminal screen reader mode switch', [
     step('b-palette', [openMore, click(txt('Command palette'))], see('App Preferences')),
-    step('c-preferences', [click(txt('App Preferences'))], see('Interface zoom')),
-    step('d-appearance', [click(txt('Appearance'))], see('Screen reader mode'))
+    // Filter the palette and run its first row: Rune's row reads its name and description as one text.
+    step('c-preferences', [type('App Preferences'), press('enter')], see('Interface zoom')),
+    // Screen reader mode moved from Appearance to the Terminal page.
+    step('d-terminal', [click(txt('Terminal'))], see('Screen reader mode'))
   ]),
   journey('mobile-text-field-zoom', 'composer', 'Focused composer on the phone', [
     step('b-focus', [click(css('[contenteditable="true"]')), type('Hello')], see('Hello'))
@@ -288,7 +311,7 @@ const JOURNEYS: Surface[] = [
     [
       step(
         'b-history',
-        [openMore, click(txt('Command palette')), click(txt('Command History'))],
+        [openMore, click(txt('Command palette')), type('Command History'), press('enter')],
         see(HISTORY_COMMAND)
       )
     ],

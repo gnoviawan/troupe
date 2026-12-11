@@ -41,6 +41,14 @@ fn an_open_quote_and_a_half_filled_row_name_their_fields() {
 }
 
 #[test]
+fn the_stored_headers_say_which_sign_in_choice_a_remote_server_uses() {
+    let browser = obj(json!({"id": "s0", "type": "http", "name": "Public", "url": "https://mcp.example.com/mcp"}));
+    let token = obj(json!({"id": "s1", "type": "http", "name": "Token", "url": "https://mcp.example.com/mcp", "headers": [{"name": "Authorization", "value": "Bearer x"}]}));
+    assert_eq!(auth_of(&browser), Auth::Browser);
+    assert_eq!(auth_of(&token), Auth::Token);
+}
+
+#[test]
 fn an_edit_round_trips_a_remote_server_with_a_token() {
     let server = obj(json!({"id": "s1", "type": "sse", "name": "Linear", "url": "https://mcp.linear.app/sse", "headers": [{"name": "Authorization", "value": "Bearer x"}], "enabled": true}));
     let draft = draft_from_server(&server);

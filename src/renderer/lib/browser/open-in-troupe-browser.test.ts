@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBrowserSessionStore } from '@/stores/browser-session-store'
+import { useSSHStore } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 
 const { mockIsTauriContext, mockLog, mockLeaveQuickChat } = vi.hoisted(() => ({
@@ -78,6 +79,7 @@ describe('openUrlInTroupeBrowser', () => {
     vi.clearAllMocks()
     mockIsTauriContext.mockReturnValue(true)
     useBrowserSessionStore.setState({ tabs: new Map() })
+    useSSHStore.setState({ workspaceOpen: false, selectedProfileId: null })
     useWorkspaceStore.setState(() => ({
       root: { type: 'leaf', id: 'pane-root', tabs: [], activeTabId: null },
       activePaneId: 'pane-root',
@@ -85,9 +87,11 @@ describe('openUrlInTroupeBrowser', () => {
     }))
   })
 
-  it('opens the URL in a new browser tab in the active pane', () => {
+  it('opens the URL in a new browser tab in the active pane and leaves SSH', () => {
+    useSSHStore.setState({ workspaceOpen: true, selectedProfileId: 'host-1' })
     expect(openUrlInTroupeBrowser('http://localhost:4321/')).toBe(true)
 
+    expect(useSSHStore.getState().workspaceOpen).toBe(false)
     const tabs = Array.from(useBrowserSessionStore.getState().tabs.values())
     expect(tabs).toHaveLength(1)
     expect(tabs[0]?.url).toBe('http://localhost:4321/')

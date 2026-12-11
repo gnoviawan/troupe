@@ -1,6 +1,15 @@
 import type { ReactNode } from 'react'
 import { ReloadChatMenuItem } from '@/components/chat/ReloadChatMenuItem'
-import { Columns2, Copy, Edit, FolderOpen, Hash, Terminal, Trash2 } from '@/components/icons'
+import {
+  Columns2,
+  Copy,
+  Edit,
+  FolderOpen,
+  Hash,
+  PopOut,
+  Terminal,
+  Trash2
+} from '@/components/icons'
 import type { ProjectChatEntry } from '@/components/sidebar/project-chat-row'
 import {
   ContextMenu,
@@ -9,9 +18,10 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
+import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import type { ChatRowMenuActions } from '../use-chat-row-menu-actions'
 
-const ICON = 'mr-2 size-3.5'
+const ICON = 'size-3.5'
 
 interface RailChatMenuProps {
   entry: ProjectChatEntry
@@ -31,10 +41,11 @@ interface RailChatMenuProps {
 }
 
 /**
- * The right-click menu of a Rail chat row (Paper "Chat row menu"): reload and
- * split, then the chat's folder (terminal, file manager, path), then its
- * reference and id, then Delete chat behind a confirm. A chat with no cwd
- * keeps the folder items, disabled.
+ * The right-click menu of a Rail chat row (Paper "Chat row menu"): reload,
+ * split and open in a new window (browser clients only, #2476), then the
+ * chat's folder (terminal, file manager, path), then its reference and id,
+ * then Delete chat behind a confirm. A chat with no cwd keeps the folder
+ * items, disabled.
  */
 export function RailChatMenu({
   entry,
@@ -54,6 +65,11 @@ export function RailChatMenu({
         {!noProject && (
           <ContextMenuItem onSelect={() => actions.onOpenInSplit(entry)}>
             <Columns2 className={ICON} /> Open in split
+          </ContextMenuItem>
+        )}
+        {isThreadWindowSupported() && (
+          <ContextMenuItem onSelect={() => popOutThread(entry.id, 'rail-chat-menu')}>
+            <PopOut className={ICON} /> Open in new window
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />

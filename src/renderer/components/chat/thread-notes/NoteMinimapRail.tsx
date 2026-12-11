@@ -93,7 +93,7 @@ export function NoteMinimapRail({
   sources,
   bridge
 }: NoteMinimapRailProps): React.JSX.Element | null {
-  const { viewportEl } = useMessageScroller()
+  const { viewportEl, onContentResize } = useMessageScroller()
   const viewRef = useRef<HTMLDivElement>(null)
   const dots = noteRailDots(items, notes, sources, bridge.current?.fractionOf)
   const shown = dots.length > 0
@@ -119,13 +119,14 @@ export function NoteMinimapRail({
     viewportEl.addEventListener('scroll', schedule, { passive: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
     observer?.observe(viewportEl)
-    if (viewportEl.firstElementChild) observer?.observe(viewportEl.firstElementChild)
+    const offContentResize = onContentResize(schedule)
     return () => {
       cancelAnimationFrame(frame)
       viewportEl.removeEventListener('scroll', schedule)
       observer?.disconnect()
+      offContentResize()
     }
-  }, [viewportEl, shown])
+  }, [viewportEl, shown, onContentResize])
 
   if (!shown) return null
 

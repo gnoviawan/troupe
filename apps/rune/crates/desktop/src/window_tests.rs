@@ -13,6 +13,7 @@ fn placement(maximized: bool, restore: Option<((i32, i32), (u32, u32))>) -> Wind
         full_screen: false,
         restore,
         display: None,
+        work_area: None,
     }
 }
 
@@ -61,6 +62,7 @@ fn the_window_opens_hidden_at_its_saved_frame() {
     assert_eq!(opts.min_size, Some(MIN_SIZE));
     assert_eq!(opts.position, Some((10, 20)));
     assert_eq!(opts.physical_size, Some((1300, 850)));
+    assert_eq!(opts.transparent, cfg!(target_os = "macos"));
     let fresh = options(None);
     assert_eq!((fresh.position, fresh.physical_size), (None, None));
 }

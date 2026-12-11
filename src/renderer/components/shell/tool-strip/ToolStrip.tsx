@@ -33,7 +33,7 @@ function ToolStripRoot({ className, children, ...props }: ToolStripProps): React
         role="toolbar"
         aria-orientation="vertical"
         className={cn(
-          'flex h-full w-11 shrink-0 flex-col items-center border-l-[0.5px] border-border bg-background pt-1.5',
+          'flex h-full w-11 shrink-0 flex-col items-center border-l-[0.5px] border-border bg-rail-ground pt-1.5',
           className
         )}
         {...props}

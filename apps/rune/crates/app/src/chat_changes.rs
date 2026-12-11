@@ -23,7 +23,7 @@ const REFRESH_DEBOUNCE: f64 = 0.5;
 
 /// Focused keys inside a transcript that a selection shortcut may come from: its rows' toggles
 /// and cards, and the "Add to context" button.
-const TRANSCRIPT_KEYS: [&str; 4] = ["activity-toggle-", "run-", "chat-selection-add", "md-"];
+const TRANSCRIPT_KEYS: [&str; 5] = ["activity-toggle-", "run-", "chat-selection-add", "chat-selection-save-note", "md-"];
 
 /// What made a chat's last git read, and when the next one is due.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +74,7 @@ impl ChatChanges {
 pub struct Held {
     pub session: String,
     pub context: Context,
+    pub source: Option<ui::chat::SelectionSource>,
     pub dragging: bool,
     /// The text selection cleared while the pointer was on "Add to context": a press on the
     /// button clears it before its release lands.
@@ -88,6 +89,16 @@ pub struct ChatSelection {
     pub hover: bool,
     /// The chat whose transcript the last frame laid out under the held selection.
     pub laid_out: RefCell<Option<String>>,
+    /// The last frame laid out the phone shell, which has no Notes panel to open.
+    pub phone: Cell<bool>,
+    /// The message the phone actions sheet is open on.
+    pub sheet: Option<ui::chat::MessageSheet>,
+    /// The sheet Copy row's tick and the close it leads to (`SHEET_COPY_TICK_MS`).
+    pub sheet_copy: Option<crate::chat_select::SheetCopy>,
+    /// Where the visible chat's Notes list and cards were last laid out, for a drop.
+    pub note_zone: RefCell<Option<crate::chat_select::NoteZone>>,
+    /// The Save to Notes chip being dragged toward the Notes panel.
+    pub note_drag: Option<crate::chat_select::NoteDrag>,
 }
 
 impl ChatSelection {
@@ -184,13 +195,17 @@ impl State {
         }
     }
 
-    /// Each frame: lets a selection of a chat no longer shown go, releases the watches of
+    /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
-    /// counts as looking at its changes. Returns when it wants to run next.
-    pub(crate) fn chat_changes_tick(&mut self) -> Option<f64> {
+    /// counts as looking at its changes. Returns whether a table or its Download menu closed,
+    /// and when this tick wants to run next.
+    pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
+        let changed = self.table_zoom_tick();
         let visible = crate::view::active_chat_session(self);
-        if self.chat.selection.held.as_ref().is_some_and(|h| Some(&h.session) != visible.as_ref()) {
+        // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
+        // `selection_visible` counts it, not only the active pane's tab.
+        if self.chat.selection.held.as_ref().is_some_and(|h| !self.chat.drawn.borrow().iter().any(|d| *d == h.session)) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.chat.selection.drop_held();
         }
@@ -199,17 +214,19 @@ impl State {
         self.chat.changes.first_read_since.retain(|s, _| visible.as_ref() == Some(s));
         if self.status != client::link::Status::Live {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
-        let session = visible?;
+        let Some(session) = visible else {
+            return (changed, None);
+        };
         // A closed chat's agent changes nothing more: no reads, no watch.
         if self.chat.acp.sessions.get(&session).is_none_or(|s| s.status == SessionStatus::Closed) {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         }
         let Some(cwd) = self.chat_cwd(&session) else {
             self.chat.changes.first_read_since.clear();
-            return None;
+            return (changed, None);
         };
         let skeleton = self.time_first_read(&session);
         let tools = self.chat.acp.tool_calls.get(&session).map_or(&[][..], Vec::as_slice);
@@ -220,7 +237,7 @@ impl State {
             Some(r) if r.cwd == cwd => {
                 let due = now + REFRESH_DEBOUNCE;
                 self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: Some(due) });
-                return [Some(due), skeleton].into_iter().flatten().reduce(f64::min);
+                return (changed, [Some(due), skeleton].into_iter().flatten().reduce(f64::min));
             }
             _ => true,
         };
@@ -232,7 +249,7 @@ impl State {
             self.mark_changes_seen(&session);
         }
         let due = self.chat.changes.refreshed.get(&session).and_then(|r| r.due);
-        [due, skeleton].into_iter().flatten().reduce(f64::min)
+        (changed, [due, skeleton].into_iter().flatten().reduce(f64::min))
     }
 
     fn refresh_chat_folder(&mut self, session: &str, cwd: &str) {
@@ -376,7 +393,7 @@ impl State {
     pub(crate) fn transcript_selected(&mut self, session: &str, selected: Option<ui::chat::Selected>) {
         let sel = &mut self.chat.selection;
         match selected {
-            Some(s) => sel.held = Some(Held { session: session.to_owned(), context: s.context, dragging: s.dragging, cleared: false }),
+            Some(s) => sel.held = Some(Held { session: session.to_owned(), context: s.context, source: s.source, dragging: s.dragging, cleared: false }),
             None if sel.hover && sel.held.is_some() => {
                 if let Some(held) = &mut sel.held {
                     held.cleared = true;
@@ -389,17 +406,40 @@ impl State {
     /// The pointer entered or left "Add to context".
     pub(crate) fn selection_button_hover(&mut self, on: bool) {
         self.chat.selection.hover = on;
-        if !on && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
+        // A drag of Save to Notes leaves the chip with the selection in hand.
+        if !on && self.chat.selection.note_drag.is_none() && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
             self.chat.selection.drop_held();
         }
     }
 
     /// The held selection's chat is the visible one, its transcript was laid out last frame
     /// and its composer shows.
-    fn selection_shown(&self, held: &Held) -> bool {
-        crate::view::active_chat_session(self).as_deref() == Some(held.session.as_str())
+    pub(crate) fn selection_shown(&self, held: &Held) -> bool {
+        self.selection_visible(held) && crate::chat_view::composer_shown(self, &held.session)
+    }
+
+    /// Whether the held selection's chat is on screen and laid out: drawn last frame in any
+    /// pane, not only the active one, as React's per-chat `SelectionContextLayer` acts in
+    /// whichever pane holds it. Save to Notes needs only this: a question card in the
+    /// composer's place does not stop it.
+    pub(crate) fn selection_visible(&self, held: &Held) -> bool {
+        self.chat.drawn.borrow().iter().any(|d| *d == held.session)
             && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
-            && crate::chat_view::composer_shown(self, &held.session)
+    }
+
+    /// Makes the pane holding `session`'s chat the active one, as a press inside it does: the
+    /// selection bar floats above the panes, so a press on it reaches no pane.
+    pub(crate) fn focus_chat_pane(&mut self, session: &str) {
+        // The pane showing it: the one whose active tab is the chat.
+        let pane = model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| {
+            leaf.tabs.iter().any(|tab| {
+                matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == session)
+                    && leaf.active_tab_id.as_deref() == Some(tab.id())
+            })
+        });
+        if let Some(pane) = pane.map(|leaf| leaf.id.clone()) {
+            self.workspace.focus_pane(&pane);
+        }
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.
@@ -420,11 +460,15 @@ impl State {
         }
         self.chat.selection.drop_held();
         self.chat.selection.hover = false;
+        // The composer takes the keyboard, so its pane becomes the active one.
+        self.focus_chat_pane(&held.session);
         let kind = if held.context.language.is_some() { "code" } else { "text" };
         log::info!("[chat] added a selection context ({kind}, {} chars)", held.context.text.chars().count());
         let pill = Pill::Context { text: held.context.text, language: held.context.language };
         let host = Host::Chat(held.session);
         ui::composer::field::insert_pill_at_caret(&mut self.draft_mut(&host).edit, &pill);
+        // Same as a note pill: the browse must end, or Undo revives it (#2471).
+        self.composer_changed(&host);
         tx.clear_text_selection();
         tx.focus(format!("{}-field", host.key()), true);
         true

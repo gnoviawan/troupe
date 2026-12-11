@@ -3,6 +3,7 @@
 //! phone breakpoint it is the phone variant: a 48 px header, stacked cards with their actions
 //! always shown, and dialogs whose buttons stack full width with the confirm on top.
 
+use ui::overlay::FieldMenu as _;
 use model::snapshots::Snapshot;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -283,6 +284,7 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
         title = title.child(
             text_input(&s.snapshots.rename, sans(16.0, 400.0, 24.0))
                 .single_line()
+                .align_y(rune::Align::Center)
                 .key("snapshot-rename")
                 .label("Rename snapshot")
                 .color(c.foreground)
@@ -293,9 +295,9 @@ fn phone_card(s: &State, t: &Tokens, snapshot: &Snapshot) -> El {
                 .radius(4.0)
                 .fill(c.background)
                 .border(1.0, c.border)
-                .focus_ring(1.0, 0.0, c.focus_ring)
+                .focus_within_ring(1.0, -1.0, c.focus_ring)
                 .autofocus()
-                .on_edit(|s: &mut State| &mut s.snapshots.rename)
+                .on_edit_menu(|s: &mut State| &mut s.snapshots.rename)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.confirm_snapshot_rename()),
         );
     } else {
@@ -395,6 +397,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let field_font = sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0);
     let name = text_input(&ui.name, field_font)
         .single_line()
+        .align_y(rune::Align::Center)
         .key("snapshot-name")
         .label("Snapshot Name")
         .placeholder("Pre-deployment state".to_owned(), c.muted_foreground)
@@ -405,9 +408,9 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
         .autofocus()
-        .on_edit(|s: &mut State| &mut s.snapshots.name)
+        .on_edit_menu(|s: &mut State| &mut s.snapshots.name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_snapshot());
     let description = text_input(&ui.description, field_font)
         .key("snapshot-description")
@@ -421,8 +424,8 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring)
-        .on_edit(|s: &mut State| &mut s.snapshots.description);
+        .focus_within_ring(1.0, -1.0, c.focus_ring)
+        .on_edit_menu(|s: &mut State| &mut s.snapshots.description);
     let can_create = !ui.name.text.trim().is_empty() && !ui.creating;
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Ghost)

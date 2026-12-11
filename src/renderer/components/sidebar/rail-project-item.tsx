@@ -3,6 +3,7 @@ import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
 import { useProjectChatsHidden, useShellLayoutStore } from '@/stores/shell-layout-store'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useProjectDiffStat } from '../shell/ProjectDiffStat'
 import {
@@ -108,6 +109,7 @@ function openOutsideNeedsYou(
 ): void {
   logRailEvent(`open needs-you ${sessionId} outside visible chats`)
   if (isActive) {
+    leaveSshWorkspaceIfOpen()
     leaveQuickChatView('project-rail.needs-you')
     useWorkspaceStore.getState().addAgentChatTab(sessionId)
     return

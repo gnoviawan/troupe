@@ -40,6 +40,11 @@ impl State {
                 WsRequestType::RespondElicitation,
                 json!({ "agentId": agent_id, "requestId": request_id, "action": action }),
             ),
+            Effect::Logout { agent_id } => (WsRequestType::LogoutAgent, json!({ "agentId": agent_id })),
+            Effect::AnswerBrowserConsent { request_id, option_id, agent_id, .. } => (
+                WsRequestType::RespondPermission,
+                json!({ "agentId": agent_id, "requestId": request_id, "optionId": option_id }),
+            ),
             Effect::Authenticate { agent_id, method_id, input, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "methodId": method_id });
                 for (key, value) in input.as_ref().and_then(Value::as_object).into_iter().flatten() {
@@ -51,6 +56,32 @@ impl State {
                 // `acpCloseSession`: the chat's session on its agent; the answer closes it here.
                 let payload = json!({ "agentId": agent_id, "sessionId": session_id });
                 self.command(WsRequestType::CloseSession, payload, Pending::SessionCommand(Box::new(effect)));
+                return None;
+            }
+            // `acpDeleteAgentSession`, then `deleteSessionPayload` (`delete_session`): each
+            // answer goes back to the model, which runs the next step of the delete.
+            Effect::DeleteAgentSession { agent_id, session_id } => {
+                let payload = json!({ "agentId": agent_id, "sessionId": session_id });
+                self.command(WsRequestType::DeleteAgentSession, payload, Pending::SessionCommand(Box::new(effect)));
+                return None;
+            }
+            Effect::DeleteSessionPayload { session_id } => {
+                let payload = json!({ "sessionId": session_id });
+                self.command(WsRequestType::DeleteSession, payload, Pending::SessionCommand(Box::new(effect)));
+                return None;
+            }
+            // The tab goes (`removeTab`: the visible tree first, then a parked project's). The
+            // row and GitHub links go only when the host confirms a delete
+            // (`session_command_settled`), never on an index reload's close.
+            Effect::CloseChatTab { session_id } => {
+                let roots = std::iter::once(self.workspace.root()).chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root));
+                let tab = roots.flat_map(model::workspace::leaves).flat_map(|leaf| leaf.tabs.iter()).find_map(|tab| match tab {
+                    model::workspace::Tab::AgentChat { id, session_id: shown, .. } if shown == session_id => Some(id.clone()),
+                    _ => None,
+                });
+                if let Some(tab) = tab {
+                    self.workspace.step(model::workspace::Event::RemoveTab(tab));
+                }
                 return None;
             }
             // `acpListSessions`: a read, outside the ledger.
@@ -125,12 +156,39 @@ impl State {
         None
     }
 
+    /// One confirmed delete of `session_id` settled (`pendingHistoryDeletes`' `finally`): its
+    /// count drops by one and goes at zero. True when the delete was one the user confirmed.
+    fn settle_delete(&mut self, session_id: &str) -> bool {
+        let Some(count) = self.rail.deleting.get_mut(session_id) else { return false };
+        *count -= 1;
+        if *count == 0 {
+            self.rail.deleting.remove(session_id);
+        }
+        true
+    }
+
     /// The host's answer to a session close: the model finishes the close either way.
     pub(crate) fn session_command_settled(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
         match result {
-            Ok(reply) => self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null))),
+            Ok(reply) => {
+                // The history is gone: a delete the user confirmed drops its row and GitHub
+                // links, then the model closes the tab.
+                if let Effect::DeleteSessionPayload { session_id } = &effect
+                    && self.settle_delete(session_id)
+                {
+                    self.chats.remove(session_id);
+                    self.remove_offline_cached_chat(session_id);
+                    self.github_unlink_chat(session_id);
+                }
+                self.acp_step(Event::SessionCommandDone(effect, reply.unwrap_or(Value::Null)));
+            }
             Err(e) => {
-                log::warn!("[chat] a session close was refused: {}", e.code);
+                log::warn!("[chat] a session close or delete was refused: {}", e.code);
+                // `deleteConversation`'s failure toast: the row stays, so say why.
+                if let Effect::DeleteSessionPayload { session_id } = &effect {
+                    self.settle_delete(session_id);
+                    self.toast_error("Could not delete that chat. Try again.", "");
+                }
                 self.acp_step(Event::SessionCommandFailed(effect, e.message));
             }
         }

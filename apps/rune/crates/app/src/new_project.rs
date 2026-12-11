@@ -9,6 +9,8 @@
 //! switch asked and the folder is still empty, scaffold the template, register the project
 //! with its shell and env vars, then mark it a git repo when `.git` is there.
 
+use std::collections::BTreeMap;
+
 use client::http::{HttpError, HttpRequest, Method};
 use model::new_project::{self as np, Answer, Call, Creation, Next, Plan, picker::Picker};
 use model::prefs::ClientFields;
@@ -27,10 +29,12 @@ pub const PICKER: &str = "directory-picker";
 const CATALOG_WAIT: f64 = 3.0;
 
 /// Whose field a picked folder fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PickFor {
     NewProject,
     ProjectSettings,
+    /// Import the picked folder straight into this group (`Import project…`).
+    GroupImport(String),
 }
 
 /// One creation in flight.
@@ -63,6 +67,14 @@ pub struct NewProjectUi {
     /// When the picker gives up waiting for the catalog.
     pub catalog_deadline: Option<f64>,
     pub runs: Vec<Run>,
+    /// Project id → (every importing group, name, folder, answered) for a group import whose
+    /// registration or wait for the projects watch is in flight. Several groups can share one
+    /// registration, as `inFlight` shares the promise. The flags are `answered` and `listed`.
+    pub group_imports: BTreeMap<String, (Vec<String>, String, String, bool, bool)>,
+    /// Project id → every importing group for an archived existing project whose restore is in flight.
+    pub restore_group_imports: BTreeMap<String, Vec<String>>,
+    /// Normalized folder → project id while its first import runs (`inFlight`).
+    pub group_import_inflight: BTreeMap<String, String>,
     next_run: u64,
     /// The open effect ran (shells were asked for).
     opened: bool,
@@ -104,7 +116,10 @@ impl State {
         let runs = std::mem::take(&mut self.new_project.runs);
         let next_run = self.new_project.next_run;
         let picker_session = self.new_project.picker.session;
-        self.new_project = NewProjectUi { runs, next_run, ..Default::default() };
+        let group_imports = self.new_project.group_imports.clone();
+        let restore_group_imports = self.new_project.restore_group_imports.clone();
+        let group_import_inflight = self.new_project.group_import_inflight.clone();
+        self.new_project = NewProjectUi { runs, next_run, group_imports, restore_group_imports, group_import_inflight, ..Default::default() };
         self.new_project.picker.session = picker_session;
         self.rail.project_path = TextEdit::new("");
         self.rail.project_name = TextEdit::new("");
@@ -296,6 +311,12 @@ impl State {
             log::info!("[new-project] run {id}: the server changed while it ran");
             self.advance_run(id, Next::Failed(SWITCHED.to_owned()));
         }
+        if !self.new_project.group_imports.is_empty() || !self.new_project.restore_group_imports.is_empty() {
+            self.new_project.group_imports.clear();
+            self.new_project.restore_group_imports.clear();
+            self.new_project.group_import_inflight.clear();
+            self.toast_error("Error", "The server connection changed before the project import finished.");
+        }
         let picker = &mut self.new_project.picker;
         if picker.loading {
             let (session, path) = (picker.session, picker.current.clone());
@@ -344,8 +365,9 @@ impl State {
         #[cfg(not(target_arch = "wasm32"))]
         if self.first_run.config.as_ref().is_some_and(|c| c.host_local.is_some()) {
             let options = rune::FileDialogOptions { title: "Select Project Folder".into(), ..Default::default() };
+            let picked_for = pick_for.clone();
             tx.open_folder(options, move |s: &mut State, answer, _tx| match answer {
-                Ok(Some(path)) => s.folder_picked(pick_for, &path.to_string_lossy()),
+                Ok(Some(path)) => s.folder_picked(picked_for.clone(), &path.to_string_lossy()),
                 Ok(None) => log::info!("[new-project] folder dialog cancelled"),
                 Err(e) => {
                     log::warn!("[new-project] the folder dialog failed: {e}");
@@ -442,7 +464,7 @@ impl State {
     /// Select Current Folder.
     pub(crate) fn folder_picker_select(&mut self) {
         let current = self.new_project.picker.current.clone();
-        let pick_for = self.new_project.pick_for;
+        let pick_for = self.new_project.pick_for.clone();
         self.close(PICKER);
         if let (false, Some(pick_for)) = (current.is_empty(), pick_for) {
             self.folder_picked(pick_for, &current);
@@ -462,6 +484,148 @@ impl State {
         self.new_project.pick_for = None;
     }
 
+    /// `addFolderAsProject` for a group's Import project item: reuse (and restore) a project
+    /// already registered for the folder, else register it in the default colour. The group
+    /// move waits for the host command that makes the project usable.
+    pub(crate) fn import_project_into_group(&mut self, group_id: &str, path: &str) {
+        let key = model::workspace::normalize_path(path);
+        // `inFlight`: a second import of the same folder joins the first registration or
+        // restore instead of adding a duplicate project.
+        if let Some(project) = self.new_project.group_import_inflight.get(&key).cloned() {
+            if let Some((groups, _, _, _, _)) = self.new_project.group_imports.get_mut(&project) {
+                groups.push(group_id.to_owned());
+            }
+            if let Some(groups) = self.new_project.restore_group_imports.get_mut(&project) {
+                groups.push(group_id.to_owned());
+            }
+            return;
+        }
+        let existing = self
+            .projects
+            .store
+            .projects
+            .iter()
+            .find(|p| p.path.as_deref().map(model::workspace::normalize_path) == Some(key.clone()))
+            .map(|p| (p.id.clone(), p.name.clone(), p.is_archived == Some(true)));
+        if let Some((project, name, archived)) = existing {
+            if archived {
+                log::info!("[projects] restore before group import");
+                self.new_project.group_import_inflight.insert(key, project.clone());
+                self.new_project.restore_group_imports.entry(project.clone()).or_default().push(group_id.to_owned());
+                self.restore_project(&project);
+                return;
+            }
+            self.group_step(ProjectEvent::MoveProjectToGroup(project.clone(), Some(group_id.to_owned()), None));
+            self.select_project(&project);
+            self.toasts.push(
+                self.now,
+                ToastKind::Message,
+                "Project moved",
+                Some(&format!("\"{name}\" was already a project. Moved it to the group.")),
+            );
+            return;
+        }
+        let name = match np::derive_name(path) {
+            n if n.is_empty() => "New Project".to_owned(),
+            n => n,
+        };
+        let color = self.default_project_colour().to_owned();
+        let project = crate::ids::uuid();
+        log::info!("[projects] import a folder into a group");
+        self.new_project.group_import_inflight.insert(key, project.clone());
+        self.new_project
+            .group_imports
+            .insert(project.clone(), (vec![group_id.to_owned()], name.clone(), path.to_owned(), false, false));
+        self.register_project(&project, &name, path, &color);
+    }
+
+    /// An `add_project` reply for a group import. True when the id was one. React's
+    /// `addProject` resolves only once the projects watch lists the registration, so a success
+    /// before that frame waits here; failure leaves the groups untouched.
+    pub(crate) fn group_import_registered(&mut self, project: &str, ok: bool) -> bool {
+        if !self.new_project.group_imports.contains_key(project) {
+            return false;
+        }
+        if !ok {
+            self.new_project.group_imports.remove(project);
+            self.new_project.group_import_inflight.retain(|_, id| id != project);
+            return true;
+        }
+        if self.projects.store.projects.iter().any(|p| p.id == project) {
+            self.finish_group_import(project);
+        } else if let Some((_, _, _, answered, listed)) = self.new_project.group_imports.get_mut(project) {
+            if *listed {
+                self.finish_group_import(project);
+                return true;
+            }
+            *answered = true;
+        }
+        true
+    }
+
+    /// The projects watch listed registrations group imports wait on.
+    pub(crate) fn group_imports_listed(&mut self) {
+        for (project, (_, _, _, _, listed)) in &mut self.new_project.group_imports {
+            if self.projects.store.projects.iter().any(|p| p.id == *project) {
+                *listed = true;
+            }
+        }
+        let ready: Vec<String> = self
+            .new_project
+            .group_imports
+            .iter()
+            .filter(|(_, (_, _, _, answered, listed))| *answered && *listed)
+            .map(|(project, _)| project.clone())
+            .collect();
+        for project in ready {
+            self.finish_group_import(&project);
+        }
+    }
+
+    /// `addProject` resolved: every joined caller moves the project into its group and reports,
+    /// and the folder's git worktrees reconcile once.
+    fn finish_group_import(&mut self, project: &str) {
+        let Some((groups, name, path, _, _)) = self.new_project.group_imports.remove(project) else {
+            return;
+        };
+        self.new_project.group_import_inflight.retain(|_, id| id != project);
+        for group in groups {
+            self.group_step(ProjectEvent::MoveProjectToGroup(project.to_owned(), Some(group), None));
+            self.toasts.push(
+                self.now,
+                ToastKind::Message,
+                "Project created",
+                Some(&format!("Created project \"{name}\" and added to group.")),
+            );
+        }
+        self.reconcile_worktrees_at(project, path);
+    }
+
+    /// A restored existing project can now join the group its import chose.
+    pub(crate) fn group_import_restored(&mut self, project: &str) {
+        let Some(groups) = self.new_project.restore_group_imports.remove(project) else {
+            return;
+        };
+        self.new_project.group_import_inflight.retain(|_, id| id != project);
+        let name = self.project_by_id(project).map_or_else(|| "The project".to_owned(), |p| p.name.clone());
+        for group in groups {
+            self.group_step(ProjectEvent::MoveProjectToGroup(project.to_owned(), Some(group), None));
+            self.toasts.push(
+                self.now,
+                ToastKind::Message,
+                "Project moved",
+                Some(&format!("\"{name}\" was already a project. Moved it to the group.")),
+            );
+        }
+        self.select_project(project);
+    }
+
+    /// A failed restore for a group import does not move the project.
+    pub(crate) fn group_import_restore_failed(&mut self, project: &str) {
+        self.new_project.restore_group_imports.remove(project);
+        self.new_project.group_import_inflight.retain(|_, id| id != project);
+    }
+
     /// A folder came back from the dialog or the picker.
     fn folder_picked(&mut self, pick_for: PickFor, path: &str) {
         match pick_for {
@@ -474,6 +638,7 @@ impl State {
             PickFor::ProjectSettings if self.overlays.is_open(crate::project_settings::PROJECT) => {
                 self.project_ui.path = TextEdit::new(path);
             }
+            PickFor::GroupImport(group) => self.import_project_into_group(&group, path),
             _ => log::info!("[new-project] a picked folder found its form closed"),
         }
     }

@@ -8,11 +8,20 @@
 //! stays on the client and which the server already owns.
 
 pub mod acp;
+pub mod automation_suggestion;
 pub mod automations;
 pub mod browser;
+pub mod canvas_mention;
 pub mod bug_report;
+pub mod chat_activity;
+pub mod chat_media;
+pub mod chat_route;
 pub mod chats;
+pub mod thread_window;
 pub mod compact;
+pub mod comu_control;
+pub mod consent_arm;
+pub mod device_trust;
 pub mod editor;
 pub mod explorer;
 pub mod file_links;
@@ -22,10 +31,18 @@ pub mod import_chats;
 pub mod link_previews;
 pub mod new_project;
 pub mod notify;
+pub mod note_markdown;
+pub mod notes;
 pub mod overlay;
 pub mod persistence;
+pub mod phone_shell;
 pub mod prefs;
 pub mod projects;
+pub mod prompt_history;
+pub mod reported_cost;
+pub mod rail_peek;
+pub mod remote;
+pub mod remote_cache;
 pub mod selector;
 pub mod settings;
 pub mod setup;
@@ -34,6 +51,8 @@ pub mod shortcuts;
 pub mod snapshots;
 pub mod ssh;
 pub mod terminal;
+pub mod whats_new;
+pub mod updater;
 pub mod workspace;
 pub mod working_copies;
 pub mod worktrees;
@@ -88,10 +107,16 @@ pub enum Effect {
     DeleteProject { project_id: String },
     /// Write the device's `project-prefs` record. On failure, send
     /// `prefsWriteFailed` with `signature` so the next persist retries.
+    /// `drop_secrets` is not part of the recorded effect: the web store this
+    /// replays has no keychain. The app fills env vars onto `record` first.
+    /// It deletes those keys only after this prefs write succeeds, so a
+    /// stored record never points at a secret that was already removed.
     WritePrefs {
         record: prefs::Record,
         #[serde(skip_serializing)]
         signature: String,
+        #[serde(skip)]
+        drop_secrets: Vec<prefs::SecretName>,
     },
     /// Run the owner's close of an overlay.
     CloseOverlay { id: String },

@@ -529,6 +529,16 @@ impl PermissionRendezvous {
         }
     }
 
+    /// Who answered a recently resolved `request_id`, when an external actor
+    /// (such as a Troupe MCP client) recorded its name.
+    #[must_use]
+    pub fn resolved_by(&self, request_id: &str) -> Option<String> {
+        self.resolved
+            .lock()
+            .answered_by(request_id)
+            .map(str::to_string)
+    }
+
     /// Attempt to resolve a ticket with a client's response (first-response-wins).
     ///
     /// On success (`Resolved`), the response is forwarded to
@@ -540,9 +550,25 @@ impl PermissionRendezvous {
         request_id: &str,
         option_id: Option<&str>,
     ) -> Result<RespondOutcome, RespondError> {
+        self.try_respond_as(client_id, request_id, option_id, None)
+            .await
+            .map(|_| RespondOutcome::Resolved)
+    }
+
+    /// Resolve a ticket like [`Self::try_respond`], recording an optional
+    /// external answerer name for late-click attribution and returning the
+    /// resolved ticket's `(agent_id, session_id)` so callers can notify
+    /// subscribed surfaces.
+    pub async fn try_respond_as(
+        &self,
+        client_id: ClientId,
+        request_id: &str,
+        option_id: Option<&str>,
+        answered_by: Option<String>,
+    ) -> Result<(AgentId, String), RespondError> {
         // 1. Validate and claim the ticket (single-use) under one lock: TOCTOU
         //    re-check, first-wins and duplicate detection.
-        let agent_id = {
+        let (agent_id, session_id) = {
             let mut state = self.state.lock();
             let Some(ticket) = state.tickets.get_mut(request_id) else {
                 drop(state);
@@ -562,7 +588,7 @@ impl PermissionRendezvous {
                 }
             }
             ticket.resolved_by = Some(client_id);
-            ticket.agent_id.clone()
+            (ticket.agent_id.clone(), ticket.session_id.clone())
         };
 
         // 2. Forward to the agent (resolves the `Responder` on the driver thread).
@@ -597,8 +623,15 @@ impl PermissionRendezvous {
 
         // 3. Evict the resolved ticket (remembering it, so a later answer reads
         //    `already_resolved`) + promote the next queued permission.
-        self.settle(request_id);
-        Ok(RespondOutcome::Resolved)
+        self.settle_with_by(request_id, answered_by);
+        Ok((agent_id, session_id))
+    }
+
+    fn settle_with_by(&self, request_id: &str, answered_by: Option<String>) {
+        let mut state = self.state.lock();
+        if state.settle(request_id) {
+            self.resolved.lock().record_with_by(request_id, answered_by);
+        }
     }
 
     /// Mark a permission as resolved elsewhere: drop its ticket, remember its
@@ -608,10 +641,7 @@ impl PermissionRendezvous {
     /// `acp_respond_permission` command, which answers the agent directly and
     /// would otherwise leave its ticket holding the session's slot.
     pub fn settle(&self, request_id: &str) {
-        let mut state = self.state.lock();
-        if state.settle(request_id) {
-            self.resolved.lock().record(request_id);
-        }
+        self.settle_with_by(request_id, None);
     }
 
     /// Drop every ticket of a session whose turn ended or that closed (the

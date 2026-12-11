@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { useAutomationFocus } from '@/components/automations/automation-focus'
 import { onAutomationChanged } from '@/lib/automation-api'
 import { logFrontendError } from '@/lib/log-api'
+import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 
 /**
@@ -25,6 +26,9 @@ export function useAutomationProposals(): void {
           return
         }
         useAutomationFocus.getState().request(change.project_id, change.automation_id)
+        // The SSH workspace owns the main area while open; leave it so the
+        // Automations tab lands in the mounted project tree.
+        leaveSshWorkspaceIfOpen()
         workspace.addAutomationsTab(change.project_id)
         toast(`${change.proposed_by ?? 'An agent'} proposed an automation — review and approve`)
         void logFrontendError({

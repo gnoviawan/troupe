@@ -1,13 +1,16 @@
 import type { GithubItemDetail } from '@shared/types/github.types'
+import { useState } from 'react'
+import { toast } from 'sonner'
 import { ConfirmedExternalLink } from '@/components/external-link/ExternalLinkConfirm'
-import { ExternalLink, GitBranch, RefreshCw } from '@/components/icons'
+import { Check, Copy, ExternalLink, RefreshCw } from '@/components/icons'
 import { DiffStatCounts } from '@/components/ui/diff-stat-counts'
-import { PANEL_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
+import { FOCUS_RING_CLASS, PANEL_ICON_BUTTON_CLASS } from '@/components/ui/panel-styles'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
+import { copyText } from '@/lib/copy-text'
 import { cn } from '@/lib/utils'
 import type { GithubItemRef } from '@/stores/github-store'
 import { GithubItemMenu, GithubStateButton } from './GithubItemMenu'
-import { GithubAvatar, ItemStatePill, relativeAgo } from './github-status'
+import { GithubAuthorLink, GithubAvatar, ItemStatePill, relativeAgo } from './github-status'
 
 interface GithubItemHeaderProps {
   itemRef: GithubItemRef
@@ -32,21 +35,28 @@ export function GithubItemHeader({
 }: GithubItemHeaderProps): React.JSX.Element {
   const isMobile = useMobileWebShell()
   const { item, repo, pr } = detail
+  // A merged PR's byline names who merged it, as github.com's does. A deleted
+  // merger leaves an empty actor ("Someone"); without a merge event the author
+  // leads and the wording says only that it was merged.
+  const mergedEvent =
+    item.state === 'merged'
+      ? [...detail.timeline].reverse().find((event) => event.kind === 'merged')
+      : undefined
+  const byline = mergedEvent ? mergedEvent.actor : item.author
   return (
     <header className="flex min-w-0 flex-col gap-2.5">
       <div className="flex min-w-0 items-center gap-2">
-        <ItemStatePill
-          kind={item.kind}
-          state={item.state}
-          label={
-            item.kind === 'issue' && item.state === 'closed' && detail.stateReason === 'not_planned'
-              ? 'Closed as not planned'
-              : undefined
-          }
-        />
-        <span className="min-w-0 truncate text-xs text-muted-foreground">
+        <ItemStatePill kind={item.kind} state={item.state} stateReason={detail.stateReason} />
+        <ConfirmedExternalLink
+          href={`https://${repo.host}/${repo.owner}/${repo.name}`}
+          title={`Open ${repo.owner}/${repo.name} on ${repo.host === 'github.com' ? 'GitHub' : repo.host}`}
+          className={cn(
+            'min-w-0 truncate rounded-sm text-xs text-muted-foreground underline-offset-2 transition-colors duration-150 ease-out hover:text-primary hover:underline',
+            FOCUS_RING_CLASS
+          )}
+        >
           {repo.owner}/{repo.name}
-        </span>
+        </ConfirmedExternalLink>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
@@ -79,39 +89,107 @@ export function GithubItemHeader({
           />
         </span>
       </div>
-      <h1 className="break-words text-lg font-semibold leading-snug text-foreground pointer-coarse:text-xl">
+      <h1 className="break-words text-xl font-semibold leading-snug text-foreground sm:text-2xl">
         {item.title}{' '}
         <span className="font-normal tabular-nums text-muted-foreground">#{item.number}</span>
       </h1>
-      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        <GithubAvatar login={item.author} size="sm" />
-        <span className="font-medium text-foreground">{item.author}</span>
-        <span>
-          opened <time dateTime={detail.createdAt}>{relativeAgo(detail.createdAt)}</time> · updated{' '}
-          <time dateTime={item.updatedAt}>{relativeAgo(item.updatedAt)}</time>
-        </span>
+      {/* github.com's byline: "ana wants to merge into base from head", or who merged it. */}
+      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+        <GithubAvatar login={byline} size="sm" />
+        <GithubAuthorLink login={byline} />
+        {pr ? (
+          <>
+            <span>
+              {item.state === 'merged'
+                ? mergedEvent
+                  ? 'merged into'
+                  : 'was merged into'
+                : 'wants to merge into'}
+            </span>
+            <BranchRef name={pr.baseRefName} />
+            <span>from</span>
+            <BranchRef name={pr.headRefName} copyable />
+          </>
+        ) : (
+          <>
+            <span>
+              opened this issue{' '}
+              <time dateTime={detail.createdAt}>{relativeAgo(detail.createdAt)}</time>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              updated <time dateTime={item.updatedAt}>{relativeAgo(item.updatedAt)}</time>
+            </span>
+          </>
+        )}
       </p>
       {pr && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1">
-            <GitBranch size={14} aria-hidden="true" className="shrink-0" />
-            <code className="min-w-0 truncate rounded bg-muted px-1 font-mono text-2xs text-foreground">
-              {pr.headRefName}
-            </code>
-            <span aria-hidden="true">→</span>
-            <span className="sr-only">into</span>
-            <code className="min-w-0 truncate rounded bg-muted px-1 font-mono text-2xs text-foreground">
-              {pr.baseRefName}
-            </code>
+        <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+          {mergedEvent && byline !== item.author ? (
+            <span>
+              opened by <GithubAuthorLink login={item.author} />{' '}
+              <time dateTime={detail.createdAt}>{relativeAgo(detail.createdAt)}</time>
+            </span>
+          ) : (
+            <span>
+              opened <time dateTime={detail.createdAt}>{relativeAgo(detail.createdAt)}</time>
+            </span>
+          )}
+          <span aria-hidden="true">·</span>
+          <span>
+            updated <time dateTime={item.updatedAt}>{relativeAgo(item.updatedAt)}</time>
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">
+            {pr.changedFiles} {pr.changedFiles === 1 ? 'file' : 'files'} changed
           </span>
           <span className="tabular-nums">
             <DiffStatCounts added={pr.additions} removed={pr.deletions} />
           </span>
-          <span className="tabular-nums">
-            {pr.changedFiles} {pr.changedFiles === 1 ? 'file' : 'files'} changed
-          </span>
-        </div>
+        </p>
       )}
     </header>
+  )
+}
+
+/**
+ * A branch name as github.com prints it: monospace on a blue wash. The head
+ * branch has a copy button beside it, like github.com's.
+ */
+function BranchRef({ name, copyable = false }: { name: string; copyable?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-0.5">
+      <code
+        title={name}
+        className="min-w-0 truncate rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-xs text-primary"
+      >
+        {name}
+      </code>
+      {copyable && (
+        <button
+          type="button"
+          aria-label={copied ? 'Branch name copied' : `Copy branch name ${name}`}
+          title={copied ? 'Copied' : 'Copy branch name'}
+          onClick={() => {
+            void copyText(name).then((ok) => {
+              if (!ok) {
+                toast.error("Couldn't copy the branch name")
+                return
+              }
+              setCopied(true)
+              window.setTimeout(() => setCopied(false), 1500)
+            })
+          }}
+          className={cn(PANEL_ICON_BUTTON_CLASS, 'size-6 pointer-coarse:size-11')}
+        >
+          {copied ? (
+            <Check size={14} aria-hidden="true" className="text-success" />
+          ) : (
+            <Copy size={14} aria-hidden="true" />
+          )}
+        </button>
+      )}
+    </span>
   )
 }

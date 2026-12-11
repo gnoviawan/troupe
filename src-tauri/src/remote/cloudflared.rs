@@ -44,6 +44,8 @@ use regex::Regex;
 use tokio::process::{Child, Command};
 use tokio::sync::{oneshot, Mutex};
 
+use super::tunnel_config::TunnelMode;
+
 /// Spawn → URL deadline. cloudflared usually prints the URL within a few
 /// seconds; 25s tolerates slow cold starts / sluggish networks. Beyond this we
 /// give up, kill the child, and surface an error so the popover never hangs.
@@ -173,11 +175,20 @@ fn configure_background_command(command: &mut Command) {
     crate::process_util::background_command_hygiene(command);
 }
 
-/// A started quick tunnel: the public URL to expose (e.g. as a QR) and the live
-/// child handle to kill on server stop / app exit.
+/// A started cloudflared tunnel: the public URL to expose (e.g. as a QR) and
+/// the live child handle to kill on server stop / app exit.
 pub struct QuickTunnel {
     pub url: String,
     pub child: Child,
+}
+
+/// The configured public tunnel after its readiness gate. External mode has
+/// no child process; `uses_cloudflared` tells callers whether the reachability
+/// probe is a cloudflared edge probe.
+pub struct TunnelStart {
+    pub url: String,
+    pub child: Option<Child>,
+    pub uses_cloudflared: bool,
 }
 
 /// Deadline for the post-URL reachability probe (see [`probe_tunnel_ready`]).
@@ -281,6 +292,28 @@ pub(crate) fn quick_tunnel_args(port: u16, config: &std::path::Path) -> Vec<Stri
     ]
 }
 
+/// The named tunnel's arguments. `--config` is a tunnel-command option and
+/// therefore comes before `run`; `--credentials-file` and `--url` are run
+/// subcommand options, and the tunnel id is the positional `[TUNNEL]`.
+pub(crate) fn named_tunnel_args(
+    port: u16,
+    config: &std::path::Path,
+    credentials_file: &str,
+    tunnel_id: &str,
+) -> Vec<String> {
+    vec![
+        "tunnel".to_string(),
+        "--config".to_string(),
+        config.to_string_lossy().into_owned(),
+        "run".to_string(),
+        "--credentials-file".to_string(),
+        credentials_file.to_string(),
+        "--url".to_string(),
+        format!("http://localhost:{port}"),
+        tunnel_id.to_string(),
+    ]
+}
+
 /// Write the isolated config: only `no-autoupdate`, nothing a named tunnel
 /// or an ingress rule could come from.
 pub(crate) fn write_isolated_config() -> Result<std::path::PathBuf, String> {
@@ -316,10 +349,136 @@ pub async fn start_quick_tunnel(port: u16) -> Result<QuickTunnel, String> {
 }
 
 async fn start_quick_tunnel_on(port: u16, config: &std::path::Path) -> Result<QuickTunnel, String> {
+    let (url, child) = spawn_cloudflared_and_wait(
+        quick_tunnel_args(port, config),
+        ScanFor::QuickUrl,
+    )
+    .await?;
+    // Return the URL + child immediately. The edge-reachability probe is
+    // best-effort and runs in the background from `remote_server_start`
+    // (after attach) — fail-closed probing hid the QR entirely on slow
+    // edges / cold starts, which was worse than a scan that might need a
+    // rescan. The staleness watchdog in `host::status` clears the QR
+    // if cloudflared dies.
+    log::info!("cloudflared tunnel URL obtained ({url})");
+    Ok(QuickTunnel { url, child })
+}
+
+/// Start the configured tunnel mode. Quick and Named both use the isolated
+/// config; External is already a complete public URL and spawns nothing.
+pub async fn start_configured_tunnel(mode: &TunnelMode, port: u16) -> Result<TunnelStart, String> {
+    start_configured_tunnel_inner(mode, port, None).await
+}
+
+async fn start_configured_tunnel_inner(
+    mode: &TunnelMode,
+    port: u16,
+    binary_path: Option<&str>,
+) -> Result<TunnelStart, String> {
+    match mode {
+        TunnelMode::Quick => {
+            let tunnel = start_quick_tunnel(port).await?;
+            Ok(TunnelStart {
+                url: tunnel.url,
+                child: Some(tunnel.child),
+                uses_cloudflared: true,
+            })
+        }
+        TunnelMode::Named {
+            tunnel_id,
+            credentials_file,
+            hostname,
+        } => {
+            let tunnel = match binary_path {
+                Some(binary_path) => {
+                    start_named_tunnel_with_binary(
+                        port,
+                        tunnel_id,
+                        credentials_file,
+                        hostname,
+                        binary_path,
+                    )
+                    .await?
+                }
+                None => start_named_tunnel(port, tunnel_id, credentials_file, hostname).await?,
+            };
+            Ok(TunnelStart {
+                url: tunnel.url,
+                child: Some(tunnel.child),
+                uses_cloudflared: true,
+            })
+        }
+        TunnelMode::External { .. } => Ok(TunnelStart {
+            url: mode
+                .public_url()?
+                .ok_or_else(|| "external tunnel mode reported no URL".to_string())?,
+            child: None,
+            uses_cloudflared: false,
+        }),
+    }
+}
+
+async fn start_named_tunnel(
+    port: u16,
+    tunnel_id: &str,
+    credentials_file: &str,
+    hostname: &str,
+) -> Result<QuickTunnel, String> {
+    let binary_path = detect_cloudflared_path();
+    start_named_tunnel_with_binary(
+        port,
+        tunnel_id,
+        credentials_file,
+        hostname,
+        &binary_path,
+    )
+    .await
+}
+
+async fn start_named_tunnel_with_binary(
+    port: u16,
+    tunnel_id: &str,
+    credentials_file: &str,
+    hostname: &str,
+    binary_path: &str,
+) -> Result<QuickTunnel, String> {
+    let config = write_isolated_config()?;
+    let args = named_tunnel_args(port, &config, credentials_file, tunnel_id);
+    let started = async {
+        let (_ready, child) = spawn_cloudflared_and_wait_with_binary(
+            args,
+            ScanFor::RegisteredConnection,
+            binary_path,
+        )
+        .await?;
+        log::info!("cloudflared named tunnel connection registered for https://{hostname}");
+        Ok(QuickTunnel {
+            url: format!("https://{hostname}"),
+            child,
+        })
+    }
+    .await;
+    // cloudflared reads its config at start, before it registers a connection.
+    let _ = std::fs::remove_file(&config);
+    started
+}
+
+async fn spawn_cloudflared_and_wait(
+    args: Vec<String>,
+    scan_for: ScanFor,
+) -> Result<(String, Child), String> {
     let path = detect_cloudflared_path();
-    let mut command = Command::new(&path);
+    spawn_cloudflared_and_wait_with_binary(args, scan_for, &path).await
+}
+
+async fn spawn_cloudflared_and_wait_with_binary(
+    args: Vec<String>,
+    scan_for: ScanFor,
+    path: &str,
+) -> Result<(String, Child), String> {
+    let mut command = Command::new(path);
     command
-        .args(quick_tunnel_args(port, config))
+        .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -331,8 +490,9 @@ async fn start_quick_tunnel_on(port: u16, config: &std::path::Path) -> Result<Qu
         format!("cloudflared binary not found at {path}: {e}")
     })?;
     log::info!(
-        "cloudflared spawned (pid={:?}) from {path}; waiting for tunnel URL…",
-        child.id()
+        "cloudflared spawned (pid={:?}) from {path}; waiting for {}…",
+        child.id(),
+        scan_for.waiting_for()
     );
 
     let stdout = child
@@ -347,8 +507,8 @@ async fn start_quick_tunnel_on(port: u16, config: &std::path::Path) -> Result<Qu
     let (url_tx, url_rx) = oneshot::channel::<String>();
     let url_tx = std::sync::Arc::new(Mutex::new(Some(url_tx)));
 
-    spawn_line_scanner(stdout, url_tx.clone());
-    spawn_line_scanner(stderr, url_tx);
+    spawn_line_scanner(stdout, url_tx.clone(), scan_for);
+    spawn_line_scanner(stderr, url_tx, scan_for);
 
     match tokio::time::timeout(
         std::time::Duration::from_secs(TUNNEL_URL_TIMEOUT_SECS),
@@ -356,45 +516,83 @@ async fn start_quick_tunnel_on(port: u16, config: &std::path::Path) -> Result<Qu
     )
     .await
     {
-        Ok(Ok(url)) => {
-            // Return the URL + child immediately. The edge-reachability probe is
-            // best-effort and runs in the background from `remote_server_start`
-            // (after attach) — fail-closed probing hid the QR entirely on slow
-            // edges / cold starts, which was worse than a scan that might need a
-            // rescan. The staleness watchdog in `host::status` clears the QR
-            // if cloudflared dies.
-            log::info!("cloudflared tunnel URL obtained ({url})");
-            Ok(QuickTunnel { url, child })
-        }
+        Ok(Ok(found)) => Ok((found, child)),
         // Sender dropped without sending → cloudflared exited before printing.
         Ok(Err(_)) => {
             let _ = child.kill().await;
-            log::warn!("cloudflared exited before producing a tunnel URL");
-            Err("cloudflared exited before producing a tunnel URL".to_string())
+            let message = scan_for.exited_message();
+            log::warn!("{message}");
+            Err(message)
         }
         Err(_) => {
             let _ = child.kill().await;
-            log::warn!("tunnel URL not received within {TUNNEL_URL_TIMEOUT_SECS}s");
-            Err(format!(
-                "tunnel URL not received within {TUNNEL_URL_TIMEOUT_SECS}s"
-            ))
+            let message = scan_for.timeout_message();
+            log::warn!("{message}");
+            Err(message)
         }
     }
 }
 
-/// Read lines from `reader` and fire the first trycloudflare URL match through
+#[derive(Clone, Copy)]
+enum ScanFor {
+    QuickUrl,
+    RegisteredConnection,
+}
+
+impl ScanFor {
+    fn waiting_for(self) -> &'static str {
+        match self {
+            Self::QuickUrl => "tunnel URL",
+            Self::RegisteredConnection => "registered tunnel connection",
+        }
+    }
+
+    fn exited_message(self) -> String {
+        match self {
+            Self::QuickUrl => "cloudflared exited before producing a tunnel URL".to_string(),
+            Self::RegisteredConnection => {
+                "cloudflared exited before registering a tunnel connection".to_string()
+            }
+        }
+    }
+
+    fn timeout_message(self) -> String {
+        match self {
+            Self::QuickUrl => format!("tunnel URL not received within {TUNNEL_URL_TIMEOUT_SECS}s"),
+            Self::RegisteredConnection => format!(
+                "tunnel connection not registered within {TUNNEL_URL_TIMEOUT_SECS}s"
+            ),
+        }
+    }
+
+    fn scan(self, line: &str) -> Option<String> {
+        match self {
+            Self::QuickUrl => TRY_TUNNEL_URL_RE
+                .find(line)
+                .map(|m| m.as_str().to_string()),
+            Self::RegisteredConnection => line
+                .contains("Registered tunnel connection")
+                .then(|| "registered".to_string()),
+        }
+    }
+}
+
+/// Read lines from `reader` and fire the first match for `scan_for` through
 /// `url_tx`. On EOF without a match it drops the sender so the caller's oneshot
 /// resolves with `Err` (→ "exited before producing a URL").
 ///
-/// After the URL is delivered the scanner **keeps draining** the pipe until
-/// EOF instead of returning. `start_quick_tunnel` `take()`s the child's
+/// After the match is delivered the scanner **keeps draining** the pipe until
+/// EOF instead of returning. The spawned tunnel `take()`s the child's
 /// stdout/stderr handles, so this task is the sole owner of the read ends —
 /// returning early closes them, cloudflared's next log write hits a closed
 /// pipe (EPIPE/SIGPIPE), and the tunnel dies seconds after the QR appears
 /// (issue #593). The child is killed on tunnel stop, which closes the pipes
 /// and lets the scanner reach EOF and exit cleanly.
-fn spawn_line_scanner<R>(reader: R, url_tx: std::sync::Arc<Mutex<Option<oneshot::Sender<String>>>>)
-where
+fn spawn_line_scanner<R>(
+    reader: R,
+    url_tx: std::sync::Arc<Mutex<Option<oneshot::Sender<String>>>>,
+    scan_for: ScanFor,
+) where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     use tokio::io::{AsyncBufReadExt, BufReader};
@@ -407,9 +605,9 @@ where
             match reader.read_line(&mut line).await {
                 Ok(0) => break, // EOF
                 Ok(_) => {
-                    if let Some(m) = TRY_TUNNEL_URL_RE.find(&line) {
+                    if let Some(found) = scan_for.scan(&line) {
                         if let Some(tx) = url_tx.lock().await.take() {
-                            let _ = tx.send(m.as_str().to_string());
+                            let _ = tx.send(found);
                         }
                         // Do NOT return here — keep draining so cloudflared's
                         // read end stays open (issue #593).

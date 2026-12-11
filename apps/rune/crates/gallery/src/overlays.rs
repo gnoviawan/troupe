@@ -335,7 +335,7 @@ pub fn commands(c: &Ctx) -> El {
 pub fn toasts(c: &Ctx) -> El {
     let t = c.t;
     let raise = |label: &str, kind: ToastKind, title: &'static str, description: Option<&'static str>| {
-        Button::new(label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+        Button::new(label).variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).on_press(move |s: &mut State, tx: &mut rune::Tx| {
             s.toasts.push(tx.clock(), kind, title, description);
             tx.wake_after(std::time::Duration::from_secs_f64(ui::overlay::toast::DURATION));
         })
@@ -432,6 +432,7 @@ pub fn floating(c: &Ctx) -> El {
                 .placeholder("Search branches", t.colors.muted_foreground)
                 .color(t.colors.foreground)
                 .single_line()
+                .align_y(rune::Align::Center)
                 .grow(1.0)
                 .no_focus_ring()
                 .autofocus()

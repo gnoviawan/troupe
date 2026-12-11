@@ -65,7 +65,8 @@ impl Accordion {
                 .child(
                     icon(chevron, 16.0)
                         .color(c.foreground)
-                        .rotate(if item.open { std::f32::consts::PI } else { 0.0 })
+                        .key(format!("{key}/{i}/chevron"))
+                        .icon_rotation(if item.open { std::f32::consts::PI } else { 0.0 })
                         .a11y_hidden(),
                 );
             let mut section = col()

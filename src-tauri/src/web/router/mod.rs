@@ -39,7 +39,9 @@ use crate::web::mcp_probe_api;
 use crate::web::openapi;
 use crate::web::host_allow::{self, HostAllowList};
 use crate::web::origin::{self, OriginPolicy};
+use crate::web::chat_image_api;
 use crate::web::link_preview_api;
+use crate::web::mcp_server_icon_api;
 use crate::web::project_icon_api;
 use crate::web::project_registry::ProjectRegistry;
 use crate::web::projects_api;
@@ -63,7 +65,8 @@ pub(crate) mod server_config;
 use gate::maybe_gate_api;
 pub(crate) use gate::requires_token;
 use host_routes::{agent_idle_window, health_check, set_agent_idle_window};
-use server_config::{server_config_get, server_config_post};
+use crate::web::release_notes_api::release_notes;
+use server_config::{server_config_get, server_config_post, server_tunnel_share, server_tunnel_status, server_tunnel_post};
 
 /// The desktop host pieces a local (in-process) relay connection needs: what
 /// `lib.rs` already built for the Tauri app, shared with every carrier.
@@ -75,6 +78,8 @@ pub struct DesktopLocalParts {
     pub acp_catalog: Option<Arc<AcpCatalogService>>,
     pub acp_install: Option<Arc<AcpInstallService>>,
     pub store: Arc<WebStore>,
+    /// Desktop application state dir holding the remote host identity/device registry.
+    pub remote_auth_dir: Option<std::path::PathBuf>,
 }
 
 impl AppState {
@@ -117,7 +122,9 @@ impl AppState {
             // The desktop's in-process channel state never carries the
             // standalone server's reconfigure context (gh-1105).
             server_admin: None,
-            connections: ConnectionRuntime::default(),
+            connections: parts.remote_auth_dir.map_or_else(ConnectionRuntime::default, |dir| {
+                ConnectionRuntime::default().with_remote_auth_dir(dir)
+            }),
         }
     }
 }
@@ -194,6 +201,8 @@ pub fn router(
     rune_client: assets::rune::RuneClient,
 ) -> Router {
     let r = Router::new()
+        .route("/api/auth/session/challenge", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
+        .route("/api/auth/session", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
         .route("/health", get(health_check))
         // This API's own OpenAPI 3.1 description (`web::openapi`).
         .route("/openapi.json", get(openapi::serve_json))
@@ -201,6 +210,7 @@ pub fn router(
             "/host/agent-idle-window",
             get(agent_idle_window).post(set_agent_idle_window),
         )
+        .route("/host/release-notes/{version}", get(release_notes))
         .route("/ws", get(ws_upgrade))
         .route("/terminal/ws", get(terminal_ws_upgrade))
         // The host's project registry: the web client reads the non-archived +
@@ -227,6 +237,8 @@ pub fn router(
         // host where stdio commands execute. Mirrors the `acp_probe_mcp_server`
         // Tauri command; returns the same `IpcBody<ProbeResult>` shape.
         .route("/mcp-servers/probe", post(mcp_probe_api::probe))
+        // MCP server icons (gh-2533); mirrors `mcp_server_icons_resolve`.
+        .route("/mcp-servers/icons", post(mcp_server_icon_api::resolve_icons))
         // MCP OAuth (web parity): start flow, check status, disconnect.
         // Registered AHEAD of the static fallback so the SPA mount cannot
         // shadow them.
@@ -313,6 +325,9 @@ pub fn router(
         // `link_preview_resolve` command; the resolver only reaches public
         // addresses.
         .route("/link/preview", post(link_preview_api::resolve_preview))
+        // Chat pictures for the web client. The server fetches a public https image so the
+        // page does not depend on the image host sending CORS headers.
+        .route("/chat/image", get(chat_image_api::get_image))
         // Search web routes (CAP-2: Web & Mobile 1:1 Parity). Each mirrors a
         // desktop `#[tauri::command] search_*` handler; see `web/search_api.rs`.
         .route("/search/rg-info", get(search_api::rg_info))
@@ -426,9 +441,38 @@ pub fn router(
                 },
             },
         ))
+        .merge(crate::web::project_secrets_api::router(
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            )
+            .with_auth(web_auth.clone()),
+        ))
         // HTML preview: open/update/close are bearer-gated ("/html-preview/");
         // /preview/<token>/* is authorized by the session token in the path.
         .merge(crate::web::html_preview_api::html_preview_router())
+        // Troupe MCP (`/mcp`): its own gate always asks for the access token,
+        // even where the API gate is off, and refuses while MCP is off.
+        .merge(crate::web::troupe_mcp::router(
+            web_auth.clone(),
+            crate::web::troupe_mcp::Exposure::Shared(crate::web::capabilities::WriteFlags {
+                allow_remote_writes,
+                shared_live_writes_denied,
+            }),
+        ))
+        .merge(crate::web::troupe_mcp::api::troupe_mcp_settings_router(
+            crate::web::troupe_mcp::api::McpRouteState {
+                token_gated: web_auth.is_some(),
+                web_auth: web_auth.clone(),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
         // Canvas web routes: open/close/persistence (IpcBody) and the
         // same-origin /canvas/<id>/* bundle. Merged BEFORE the static fallback
         // so the SPA mount cannot shadow them. The API routes are bearer-gated
@@ -457,6 +501,13 @@ pub fn router(
         // (`every_registered_route_is_public_or_gated`) scans this file's
         // source for route-registration literals.
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
+        r = r.route("/server/tunnel", post(server_tunnel_post));
+        r = r.route("/server/tunnel/status", post(server_tunnel_status));
+        r = r.route("/server/tunnel/share", post(server_tunnel_share));
     }
     // Static fallback: disk ServeDir in dev (dist-web/ on disk) or the embedded
     // bundle in release. `/health` + `/ws` are registered above so the static
@@ -514,7 +565,7 @@ pub fn router(
     // a rejected origin does not reach a handler. Token checks still run
     // for every request this layer allows.
     host_allow::layer(
-        origin::layer(maybe_gate_api(state.web_auth.clone(), r), allowed_origins),
+        origin::layer(maybe_gate_api(state.web_auth.clone(), state.connections.remote_auth_dir().cloned(), crate::web::capabilities::WriteFlags { allow_remote_writes, shared_live_writes_denied }, r), allowed_origins),
         host_allow,
     )
     .with_state(state)
@@ -538,16 +589,20 @@ pub fn router_with_static(
     server_admin: Option<ServerAdminContext>,
 ) -> Router {
     let r = Router::new()
+        .route("/api/auth/session/challenge", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
+        .route("/api/auth/session", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
         .route("/health", get(health_check))
         .route(
             "/host/agent-idle-window",
             get(agent_idle_window).post(set_agent_idle_window),
         )
+        .route("/host/release-notes/{version}", get(release_notes))
         .route("/ws", get(ws_upgrade))
         .route("/terminal/ws", get(terminal_ws_upgrade))
         .route("/projects", get(projects_api::list))
         .route("/projects/default", post(projects_api::set_default_project))
         .route("/mcp-servers/probe", post(mcp_probe_api::probe))
+        .route("/mcp-servers/icons", post(mcp_server_icon_api::resolve_icons))
         .route("/fs/mkdir", post(fs_api::mkdir))
         .route("/fs/write", post(fs_api::write))
         .route("/fs/ls", get(fs_api::ls))
@@ -604,6 +659,7 @@ pub fn router_with_static(
         .route("/github/item-state", post(github_api::set_item_state))
         .route("/project/icon", post(project_icon_api::resolve_icon))
         .route("/link/preview", post(link_preview_api::resolve_preview))
+        .route("/chat/image", get(chat_image_api::get_image))
         .route("/search/rg-info", get(search_api::rg_info))
         .route("/search/content", post(search_api::content))
         .route("/search/file-names", get(search_api::file_names))
@@ -651,6 +707,23 @@ pub fn router_with_static(
     // open's doc-path validation behavior matches production.
     let mut r = r
         .merge(crate::web::html_preview_api::html_preview_router())
+        .merge(crate::web::troupe_mcp::router(
+            web_auth.clone(),
+            crate::web::troupe_mcp::Exposure::Shared(crate::web::capabilities::WriteFlags {
+                allow_remote_writes,
+                shared_live_writes_denied,
+            }),
+        ))
+        .merge(crate::web::troupe_mcp::api::troupe_mcp_settings_router(
+            crate::web::troupe_mcp::api::McpRouteState {
+                token_gated: web_auth.is_some(),
+                web_auth: web_auth.clone(),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
         .merge(crate::web::browser_policy_api::browser_policy_router(
             crate::web::browser_policy_api::PolicyRouteState {
                 service: crate::acp::browser_policy::installed(),
@@ -681,6 +754,16 @@ pub fn router_with_static(
                 },
             },
         ))
+        .merge(crate::web::project_secrets_api::router(
+            crate::web::project_secrets_api::RouteState::new(
+                crate::secrets::os_store(),
+                crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            )
+            .with_auth(web_auth.clone()),
+        ))
         .merge(crate::web::canvas_api::canvas_router(
             crate::web::canvas_api::CanvasState {
                 boundary: Some(crate::web::canvas_api::CanvasProjectBoundary {
@@ -696,6 +779,13 @@ pub fn router_with_static(
     // register only when a `ServerAdminContext` is present (gh-1105).
     if server_admin.is_some() {
         r = r.route("/server/config", get(server_config_get).post(server_config_post));
+        r = r.route("/server/devices", get(crate::server_devices::control_devices_list));
+        r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
+        r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
+        r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
+        r = r.route("/server/tunnel", post(server_tunnel_post));
+        r = r.route("/server/tunnel/status", post(server_tunnel_status));
+        r = r.route("/server/tunnel/share", post(server_tunnel_share));
     }
     let r = r.fallback_service(assets::static_service_from(static_dir));
     // PWA parity with `router`: mark the unversioned shell/PWA files no-cache
@@ -709,7 +799,7 @@ pub fn router_with_static(
         .layer(assets::static_compression_layer());
     let host_allow = HostAllowList::from_origins(&allowed_origins);
     host_allow::layer(
-        origin::layer(maybe_gate_api(web_auth.clone(), r), allowed_origins),
+        origin::layer(maybe_gate_api(web_auth.clone(), None, crate::web::capabilities::WriteFlags { allow_remote_writes, shared_live_writes_denied }, r), allowed_origins),
         host_allow,
     )
     .with_state({

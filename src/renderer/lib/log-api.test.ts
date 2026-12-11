@@ -207,4 +207,20 @@ describe('installGlobalErrorForwarding', () => {
     errorHandler({ error: null, message: '' })
     expect(mockInvoke).not.toHaveBeenCalled()
   })
+
+  it('skips the ResizeObserver loop notice but forwards errors that mention it', () => {
+    mockIsTauriContext.mockReturnValue(true)
+    errorHandler({
+      error: null,
+      message: 'ResizeObserver loop completed with undelivered notifications.'
+    })
+    errorHandler({ error: null, message: 'ResizeObserver loop limit exceeded' })
+    expect(mockInvoke).not.toHaveBeenCalled()
+
+    errorHandler({
+      error: new Error('ResizeObserver loop completed with undelivered notifications.'),
+      message: 'ResizeObserver loop completed with undelivered notifications.'
+    })
+    expect(mockInvoke).toHaveBeenCalledTimes(1)
+  })
 })

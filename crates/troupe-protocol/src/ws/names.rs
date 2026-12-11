@@ -37,6 +37,20 @@ wire_enum! {
         // WS connection token-gate handshake (pre-auth). Distinct from
         // `authenticate_agent` (the ACP agent method).
         Authenticate = "authenticate",
+        // A signed device polls its own approval state while it is pending.
+        GetAuthStatus = "get_auth_status",
+        // A trusted full-control device or host-local operator mints a
+        // short-lived single-use pairing URL.
+        PairingCreate = "pairing.create",
+        // Trust administration for paired devices. Only an approved
+        // full-control device or the host-local operator may use these.
+        PushConfig = "push.config",
+        PushSubscribe = "push.subscribe",
+        PushUnsubscribe = "push.unsubscribe",
+        DevicesList = "devices.list",
+        DevicesRevoke = "devices.revoke",
+        DevicesApprove = "devices.approve",
+        DevicesReject = "devices.reject",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",
@@ -67,6 +81,11 @@ wire_enum! {
         // messages + matching tool calls so the renderer can install the recent
         // transcript immediately and lazy-load the full payload on scroll-up.
         GetSessionPayloadTail = "get_session_payload_tail",
+        // The next older page of a transcript: `{ sessionId, beforeSeq, limit? }`.
+        // Messages at or before `beforeSeq`, at most `limit` older than the
+        // anchor. The client prepends them on scroll-up. It does not read the
+        // whole log.
+        GetSessionPayloadBefore = "get_session_payload_before",
         // CAP-6 / Story 8: host-owned ACP catalog resolution. The web client
         // resolves the catalog through `list_acp_catalog` (the host's OS/arch/
         // runtime + per-agent `SupportedAcpAgentStatus`) + `set_catalog_opt_in`
@@ -123,6 +142,7 @@ wire_enum! {
         StoreRead = "store_read",
         StoreWrite = "store_write",
         StoreDelete = "store_delete",
+        StoreMigrateLegacyDevice = "store_migrate_legacy_device",
         // Project registry commands (one host command service shared with the HTTP
         // routes `POST /projects`, `PUT /projects/{id}`, `DELETE /projects/{id}`).
         // They persist to the host's durable registry, then publish the new state to
@@ -314,10 +334,10 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// The `type` of a `/ws` session log event. `gap` and `heartbeat` name the
+    /// The `type` of a `/ws` session log or host control event. `gap` and `heartbeat` name the
     /// top-level delivery frames. The host publishes every session-scoped ACP
-    /// event, so this list also holds the nine types after `heartbeat` that the
-    /// hand-written `WS_EVENT_TYPES` lacks.
+    /// event; the suffix after `heartbeat` holds the remaining session-scoped
+    /// and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
     pub enum WsEventType {
         AgentSpawned = "agent_spawned",
         SessionCreated = "session_created",
@@ -346,6 +366,7 @@ wire_enum! {
         Heartbeat = "heartbeat",
         QuestionRequest = "question_request",
         QuestionCancelled = "question_cancelled",
+        PermissionResolved = "permission_resolved",
         ElicitationRequest = "elicitation_request",
         McpInstallRequest = "mcp_install_request",
         McpInstallResolved = "mcp_install_resolved",
@@ -354,6 +375,11 @@ wire_enum! {
         ClaudeLimitAction = "claude_limit_action",
         CodexLimitAction = "codex_limit_action",
         AntigravityLimitAction = "antigravity_limit_action",
+        AuthChallenge = "authChallenge",
+        RoutesChanged = "routes.changed",
+        DevicePaired = "device.paired",
+        DeviceApproved = "device.approved",
+        DeviceRevoked = "device.revoked",
     }
 }
 

@@ -25,6 +25,19 @@ import type {
   RemovedCodexAccount
 } from '@shared/types/codex-accounts.types'
 import type {
+  DeviceAccess,
+  DevicePublic,
+  DevicesListReply,
+  DevicesRejectReply,
+  DevicesRevokeReply,
+  PairingCreateReply,
+  PushConfigReply,
+  PushSubscribePayload,
+  PushSubscribeReply,
+  PushUnsubscribePayload,
+  PushUnsubscribeReply
+} from '@shared/types/generated/protocol'
+import type {
   McpCatalogIconPayload,
   McpCatalogPage,
   McpCatalogSearchRequest,
@@ -269,6 +282,9 @@ export interface SubagentSettingsInput {
   upsertProfiles?: Array<{ previousId?: string; profile: SubagentProfile }>
   deleteProfiles?: string[]
 }
+
+/** How the empty-chat discard ended on the host. */
+export type EmptySessionDelete = 'deleted' | 'kept' | 'absent'
 
 export interface AcpTransport {
   installRegistryBinary(
@@ -546,6 +562,13 @@ export interface AcpTransport {
    * the same idempotent success.
    */
   deleteSession?(sessionId: SessionId): Promise<boolean>
+  /**
+   * The empty-chat discard (#2529): `delete_session` with `onlyIfEmpty`. The
+   * host deletes the record only while it has no messages. `'kept'` means
+   * another client sent to it first, so it stays; `'deleted'` and `'absent'`
+   * both leave no record.
+   */
+  deleteEmptySession?(sessionId: SessionId): Promise<EmptySessionDelete>
   /** Quick-chat local rename. Sets the host `LocalAlias` title. */
   renameSession?(sessionId: SessionId, title: string): Promise<{ title?: string | null }>
   newSession(
@@ -768,6 +791,25 @@ export interface AcpTransport {
   removeProject(projectId: string, options?: { cascade?: boolean }): Promise<void>
   setDefaultProject(projectId: string): Promise<void>
   /**
+   * Device trust administration (`pairing.create`, `devices.*`), shared by
+   * both the browser WebSocket and the desktop IPC Channel carrier.
+   */
+  createPairing?(access: DeviceAccess): Promise<PairingCreateReply>
+  listDevices?(): Promise<DevicesListReply>
+  approveDevice?(
+    deviceId: string,
+    approvalCode: string,
+    access: DeviceAccess
+  ): Promise<DevicePublic>
+  rejectDevice?(deviceId: string): Promise<DevicesRejectReply>
+  revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
+  /** Server-assigned id of this client's paired device when authenticated as one. */
+  getAuthenticatedDeviceId?(): string | null
+  /** Effective access granted to this authenticated device (`full-control` or `view-only`). */
+  getAuthenticatedDeviceAccess?(): DeviceAccess | null
+  /** Forget this browser's pending device credential and halt approval polling. */
+  cancelPendingDevice?(): Promise<void>
+  /**
    * The watches (projects, chat-history index, agent roster, project file
    * changes, store keys, terminal sets), on every carrier: the desktop speaks
    * `/ws` over its Channel too.
@@ -792,6 +834,15 @@ export interface AcpTransport {
   getSessionPayload?(sessionId: SessionId): Promise<SessionPayload | null>
   /** Tail-first variant of `getSessionPayload`: fetches only the last `limit` messages. */
   getSessionPayloadTail?(sessionId: SessionId, limit: number): Promise<SessionPayload | null>
+  /**
+   * The next older page of a transcript. Messages at or before `beforeSeq`,
+   * including that anchor and at most `limit` messages before it.
+   */
+  getSessionPayloadBefore?(
+    sessionId: SessionId,
+    beforeSeq: number,
+    limit: number
+  ): Promise<SessionPayload | null>
   /**
    * `eventSeq` is the server envelope seq of a per-session event (web only —
    * absent on Tauri IPC and on agent-level/relay frames). It lets store
@@ -880,5 +931,15 @@ export interface AcpTransport {
    * was answered or released).
    */
   setPendingPromptsHandler?(handler: PendingPromptsHandler): void
+  /** Web Push: fetch the host's VAPID public key for this approved device. WS only. */
+  pushConfig?(): Promise<PushConfigReply>
+  /** Web Push: register or update this device's push subscription on the host. WS only. */
+  pushSubscribe?(payload: PushSubscribePayload): Promise<PushSubscribeReply>
+  /** Web Push: remove one of this device's push subscriptions on the host. WS only. */
+  pushUnsubscribe?(payload: PushUnsubscribePayload): Promise<PushUnsubscribeReply>
+  /** Remote host id reported by the authenticated handshake, if known. WS only. */
+  getAuthenticatedHostId?(): string | null
+  /** Subscribe to authenticated host identity updates. WS only. */
+  onAuthenticatedHostChange?(listener: (hostId: string | null) => void): () => void
   dispose(): void
 }

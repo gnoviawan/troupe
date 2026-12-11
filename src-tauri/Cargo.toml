@@ -1,6 +1,6 @@
 [package]
 name = "termul-manager"
-version = "0.6.0"
+version = "0.7.0"
 description = "Project-aware terminal that treats workspaces as first-class citizens"
 authors = ["gnoviawan", "mannnrachman (Tauri port)"]
 edition = "2021"
@@ -18,7 +18,7 @@ default-run = "termul-manager"
 
 [lib]
 name = "termul_manager_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # Standalone headless server (Story 1.2). Gated so default `cargo build` / `tauri
 # build` do NOT build or bundle it (Tauri bundler copies every [[bin]] it
@@ -93,6 +93,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # The /ws and /terminal/ws wire types, shared with the Rune client.
 troupe-protocol = { path = "../crates/troupe-protocol" }
+troupe-update = { path = "../crates/troupe-update" }
 # Derives JSON Schemas from the serde types for the OpenAPI spec (web::openapi);
 # already in the tree via rmcp.
 schemars = "1"
@@ -104,13 +105,16 @@ chrono = { version = "0.4", features = ["serde"] }
 cron = "0.17"
 chrono-tz = "0.10"
 url = "2"
+# MCP server icons: the registrable ("main") domain of a server host, from the
+# embedded Public Suffix List (no network lookup).
+psl = "2"
 
 # ADR-004.6: opt-in, read-only fetch of the ACP Registry (identity/discovery
 # only). rustls-tls matches the backend already pulled in by the updater plugin.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2", "stream"] }
 
 # ACP registry binary install (zip / tar.gz archives)
-zip = "2"
+zip = { version = "9.0.5", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma", "time"] }
 tar = "0.4"
 flate2 = "1"
 
@@ -151,6 +155,10 @@ agent-client-protocol = { version = "1.3", features = ["unstable_auth_methods", 
 #     re-exports `rmcp::schemars` for `JsonSchema` derives — no direct `schemars`
 #     dep needed). 3.5.0 speaks MCP 2026-07-28 (`server/discover`) and still
 #     accepts the legacy initialize handshake.
+#  3. `src/web/troupe_mcp/` — Troupe MCP, the external MCP SERVER other AI apps
+#     add as a connector, served over Streamable HTTP at `/mcp`. Uses
+#     `transport-streamable-http-server` (`StreamableHttpService`, a tower
+#     service nested in the axum router).
 rmcp = { version = "3.5.0", features = [
     "client",
     "transport-child-process",
@@ -160,6 +168,7 @@ rmcp = { version = "3.5.0", features = [
     "transport-io",
     "macros",
     "auth",
+    "transport-streamable-http-server",
 ] }
 # figcraft's MCP crate (spine AD-18): its `Backend` trait is implemented by the
 # canvas `Bridge` in `src/acp/host_mcp/bridge.rs`. Nothing here constructs its
@@ -199,6 +208,7 @@ russh-sftp = "3.0"
 # HMAC-SHA1 for hashed `known_hosts` entries (`|1|salt|hash`); same versions
 # russh already uses.
 hmac = "0.13"
+hmac-sha256 = { package = "hmac", version = "0.12" }
 sha1 = "0.11"
 
 # Secure storage (OS keychain for secure credential storage).
@@ -218,6 +228,7 @@ tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-
 
 # Cryptographic random generation for auth tokens
 getrandom = "0.2"
+ring = "=0.17.14"
 
 # Terminal claim credentials (CAP-3 reclaimable terminal leases): SHA-256
 # digest-only storage of issued credentials + constant-time comparison.
@@ -270,6 +281,10 @@ tokio-util = { version = "0.7", features = ["compat", "rt"] }
 # default-features = false keeps it pure Rust with zero image/SVG dependencies.
 qrcode = { version = "0.14", default-features = false }
 
+hkdf = "0.12"
+aes-gcm = "0.11"
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8", "ecdh"] }
+
 [dev-dependencies]
 tauri = { version = "2.12.3", features = ["test"] }
 tower = { version = "0.5", features = ["util"] }
@@ -319,18 +334,25 @@ cairo-rs = { version = "0.18", features = ["png"] }
 # (web::auth::open_token_file). Already in the tree transitively.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+nix = { version = "0.31.3", features = ["net"] }
 # Directory-relative (openat/renameat) canvas export writes
 # (acp::host_mcp::canvas_policy). Already in the tree transitively.
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+# CDP WebSocket client for the Windows hosted browser (engine::chromium::pipe).
+# Pinned to the version axum already resolves in Cargo.lock.
+tokio-tungstenite = { version = "=0.29.0", default-features = false, features = ["connect"] }
 # WebView2 CDP for agent browser automation (browser_automation::cdp).
 # Already in the tree transitively via wry. Keep it on the wry-resolved 0.39 line so the
 # ICoreWebView2 type identity is shared with `with_webview`'s PlatformWebview.
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.59", features = [
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Foundation",
     # Owner-only DACL on the persisted web auth token file (web::auth).

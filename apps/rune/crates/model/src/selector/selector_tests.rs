@@ -202,6 +202,8 @@ fn project_panel_search_and_more() {
         saved_model_values: &|_, _| None,
         cached_options_of: &|_| Vec::new(),
     });
+    assert_eq!(search_announcement(&proj, 0).as_deref(), Some("Enter picks GPT-5 · Codex"), "the highlighted hit names its agent");
+    assert_eq!(search_announcement(&proj, 1), None, "past the last result there is nothing to pick");
     match proj.view {
         PanelView::Search { own, others, agents, count } => {
             assert!(own.is_empty());
@@ -240,6 +242,7 @@ fn project_panel_search_and_more() {
         saved_model_values: &|_, _| None,
         cached_options_of: &|_| Vec::new(),
     });
+    assert_eq!(search_announcement(&proj_more, 0), None, "only a search announces");
     match proj_more.view {
         PanelView::More { groups } => {
             assert_eq!(groups.len(), 1);

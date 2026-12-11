@@ -33,7 +33,10 @@ import type { TimelineItem } from '../chat-timeline'
 
 // --- hoisted mocks (same surfaces the existing chat suites stub) -----------
 
-const { toastErrorSpy } = vi.hoisted(() => ({ toastErrorSpy: vi.fn() }))
+const { toastErrorSpy, composerRenders } = vi.hoisted(() => ({
+  toastErrorSpy: vi.fn(),
+  composerRenders: { count: 0 }
+}))
 vi.mock('sonner', () => ({ toast: { error: toastErrorSpy } }))
 
 vi.mock('@/stores/workspace-store', () => ({
@@ -61,7 +64,12 @@ vi.mock('../ChatMessage', () => ({
     <div data-testid={`message-${message.id}`} data-role={message.role} />
   )
 }))
-vi.mock('../ChatInputBar', () => ({ ChatInputBar: () => null }))
+vi.mock('../ChatInputBar', () => ({
+  ChatInputBar: () => {
+    composerRenders.count += 1
+    return null
+  }
+}))
 vi.mock('../ChatErrorNotice', () => ({ ChatErrorNotice: () => null }))
 vi.mock('../PermissionPrompt', () => ({ PermissionPrompt: () => null }))
 vi.mock('../AskUserQuestion', () => ({ AskUserQuestion: () => null }))
@@ -281,6 +289,23 @@ describe('perf-commit-counts (CAP-8)', () => {
       totalMs: Math.round(message.counts.totalMs * 100) / 100,
       maxMs: Math.round(message.counts.maxMs * 100) / 100
     })
+    unmount()
+  })
+
+  it('streams without re-rendering the panel and its composer per flush', async () => {
+    const { unmount } = render(<AgentChatPanel sessionId={SESSION_ID} />)
+    // The first flush turns the start screen into a chat (one panel render).
+    await streamChunks(SESSION_ID, AGENT_ID, seededChunks(3))
+    const before = composerRenders.count
+
+    // Ten more coalesced flushes: only the transcript sections re-render.
+    for (let i = 0; i < 10; i++) {
+      await streamChunks(SESSION_ID, AGENT_ID, seededChunks(3))
+    }
+    const perStream = composerRenders.count - before
+    console.log('[perf] composer renders across 10 stream flushes:', perStream)
+    expect(useAcpStore.getState().messages[SESSION_ID]?.length ?? 0).toBeGreaterThan(0)
+    expect(perStream).toBe(0)
     unmount()
   })
 

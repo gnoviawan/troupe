@@ -224,7 +224,7 @@ fn activity(record: &Value) -> Option<&str> {
     record.get("activity").and_then(Value::as_str)
 }
 
-fn is_active(record: &Value) -> bool {
+pub(super) fn is_active(record: &Value) -> bool {
     matches!(activity(record), Some("running" | "requires_action"))
 }
 
@@ -479,6 +479,7 @@ impl State {
     /// whose last tab closed, and forget its clamp logs.
     pub(crate) fn drop_session_transcript(&mut self, session_id: &str) {
         self.drop_session_bookkeeping(session_id, false);
+        self.book.older_error.remove(session_id);
         for call in self.tool_calls.get(session_id).into_iter().flatten() {
             let key = clamp::log_key(&js::string_of(call.get("toolCallId")));
             self.book.clamp_logged.retain(|logged| *logged != key);

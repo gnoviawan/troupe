@@ -14,6 +14,7 @@ import { ExplorerColumn } from '@/layouts/workspace-layout/ExplorerColumn'
 import { getExplorerColumnBlocks } from '@/layouts/workspace-layout/explorer-column-blocks'
 import type { SSHWorkspaceState } from '@/layouts/workspace-layout/use-ssh-workspace'
 import { useQuickChatTitle } from '@/lib/no-project-chat'
+import { OVERFLOW_CLIP } from '@/lib/overflow-clip'
 import {
   getTopRowPlatform,
   selectTopRowRoles,
@@ -144,9 +145,9 @@ export function ShellFrame({
 
   return (
     <ShellTopRowProvider roles={roles} platform={platform} railExpanded={railExpanded}>
-      <div className="h-screen flex flex-col overflow-hidden bg-background" data-shell-frame="">
+      <div className={`h-screen flex flex-col ${OVERFLOW_CLIP} bg-background`} data-shell-frame="">
         <ResizeEdges />
-        <div className="flex-1 flex overflow-hidden min-h-0 h-full">
+        <div className={`flex-1 flex ${OVERFLOW_CLIP} min-h-0 h-full`}>
           <ShellRail
             projects={projects}
             activeProjectId={activeProjectId}
@@ -167,7 +168,7 @@ export function ShellFrame({
           {/* Shell row: main area | right panel | tool strip. It paints its
               own surface so a translucent Rail (macOS) stays the only glass. */}
           <div
-            className="relative flex-1 flex overflow-hidden min-h-0 min-w-0 h-full bg-background"
+            className={`relative flex-1 flex ${OVERFLOW_CLIP} min-h-0 min-w-0 h-full bg-background`}
             data-testid="shell-row"
           >
             <PaneDndProvider>

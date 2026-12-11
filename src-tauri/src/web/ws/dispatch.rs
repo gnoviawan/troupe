@@ -49,6 +49,14 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             // Idempotent re-auth — accept and succeed.
             WsReply::ok(id, Some(json!({})))
         }
+        // A signed device is answered by the connection's device gate before
+        // dispatch; a legacy or host-local socket has no registry approval to
+        // poll.
+        "get_auth_status" => WsReply::err_with_code(
+            id,
+            "AUTH_NOT_A_DEVICE",
+            "this connection does not carry a signed device",
+        ),
         // Application-level heartbeat: a client-emitted `ping` request keeps
         // the keepalive watchdog (`last_activity`) fresh through proxies that
         // strip WS-level Ping/Pong control frames (Cloudflare tunnels, etc.).
@@ -56,6 +64,14 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // before routing, so this handler only needs to round-trip a reply so
         // the client's request promise resolves (no timeout).
         "ping" => WsReply::ok(id, Some(json!({}))),
+        "pairing.create" => handle_pairing_create(id, &req.payload, env).await,
+        "push.config" => super::push::handle_push(id, "push.config", &req.payload, env).await,
+        "push.subscribe" => super::push::handle_push(id, "push.subscribe", &req.payload, env).await,
+        "push.unsubscribe" => super::push::handle_push(id, "push.unsubscribe", &req.payload, env).await,
+        "devices.list" => handle_devices_list(id, &req.payload, env).await,
+        "devices.revoke" => handle_devices_revoke(id, &req.payload, env).await,
+        "devices.approve" => handle_devices_approve(id, &req.payload, env).await,
+        "devices.reject" => handle_devices_reject(id, &req.payload, env).await,
         "subscribe" => handle_subscribe(id, &req.payload, relay, out_tx, subscribed_clients).await,
         "list_persisted_sessions" => {
             handle_list_persisted_sessions(id, relay, history_mode).await
@@ -83,6 +99,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         }
         "get_session_payload_tail" => {
             handle_get_session_payload_tail(id, &req.payload, relay, history_mode).await
+        }
+        "get_session_payload_before" => {
+            handle_get_session_payload_before(id, &req.payload, relay, history_mode).await
         }
         "recover_session_snapshot" => {
             handle_recover_session_snapshot(
@@ -303,6 +322,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         }
         "store_delete" => {
             handle_store_delete(id, &req.payload, store, identity, env.carrier, relay).await
+        }
+        "store_migrate_legacy_device" => {
+            handle_store_migrate_legacy_device(id, &req.payload, env).await
         }
         "kill_agent" => handle_kill_agent(id, &req.payload, acp).await,
         "list_agents" => handle_list_agents(id, acp).await,

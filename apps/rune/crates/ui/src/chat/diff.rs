@@ -279,7 +279,7 @@ pub fn base_name(path: &str) -> &str {
 
 /// Whole-file colours for one side of the diff, cut into its lines (`useDiffHighlight`).
 fn painted(t: &Tokens, lang: Option<&str>, code: &str) -> Vec<Vec<rune::Span>> {
-    let highlights: Vec<Highlight> = crate::markdown::recut(code, syntax::builtin(lang, code));
+    let highlights: Vec<Highlight> = crate::markdown::recut(code, syntax::Highlighter::builtin().highlight(lang, code).to_vec());
     let theme = crate::markdown::syntax_theme(t);
     let mut out = Vec::new();
     let (mut start, mut k) = (0, 0);

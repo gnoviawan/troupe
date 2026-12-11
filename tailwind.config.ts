@@ -42,6 +42,11 @@ export default {
           fill: 'oklch(var(--destructive-fill) / <alpha-value>)',
           foreground: 'oklch(var(--destructive-foreground) / <alpha-value>)'
         },
+        done: {
+          DEFAULT: 'oklch(var(--done) / <alpha-value>)',
+          fill: 'oklch(var(--done-fill) / <alpha-value>)',
+          foreground: 'oklch(var(--done-foreground) / <alpha-value>)'
+        },
         success: {
           DEFAULT: 'oklch(var(--success) / <alpha-value>)',
           fill: 'oklch(var(--success-fill) / <alpha-value>)',
@@ -63,6 +68,7 @@ export default {
         'popover-edge': 'var(--popover-edge)',
         'control-fill': 'var(--control-fill)',
         'control-fill-hover': 'var(--control-fill-hover)',
+        'rail-ground': 'var(--rail-ground)',
         'rail-fill': 'var(--rail-fill)',
         'rail-edge': 'var(--rail-edge)',
         'rail-segment-hover': 'var(--rail-segment-hover)',

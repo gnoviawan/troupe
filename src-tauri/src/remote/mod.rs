@@ -12,5 +12,7 @@
 
 pub mod cloudflared;
 pub mod host;
+pub mod tunnel_config;
 
 pub use host::{RemoteAccess, RemoteBindMode, RemoteServerState, RemoteStatus, SharedLiveData};
+pub use tunnel_config::TunnelMode;

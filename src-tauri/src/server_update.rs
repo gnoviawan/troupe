@@ -24,17 +24,21 @@
 //! The verify-before-swap ordering is the invariant that lets a bad signature
 //! leave the old binary running — see `apply_verified_update` + its tests.
 
-use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine as _;
 use futures::StreamExt;
-use minisign_verify::{PublicKey, Signature};
+use minisign_verify::PublicKey;
 use serde::Deserialize;
+
+// The version compare, minisign verify, origin check and atomic swap live in the shared
+// `troupe-update` crate, which the Rune desktop updater uses too.
+pub use troupe_update::{
+    atomic_swap, compare_versions, is_newer, normalize_version, resolve_public_key,
+    restore_previous, validate_binary_url, verify_signature,
+};
 
 /// GitHub release channel the server tracks. Mirrors the desktop renderer's
 /// `UpdateChannel` so both targets share one channel model + manifest scheme.
@@ -122,18 +126,6 @@ pub fn embedded_public_key_outer() -> Option<&'static str> {
     option_env!("TAURI_SIGNING_PUBLIC_KEY")
 }
 
-/// Parse the base64-wrapped minisign pubkey text into a verifiable `PublicKey`.
-/// `outer_b64` decodes to the `minisign.pub` file text (untrusted comment line
-/// + raw pubkey line), which `PublicKey::decode` accepts directly.
-pub fn resolve_public_key(outer_b64: &str) -> Result<PublicKey> {
-    let decoded = BASE64_STANDARD
-        .decode(outer_b64.trim())
-        .context("embedded pubkey is not valid base64")?;
-    let text =
-        std::str::from_utf8(&decoded).context("decoded minisign pubkey text is not UTF-8")?;
-    PublicKey::decode(text).context("decoded text is not a valid minisign public key")
-}
-
 /// Lazily-resolved embedded public key. Repeated periodic checks reuse the
 /// single parse; a parse failure is sticky (the key won't change at runtime).
 pub fn embedded_public_key() -> Result<&'static PublicKey> {
@@ -149,110 +141,6 @@ pub fn embedded_public_key() -> Result<&'static PublicKey> {
     })
     .as_ref()
     .map_err(|e| anyhow!("{e}"))
-}
-
-// ---------------------------------------------------------------------------
-// Version comparison — full SemVer 2.0 prerelease precedence.
-// Ported from the desktop `compareVersions` so both targets agree.
-// ---------------------------------------------------------------------------
-
-#[derive(Debug)]
-struct ParsedSemver {
-    core: [u64; 3],
-    prerelease: Vec<String>,
-}
-
-/// Normalize a version for comparison: trim, strip a leading `v`, drop build
-/// metadata (`+...`). The prerelease segment (`-rc.1`, `-nightly.*`) is
-/// preserved so prerelease precedence is honored across channels.
-pub fn normalize_version(version: &str) -> String {
-    let trimmed = version.trim().trim_start_matches(['v', 'V']);
-    // A leading `v`/`V` is already stripped above; drop build metadata only.
-    trimmed.split('+').next().unwrap_or(trimmed).to_owned()
-}
-
-fn parse_semver(version: &str) -> ParsedSemver {
-    let (core_str, pre_str) = match version.find('-') {
-        Some(idx) => (&version[..idx], &version[idx + 1..]),
-        None => (version, ""),
-    };
-    let mut core = [0u64; 3];
-    for (idx, part) in core_str.split('.').take(3).enumerate() {
-        core[idx] = part.parse::<u64>().unwrap_or(0);
-    }
-    let prerelease = if pre_str.is_empty() {
-        Vec::new()
-    } else {
-        pre_str.split('.').map(String::from).collect()
-    };
-    ParsedSemver { core, prerelease }
-}
-
-fn is_numeric_identifier(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// Compare two prerelease identifier lists per SemVer 2.0 precedence.
-fn compare_prerelease(a: &[String], b: &[String]) -> Ordering {
-    let len = a.len().max(b.len());
-    for i in 0..len {
-        match (a.get(i), b.get(i)) {
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) => {
-                let x_num = is_numeric_identifier(x);
-                let y_num = is_numeric_identifier(y);
-                match (x_num, y_num) {
-                    (true, true) => {
-                        let xi: u64 = x.parse().unwrap_or(0);
-                        let yi: u64 = y.parse().unwrap_or(0);
-                        match xi.cmp(&yi) {
-                            Ordering::Equal => continue,
-                            other => return other,
-                        }
-                    }
-                    // Numeric identifiers always precede alphanumeric ones.
-                    (true, false) => return Ordering::Less,
-                    (false, true) => return Ordering::Greater,
-                    (false, false) => match x.cmp(y) {
-                        Ordering::Equal => continue,
-                        other => return other,
-                    },
-                }
-            }
-            (None, None) => break,
-        }
-    }
-    Ordering::Equal
-}
-
-/// Compare two versions with full SemVer 2.0 prerelease precedence.
-pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    let pa = parse_semver(&normalize_version(a));
-    let pb = parse_semver(&normalize_version(b));
-
-    for i in 0..3 {
-        match pa.core[i].cmp(&pb.core[i]) {
-            Ordering::Equal => continue,
-            other => return other,
-        }
-    }
-
-    let a_has = !pa.prerelease.is_empty();
-    let b_has = !pb.prerelease.is_empty();
-    match (a_has, b_has) {
-        (false, false) => Ordering::Equal,
-        // A release (no prerelease) is greater than any prerelease.
-        (false, true) => Ordering::Greater,
-        (true, false) => Ordering::Less,
-        (true, true) => compare_prerelease(&pa.prerelease, &pb.prerelease),
-    }
-}
-
-/// True when `manifest_version` is strictly greater than `current_version`
-/// (SemVer prerelease precedence).
-pub fn is_newer(manifest_version: &str, current_version: &str) -> bool {
-    compare_versions(manifest_version, current_version) == Ordering::Greater
 }
 
 /// The running crate version (`CARGO_PKG_VERSION`), stamped to the channel
@@ -273,19 +161,6 @@ pub fn select_platform_record<'a>(
 // Network I/O seams (not unit-tested — exercised by the manual checks).
 // ---------------------------------------------------------------------------
 
-/// Allowed origins for downloaded server binaries. Mirrors the desktop's
-/// `releaseUrlAssetName` validator: a manifest `url` outside the project's
-/// GitHub repo is rejected so a compromised manifest can't redirect the server
-/// at an attacker-controlled binary (the signature check would still catch a
-/// forged binary, but rejecting the origin is defense-in-depth). Both repo
-/// names are listed so this build keeps updating once the repo is renamed to
-/// `gnoviawan/troupe`; 0.4.x servers accept only the `termul` prefix, so
-/// manifests keep emitting it until they are gone.
-const ALLOWED_BINARY_URL_PREFIXES: [&str; 2] = [
-    "https://github.com/gnoviawan/termul/",
-    "https://github.com/gnoviawan/troupe/",
-];
-
 /// Cap on a downloaded server binary so a manifest endpoint that lies about
 /// Content-Length (or omits it) can't exhaust memory. 200 MiB is generous for
 /// the standalone `troupe-server` binary (a stripped release build is tens of
@@ -304,24 +179,6 @@ fn http_client() -> &'static reqwest::Client {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
-}
-
-/// Reject a server-binary download URL outside the project's GitHub origin.
-/// The prefix is matched against the parsed URL, whose path has `..` and
-/// `%2e%2e` segments resolved, so a dot segment cannot climb out of the repo.
-pub fn validate_binary_url(url: &str) -> Result<()> {
-    let url = url.trim();
-    let normalized = reqwest::Url::parse(url).map(String::from).unwrap_or_default();
-    if !ALLOWED_BINARY_URL_PREFIXES
-        .iter()
-        .any(|prefix| normalized.starts_with(prefix))
-    {
-        bail!(
-            "server binary url {url} is outside the allowed origins {}",
-            ALLOWED_BINARY_URL_PREFIXES.join(", ")
-        );
-    }
-    Ok(())
 }
 
 /// Fetch + parse the per-channel manifest.
@@ -376,168 +233,6 @@ pub async fn download_binary(url: &str) -> Result<Vec<u8>> {
         buf.extend_from_slice(&chunk);
     }
     Ok(buf)
-}
-
-// ---------------------------------------------------------------------------
-// Signature verification.
-// ---------------------------------------------------------------------------
-
-/// Parse a manifest `signature` value into a minisign `Signature`.
-///
-/// Release manifests carry the `tauri signer sign` output: the minisign `.sig`
-/// text wrapped in base64 (same wrapping as the pubkey, see
-/// `resolve_public_key`). Plain minisign text (starts with the
-/// `untrusted comment:` line) is accepted as-is. Either way the result still
-/// has to pass `PublicKey::verify`, so accepting both forms does not weaken
-/// verification.
-fn decode_signature(signature_text: &str) -> Result<Signature> {
-    let trimmed = signature_text.trim();
-    if trimmed.starts_with("untrusted comment:") {
-        return Signature::decode(trimmed).context("failed to decode minisign signature");
-    }
-    let decoded = BASE64_STANDARD
-        .decode(trimmed)
-        .context("failed to decode minisign signature: not plain minisign text or base64")?;
-    let text = std::str::from_utf8(&decoded)
-        .context("failed to decode minisign signature: decoded base64 is not UTF-8")?;
-    Signature::decode(text).context("failed to decode minisign signature")
-}
-
-/// Verify a minisign signature over `binary` using `public_key`.
-///
-/// `allow_legacy = true` accepts both modern (prehashed `B2`) and legacy (`Ed`)
-/// signatures, so the same keypair verifies regardless of which minisign
-/// variant the Tauri signer emits. Forging either still requires the private
-/// key, so accepting legacy does not weaken against forgery.
-pub fn verify_signature(binary: &[u8], signature_text: &str, public_key: &PublicKey) -> Result<()> {
-    let signature = decode_signature(signature_text)?;
-    public_key
-        .verify(binary, &signature, true)
-        .map_err(|e| anyhow!("signature verification failed: {e}"))
-}
-
-// ---------------------------------------------------------------------------
-// Atomic swap with rollback.
-// ---------------------------------------------------------------------------
-
-/// Sibling path: `<binary>.new` / `<binary>.old` (ASCII suffix append).
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    PathBuf::from(format!("{}{suffix}", path.to_string_lossy()))
-}
-
-/// Atomically replace `binary_path` with `new_bytes`, keeping the previous
-/// binary at `<binary>.old` for rollback. Writes `<binary>.new`, fsyncs, then
-/// renames current → `.old` and `.new` → current; if the second rename fails
-/// the `.old` is restored so the deployment is never left without a binary.
-/// On Unix the new binary is made executable.
-pub fn atomic_swap(binary_path: &Path, new_bytes: &[u8]) -> Result<PathBuf> {
-    let new_path = sibling(binary_path, ".new");
-    let old_path = sibling(binary_path, ".old");
-    // Capture the running binary's mode before renaming it away so the promoted
-    // file inherits the operator's chosen permissions (not a hardcoded 0o755).
-    let prev_mode = preserved_mode(binary_path);
-
-    {
-        let mut file = std::fs::File::create(&new_path)
-            .with_context(|| format!("failed to create {}", new_path.display()))?;
-        use std::io::Write;
-        file.write_all(new_bytes)
-            .with_context(|| format!("failed to write {}", new_path.display()))?;
-        // Durability: the downloaded bytes must reach disk before the rename.
-        file.sync_all()
-            .with_context(|| format!("failed to fsync {}", new_path.display()))?;
-    }
-
-    // Drop a stale `.old` from a prior (aborted) swap so the rename below lands.
-    if old_path.exists() {
-        std::fs::remove_file(&old_path)
-            .with_context(|| format!("remove stale {}", old_path.display()))?;
-    }
-
-    // Preserve the running binary for rollback before promoting the new one.
-    if binary_path.exists() {
-        std::fs::rename(binary_path, &old_path).with_context(|| {
-            format!("rename {} -> {}", binary_path.display(), old_path.display())
-        })?;
-    }
-
-    // Promote `.new` → current. If this fails, restore `.old` so a binary always
-    // exists at `binary_path` (never brick the deployment mid-swap). If the
-    // restore ALSO fails, the deployment has no binary — surface that
-    // double-failure loudly instead of silently swallowing it.
-    if let Err(e) = std::fs::rename(&new_path, binary_path) {
-        match std::fs::rename(&old_path, binary_path) {
-            Ok(()) => {}
-            Err(restore_err) => {
-                eprintln!(
-                    "troupe-server self-update: CRITICAL — promote {} -> {} failed ({e}) \
-                     AND restore {} -> {} also failed ({restore_err}); \
-                     no binary at {} — recover the `.old` file manually",
-                    new_path.display(),
-                    binary_path.display(),
-                    old_path.display(),
-                    binary_path.display(),
-                    binary_path.display()
-                );
-            }
-        }
-        return Err(e).with_context(|| {
-            format!("rename {} -> {}", new_path.display(), binary_path.display())
-        });
-    }
-
-    make_executable(binary_path, prev_mode)?;
-    Ok(old_path)
-}
-
-/// Restore the previous binary from `<binary>.old` (manual rollback path).
-pub fn restore_previous(binary_path: &Path, old_path: &Path) -> Result<()> {
-    if !old_path.exists() {
-        bail!("no previous binary at {} to restore", old_path.display());
-    }
-    let prev_mode = preserved_mode(old_path);
-    std::fs::rename(old_path, binary_path).with_context(|| {
-        format!(
-            "restore {} -> {}",
-            old_path.display(),
-            binary_path.display()
-        )
-    })?;
-    make_executable(binary_path, prev_mode)?;
-    Ok(())
-}
-
-/// Capture a file's current Unix mode (for preserving the replaced binary's
-/// permissions across the atomic swap). `None` on non-Unix or when the file is
-/// absent.
-#[cfg(unix)]
-fn preserved_mode(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .ok()
-        .map(|m| m.permissions().mode() & 0o7777)
-}
-
-#[cfg(not(unix))]
-fn preserved_mode(_path: &Path) -> Option<u32> {
-    None
-}
-
-/// Apply `prev_mode` (the replaced binary's mode) to `path`, ensuring the
-/// owner-execute bit is set. Don't hardcode 0o755 — an operator may have chosen
-/// a different mode (e.g. restrict group/other) that should survive the swap;
-/// only the execute bit is added on top.
-#[cfg(unix)]
-fn make_executable(path: &Path, prev_mode: Option<u32>) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = prev_mode.unwrap_or(0o755);
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o100))
-        .with_context(|| format!("set executable perms on {}", path.display()))
-}
-
-#[cfg(not(unix))]
-fn make_executable(_path: &Path, _prev_mode: Option<u32>) -> Result<()> {
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

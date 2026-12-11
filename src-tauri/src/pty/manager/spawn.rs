@@ -398,6 +398,10 @@ impl PtyManager {
             *instance.reader_handle.lock().await = Some(reader_task);
             *instance.flusher_handle.lock().await = Some(flusher_task);
 
+            // #2363: when the shell exits on its own, hang up the jobs it left
+            // in its session so the PTY closes and the exit event fires.
+            Self::spawn_exit_watch(instance.clone());
+
             self.terminals.write().insert(id.clone(), instance.clone());
             self.set_observer.notify(instance.project_id.as_deref());
 
@@ -493,24 +497,7 @@ impl PtyManager {
         done_flag.store(true, Ordering::Release);
         instance.mark_exited();
 
-        // Get real child exit status where possible.
-        let exit_code = match instance.child.try_lock() {
-            Ok(mut guard) => match guard.as_mut() {
-                Some(child) => match child.try_wait() {
-                    Ok(Some(status)) => {
-                        let code_u32 = status.exit_code();
-                        i32::try_from(code_u32).ok()
-                    }
-                    Ok(None) => None,
-                    Err(e) => {
-                        log::warn!("[PTY {}] Failed to query child exit status: {}", id, e);
-                        None
-                    }
-                },
-                None => None,
-            },
-            Err(_) => None,
-        };
+        let exit_code = Self::child_exit_code(&instance, &id);
 
         instance.session_gate.publish_exit(&terminal_events, || {
             instance.session_gate.process_exited();
@@ -523,6 +510,29 @@ impl PtyManager {
         });
 
         log::info!("[PTY {}] Reader thread ended", id);
+    }
+
+    /// The child's real exit status, where it can be had. EOF can land just
+    /// before the child becomes waitable, and the shell-exit watcher (#2363)
+    /// briefly holds the child lock while hanging up the session, so both a
+    /// still-running child and a contended lock are retried for a short
+    /// while. A child a kill already took yields `None` at once.
+    fn child_exit_code(instance: &TerminalInstance, id: &str) -> Option<i32> {
+        for _ in 0..50 {
+            if let Ok(mut guard) = instance.child.try_lock() {
+                let child = guard.as_mut()?;
+                match child.try_wait() {
+                    Ok(Some(status)) => return i32::try_from(status.exit_code()).ok(),
+                    Ok(None) => {}
+                    Err(e) => {
+                        log::warn!("[PTY {}] Failed to query child exit status: {}", id, e);
+                        return None;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
     }
 
     /// ADR-002.3: Flusher thread — batched Channel output at FLUSH_INTERVAL.

@@ -3,6 +3,7 @@
 //! connection, its tools and Remove. The registry and its probes are the acp model's; the
 //! host side is `mcp_host`, and the Add and Edit dialog is `settings_mcp_dialog`.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::VecDeque;
 
 use model::acp::Event;
@@ -498,11 +499,16 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
         detail_row(t, "target", if remote { "URL" } else { "Command" }, mono_value(rules::target(server)), None),
     ];
     if remote {
-        let sign_in = match (probe == Some("authRequired"), connected) {
-            (true, true) => "OAuth · sign-in expired",
-            (true, false) => "OAuth · not signed in",
-            (false, true) => "OAuth · signed in",
-            (false, false) => "None needed",
+        let configured = match rules::auth_of(server) {
+            rules::Auth::Browser => "Browser sign-in, if the server asks",
+            rules::Auth::Token => "API key or token",
+        };
+        let sign_in = match (probe == Some("authRequired"), connected, probe.is_none()) {
+            (true, true, _) => "OAuth · sign-in expired",
+            (true, false, _) => "OAuth · not signed in",
+            (false, true, _) => "OAuth · signed in",
+            (false, false, true) => configured,
+            (false, false, false) => "None needed",
         };
         let target = id.clone();
         let disconnect = connected.then(|| {
@@ -604,7 +610,7 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
                 "Filter tools",
                 "Filter tools",
                 phone,
-                |e| e.on_edit(|s: &mut State| &mut s.mcp_ui.tools_filter),
+                |e| e.on_edit_menu(|s: &mut State| &mut s.mcp_ui.tools_filter),
                 |e| e.on_press(|s: &mut State| s.mcp_ui.tools_filter = TextEdit::new("")),
             )
             .w(208.0),

@@ -9,12 +9,17 @@
 //! everywhere but the rim and lets it bleed a few points inward: the border ring and the inner
 //! glow in one. It sits under the surface's content and over its fill and border.
 //!
+//! The cover is a shadow, not a blurred layer (`El::blur`): a shadow is the same Gaussian-blurred
+//! rounded rect, interior and all, and the web's CPU canvas draws it. That canvas refuses a frame
+//! with a blurred layer and leaves the last one up, so a turn that runs for a minute froze the
+//! page on the frame before Send (#2523).
+//!
 //! The fan is an icon, not a `Shape`: a rotation loop turns only an element's icon, so a shape
 //! under one stays still.
 
 use std::sync::OnceLock;
 
-use rune::{Color, El, Icon, LoopSpec, el, icon};
+use rune::{Color, El, Icon, LoopSpec, Shadow, el, icon};
 use theme::Tokens;
 
 /// One lap, as `border-beam`'s default `md` duration.
@@ -32,8 +37,8 @@ const WEDGES: usize = 180;
 /// The head's opacity over the surface. The cover lets a little over half of it through at the
 /// rim, which lands near the web's stroke and glow together.
 const PEAK: f32 = 0.5;
-/// How far in the cover starts, and its blur (sigma): the rim shows through, fading out over
-/// some 8 points inward.
+/// How far in the cover starts, and its blur (sigma; the shadow's CSS blur is twice it): the rim
+/// shows through, fading out over some 8 points inward.
 const COVER_INSET: f32 = 1.0;
 const COVER_BLUR: f32 = 3.0;
 
@@ -55,8 +60,11 @@ pub fn beam(t: &Tokens, key: &str, radius: f32, surface: Color) -> El {
             Some(COVER_INSET),
         )
         .radius((radius - COVER_INSET).max(0.0))
-        .fill(surface)
-        .blur(COVER_BLUR);
+        .box_shadow(Shadow {
+            blur: 2.0 * COVER_BLUR,
+            color: surface,
+            ..Shadow::default()
+        });
     el().key(format!("{key}-beam"))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()

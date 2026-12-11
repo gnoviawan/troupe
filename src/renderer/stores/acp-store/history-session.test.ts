@@ -610,7 +610,7 @@ describe('acp-store', () => {
     ])
   })
 
-  it('openHistorySession keeps the restore preload visible for a perceptible minimum', async () => {
+  it('openHistorySession clears the restore preload as soon as the transcript is installed', async () => {
     vi.useFakeTimers()
     try {
       const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
@@ -640,11 +640,8 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().restoringChatIds['s-preload']).toBe(true)
       await opening
       expect(useAcpStore.getState().messages['s-preload']).toHaveLength(1)
-      expect(useAcpStore.getState().restoringChatIds['s-preload']).toBe(true)
-
-      await vi.advanceTimersByTimeAsync(399)
-      expect(useAcpStore.getState().restoringChatIds['s-preload']).toBe(true)
-      await vi.advanceTimersByTimeAsync(1)
+      // No minimum on-screen time: a ready transcript shows at once (the
+      // preload's own delayed fade-in keeps fast opens from flashing it).
       expect(useAcpStore.getState().restoringChatIds['s-preload']).toBeUndefined()
     } finally {
       vi.useRealTimers()
@@ -678,6 +675,8 @@ describe('acp-store', () => {
     expect(invoke).not.toHaveBeenCalled()
     expect(useAcpStore.getState().messages['s-live']).toHaveLength(1)
     expect(useAcpStore.getState().messages['s-live'][0].id).toBe('live-1')
+    // A live chat shows at once: no restore preload remounting the panel.
+    expect(useAcpStore.getState().restoringChatIds['s-live']).toBeUndefined()
   })
 
   it('openHistorySession still reloads when session is cached but closed (P5)', async () => {

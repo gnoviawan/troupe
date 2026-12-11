@@ -78,7 +78,14 @@ fn at(s: &str, i: usize) -> Option<char> {
 
 /// `composerWireText`. `chats` is the resolved transcripts of mentioned chats; without it
 /// every mentioned chat is labelled unavailable.
-pub fn wire_text(value: &str, skills: &[(String, String)], chats: Option<&BTreeMap<String, Gap>>) -> String {
+/// `canvas` is the gaps of the mentioned canvas layers read for this send; without it every
+/// canvas pill reads as the canvas not being open.
+pub fn wire_text(
+    value: &str,
+    skills: &[(String, String)],
+    chats: Option<&BTreeMap<String, Gap>>,
+    canvas: Option<&BTreeMap<String, model::canvas_mention::Gap>>,
+) -> String {
     let with_commands = replace_commands(&serialize_contexts(value));
     let plain = replace_conversations(&replace_files(&with_commands), |title, id| {
         let gap = match chats {
@@ -90,7 +97,46 @@ pub fn wire_text(value: &str, skills: &[(String, String)], chats: Option<&BTreeM
             gap.map_or("", Gap::note)
         )
     });
-    format_with_skills(skills, &replace_tools(&plain))
+    let with_canvas = replace_canvas(&plain, |r| {
+        let gap = match canvas {
+            None => Some(model::canvas_mention::Gap::Closed),
+            Some(gaps) => gaps.get(&r.key()).copied(),
+        };
+        model::canvas_mention::wire_label(r, gap)
+    });
+    format_with_skills(skills, &replace_notes(&replace_tools(&with_canvas)))
+}
+
+/// `replaceCanvasTokensInline`: each well-formed canvas token as `label(ref)`.
+pub fn replace_canvas(value: &str, label: impl Fn(&model::canvas_mention::CanvasRef) -> String) -> String {
+    use model::canvas_mention::{TOKEN_END, TOKEN_START, decode};
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(start) = find(value, i, TOKEN_START) {
+        let Some(end) = find(value, start + TOKEN_START.len_utf8(), TOKEN_END) else { break };
+        let after = end + TOKEN_END.len_utf8();
+        out.push_str(&value[i..start]);
+        match decode(&value[start + TOKEN_START.len_utf8()..end]) {
+            Some(r) => out.push_str(&label(&r)),
+            None => out.push_str(&value[start..after]),
+        }
+        i = after;
+    }
+    out.push_str(&value[i..]);
+    out
+}
+
+/// `extractCanvasRefs`: the mentioned layer sets, once each, in pill order.
+pub fn canvas_refs(value: &str) -> Vec<model::canvas_mention::CanvasRef> {
+    let refs = std::cell::RefCell::new(Vec::<model::canvas_mention::CanvasRef>::new());
+    replace_canvas(value, |r| {
+        let mut refs = refs.borrow_mut();
+        if !refs.iter().any(|seen| seen.key() == r.key()) {
+            refs.push(r.clone());
+        }
+        String::new()
+    });
+    refs.into_inner()
 }
 
 pub enum SkillSeg {
@@ -164,7 +210,8 @@ fn replace_skills(value: &str) -> String {
 /// `sanitizeDisplayText`: every pill as plain text.
 fn sanitize(value: &str) -> String {
     let plain = replace_files(&replace_skills(&replace_commands(value)));
-    replace_tools(&replace_conversations(&plain, |title, _| format!("(conversation: {title})")))
+    let plain = replace_canvas(&plain, |r| r.label.clone());
+    replace_note_labels(&replace_tools(&replace_conversations(&plain, |title, _| format!("(conversation: {title})"))))
 }
 
 /// What a sent message's Copy puts on the clipboard (`ChatMessage`):
@@ -338,6 +385,72 @@ pub fn replace_conversations(value: &str, label: impl Fn(&str, &str) -> String) 
     out
 }
 
+
+fn escape_note_label(label: &str) -> String {
+    // One more backslash before every `(note\*: ` in the label; restore removes one.
+    let mut out = String::new();
+    let mut rest = label;
+    while let Some(at) = rest.find("(note") {
+        out.push_str(&rest[..at + 5]);
+        let after = &rest[at + 5..];
+        let slashes = after.chars().take_while(|c| *c == '\\').count();
+        if after[slashes..].starts_with(": ") {
+            out.push('\\');
+        }
+        out.push_str(&after[..slashes]);
+        rest = &after[slashes..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `noteWireLabel`: `(note: <label> [troupe-note:<id>])`.
+pub fn note_wire_label(title: &str, id: &str) -> String {
+    format!("(note: {} [troupe-note:{id}])", escape_note_label(title))
+}
+
+/// `replaceNoteTokensInline` for the wire: each note pill as its reference marker.
+pub fn replace_notes(value: &str) -> String {
+    replace_note_tokens(value, note_wire_label)
+}
+
+/// `replaceNoteTokensInline` for display copies: each note pill as its label.
+pub fn replace_note_labels(value: &str) -> String {
+    replace_note_tokens(value, |title, _| title.to_owned())
+}
+
+/// `parseNoteSegments`, with every valid note token labelled by `label`.
+pub fn replace_note_tokens(value: &str, label: impl Fn(&str, &str) -> String) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(start) = find(value, i, NOTE_START) {
+        let Some(end) = find(value, start + NOTE_START.len_utf8(), NOTE_END) else { break };
+        let after = end + NOTE_END.len_utf8();
+        let inner = &value[start + NOTE_START.len_utf8()..end];
+        out.push_str(&value[i..start]);
+        match inner.rsplit_once(SEP) {
+            Some((title, id)) if !title.is_empty() && super::doc::is_note_id(id) => out.push_str(&label(title, id)),
+            _ => out.push_str(&value[start..after]),
+        }
+        i = after;
+    }
+    out.push_str(&value[i..]);
+    out
+}
+
+/// `extractNoteRefs`: (label, note id), unique by note id.
+pub fn note_refs(value: &str) -> Vec<(String, String)> {
+    let refs = std::cell::RefCell::new(Vec::<(String, String)>::new());
+    replace_note_tokens(value, |title, id| {
+        let mut refs = refs.borrow_mut();
+        if !refs.iter().any(|(_, seen)| seen == id) {
+            refs.push((title.to_owned(), id.to_owned()));
+        }
+        String::new()
+    });
+    refs.into_inner()
+}
+
 /// `extractConversationRefs`: (title, session id), unique by id.
 pub fn conversation_refs(value: &str) -> Vec<(String, String)> {
     let refs = std::cell::RefCell::new(Vec::<(String, String)>::new());
@@ -462,12 +575,12 @@ const LABEL_SUFFIX: &str = " (selected from the conversation):";
 fn is_token_start(c: char) -> bool {
     matches!(
         c,
-        SKILL_START | PAD_START | CMD_START | FILE_START | CONTEXT_START | CONV_START
+        SKILL_START | PAD_START | CMD_START | FILE_START | CONTEXT_START | CONV_START | NOTE_START
     )
 }
 
 fn is_token_end(c: char) -> bool {
-    matches!(c, SKILL_END | PAD_END | CMD_END | FILE_END | CONTEXT_END | CONV_END)
+    matches!(c, SKILL_END | PAD_END | CMD_END | FILE_END | CONTEXT_END | CONV_END | NOTE_END)
 }
 
 /// One more backslash before each typed `[Context N]`.
@@ -617,7 +730,7 @@ pub fn create_context(raw: &str, language: Option<&str>) -> Option<Context> {
 }
 
 fn is_sentinel(c: char) -> bool {
-    ('\u{E000}'..='\u{E00F}').contains(&c)
+    ('\u{E000}'..='\u{E011}').contains(&c)
 }
 
 /// `/^(?:[ \t]*\n)+/` removed.

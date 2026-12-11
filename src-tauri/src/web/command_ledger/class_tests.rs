@@ -40,7 +40,7 @@ fn ts_command_classes() -> BTreeMap<String, (String, Option<String>)> {
             let (kind, replay) = rest.trim_end_matches([',', ']']).split_once(", ")?;
             let unquote = |text: &str| text.trim_matches('\'').to_string();
             let replay = (replay != "null").then(|| unquote(replay));
-            Some((name.to_string(), (unquote(kind), replay)))
+            Some((unquote(name), (unquote(kind), replay)))
         })
         .collect()
 }
@@ -358,5 +358,14 @@ fn the_mcp_install_commit_is_a_command_kept_out_of_the_ledger() {
             class.stores_payload()
         ),
         (ClassKind::Command, Some(Replay::Never), false, false)
+    );
+}
+
+#[test]
+fn store_migrate_legacy_device_is_an_idempotent_write_kept_out_of_the_ledger() {
+    let (_, class) = class_of("store_migrate_legacy_device").unwrap();
+    assert_eq!(
+        (class.kind, class.replay, class.ledgered()),
+        (ClassKind::Idempotent, None, false)
     );
 }

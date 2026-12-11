@@ -129,7 +129,7 @@ class TroupeAnnotationOverlay {
     this.host.id = HOST_ID
     document.body.appendChild(this.host)
     this.shadow = this.host.attachShadow({ mode: 'open' })
-    this.transport = new OverlayTransport(this.host, bridgeNonce)
+    this.transport = new OverlayTransport(bridgeNonce)
 
     const style = document.createElement('style')
     style.textContent = OVERLAY_CSS
@@ -173,6 +173,11 @@ class TroupeAnnotationOverlay {
 
   public setBridgeNonce(nonce: string | null | undefined): void {
     this.transport.setBridgeNonce(nonce)
+  }
+
+  /** Queued host-bridge envelopes; see `OverlayTransport.drainOutbox`. */
+  public drainOutbox(): Array<Record<string, unknown>> {
+    return this.transport.drainOutbox()
   }
 
   private syncHostVisibility(): void {
@@ -930,10 +935,23 @@ class TroupeAnnotationOverlay {
   }
 }
 
+function isOverlayInstance(value: unknown): value is TroupeAnnotationOverlay {
+  const candidate = value as Partial<Record<'isConnected' | 'destroy' | 'dispatch', unknown>> | null
+  return (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    typeof candidate.isConnected === 'function' &&
+    typeof candidate.destroy === 'function' &&
+    typeof candidate.dispatch === 'function'
+  )
+}
+
 function mountOverlay(bridgeNonce?: string | null): TroupeAnnotationOverlay {
   const win = window as unknown as {
     __TROUPE_ANNOTATE__?: {
       dispatch: (cmd: OverlayCommand) => void
+      drain: () => Array<Record<string, unknown>>
+      mounted: () => boolean
       unmount: () => void
     }
     __TROUPE_ANNOTATE_INSTANCE__?: TroupeAnnotationOverlay
@@ -943,14 +961,25 @@ function mountOverlay(bridgeNonce?: string | null): TroupeAnnotationOverlay {
     }
   }
   const existing = win.__TROUPE_ANNOTATE_INSTANCE__
-  if (win.__TROUPE_ANNOTATE__ && existing?.isConnected()) {
-    existing.setBridgeNonce(bridgeNonce)
-    return existing
+  // A page element named like a window global shows through in every script
+  // world, so only a real overlay instance counts as already mounted. The
+  // check is structural: an instance from an earlier evaluation of this
+  // bundle has a different class.
+  if (isOverlayInstance(existing)) {
+    if (existing.isConnected()) {
+      existing.setBridgeNonce(bridgeNonce)
+      return existing
+    }
+    // The page replaced <body>: drop the detached overlay with its window
+    // listeners and pending host requests before building a fresh one.
+    existing.destroy()
   }
   const overlay = new TroupeAnnotationOverlay(bridgeNonce)
   win.__TROUPE_ANNOTATE_INSTANCE__ = overlay
   win.__TROUPE_ANNOTATE__ = {
     dispatch: (cmd) => overlay.dispatch(cmd),
+    drain: () => overlay.drainOutbox(),
+    mounted: () => overlay.isConnected(),
     unmount: () => overlay.destroy()
   }
   win.TermulAgentation = {

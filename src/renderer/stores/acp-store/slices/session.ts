@@ -389,52 +389,33 @@ const inFlightCrashedRetries = new Set<SessionId>()
  * guard until the last one settles; a failed delete can then retry. */
 const pendingHistoryDeletes = new Map<SessionId, number>()
 
-const RESTORE_PRELOAD_MIN_MS = 400
-
-type RestorePreloadTracker = {
-  token: number
-  startedAt: number
-  timer: ReturnType<typeof setTimeout> | null
-}
-
-const restorePreloadTrackers = new Map<SessionId, RestorePreloadTracker>()
+/**
+ * Restore preload bookkeeping: `restoringChatIds[id]` is true from the start of
+ * a cold open until its transcript is installed (or the open settles). There is
+ * no minimum on-screen time: a chat whose transcript is ready shows at once,
+ * and `ChatRestorePreload` fades in only after a short delay, so a fast open
+ * never flashes it while a slow one still gets feedback. The token keeps a
+ * superseded open from clearing a newer one's preload.
+ */
+const restorePreloadTokens = new Map<SessionId, number>()
 
 let nextRestorePreloadToken = 0
 
 function beginRestorePreload(set: TurnEndSetter, sessionId: SessionId): number {
-  const previous = restorePreloadTrackers.get(sessionId)
-  if (previous?.timer) clearTimeout(previous.timer)
-
   const token = ++nextRestorePreloadToken
-  restorePreloadTrackers.set(sessionId, { token, startedAt: Date.now(), timer: null })
+  restorePreloadTokens.set(sessionId, token)
   set((s) => ({ restoringChatIds: { ...s.restoringChatIds, [sessionId]: true } }))
   return token
 }
 
 function scheduleRestorePreloadEnd(set: TurnEndSetter, sessionId: SessionId, token: number): void {
-  const tracker = restorePreloadTrackers.get(sessionId)
-  if (!tracker || tracker.token !== token) return
-  if (tracker.timer) clearTimeout(tracker.timer)
-
-  const clearIfCurrent = (): void => {
-    const current = restorePreloadTrackers.get(sessionId)
-    if (!current || current.token !== token) return
-    restorePreloadTrackers.delete(sessionId)
-    set((s) => ({ restoringChatIds: dropRecordKey(s.restoringChatIds, sessionId) }))
-  }
-  const remaining = Math.max(0, RESTORE_PRELOAD_MIN_MS - (Date.now() - tracker.startedAt))
-  if (remaining === 0) {
-    clearIfCurrent()
-    return
-  }
-
-  tracker.timer = setTimeout(clearIfCurrent, remaining)
+  if (restorePreloadTokens.get(sessionId) !== token) return
+  restorePreloadTokens.delete(sessionId)
+  set((s) => ({ restoringChatIds: dropRecordKey(s.restoringChatIds, sessionId) }))
 }
 
 function invalidateRestorePreload(set: TurnEndSetter, sessionId: SessionId): void {
-  const tracker = restorePreloadTrackers.get(sessionId)
-  if (tracker?.timer) clearTimeout(tracker.timer)
-  restorePreloadTrackers.delete(sessionId)
+  restorePreloadTokens.delete(sessionId)
   set((s) => ({ restoringChatIds: dropRecordKey(s.restoringChatIds, sessionId) }))
 }
 
@@ -473,10 +454,7 @@ export function _resetInFlightHistoryOpensForTesting(): void {
   }
   inFlightHistoryOpens.clear()
   inFlightDiscoveredOpens.clear()
-  for (const tracker of restorePreloadTrackers.values()) {
-    if (tracker.timer) clearTimeout(tracker.timer)
-  }
-  restorePreloadTrackers.clear()
+  restorePreloadTokens.clear()
 }
 
 /** Test-only: reset the index load generation counter between tests. */
@@ -2003,13 +1981,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     // agentId via ensureLiveAgent and reinstall the transcript. Treating an
     // errored record as live binds the stale agentId and the next send
     // dispatches to the dead agent (`AcpTransportError: unknown agent`).
-    // Still show the click feedback briefly before revealing the
-    // already-usable chat, matching every other history-row open.
-    if (cached && cached.status !== 'closed' && cached.status !== 'error') {
-      const restoreToken = beginRestorePreload(set, id)
-      scheduleRestorePreloadEnd(set, id, restoreToken)
-      return
-    }
+    // A live chat is already usable: show it at once. A preload here unmounted
+    // the whole panel (scroll position, composer) just to remount it.
+    if (cached && cached.status !== 'closed' && cached.status !== 'error') return
 
     // Coalesce only with the current session incarnation. Delete/recreate bumps
     // the generation and detaches the old task so a replacement can start.

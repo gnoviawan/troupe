@@ -2,13 +2,17 @@
  * Dual-path transport for the injected Troupe annotation overlay.
  *
  * - On `http://` pages, tries direct loopback HTTP first and automatically falls
- *   back to the host DOM outbox bridge if CSP/network blocks the fetch.
+ *   back to the host outbox bridge if CSP/network blocks the fetch.
  * - On `https://` pages (including strict-CSP / WKWebView mixed-content sites),
- *   uses the host DOM outbox bridge directly so no blocked `http://127.0.0.1`
+ *   uses the host outbox bridge directly so no blocked `http://127.0.0.1`
  *   requests ever run in page context.
+ *
+ * The host outbox is this object's own queue, read only through
+ * `drainOutbox()` from the isolated script world that mounted the overlay.
+ * Envelopes (and the bridge nonce they carry) never touch the DOM the page
+ * shares, so page script can neither read the nonce nor append entries.
  */
 
-export const OUTBOX_ATTR = 'data-troupe-outbox'
 const OUTBOX_TIMEOUT_MS = 6000
 
 export interface OutboxAckMessage {
@@ -45,7 +49,6 @@ interface HostBridgeResult {
 }
 
 export class OverlayTransport {
-  private host: HTMLElement
   private sessionId: string | null = null
   private sessionPromise: Promise<string | null> | null = null
   private bridgeSessionInit: Promise<void> | null = null
@@ -53,10 +56,17 @@ export class OverlayTransport {
   private disposed = false
   private reqSeq = 0
   private pendingOutbox = new Map<string, PendingOutboxRequest>()
+  private outbox: Array<Record<string, unknown>> = []
 
-  constructor(host: HTMLElement, bridgeNonce?: string | null) {
-    this.host = host
+  constructor(bridgeNonce?: string | null) {
     this.setBridgeNonce(bridgeNonce)
+  }
+
+  /** Hand every queued envelope to the host and empty the queue. */
+  public drainOutbox(): Array<Record<string, unknown>> {
+    const drained = this.outbox
+    this.outbox = []
+    return drained
   }
 
   public setBridgeNonce(nonce: string | null | undefined): void {
@@ -95,30 +105,14 @@ export class OverlayTransport {
   }
 
   /**
-   * Remove a queued envelope by `reqId` from `OUTBOX_ATTR`.
-   * Returns `true` if it was still in the DOM outbox and reclaimed before the
-   * host drained it, or `false` if the host already drained it.
+   * Remove a queued envelope by `reqId` from the outbox.
+   * Returns `true` if it was still queued and reclaimed before the host
+   * drained it, or `false` if the host already drained it.
    */
   private removeFromOutbox(reqId: string): boolean {
-    const existing = this.host.getAttribute(OUTBOX_ATTR)
-    if (!existing) return false
-    try {
-      const parsed = JSON.parse(existing)
-      if (!Array.isArray(parsed)) return false
-      const next = parsed.filter(
-        (item) =>
-          !(item && typeof item === 'object' && (item as { reqId?: string }).reqId === reqId)
-      )
-      if (next.length === parsed.length) return false
-      if (next.length === 0) {
-        this.host.removeAttribute(OUTBOX_ATTR)
-      } else {
-        this.host.setAttribute(OUTBOX_ATTR, JSON.stringify(next))
-      }
-      return true
-    } catch {
-      return false
-    }
+    const before = this.outbox.length
+    this.outbox = this.outbox.filter((item) => item.reqId !== reqId)
+    return this.outbox.length !== before
   }
 
   public destroy(): void {
@@ -188,18 +182,7 @@ export class OverlayTransport {
       payload
     }
 
-    let queue: unknown[] = []
-    const existing = this.host.getAttribute(OUTBOX_ATTR)
-    if (existing) {
-      try {
-        const parsed = JSON.parse(existing)
-        if (Array.isArray(parsed)) queue = parsed
-      } catch {
-        queue = []
-      }
-    }
-    queue.push(envelope)
-    this.host.setAttribute(OUTBOX_ATTR, JSON.stringify(queue))
+    this.outbox.push(envelope)
 
     return await new Promise<HostBridgeResult>((resolve) => {
       const timer = window.setTimeout(() => {

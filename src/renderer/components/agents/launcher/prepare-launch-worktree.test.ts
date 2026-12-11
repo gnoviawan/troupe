@@ -118,6 +118,42 @@ describe('prepareLaunchWorktree: collision retry', () => {
     expect(retry.branch).toBe(`${first.branch}-2`)
     expect(result.worktreeBranch).toBe(`${first.branch}-2`)
   })
+  const named = {
+    isolationMode: 'worktree' as const,
+    canUseWorktree: true,
+    baseBranch: 'main',
+    projectRoot: '/work',
+    projectId: 'p1',
+    branchSlug: 'issue-15-fix-the-crash'
+  }
+  const created = async ({ name, branch }: { name: string; branch: string }) => ({
+    success: true,
+    data: { name, branch, path: `/work/.termul/worktrees/${name}`, headCommit: '' }
+  })
+
+  it('names the branch and folder after a given slug', async () => {
+    mocks.create.mockImplementationOnce(created)
+    const result = await prepareLaunchWorktree(named)
+    expect(mocks.create.mock.calls[0][0]).toMatchObject({
+      name: 'issue-15-fix-the-crash',
+      branch: 'chat/issue-15-fix-the-crash',
+      isNewBranch: true,
+      startRef: 'main'
+    })
+    expect(result.worktreeBranch).toBe('chat/issue-15-fix-the-crash')
+  })
+
+  it('retries a taken slug with a unique suffix, so a third Start on one issue still works', async () => {
+    mocks.create
+      .mockResolvedValueOnce({ success: false, error: 'collision', code: 'BRANCH_EXISTS' })
+      .mockImplementationOnce(created)
+    const result = await prepareLaunchWorktree(named)
+    const retry = mocks.create.mock.calls[1][0] as { name: string; branch: string }
+    expect(retry.branch).toMatch(/^chat\/issue-15-fix-the-crash-[0-9a-f]{4}$/)
+    expect(retry.branch).not.toBe('chat/issue-15-fix-the-crash-2')
+    expect(retry.name).toBe(retry.branch.slice('chat/'.length))
+    expect(result.worktreeBranch).toBe(retry.branch)
+  })
 })
 
 describe('persistedIsolationMode', () => {

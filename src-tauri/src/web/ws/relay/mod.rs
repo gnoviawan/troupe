@@ -123,9 +123,15 @@ pub async fn ws_upgrade(
 ) -> impl IntoResponse {
     let lease = state.connections.shutdown.admit();
     let proxied = crate::web::capabilities::names_a_proxy(&headers);
+    let rate_peer = crate::web::capabilities::rate_limit_peer(
+        peer,
+        &headers,
+        state.connections.cloudflared_tunnel_active(),
+    );
     // No size override: a connection cannot raise tungstenite's limits once it
     // has authenticated, so a bigger one would apply to every peer.
-    ws.on_upgrade(move |socket| serve_socket(lease, socket, state, peer, Carrier::Ws, proxied))
+    let peer = crate::web::capabilities::effective_peer(peer, &headers);
+    ws.on_upgrade(move |socket| serve_socket(lease, socket, state, peer, Carrier::Ws, proxied, rate_peer))
 }
 
 /// Serve an upgraded socket under its shutdown `lease`: [`run_relay`] until it
@@ -139,11 +145,12 @@ pub(super) async fn serve_socket<S>(
     peer: SocketAddr,
     carrier: Carrier,
     proxied: bool,
+    rate_peer: String,
 ) where
     S: Stream<Item = Result<Message, axum::Error>> + Sink<Message, Error = axum::Error> + Send + 'static,
 {
     let stop = lease.stop_token();
-    lease.run(run_relay(socket, state, peer, carrier, proxied, stop)).await;
+    lease.run(run_relay(socket, state, peer, carrier, proxied, rate_peer, stop)).await;
 }
 
 /// CAP-3: consume an id-less `background`/`foreground` lifecycle control frame.
@@ -193,6 +200,7 @@ pub(super) async fn run_relay<S>(
     peer: SocketAddr,
     carrier: Carrier,
     proxied: bool,
+    rate_peer: String,
     stop: CancellationToken,
 ) where
     S: Stream<Item = Result<Message, axum::Error>>
@@ -201,10 +209,14 @@ pub(super) async fn run_relay<S>(
         + 'static,
 {
     let (sink, stream) = socket.split();
+    let access = ConnectionAccess::new(
+        CapabilityPolicy::for_connection(carrier, peer, &state).through_proxy(proxied),
+    );
     let (out_tx, out_rx) = outbound_channel(
         OUTBOUND_QUEUE_CAPACITY,
         state.connections.overflow_tolerance,
     );
+    let out_tx = out_tx.with_connection_label(access.connection_id().to_string());
     let closing = out_tx.closing().clone();
     let subscriptions = Arc::new(Subscriptions::default());
     let cleanup = ConnectionCleanup::new(Arc::clone(&state.relay), Arc::clone(&subscriptions))
@@ -215,12 +227,31 @@ pub(super) async fn run_relay<S>(
     }
 
     let liveness = Arc::new(watchdog::Liveness::new());
-    let conn = ConnState::new(
-        ConnectionAccess::new(
-            CapabilityPolicy::for_connection(carrier, peer, &state).through_proxy(proxied),
-        ),
-        subscriptions,
-    );
+    let mut conn = ConnState::new(access, subscriptions);
+    let challenge_dir = state
+        .connections
+        .remote_auth_dir()
+        .cloned()
+        .or_else(|| state.web_auth.as_ref().and_then(|auth| auth.challenge_dir.get().cloned()));
+    if carrier != Carrier::Ipc {
+        if let Some(dir) = challenge_dir {
+            match crate::web::auth::challenge::Challenge::new_for_peer(
+                dir.clone(),
+                "ws",
+                rate_peer,
+                peer,
+                crate::web::capabilities::WriteFlags::from_state(&state),
+                access.remote_policy(),
+            ) {
+                Ok(challenge) => {
+                    let event = SequencedEvent::new(None, 0, "authChallenge", challenge.payload());
+                    if out_tx.enqueue(Outbound::Event(event)).await != EnqueueOutcome::Enqueued { return; }
+                    conn.challenge = Some(challenge);
+                },
+                Err(_) => { tracing::warn!("Signed challenge unavailable"); }
+            }
+        }
+    }
     let env = HandlerEnv::new(&state, out_tx.clone(), &conn);
     let cleanup = cleanup
         .with_canvas_holder(state.acp.canvas_router(), env.connection_id.to_string())

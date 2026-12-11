@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GUIDE_POPOVER_REOPEN_DELAY_MS, GUIDE_SYNC_RETRY_MS, mountOverlay } from './entry'
-import { OUTBOX_ATTR } from './overlay-transport'
 import { computeGuideBadgeLayout } from './ruler-layout'
 
 function dispatchPointer(
@@ -22,8 +21,23 @@ interface OutboxEntry {
   payload: { output?: string }
 }
 
-function readOutbox(host: Element): OutboxEntry[] {
-  return JSON.parse(host.getAttribute(OUTBOX_ATTR) as string) as OutboxEntry[]
+interface OutboxOwner {
+  drainOutbox: () => Array<Record<string, unknown>>
+}
+
+/** The transport's queued envelopes without draining them (test-only peek). */
+function peekOutbox(overlay: OutboxOwner): OutboxEntry[] {
+  return (overlay as unknown as { transport: { outbox: OutboxEntry[] } }).transport.outbox
+}
+
+/** The queue as JSON text, or null when empty, like the old DOM attribute. */
+function queuedText(overlay: OutboxOwner): string | null {
+  const queue = peekOutbox(overlay)
+  return queue.length > 0 ? JSON.stringify(queue) : null
+}
+
+function readOutbox(overlay: OutboxOwner): OutboxEntry[] {
+  return [...peekOutbox(overlay)]
 }
 
 function actionOutput(entry: OutboxEntry): Record<string, unknown> {
@@ -37,15 +51,13 @@ function findAction(queue: OutboxEntry[], kind: string): OutboxEntry | undefined
 
 /** Acknowledge every queued outbox entry, as the host bridge does on its poll. */
 async function ackOutbox(
-  overlay: { dispatch: (cmd: never) => void },
-  host: Element,
+  overlay: OutboxOwner & { dispatch: (cmd: never) => void },
   sessionId = 'sess-guides'
 ): Promise<void> {
   await vi.waitFor(() => {
-    expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+    expect(queuedText(overlay)).toBeTruthy()
   })
-  const queue = readOutbox(host)
-  host.removeAttribute(OUTBOX_ATTR)
+  const queue = overlay.drainOutbox() as unknown as OutboxEntry[]
   for (const entry of queue) {
     overlay.dispatch({ type: 'outbox_ack', reqId: entry.reqId, ok: true, sessionId } as never)
   }
@@ -331,10 +343,10 @@ describe('TroupeAnnotationOverlay', () => {
     addBtn.click()
 
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
 
-    const queued = JSON.parse(host.getAttribute(OUTBOX_ATTR) as string) as Array<{
+    const queued = JSON.parse(queuedText(overlay) as string) as Array<{
       reqId: string
       nonce: string
       kind: string
@@ -429,9 +441,9 @@ describe('TroupeAnnotationOverlay', () => {
     dispatchPointer(layer, 'pointerdown', { clientX: 240, clientY: 120, button: 0 })
 
     await vi.waitFor(() => {
-      expect(findAction(readOutbox(host), 'guides_changed')).toBeTruthy()
+      expect(findAction(readOutbox(overlay), 'guides_changed')).toBeTruthy()
     })
-    const synced = actionOutput(findAction(readOutbox(host), 'guides_changed') as OutboxEntry)
+    const synced = actionOutput(findAction(readOutbox(overlay), 'guides_changed') as OutboxEntry)
     expect(synced.guides).toEqual([
       expect.objectContaining({ axis: 'vertical', positionPx: 240, commented: false })
     ])
@@ -443,18 +455,18 @@ describe('TroupeAnnotationOverlay', () => {
     dispatchPointer(layer, 'pointerdown', { clientX: 180, clientY: 120, button: 0 })
 
     await vi.waitFor(() => {
-      expect(findAction(readOutbox(host), 'guides_changed')).toBeTruthy()
+      expect(findAction(readOutbox(overlay), 'guides_changed')).toBeTruthy()
     })
-    const first = actionOutput(findAction(readOutbox(host), 'guides_changed') as OutboxEntry)
+    const first = actionOutput(findAction(readOutbox(overlay), 'guides_changed') as OutboxEntry)
     expect(first.revision).toBe(1)
     expect(typeof first.stream).toBe('string')
 
     // The host never acknowledges: the bridge times out, then the overlay retries.
     await vi.advanceTimersByTimeAsync(6000 + GUIDE_SYNC_RETRY_MS + 50)
     await vi.waitFor(() => {
-      expect(findAction(readOutbox(host), 'guides_changed')).toBeTruthy()
+      expect(findAction(readOutbox(overlay), 'guides_changed')).toBeTruthy()
     })
-    const retried = actionOutput(findAction(readOutbox(host), 'guides_changed') as OutboxEntry)
+    const retried = actionOutput(findAction(readOutbox(overlay), 'guides_changed') as OutboxEntry)
     expect(retried.revision).toBe(2)
     expect(retried.stream).toBe(first.stream)
     expect(retried.guides).toEqual(first.guides)
@@ -465,19 +477,19 @@ describe('TroupeAnnotationOverlay', () => {
     overlay.dispatch({ type: 'set_tool', tool: 'ruler' })
     dispatchPointer(layer, 'pointerdown', { clientX: 200, clientY: 120, button: 0 })
     await vi.waitFor(() => {
-      expect(findAction(readOutbox(host), 'guides_changed')).toBeTruthy()
+      expect(findAction(readOutbox(overlay), 'guides_changed')).toBeTruthy()
     })
-    const first = actionOutput(findAction(readOutbox(host), 'guides_changed') as OutboxEntry)
+    const first = actionOutput(findAction(readOutbox(overlay), 'guides_changed') as OutboxEntry)
     const guideId = (first.guides as Array<{ id: string }>)[0].id
-    await ackOutbox(overlay, host)
+    await ackOutbox(overlay)
 
     overlay.dispatch({ type: 'clear', ids: [guideId] })
 
     expect(shadow.querySelectorAll('.guide-hit').length).toBe(0)
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
-    const latest = readOutbox(host).filter(
+    const latest = readOutbox(overlay).filter(
       (e) => e.kind === 'action' && actionOutput(e).kind === 'guides_changed'
     )
     expect(actionOutput(latest[latest.length - 1]).guides).toEqual([])
@@ -489,15 +501,15 @@ describe('TroupeAnnotationOverlay', () => {
 
     // Place vertical guide and save a comment on it
     dispatchPointer(layer, 'pointerdown', { clientX: 350, clientY: 180, button: 0 })
-    await ackOutbox(overlay, host)
+    await ackOutbox(overlay)
     ;(shadow.querySelector('.pop-input') as HTMLTextAreaElement).value = 'Align edge'
     ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
     await vi.waitFor(() => {
-      expect(readOutbox(host).some((e) => e.kind === 'annotation')).toBe(true)
+      expect(readOutbox(overlay).some((e) => e.kind === 'annotation')).toBe(true)
     })
-    const save = readOutbox(host).find((e) => e.kind === 'annotation') as OutboxEntry
-    host.removeAttribute(OUTBOX_ATTR)
+    const save = readOutbox(overlay).find((e) => e.kind === 'annotation') as OutboxEntry
+    overlay.drainOutbox()
     overlay.dispatch({
       type: 'outbox_ack',
       reqId: save.reqId,
@@ -519,9 +531,9 @@ describe('TroupeAnnotationOverlay', () => {
     removeBtn.click()
 
     await vi.waitFor(() => {
-      expect(findAction(readOutbox(host), 'annotations_removed')).toBeTruthy()
+      expect(findAction(readOutbox(overlay), 'annotations_removed')).toBeTruthy()
     })
-    const removed = findAction(readOutbox(host), 'annotations_removed') as OutboxEntry
+    const removed = findAction(readOutbox(overlay), 'annotations_removed') as OutboxEntry
     expect(actionOutput(removed)).toMatchObject({
       kind: 'annotations_removed',
       ids: ['ann-guide-1']
@@ -530,7 +542,7 @@ describe('TroupeAnnotationOverlay', () => {
   })
 
   it('does not restore selectedBox after failed save when popover was closed with Escape', async () => {
-    const { host, shadow, layer } = setupOverlay()
+    const { overlay, shadow, layer } = setupOverlay()
     const selectedBox = shadow.querySelector('.selected-box') as HTMLDivElement
 
     dispatchPointer(layer, 'pointerdown', { clientX: 300, clientY: 160, button: 0 })
@@ -538,7 +550,7 @@ describe('TroupeAnnotationOverlay', () => {
     ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
 
     // Close popover with Escape while save is in flight
@@ -549,7 +561,7 @@ describe('TroupeAnnotationOverlay', () => {
     // Advance past OUTBOX_TIMEOUT_MS so save fails
     await vi.advanceTimersByTimeAsync(6500)
     expect(selectedBox.style.display).toBe('none')
-    expect(host.getAttribute(OUTBOX_ATTR)).toBeNull()
+    expect(queuedText(overlay)).toBeNull()
   })
 
   it('coalesces initial host-bridge submissions so both reuse the first acknowledged sessionId', async () => {
@@ -560,15 +572,15 @@ describe('TroupeAnnotationOverlay', () => {
     ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
-    const firstQueue = JSON.parse(host.getAttribute(OUTBOX_ATTR) as string) as Array<{
+    const firstQueue = JSON.parse(queuedText(overlay) as string) as Array<{
       reqId: string
       sessionId?: string
     }>
     expect(firstQueue).toHaveLength(1)
     expect(firstQueue[0].sessionId).toBeUndefined()
-    host.removeAttribute(OUTBOX_ATTR)
+    overlay.drainOutbox()
 
     // Press Escape and immediately submit a second comment before first ack arrives
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -578,7 +590,7 @@ describe('TroupeAnnotationOverlay', () => {
 
     // Second submission waits until first ack provides sessionId
     await Promise.resolve()
-    expect(host.getAttribute(OUTBOX_ATTR)).toBeNull()
+    expect(queuedText(overlay)).toBeNull()
 
     overlay.dispatch({
       type: 'outbox_ack',
@@ -589,9 +601,9 @@ describe('TroupeAnnotationOverlay', () => {
     })
 
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
-    const secondQueue = JSON.parse(host.getAttribute(OUTBOX_ATTR) as string) as Array<{
+    const secondQueue = JSON.parse(queuedText(overlay) as string) as Array<{
       reqId: string
       sessionId?: string
     }>
@@ -612,16 +624,16 @@ describe('TroupeAnnotationOverlay', () => {
     })
 
     try {
-      const { host, shadow, layer } = setupOverlay()
+      const { overlay, shadow, layer } = setupOverlay()
       dispatchPointer(layer, 'pointerdown', { clientX: 300, clientY: 160, button: 0 })
       ;(shadow.querySelector('.pop-input') as HTMLTextAreaElement).value = 'Drained comment'
       ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
       await vi.waitFor(() => {
-        expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+        expect(queuedText(overlay)).toBeTruthy()
       })
       // Host drains the attribute, then ack is lost/slow until timeout
-      host.removeAttribute(OUTBOX_ATTR)
+      overlay.drainOutbox()
 
       await vi.advanceTimersByTimeAsync(6500)
       expect(fetchMock).not.toHaveBeenCalled()
@@ -649,10 +661,10 @@ describe('TroupeAnnotationOverlay', () => {
       ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
       await vi.waitFor(() => {
-        expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+        expect(queuedText(overlay)).toBeTruthy()
       })
       // Host drains the attribute before overlay unmounts
-      host.removeAttribute(OUTBOX_ATTR)
+      overlay.drainOutbox()
       overlay.destroy()
 
       await Promise.resolve()
@@ -668,15 +680,15 @@ describe('TroupeAnnotationOverlay', () => {
     overlay.dispatch({ type: 'set_tool', tool: 'ruler' })
 
     dispatchPointer(layer, 'pointerdown', { clientX: 360, clientY: 180, button: 0 })
-    await ackOutbox(overlay, host)
+    await ackOutbox(overlay)
     ;(shadow.querySelector('.pop-input') as HTMLTextAreaElement).value = 'Late guide comment'
     ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
     await vi.waitFor(() => {
-      expect(readOutbox(host).some((e) => e.kind === 'annotation')).toBe(true)
+      expect(readOutbox(overlay).some((e) => e.kind === 'annotation')).toBe(true)
     })
-    const save = readOutbox(host).find((e) => e.kind === 'annotation') as OutboxEntry
-    host.removeAttribute(OUTBOX_ATTR)
+    const save = readOutbox(overlay).find((e) => e.kind === 'annotation') as OutboxEntry
+    overlay.drainOutbox()
 
     // Reopen guide popover and delete guide BEFORE the in-flight save ack arrives
     const guideHit = shadow.querySelector('.guide-hit') as HTMLDivElement
@@ -694,10 +706,10 @@ describe('TroupeAnnotationOverlay', () => {
     })
 
     await vi.waitFor(() => {
-      expect(findAction(readOutbox(host), 'annotations_removed')).toBeTruthy()
+      expect(findAction(readOutbox(overlay), 'annotations_removed')).toBeTruthy()
     })
     expect(shadow.querySelectorAll('.pin').length).toBe(0)
-    const cleanup = findAction(readOutbox(host), 'annotations_removed') as OutboxEntry
+    const cleanup = findAction(readOutbox(overlay), 'annotations_removed') as OutboxEntry
     expect(actionOutput(cleanup)).toMatchObject({
       kind: 'annotations_removed',
       ids: ['ann-late-guide']
@@ -712,12 +724,12 @@ describe('TroupeAnnotationOverlay', () => {
     ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
-    const firstQueue = JSON.parse(host.getAttribute(OUTBOX_ATTR) as string) as Array<{
+    const firstQueue = JSON.parse(queuedText(overlay) as string) as Array<{
       reqId: string
     }>
-    host.removeAttribute(OUTBOX_ATTR)
+    overlay.drainOutbox()
 
     // First request times out after host drained it
     await vi.advanceTimersByTimeAsync(6500)
@@ -736,11 +748,98 @@ describe('TroupeAnnotationOverlay', () => {
     ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
 
     await vi.waitFor(() => {
-      expect(host.getAttribute(OUTBOX_ATTR)).toBeTruthy()
+      expect(queuedText(overlay)).toBeTruthy()
     })
-    const nextQueue = JSON.parse(host.getAttribute(OUTBOX_ATTR) as string) as Array<{
+    const nextQueue = JSON.parse(queuedText(overlay) as string) as Array<{
       sessionId?: string
     }>
     expect(nextQueue[0].sessionId).toBe('sess-from-late-ack')
+  })
+
+  it('reports a detached overlay as not mounted and rebuilds it on the next mount', () => {
+    const { overlay } = setupOverlay()
+    const api = () =>
+      (window as unknown as { __TROUPE_ANNOTATE__: { mounted: () => boolean } }).__TROUPE_ANNOTATE__
+    expect(api().mounted()).toBe(true)
+
+    document.documentElement.replaceChild(document.createElement('body'), document.body)
+    expect(api().mounted()).toBe(false)
+
+    const fresh = mountOverlay('test-nonce')
+    expect(fresh).not.toBe(overlay)
+    expect(api().mounted()).toBe(true)
+    expect(document.getElementById('termul-agentation-host')).not.toBeNull()
+  })
+
+  describe('host bridge isolation (#2401)', () => {
+    function pageWorldApi() {
+      return (
+        window as unknown as {
+          __TROUPE_ANNOTATE__: { drain: () => unknown[] }
+        }
+      ).__TROUPE_ANNOTATE__
+    }
+
+    it('ignores a page script that sets the old command attribute and fires the old event', () => {
+      const { host } = setupOverlay()
+      expect(host.style.display).toBe('')
+
+      host.setAttribute(
+        'data-troupe-command',
+        JSON.stringify({ type: 'set_active', active: false })
+      )
+      host.dispatchEvent(new Event('troupe-annotate-command'))
+      host.setAttribute(
+        'data-troupe-command',
+        JSON.stringify({ type: 'outbox_ack', reqId: 'ov-1-1', ok: true, id: 'forged' })
+      )
+      host.dispatchEvent(new Event('troupe-annotate-command'))
+
+      expect(host.style.display).toBe('')
+      expect(host.getAttribute('data-troupe-command')).not.toBeNull()
+    })
+
+    it('never drains an envelope a page script appends to a DOM attribute', () => {
+      const { overlay, host } = setupOverlay()
+      const forged = JSON.stringify([
+        {
+          reqId: 'forged-1',
+          nonce: 'test-nonce',
+          kind: 'annotation',
+          payload: { comment: 'forged', x: 1, y: 1, element: 'a', elementPath: 'a' }
+        }
+      ])
+      host.setAttribute('data-troupe-outbox', forged)
+      document.body.setAttribute('data-troupe-outbox', forged)
+
+      expect(overlay.drainOutbox()).toEqual([])
+      expect(pageWorldApi().drain()).toEqual([])
+      document.body.removeAttribute('data-troupe-outbox')
+    })
+
+    it('keeps a real annotation and its nonce out of the DOM and saves it on an ok ack', async () => {
+      const { overlay, host, shadow, layer } = setupOverlay()
+      dispatchPointer(layer, 'pointerdown', { clientX: 300, clientY: 160, button: 0 })
+      ;(shadow.querySelector('.pop-input') as HTMLTextAreaElement).value = 'Real comment'
+      ;(shadow.querySelector('.btn-pri') as HTMLButtonElement).click()
+
+      await vi.waitFor(() => {
+        expect(queuedText(overlay)).toBeTruthy()
+      })
+      expect(document.documentElement.outerHTML).not.toContain('test-nonce')
+      expect(host.hasAttribute('data-troupe-outbox')).toBe(false)
+
+      const drained = pageWorldApi().drain() as OutboxEntry[] & Array<{ nonce: string }>
+      expect(drained).toHaveLength(1)
+      expect(drained[0].nonce).toBe('test-nonce')
+      expect(drained[0].kind).toBe('annotation')
+      expect(pageWorldApi().drain()).toEqual([])
+
+      overlay.dispatch({ type: 'outbox_ack', reqId: drained[0].reqId, ok: true, id: 'ann-real-1' })
+      await vi.waitFor(() => {
+        expect(shadow.querySelector('.popover')).toBeNull()
+        expect(shadow.querySelectorAll('.pin').length).toBe(1)
+      })
+    })
   })
 })

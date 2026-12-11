@@ -23,7 +23,7 @@ import { useWorkspaceStore } from '@/stores/workspace-store'
 import { useNewTabActions } from './new-tab-actions'
 
 /** Menu item icons: 14px with the menu's icon gap (docs/design/menus.md). */
-const ICON = 'mr-2 size-3.5'
+const ICON = 'size-3.5'
 
 interface NewTabMenuProps {
   paneId: string
@@ -88,7 +88,8 @@ export function NewTabMenu({ paneId }: NewTabMenuProps): React.JSX.Element {
           <Plus size={14} aria-hidden />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
+      {/* min-w-56: the rows set the width, so a long shortcut never wraps a label. */}
+      <DropdownMenuContent align="start" className="min-w-56">
         <DropdownMenuItem
           disabled={!project?.path || !settled}
           onSelect={() => {
@@ -155,7 +156,7 @@ export function NewTabMenu({ paneId }: NewTabMenuProps): React.JSX.Element {
                 >
                   <span className="min-w-0 flex-1 truncate">{shell.displayName}</span>
                   {shell === defaultShell && (
-                    <span className="ml-2 text-2xs text-muted-foreground">Default</span>
+                    <span className="text-2xs text-muted-foreground">Default</span>
                   )}
                 </DropdownMenuItem>
               ))

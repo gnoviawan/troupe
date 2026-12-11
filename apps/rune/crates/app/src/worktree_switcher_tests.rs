@@ -328,6 +328,14 @@ fn a_chats_relative_file_link_resolves_in_its_worktree() {
 #[test]
 fn open_in_split_moves_the_chat_beside_the_active_pane() {
     let mut rt = desktop();
+    // Alpha's workspace and terminal records (calls 8 and 9, after the layout write): placement
+    // waits for the settled tree.
+    rt.update_if(|s, _| {
+        s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+        s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+        true
+    });
+    assert!(rt.state.workspace_settled(), "alpha's tree has loaded");
     rt.update_if(|s, _| {
         s.open_chat("chat-1");
         true
@@ -421,4 +429,42 @@ fn a_choice_made_while_the_create_runs_is_kept() {
         Ok(json!([{"name": "mid", "branch": "mid", "path": made, "headCommit": "c"}])),
     );
     assert_eq!(pick(&rt), None, "the root choice stays");
+}
+
+fn right_click(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    frame(rt);
+}
+
+fn menu_item(rt: &Runtime<State>) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.role == "menuitem" && e.label.as_deref() == Some("Open terminal here"))
+        .and_then(|e| e.key)
+}
+
+#[test]
+fn a_rows_right_click_opens_its_terminal_menu() {
+    let mut rt = desktop();
+    open(&mut rt);
+    right_click(&mut rt, "row-1");
+    assert!(rt.state.overlays.is_open(crate::worktree_switcher::ROW_MENU), "the row's menu opens");
+    let item = menu_item(&rt).expect("the menu lists Open terminal here");
+    tap(&mut rt, &item);
+    assert!(rt.state.worktrees.switcher.open.is_none(), "the switcher closes");
+    assert!(!rt.state.overlays.is_open(crate::worktree_switcher::ROW_MENU), "the menu closes");
+    assert_eq!(rt.state.terms.sessions.spawning.len(), 1, "a terminal opens in that working copy");
+}
+
+#[test]
+fn escape_closes_the_row_menu_and_keeps_the_switcher() {
+    let mut rt = desktop();
+    open(&mut rt);
+    right_click(&mut rt, "row-1");
+    key(&mut rt, Key::Escape);
+    assert!(!rt.state.overlays.is_open(crate::worktree_switcher::ROW_MENU));
+    assert!(rt.state.worktrees.switcher.menu.is_none());
+    assert!(rt.state.worktrees.switcher.open.is_some(), "the switcher stays open");
 }

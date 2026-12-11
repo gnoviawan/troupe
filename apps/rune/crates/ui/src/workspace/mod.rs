@@ -8,12 +8,23 @@
 //! record (`model::persistence`) and drains [`Workspace::requests`] for what needs the server.
 //! [`view`] draws it for an app state `S` reached through a lens.
 
+mod bulk_close;
+mod chat_drag;
+mod chrome;
+#[cfg(test)]
+mod context_menu_tests;
 mod dnd;
 mod tab_scroll;
 mod view;
 
 #[cfg(test)]
+mod chat_drag_tests;
+#[cfg(test)]
+mod chrome_tests;
+#[cfg(test)]
 mod dnd_tests;
+#[cfg(test)]
+mod new_tab_menu_tests;
 #[cfg(test)]
 mod tab_scroll_tests;
 
@@ -22,9 +33,12 @@ use std::collections::BTreeMap;
 use model::persistence::{self, Files, Hydrated, Record};
 use model::workspace::{self as store, Event, PaneNode, Position, ProjectWorkspace, Tab};
 use model::{Effect, Ids};
+use rune::{PointerPress, TextEdit, Tx};
 
+pub use bulk_close::BulkClose;
+pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
-pub use view::{Slots, resized, view};
+pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, view};
 
 /// The key of the agent launcher overlay over `pane` (`role="dialog"`, "Agent launcher").
 #[must_use]
@@ -47,6 +61,16 @@ pub enum Request {
     NewBrowser { pane: String },
     /// Write `content` to `path` (the unsaved-changes dialog's Save), then close its tab.
     SaveAndClose { path: String, content: String },
+    /// A terminal tab's inline Rename committed this name.
+    RenameTerminal { terminal_id: String, name: String },
+    /// A terminal tab's Kill Process: kill the PTY and leave the tab open with its exit state.
+    KillTerminal { terminal_id: String },
+    /// A chat tab's Reload this chat.
+    ReloadChat { session_id: String },
+    /// The bulk-close dialog's Save & Close: save every dirty editor among these tabs, then
+    /// close them all. Nothing closes when one save fails. The token ties this request to one
+    /// pending dialog, so a late completion from another project cannot close its tabs.
+    SaveAndCloseBulk { token: u64, tabs: Vec<Tab> },
 }
 
 /// A shell the "New terminal with" submenu offers (`ShellInfo`).
@@ -85,6 +109,25 @@ pub struct NewTab {
     pub launcher_field: Option<String>,
 }
 
+/// A tab's context menu, opened at the window point its secondary press gave.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabMenuAt {
+    pub pane: String,
+    pub tab: String,
+    pub at: PointerPress,
+}
+
+/// A terminal tab's inline rename (`TerminalTabInline`'s editing input).
+pub struct TabRename {
+    pub terminal: String,
+    pub original: String,
+    pub edit: TextEdit,
+    /// The input's element key, watched so a blur commits like `onBlur={handleSave}`.
+    pub field: String,
+    /// The input held focus at least once: before then its model flag starts false.
+    pub focus_seen: bool,
+}
+
 /// A tab under the pointer, from press to release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabDrag {
@@ -95,6 +138,16 @@ pub struct TabDrag {
     /// Past the 4 pt slop: the tab is being dragged, not pressed.
     pub moving: bool,
     pub target: Option<DropTarget>,
+}
+
+/// Pointer travel before a press becomes a drag: rune's click slop (`CLICK_SLOP`, 4 pt).
+pub(crate) const SLOP: f32 = 4.0;
+
+/// The press has travelled `(dx, dy)` past the slop: more than `SLOP` on either axis, rune's
+/// own per-axis click test (`within_slop`). A drag starts exactly when the release stops
+/// counting as a click, so a press never both drags and clicks.
+pub fn past_slop(dx: f32, dy: f32) -> bool {
+    dx.abs() > SLOP || dy.abs() > SLOP
 }
 
 /// A split's shares while its handle is dragged; committed on release.
@@ -147,11 +200,23 @@ pub struct Workspace {
     /// The visible project's record has been read and its tree is the store's.
     pub ready: bool,
     pub drag: Option<TabDrag>,
+    /// A rail chat row being dragged over the panes.
+    pub chat_drag: Option<ChatDrag>,
     pub sizing: Option<Sizing>,
     /// The pane whose `+` menu is open.
     pub menu: Option<String>,
+    /// The tab context menu open over a tab.
+    pub tab_menu: Option<TabMenuAt>,
+    /// A terminal tab being renamed inline.
+    pub rename: Option<TabRename>,
+    /// A bulk close waiting for its aggregate confirmation or saves.
+    pub bulk_close: Option<BulkClose>,
+    next_bulk_close_token: u64,
+    /// What an inline rename edits when its tab closed mid-frame.
+    pub spare_rename: TextEdit,
     /// The file whose unsaved-changes dialog is open.
     pub confirm_close: Option<String>,
+    confirm_close_pane: Option<String>,
     /// `confirmTerminalClose`: a terminal tab's close asks first. The app keeps it in step
     /// with the setting (on by default).
     pub confirm_terminal_close: bool,
@@ -162,6 +227,8 @@ pub struct Workspace {
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
     pub revision: u64,
+    /// The active tab each pane was last revealed to, so a change scrolls it into view once.
+    seen_active_tabs: BTreeMap<String, Option<String>>,
     ids: Box<dyn Ids>,
 }
 
@@ -173,14 +240,22 @@ impl Workspace {
             parked_files: BTreeMap::new(),
             ready: false,
             drag: None,
+            chat_drag: None,
             sizing: None,
             menu: None,
+            tab_menu: None,
+            rename: None,
+            bulk_close: None,
+            next_bulk_close_token: 1,
+            spare_rename: TextEdit::new(""),
             confirm_close: None,
+            confirm_close_pane: None,
             confirm_terminal_close: true,
             confirm_terminal: None,
             requests: Vec::new(),
             logs: Vec::new(),
             revision: 0,
+            seen_active_tabs: BTreeMap::new(),
             ids,
         }
     }
@@ -217,9 +292,9 @@ impl Workspace {
 
     /// Show `project_id`: its parked tree, else the tree its record holds (`hydrated`).
     pub fn activate(&mut self, project_id: &str, hydrated: Option<Hydrated>) {
-        if let Some(leaving) = self.project().map(str::to_owned)
-            && leaving != project_id
-        {
+        let leaving = self.project().map(str::to_owned);
+        let switching = leaving.as_deref().is_some_and(|id| id != project_id);
+        if switching && let Some(leaving) = leaving {
             let files = std::mem::take(&mut self.files);
             self.parked_files.insert(leaving, files);
         }
@@ -232,12 +307,18 @@ impl Workspace {
         };
         self.files = files;
         self.drag = None;
+        self.chat_drag = None;
         self.sizing = None;
         self.menu = None;
         self.confirm_close = None;
+        self.confirm_close_pane = None;
         self.confirm_terminal = None;
+        if switching {
+            self.bulk_close = None;
+        }
         self.step(Event::ActivateProject(project_id.to_owned(), tree));
         self.step(Event::HideAgentLauncher);
+        self.seen_active_tabs.clear();
         self.ready = true;
     }
 
@@ -254,6 +335,22 @@ impl Workspace {
         self.step(Event::SetActivePane(pane.to_owned()));
     }
 
+    /// Reveal every pane's newly active tab inside its own overflowing strip (`scrollIntoView`
+    /// on `activeTabId` changes). The app calls this each poll; the first tree counts as new.
+    pub fn reveal_active_tabs(&mut self, tx: &mut Tx) {
+        let mut now = BTreeMap::new();
+        for leaf in store::leaves(&self.store.tree.root) {
+            now.insert(leaf.id.clone(), leaf.active_tab_id.clone());
+        }
+        let before = std::mem::replace(&mut self.seen_active_tabs, now.clone());
+        for (pane, tab) in now {
+            let Some(tab) = tab else { continue };
+            if before.get(&pane) != Some(&Some(tab.clone())) {
+                tx.scroll_into_view_in(format!("tab-scroll-{pane}"), format!("tab-{tab}"));
+            }
+        }
+    }
+
     pub fn focus_pane(&mut self, pane: &str) {
         if self.store.tree.active_pane_id != pane {
             self.step(Event::SetActivePane(pane.to_owned()));
@@ -266,10 +363,29 @@ impl Workspace {
         })
     }
 
+    fn tab_in(&self, pane: Option<&str>, tab_id: &str) -> Option<Tab> {
+        match pane {
+            Some(p) => store::leaves(&self.store.tree.root)
+                .into_iter()
+                .find(|leaf| leaf.id == p)
+                .and_then(|leaf| leaf.tabs.iter().find(|tab| tab.id() == tab_id).cloned()),
+            None => self.tab(tab_id),
+        }
+    }
+
     /// The tab bar's close: an editor with unsaved changes asks first, and so does a terminal
     /// while `confirm_terminal_close` is on (`handleCloseTerminal`).
     pub fn close(&mut self, tab_id: &str) {
-        let Some(tab) = self.tab(tab_id) else {
+        self.close_opt(None, tab_id);
+    }
+
+    /// Closes `tab_id` inside `pane` specifically so a duplicate tab in another pane stays open.
+    pub fn close_in_pane(&mut self, pane: &str, tab_id: &str) {
+        self.close_opt(Some(pane), tab_id);
+    }
+
+    fn close_opt(&mut self, pane: Option<&str>, tab_id: &str) {
+        let Some(tab) = self.tab_in(pane, tab_id) else {
             return;
         };
         if matches!(tab, Tab::Terminal { .. }) && self.confirm_terminal_close {
@@ -280,37 +396,45 @@ impl Workspace {
             && self.files.get(file_path).is_some_and(|f| f.needs_attention())
         {
             self.confirm_close = Some(file_path.clone());
+            self.confirm_close_pane = pane.map(str::to_owned);
             return;
         }
-        self.close_now(&tab);
+        self.close_now(pane, &tab);
     }
 
-    fn close_now(&mut self, tab: &Tab) {
-        if let Tab::Editor { file_path, .. } = tab {
-            self.files.close(file_path);
-        }
+    fn close_now(&mut self, pane: Option<&str>, tab: &Tab) {
         // A pane emptied by the close collapses and hands focus to its sibling; a close in a
         // pane that was not the active one keeps the active pane where it is.
         let active = self.store.tree.active_pane_id.clone();
-        self.step(Event::RemoveTab(tab.id().to_owned()));
+        let _ = match pane {
+            Some(p) => self.step(Event::CloseTab(p.to_owned(), tab.id().to_owned())),
+            None => self.step(Event::RemoveTab(tab.id().to_owned())),
+        };
+        if let Tab::Editor { file_path, .. } = tab
+            && self.tab(&store::editor_tab_id(file_path)).is_none()
+        {
+            self.files.close(file_path);
+        }
         let still_there = store::leaves(&self.store.tree.root).iter().any(|leaf| leaf.id == active);
         if still_there && self.store.tree.active_pane_id != active {
             self.step(Event::SetActivePane(active));
         }
     }
 
-    fn close_editor(&mut self, path: &str) {
+    fn close_editor(&mut self, path: &str, pane: Option<&str>) {
         let id = store::editor_tab_id(path);
-        match self.tab(&id) {
-            Some(tab) => self.close_now(&tab),
-            None => self.files.close(path),
+        match self.tab_in(pane, &id) {
+            Some(tab) => self.close_now(pane, &tab),
+            None if self.tab(&id).is_none() => self.files.close(path),
+            None => {}
         }
     }
 
     /// The unsaved-changes dialog's Discard.
     pub fn discard_and_close(&mut self) {
+        let pane = self.confirm_close_pane.take();
         if let Some(path) = self.confirm_close.take() {
-            self.close_editor(&path);
+            self.close_editor(&path, pane.as_deref());
         }
     }
 
@@ -329,13 +453,14 @@ impl Workspace {
 
     /// The draft of `path` reached the disk: the file is clean and its tab closes.
     pub fn saved(&mut self, path: &str) {
-        self.close_editor(path);
+        let pane = self.confirm_close_pane.take();
+        self.close_editor(path, pane.as_deref());
     }
 
     /// "Close Terminal"'s Close: the terminal tab goes (its PTY is released with it).
     pub fn close_terminal_confirmed(&mut self) {
         if let Some(tab) = self.confirm_terminal.take().and_then(|id| self.tab(&id)) {
-            self.close_now(&tab);
+            self.close_now(None, &tab);
         }
     }
 
@@ -345,6 +470,59 @@ impl Workspace {
 
     pub fn cancel_close(&mut self) {
         self.confirm_close = None;
+        self.confirm_close_pane = None;
+    }
+
+    /// Open a tab's context menu. Opening it activates the tab, as the press that opened it did.
+    pub fn open_tab_menu(&mut self, pane: &str, tab: &str, at: PointerPress) {
+        self.end_rename(true);
+        self.select(pane, tab);
+        self.tab_menu = Some(TabMenuAt { pane: pane.to_owned(), tab: tab.to_owned(), at });
+    }
+
+    /// Start a terminal tab's inline rename with its whole name selected.
+    pub fn start_rename(&mut self, terminal: &str, current: &str) {
+        self.end_rename(true);
+        let mut edit = TextEdit::new(current);
+        edit.anchor = 0;
+        edit.focus = current.len();
+        let tab_id = store::leaves(&self.store.tree.root)
+            .iter()
+            .flat_map(|leaf| leaf.tabs.iter())
+            .find(|tab| matches!(tab, Tab::Terminal { terminal_id, .. } if terminal_id == terminal))
+            .map(|tab| tab.id().to_owned())
+            .unwrap_or_else(|| format!("term-{terminal}"));
+        self.rename = Some(TabRename {
+            terminal: terminal.to_owned(),
+            original: current.to_owned(),
+            edit,
+            field: format!("tab-rename-{tab_id}"),
+            focus_seen: false,
+        });
+    }
+
+    /// Return commits a non-blank, changed name (`renameTerminal`); Escape cancels.
+    pub fn end_rename(&mut self, commit: bool) {
+        let Some(rename) = self.rename.take() else { return };
+        let name = rename.edit.text.trim();
+        if commit && !name.is_empty() && name != rename.original {
+            self.requests.push(Request::RenameTerminal { terminal_id: rename.terminal, name: name.to_owned() });
+        }
+    }
+
+    /// Reconcile the inline rename with keyboard focus after input has run. Once the field
+    /// has held focus, leaving it commits through the same path as Return.
+    pub fn sync_rename_focus(&mut self, focused: Option<&str>) -> bool {
+        let Some(rename) = &mut self.rename else { return false };
+        let field = Some(rename.field.as_str());
+        if rename.edit.focused && focused == field {
+            rename.focus_seen = true;
+        }
+        if !rename.focus_seen || (rename.edit.focused && focused == field) {
+            return false;
+        }
+        self.end_rename(true);
+        true
     }
 
     /// `showAgentLauncher`: the launcher over `pane` (a pane with no tab shows it already).

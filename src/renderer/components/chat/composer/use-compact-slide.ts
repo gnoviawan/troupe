@@ -11,6 +11,11 @@ const CLIP_RIGHT = 'inset(-16px 0px -16px -400px)'
  * where it was on the glide's timing, so nothing jumps in one frame. Opening,
  * the new text enters from behind the pill's right edge (clipped, and faded
  * in by `useLabelReveal`). Reduced motion: no slide.
+ *
+ * It measures only when `compact` flips (and on mount). Between flips a
+ * ResizeObserver keeps the last inset current, for a label that changes on
+ * its own (another model), so a commit that changes nothing reads no layout:
+ * the composer re-renders while a reply streams.
  */
 export function useCompactSlide<T extends HTMLElement>(
   compact: boolean,
@@ -28,6 +33,7 @@ export function useCompactSlide<T extends HTMLElement>(
     if (!pill || !first) return
     const changed = compactRef.current !== compact
     compactRef.current = compact
+    if (!changed && insetRef.current !== null) return
     // Mid-slide, start from where the content is on screen, not where it was laid out.
     let slid = 0
     if (changed && animsRef.current.length > 0) {
@@ -51,9 +57,50 @@ export function useCompactSlide<T extends HTMLElement>(
     ]
   })
 
+  // Resize observer callbacks run after layout, so reading the boxes there
+  // forces nothing. Mid-slide the boxes include the slide's transform, so a
+  // resize then is measured once the slide ends (a cancelled slide means a
+  // flip, which measures for itself). The observer follows the pill element:
+  // a selector that renders nothing at first mounts its pill later.
+  const observedRef = useRef<{ pill: T; observer: ResizeObserver } | null>(null)
+  const pendingRef = useRef(false)
+  useLayoutEffect(() => {
+    const pill = ref.current
+    if (observedRef.current?.pill === pill) return
+    observedRef.current?.observer.disconnect()
+    observedRef.current = null
+    if (!pill || typeof ResizeObserver === 'undefined') return
+    const measure = (): void => {
+      const first = pill.firstElementChild
+      if (!first) return
+      const running = animsRef.current.filter((a) => a.playState === 'running')
+      if (running.length > 0) {
+        if (pendingRef.current) return
+        pendingRef.current = true
+        void Promise.all(running.map((a) => a.finished)).then(
+          () => {
+            pendingRef.current = false
+            measure()
+          },
+          () => {
+            pendingRef.current = false
+          }
+        )
+        return
+      }
+      insetRef.current = pill.getBoundingClientRect().right - first.getBoundingClientRect().left
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(pill)
+    for (const child of Array.from(pill.children)) observer.observe(child)
+    observedRef.current = { pill, observer }
+  })
+
   useLayoutEffect(
     () => () => {
       for (const a of animsRef.current) a.cancel()
+      observedRef.current?.observer.disconnect()
+      observedRef.current = null
     },
     []
   )

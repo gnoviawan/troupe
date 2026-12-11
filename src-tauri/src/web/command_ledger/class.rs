@@ -212,6 +212,18 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("kill_agent", CommandClass::idempotent()),
     ("list_agents", CommandClass::read()),
     ("authenticate", CommandClass::read()),
+    ("get_auth_status", CommandClass::read()),
+    // The reply carries the one-time plaintext pairing code, so not even a
+    // receipt may retain it; the redemption itself remains single-use.
+    ("pairing.create", CommandClass::command(Replay::Never)),
+    ("push.config", CommandClass::read()),
+    ("push.subscribe", CommandClass::idempotent()),
+    ("push.unsubscribe", CommandClass::idempotent()),
+    ("devices.list", CommandClass::read()),
+    ("devices.revoke", CommandClass::idempotent()),
+    // The approval comparison code must not be retained even in a receipt.
+    ("devices.approve", CommandClass::command(Replay::Never)),
+    ("devices.reject", CommandClass::idempotent()),
     (
         "authenticate_agent",
         CommandClass::command(Replay::ReceiptOnly),
@@ -232,6 +244,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("recover_session_snapshot", CommandClass::read()),
     ("get_session_cursor", CommandClass::read()),
     ("get_session_payload_tail", CommandClass::read()),
+    ("get_session_payload_before", CommandClass::read()),
     ("list_acp_catalog", CommandClass::read()),
     ("set_catalog_opt_in", CommandClass::idempotent()),
     ("fetch_acp_registry_snapshot", CommandClass::read()),
@@ -254,6 +267,10 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("store_read", CommandClass::read()),
     ("store_write", CommandClass::idempotent()),
     ("store_delete", CommandClass::idempotent()),
+    // Write operation (Requirement::Write in capabilities.rs); naturally
+    // idempotent via the host's single-claim marker, and kept out of the ledger
+    // because the payload carries `legacyToken`.
+    ("store_migrate_legacy_device", CommandClass::idempotent()),
     ("add_project", CommandClass::idempotent()),
     ("update_project", CommandClass::idempotent()),
     ("remove_project", CommandClass::idempotent()),

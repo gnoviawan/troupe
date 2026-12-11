@@ -785,6 +785,94 @@ describe('GithubItemPanel labels, assignees and state', () => {
     expect(entries[3]).toContain('Ship it')
   })
 
+  it('greys only the latest close of an issue closed as not planned', async () => {
+    const close = (id: string, at: string) => ({
+      id,
+      kind: 'closed' as const,
+      actor: 'ana',
+      createdAt: at,
+      label: null,
+      assignee: null
+    })
+    api.getItem.mockResolvedValue(
+      ok(
+        issue({
+          item: { ...issue().item, state: 'closed' },
+          stateReason: 'not_planned',
+          timeline: [
+            close('c-done', '2026-10-30T09:00:00Z'),
+            { ...close('r1', '2026-10-30T10:00:00Z'), kind: 'reopened' },
+            close('c-not-planned', '2026-10-30T11:00:00Z')
+          ]
+        })
+      )
+    )
+    renderPanel('issue')
+
+    const conversation = await screen.findByRole('list', { name: 'Conversation' })
+    const badgeOf = (text: RegExp) =>
+      within(conversation)
+        .getAllByRole('listitem')
+        .filter((li) => text.test(li.textContent ?? ''))
+        .map((li) => li.querySelector('span.rounded-full')?.className ?? '')
+    const [completed, notPlanned] = badgeOf(/closed this/)
+    expect(completed).toContain('bg-done-fill')
+    expect(notPlanned).toContain('bg-muted-foreground')
+  })
+
+  it('credits a merge to its merger, "Someone" when deleted, and never to the author by default', async () => {
+    const merged = (actor: string | null) =>
+      detail({
+        item: { ...detail().item, state: 'merged' },
+        timeline:
+          actor === null
+            ? []
+            : [
+                {
+                  id: 'm',
+                  kind: 'merged',
+                  actor,
+                  createdAt: '2026-10-30T12:00:00Z',
+                  label: null,
+                  assignee: null
+                }
+              ]
+      })
+    const byline = async () =>
+      (await screen.findByText(/merged into/)).closest('p')?.textContent ?? ''
+
+    api.getItem.mockResolvedValue(ok(merged('bo')))
+    const first = renderPanel('pr')
+    expect(await byline()).toMatch(/^bo\s*merged into/)
+    expect(screen.getByText(/opened by/).textContent).toContain('ana')
+    first.unmount()
+    useGithubStore.setState({ items: {} })
+
+    api.getItem.mockResolvedValue(ok(merged('')))
+    const second = renderPanel('pr')
+    expect(await byline()).toMatch(/^Someone\s*merged into/)
+    expect(screen.getByText(/opened by/).textContent).toContain('ana')
+    second.unmount()
+    useGithubStore.setState({ items: {} })
+
+    api.getItem.mockResolvedValue(ok(merged(null)))
+    renderPanel('pr')
+    expect(await byline()).toMatch(/^ana\s*was merged into/)
+    expect(screen.queryByText(/opened by/)).toBeNull()
+  })
+
+  it('keeps Enterprise logins off github.com: host links, no public avatars', async () => {
+    const ghe = { ...REPO, host: 'git.corp.example' }
+    api.getItem.mockResolvedValue(ok(detail({ repo: ghe })))
+    renderPanel('pr')
+
+    const repoLink = await screen.findByRole('link', { name: `${ghe.owner}/${ghe.name}` })
+    expect(repoLink.getAttribute('href')).toBe(`https://git.corp.example/${ghe.owner}/${ghe.name}`)
+    const author = screen.getAllByRole('link', { name: 'ana' })[0]
+    expect(author.getAttribute('href')).toBe('https://git.corp.example/ana')
+    expect(document.querySelector('img[src*="avatars.githubusercontent.com"]')).toBeNull()
+  })
+
   it('offers Conversation and Linked chats on an issue', async () => {
     api.getItem.mockResolvedValue(ok(issue()))
     renderPanel('issue')
@@ -947,7 +1035,7 @@ describe('GithubItemPanel labels, assignees and state', () => {
       })
     )
 
-    await waitFor(() => expect(screen.getByText('me', { selector: 'dd span' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('me', { selector: 'dd a' })).toBeInTheDocument())
     await menu()
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Unassign me' }))
     await waitFor(() =>

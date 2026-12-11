@@ -9,7 +9,8 @@
 //! every tab.
 
 use model::browser::{
-    BrowserDialogKind, MAX_CHOSEN_FILES, SessionEvent, resolve_chosen_files, step_session,
+    BrowserDialogKind, MAX_CHOSEN_FILES, SessionEvent, push_debug_row, resolve_chosen_files,
+    step_session,
 };
 use model::workspace::Tab;
 use rune::TextEdit;
@@ -25,8 +26,6 @@ use crate::sync::Pending;
 pub const MORE_MENU_PREFIX: &str = "browser-more-";
 /// Overlay key prefix of a tab's zoom pill popover (`BrowserZoomControl`).
 pub const ZOOM_POPOVER_PREFIX: &str = "browser-zoom-";
-/// `CONSENT_ARM_DELAY_MS`: the host's 750 ms answer floor plus 50, in seconds.
-pub const CONSENT_ARM_DELAY: f64 = 0.8;
 /// `ZOOM_PRESETS` of the zoom pill.
 pub const ZOOM_PRESETS: [f64; 4] = [0.75, 1.0, 1.25, 1.5];
 
@@ -67,6 +66,176 @@ impl State {
             .panes
             .get(tab_id)
             .and_then(|rt| rt.host_tab_id.clone())
+    }
+
+    /// Refreshes the loopback servers shown on empty-tab start pages.
+    pub fn browser_refresh_local_servers(&mut self) {
+        self.raw_call(
+            "browser_list_local_servers",
+            json!({}),
+            Pending::Browser(BrowserWsPending::LocalServers),
+        );
+    }
+
+    pub(super) fn browser_local_servers_reply(&mut self, result: Result<Option<Value>, WsError>) {
+        match result {
+            Ok(Some(v)) => {
+                self.browser.local_servers =
+                    serde_json::from_value(v.get("servers").cloned().unwrap_or_else(|| json!([])))
+                        .unwrap_or_default();
+            }
+            Ok(None) => {}
+            Err(e) => log::warn!("[browser] browser_list_local_servers failed: {}", e.code),
+        }
+    }
+
+    // ---- Navigation state and responsive viewport ----------------------
+
+    /// Stops the loading page (`browserTabStop` in the React client).
+    pub fn browser_stop_loading(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::BumpStopGeneration(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.browser_history(tab_id, "stop");
+    }
+
+    /// Copies the tab's current page address from the toolbar.
+    pub fn browser_copy_address(&mut self, tab_id: &str) {
+        let Some(url) = self
+            .browser
+            .session
+            .tabs
+            .get(tab_id)
+            .map(|t| t.url.clone())
+            .filter(|u| !u.trim().is_empty())
+        else {
+            return;
+        };
+        self.browser.pending_copy.push(url);
+        self.toasts
+            .push(self.now, ToastKind::Info, "Page address copied", None);
+    }
+
+    /// Cycles Desktop → Tablet → Mobile → Desktop from the toolbar device control.
+    pub fn browser_cycle_viewport_preset(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::CycleViewportPreset(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.maybe_resize_browser(tab_id);
+    }
+
+    /// Chooses one responsive viewport preset in the viewport bar.
+    pub fn browser_set_viewport_preset(
+        &mut self,
+        tab_id: &str,
+        preset: model::browser::ViewportPreset,
+    ) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::SetViewportPreset(tab_id.to_owned(), preset),
+            now_u64(),
+        );
+        self.maybe_resize_browser(tab_id);
+    }
+
+    /// Toggles portrait/landscape in the responsive viewport bar.
+    pub fn browser_toggle_viewport_orientation(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        step_session(
+            &mut self.browser.session,
+            SessionEvent::ToggleViewportOrientation(tab_id.to_owned()),
+            now_u64(),
+        );
+        self.maybe_resize_browser(tab_id);
+    }
+
+    // ---- Debug console ---------------------------------------------------
+
+    /// Opens or closes the page debug console drawer.
+    pub fn browser_toggle_debug_console(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            rt.debug_open = !rt.debug_open;
+        }
+    }
+
+    /// Evaluates the debug console input in the page and appends its result.
+    pub fn browser_eval_debug(&mut self, tab_id: &str) {
+        if self.browser_read_only(tab_id) {
+            return;
+        }
+        let Some((host_tab_id, expression)) = self.browser.panes.get(tab_id).and_then(|rt| {
+            rt.host_tab_id
+                .clone()
+                .map(|host| (host, rt.debug_edit.text.trim().to_owned()))
+        }) else {
+            return;
+        };
+        if expression.is_empty() {
+            return;
+        }
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            push_debug_row(&mut rt.debug_entries, (true, true, expression.clone()));
+            rt.debug_edit = TextEdit::new("");
+        }
+        let payload =
+            self.browser_tab_payload(tab_id, &host_tab_id, json!({ "expression": expression }));
+        self.raw_call(
+            "browser_tab_debug_eval",
+            payload,
+            Pending::Browser(BrowserWsPending::DebugEval {
+                tab_id: tab_id.to_owned(),
+                expression,
+            }),
+        );
+    }
+
+    pub(super) fn browser_debug_eval_reply(
+        &mut self,
+        tab_id: &str,
+        _expression: &str,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        let row = match result {
+            Ok(Some(v)) if v.get("ok").and_then(Value::as_bool).unwrap_or(false) => (
+                false,
+                true,
+                v.get("result")
+                    .and_then(Value::as_str)
+                    .unwrap_or("undefined")
+                    .to_owned(),
+            ),
+            Ok(Some(v)) => (
+                false,
+                false,
+                v.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("evaluation failed")
+                    .to_owned(),
+            ),
+            Ok(None) => (false, false, "evaluation returned no result".to_owned()),
+            Err(e) => (false, false, e.message),
+        };
+        if let Some(rt) = self.browser.panes.get_mut(tab_id) {
+            push_debug_row(&mut rt.debug_entries, row);
+        }
     }
 
     // ---- Zoom ----------------------------------------------------------
@@ -497,32 +666,11 @@ impl State {
         Some((browser_tab_id.clone(), ticket))
     }
 
-    /// Whether the strip's answers for `request_id` accept presses yet.
-    pub(crate) fn browser_consent_armed(&self, request_id: &str) -> bool {
-        self.browser
-            .consent_shown
-            .get(request_id)
-            .is_some_and(|shown| self.now - shown >= CONSENT_ARM_DELAY)
-    }
-
-    /// Notes when the hosted ticket first showed; returns how long until it arms.
-    pub(super) fn browser_track_consent(&mut self) -> Option<std::time::Duration> {
-        let hosted = self
-            .browser_consent_host()
-            .and_then(|(_, t)| t.get("requestId").and_then(Value::as_str).map(str::to_owned));
-        let pending = &self.chat.acp.pending_browser_consents;
-        self.browser.consent_shown.retain(|id, _| pending.contains_key(id));
-        let id = hosted?;
-        let now = self.now;
-        let shown = *self.browser.consent_shown.entry(id).or_insert(now);
-        let left = shown + CONSENT_ARM_DELAY - now;
-        (left > 0.0).then(|| std::time::Duration::from_secs_f64(left + 0.02))
-    }
-
-    /// An answer pressed on the strip: ignored until the buttons arm.
-    pub(crate) fn browser_consent_answer(&mut self, request_id: String, option_id: String) {
-        if !self.browser_consent_armed(&request_id) {
-            log::info!("[browser] consent answer before the strip armed; ignored");
+    /// An answer pressed on the strip or the in-chat card: ignored until that surface's
+    /// buttons arm.
+    pub(crate) fn browser_consent_answer(&mut self, surface: crate::consent_host::Surface, request_id: String, option_id: String) {
+        if !self.consent_armed(surface, &request_id) {
+            log::info!("[browser] consent answer before the card armed; ignored");
             return;
         }
         self.respond_browser_consent(request_id, option_id);

@@ -3,6 +3,7 @@
 //! the filters (`GithubFilters.tsx`) and the list. The same body fills the phone's GitHub sheet.
 //! The multi-select picker (`GithubPicker.tsx`) lives here too; the item tab opens it as well.
 
+use ui::overlay::FieldMenu as _;
 use model::github::{
     AuthStatus, FilterPatch, KindFilter, LabelMode, ListFilter, RepoResolution, RepoSlot, Sort, StateFilter, Status,
     TokenSource,
@@ -101,8 +102,9 @@ fn status_view(t: &Tokens, blocker: &Blocker, retrying: bool, touch: bool) -> El
             .child(
                 row()
                     .gap(8.0)
-                    .child(Button::new("Sign in").size(ButtonSize::Sm).build(t).key("github-sign-in").on_press(|s: &mut State| {
-                        s.toast_later("Sign in from a terminal");
+                    .child(Button::new("Sign in").size(ButtonSize::Sm).build(t).key("github-sign-in").on_press({
+                        let command = login_command.clone();
+                        move |s: &mut State| s.github_sign_in(&command)
                     }))
                     .child(retry),
             ),
@@ -325,7 +327,7 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
         .h(if touch { 44.0 } else { 32.0 })
         .py(if touch { 10.0 } else { 8.0 })
         .pl(32.0)
-        .on_edit(|s: &mut State| {
+        .on_edit_menu(|s: &mut State| {
             s.github_search_edited();
             &mut s.github.search
         })
@@ -410,7 +412,7 @@ fn filters(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, refres
 /// The active label filters as removable chips, and Clear all.
 fn active_labels(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter) -> El {
     let colors = s.github.cache.meta(cwd, filter.repo).and_then(|m| m.data.as_ref()).map(|m| m.labels.clone()).unwrap_or_default();
-    let mut group = row().key("github-active-labels").role("group").label("Active label filters").w_full().gap(6.0).items_center().wrap();
+    let mut group = row().key("github-active-labels").role("group").label("Active label filters").w_full().gap(6.0).items_center().flex_wrap();
     let prefix = match filter.label_mode {
         LabelMode::Any => None,
         LabelMode::All => Some("All of"),
@@ -574,7 +576,7 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                 .w_full()
                 .h(if touch { 44.0 } else { 32.0 })
                 .autofocus()
-                .on_edit(picker_query),
+                .on_edit_menu(picker_query),
         ),
     );
     if let PickerFor::LabelFilter(_) = picker.of {
@@ -699,7 +701,7 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
     let Some((name, color, description)) = &picker.create else { return el() };
     let field_h = if touch { 44.0 } else { 32.0 };
     let caption = |line: &str| text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground);
-    let mut swatches = row().gap(8.0).wrap();
+    let mut swatches = row().gap(8.0).flex_wrap();
     for swatch in LABEL_SWATCHES {
         let ink = ui::github::label_colors(swatch, c.popover).map_or(c.muted_foreground, |(ink, _, _)| ink);
         let mut b = row()
@@ -746,11 +748,11 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
         form = form.child(text("New label").font(sans(12.0, 500.0, 16.0)).color(c.foreground));
     }
     form.child(col().w_full().gap(4.0).child(caption("Name")).child(
-        ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit(create_name),
+        ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit_menu(create_name),
     ))
     .child(col().w_full().gap(6.0).child(caption("Colour")).child(swatches))
     .child(col().w_full().gap(4.0).child(caption("Description (optional)")).child(
-        ui::base::panel_styles::panel_field(t, description, "Description (optional)", touch).key("github-create-description").w_full().h(field_h).on_edit(create_description),
+        ui::base::panel_styles::panel_field(t, description, "Description (optional)", touch).key("github-create-description").w_full().h(field_h).on_edit_menu(create_description),
     ))
     .child(row().gap(8.0).items_center().child(caption("Preview")).child(ui::github::label_chip(t, &preview, true)))
     .child(row().w_full().justify_end().gap(8.0).child(back).child(create))

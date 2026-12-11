@@ -108,12 +108,15 @@ impl State {
     /// Opens the active project's first `.figcraft` document (or `design.figcraft`), matching
     /// `openProjectCanvas`.
     pub fn open_project_canvas(&mut self) {
-        let Some(project) = self.active_project() else { return };
-        let Some(root) = project.path.clone().filter(|p| !p.is_empty()) else {
+        let Some((project_id, path)) = self.active_project().map(|project| (project.id.clone(), project.path.clone())) else {
+            return;
+        };
+        self.leave_ssh_workspace_if_open();
+        let Some(root) = path.filter(|p| !p.is_empty()) else {
             self.toast_error("Canvas unavailable", "This project has no folder.");
             return;
         };
-        let project_id = project.id.clone();
+        self.leave_quick_view("open-canvas");
         if !self.canvas_host.opening_project.insert(project_id.clone()) {
             return;
         }
@@ -130,6 +133,7 @@ impl State {
     /// Opens a specific `.figcraft` file in the active project (e.g. from the file explorer).
     pub fn open_canvas_for_active(&mut self, doc_path: &str) {
         let Some(project_id) = self.active_project().map(|p| p.id.clone()) else { return };
+        self.leave_ssh_workspace_if_open();
         self.open_canvas(&project_id, doc_path);
     }
 
@@ -441,7 +445,8 @@ impl State {
             }
         }
 
-        let next_due_ms = self.canvases.tick(now_ms);
+        changed |= self.drain_canvas_mentions(now_ms);
+        let next_due_ms = [self.canvases.tick(now_ms), self.canvas_mention_due()].into_iter().flatten().reduce(f64::min);
         changed |= self.run_canvas_effects();
         let next_wake = next_due_ms.map(|due| self.now + ((due - now_ms).max(0.0) / 1000.0));
         (changed, next_wake)

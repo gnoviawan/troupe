@@ -66,6 +66,49 @@ export interface World {
 
 const CLOCK_AFTER_SEED_MS = 6 * 60 * 60 * 1000
 
+/**
+ * Saved SSH hosts for the desktop profile file and the web client's `ssh/profiles`
+ * record. Favorites, one group, and an ungrouped host, so the library sections render.
+ */
+export const SSH_HOSTS = [
+  {
+    id: 'matrix-bastion',
+    name: 'matrix-bastion',
+    host: 'bastion.example',
+    port: 22,
+    username: 'deploy',
+    authMethod: 'agent',
+    portForwards: [],
+    tags: ['edge'],
+    group: 'Production',
+    favorite: true
+  },
+  {
+    id: 'matrix-web',
+    name: 'matrix-web',
+    host: 'web.example',
+    port: 22,
+    username: 'deploy',
+    authMethod: 'agent',
+    portForwards: [],
+    tags: ['nginx'],
+    group: 'Production',
+    favorite: false
+  },
+  {
+    id: 'matrix-lab',
+    name: 'matrix-lab',
+    host: 'lab.example',
+    port: 22,
+    username: 'deploy',
+    authMethod: 'agent',
+    portForwards: [],
+    tags: [] as string[],
+    group: null as string | null,
+    favorite: false
+  }
+] as const
+
 const GIT_ID = ['-c', 'user.name=Matrix', '-c', 'user.email=matrix@example.invalid']
 const TURN_TIMEOUT_MS = 120_000
 
@@ -110,8 +153,20 @@ Review the router changes.
 
 function seedAlphaRepo(dir: string): string {
   write(dir, 'README.md', '# alpha\n\nThe matrix project.\n')
+  write(
+    dir,
+    'logo.svg',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="red"/></svg>\n'
+  )
   write(dir, 'src/app.ts', APP_TS)
+  write(
+    dir,
+    'fold.ts',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the file's own template, not this script
+    'export function greet(name: string): string {\n  return `Hello, ${name}!`\n}\n'
+  )
   write(dir, 'docs/guide.md', GUIDE_MD)
+  write(dir, 'docs/meta.md', '---\ntitle: Doc\nstatus: sketch\n---\n\n# Meta\n')
   git(dir, 'init', '-q', '-b', 'main')
   git(dir, 'add', '.')
   git(dir, 'commit', '-q', '-m', 'initial commit')
@@ -185,12 +240,18 @@ export async function createWorld(opts: {
   root: string
   binary?: string
 }): Promise<World> {
+  const stateDir = path.join(opts.root, 'server')
   const server = await startTestServer({
     port: opts.port,
     token: TOKEN,
-    stateDir: path.join(opts.root, 'server'),
-    binary: opts.binary
+    stateDir,
+    binary: opts.binary,
+    desktop: true
   })
+  writeFileSync(
+    path.join(stateDir, 'ssh-profiles.json'),
+    JSON.stringify({ profiles: SSH_HOSTS }, null, 2)
+  )
   rmSync(path.join(opts.root, 'projects'), { recursive: true, force: true })
   const dirs = Object.fromEntries(
     (Object.keys(PROJECTS) as ProjectKey[]).map((key) => [
@@ -213,6 +274,12 @@ export async function createWorld(opts: {
       token: TOKEN,
       deviceId: 'matrix-seed',
       clientInstanceId: 'matrix-seed'
+    })
+    await ws.request('store_write', {
+      key: 'shared/cas/ssh/profiles',
+      value: { _version: 1, data: SSH_HOSTS },
+      expected: null,
+      commandId: commandId('ssh-profiles')
     })
     await ws.request('set_default_project', { projectId: PROJECTS.alpha.id })
     await registerAgent(ws, 'matrix-seed')

@@ -73,3 +73,249 @@ fn the_open_chat_past_the_limit_stays_listed_and_leaves_the_count() {
     assert_eq!(hidden_count(8, Some(2)), 3);
     assert_eq!(hidden_count(4, None), 0);
 }
+
+#[test]
+fn the_fold_opens_over_200_ms_closes_over_150_ms_and_never_moves_with_reduced_motion() {
+    assert_eq!(super::fold_motion(false), Some((0.2, 0.15)));
+    assert_eq!(super::fold_motion(true), None);
+}
+
+#[test]
+fn folding_animates_the_list_out_unless_motion_is_reduced() {
+    let exiting = |rt: &Runtime<State>| {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some("rail-chats-collapse-p-a") && e.exiting)
+    };
+    let mut rt = with_chats(3);
+    assert!(present(&rt, "rail-chats-collapse-p-a"));
+    tap(&mut rt, "project-chats-toggle-p-a");
+    assert!(exiting(&rt), "the list fades out over the close");
+    let mut still = with_chats(3);
+    still.set_system_reduced_motion(true);
+    still.frame(0.05);
+    tap(&mut still, "project-chats-toggle-p-a");
+    assert!(!present(&still, "rail-chats-collapse-p-a"));
+    assert!(!exiting(&still), "nothing moves with reduced motion");
+}
+
+fn menu_key(rt: &mut Runtime<State>, focus: &str, key: rune::KeyEvent) {
+    let focus = focus.to_owned();
+    rt.update_if(move |_s, tx| {
+        tx.focus(focus.clone(), true);
+        true
+    });
+    rt.frame(0.1);
+    rt.key(key);
+    rt.frame(0.2);
+}
+
+#[test]
+fn shift_f10_on_a_chat_row_opens_its_menu() {
+    let mut rt = with_chats(2);
+    let shift = rune::Mods { shift: true, ..rune::Mods::default() };
+    menu_key(&mut rt, "rail-chat-chat-1", rune::KeyEvent { key: rune::Key::Function(10), mods: shift });
+    assert!(rt.state.overlays.is_open(crate::rail::CHAT_MENU));
+    assert_eq!(rt.state.rail.chat.as_deref(), Some("chat-1"));
+}
+
+/// React names this control "Open automations" (`RailBody`); the row still reads Automations.
+#[test]
+fn the_automations_row_uses_the_react_accessible_name() {
+    let rt = with_chats(1);
+    assert_eq!(label(&rt, "rail-automations").as_deref(), Some("Open automations"));
+}
+
+#[test]
+fn the_context_menu_key_on_a_project_row_opens_its_menu() {
+    let mut rt = with_chats(2);
+    menu_key(&mut rt, "project-item-p-b", rune::KeyEvent { key: rune::Key::ContextMenu, mods: rune::Mods::default() });
+    assert!(rt.state.overlays.is_open(crate::rail::PROJECT_MENU));
+    assert_eq!(rt.state.rail.project.as_deref(), Some("p-b"));
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is not on screen")).0
+}
+
+fn collapse(rt: &mut Runtime<State>) {
+    rt.update(|s, _| s.layout.record.rail_expanded = false);
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+}
+
+/// `RailSectionDivider`: collapsed, the Projects header becomes a 20x1 line centred on the
+/// icon column, and the project rows stay at the y the expanded rail gives them (227, as the
+/// web client's collapsed rail measures).
+#[test]
+fn the_collapsed_rail_divides_the_nav_from_the_projects_and_keeps_their_rows_in_place() {
+    let mut rt = with_chats(1);
+    let expanded = rect(&rt, "project-item-p-a");
+    collapse(&mut rt);
+    let line = rect(&rt, "rail-section-divider-line");
+    assert_eq!([line[0], line[2], line[3]], [18.0, 20.0, 1.0], "20x1, centred on x 28: {line:?}");
+    let nav = rect(&rt, "rail-automations");
+    let row = rect(&rt, "project-item-p-a");
+    assert!(nav[1] + nav[3] < line[1] && line[1] + line[3] < row[1], "between the nav and the projects");
+    assert_eq!(row[1], expanded[1], "the rows keep their y");
+    assert_eq!(row[1], 227.0);
+}
+
+/// Paper 1BU1 (`ProjectIconItem`): the open project is plain on the collapsed rail; only its
+/// accessible name says it is the active one.
+#[test]
+fn the_open_project_is_plain_on_the_collapsed_rail() {
+    let mut rt = with_chats(1);
+    collapse(&mut rt);
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.label.as_deref().is_some_and(|l| l.starts_with("Project: alpha")))
+        .expect("alpha's row");
+    assert_eq!(row.label.as_deref(), Some("Project: alpha (active)"));
+    assert_eq!(row.fill, rune::Color::TRANSPARENT, "no keycap or wash on the open project");
+}
+
+/// `RailFooter`'s `flex-col-reverse`: collapsed, Settings sits in the bottom corner and the
+/// keyboard shortcuts button on top; expanded, Settings leads the row.
+#[test]
+fn the_collapsed_footer_puts_settings_in_the_bottom_corner() {
+    let mut rt = with_chats(1);
+    assert!(rect(&rt, "rail-settings")[0] < rect(&rt, "rail-shortcuts")[0]);
+    collapse(&mut rt);
+    let ys: Vec<f32> = ["rail-shortcuts", "rail-color-themes", "rail-report-bug", "rail-settings"]
+        .iter()
+        .map(|k| rect(&rt, k)[1])
+        .collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom: shortcuts, themes, bug, settings: {ys:?}");
+}
+
+fn chats_chevron(rt: &Runtime<State>) -> rune::Pose {
+    rt.presented_pose("project-chats-chevron-p-a").expect("the chats chevron is drawn")
+}
+
+#[test]
+fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_draw() {
+    let mut rt = with_chats(3);
+    // The chevron shows while the pointer is on its row.
+    rt.update(|s, _| s.rail.hovered_project = Some("p-a".into()));
+    rt.frame(0.016);
+    assert_eq!(listed(&rt), 3, "the project's chats are open");
+    assert!(!chats_chevron(&rt).moving(), "its chevron rests pointing down");
+    assert!(chats_chevron(&rt).rotation().abs() < 1e-6, "by turning its glyph, not a layer");
+    crate::turn_motion_tests::assert_no_turned_layer(&rt);
+    let (x, y) = rt.find("project-chats-toggle-p-a").expect("the toggle");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(chats_chevron(&rt).moving(), "folding turns the chevron back over time");
+    crate::turn_motion_tests::assert_no_turned_layer(&rt);
+    for _ in 0..30 {
+        rt.frame(0.05);
+    }
+    assert!(!chats_chevron(&rt).moving(), "and it lands");
+    assert_eq!(listed(&rt), 0);
+}
+
+/// Alpha's chats as the host lists them: (id, title, continues, last activity).
+fn with_listed(rows: &[(&str, &str, Option<&str>, f64)]) -> Runtime<State> {
+    with_rows(
+        rows.iter()
+            .map(|(id, title, from, at)| json!({ "sessionId": id, "projectId": "p-a", "title": title, "continuedFrom": from, "createdAt": at, "lastActivityAt": at }))
+            .collect(),
+    )
+}
+
+/// The host's chat list rows as given.
+fn with_rows(chats: Vec<serde_json::Value>) -> Runtime<State> {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(projects_frame());
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
+    runtime_with(s, (1280.0, 800.0))
+}
+
+/// Project p-a's row for `session_id`, as the rail lists it.
+fn project_row(rt: &Runtime<State>, session_id: &str) -> model::chats::Chat {
+    let project = rt.state.projects.store.projects.iter().find(|p| p.id == "p-a").expect("project p-a");
+    rt.state.rail_project_chats(project).into_iter().find(|c| c.session_id == session_id).expect("the row").into_owned()
+}
+
+#[test]
+fn a_chat_continued_after_an_agent_switch_is_one_row() {
+    let rt = with_listed(&[("chat-1", "after switch", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0), ("chat-2", "Other", None, 5.0)]);
+    assert!(!present(&rt, "rail-chat-chat-0"), "the switched-from session folds into its continuer");
+    assert!(present(&rt, "rail-chat-chat-1"));
+    assert!(present(&rt, "rail-chat-chat-2"));
+    assert_eq!(listed(&rt), 2);
+}
+
+#[test]
+fn a_folded_row_takes_the_newest_real_title_of_its_chain() {
+    let rt = with_listed(&[("chat-1", "Untitled Chat 2", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    assert_eq!(listed(&rt), 1);
+    assert!(label(&rt, "rail-chat-chat-1").is_some_and(|l| l.starts_with("switch test")), "{:?}", label(&rt, "rail-chat-chat-1"));
+}
+
+#[test]
+fn a_live_switch_folds_before_the_host_list_has_the_edge() {
+    let mut rt = with_listed(&[("chat-1", "after switch", None, 20.0), ("chat-0", "switch test", None, 10.0)]);
+    assert_eq!(listed(&rt), 2);
+    rt.update_if(|s, _| {
+        let serde_json::Value::Object(row) = json!({ "id": "chat-1", "projectId": "p-a", "continuedFrom": "chat-0" }) else { unreachable!() };
+        s.chat.acp.session_index.push(row);
+        true
+    });
+    rt.frame(0.016);
+    assert!(!present(&rt, "rail-chat-chat-0"));
+    assert_eq!(listed(&rt), 1);
+}
+
+#[test]
+fn a_folded_rows_chat_reference_names_the_rows_title() {
+    let rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    let reference = crate::rail_menus::chat_reference(&rt.state, &project_row(&rt, "chat-1"));
+    assert!(reference.starts_with("Troupe chat: switch test\nChat ID: chat-1\n"), "{reference}");
+}
+
+#[test]
+fn a_folded_rows_delete_confirm_names_the_rows_title() {
+    let mut rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    let (x, y) = rt.find("rail-chat-chat-1").expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let delete = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some("Delete chat") || e.text.as_deref() == Some("Delete chat"))
+        .and_then(|e| e.key)
+        .expect("Delete chat");
+    tap(&mut rt, &delete);
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Delete “switch test”? This action cannot be undone."), "{texts:?}");
+}
+
+#[test]
+fn a_folded_row_of_chats_never_opened_here_stacks_each_members_agents() {
+    let rt = with_rows(vec![
+        json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "agents": ["second"], "createdAt": 20.0, "lastActivityAt": 20.0 }),
+        json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "agents": ["first"], "createdAt": 10.0, "lastActivityAt": 10.0 }),
+    ]);
+    let row = project_row(&rt, "chat-1");
+    assert_eq!(rt.state.row_agents(&row), ["first", "second"]);
+}
+
+#[test]
+fn a_folded_row_keeps_the_conversations_started_by() {
+    let rt = with_rows(vec![
+        json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "createdAt": 20.0, "lastActivityAt": 20.0 }),
+        json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "startedBy": "chat-p", "createdAt": 10.0, "lastActivityAt": 10.0 }),
+        json!({ "sessionId": "chat-p", "projectId": "p-a", "title": "Parent", "createdAt": 5.0, "lastActivityAt": 5.0 }),
+    ]);
+    let row = project_row(&rt, "chat-1");
+    assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
+}

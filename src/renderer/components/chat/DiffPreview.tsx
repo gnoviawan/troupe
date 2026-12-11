@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useMemo } from 'react'
 import { FileDiff } from '@/components/icons'
 import { useSyntaxThemeId } from '@/hooks/use-syntax-theme-id'
 import type { DiffContent } from '@/lib/acp-api'
-import { type DiffTokenLine, highlightDiffText, resolveDiffLanguage } from '@/lib/diff-highlight'
+import { type DiffTokenLine, resolveDiffLanguage } from '@/lib/diff-highlight'
 import { cn } from '@/lib/utils'
-import { CodeTokens } from './highlighted-code'
+import { CodeTokens, useHighlightedText } from './highlighted-code'
 import { type DiffLine, diffLineCounts, diffLines } from './tool-call-format'
 
 interface DiffPreviewProps {
@@ -19,33 +19,19 @@ export interface DiffHighlight {
 /**
  * Whole-file token streams for both sides of the diff. Either side over
  * budget (or any failure) falls back to plain text so the card never
- * half-highlights. Colors swap in without layout shift (same glyphs).
+ * half-highlights. Results are cached, so a card that remounts paints in
+ * color on its first frame; colors otherwise swap in without layout shift.
  */
 export function useDiffHighlight(
   path: string,
   oldText: string | null | undefined,
   newText: string
 ): DiffHighlight | null {
-  const [highlight, setHighlight] = useState<DiffHighlight | null>(null)
   const themeId = useSyntaxThemeId()
-
-  useEffect(() => {
-    let cancelled = false
-    setHighlight(null)
-    const lang = resolveDiffLanguage(path)
-    void Promise.all([
-      highlightDiffText(oldText ?? '', lang, themeId),
-      highlightDiffText(newText, lang, themeId)
-    ]).then(([oldLines, newLines]) => {
-      if (cancelled) return
-      setHighlight(oldLines && newLines ? { oldLines, newLines } : null)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [path, oldText, newText, themeId])
-
-  return highlight
+  const lang = resolveDiffLanguage(path)
+  const oldLines = useHighlightedText(oldText ?? '', lang, themeId)
+  const newLines = useHighlightedText(newText, lang, themeId)
+  return useMemo(() => (oldLines && newLines ? { oldLines, newLines } : null), [oldLines, newLines])
 }
 
 /**
@@ -110,8 +96,14 @@ export function DiffRows({
  * full syntax highlighting over the usual red/green tints.
  */
 export function DiffPreview({ diff }: DiffPreviewProps): React.JSX.Element {
-  const lines = diffLines(diff)
-  const { added, removed } = diffLineCounts(diff)
+  const lines = useMemo(
+    () => diffLines({ oldText: diff.oldText, newText: diff.newText }),
+    [diff.oldText, diff.newText]
+  )
+  const { added, removed } = useMemo(
+    () => diffLineCounts({ oldText: diff.oldText, newText: diff.newText }),
+    [diff.oldText, diff.newText]
+  )
   const isNewFile = diff.oldText == null
   const highlight = useDiffHighlight(diff.path, diff.oldText, diff.newText)
 

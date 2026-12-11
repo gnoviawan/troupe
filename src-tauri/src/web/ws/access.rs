@@ -7,6 +7,7 @@ use super::*;
 use crate::web::capabilities::{
     ws_request_permitted, ws_request_requirement, Capabilities, CapabilityPolicy, Requirement,
 };
+use crate::web::host_policy;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ConnectionAccess {
@@ -31,12 +32,46 @@ impl ConnectionAccess {
         self.capabilities = self.policy.resolve(host_credential);
     }
 
+    /// A view-only or pending signed device loses write and host-local.
+    /// `host_credential` keeps both when this socket is the direct desktop
+    /// channel: that credential is the operator, and [`CapabilityPolicy::direct_desktop`]
+    /// already refuses a remote or proxied peer.
+    pub(super) fn restrict_signed_device(&mut self, limited: bool, host_credential: bool) {
+        if limited && !self.policy.direct_desktop(host_credential) {
+            self.capabilities.write = false;
+            self.capabilities.host_local = false;
+        }
+    }
+
     pub(super) fn carrier(&self) -> Carrier {
         self.policy.carrier
     }
 
     pub(super) fn capabilities(&self) -> Capabilities {
         self.capabilities
+    }
+
+    /// Whether the administrator policy lets this origin authenticate remotely.
+    pub(super) fn token_auth_allowed(&self) -> bool {
+        host_policy::token_auth_allowed_for_origin(
+            self.policy.peer,
+            self.policy.proxied,
+            self.policy.remote_policy,
+        )
+    }
+
+    /// The device ceiling a legacy bearer token may enroll on this connection.
+    pub(super) fn legacy_token_access(&self) -> crate::web::auth::registry::Access {
+        crate::web::auth::legacy::token_access(
+            self.policy.peer,
+            self.policy.flags,
+            self.policy.remote_policy,
+        )
+    }
+
+    /// The administrator policy pinned for this connection.
+    pub(super) fn remote_policy(&self) -> host_policy::RemotePolicy {
+        self.policy.remote_policy
     }
 
     /// The connection's own id: ticket answers (first-wins) are attributed to
@@ -50,6 +85,18 @@ impl ConnectionAccess {
     pub(super) fn granted(policy: CapabilityPolicy) -> Self {
         let mut access = Self::new(policy);
         access.capabilities = policy.resolve(false);
+        access
+    }
+
+    /// An authenticated access under an explicit administrator policy.
+    #[cfg(test)]
+    pub(super) fn granted_with_policy(
+        policy: CapabilityPolicy,
+        host_credential: bool,
+        remote_policy: host_policy::RemotePolicy,
+    ) -> Self {
+        let mut access = Self::new(policy);
+        access.capabilities = policy.resolve_with_policy(host_credential, remote_policy);
         access
     }
 }

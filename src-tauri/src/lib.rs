@@ -10,7 +10,6 @@ pub mod automation;
 // TROUPE_* environment variables with the TERMUL_* names as a fallback.
 pub mod brand_env;
 mod browser_automation;
-#[cfg(unix)]
 mod browser_host;
 mod browser_tab_manager;
 mod browser_tab_permissions;
@@ -44,17 +43,28 @@ mod junction;
 // Removes a leftover pre-rename (0.4.x) install on Windows startup (#2156).
 mod legacy_uninstall;
 mod logging;
+// Renames a macOS bundle still installed as "Termul Manager.app" to
+// "Troupe.app" at start; pure decisions tested on every CI platform.
+mod macos_bundle_name;
+#[cfg(test)]
+mod macos_bundle_name_tests;
 pub mod mcp_catalog;
+pub mod mcp_server_icon;
 mod media_bytes;
 mod migrations;
+// macOS: lift WKWebView's 60 fps pacing so the UI runs at the panel's rate.
+#[cfg(target_os = "macos")]
+mod native_frame_rate;
 mod path_validation;
 // Console-window hiding + Windows kill-on-close Job Objects for spawned processes.
+mod chat_image;
 mod link_preview;
 mod process_util;
 mod project_icon;
 mod pty;
 mod remote;
 mod rune_handoff;
+mod secrets;
 mod secure_storage;
 // Opt-in `termul-server` self-update subsystem. The library module itself is
 // intentionally NOT feature-gated so its full test suite — including signature
@@ -71,12 +81,23 @@ pub mod onboard;
 // Unconditionally compiled so its tests run under default `cargo test`;
 // only the standalone CLI wiring in `server_main.rs` is gated by `standalone-server`.
 pub mod server_qr;
+// Owner-only `troupe-server devices` CLI + loopback control routes.
+// Unconditionally compiled so its tests run under default `cargo test`; only
+// the standalone CLI dispatch in `server_main.rs` is feature-gated.
+pub mod server_devices;
+pub(crate) mod server_devices_control;
+pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;
 mod trackers;
 mod updater_api;
 pub mod web;
+// WebKitGTK renderer opt-out for NVIDIA + Wayland (issue #2400); the pure
+// decision logic is tested on every CI platform.
+mod webkit_dmabuf;
+#[cfg(test)]
+mod webkit_dmabuf_tests;
 mod window_chrome;
 // Main-window show safety net + Wayland detection (gh-719).
 mod window_visibility;
@@ -214,6 +235,7 @@ pub use acp::claude_admin;
 pub use acp::claude_limit;
 pub use acp::codex_admin;
 pub use acp::codex_limit;
+pub use acp::thread_control;
 pub use acp::worker_chats;
 // Codex Account store (PR1). The desktop and `troupe-server` reach it through
 // `AcpManager`; this re-export keeps the secret-free types part of the host
@@ -253,6 +275,7 @@ pub mod conformance_support {
     pub use crate::browser_tab_manager::{BrowserBounds, BrowserTabManager};
 }
 pub use pty::PtyManager;
+pub use remote::tunnel_config::TunnelMode;
 pub use trackers::{CwdTracker, ExitCodeTracker, GitTracker, TerminalEventHub};
 use web::{PermissionRendezvous, ProjectRegistry, QuestionRendezvous, WsRelaySink};
 
@@ -1220,9 +1243,24 @@ pub fn run() {
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
+    // Before anything can spawn a thread: `set_var` is unsound while another
+    // thread may read the environment (a DNS lookup through `ToSocketAddrs`
+    // is such a read), and `rune_handoff::at_startup` spawns its updater
+    // without joining it. Also before any webview exists (issue #2400). The
+    // Rune child inherits the variable; Rune has no WebKit and ignores it.
+    let webkit_dmabuf_disabled = webkit_dmabuf::apply();
     // Before Tauri builds anything: a device that chose Rune starts it and ends here, with no
     // window (rune_handoff).
     let context: tauri::Context<tauri::Wry> = app_context();
+    // Before rune_handoff, which hands the Rune child this binary's path: a
+    // bundle still named "Termul Manager.app" is renamed and started again
+    // from "Troupe.app", and this process ends here.
+    let app_identifier = context.config().identifier.clone();
+    let bundle_rename = macos_bundle_name::apply(&app_identifier);
+    if bundle_rename.ends_startup() {
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+        return;
+    }
     let updater_pubkey = context
         .config()
         .plugins
@@ -1233,6 +1271,8 @@ pub fn run() {
     if let rune_handoff::Startup::Exit =
         rune_handoff::at_startup(&context.config().identifier, updater_pubkey)
     {
+        // The logger never starts on this path.
+        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
         return;
     }
     // Before any webview exists: the engines read these at creation.
@@ -1353,6 +1393,11 @@ pub fn run() {
             // Startup diagnostic banner (issue #244): version, OS/arch, build
             // channel, session id, and resolved log path on a single line.
             logging::log_startup_banner(&handle);
+            let remote_policy = web::host_policy::load_at_startup();
+            log::info!(
+                "administrator remote-access policy active: {}",
+                remote_policy.as_str()
+            );
             // A leftover 0.4.x uninstaller can delete the shared agent
             // history through the account junctions (#2156).
             #[cfg(windows)]
@@ -1365,6 +1410,13 @@ pub fn run() {
             if engine_scrub.engine_debug_kept {
                 log::warn!(
                     "[perimeter] WebView2 debug port left enabled by the dev opt-in; any local process can drive this app. Debug builds only."
+                );
+            }
+            macos_bundle_name::log_outcome(&bundle_rename, &app_identifier);
+            if webkit_dmabuf_disabled {
+                log::info!(
+                    "[webkit] {}=1 set: proprietary NVIDIA module with a Wayland session (issue #2400)",
+                    webkit_dmabuf::DISABLE_VAR
                 );
             }
 
@@ -1476,6 +1528,7 @@ pub fn run() {
                     if let Err(e) = window.set_title_bar_style(tauri::TitleBarStyle::Overlay) {
                         log::warn!("[macOS] Failed to set overlay title bar style: {}", e);
                     }
+                    native_frame_rate::unlock_native_refresh_rate(&window);
                 }
             }
             #[cfg(not(target_os = "macos"))]
@@ -1694,6 +1747,8 @@ pub fn run() {
                 .app_data_dir()
                 .map_err(|error| format!("failed to resolve app data directory: {error}"))?
                 .join("mcp-catalog");
+            // MCP server icons (gh-2533) persist next to the catalog's icons.
+            crate::mcp_server_icon::init(mcp_catalog_root.join("server-icons"));
             tauri::async_runtime::spawn(crate::mcp_catalog::McpCatalogService::run(
                 mcp_catalog_root,
             ));
@@ -1851,6 +1906,13 @@ pub fn run() {
                 &ws_relay,
                 tauri::async_runtime::handle().inner(),
             );
+            acp::thread_control::install(
+                &acp_manager,
+                &ws_relay,
+                tauri::async_runtime::handle().inner(),
+            );
+            web::troupe_mcp::control::install(&app_data_dir, true);
+            tauri::async_runtime::spawn(web::troupe_mcp::control::sync());
             // Attach the permission and question rendezvous: every `/ws` client
             // (the desktop renderer's channel, a phone, a browser) answers
             // `acp:permission_request` and structured questions through them.
@@ -2080,11 +2142,12 @@ pub fn run() {
                 web::AppState::desktop_local(web::router::DesktopLocalParts {
                     acp: acp_manager,
                     pty: pty_manager.clone(),
-                    relay: ws_relay,
+                    relay: Arc::clone(&ws_relay),
                     registry: Arc::clone(&project_registry),
                     acp_catalog: acp_catalog_service.clone(),
                     acp_install: acp_install_service.clone(),
                     store: handle.state::<remote::SharedLiveData>().store.clone(),
+                    remote_auth_dir: Some(handle.state::<remote::SharedLiveData>().data_dir.clone()),
                 }),
             ));
 
@@ -2107,9 +2170,22 @@ pub fn run() {
             let migration_manager = Arc::new(MigrationManager::new(handle.clone()));
             app.manage(migration_manager.clone());
 
-            // Create Remote Server State
+            // Create Remote Server State. The same object is the desktop
+            // shared-live route source for host-local `pairing.create`: while
+            // sharing is stopped (or its tunnel URL has not arrived) it yields
+            // no route; once attached it yields the public share URL whose
+            // bearer fragment `pairing_url` replaces with the one-time code.
             let remote_state = Arc::new(RemoteServerState::new());
+            let pairing_routes: Arc<dyn web::sink::PairingRouteProvider> = remote_state.clone();
+            ws_relay.set_pairing_route_provider(Some(pairing_routes));
             app.manage(remote_state);
+            ws_relay.set_push_state_dir(app_data_dir.clone());
+            app.manage(Arc::new(tokio::sync::Mutex::new(Some(
+                web::push::lifecycle::PushDispatcherLease::start_on(
+                    &app_data_dir,
+                    tauri::async_runtime::handle().inner(),
+                ),
+            ))));
 
             // Register default migrations
             migrations::register_default_migrations(migration_manager.as_ref());
@@ -2252,6 +2328,9 @@ pub fn run() {
             commands::browser_policy_get_app,
             commands::browser_policy_apply_project,
             commands::browser_policy_apply_app,
+            commands::troupe_mcp_get_status,
+            commands::troupe_mcp_update_settings,
+            commands::troupe_mcp_forget_client,
             // Troupe Comu (local Computer Use, main webview only)
             commands::comu_policy_get_app,
             commands::comu_policy_apply_app,
@@ -2409,6 +2488,8 @@ pub fn run() {
             commands::project_icon_resolve,
             // Link preview (favicon + title) for links written in agent chat
             commands::link_preview_resolve,
+            // MCP server icons for the Connectors menu and tool-call rows
+            commands::mcp_server_icons_resolve,
             // Secure storage commands
             secure_storage::secure_storage_set,
             secure_storage::secure_storage_get,
@@ -2469,6 +2550,7 @@ pub fn run() {
             commands::acp_history_get,
             commands::acp_history_save,
             commands::acp_history_get_tail,
+            commands::acp_history_get_before,
             commands::acp_history_delete,
             commands::acp_history_flush,
             commands::acp_history_mark_legacy_import_complete,
@@ -2546,6 +2628,9 @@ pub fn run() {
             let remote_state = app_handle
                 .try_state::<Arc<RemoteServerState>>()
                 .map(|state| state.inner().clone());
+            let push_dispatcher = app_handle
+                .try_state::<Arc<tokio::sync::Mutex<Option<web::push::lifecycle::PushDispatcherLease>>>>()
+                .map(|state| state.inner().clone());
 
             let acp_manager = app_handle
                 .try_state::<Arc<AcpManager>>()
@@ -2576,6 +2661,11 @@ pub fn run() {
                 }
                 if let Some(remote_state) = remote_state {
                     let _ = remote_state.stop().await;
+                }
+                if let Some(push_dispatcher) = push_dispatcher {
+                    if let Some(lease) = push_dispatcher.lock().await.take() {
+                        lease.stop().await;
+                    }
                 }
                 if let Some(ws_channel_host) = &ws_channel_host {
                     ws_channel_host.drain().await;

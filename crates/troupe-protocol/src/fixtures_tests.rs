@@ -92,6 +92,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::StoreRead => drop(round_trip::<StoreReadPayload>(&label, body)),
             WsRequestType::StoreWrite => drop(round_trip::<StoreWritePayload>(&label, body)),
             WsRequestType::StoreDelete => drop(round_trip::<StoreDeletePayload>(&label, body)),
+            WsRequestType::StoreMigrateLegacyDevice => {
+                drop(round_trip::<StoreMigrateLegacyDevicePayload>(&label, body));
+            }
             WsRequestType::AddProject => drop(round_trip::<AddProjectPayload>(&label, body)),
             WsRequestType::UpdateProject => drop(round_trip::<UpdateProjectPayload>(&label, body)),
             WsRequestType::RemoveProject => drop(round_trip::<RemoveProjectPayload>(&label, body)),
@@ -101,6 +104,16 @@ fn every_ws_request_round_trips() {
             }
             WsRequestType::MarkChatRead => drop(round_trip::<ChatReadMark>(&label, body)),
             WsRequestType::CanvasReply => drop(round_trip::<WsCanvasReplyPayload>(&label, body)),
+            WsRequestType::PairingCreate => {
+                let _ = round_trip::<PairingCreatePayload>(&label, body);
+            }
+            WsRequestType::PushConfig => drop(round_trip::<PushConfigPayload>(&label, body)),
+            WsRequestType::PushSubscribe => drop(round_trip::<PushSubscribePayload>(&label, body)),
+            WsRequestType::PushUnsubscribe => drop(round_trip::<PushUnsubscribePayload>(&label, body)),
+            WsRequestType::DevicesList => drop(round_trip::<DevicesListPayload>(&label, body)),
+            WsRequestType::DevicesRevoke => drop(round_trip::<DevicesRevokePayload>(&label, body)),
+            WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
+            WsRequestType::DevicesReject => drop(round_trip::<DevicesRejectPayload>(&label, body)),
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -113,7 +126,19 @@ fn every_ws_request_round_trips() {
 /// fixture named `<request>.<case>` is a second reply to the same request.
 fn check_reply_payload(name: &str, label: &str, body: &Value) {
     match name {
+        "authenticate" if body.get("device").is_some() => {
+            drop(round_trip::<DeviceAuthenticateReply>(label, body));
+        }
         "authenticate" => drop(round_trip::<AcpAuthenticateReply>(label, body)),
+        "get_auth_status" => drop(round_trip::<DeviceAuthStatus>(label, body)),
+        "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
+        "push.config" => drop(round_trip::<PushConfigReply>(label, body)),
+        "push.subscribe" => drop(round_trip::<PushSubscribeReply>(label, body)),
+        "push.unsubscribe" => drop(round_trip::<PushUnsubscribeReply>(label, body)),
+        "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),
+        "devices.revoke" => drop(round_trip::<DevicesRevokeReply>(label, body)),
+        "devices.approve" => drop(round_trip::<DevicePublic>(label, body)),
+        "devices.reject" => drop(round_trip::<DevicesRejectReply>(label, body)),
         "subscribe" | "open_persisted_session" => {
             drop(round_trip::<SessionSubscribeReply>(label, body));
         }
@@ -124,6 +149,9 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "store_read" => drop(round_trip::<StoreReadReply>(label, body)),
         "store_write" => drop(round_trip::<StoreDeviceWriteReply>(label, body)),
         "store_delete" => drop(round_trip::<StoreDeleteReply>(label, body)),
+        "store_migrate_legacy_device" => {
+            let _ = round_trip::<StoreMigrateLegacyDeviceReply>(label, body);
+        }
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),
@@ -147,7 +175,11 @@ fn every_ws_reply_round_trips() {
         match round_trip::<WsReply>(&label, frame) {
             WsReply::Ok(reply) => {
                 if let Some(body) = &reply.payload {
-                    let request = name.split('.').next().unwrap_or(name);
+                    let request = if WsRequestType::ALL.iter().any(|kind| kind.as_str() == name) {
+                        name.as_str()
+                    } else {
+                        name.split('.').next().unwrap_or(name)
+                    };
                     check_reply_payload(request, &label, body);
                 }
             }
@@ -199,6 +231,15 @@ fn every_ws_event_round_trips() {
         assert_eq!(event.kind.as_str(), name);
         if event.kind == WsEventType::UserPrompt {
             round_trip::<UserPromptEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::DevicePaired {
+            round_trip::<DevicePairedEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::DeviceApproved {
+            round_trip::<DeviceApprovedEvent>(&label, &event.payload);
+        }
+        if event.kind == WsEventType::DeviceRevoked {
+            round_trip::<DeviceRevokedEvent>(&label, &event.payload);
         }
     }
 }
@@ -324,6 +365,7 @@ fn every_terminal_reply_round_trips() {
             "attach" => drop(round_trip::<TerminalAttachResult>(&label, &reply.data)),
             "rotate_claim" => drop(round_trip::<RotatedClaim>(&label, &reply.data)),
             "get_git_status" => drop(round_trip::<Option<GitStatus>>(&label, &reply.data)),
+            "get_auth_status" => drop(round_trip::<DeviceAuthStatus>(&label, &reply.data)),
             _ => {}
         }
     }
@@ -352,6 +394,7 @@ fn every_terminal_frame_round_trips() {
         let label = format!("terminal-frame {name}");
         round_trip::<WebTerminalFrame>(&label, frame);
         match name.as_str() {
+            "auth_challenge" => drop(round_trip::<WebTerminalAuthChallenge>(&label, frame)),
             "data" => drop(round_trip::<WebTerminalDataFrame>(&label, frame)),
             "replay" => drop(round_trip::<WebTerminalReplayFrame>(&label, frame)),
             "gap" => drop(round_trip::<WebTerminalGapFrame>(&label, frame)),
@@ -406,4 +449,89 @@ fn a_read_mark_reply_with_a_new_field_still_parses_and_a_request_does_not() {
         }
     );
     assert!(serde_json::from_value::<ChatReadMark>(body).is_err());
+}
+
+#[test]
+fn terminal_route_control_frames_round_trip() {
+    for (name, frame) in fixtures("terminal-control-frame.json") {
+        round_trip::<WebTerminalRoutesChanged>(&name, &frame);
+    }
+}
+
+#[test]
+fn pairing_create_reply_debug_redacts_the_one_time_url() {
+    let reply = PairingCreateReply {
+        url: "https://host.example/#pair=pairing-plaintext-secret&host=h&key=k".to_string(),
+        expires_at: 123_456,
+    };
+    let rendered = format!("{reply:?}");
+    assert!(!rendered.contains("pairing-plaintext-secret"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(rendered.contains("123456"), "{rendered}");
+}
+
+
+#[test]
+fn devices_approve_payload_debug_redacts_the_approval_code() {
+    let payload = DevicesApprovePayload {
+        device_id: "device-to-approve".to_string(),
+        approval_code: "123456".to_string(),
+        access: DeviceAccess::FullControl,
+    };
+    let rendered = format!("{payload:?}");
+    assert!(!rendered.contains("123456"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(rendered.contains("device-to-approve"), "{rendered}");
+}
+
+#[test]
+fn device_authenticate_reply_debug_redacts_enrollment_secrets() {
+    let reply = DeviceAuthenticateReply {
+        routes: None,
+        version: 2,
+        host: AuthHost {
+            id: "host-id".to_string(),
+            display_name: "Host".to_string(),
+            public_spki: "host-public-key".to_string(),
+            generation: 1,
+        },
+        device: AuthDevice {
+            id: "device-id".to_string(),
+            approval: DeviceApproval::Pending,
+            access: DeviceAccess::FullControl,
+        },
+        capabilities: DeviceAuthCapabilities {
+            write: false,
+            host_local: false,
+        },
+        history_mode: None,
+        runtime_policy: None,
+        protocol_version: Some(2),
+        credential: Some("device-credential-secret".to_string()),
+        approval_code: Some("approval-comparison-secret".to_string()),
+    };
+    let rendered = format!("{reply:?}");
+    assert!(!rendered.contains("device-credential-secret"), "{rendered}");
+    assert!(!rendered.contains("approval-comparison-secret"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(rendered.contains("device-id"), "{rendered}");
+}
+
+#[test]
+fn authenticate_reply_debug_redacts_credential() {
+    let reply = crate::ws::AcpAuthenticateReply {
+        history_mode: None,
+        runtime_policy: None,
+        protocol_version: None,
+        credential: Some("literal-private-enrollment-credential".into()),
+    };
+    let debug = format!("{reply:?}");
+    assert!(!debug.contains("literal-private-enrollment-credential"));
+    assert!(debug.contains("[REDACTED]"));
+}
+
+#[test]
+fn p1b_push_contract_fixtures() {
+    every_ws_request_round_trips();
+    every_ws_reply_round_trips();
 }

@@ -35,7 +35,7 @@ fn button<S: 'static>(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: 
         .center()
         .radius(6.0)
         .child(rune::icon(glyph, 14.0).color(if on { c.foreground } else { c.muted_foreground }))
-        .on_press_tx(move |s: &mut S, tx| f(s, tx));
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| f(s, tx));
     if on {
         b = b.fill(c.foreground.alpha(0.1));
     }

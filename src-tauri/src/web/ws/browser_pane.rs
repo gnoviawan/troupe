@@ -1,6 +1,7 @@
 //! The browser pane's `/ws` requests, served by the server's browser host
 //! (`troupe-server --browser-host`):
 //!
+//! - `browser_check_local_port {port}` → `{listening}` (one loopback connect);
 //! - `browser_tab_open {projectId, sessionId, url, width?, height?}` → `{tabId, tab}`;
 //! - `browser_tab_attach {tabId, sessionId?, projectId?}` → `{}`, to attach or
 //!   re-attach after reconnect to a tab this chat owns (including an agent's);
@@ -24,16 +25,20 @@
 
 use super::*;
 
-#[cfg(unix)]
 #[path = "browser_pane_controls.rs"]
 mod controls;
 
-#[cfg(unix)]
+#[path = "browser_pane_annotate.rs"]
+mod annotate;
+
+#[cfg(debug_assertions)]
+#[path = "browser_pane_debug.rs"]
+mod debug;
+
 use crate::browser_host::{self, input::PaneInput, is_write_auth_class, BrowserHost, TabOwner};
 
 const NO_HOST: &str = "capability_unavailable";
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OpenPayload {
@@ -47,7 +52,6 @@ struct OpenPayload {
     height: Option<f64>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TabPayload {
@@ -58,7 +62,20 @@ struct TabPayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConsolePayload {
+    tab_id: String,
+    #[serde(default)]
+    cursor: u64,
+    #[serde(default)]
+    limit: Option<u64>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NavigatePayload {
@@ -77,7 +94,6 @@ struct NavigatePayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PreviewTarget {
@@ -87,14 +103,12 @@ struct PreviewTarget {
 }
 
 // No `Debug`: the preview token must never reach a log line.
-#[cfg(unix)]
 impl std::fmt::Debug for PreviewTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreviewTarget").finish_non_exhaustive()
     }
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ResizePayload {
@@ -109,7 +123,6 @@ struct ResizePayload {
     project_id: Option<String>,
 }
 
-#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct InputPayload {
@@ -122,13 +135,14 @@ struct InputPayload {
 }
 
 /// The largest viewport a pane may ask for, in CSS px.
-#[cfg(unix)]
 const MAX_VIEWPORT: u32 = 4096;
 
 pub(super) fn is_pane_request(type_: &str) -> bool {
     matches!(
         type_,
         "browser_tab_open"
+            | "browser_list_local_servers"
+            | "browser_check_local_port"
             | "browser_tab_attach"
             | "browser_tab_close"
             | "browser_tab_navigate"
@@ -141,24 +155,14 @@ pub(super) fn is_pane_request(type_: &str) -> bool {
             | "browser_tab_dialog"
             | "browser_tab_file_chooser"
             | "browser_tab_screenshot"
+            | "browser_tab_console"
+            | "browser_tab_annotation_inject"
+            | "browser_tab_annotation_cmd"
+            | "browser_tab_annotation_outbox"
+            | "browser_tab_debug_eval"
     )
 }
 
-#[cfg(not(unix))]
-pub(super) async fn handle(
-    id: String,
-    _type: &str,
-    _payload: &Value,
-    _env: &HandlerEnv,
-) -> WsReply {
-    WsReply::err_with_code(
-        id,
-        NO_HOST,
-        "the browser host is not available on this OS yet",
-    )
-}
-
-#[cfg(unix)]
 pub(super) async fn handle(id: String, type_: &str, payload: &Value, env: &HandlerEnv) -> WsReply {
     let Some(host) = browser_host::installed() else {
         return WsReply::err_with_code(
@@ -170,7 +174,6 @@ pub(super) async fn handle(id: String, type_: &str, payload: &Value, env: &Handl
     handle_with_host(id, type_, payload, env, &host).await
 }
 
-#[cfg(unix)]
 async fn handle_with_host(
     id: String,
     type_: &str,
@@ -180,11 +183,14 @@ async fn handle_with_host(
 ) -> WsReply {
     let reply = match type_ {
         "browser_tab_open" => open(host, parse(payload), env).await,
+        "browser_list_local_servers" => local_servers(parse(payload), env).await,
+        "browser_check_local_port" => check_local_port(parse(payload), env).await,
         "browser_tab_attach" => attach(host, parse(payload), env),
         "browser_tab_close" => close(host, parse(payload), env).await,
         "browser_tab_navigate" => navigate(host, parse(payload), env).await,
         "browser_tab_resize" => resize(host, parse(payload), env).await,
         "browser_tab_input" => input(host, parse(payload), env).await,
+        "browser_tab_console" => console(host, parse(payload), env).await,
         "browser_tab_history"
         | "browser_tab_zoom"
         | "browser_tab_find"
@@ -192,6 +198,16 @@ async fn handle_with_host(
         | "browser_tab_dialog"
         | "browser_tab_file_chooser"
         | "browser_tab_screenshot" => controls::dispatch(host, type_, payload, env).await,
+        "browser_tab_annotation_inject"
+        | "browser_tab_annotation_cmd"
+        | "browser_tab_annotation_outbox" => annotate::dispatch(host, type_, payload, env).await,
+        #[cfg(debug_assertions)]
+        "browser_tab_debug_eval" => debug::eval(host, parse(payload), env).await,
+        #[cfg(not(debug_assertions))]
+        "browser_tab_debug_eval" => Err((
+            WsErrorCode::Unsupported,
+            "the debug console is disabled in release builds".to_string(),
+        )),
         _ => Err((
             WsErrorCode::Unsupported,
             "unknown browser pane request".to_string(),
@@ -206,10 +222,95 @@ async fn handle_with_host(
     }
 }
 
-#[cfg(unix)]
 type PaneResult = Result<Value, (WsErrorCode, String)>;
 
-#[cfg(unix)]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalServersPayload {}
+
+/// How long one start-page probe answers repeat requests, so a client asking
+/// in a loop cannot turn the server into a loopback port scanner.
+const LOCAL_SERVERS_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The desktop start page's probe (`commands::browser`): same ports, both
+/// loopback families, same labels. Writers only, like `browser_tab_open`;
+/// one probe at a time, cached for [`LOCAL_SERVERS_TTL`].
+async fn local_servers(
+    payload: Result<LocalServersPayload, (WsErrorCode, String)>,
+    env: &HandlerEnv,
+) -> PaneResult {
+    static CACHE: tokio::sync::Mutex<Option<(std::time::Instant, Value)>> =
+        tokio::sync::Mutex::const_new(None);
+    payload?;
+    if !caller_principal(env).as_deref().is_some_and(is_write_auth_class) {
+        return Err((
+            WsErrorCode::Forbidden,
+            "browser requires authenticated write access".into(),
+        ));
+    }
+    let mut cache = CACHE.lock().await;
+    if let Some((at, servers)) = cache.as_ref() {
+        if at.elapsed() < LOCAL_SERVERS_TTL {
+            return Ok(servers.clone());
+        }
+    }
+    let servers = json!({ "servers": crate::commands::browser::list_local_dev_servers().await });
+    *cache = Some((std::time::Instant::now(), servers.clone()));
+    Ok(servers)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CheckPortPayload {
+    port: u16,
+}
+
+/// How many loopback connects a writer may start per window. The offline
+/// page asks one port every 2 seconds. A faster stream would scan this machine.
+const PORT_PROBE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+const PORT_PROBE_MAX: usize = 20;
+
+fn port_probe_allowed() -> bool {
+    use std::collections::VecDeque;
+    use std::time::Instant;
+    struct Gate {
+        hits: VecDeque<Instant>,
+    }
+    static GATE: std::sync::Mutex<Gate> = std::sync::Mutex::new(Gate { hits: VecDeque::new() });
+    let mut gate = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    while gate.hits.front().is_some_and(|at| now.duration_since(*at) > PORT_PROBE_WINDOW) {
+        gate.hits.pop_front();
+    }
+    if gate.hits.len() >= PORT_PROBE_MAX {
+        return false;
+    }
+    gate.hits.push_back(now);
+    true
+}
+
+/// One loopback connect, the desktop `browser_check_local_port` command.
+/// Writers only. The reply is `{ listening }` and never names a URL.
+async fn check_local_port(
+    payload: Result<CheckPortPayload, (WsErrorCode, String)>,
+    env: &HandlerEnv,
+) -> PaneResult {
+    let payload = payload?;
+    if !caller_principal(env).as_deref().is_some_and(is_write_auth_class) {
+        return Err((
+            WsErrorCode::Forbidden,
+            "browser requires authenticated write access".into(),
+        ));
+    }
+    if !port_probe_allowed() {
+        log::warn!("[browser] local port probe refused: rate limit");
+        return Err((WsErrorCode::RateLimited, "too many local port probes".into()));
+    }
+    let listening = crate::commands::browser::is_local_port_listening(payload.port).await;
+    log::info!("[browser] local port probe finished: listening={listening}");
+    Ok(json!({ "listening": listening }))
+}
+
 fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, (WsErrorCode, String)> {
     // The serde message can quote the payload (a URL, typed text), so it
     // never reaches the client or the log.
@@ -223,13 +324,11 @@ fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, (WsErrorC
 
 /// Server-verified auth class. Client-chosen deviceId is display/routing data,
 /// never a credential. All holders of this host's token are one user.
-#[cfg(unix)]
 fn caller_principal(env: &HandlerEnv) -> Option<String> {
     env.browser_principal.get().cloned()
 }
 
 /// The persisted project id of `session_id`, when session persistence knows it.
-#[cfg(unix)]
 fn persisted_session_project(env: &HandlerEnv, session_id: &str) -> Option<String> {
     env.relay
         .persistence()
@@ -240,7 +339,6 @@ fn persisted_session_project(env: &HandlerEnv, session_id: &str) -> Option<Strin
 /// Resolve the stable owner of `tab_id`: user tabs record their owner on
 /// `BrowserHost` at open time; live agent tabs resolve through the core
 /// `TabRegistry` with the same live-agent check as `core/tabs.rs:595-605`.
-#[cfg(unix)]
 fn resolve_owner(host: &BrowserHost, tab_id: &str) -> Option<TabOwner> {
     if let Some(owner) = host.tab_owner(tab_id) {
         return Some(owner);
@@ -253,7 +351,6 @@ fn resolve_owner(host: &BrowserHost, tab_id: &str) -> Option<TabOwner> {
     ))
 }
 
-#[cfg(unix)]
 fn authorize_tab(
     host: &BrowserHost,
     tab_id: &str,
@@ -309,7 +406,6 @@ fn authorize_tab(
 /// (`BrowserControls`: `agentControlled && !agentStopped`), and only then
 /// lets the user navigate, type or answer the page; the server enforces
 /// the same rule so a client cannot skip it.
-#[cfg(unix)]
 fn refuse_agent_drive(host: &BrowserHost, tab_id: &str) -> Result<(), (WsErrorCode, String)> {
     if host.tab_owner(tab_id).is_some() {
         return Ok(());
@@ -325,7 +421,6 @@ fn refuse_agent_drive(host: &BrowserHost, tab_id: &str) -> Result<(), (WsErrorCo
 
 /// [`known_tab`] for requests that drive the page (navigation, input,
 /// history, zoom, find, editing clipboard actions, dialogs, uploads).
-#[cfg(unix)]
 fn drivable_tab(
     host: &BrowserHost,
     tab_id: &str,
@@ -338,7 +433,6 @@ fn drivable_tab(
     known_tab(host, tab_id, claimed_session, claimed_project, env)
 }
 
-#[cfg(unix)]
 fn known_tab(
     host: &BrowserHost,
     tab_id: &str,
@@ -356,7 +450,6 @@ fn known_tab(
     Ok(tabs)
 }
 
-#[cfg(unix)]
 async fn open(
     host: &Arc<BrowserHost>,
     payload: Result<OpenPayload, (WsErrorCode, String)>,
@@ -432,7 +525,6 @@ async fn open(
     Ok(json!({ "tabId": label, "tab": view }))
 }
 
-#[cfg(unix)]
 fn attach(
     host: &Arc<BrowserHost>,
     payload: Result<TabPayload, (WsErrorCode, String)>,
@@ -460,7 +552,6 @@ fn attach(
     })
 }
 
-#[cfg(unix)]
 async fn close(
     host: &Arc<BrowserHost>,
     payload: Result<TabPayload, (WsErrorCode, String)>,
@@ -481,7 +572,6 @@ async fn close(
     Ok(json!({}))
 }
 
-#[cfg(unix)]
 async fn navigate(
     host: &Arc<BrowserHost>,
     payload: Result<NavigatePayload, (WsErrorCode, String)>,
@@ -516,7 +606,6 @@ async fn navigate(
     Ok(json!({}))
 }
 
-#[cfg(unix)]
 async fn resize(
     host: &Arc<BrowserHost>,
     payload: Result<ResizePayload, (WsErrorCode, String)>,
@@ -545,7 +634,31 @@ async fn resize(
     Ok(json!({}))
 }
 
-#[cfg(unix)]
+async fn console(
+    host: &Arc<BrowserHost>,
+    payload: Result<ConsolePayload, (WsErrorCode, String)>,
+    env: &HandlerEnv,
+) -> PaneResult {
+    let payload = payload?;
+    authorize_tab(
+        host,
+        &payload.tab_id,
+        payload.session_id.as_deref(),
+        payload.project_id.as_deref(),
+        env,
+    )?;
+    let limit = usize::try_from(payload.limit.unwrap_or(50)).unwrap_or(200).clamp(1, 200);
+    let page = crate::browser_automation::tab_console(&payload.tab_id, payload.cursor, limit)
+        .await
+        .map_err(|e| (WsErrorCode::NotFound, e))?;
+    Ok(json!({
+        "entries": page.entries,
+        "cursor": page.cursor,
+        "more": page.more,
+        "dropped": page.dropped,
+    }))
+}
+
 async fn input(
     host: &Arc<BrowserHost>,
     payload: Result<InputPayload, (WsErrorCode, String)>,
@@ -576,7 +689,6 @@ async fn input(
 
 /// `watch browser_screencast <tabId>`: only for a connection a write-gated pane
 /// request granted the tab, and still matching the tab's stable owner.
-#[cfg(unix)]
 pub(super) fn screencast_watch_allowed(
     id: &str,
     scope: &str,
@@ -592,7 +704,6 @@ pub(super) fn screencast_watch_allowed(
     screencast_watch_allowed_with_host(id, scope, env, host)
 }
 
-#[cfg(unix)]
 fn screencast_watch_allowed_with_host(
     id: &str,
     scope: &str,
@@ -620,6 +731,6 @@ fn screencast_watch_allowed_with_host(
     Ok(host)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "browser_pane_security_tests.rs"]
 mod security_tests;

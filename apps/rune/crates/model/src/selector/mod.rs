@@ -171,3 +171,27 @@ pub fn capability_summary(capabilities: Option<&Value>) -> Option<String> {
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
+
+/// What a screen reader hears while the search box has focus (`SelectorPanelV2`'s
+/// `selector-search-announce`): `Enter picks <row>` for the highlighted search result, in the
+/// row's accessible name; none outside a search or with no result there.
+#[must_use]
+pub fn search_announcement(projection: &PanelProjection, highlight: usize) -> Option<String> {
+    let PanelView::Search { own, others, agents, .. } = &projection.view else { return None };
+    let agent_name = |cid: &str| {
+        let all = &projection.all_tabs;
+        all.iter()
+            .find(|t| t.config_id == cid)
+            .or_else(|| all.iter().find(|t| agent_tab_selected(t, Some(cid))))
+            .map(|t| t.name.clone())
+    };
+    let name = if let Some(model) = own.get(highlight) {
+        row_accessible_name(&model.name, None)
+    } else if let Some(hit) = others.get(highlight - own.len()) {
+        row_accessible_name(&hit.model.name, agent_name(&hit.config_id).as_deref())
+    } else {
+        agents.get(highlight - own.len() - others.len())?.name.clone()
+    };
+    let name = crate::js_trim(&name);
+    (!name.is_empty()).then(|| format!("Enter picks {name}"))
+}

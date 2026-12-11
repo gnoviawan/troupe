@@ -1,3 +1,4 @@
+use client::Config;
 use client::http::HttpError;
 use model::setup::{AuthGate, Submit};
 use rune::{Env, Runtime};
@@ -132,54 +133,25 @@ fn the_token_screen_and_the_wizard_draw_in_place_of_the_shell() {
     assert!(!crate::tests::present(&rt, "shell-rail"));
 }
 
-mod hash {
-    use crate::first_run::{HashStep, hash_step};
-
-    /// One settled frame of the router with the page at `hash` while the app's route shows
-    /// `route`; `None` for a frame whose page is still on an overlay's entry.
-    fn frame(seen: &mut Option<String>, hash: &str, route: &str, settled: bool) -> HashStep {
-        hash_step(seen, hash, settled, route)
-    }
-
-    #[test]
-    fn a_route_changed_while_a_dialog_closes_is_not_undone_by_the_stale_entry() {
-        let mut seen = None;
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/snapshots", true), HashStep::Stay);
-        // The restore dialog is open: its entry carries the page's hash.
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/snapshots", false), HashStep::Stay);
-        // Restore closes it and returns to the workspace in one frame; the back step has not
-        // landed yet, then lands on the entry before the dialog, still at #/snapshots.
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/", false), HashStep::Stay);
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/", true), HashStep::Write);
-        assert_eq!(frame(&mut seen, "#/", "#/", true), HashStep::Stay);
-    }
-
-    #[test]
-    fn the_drawers_routes_hold_from_either_hash() {
-        // Snapshots from the drawer while the page is at #/.
-        let mut seen = Some("#/".to_owned());
-        assert_eq!(frame(&mut seen, "#/", "#/snapshots", false), HashStep::Stay);
-        assert_eq!(frame(&mut seen, "#/", "#/snapshots", true), HashStep::Write);
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/snapshots", true), HashStep::Stay);
-        // A project picked in the drawer on the snapshots page goes back to the workspace.
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/", false), HashStep::Stay);
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/", true), HashStep::Write);
-        assert_eq!(frame(&mut seen, "#/", "#/", true), HashStep::Stay);
-    }
-
-    #[test]
-    fn a_hash_the_user_types_moves_the_route() {
-        let mut seen = None;
-        assert_eq!(frame(&mut seen, "#/", "#/", true), HashStep::Stay);
-        assert_eq!(frame(&mut seen, "#/snapshots", "#/", true), HashStep::Follow("#/snapshots".into()));
-    }
-
-    #[test]
-    fn a_token_landing_mid_session_is_taken_and_taken_off_the_url() {
-        let mut seen = Some("#/".to_owned());
-        assert_eq!(frame(&mut seen, "#token=a%2Bb", "#/", true), HashStep::Token("a+b".into()));
-        assert_eq!(seen.as_deref(), Some("#/"));
-    }
+/// The first-run screens return before the shell's overlays, so they draw the text field
+/// menu themselves: a right-click on the token field opens it there.
+#[test]
+fn a_right_click_on_the_token_field_opens_the_text_field_menu() {
+    ui::overlay::text_menu::close();
+    let mut s = web();
+    s.first_run.gate = Gate::Ok;
+    s.first_run.auth = AuthGate::Unauthorized;
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("access-token").expect("the token field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let menu = format!("{}-menu", ui::overlay::text_menu::MENU);
+    assert!(crate::tests::present(&rt, &menu), "the menu draws over the token screen");
+    ui::overlay::text_menu::close();
 }
 
 #[test]
@@ -225,4 +197,230 @@ fn the_project_steps_choices_open_the_new_project_modal_over_onboarding() {
     assert!(rt.state.overlays.is_open(crate::rail::NEW_PROJECT));
     assert!(crate::tests::present(&rt, "new-project-dialog"), "the modal draws over the onboarding screen");
     assert!(crate::tests::present(&rt, "onboarding-project"));
+}
+
+
+fn writable_status() -> serde_json::Value {
+    json!({ "defaults": { "host": "0.0.0.0", "port": 8080, "sessionsDir": "/s", "projectsFile": "/p.json", "allowRemoteWrites": true, "updateChannel": "stable", "updateIntervalSecs": 21600 } })
+}
+
+fn loaded_writable_wizard(policy: Option<&str>) -> State {
+    let mut s = web();
+    s.first_run.remote_policy = policy.map(str::to_owned);
+    s.first_run_replied(Ask::Status, Ok(writable_status()));
+    assert!(s.first_run.wizard.answers.is_some());
+    s
+}
+
+fn validate_body(s: &mut State) -> serde_json::Value {
+    s.submit_wizard();
+    s.first_run
+        .sent
+        .iter()
+        .find(|(ask, _)| *ask == Ask::Validate)
+        .and_then(|(_, request)| request.body.clone())
+        .expect("the wizard validation payload")
+}
+
+#[test]
+fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
+    let mut off = loaded_writable_wizard(Some("off"));
+    let answers = off.first_run.wizard.answers.as_ref().expect("off answers");
+    assert_eq!(answers.host, "127.0.0.1");
+    assert!(!answers.allow_remote_writes);
+    assert_eq!(
+        validate_body(&mut off),
+        json!({
+            "host": "127.0.0.1",
+            "port": 8080,
+            "sessionsDir": "/s",
+            "projectsFile": "/p.json",
+            "allowRemoteWrites": false,
+            "updateChannel": "stable",
+            "updateIntervalSecs": 21600
+        })
+    );
+
+    let mut view_only = loaded_writable_wizard(Some("view-only"));
+    let answers = view_only.first_run.wizard.answers.as_ref().expect("view-only answers");
+    assert_eq!(answers.host, "0.0.0.0");
+    assert!(!answers.allow_remote_writes);
+    assert_eq!(
+        validate_body(&mut view_only),
+        json!({
+            "host": "0.0.0.0",
+            "port": 8080,
+            "sessionsDir": "/s",
+            "projectsFile": "/p.json",
+            "allowRemoteWrites": false,
+            "updateChannel": "stable",
+            "updateIntervalSecs": 21600
+        })
+    );
+
+    let mut unresolved = loaded_writable_wizard(None);
+    let answers = unresolved.first_run.wizard.answers.as_ref().expect("unresolved answers");
+    assert_eq!(answers.host, "0.0.0.0");
+    assert!(answers.allow_remote_writes);
+    assert_eq!(
+        validate_body(&mut unresolved),
+        json!({
+            "host": "0.0.0.0",
+            "port": 8080,
+            "sessionsDir": "/s",
+            "projectsFile": "/p.json",
+            "allowRemoteWrites": true,
+            "updateChannel": "stable",
+            "updateIntervalSecs": 21600
+        })
+    );
+}
+
+#[test]
+fn a_later_confirmed_policy_coerces_already_loaded_answers() {
+    let mut s = loaded_writable_wizard(None);
+    assert!(s.first_run.wizard.answers.as_ref().is_some_and(|a| a.allow_remote_writes));
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })));
+    let answers = s.first_run.wizard.answers.as_ref().expect("answers");
+    assert_eq!(answers.host, "0.0.0.0");
+    assert!(!answers.allow_remote_writes);
+}
+
+#[test]
+fn administrator_remote_policy_states() {
+    let mut s = web();
+    assert!(!s.remote_controls_allowed());
+    assert!(!s.remote_writes_allowed());
+    assert_eq!(s.remote_policy_message(), "");
+    for (policy, controls, writes, message) in [
+        ("off", false, false, "Turned off by your administrator"),
+        ("view-only", true, false, "Limited to view-only by your administrator"),
+        ("unrestricted", true, true, ""),
+    ] {
+        s.first_run_replied(Ask::Health, Ok(json!({"status":"ok", "remotePolicy":policy})));
+        assert_eq!(s.remote_controls_allowed(), controls);
+        assert_eq!(s.remote_writes_allowed(), writes);
+        assert_eq!(s.remote_policy_message(), message);
+    }
+}
+
+
+#[test]
+fn health_recovery_keeps_the_startup_connection() {
+    let mut s = State::default();
+    s.first_run_start(
+        Config {
+            base_url: "http://127.0.0.1:9".into(),
+            token: Some("boot-token".into()),
+            device_id: "device".into(),
+            client_instance_id: "client".into(),
+            seed: 0,
+            host_local: None,
+            device: None,
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    let projects = |s: &State| asked(s).iter().filter(|ask| **ask == Ask::Projects { submitted: false }).count();
+    assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
+    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
+    assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
+    let projects_before_recovery = projects(&s);
+    s.first_run_tick(30.0);
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "remotePolicy": "view-only", "allowRemoteWrites": false })));
+    assert_eq!(projects(&s), projects_before_recovery, "health recovery does not repeat the boot probe");
+    assert_eq!(s.first_run.connect_attempts, 1, "health recovery does not replace the live startup link");
+    assert_eq!(s.first_run.remote_policy.as_deref(), Some("view-only"));
+    assert_eq!(s.first_run.writes, model::setup::Writes::Refused);
+}
+
+#[test]
+fn failed_health_retries_preserve_the_live_startup_connection() {
+    let mut s = State::default();
+    s.first_run_start(
+        Config {
+            base_url: "http://127.0.0.1:9".into(),
+            token: Some("boot-token".into()),
+            device_id: "device".into(),
+            client_instance_id: "client".into(),
+            seed: 0,
+            host_local: None,
+            device: None,
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    let projects = |s: &State| asked(s).iter().filter(|ask| **ask == Ask::Projects { submitted: false }).count();
+    assert_eq!(projects(&s), 1, "the startup timeout probes the token once");
+    s.first_run_replied(Ask::Projects { submitted: false }, Err(HttpError::Network("down".into())));
+    assert_eq!(s.first_run.connect_attempts, 1, "the shell opened its one startup link");
+    s.status = client::link::Status::Live;
+    let auth = s.first_run.auth;
+    for now in [30.0, 60.0, 90.0] {
+        s.first_run_tick(now);
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+        assert_eq!(projects(&s), 1);
+        assert_eq!(s.first_run.auth, auth);
+        assert_eq!(s.first_run.connect_attempts, 1);
+        assert_eq!(s.status, client::link::Status::Live);
+    }
+}
+
+#[test]
+fn policy_retry_resolves_after_startup_timeout() {
+    let mut s = web();
+    for _ in 0..5 {
+        s.first_run_replied(Ask::Health, Err(HttpError::Network("down".into())));
+    }
+    assert!(!s.remote_controls_allowed());
+    assert!(!s.remote_writes_allowed());
+    assert_eq!(s.remote_policy_message(), "");
+    let health_requests = asked(&s).iter().filter(|ask| **ask == Ask::Health).count();
+    s.first_run_tick(29.0);
+    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests);
+    s.first_run_tick(30.0);
+    assert_eq!(asked(&s).iter().filter(|ask| **ask == Ask::Health).count(), health_requests + 1);
+    s.first_run_replied(Ask::Health, Ok(json!({"status":"ok"})));
+    assert!(s.remote_controls_allowed());
+    assert!(s.remote_writes_allowed());
+}
+
+#[test]
+fn health_records_whether_the_host_is_a_standalone_server() {
+    let mut s = web();
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok", "standaloneServer": true })));
+    assert!(s.first_run.standalone_server);
+    s.first_run_replied(Ask::Health, Ok(json!({ "status": "ok" })));
+    assert!(!s.first_run.standalone_server);
+}
+
+/// A right-click on a field with an error keeps the error; typing in it clears it.
+#[test]
+fn a_right_click_on_the_port_keeps_its_error_and_typing_clears_it() {
+    ui::overlay::text_menu::close();
+    let mut s = web();
+    s.first_run_replied(Ask::Health, Ok(json!({ "setupRequired": true })));
+    s.first_run_replied(Ask::Status, Ok(defaults()));
+    s.first_run.wizard.port = rune::TextEdit::new("70000");
+    s.submit_wizard();
+    assert!(s.first_run.wizard.errors.contains_key("port"));
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let (x, y) = rt.find("setup-port").expect("the port field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    assert!(rt.state.first_run.wizard.errors.contains_key("port"), "opening the menu keeps the error");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.064);
+    rt.key(rune::KeyEvent { key: rune::Key::Text("1".into()), mods: rune::Mods::default() });
+    rt.frame(0.080);
+    assert!(!rt.state.first_run.wizard.errors.contains_key("port"), "a change clears it");
+    ui::overlay::text_menu::close();
 }

@@ -3,6 +3,7 @@
 //! #1964, which the launcher's `AgentUpdateCta` starts too. The rules are
 //! `model::settings::agents`; this module sends what they ask for and draws the page.
 
+use ui::overlay::FieldMenu as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{SupportedEntry, resolve_catalog_entries};
@@ -26,11 +27,14 @@ const FIRST_CHECK_DELAY_S: f64 = 5.0;
 
 /// A change this page wrote to `acp/agents`, settled by the write's answer.
 #[derive(Clone, Debug, PartialEq)]
-enum Save {
+pub(crate) enum Save {
     Update(String),
+    Custom { name: String },
     Path { id: String, name: String },
     Clear { id: String, name: String },
     Remove { id: String, name: String },
+    /// Onboarding saved a catalog-only agent: before its sign-in, or as the pick it lands on.
+    Onboarding { name: String, sign_in: bool },
 }
 
 #[derive(Default)]
@@ -65,6 +69,13 @@ pub enum AgentsCall {
     /// The registry opt-in an update's click carries, by config.
     OptIn(String),
     Install(String),
+    /// An install from onboarding's agents step, by agent id.
+    Onboarding(String),
+}
+
+/// `upsertAgentConfig` for the custom-agent dialog's append-or-replace write.
+pub(crate) fn upsert_for_dialog(existing: &[Value], value: Value) -> Vec<Value> {
+    rules::upsert(existing, value)
 }
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -77,7 +88,7 @@ impl State {
         resolve_catalog_entries(self.composer.selector.acp_catalog.as_ref(), &self.stored_configs())
     }
 
-    fn raw_agents(&self) -> Vec<Value> {
+    pub(crate) fn raw_agents(&self) -> Vec<Value> {
         self.composer.agents.iter().map(|a| a.raw.clone()).collect()
     }
 
@@ -142,6 +153,7 @@ impl State {
                 let step = self.agents_ui.updates.opted_in(&config_id, result);
                 self.agents_run(step);
             }
+            AgentsCall::Onboarding(agent_id) => self.onboarding_installed(&agent_id, result),
             AgentsCall::Install(config_id) => {
                 let result = result.map_err(|e| e.message);
                 let step = self.agents_ui.updates.installed(&config_id, result);
@@ -264,7 +276,7 @@ impl State {
 
     // ----- saved configs -----
 
-    fn agents_save(&mut self, save: Save, next: Vec<Value>) {
+    pub(crate) fn agents_save(&mut self, save: Save, next: Vec<Value>) {
         if !self.shared_read(Shared::AcpAgents) {
             return self.agents_settle(save, Err("The agent list was not read yet.".to_owned()));
         }
@@ -294,7 +306,28 @@ impl State {
     }
 
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {
+        if let Save::Onboarding { name, sign_in } = &save {
+            // `AgentSetupRow` toasts a sign-in that could not start; `landOnboarding` only logs.
+            if let Err(message) = &result {
+                log::warn!("[onboarding] Saving the chosen agent failed");
+                if *sign_in {
+                    self.toasts.push(self.now, ToastKind::Error, format!("Could not start sign-in: {message}"), None);
+                }
+            } else {
+                log::info!("[onboarding] Saved {name}");
+            }
+            self.onboarding_saved(&result);
+            return;
+        }
+        if let Save::Custom { name } = &save {
+            if result.is_ok() {
+                self.toasts.push(self.now, ToastKind::Success, format!("Agent \"{name}\" saved"), None);
+            }
+            self.custom_agent_saved(result);
+            return;
+        }
         let (ok, failed): (Option<String>, Option<String>) = match (&save, &result) {
+            (Save::Custom { .. } | Save::Onboarding { .. }, _) => unreachable!("settled above"),
             (Save::Update(id), _) => {
                 let step = self.agents_ui.updates.saved(id, result.clone());
                 self.agents_run(step);
@@ -307,7 +340,7 @@ impl State {
         };
         let id = match &save {
             Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => id.clone(),
-            Save::Update(_) => unreachable!("settled above"),
+            Save::Update(_) | Save::Custom { .. } | Save::Onboarding { .. } => unreachable!("settled above"),
         };
         self.agents_ui.busy.remove(&id);
         if result.is_ok() {
@@ -422,6 +455,13 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .build(t)
         .key("check-updates")
         .on_press(|s: &mut State| s.agents_check(CheckReason::Manual));
+    let add = Button::new("Add custom agent")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .icon(glyph("Plus"))
+        .build(t)
+        .key("add-custom-agent")
+        .on_press(|s: &mut State| s.custom_agent_open());
     let meta = ui.registry.last_checked_at.as_deref().map(crate::mcp_catalog::local_time).and_then(|at| ui.registry.meta(&at));
     let entries = s.agent_entries();
     let drift = s.agents_drift(&entries);
@@ -433,7 +473,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         "Filter agents",
         "Filter agents",
         phone,
-        |e| e.on_edit(|s: &mut State| &mut s.agents_ui.filter),
+        |e| e.on_edit_menu(|s: &mut State| &mut s.agents_ui.filter),
         |e| e.on_press(|s: &mut State| s.agents_ui.filter = TextEdit::new("")),
     );
     let mut content = vec![field];
@@ -479,7 +519,8 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .on_confirm(move |s: &mut State| s.agents_delete(&id, &name, true))
         .build(t, layer);
     }
-    described(t, "settings-available-agents", "Available agents", "Installed coding agents and registry updates.", vec![check], content)
+    crate::settings_agents_custom::build(s, t, layer);
+    described(t, "settings-available-agents", "Available agents", "Installed coding agents and registry updates.", vec![add, check], content)
 }
 
 fn small(words: String, color: rune::Color, key: &str) -> El {
@@ -554,7 +595,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
             .icon(glyph("Clipboard"))
             .build(t)
             .key("copy-json")
-            .on_press_tx(move |s: &mut State, tx| s.agents_copy_json(&copy_id, tx));
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.agents_copy_json(&copy_id, tx));
         let remove = Button::new("Remove")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Sm)
@@ -590,9 +631,10 @@ fn path_editor(s: &State, t: &'static Tokens, entry: &SupportedEntry, phone: boo
         .placeholder("Path to ACP binary")
         .disabled(saving)
         .build(t)
-        .key("path-input")
+        // Unique per agent, so the text field menu refocuses this agent's field.
+        .key(format!("path-input-{id}"))
         .h(if phone { 44.0 } else { 28.0 })
-        .on_edit(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
+        .on_edit_menu(move |s: &mut State| s.agents_ui.paths.entry(lens_id.clone()).or_insert_with(|| TextEdit::new(&command)));
     let empty = edit.text.trim().is_empty();
     let entry_id = entry.id.clone();
     let save = Button::new("Save path")

@@ -2,7 +2,11 @@
 //! `list_persisted_sessions` reply, newest first, read again on every
 //! `chat_history` watch frame.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 /// One persisted chat (`PersistedSessionSummary`, the fields the lists show).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -37,27 +41,67 @@ pub struct Chat {
     pub worktree_path: Option<String>,
     #[serde(default)]
     pub worktree_branch: Option<String>,
+    /// The parent chat whose agent started this one, when it is a sub-agent chat.
+    #[serde(default)]
+    pub started_by: Option<String>,
+    /// The session this one continues after an in-chat agent switch.
+    #[serde(default)]
+    pub continued_from: Option<String>,
+    /// The older sessions of a switched conversation this row stands for, oldest first
+    /// ([`fold_chains`]); empty on a listed row.
+    #[serde(skip)]
+    pub absorbed: Vec<String>,
 }
 
+/// The project id the host files quick and older chats under (`UNASSIGNED_PROJECT_ID`).
+pub const UNASSIGNED_PROJECT: &str = "__unassigned__";
+
+/// The title a listed chat reads with before anyone names it (`UNTITLED_HOST_TITLE`).
+pub const UNTITLED_HOST_TITLE: &str = "Untitled Chat";
+
 fn untitled() -> String {
-    "Untitled Chat".to_owned()
+    UNTITLED_HOST_TITLE.to_owned()
 }
 
 fn null_as_untitled<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    Option::<String>::deserialize(d).map(|title| title.unwrap_or_else(|| "Untitled Chat".to_owned()))
+    Option::<String>::deserialize(d).map(|title| title.unwrap_or_else(untitled))
 }
 
 impl Chat {
-    /// A chat with no project is a quick chat.
+    /// A quick chat is one the host stamped `kind: "quick"` (`quickSessions`). The host
+    /// files it under the `__unassigned__` project sentinel, so the project id does not
+    /// decide it; a legacy unassigned chat with no `kind` is not a quick chat.
     #[must_use]
     pub fn is_quick(&self) -> bool {
-        self.project_id.as_deref().is_none_or(str::is_empty)
+        self.kind.as_deref() == Some("quick")
     }
 
-    /// The title a row shows; an untitled chat reads "New chat".
+    /// The chat's project; the host's unassigned sentinel (a quick or older chat) and an empty
+    /// id name none (`chatProjectId`).
+    #[must_use]
+    pub fn project(&self) -> Option<&str> {
+        self.project_id.as_deref().filter(|p| !p.is_empty() && *p != UNASSIGNED_PROJECT)
+    }
+
+    /// The title someone or the agent gave this chat: None while it is empty or still the
+    /// untitled placeholder, so a caller can fall back to the agent's name.
+    #[must_use]
+    pub fn named_title(&self) -> Option<&str> {
+        let title = crate::js_trim(&self.title);
+        (!title.is_empty() && title != UNTITLED_HOST_TITLE).then_some(self.title.as_str())
+    }
+
+    /// Whether this row is the chat `session_id`: its own session or one it absorbed
+    /// (`isOpenChatCard`).
+    #[must_use]
+    pub fn shows(&self, session_id: &str) -> bool {
+        self.session_id == session_id || self.absorbed.iter().any(|id| id == session_id)
+    }
+
+    /// The title a row shows; an untitled chat (blank by `String.trim`) reads "New chat".
     #[must_use]
     pub fn label(&self) -> &str {
-        if self.title.trim().is_empty() {
+        if crate::js_trim(&self.title).is_empty() {
             "New chat"
         } else {
             &self.title
@@ -104,6 +148,51 @@ impl Chats {
     pub fn remove(&mut self, session_id: &str) {
         self.list.retain(|c| c.session_id != session_id);
     }
+}
+
+/// `UNTITLED_PATTERN`: the host's placeholder title, numbered or not.
+fn untitled_title(title: &str) -> bool {
+    let title = crate::js_trim(title);
+    title.strip_prefix(UNTITLED_HOST_TITLE).is_some_and(|rest| {
+        rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// `foldEntries` over listed chats: a switched conversation is one row, its newest session,
+/// with the chain's newest real title, oldest creation and newest activity, and `absorbed`
+/// naming the older sessions. `edge` is a chat's `continuedFrom`. Rows come newest activity
+/// first, the id breaking a tie.
+#[must_use]
+pub fn fold_chains<'a>(chats: Vec<&'a Chat>, edge: impl Fn(&Chat) -> Option<String>) -> Vec<Cow<'a, Chat>> {
+    let by_id: BTreeMap<&str, &Chat> = chats.iter().map(|c| (c.session_id.as_str(), *c)).collect();
+    let entries: Vec<crate::acp::types::Object> = chats
+        .iter()
+        .filter_map(|c| match json!({ "id": c.session_id, "continuedFrom": edge(c), "createdAt": c.created_at }) {
+            Value::Object(entry) => Some(entry),
+            _ => None,
+        })
+        .collect();
+    let mut rows: Vec<Cow<'a, Chat>> = crate::acp::fold_rows(&entries)
+        .into_iter()
+        .filter_map(|chain| {
+            let members: Vec<&Chat> = chain.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect();
+            let (&newest, older) = members.split_last()?;
+            if older.is_empty() {
+                return Some(Cow::Borrowed(newest));
+            }
+            let mut row = newest.clone();
+            if let Some(named) = members.iter().rev().find(|m| !untitled_title(&m.title)) {
+                row.title.clone_from(&named.title);
+            }
+            row.created_at = members.iter().map(|m| m.created_at).fold(f64::INFINITY, f64::min);
+            row.last_activity_at = members.iter().map(|m| m.last_activity_at).fold(f64::NEG_INFINITY, f64::max);
+            row.started_by = members.iter().find_map(|m| m.started_by.clone().filter(|p| !p.is_empty()));
+            row.absorbed = older.iter().map(|m| m.session_id.clone()).collect();
+            Some(Cow::Owned(row))
+        })
+        .collect();
+    rows.sort_by(|a, b| b.last_activity_at.total_cmp(&a.last_activity_at).then_with(|| a.session_id.cmp(&b.session_id)));
+    rows
 }
 
 #[cfg(test)]

@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use axum::{
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -51,6 +51,7 @@ use crate::onboard::OnboardAnswers;
 use crate::web::assets;
 use crate::web::config::BindMode;
 use crate::web::fs_api::IpcBody;
+use crate::web::host_policy;
 use crate::web::origin::{self, OriginPolicy};
 use crate::web::route_deadline;
 use crate::web::server_config_file::{
@@ -231,7 +232,7 @@ pub async fn serve(
         );
     }
     let app = router(state, allowed_origins);
-    axum::serve(listener, app.into_make_service())
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(super::shutdown_signal_future())
         .await?;
     tracing::info!(target: "termul::web::setup", "setup-mode server stopped");
@@ -251,6 +252,7 @@ async fn health_check() -> impl IntoResponse {
             case_insensitive_paths: PATHS_CASE_INSENSITIVE_BY_TARGET,
             setup_required: true,
             standalone_server: true,
+            remote_policy: host_policy::current().as_str(),
         }),
     )
 }
@@ -449,6 +451,28 @@ async fn setup_token_gate(
     request: Request,
     next: Next,
 ) -> Response {
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0)
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+    let proxied = crate::web::capabilities::names_a_proxy(request.headers());
+    if !host_policy::token_auth_allowed(peer, proxied) {
+        tracing::warn!(
+            target: "termul::web::setup",
+            path = %request.uri().path(),
+            "administrator policy refused remote setup authentication"
+        );
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "success": false,
+                "error": host_policy::ADMIN_OFF_MESSAGE,
+                "code": host_policy::REMOTE_POLICY_OFF_CODE,
+            })),
+        )
+            .into_response();
+    }
     match presented_setup_token(&request) {
         Some(presented) if gate.accepts(&presented) => next.run(request).await,
         _ => {
@@ -552,6 +576,7 @@ struct HealthBody {
     case_insensitive_paths: bool,
     setup_required: bool,
     standalone_server: bool,
+    remote_policy: &'static str,
 }
 
 /// `GET /setup/status` response body — `SetupStatusResponse`.

@@ -18,6 +18,8 @@ pub enum MenuEntry {
     Label(String),
     Item(Box<MenuItem>),
     Separator,
+    /// Content of the menu's own (a segmented control, a caption): drawn as given.
+    Custom(El),
 }
 
 /// One row. `checked` gives it the 32 px indicator lane (checkbox and radio rows).
@@ -26,6 +28,8 @@ pub struct MenuItem {
     icon: Option<&'static rune::Icon>,
     leading: Option<El>,
     shortcut: Option<String>,
+    /// A trailing word a reader hears. A keyboard chord stays in `shortcut` and out of the tree.
+    badge: Option<String>,
     checked: Option<bool>,
     switch: Option<bool>,
     destructive: bool,
@@ -42,6 +46,7 @@ impl MenuItem {
             icon: None,
             leading: None,
             shortcut: None,
+            badge: None,
             checked: None,
             switch: None,
             destructive: false,
@@ -68,6 +73,12 @@ impl MenuItem {
     }
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// A muted word at the row end that stays in the accessibility tree, such as "Default".
+    /// A keyboard chord uses [`shortcut`](Self::shortcut), which is hidden as a duplicate.
+    pub fn badge(mut self, s: impl Into<String>) -> Self {
+        self.badge = Some(s.into());
         self
     }
     /// A checkbox or radio row: the tick shows when `on`.
@@ -100,7 +111,7 @@ impl MenuItem {
     }
     /// `on_select` with the frame's `Tx`, for a row that copies or moves focus.
     pub fn on_select_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut rune::Tx) + 'static) -> Self {
-        self.select = Some(Box::new(move |e: El| e.on_press_tx(f)));
+        self.select = Some(Box::new(move |e: El| e.on_press(f)));
         self
     }
 
@@ -109,10 +120,16 @@ impl MenuItem {
         let ink = if self.destructive { c.destructive } else { c.foreground };
         let role = if self.checked.is_some() || self.switch.is_some() { "menuitemcheckbox" } else { "menuitem" };
         let lane = self.checked.is_some();
+        // The web mirror names a menu row from this label and drops the words inside it.
+        // A badge has to be part of the name, or a reader never hears it.
+        let name = match &self.badge {
+            Some(badge) => format!("{} {}", self.label, badge),
+            None => self.label.clone(),
+        };
         let mut e = row()
             .key(key.clone())
             .role(role)
-            .label(self.label.clone())
+            .label(name)
             .min_h(32.0)
             .pt(6.0)
             .pb(6.0)
@@ -149,6 +166,9 @@ impl MenuItem {
         if let Some(s) = self.shortcut {
             e = e.child(text(s).key("shortcut").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0).a11y_hidden());
         }
+        if let Some(s) = self.badge {
+            e = e.child(text(s).key("badge").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0));
+        }
         if let Some(sub) = self.submenu {
             let chevron = theme::icons::named("ChevronRight").expect("bundled icon");
             e = e.expanded(sub.open).child(row().key("chevron").pl(16.0).a11y_hidden().child(icon(chevron, 14.0).color(c.muted_foreground)));
@@ -182,6 +202,7 @@ pub struct Menu {
     open: bool,
     placement: Placement,
     width: Option<f32>,
+    min_width: f32,
     at: Option<PointerPress>,
     name: Option<String>,
     close: Option<Close>,
@@ -195,6 +216,7 @@ impl Menu {
             open: false,
             placement: Placement::BottomStart,
             width: None,
+            min_width: 128.0,
             at: None,
             name: None,
             close: None,
@@ -218,6 +240,11 @@ impl Menu {
         self.entries.push(MenuEntry::Separator);
         self
     }
+    /// Content that is not a row, such as `OutlineDepthMenu`'s heading-level track.
+    pub fn custom(mut self, e: El) -> Self {
+        self.entries.push(MenuEntry::Custom(e));
+        self
+    }
     pub fn open(mut self, o: bool) -> Self {
         self.open = o;
         self
@@ -226,9 +253,14 @@ impl Menu {
         self.placement = p;
         self
     }
-    /// A fixed width (`w-56`); otherwise the rows set it, 128 at least.
+    /// A fixed width (`w-56`); otherwise the rows set it, `min_width` at least.
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+    /// The rows' minimum width (`min-w-56` is 224).
+    pub fn min_width(mut self, w: f32) -> Self {
+        self.min_width = w;
         self
     }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
@@ -249,7 +281,7 @@ impl Menu {
             .key(format!("{key}-menu"))
             .role("menu")
             .focus_group()
-            .min_w(128.0)
+            .min_w(self.min_width)
             .padding(5.0)
             .items_stretch();
         if let Some(w) = self.width {
@@ -265,11 +297,12 @@ impl Menu {
                     .child(text(l).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground)),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => item.build(t, format!("{key}-item{i}"), layer),
+                MenuEntry::Custom(e) => e,
             });
         }
         let frame = popover_surface(t, frame, 12.0);
         match self.close {
-            Some(close) => close.modal(frame),
+            Some(close) => close.surface(frame),
             None => frame,
         }
     }
@@ -296,5 +329,18 @@ impl Menu {
         layer.push(anchor(surface, &anchor_to, placement, gap));
         layer.extend(subs);
         trigger
+    }
+
+    /// The open surface anchored to an element another view already drew (a menu whose state
+    /// lives above the trigger's view). Escape and a press outside close it through `on_close`.
+    pub fn overlay(self, t: &Tokens, layer: &mut Vec<El>, anchor_to: &str) {
+        if !self.open {
+            return;
+        }
+        let placement = self.placement;
+        let mut subs = Vec::new();
+        let surface = self.surface(t, &mut subs).focus_return(anchor_to);
+        layer.push(anchor(surface, anchor_to, placement, 4.0));
+        layer.extend(subs);
     }
 }

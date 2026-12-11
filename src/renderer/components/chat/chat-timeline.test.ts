@@ -187,6 +187,50 @@ describe('buildTimeline', () => {
     ]
     expect(buildTimeline([], tools).map(timelineItemId)).toEqual(['dispatch', 'orphan', 'main'])
   })
+
+  it("folds the agent's subagent_start call into the host card for its run", () => {
+    const start = (id: string, ts: number, seq: number, run: string): ToolCall => ({
+      ...tool(id, ts, seq),
+      title: 'mcp__troupe__subagent_start',
+      status: 'completed',
+      rawOutput: [{ type: 'text', text: JSON.stringify({ subagentId: run, state: 'running' }) }]
+    })
+    const tools = [
+      start('start-a', 10, 1, 'run-a'),
+      tool('termul-subagent:run-a', 11, 2),
+      // No card for run-b in this chat (trimmed or another chat's): the call stays.
+      start('start-b', 12, 3, 'run-b'),
+      { ...start('start-c', 13, 4, 'run-c'), status: 'failed' as const },
+      tool('termul-subagent:run-c', 14, 5)
+    ]
+    expect(buildTimeline([], tools).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a',
+      'start-b',
+      'start-c',
+      'termul-subagent:run-c'
+    ])
+  })
+
+  // #2473: the host's card can be announced before the agent's call settles.
+  it('folds a subagent_start that settles after its host card arrived', () => {
+    const start = (status: ToolCall['status']): ToolCall => ({
+      ...tool('start-a', 12, 2, status),
+      title: 'mcp__troupe__subagent_start',
+      rawOutput:
+        status === 'completed'
+          ? [{ type: 'text', text: JSON.stringify({ subagentId: 'run-a', state: 'running' }) }]
+          : undefined
+    })
+    const card = tool('termul-subagent:run-a', 11, 1, 'in_progress')
+    expect(buildTimeline([], [card, start('completed')]).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a'
+    ])
+    // Still launching beside the announced card: its run id isn't known yet, so both show.
+    expect(buildTimeline([], [card, start('in_progress')]).map(timelineItemId)).toEqual([
+      'termul-subagent:run-a',
+      'start-a'
+    ])
+  })
 })
 
 describe('consolidateThoughtGroups', () => {

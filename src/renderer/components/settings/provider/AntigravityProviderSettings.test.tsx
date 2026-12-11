@@ -16,11 +16,13 @@ const {
   admits,
   applyProjectAntigravityAccount,
   applyRemovedAntigravityAccount,
+  renewAgentCredentials,
   signInAntigravityAccount
 } = vi.hoisted(() => ({
   admits: { value: true },
   applyProjectAntigravityAccount: vi.fn(),
   applyRemovedAntigravityAccount: vi.fn(),
+  renewAgentCredentials: vi.fn(),
   signInAntigravityAccount: vi.fn(),
   api: {
     list: vi.fn(),
@@ -48,6 +50,7 @@ vi.mock('@/lib/antigravity-account-sign-in', () => ({
   signInAntigravityAccount
 }))
 vi.mock('sonner', () => ({ toast }))
+vi.mock('@/stores/acp-store', () => ({ renewAgentCredentials }))
 vi.mock('@/stores/antigravity-account-switch', () => ({
   applyProjectAntigravityAccount,
   applyRemovedAntigravityAccount
@@ -288,6 +291,51 @@ describe('AntigravityProviderSettings', () => {
       { movedProjectIds: ['office'], movedChatIds: [] },
       []
     )
+    expect(applyProjectAntigravityAccount).not.toHaveBeenCalled()
+  })
+
+  it('restarts follower projects only when making an Antigravity account default', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    render(<AntigravityProviderSettings />)
+    await screen.findByTestId('antigravity-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(api.setDefault).toHaveBeenCalledWith('ab12'))
+    await waitFor(() =>
+      expect(applyProjectAntigravityAccount).toHaveBeenCalledWith('side', {
+        credentialsRenewed: true
+      })
+    )
+    expect(applyProjectAntigravityAccount).toHaveBeenCalledTimes(1)
+    expect(renewAgentCredentials).toHaveBeenCalledWith('acp-registry:antigravity-acp', 'side')
+  })
+
+  it('does not restart follower projects when making an Antigravity account default fails', async () => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'office', name: 'm-pos', color: 'blue', path: '/code/m-pos' } as Project,
+        { id: 'side', name: 'blog', color: 'green', path: '/code/blog' } as Project
+      ]
+    })
+    api.list.mockResolvedValue({
+      ...SNAPSHOT,
+      accounts: [SNAPSHOT.accounts[0], { ...SNAPSHOT.accounts[1], signedIn: true }]
+    })
+    api.setDefault.mockRejectedValueOnce(new Error('disk full'))
+    render(<AntigravityProviderSettings />)
+    await screen.findByTestId('antigravity-account-ab12')
+    openMenu('Work')
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make default' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(applyProjectAntigravityAccount).not.toHaveBeenCalled()
   })
 

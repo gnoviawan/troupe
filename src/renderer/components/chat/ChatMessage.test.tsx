@@ -338,7 +338,9 @@ describe('ChatMessage', () => {
     render(<ChatMessage message={agentMessage(false)} isLast />)
 
     expect(screen.getByTestId('streamdown')).toHaveAttribute('data-animating', 'false')
-    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'static')
+    // Block mode stays on after the stream settles: static mode renders a
+    // different tree, which rebuilt the whole reply at every turn end.
+    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'streaming')
   })
 
   it('never wires a termul-plan renderer, live or historical', () => {
@@ -391,7 +393,7 @@ describe('ChatMessage', () => {
     render(<ChatMessage message={agentMessage(true)} isLast={false} />)
 
     expect(screen.getByTestId('streamdown')).toHaveAttribute('data-animating', 'false')
-    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'static')
+    expect(screen.getByTestId('streamdown')).toHaveAttribute('data-mode', 'streaming')
   })
 
   it('shows the fallback caret when a live empty terminated fence is stripped', () => {

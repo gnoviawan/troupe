@@ -3,12 +3,11 @@ name: Browser Conformance
 # Proves browser automation on each OS's real webview engine.
 #
 # Every OS that runs does clippy with warnings denied, then the conformance
-# runner (`src-tauri/tests/browser_conformance`). Linux also runs the full
-# Rust test suite. macOS and Windows run that suite in the nightly workflow.
-# Capabilities that fail today are recorded per OS in
-# `src-tauri/tests/browser_conformance/expected/`, and failing Rust tests
-# in `known-test-failures/`. Any result that differs from those records
-# fails the job.
+# runner (`src-tauri/tests/browser_conformance`). PR Validation runs the full
+# Rust test suite on Linux, and the nightly workflow runs it on macOS and
+# Windows. Capabilities that fail today are recorded per OS in
+# `src-tauri/tests/browser_conformance/expected/`. Any result that differs
+# from those records fails the job.
 #
 # Draft pull requests run the Linux job only. macOS and Windows are separate
 # jobs because a job `if` cannot read `matrix`. A skipped job reports
@@ -34,7 +33,7 @@ concurrency:
 
 jobs:
   conformance-linux:
-    name: Clippy, tests and conformance (Linux)
+    name: Clippy and conformance (Linux)
     uses: ./.github/workflows/browser-conformance-run.yml
     permissions:
       contents: read
@@ -43,7 +42,7 @@ jobs:
       os_name: Linux
 
   conformance-macos:
-    name: Clippy, tests and conformance (macOS)
+    name: Clippy and conformance (macOS)
     # workflow_call has no draft flag, so a caller still runs this job.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/browser-conformance-run.yml
@@ -54,7 +53,7 @@ jobs:
       os_name: macOS
 
   conformance-windows:
-    name: Clippy, tests and conformance (Windows)
+    name: Clippy and conformance (Windows)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     uses: ./.github/workflows/browser-conformance-run.yml
     permissions:

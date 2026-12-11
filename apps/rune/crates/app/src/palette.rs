@@ -4,6 +4,8 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::overlay::FieldMenu as _;
+use ui::overlay::ModalSurface;
 use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
 use model::shortcuts::format_key_for_display;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
@@ -73,7 +75,7 @@ impl State {
 }
 
 /// The commands `WorkspaceModals` gives the palette on this client, in its order. The browser
-/// tab and SSH rows are desktop-app only in React and stay out.
+/// tab and SSH rows are desktop-app only (`isTauriContext()`).
 pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     use Category::{Navigation, Projects, Tools, Workspace};
     let mut out = vec![command("new-terminal", Workspace, "New Terminal", "Open a new shell in the active pane", &["shell", "console", "pty", "workspace"])];
@@ -100,11 +102,20 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     if !phone {
         out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
     }
-    let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["browser", "web", "preview", "url", "tab"]);
-    browser.shortcut = s.shortcut_label("newBrowserTab");
-    out.push(browser);
+    if s.shortcuts.platform.desktop {
+        let mut browser = command("new-browser-tab", Workspace, "New Browser Tab", "Open a browser tab in the active pane", &["web", "url", "workspace"]);
+        browser.shortcut = s.shortcut_label("newBrowserTab");
+        out.push(browser);
+    }
     out.push(command("open-project-settings", Navigation, "Project Settings", "Configure the active project workspace", &["settings", "project", "configure", "config"]));
     out.push(command("open-app-preferences", Navigation, "App Preferences", "Open global application preferences", &["preferences", "prefs", "settings", "app", "global"]));
+    out.push(command(
+        "open-comu-preferences",
+        Navigation,
+        "Computer Use Settings",
+        "Configure Troupe Comu allowed apps, cursor, and system permissions",
+        &["comu", "computer use", "desktop", "permissions", "accessibility"],
+    ));
     for (index, p) in s.projects.store.projects.iter().enumerate() {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
         keywords.extend(p.path.clone().filter(|path| !path.is_empty()));
@@ -129,6 +140,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         out.push(command("open-shortcut-menu", Tools, "Open Shortcut Menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
     }
     out.push(command("report-bug", Tools, "Report a Bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
+    out.extend(crate::palette_launch::ssh_rows(s));
     if crate::client_switch::OFFERED {
         let (id, label) = (crate::client_switch::PALETTE_ID, crate::client_switch::LABEL);
         out.push(command(id, Navigation, label, "Open the classic client on this device", &["classic", "react", "rune", "switch", "client", "experimental", "old"]));
@@ -174,7 +186,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
                 .map(|c| ChatCard {
                     id: c.session_id.clone(),
                     title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
-                    agent_name: None,
+                    agent_name: s.shown_agent_name(&crate::composer::Host::Chat(c.session_id.clone())),
                     index_model: c.model_name.clone().filter(|m| !m.is_empty()).or_else(|| c.model_id.clone()),
                     branch: match (git, &c.worktree_path) {
                         (false, _) => String::new(),
@@ -189,7 +201,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         .chats
         .list
         .iter()
-        .filter(|c| c.kind.as_deref() == Some("quick"))
+        .filter(|c| c.is_quick())
         .map(|c| QuickChat {
             id: c.session_id.clone(),
             title: if c.title.is_empty() { UNTITLED.to_owned() } else { c.title.clone() },
@@ -205,7 +217,17 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         keywords: Vec::new(),
         shortcut: None,
     };
-    let mut out: Vec<(Heading, Row)> = chats.into_iter().map(|c| (Heading::Chats, row(format!("{CHAT}{}", c.id), &c.title, &c.branch))).collect();
+    let meta = |c: &ChatCard| {
+        let started_by = s
+            .chat_started_by(&c.id)
+            .or_else(|| s.chats.get(&c.id).and_then(|chat| chat.started_by.as_deref()).and_then(|parent| s.started_by_parent(parent)));
+        [c.agent_name.as_deref(), (!c.branch.is_empty()).then_some(c.branch.as_str()), started_by.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let mut out: Vec<(Heading, Row)> = chats.into_iter().map(|c| (Heading::Chats, row(format!("{CHAT}{}", c.id), &c.title, &meta(c)))).collect();
     out.extend(quick.into_iter().map(|q| (Heading::QuickChats, row(format!("{QUICK_CHAT}{}", q.id), &q.title, "Quick chat"))));
     out
 }
@@ -220,11 +242,13 @@ fn glyph(id: &str) -> &'static rune::Icon {
         "new-browser-tab" => "Globe",
         "open-project-settings" => "Settings",
         "open-app-preferences" => "SlidersHorizontal",
+        "open-comu-preferences" => "Monitor",
         "open-command-history" => "History",
         "change-color-theme" => "Palette",
         "open-shortcut-menu" => "Keyboard",
         "report-bug" => "Bug",
         crate::client_switch::PALETTE_ID => "ArrowRightLeft",
+        ssh if ssh.starts_with(crate::palette_launch::SSH) => "Monitor",
         _ => "Terminal",
     };
     theme::icons::named(name).expect("bundled icon")
@@ -313,8 +337,13 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
 fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
     let session = r.id.strip_prefix(CHAT).or_else(|| r.id.strip_prefix(QUICK_CHAT)).unwrap_or_default();
-    let data = crate::agent_icons::chat_data(s, session);
-    let agent = crate::agent_icons::view(s, t, &data, 14.0);
+    let agent = match s.chats.get(session) {
+        Some(chat) => crate::rail_live_view::chat_icon(s, t, chat, c.popover, 14.0, false),
+        None => {
+            let data = crate::agent_icons::chat_data(s, session);
+            crate::agent_icons::view(s, t, &data, 14.0)
+        }
+    };
     let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
     if let Some(d) = &r.description {
         words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
@@ -368,6 +397,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     };
     let field = text_input(&s.palette.query, sans(14.0, 400.0, 20.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .key("palette-input")
         .role("combobox")
         .label("Search commands")
@@ -387,20 +417,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
             s.palette_key(Some(step));
             true
         })
-        .on_edit(|s: &mut State| &mut s.palette.query);
-    let mut band = row()
-        .key("palette-band")
-        .w_full()
-        .h(49.0)
-        .px(12.0)
-        .items_center()
-        .gap(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(icon(search, 16.0).color(c.foreground).opacity(0.5).a11y_hidden())
-        .child(field);
+        .on_edit_menu(|s: &mut State| &mut s.palette.query);
+    // `CommandInput`'s band: its hairline turns `focus-ring` while the field has focus.
+    let mut band = vec![icon(search, 16.0).color(c.foreground).opacity(0.5).a11y_hidden(), field];
     if phone {
         let x = theme::icons::named("X").expect("bundled icon");
-        band = band.child(
+        band.push(
             row()
                 .key("palette-close")
                 .role("button")
@@ -412,6 +434,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .on_press(|s: &mut State| s.close(KEY)),
         );
     }
+    let band = ui::base::panel_styles::focus_band(t, "palette-band", 49.0, 12.0, band);
     let mut list = col().key("palette-list").role("listbox").label("Commands").w_full().px(4.0).py(4.0).items_stretch();
     if shown.is_empty() {
         list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(sans(14.0, 400.0, 20.0)).color(c.foreground)));
@@ -463,7 +486,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .child(hint(t, "Esc", "Close")),
         );
     }
-    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal(true, |s: &mut State| s.close(KEY));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(el().key("palette-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden());
     let placed = col().key("palette-layer").absolute(0.0, 0.0).w_full().h_full().items_center();
     layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt(window.1 * 0.07).child(card) });
@@ -523,6 +546,7 @@ impl State {
             "new-quick-chat" => self.open_new_quick_chat("command-palette-quick"),
             "new-project" => self.overlays.open(crate::rail::NEW_PROJECT),
             "open-app-preferences" => self.open_settings(None),
+            "open-comu-preferences" => self.open_settings(Some(crate::settings_comu::PAGE)),
             "open-project-settings" => self.open_project_settings(None, None),
             "open-command-history" => self.open_command_history(),
             "change-color-theme" => self.open_theme_picker(),
@@ -534,7 +558,7 @@ impl State {
             _ => {
                 if let Some(project) = id.strip_prefix("project-") {
                     self.select_project(project);
-                } else {
+                } else if !self.run_launch_command(id) {
                     let label = rows(self, self.palette.phone).into_iter().find(|r| r.id == id).map(|r| r.label);
                     later(self, &label.unwrap_or_else(|| id.to_owned()));
                 }

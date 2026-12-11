@@ -3,7 +3,7 @@
 //! and the small bordered button React draws on the hunk header.
 
 use rune::{Cursor, El, row, text};
-use rune_kit::diff::{FileDiff, LineRef, Side};
+use rune_kit::diff::{DiffMode, DiffState, FileDiff, Hunk, Line, LineKind, LineRef, Side};
 use theme::Tokens;
 
 use crate::type_::sans;
@@ -192,16 +192,16 @@ fn budget(header: &str) -> Option<(u32, u32)> {
     Some((range(old)?, range(new)?))
 }
 
-/// React's hunk button: small, bordered, uppercase, with the exact accessible label it uses.
-pub fn button(t: &Tokens, verb: &str, disabled: bool) -> El {
+/// React's hunk button: small, bordered, uppercase. `label` is the exact accessible label
+/// React gives it; `shown` is its visible text.
+pub fn button(t: &Tokens, label: &str, shown: &str, disabled: bool) -> El {
     let c = &t.colors;
-    let label = format!("{verb} hunk");
-    let shown = format!("{} hunk", verb.to_uppercase());
+    let shown = shown.to_uppercase();
     let font = sans(10.0, 500.0, 12.0).tracking(0.4);
     let mut b = row()
         .role("button")
-        .label(label.clone())
-        .help(label)
+        .label(label.to_owned())
+        .help(label.to_owned())
         .h(20.0)
         .px(6.0)
         .center()
@@ -228,5 +228,80 @@ pub fn button(t: &Tokens, verb: &str, disabled: bool) -> El {
     )
 }
 
+/// The gutter selection's changed lines in one hunk (`selectedCountByHunk`) and the patch
+/// that stages or unstages only them (`buildLinePatch`). `patch` is `None` when git could
+/// not apply it safely.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selected {
+    pub count: usize,
+    pub patch: Option<String>,
+}
+
+/// The selected lines of `action`'s hunk, or `None` when none of its added or removed lines
+/// is selected. Only the inline layout selects lines, as React's `SplitDiff` has no line
+/// selection: a split view's row selection would stage lines it never highlighted.
+pub fn selected(view: &DiffState, action: &HunkAction, path: &str, staged: bool) -> Option<Selected> {
+    let selection = view.selection().filter(|s| s.file == action.file && view.mode() == DiffMode::Unified)?;
+    let hunks = &view.files().get(action.file)?.hunks;
+    let lines: Vec<&Line> = hunks.iter().flat_map(|h| &h.lines).collect();
+    let locate = |at: LineRef| lines.iter().position(|line| line.number(at.side) == Some(at.line));
+    let (a, b) = (locate(selection.start)?, locate(selection.end)?);
+    let offset: usize = hunks.iter().take(action.hunk).map(|h| h.lines.len()).sum();
+    let h = hunks.get(action.hunk)?;
+    let picked: Vec<bool> = (0..h.lines.len()).map(|i| (a.min(b)..=a.max(b)).contains(&(offset + i))).collect();
+    let count = h.lines.iter().zip(&picked).filter(|(line, picked)| **picked && line.kind != LineKind::Context).count();
+    (count > 0).then(|| Selected { count, patch: line_patch(h, &action.patch, &picked, path, staged) })
+}
+
+/// One hunk's patch keeping only the `picked` changes, written from the raw hunk so carriage
+/// returns survive. A removal left out becomes context when staging (the index still has it)
+/// and drops when unstaging; an addition left out drops when staging and becomes context
+/// when unstaging. `None` when a line ending without a line break would be followed by
+/// another line on the same side, which no patch can say.
+fn line_patch(h: &Hunk, raw: &str, picked: &[bool], path: &str, staged: bool) -> Option<String> {
+    let mut body_lines: Vec<(&str, bool)> = Vec::new();
+    for line in raw.split('\n').skip(3).filter(|line| !line.is_empty()) {
+        match (line.starts_with('\\'), body_lines.last_mut()) {
+            (true, Some(last)) => last.1 = true,
+            _ => body_lines.push((line, false)),
+        }
+    }
+    if body_lines.len() != picked.len() {
+        log::warn!("[git] a hunk's lines do not match its patch; no partial patch");
+        return None;
+    }
+    let (mut old, mut new) = (0, 0);
+    let (mut old_ended, mut new_ended) = (false, false);
+    let mut body = String::new();
+    for (&(line, no_newline), &picked) in body_lines.iter().zip(picked) {
+        let (marker, text) = line.split_at(1);
+        let prefix = match (marker, picked, staged) {
+            (" ", _, _) => ' ',
+            ("-", true, _) => '-',
+            ("-", false, true) | ("+", false, false) => continue,
+            ("-", false, false) | ("+", false, true) => ' ',
+            ("+", true, _) => '+',
+            _ => return None,
+        };
+        let (on_old, on_new) = (prefix != '+', prefix != '-');
+        if (on_old && old_ended) || (on_new && new_ended) {
+            return None;
+        }
+        old += u32::from(on_old);
+        new += u32::from(on_new);
+        old_ended |= on_old && no_newline;
+        new_ended |= on_new && no_newline;
+        body.push(prefix);
+        body.push_str(text);
+        body.push('\n');
+        if no_newline {
+            body.push_str("\\ No newline at end of file\n");
+        }
+    }
+    Some(format!("--- a/{path}\n+++ b/{path}\n@@ -{},{old} +{},{new} @@\n{body}", h.old_start, h.new_start))
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod apply_tests;

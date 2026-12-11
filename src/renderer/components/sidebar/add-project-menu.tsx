@@ -50,11 +50,11 @@ export function AddProjectMenu({
       </RailTooltip>
       <DropdownMenuContent align="end">
         <DropdownMenuItem onSelect={onNewProject} data-testid="header-new-project">
-          <Plus size={14} aria-hidden="true" className="mr-2 text-muted-foreground" />
+          <Plus size={14} aria-hidden="true" className="text-muted-foreground" />
           New project
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onNewGroup} data-testid="header-new-group">
-          <FolderPlus size={14} aria-hidden="true" className="mr-2 text-muted-foreground" />
+          <FolderPlus size={14} aria-hidden="true" className="text-muted-foreground" />
           New folder group
         </DropdownMenuItem>
         {onImportChats && (
@@ -66,7 +66,7 @@ export function AddProjectMenu({
                 onSelect={onImportChats}
                 data-testid="header-import-chats"
               >
-                <Download size={14} aria-hidden="true" className="mr-2 text-muted-foreground" />
+                <Download size={14} aria-hidden="true" className="text-muted-foreground" />
                 Import chats
                 {!admitted && <WriteGateReason />}
               </DropdownMenuItem>

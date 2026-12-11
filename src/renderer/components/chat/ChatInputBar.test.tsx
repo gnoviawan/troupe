@@ -279,7 +279,9 @@ vi.mock('@/stores/acp-store', () => {
         ? (mockAgentConfigs.current.find((c) => c.id === agentConfigId)?.icon ?? null)
         : null,
     useSessionUsage: () => null,
-    useAcpMessages: () => [],
+    // The composer reads its chat's transcript from the store state
+    // (`messages`); the prompt history suite seeds `mockMessages`.
+    useAcpMessages: (sessionId: string) => mockMessages.current[sessionId] ?? [],
     // Story 1.8: ChatInputBar reads the global MCP server count for the
     // read-only MCP badge; Story 4 added the switcher's seams above
     // (agentConfigs/switching/arm/cancel/cancelPrompt/saveAgentConfig).
@@ -763,17 +765,20 @@ describe('ChatInputBar + menu', () => {
 })
 
 describe('ChatInputBar Composer V2 (desktop)', () => {
-  it('nests a raised card and a foot row in the tray', () => {
+  it('nests a raised card flush with the tray, and a foot row under it', () => {
     const { container } = renderInputBar({
       worktree: <span data-testid="foot-worktree">rail-icons · feat/rail</span>
     })
     const tray = container.querySelector('[data-chat-composer="true"]') as HTMLElement
-    expect(tray).toHaveClass('rounded-[20px]', 'bg-card', 'px-1.5', 'pt-1.5')
+    expect(tray).toHaveClass('rounded-[20px]', 'bg-card')
+    // The raised card shares the tray's top and side edges: no inset between them.
+    expect(tray).not.toHaveClass('px-1.5')
+    expect(tray).not.toHaveClass('pt-1.5')
     const [raised, foot] = Array.from(tray.children).filter(
       (child) => !child.hasAttribute('aria-hidden')
     )
     expect(raised).toHaveAttribute('data-composer-raised', 'true')
-    expect(raised).toHaveClass('rounded-[14px]', 'bg-popover', 'shadow-control')
+    expect(raised).toHaveClass('rounded-[20px]', 'bg-popover', 'shadow-control')
     expect(foot).toHaveAttribute('data-composer-foot-row', 'true')
     expect(within(foot as HTMLElement).getByTestId('foot-worktree')).toBeInTheDocument()
     expect(
@@ -3125,5 +3130,169 @@ describe('ChatInputBar opens on focus (docked desktop)', () => {
   it('keeps the start screen composer open', () => {
     renderInputBar({ startScreen: true })
     expect(body()).toBeNull()
+  })
+})
+
+describe('ChatInputBar prompt history (ArrowUp / ArrowDown)', () => {
+  function userPrompt(id: string, text: string) {
+    return { id, role: 'user', blocks: [{ type: 'text', text }], streaming: false, timestamp: 0 }
+  }
+
+  // jsdom has no layout: ProseMirror's own ArrowUp/ArrowDown caret move reads
+  // Range rects. Empty rects let the editor-owned paths run without throwing.
+  const rangeProto = Range.prototype as Partial<Range>
+  const hadClientRects = typeof rangeProto.getClientRects === 'function'
+  const hadBoundingRect = typeof rangeProto.getBoundingClientRect === 'function'
+
+  beforeEach(() => {
+    if (!hadClientRects) rangeProto.getClientRects = () => [] as unknown as DOMRectList
+    if (!hadBoundingRect) rangeProto.getBoundingClientRect = () => new DOMRect()
+    mockMessages.current = {
+      'session-1': [
+        userPrompt('m1', 'first prompt'),
+        { id: 'a1', role: 'agent', blocks: [{ type: 'text', text: 'reply' }], streaming: false },
+        userPrompt('m2', 'second prompt')
+      ]
+    }
+  })
+  afterEach(() => {
+    mockMessages.current = {}
+    mobileRef.current = false
+    if (!hadClientRects) delete rangeProto.getClientRects
+    if (!hadBoundingRect) delete rangeProto.getBoundingClientRect
+  })
+
+  async function renderReady() {
+    renderInputBar()
+    // The persisted draft read settles before the composer takes history keys.
+    await waitFor(() => expect(getComposerValue()).toBe(''))
+  }
+
+  it('loads the newest prompt, then older ones, and shows the position', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    expect(screen.getByText('History 1/2')).toBeInTheDocument()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('first prompt'))
+    expect(screen.getByText('History 2/2')).toBeInTheDocument()
+
+    // The oldest entry stays put.
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('first prompt')
+    expect(screen.getByText('History 2/2')).toBeInTheDocument()
+  })
+
+  it('walks back with ArrowDown and gives the unsent draft back past the newest prompt', async () => {
+    await renderReady()
+    setComposerValue('my draft')
+    setComposerCaret(0)
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('first prompt'))
+
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('my draft'))
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('leaves ArrowDown to the editor while not browsing history', async () => {
+    await renderReady()
+    setComposerValue('my draft')
+
+    pressComposerKey('ArrowDown')
+    expect(getComposerValue()).toBe('my draft')
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('keeps ArrowUp for caret movement when the caret is below the first line', async () => {
+    await renderReady()
+    setComposerValue('line one\nline two')
+    setComposerCaret('line one\nline'.length)
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('line one\nline two')
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('ignores ArrowUp with a modifier or during IME composition', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp', { shiftKey: true })
+    pressComposerKey('ArrowUp', { altKey: true })
+    pressComposerKey('ArrowUp', { isComposing: true })
+    expect(getComposerValue()).toBe('')
+  })
+
+  it('ends history browsing once the recalled prompt is edited', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    setComposerValue('second prompt, edited')
+
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+    // A new ArrowUp starts over from the newest prompt and keeps the edit as the draft.
+    setComposerCaret(0)
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt, edited'))
+  })
+
+  it('keeps its prompt list while browsing and reads the new prompts on the next browse', async () => {
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    // A queued prompt lands mid-browse: the position does not shift.
+    mockMessages.current = {
+      'session-1': [...(mockMessages.current['session-1'] ?? []), userPrompt('m3', 'third prompt')]
+    }
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('first prompt'))
+    expect(screen.getByText('History 2/2')).toBeInTheDocument()
+
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe('second prompt'))
+    pressComposerKey('ArrowDown')
+    await waitFor(() => expect(getComposerValue()).toBe(''))
+
+    pressComposerKey('ArrowUp')
+    await waitFor(() => expect(getComposerValue()).toBe('third prompt'))
+    expect(screen.getByText('History 1/3')).toBeInTheDocument()
+  })
+
+  it('leaves ArrowUp to an open slash menu that matches nothing', async () => {
+    await renderReady()
+    setComposerValue('/no-such-command')
+    setComposerCaret('/no-such-command'.length)
+    await waitFor(() => expect(screen.getByText(/No commands match/)).toBeInTheDocument())
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('/no-such-command')
+    expect(screen.queryByText(/^History \d+\/\d+$/)).not.toBeInTheDocument()
+  })
+
+  it('does nothing when the chat has no prompts yet', async () => {
+    mockMessages.current = {}
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('')
+  })
+
+  it('is off on the mobile shell', async () => {
+    mobileRef.current = true
+    await renderReady()
+
+    pressComposerKey('ArrowUp')
+    expect(getComposerValue()).toBe('')
   })
 })

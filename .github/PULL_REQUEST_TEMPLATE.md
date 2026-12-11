@@ -38,9 +38,17 @@ Closes #
 - [ ] Manual verification completed
 - [ ] Not applicable
 
+## Proof
+
+<!-- Required. This replaces human approval of the diff. See "Proof of work" in AGENTS.md.
+For each behavior claim: the command and its output, or a screenshot or recording from this branch, labeled measured, inferred, or guess.
+Bug fixes: the failure before the fix and the same check passing after. Name any check you did not run and why. -->
+
+-
+
 ## Screenshots or Recordings
 
-<!-- Required for UI changes when applicable -->
+<!-- Required for UI changes: both the React and the Rune client, plus the parity matrix result -->
 
 ## CI & Review Gate
 
@@ -58,4 +66,6 @@ Closes #
 - [ ] I added or updated tests when needed
 - [ ] I verified the change does not introduce unrelated modifications
 - [ ] I read AGENTS.md and followed the contributor guidelines
-- [ ] A human reviewed the complete diff before submission
+- [ ] New features and user-visible changes ship in the Rune client with 1:1 parity, or the linked Rune PR in this stack is open
+- [ ] No new Tauri-only capability (host behavior goes behind a `troupe-server` route)
+- [ ] The Proof section has evidence for every behavior claim

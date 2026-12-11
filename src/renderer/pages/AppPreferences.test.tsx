@@ -176,6 +176,9 @@ vi.mock('@/components/settings/provider/AntigravityProviderSettings', () => ({
   AntigravityProviderSettings: () => null
 }))
 
+vi.mock('@/components/settings/troupe-mcp/TroupeMcpSettings', () => ({
+  TroupeMcpSettings: () => <div data-testid="troupe-mcp-settings" />
+}))
 vi.mock('@/components/settings/BrowserPolicySettings', () => ({
   BrowserAppPolicy: () => null
 }))
@@ -549,6 +552,12 @@ describe.each([
   })
 
   it('persists the setting and writes one info boundary log per toggle', async () => {
+    // Only the toggle's own logs: other modules can log meanwhile, such as a background ACP
+    // reconnect (`WsAcpTransport.reconnect`), so the total call count is not this test's (#2543).
+    const toggleLogs = () =>
+      mockLogFrontendError.mock.calls
+        .map(([entry]) => entry)
+        .filter((entry) => entry?.source === 'AppPreferences.terminalScreenReaderMode')
     renderPage()
 
     const toggle = await findSwitch()
@@ -563,12 +572,11 @@ describe.each([
       expect.objectContaining({ terminalScreenReaderMode: true })
     )
     await waitFor(() => {
-      expect(mockLogFrontendError).toHaveBeenCalledTimes(1)
+      expect(toggleLogs()).toHaveLength(1)
     })
-    expect(mockLogFrontendError).toHaveBeenLastCalledWith(
+    expect(toggleLogs()[0]).toEqual(
       expect.objectContaining({
         level: 'info',
-        source: 'AppPreferences.terminalScreenReaderMode',
         message: expect.stringMatching(/enabled.*new terminals.*3467/i)
       })
     )
@@ -584,14 +592,10 @@ describe.each([
       expect.objectContaining({ terminalScreenReaderMode: false })
     )
     await waitFor(() => {
-      expect(mockLogFrontendError).toHaveBeenCalledTimes(2)
+      expect(toggleLogs()).toHaveLength(2)
     })
-    expect(mockLogFrontendError).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        level: 'info',
-        source: 'AppPreferences.terminalScreenReaderMode',
-        message: expect.stringMatching(/disabled/i)
-      })
+    expect(toggleLogs()[1]).toEqual(
+      expect.objectContaining({ level: 'info', message: expect.stringMatching(/disabled/i) })
     )
   })
 

@@ -69,6 +69,7 @@ import {
   type ModelsUpdateEvent,
   type ModeUpdateEvent,
   type PermissionRequestEvent,
+  type PermissionResolvedEvent,
   type PlanUpdateEvent,
   type PromptCompleteEvent,
   type QuestionCancelledEvent,
@@ -740,6 +741,9 @@ export function initAcpEventListeners(): () => void {
     ),
     acpApi.onEvent<PermissionRequestEvent>(ACP_EVENTS.permissionRequest, (e, eventSeq) =>
       useAcpStore.getState()._onPermissionRequest(e, eventSeq)
+    ),
+    acpApi.onEvent<PermissionResolvedEvent>(ACP_EVENTS.permissionResolved, (e) =>
+      useAcpStore.getState()._onPermissionResolved(e)
     ),
     acpApi.onEvent<AskUserQuestionEvent>(ACP_EVENTS.questionRequest, (e, eventSeq) =>
       useAcpStore.getState()._onQuestionRequest(e, eventSeq)

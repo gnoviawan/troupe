@@ -1,0 +1,283 @@
+//! `SubagentUpdateEvent`: a host-recorded batch of orchestrated sub-agent updates (a wake
+//! prompt with `_meta["troupe.dev/subagentUpdate"]`) drawn as a timeline event, not a user
+//! bubble. A pill between two rules counts the updates by kind and folds a list of rows: each
+//! sub-agent's avatar, title and status, its branch and diff stat, its excerpt, error, message
+//! or question, and answer buttons while the question is open. "Show prompt" reveals the
+//! durable prompt text. The event carries no message actions. It opens by itself while one of
+//! its questions waits, until the reader folds or opens it by hand.
+
+use model::acp;
+use model::acp::subagent_update::{SettledState, SubagentUpdate, UpdateItem, UpdateKind};
+use rune::{Color, El, col, el, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+
+use super::{Lenses, Reader};
+use crate::type_::{mono, sans};
+use crate::{Button, ButtonSize, ButtonVariant};
+
+/// `updateCounts`: completed, failed, stopped, asking, messaging.
+pub fn counts(items: &[UpdateItem]) -> [usize; 5] {
+    let mut out = [0; 5];
+    for item in items {
+        let slot = match &item.kind {
+            UpdateKind::Settled { state: SettledState::Completed, .. } => 0,
+            UpdateKind::Settled { state: SettledState::Failed, .. } => 1,
+            UpdateKind::Settled { state: SettledState::Cancelled, .. } => 2,
+            UpdateKind::Question { .. } => 3,
+            UpdateKind::Message { .. } => 4,
+        };
+        out[slot] += 1;
+    }
+    out
+}
+
+/// The pill's label: "1 sub-agent update", "3 sub-agent updates".
+pub fn label(n: usize) -> String {
+    if n == 1 { "1 sub-agent update".to_owned() } else { format!("{n} sub-agent updates") }
+}
+
+/// `statusFor`: the row's word, glyph and tone.
+fn status(t: &Tokens, kind: &UpdateKind) -> (&'static str, &'static rune::Icon, Color) {
+    let c = &t.colors;
+    match kind {
+        UpdateKind::Message { .. } => ("Says", &i::MESSAGE_SQUARE, c.muted_foreground),
+        UpdateKind::Question { .. } => ("Asks", &i::HELP_CIRCLE, c.warning),
+        UpdateKind::Settled { state: SettledState::Completed, .. } => ("Done", &i::CHECK, c.success),
+        UpdateKind::Settled { state: SettledState::Failed, .. } => ("Failed", &i::X, c.destructive),
+        UpdateKind::Settled { state: SettledState::Cancelled, .. } => ("Stopped", &i::SQUARE, c.muted_foreground),
+    }
+}
+
+/// `itemBody`: the message, the question, or a settled run's error or excerpt.
+pub fn body(kind: &UpdateKind) -> Option<&str> {
+    match kind {
+        UpdateKind::Message { text } => Some(text),
+        UpdateKind::Question { question, .. } => Some(question),
+        UpdateKind::Settled { error, excerpt, .. } => error.as_deref().or(excerpt.as_deref()),
+    }
+}
+
+impl Reader {
+    /// Whether the event of `message_id` is open: the reader's own pick, else open once one of
+    /// its questions has waited (`open` starts at `hasPendingQuestion` and the effect only ever
+    /// opens it until the reader toggles).
+    pub fn is_update_open(&self, message_id: &str, pending: bool) -> bool {
+        if let Some(open) = self.update_folds.get(message_id) {
+            return *open;
+        }
+        let mut seen = self.updates_auto_open.borrow_mut();
+        if pending {
+            seen.insert(message_id.to_owned());
+        }
+        seen.contains(message_id)
+    }
+
+    /// The reader folded or opened the event by hand (`userToggled`).
+    pub fn toggle_update(&mut self, message_id: &str, pending: bool) {
+        let open = self.is_update_open(message_id, pending);
+        self.update_folds.insert(message_id.to_owned(), !open);
+    }
+
+    pub fn is_update_prompt_shown(&self, message_id: &str) -> bool {
+        self.update_prompts.contains(message_id)
+    }
+
+    /// Show prompt / Hide prompt.
+    pub fn toggle_update_prompt(&mut self, message_id: &str) {
+        if !self.update_prompts.remove(message_id) {
+            self.update_prompts.insert(message_id.to_owned());
+        }
+    }
+}
+
+/// A count with its glyph in its tone; nothing for zero. The word is for screen readers.
+fn badge(glyph: &'static rune::Icon, count: usize, word: &str, ink: Color) -> Option<El> {
+    (count > 0).then(|| {
+        row()
+            .gap(2.0)
+            .items_center()
+            .role("text")
+            .label(format!("{count} {word}"))
+            .child(icon(glyph, 11.0).color(ink).a11y_hidden())
+            .child(text(count.to_string()).font(sans(12.0, 400.0, 12.0)).color(ink).a11y_hidden())
+    })
+}
+
+fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateItem, lenses: Lenses<S>) -> El {
+    let c = &t.colors;
+    let (word, glyph, tone) = status(t, &item.kind);
+    let agent = item.agent_id.as_deref().unwrap_or("");
+    let avatar = el()
+        .size(28.0, 28.0)
+        .center()
+        .radius(14.0)
+        .border(1.0, c.border)
+        .fill(c.muted)
+        .a11y_hidden()
+        .child((lenses.agent_glyph)(state, t, agent, item.config_id.as_deref(), Some(item.agent_name.as_str()), 16.0));
+    let head = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .items_center()
+        .child(text(item.title.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
+        .child(row().gap(4.0).items_center().child(icon(glyph, 12.0).color(tone).a11y_hidden()).child(text(word).font(sans(12.0, 400.0, 16.0)).color(tone)));
+    let mut lines = col().grow(1.0).min_w(0.0).gap(4.0).child(head);
+    if let UpdateKind::Settled { branch, diff_stat, .. } = &item.kind
+        && (branch.is_some() || diff_stat.is_some())
+    {
+        let mut meta = row().min_w(0.0).gap(6.0).items_center();
+        if let Some(branch) = branch {
+            meta = meta.child(
+                row()
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .items_center()
+                    .child(icon(&i::GIT_BRANCH, 11.0).color(c.muted_foreground).a11y_hidden())
+                    .child(text(branch.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+            );
+        }
+        if let Some(stat) = diff_stat {
+            meta = meta.child(text(stat.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        }
+        lines = lines.child(meta);
+    }
+    if let Some(words) = body(&item.kind) {
+        let p = text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).wrap();
+        lines = lines.child(match &item.kind {
+            // `line-clamp-2`, red for an error.
+            UpdateKind::Settled { error, .. } => p.max_lines(2).color(if error.is_some() { c.destructive } else { c.muted_foreground }),
+            _ => p.color(c.foreground),
+        });
+    }
+    if let UpdateKind::Question { question_id, options, .. } = &item.kind {
+        let pending = (lenses.acp)(state).pending_questions.contains_key(question_id);
+        if pending {
+            let mut buttons = row().gap(6.0).flex_wrap();
+            for option in options {
+                let (id, value) = (question_id.clone(), option.clone());
+                buttons = buttons.child(
+                    Button::new(option.clone())
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .build(t)
+                        .key(format!("{key}-answer-{option}"))
+                        .on_press(move |s: &mut S| {
+                            log::info!("[chat] answer sub-agent question {id}");
+                            (lenses.step)(s, acp::Event::AnswerQuestion(id.clone(), vec![value.clone()]));
+                        }),
+                );
+            }
+            lines = lines.child(buttons);
+        } else {
+            lines = lines.child(text("Answered").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        }
+    }
+    row()
+        .key(key.to_owned())
+        .role("listitem")
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .px(10.0)
+        .py(8.0)
+        .radius(8.0)
+        .hover(c.foreground.alpha(0.03))
+        .child(avatar)
+        .child(lines)
+}
+
+/// The event for the wake prompt `message_id` with its parsed `update` and prompt text.
+pub(super) fn event<S: 'static>(t: &'static Tokens, state: &S, message_id: &str, update: &SubagentUpdate, prompt: &str, lenses: Lenses<S>) -> El {
+    let c = &t.colors;
+    let acp_state = (lenses.acp)(state);
+    let pending = update
+        .items
+        .iter()
+        .any(|item| matches!(&item.kind, UpdateKind::Question { question_id, .. } if acp_state.pending_questions.contains_key(question_id)));
+    let reader = (lenses.reader)(state);
+    let open = reader.is_update_open(message_id, pending);
+    let [completed, failed, stopped, asking, messaging] = counts(&update.items);
+    let title = label(update.items.len());
+    let mut badges = row().gap(6.0).items_center();
+    for b in [
+        badge(&i::CHECK, completed, "completed", c.success),
+        badge(&i::X, failed, "failed", c.destructive),
+        badge(&i::SQUARE, stopped, "stopped", c.muted_foreground),
+        badge(&i::HELP_CIRCLE, asking, "asking", c.warning),
+        badge(&i::MESSAGE_SQUARE, messaging, "messaging", c.muted_foreground),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        badges = badges.child(b);
+    }
+    let pill = row()
+        .gap(6.0)
+        .items_center()
+        .px(10.0)
+        .py(2.0)
+        .radius(crate::paint::PILL)
+        .border(1.0, c.border.alpha(0.6))
+        .fill(c.muted.alpha(0.4))
+        .child(icon(&i::BOT, 12.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(title.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+        .child(badges)
+        // A swapped glyph, not a turned one: the CPU canvas stops at a rotated layer (pin).
+        .child(icon(if open { &i::CHEVRON_UP } else { &i::CHEVRON_DOWN }, 12.0).color(c.muted_foreground).a11y_hidden());
+    let rule = || el().h(1.0).grow(1.0).fill(c.border).a11y_hidden();
+    let toggled = message_id.to_owned();
+    let trigger = row()
+        .key(format!("subagent-update-toggle-{message_id}"))
+        .role("button")
+        .label(title)
+        .expanded(open)
+        .focusable(true)
+        .w_full()
+        .min_h(32.0)
+        .gap(12.0)
+        .items_center()
+        .child(rule())
+        .child(pill)
+        .child(rule())
+        .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_update(&toggled, pending));
+    let mut frame = col().key(format!("subagent-update-{message_id}")).w_full().py(8.0).child(trigger);
+    if open {
+        let mut list = col().role("list").w_full().gap(4.0).py(8.0);
+        for (n, item) in update.items.iter().enumerate() {
+            list = list.child(row_view(t, state, &format!("subagent-update-{message_id}-{n}"), item, lenses));
+        }
+        let shown = reader.is_update_prompt_shown(message_id);
+        let toggled = message_id.to_owned();
+        let mut body = col().key(format!("subagent-update-body-{message_id}")).w_full().child(list).child(
+            row().px(10.0).pt(4.0).pb(4.0).child(
+                Button::new(if shown { "Hide prompt" } else { "Show prompt" })
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .build(t)
+                    .key(format!("subagent-update-prompt-toggle-{message_id}"))
+                    .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_update_prompt(&toggled)),
+            ),
+        );
+        if shown {
+            body = body.child(
+                col()
+                    .key(format!("subagent-update-prompt-{message_id}"))
+                    .mx(10.0)
+                    .mt(4.0)
+                    .max_h(224.0)
+                    .px(12.0)
+                    .py(10.0)
+                    .radius(8.0)
+                    .border(1.0, c.border.alpha(0.6))
+                    .fill(c.muted.alpha(0.4))
+                    .scroll(rune::ScrollSpec { stick_bottom: false })
+                    .child(text(prompt.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().selectable(true)),
+            );
+        }
+        frame = frame.child(body);
+    }
+    frame
+}
+

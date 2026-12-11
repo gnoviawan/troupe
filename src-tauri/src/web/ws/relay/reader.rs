@@ -28,7 +28,73 @@ pub(super) async fn run_reader<St>(
     // (they would execute before the close lands) — the loop just waits for
     // the write loop to finish the handshake.
     let mut protocol_error = false;
-    while let Some(frame) = stream.next().await {
+    // A revocation close is owned by the writer once queued. Keep the reader
+    // alive for one watchdog tick so the writer is not aborted before it can
+    // flush everything ahead of that close; the next tick is the bounded
+    // teardown point for a peer that stops draining.
+    let mut device_close_queued = false;
+    // Independent of targeted cancellation: recheck cheap in-memory registry
+    // state every second so a missed close still disconnects a revoked or
+    // otherwise no-longer-approved signed device within two seconds.
+    let mut device_state_watch = tokio::time::interval(std::time::Duration::from_secs(1));
+    device_state_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    device_state_watch.tick().await;
+    let route_dir = conn.challenge.as_ref().map(|c| c.remote_auth().dir().to_path_buf()).unwrap_or_default();
+    let mut routes = crate::web::auth::routes::subscribe(&route_dir);
+    loop {
+        let frame = tokio::select! {
+            biased;
+            () = async {
+                if device_close_queued {
+                    std::future::pending::<()>().await;
+                } else {
+                    conn.device_cancellation.cancelled().await;
+                }
+            } => {
+                let close = Outbound::Close(axum::extract::ws::CloseFrame {
+                    code: 4001,
+                    reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
+                });
+                let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
+                if queued != Ok(EnqueueOutcome::Enqueued) {
+                    break;
+                }
+                device_close_queued = true;
+                continue;
+            }
+            _ = device_state_watch.tick() => {
+                if device_close_queued { break; }
+                let no_longer_approved = conn.principal.as_ref()
+                    .and_then(|principal| principal.signed_device())
+                    .and_then(|(device_id, _, authenticated_approval)| conn.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
+                    .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
+                if no_longer_approved {
+                    let close = Outbound::Close(axum::extract::ws::CloseFrame {
+                        code: 4001,
+                        reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
+                    });
+                    let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
+                    if queued != Ok(EnqueueOutcome::Enqueued) {
+                        break;
+                    }
+                    device_close_queued = true;
+                    continue;
+                }
+                continue;
+            }
+            changed = routes.changed() => {
+                if changed.is_err() { break; }
+                let payload = serde_json::to_value(troupe_protocol::ws::RoutesChanged { routes: routes.borrow_and_update().clone() }).expect("route event serializes");
+                if crate::web::auth::routes::permitted(conn.principal.as_ref(), conn.remote_auth.as_deref()) {
+                    out_tx.enqueue(Outbound::Event(SequencedEvent::new(None, 0, "routes.changed", payload))).await;
+                }
+                continue;
+            }
+            frame = stream.next() => match frame {
+                Some(frame) => frame,
+                None => break,
+            },
+        };
         let msg = match frame {
             Ok(msg) => msg,
             Err(error) => {
@@ -39,6 +105,9 @@ pub(super) async fn run_reader<St>(
         // Any frame from the client (text request, a Pong answering our
         // keepalive Ping, or a client Ping) proves the connection is live.
         liveness.touch();
+        if device_close_queued {
+            continue;
+        }
         match msg {
             Message::Text(text) => {
                 if protocol_error {

@@ -30,6 +30,7 @@ use tauri::ipc::{Channel, Response};
 
 use tokio::sync::Mutex as AsyncMutex;
 
+mod exit_watch;
 mod external;
 mod instance;
 mod lifecycle;
@@ -314,6 +315,8 @@ impl ExitSweep {
 mod lifecycle_tests;
 #[cfg(all(test, unix))]
 mod launcher_env_tests;
+#[cfg(all(test, unix))]
+mod exit_watch_tests;
 #[cfg(test)]
 mod lifetime_tests;
 #[cfg(test)]

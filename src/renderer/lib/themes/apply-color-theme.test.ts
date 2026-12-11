@@ -44,10 +44,10 @@ describe('apply-color-theme', () => {
 
   it('separates termul function color from keyword', () => {
     const syntax = resolveSyntaxColors(BUNDLED_COLOR_THEMES.termul)
-    expect(syntax.keyword).toBe('#95d0cd')
-    expect(syntax.function).toBe('#e6b387')
-    expect(syntax.string).toBe('#d898d8')
-    expect(syntax.comment).toBe('#a3a3a3')
+    expect(syntax.keyword).toBe('#f75f8f')
+    expect(syntax.function).toBe('#bf7af0')
+    expect(syntax.string).toBe('#62c073')
+    expect(syntax.comment).toBe('#8f8f8f')
   })
 
   it('maps palette to xterm theme', () => {
@@ -119,19 +119,19 @@ describe('apply-color-theme', () => {
       ).toBeGreaterThanOrEqual(4.5)
     })
 
-    it('paints Troupe light with Interfere grays and an exact #fcfcfc page', () => {
+    it('paints Troupe light with neutral grays and an exact white page', () => {
       applyColorTheme('termul-light')
-      expect(cssVarToHex('--background')).toBe('#fcfcfc')
-      expect(cssVarToHex('--terminal-bg')).toBe('#fcfcfc')
+      expect(cssVarToHex('--background')).toBe('#ffffff')
+      expect(cssVarToHex('--terminal-bg')).toBe('#ffffff')
       expect(resolveThemeForTest(BUNDLED_COLOR_THEMES['termul-light']).xterm.background).toBe(
-        '#fcfcfc'
+        '#ffffff'
       )
       expect(cssVarToHex('--card')).toBe('#ffffff')
-      expect(cssVarToHex('--foreground')).toBe('#202020')
-      expect(cssVarToHex('--sidebar-background')).toBe('#f6f6f6')
-      expect(cssVarToHex('--border')).toBe('#ededed')
-      expect(cssVarToHex('--input')).toBe('#d9d9d9')
-      expect(cssVarToHex('--muted-foreground')).toBe('#646464')
+      expect(cssVarToHex('--foreground')).toBe('#171717')
+      expect(cssVarToHex('--sidebar-background')).toBe('#f5f5f5')
+      expect(cssVarToHex('--border')).toBe('#e3e3e3')
+      expect(cssVarToHex('--input')).toBe('#e0e0e0')
+      expect(cssVarToHex('--muted-foreground')).toBe('#6b6b6b')
       // QA 1: ghost/outline hover label on the hover wash.
       expect(document.documentElement.style.getPropertyValue('--ghost-hover-foreground')).toBe(
         'oklch(var(--foreground))'
@@ -390,7 +390,7 @@ describe('theme-color meta (phone status bar)', () => {
     expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute('content', '#08090a')
 
     applyColorTheme('termul-light')
-    expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute('content', '#fcfcfc')
+    expect(document.querySelector('meta[name="theme-color"]')).toHaveAttribute('content', '#ffffff')
   })
 
   it('collapses media-scoped initial theme-color tags into one active tag on theme apply', () => {
@@ -401,7 +401,7 @@ describe('theme-color meta (phone status bar)', () => {
     const lightMeta = document.createElement('meta')
     lightMeta.name = 'theme-color'
     lightMeta.media = '(prefers-color-scheme: light)'
-    lightMeta.content = '#fcfcfc'
+    lightMeta.content = '#ffffff'
     document.head.append(darkMeta, lightMeta)
 
     applyColorTheme('termul-light')
@@ -409,6 +409,6 @@ describe('theme-color meta (phone status bar)', () => {
     const metas = document.querySelectorAll('meta[name="theme-color"]')
     expect(metas).toHaveLength(1)
     expect(metas[0]).not.toHaveAttribute('media')
-    expect(metas[0]).toHaveAttribute('content', '#fcfcfc')
+    expect(metas[0]).toHaveAttribute('content', '#ffffff')
   })
 })

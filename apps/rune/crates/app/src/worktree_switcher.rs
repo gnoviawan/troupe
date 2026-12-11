@@ -4,20 +4,25 @@
 //! a new worktree named by the search. The `worktreeSwitchRoot`/`Next`/`Prev` keys move the
 //! same pick. The rows are `model::working_copies`.
 
+use ui::overlay::FieldMenu as _;
+use ui::overlay::ModalSurface;
 use client::http::{HttpError, HttpRequest, Method};
 use model::shell_layout::Event as LayoutEvent;
 use model::working_copies::{self as wc, WorkspaceRow};
 use model::workspace::Tab;
 use model::worktrees::{self as wt, Listed, Op};
-use rune::{Align, El, KeyEvent, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
+use rune::{Align, El, KeyEvent, PointerPress, Side, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
-use ui::overlay::ToastKind;
+use ui::overlay::{Menu, MenuItem, ToastKind};
 use ui::type_::sans;
 
 use crate::State;
 use crate::worktrees::WorktreeFetch;
+
+/// A switcher row's right-click menu (the row's `ContextMenu` in `worktree-switcher.tsx`).
+pub const ROW_MENU: &str = "worktree-row-menu";
 
 /// The switcher's create in flight.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub struct Switcher {
     pub pending_pick: Option<(String, String)>,
     /// A terminal to open once its project's workspace shows.
     pub terminal_when_shown: Option<(String, String)>,
+    /// The row a right-click opened [`ROW_MENU`] on, and where.
+    pub menu: Option<(WorkspaceRow, PointerPress)>,
 }
 
 /// One item of the switcher's list.
@@ -135,7 +142,7 @@ impl State {
         wc::workspace_rows(p, &self.tab_paths(), &self.running_cwds(project))
     }
 
-    fn worktree_pick(&self, project: &str) -> Option<&str> {
+    pub(crate) fn worktree_pick(&self, project: &str) -> Option<&str> {
         self.layout.record.worktree_pick_by_project.get(project).map(String::as_str)
     }
 
@@ -171,6 +178,18 @@ impl State {
 
     pub(crate) fn close_worktree_switcher(&mut self) {
         self.worktrees.switcher.open = None;
+        self.close_worktree_row_menu();
+    }
+
+    fn open_worktree_row_menu(&mut self, row: &WorkspaceRow, at: PointerPress) {
+        self.worktrees.switcher.menu = Some((row.clone(), at));
+        self.overlays.open(ROW_MENU);
+    }
+
+    pub(crate) fn close_worktree_row_menu(&mut self) {
+        if self.worktrees.switcher.menu.take().is_some() {
+            self.close(ROW_MENU);
+        }
     }
 
     /// Typing restarts the highlight from the top and clears the refusal.
@@ -227,6 +246,7 @@ impl State {
 
     /// `openTerminalAtCwd`: a terminal in `cwd`; another project's opens once it shows.
     pub(crate) fn open_terminal_at(&mut self, project: &str, cwd: String) -> TerminalOpen {
+        self.leave_ssh_workspace_if_open();
         if self.active_project().map(|p| p.id.as_str()) == Some(project) {
             return match self.spawn_terminal_in(None, Some(cwd)) {
                 Some(_) => TerminalOpen::Opened,
@@ -390,7 +410,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .color(c.foreground)
         .w_full()
         .autofocus()
-        .on_edit(rune::edit_access(|s: &mut State| &mut s.worktrees.switcher.query))
+        .on_edit_menu(rune::edit_access(|s: &mut State| &mut s.worktrees.switcher.query))
         .on_input_change(|s: &mut State, _tx: &mut Tx| s.switcher_query_changed())
         .on_input_key(|s: &mut State, k: &KeyEvent, _tx: &mut Tx| s.switcher_key(k.key.clone()));
     let band = row()
@@ -440,7 +460,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .child(body)
         .focus_return(format!("project-item-{project}"));
     let surface = ui::paint::shadows(surface.radius(12.0).fill(c.popover).border(1.0, c.border), &t.shadows.elevation_lg)
-        .modal(true, |s: &mut State| s.close_worktree_switcher());
+        .modal_surface(true, |s: &mut State| s.close_worktree_switcher());
     let anchor = format!("project-item-{project}");
     let surface = if collapsed {
         surface.anchored(&anchor, Side::Right, Align::Start, 4.0)
@@ -448,6 +468,26 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         surface.anchored_fit(&anchor, Side::Bottom, Align::Start, 4.0)
     };
     layer.push(surface.anchored_round());
+    row_menu(s, t, &project, layer);
+}
+
+/// The right-clicked row's menu: Open terminal here, off for a row outside the project root.
+fn row_menu(s: &State, t: &'static Tokens, project: &str, layer: &mut Vec<El>) {
+    let Some((r, at)) = s.worktrees.switcher.menu.clone().filter(|_| s.overlays.is_open(ROW_MENU)) else {
+        return;
+    };
+    let (term, pid) = (r.clone(), project.to_owned());
+    let item = MenuItem::new("Open terminal here")
+        .icon(&i::TERMINAL)
+        .disabled(r.outside_project_root)
+        .on_select(move |s: &mut State| s.switcher_terminal(&pid, &term));
+    let menu = Menu::new(ROW_MENU)
+        .width(192.0)
+        .label(r.label.clone())
+        .at(Some(at))
+        .item(item)
+        .on_close(|s: &mut State| s.close_worktree_row_menu());
+    let _ = menu.build(t, layer, el());
 }
 
 fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool, lit: bool, n: usize) -> El {
@@ -522,7 +562,16 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
             terminal = terminal.group_opacity(0.0, 1.0);
         }
     }
-    row().key(format!("row-{n}")).hover_group().w_full().gap(4.0).items_center().child(option).child(terminal)
+    let menu_row = r.clone();
+    row()
+        .key(format!("row-{n}"))
+        .hover_group()
+        .w_full()
+        .gap(4.0)
+        .items_center()
+        .child(option)
+        .child(terminal)
+        .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.open_worktree_row_menu(&menu_row, at))
 }
 
 fn create_view(s: &State, t: &'static Tokens, name: &str, lit: bool, admitted: bool) -> El {

@@ -36,7 +36,10 @@ impl State {
             });
             // A read the Markdown preview asked for is its own; a media tab on the same
             // file still gets the bytes while it waits for them.
-            if !self.editor_image_read(&path, &result) || self.viewers.is_loading(&path) {
+            // A chat picture's read is the chat's; then the preview's; a media tab on the
+            // same file still gets the bytes while it waits for them.
+            let chat = self.chat_image_read(&path, &result);
+            if !(chat || self.editor_image_read(&path, &result)) || self.viewers.is_loading(&path) {
                 self.viewers.loaded(&path, result);
             }
         }

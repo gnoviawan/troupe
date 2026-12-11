@@ -66,4 +66,86 @@ describe('useCompactSlide', () => {
     rerender(<Pill compact={false} reduced />)
     expect(animate).not.toHaveBeenCalled()
   })
+
+  describe('between flips', () => {
+    const observers: { callback: () => void; targets: Element[] }[] = []
+    const realResizeObserver = globalThis.ResizeObserver
+    beforeEach(() => {
+      observers.length = 0
+      globalThis.ResizeObserver = class {
+        targets: Element[] = []
+        constructor(callback: () => void) {
+          observers.push({ callback, targets: this.targets })
+        }
+        observe(target: Element) {
+          this.targets.push(target)
+        }
+        disconnect() {
+          this.targets.length = 0
+        }
+        unobserve() {}
+      } as unknown as typeof ResizeObserver
+    })
+    afterEach(() => {
+      globalThis.ResizeObserver = realResizeObserver
+    })
+    const resize = () => {
+      for (const o of observers) if (o.targets.length > 0) o.callback()
+    }
+
+    function MaybePill({ show, compact }: { show: boolean; compact: boolean }) {
+      const ref = useCompactSlide<HTMLButtonElement>(compact, false)
+      if (!show) return null
+      return (
+        <button type="button" ref={ref}>
+          <span data-part="name">Opus 4.5</span>
+        </button>
+      )
+    }
+
+    it('observes a pill that mounts after the hook and slides from its resized inset', () => {
+      const { rerender } = render(<MaybePill show={false} compact />)
+      rerender(<MaybePill show compact />)
+      // The label widens between flips; the observer records the new inset.
+      inset = 80
+      resize()
+      inset = 126
+      rerender(<MaybePill show compact={false} />)
+      const slides = animate.mock.calls.filter(([frames]) => 'transform' in frames[0])
+      expect(slides[0]?.[0]).toEqual([{ transform: 'translateX(46px)' }, { transform: 'none' }])
+    })
+
+    it('measures a resize that lands mid-slide once the slide finishes', async () => {
+      let playState = 'running'
+      let finish = () => {}
+      const finished = new Promise<void>((resolve) => {
+        finish = () => {
+          playState = 'finished'
+          resolve()
+        }
+      })
+      animate.mockImplementation(() => ({
+        cancel: vi.fn(),
+        get playState() {
+          return playState
+        },
+        finished
+      }))
+      const { rerender } = render(<Pill compact />)
+      inset = 126
+      rerender(<Pill compact={false} />)
+      // The label changes while the slide runs: not measurable yet.
+      inset = 140
+      resize()
+      finish()
+      await finished
+      await Promise.resolve()
+      animate.mockClear()
+      animate.mockImplementation(() => ({ cancel: vi.fn() }))
+      inset = 60
+      rerender(<Pill compact />)
+      const slides = animate.mock.calls.filter(([frames]) => 'transform' in frames[0])
+      expect(slides[0]?.[0]).toEqual([{ transform: 'translateX(-80px)' }, { transform: 'none' }])
+    })
+  })
 })

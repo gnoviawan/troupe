@@ -17,6 +17,15 @@ import { copyText } from '@/lib/copy-text'
 import { cn } from '@/lib/utils'
 
 const MERMAID_PLUGIN = mermaidPlugin
+// Module constants so the nested mermaid Streamdown's props stay the same
+// objects across renders and its memo holds while the reply around it streams.
+const MERMAID_PLUGINS = { mermaid: MERMAID_PLUGIN }
+const MERMAID_CONTROLS = {
+  code: false,
+  table: false,
+  mermaid: { copy: true, download: true, fullscreen: true, panZoom: true }
+}
+const MERMAID_LINK_SAFETY = { enabled: false }
 const LANGUAGE_RE = /language-([^\s]+)/
 
 /**
@@ -25,9 +34,11 @@ const LANGUAGE_RE = /language-([^\s]+)/
  * result stays cached. An open fence that grows past this size is therefore
  * rendered unhighlighted until it closes — one highlight at close instead of
  * O(commits x fence size) work (and cache growth) during the stream. Smaller
- * open fences keep live highlighting.
+ * open fences keep live highlighting. 3,000 characters (about 80 lines) keeps
+ * each live re-highlight to a few milliseconds; at 8,000 a long fence cost
+ * tens of milliseconds per stream tick on the main thread.
  */
-export const OPEN_FENCE_HIGHLIGHT_MAX_CHARS = 8_000
+export const OPEN_FENCE_HIGHLIGHT_MAX_CHARS = 3_000
 
 /** Pull fenced-code text out of Streamdown's `code` children shapes. */
 function childrenToCode(children: ReactNode, node?: unknown): string {
@@ -158,13 +169,9 @@ export function ChatMarkdownCode({
       <Suspense fallback={null}>
         <Streamdown
           mode="static"
-          plugins={{ mermaid: MERMAID_PLUGIN }}
-          controls={{
-            code: false,
-            table: false,
-            mermaid: { copy: true, download: true, fullscreen: true, panZoom: true }
-          }}
-          linkSafety={{ enabled: false }}
+          plugins={MERMAID_PLUGINS}
+          controls={MERMAID_CONTROLS}
+          linkSafety={MERMAID_LINK_SAFETY}
         >
           {`\`\`\`mermaid\n${code}\n\`\`\``}
         </Streamdown>

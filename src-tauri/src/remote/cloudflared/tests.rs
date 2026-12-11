@@ -101,7 +101,7 @@ async fn scanner_keeps_pipe_open_after_url_delivered() {
     let (tx, rx) = oneshot::channel();
     let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
 
-    spawn_line_scanner(reader, tx);
+    spawn_line_scanner(reader, tx, ScanFor::QuickUrl);
 
     // Deliver the URL line.
     writer
@@ -155,7 +155,7 @@ async fn real_child_stays_alive_after_url_delivery() {
     let stdout = child.stdout.take().expect("stdout pipe");
     let (tx, rx) = oneshot::channel();
     let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
-    spawn_line_scanner(stdout, tx);
+    spawn_line_scanner(stdout, tx, ScanFor::QuickUrl);
 
     let url = rx.await.expect("URL must be delivered");
     assert!(url.contains("trycloudflare"));
@@ -265,4 +265,102 @@ fn the_quick_tunnel_runs_on_an_isolated_config() {
         "nothing a named tunnel or an ingress could come from"
     );
     let _ = std::fs::remove_file(config);
+}
+
+#[test]
+fn quick_tunnel_args_are_unchanged_exactly() {
+    let config = std::path::Path::new("/tmp/troupe-cloudflared.yml");
+    assert_eq!(
+        quick_tunnel_args(8191, config),
+        vec![
+            "tunnel",
+            "--config",
+            "/tmp/troupe-cloudflared.yml",
+            "--url",
+            "http://localhost:8191",
+        ]
+    );
+}
+
+#[test]
+fn named_tunnel_args_match_the_cloudflared_run_shape() {
+    let config = std::path::Path::new("/tmp/troupe-cloudflared.yml");
+    assert_eq!(
+        named_tunnel_args(8191, config, "/cred.json", "example-id"),
+        vec![
+            "tunnel",
+            "--config",
+            "/tmp/troupe-cloudflared.yml",
+            "run",
+            "--credentials-file",
+            "/cred.json",
+            "--url",
+            "http://localhost:8191",
+            "example-id",
+        ]
+    );
+}
+
+#[test]
+fn scan_for_accepts_a_registered_connection_line() {
+    assert_eq!(
+        ScanFor::RegisteredConnection.scan(
+            "2026-10-03 INF \"message\":\"Registered tunnel connection connIndex=0\""
+        ),
+        Some("registered".into())
+    );
+    assert_eq!(ScanFor::QuickUrl.scan("Registered tunnel connection"), None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn named_mode_reports_the_stable_url_through_three_start_stop_cycles() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("cloudflared-fake");
+    std::fs::write(
+        &fake,
+        concat!(
+            "#!/bin/sh\n",
+            "sleep 1\n",
+            "printf '%s\\n' '2026-10-03T00:00:00Z INF Registered tunnel connection connIndex=0'\n",
+            "exec sleep 1000\n",
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mode = super::super::tunnel_config::TunnelMode::Named {
+        tunnel_id: "example-id".into(),
+        credentials_file: "/credentials.json".into(),
+        hostname: "troupe.example.com".into(),
+    };
+    let binary = fake.to_str().expect("fake cloudflared path is utf-8");
+
+    for _ in 0..3 {
+        let started_at = std::time::Instant::now();
+        let mut started = start_configured_tunnel_inner(&mode, 8191, Some(binary))
+            .await
+            .unwrap();
+        assert!(
+            started_at.elapsed() >= std::time::Duration::from_millis(500),
+            "start returned before the delayed registered-connection line"
+        );
+        assert_eq!(started.url, "https://troupe.example.com");
+        assert!(started.uses_cloudflared);
+        let mut child = started.child.take().expect("named mode spawns cloudflared");
+        child.kill().await.expect("stop fake cloudflared");
+        child.wait().await.expect("reap fake cloudflared");
+    }
+}
+
+#[tokio::test]
+async fn external_mode_reports_its_url_without_a_process() {
+    let mode = super::super::tunnel_config::TunnelMode::External {
+        url: "https://troupe.example.com".into(),
+    };
+    let started = start_configured_tunnel(&mode, 8191).await.unwrap();
+    assert_eq!(started.url, "https://troupe.example.com");
+    assert!(started.child.is_none());
+    assert!(!started.uses_cloudflared);
 }

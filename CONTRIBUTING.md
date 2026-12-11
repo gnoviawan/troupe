@@ -54,7 +54,7 @@ Feature requests are welcome! Please:
 #### Development Workflow
 
 1. Before making architectural or implementation changes, read `AGENTS.md` for the repository's current policies, boundaries, and known pitfalls.
-2. Make your changes
+2. Make your changes. A new feature or user-visible change goes into both the React client and the Rune client (see [Moving to Rune](#moving-to-rune))
 3. Run tests:
    ```bash
    bun run test
@@ -70,6 +70,10 @@ Feature requests are welcome! Please:
 6. Test the app manually:
    ```bash
    bun run dev
+   ```
+7. For UI changes, run the parity matrix on the surfaces you touched (see `tools/parity/README.md`):
+   ```bash
+   bun run parity:matrix --only <surface> --client rune-web --against react
    ```
 
 #### Commit Guidelines
@@ -102,12 +106,37 @@ docs: update installation instructions
 3. Fill in the PR template with:
    - Description of changes
    - Related issue (if any)
-   - Screenshots (for UI changes)
+   - A `Proof` section (see [Proof, not approval](#proof-not-approval))
+   - Screenshots of both clients (for UI changes)
    - Testing steps
+
+### Moving to Rune
+
+Troupe is moving to Rune. The Rust client in `apps/rune/` replaces the React renderer and the Tauri shell, and Tauri will be removed. `troupe-server` stays. Until Tauri is gone, both clients ship:
+
+- Every new feature ships in the Rune client with 1:1 parity: the same states, copy, layout, shortcuts, and empty, loading and error states. If Rune lacks the screen the feature lives in, port that screen first in the same PR stack.
+- Do not add Tauri-only capabilities. New host behavior goes behind a `troupe-server` route, because Rune reaches the host only through `troupe-server`.
+- Tauri-specific code gets bug fixes only.
+
+The full rules are in the "Rune migration" section of [AGENTS.md](AGENTS.md).
+
+### Proof, not approval
+
+Agents and LLM contributors may open and merge PRs without a human approving the diff first. The PR's `Proof` section replaces that approval, and the same rule applies to human contributors. Proof means:
+
+- Evidence for every behavior claim, taken from this branch: the command and its output, or a screenshot or recording of the real app. "It compiles" and "tests should pass" are not proof.
+- Each claim labeled measured, inferred, or guess.
+- Bug fixes show the failure before the fix and the same check passing after.
+- UI changes show the React and Rune clients and the parity matrix result.
+- Checks you did not run are named, with the reason.
+- Long or multi-phase work attaches a decision trail: what was decided, why, and a pointer to the evidence.
+
+A PR merges once required CI checks pass, review findings are fixed or rebutted, and the proof is complete. Releases, deploys, signing keys, and force-pushes to shared branches still need a maintainer. The full rules are in the "Proof of work" section of [AGENTS.md](AGENTS.md).
 
 ### Code Style
 
-- Use TypeScript for all new code
+- Use TypeScript in `src/` and Rust in `src-tauri/`, `crates/` and `apps/rune/`
+- A feature or UI change goes into both the React client and the Rune client with 1:1 parity. See [Moving to Rune](#moving-to-rune)
 - Follow the existing code patterns
 - Keep components focused and single-purpose
 - Use meaningful variable and function names
@@ -123,8 +152,12 @@ src/
 │   ├── pages/      # Page components
 │   └── stores/     # Zustand stores
 ├── shared/         # Shared types
-src-tauri/          # Tauri Rust code, configuration, and bundling
-docs/electron-old/  # Archived Electron docs and migration history
+src-tauri/          # troupe-server, shared Rust services, and the Tauri shell (to be removed)
+crates/
+└── troupe-protocol/ # Socket message types shared by src-tauri and apps/rune
+apps/rune/          # Rust client on Rune, replacing the React renderer and the Tauri shell
+tools/parity/       # Store vectors the Rune model replays
+docs/rune/          # Rune decisions and design notes
 ```
 
 ### Testing

@@ -8,6 +8,7 @@ const {
   mockToastInfo,
   mockToastError,
   mockOpenHistorySession,
+  sshRef,
   acpRef,
   wsRef
 } = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ const {
   mockToastInfo: vi.fn(),
   mockToastError: vi.fn(),
   mockOpenHistorySession: vi.fn(async () => undefined),
+  sshRef: { current: { workspaceOpen: false } },
   acpRef: {
     current: {
       sessions: {} as Record<string, { projectId: string; kind?: 'quick' }>,
@@ -77,7 +79,13 @@ vi.mock('@/stores/workspace-store', () => ({
   }
 }))
 vi.mock('@/stores/ssh-store', () => ({
-  useSSHStore: { getState: () => ({ selectProfile: mockSelectProfile }) }
+  useSSHStore: { getState: () => ({ selectProfile: mockSelectProfile }) },
+  // Same rule as the real helper: only an open workspace is left.
+  leaveSshWorkspaceIfOpen: () => {
+    if (!sshRef.current.workspaceOpen) return
+    sshRef.current.workspaceOpen = false
+    mockSelectProfile(null)
+  }
 }))
 
 import { logFrontendError } from '@/lib/log-api'
@@ -97,6 +105,40 @@ describe('openAgentChatInOwnProject', () => {
     useProjectStore.setState({ activeProjectId: 'pa' })
     useQuickChatStore.setState({ view: { mode: 'closed' } })
     useAgentChatLifetimeStore.setState({ retainedByProject: {}, focusSessionByProject: {} })
+    sshRef.current.workspaceOpen = false
+  })
+
+  describe('with the SSH workspace open', () => {
+    beforeEach(() => {
+      sshRef.current.workspaceOpen = true
+    })
+
+    it('leaves the SSH workspace before opening a chat of the active project', () => {
+      expect(openAgentChatInOwnProject('s-a', 'test')).toBe('opened')
+      expect(sshRef.current.workspaceOpen).toBe(false)
+      expect(mockSelectProfile).toHaveBeenCalledWith(null)
+      expect(mockAddAgentChatTab).toHaveBeenCalledWith('s-a')
+    })
+
+    it('leaves the SSH workspace before switching to the owning project', () => {
+      expect(openAgentChatInOwnProject('s-b', 'test')).toBe('switched-project')
+      expect(sshRef.current.workspaceOpen).toBe(false)
+    })
+
+    it('keeps the SSH workspace open when a placement is rejected', () => {
+      expect(openAgentChatInOwnProject('s-b', 'test', { paneId: 'pane-1', zone: 'center' })).toBe(
+        'rejected'
+      )
+      expect(sshRef.current.workspaceOpen).toBe(true)
+      expect(mockSelectProfile).not.toHaveBeenCalled()
+    })
+  })
+
+  it('does not touch the SSH workspace when none is open', () => {
+    expect(openAgentChatInOwnProject('s-a', 'test')).toBe('opened')
+    expect(mockSelectProfile).not.toHaveBeenCalled()
+    expect(sshRef.current.workspaceOpen).toBe(false)
+    expect(mockAddAgentChatTab).toHaveBeenCalledWith('s-a')
   })
 
   it('opens a chat of the active project in place', () => {

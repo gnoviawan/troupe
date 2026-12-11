@@ -8,6 +8,7 @@
 //! state is the desktop selector's ([`SelectorSpec`]); only the routes, the provider search, the
 //! Mode option, the model counts and the usage card are the sheet's own.
 
+use crate::overlay::FieldMenu as _;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -143,8 +144,9 @@ enum Accessory {
     Chevron,
 }
 
-/// `SheetRow`: an optional 18 px icon, a 15 px title over a 13 px subtitle, a muted value, a
-/// check or a chevron, and an optional trailing control beside the pressable part.
+/// `SheetRow`: an optional 18 px icon, a 15 px title over a 13 px subtitle, a muted value or a
+/// chevron, and an optional trailing control beside the pressable part. A picked choice takes
+/// the 10 % fill across the whole row, aside included, with no tick (Paper "2.6e"/"2.6k").
 struct Row {
     key: String,
     icon: Option<El>,
@@ -184,10 +186,10 @@ impl Row {
             .label(self.label)
             .grow(1.0)
             .min_w(0.0)
-            .min_h(if self.tall { 60.0 } else { 52.0 })
+            .min_h(if self.tall { 60.0 } else { 48.0 })
             .py(8.0)
             .pl(14.0)
-            .pr(if aside.is_some() { 4.0 } else { 12.0 })
+            .pr(if aside.is_some() { 4.0 } else { 10.0 })
             .gap(12.0)
             .items_center();
         if let Some(glyph) = self.icon {
@@ -197,27 +199,26 @@ impl Row {
         if let Some(value) = self.value {
             main = main.child(value);
         }
+        let picked = matches!(self.accessory, Accessory::Check(true));
         match self.accessory {
-            Accessory::Check(on) => {
-                let check = icon(&i::CHECK, 16.0).color(c.foreground).a11y_hidden();
-                main = main.child(if on { check } else { check.opacity(0.0) }).checked(on);
-            }
-            Accessory::Chevron => main = main.child(icon(&i::CHEVRON_RIGHT, 16.0).color(c.muted_foreground).a11y_hidden()),
+            Accessory::Check(on) => main = main.checked(on),
+            Accessory::Chevron => main = main.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden()),
             Accessory::None => {}
         }
         if let Some(press) = press {
             main = main.role("button").disabled(self.disabled);
             if !self.disabled {
-                main = main.hover(c.foreground.alpha(0.04)).on_press_tx(press);
+                main = main.hover(c.foreground.alpha(0.04)).on_press(press);
             }
         }
         if self.disabled {
             main = main.opacity(0.6);
         }
-        match aside {
+        let out = match aside {
             Some(aside) => row().w_full().items_center().child(main).child(aside),
             None => main.w_full(),
-        }
+        };
+        if picked { out.fill(c.foreground.alpha(0.10)) } else { out }
     }
 }
 
@@ -289,7 +290,7 @@ fn search_field<S: 'static>(
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
-        .on_edit(rune::edit_access(move |s: &mut S| access(s)))
+        .on_edit_menu(rune::edit_access(move |s: &mut S| access(s)))
         .on_input_change(on_change);
     row()
         .w_full()
@@ -553,7 +554,7 @@ fn list_failed<S: 'static>(
                 b = crate::paint::shadows(b.fill(c.popover), &t.shadows.shadow_control);
             }
             if !disabled {
-                b = b.on_press_tx(send(hooks, act));
+                b = b.on_press(send(hooks, act));
             }
             bar = bar.child(b);
         }
@@ -634,7 +635,7 @@ fn model_rows<S: 'static>(
                     .center()
                     .child(icon(&i::STAR, 16.0).color(if on { c.foreground } else { c.muted_foreground.alpha(0.6) }));
                 if !sel.disabled {
-                    star = star.on_press_tx(send(hooks, toggle));
+                    star = star.on_press(send(hooks, toggle));
                 }
                 star
             });
@@ -864,7 +865,7 @@ fn compact_button<S: 'static>(t: &'static Tokens, compact: CompactView, hooks: &
         .fill(c.foreground.alpha(0.08))
         .child(text(label).font(sans(14.0, 500.0, 20.0)).color(if off { c.disabled_foreground } else { c.foreground }).single_line());
     if !off {
-        b = b.hover(c.foreground.alpha(0.14)).on_press_tx(send(hooks, SheetAct::Compact));
+        b = b.hover(c.foreground.alpha(0.14)).on_press(send(hooks, SheetAct::Compact));
     }
     b
 }
@@ -893,7 +894,7 @@ fn setup_screen<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, setup: &Se
     let button = |label: String, key: &str, enabled: bool, act: Option<SelectorAct>| {
         let mut b = Button::new(label).variant(ButtonVariant::Default).size(ButtonSize::Touch).disabled(!enabled).build(t).key(format!("{KEY}-setup-{key}")).w_full();
         if let Some(act) = act.filter(|_| enabled) {
-            b = b.on_press_tx(send(hooks, SheetAct::Selector(act)));
+            b = b.on_press(send(hooks, SheetAct::Selector(act)));
         }
         b
     };

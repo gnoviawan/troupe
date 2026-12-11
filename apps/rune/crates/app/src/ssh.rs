@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use model::ssh::sftp::{self, Entry};
-use model::ssh::{Effect, HostKeyPrompt, Opened, Profile, SessionEnd, SessionError, Transfer};
+use model::ssh::{Effect, HOSTS_TAB, HostKeyPrompt, Opened, Profile, SessionEnd, SessionError, Transfer};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
@@ -19,11 +19,16 @@ use crate::sync::Pending;
 
 /// Overlay keys.
 pub const EDITOR: &str = "ssh-host-editor";
+/// The host row's menu (`SSHHostRow` and the rail's `SSHPanel` context menu).
+pub const HOST_MENU: &str = "ssh-host-menu";
+/// The key the menu anchors to when it opens from the row's More button.
+pub const HOST_MENU_TRIGGER: &str = "ssh-host-menu-trigger";
 pub const DELETE_HOST: &str = "ssh-delete-host";
 pub const CLOSE_SESSION: &str = "ssh-close-session";
 pub const REMOTE_CONFIRM: &str = "ssh-remote-confirm";
 pub const NAME_DIALOG: &str = "ssh-name-dialog";
 pub const FILE_EDITOR: &str = "ssh-file-editor";
+pub const UNSAVED_FILE: &str = "ssh-unsaved-file";
 
 /// What a host reply answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,9 +47,12 @@ pub enum Call {
     Transfer { conn: String, remote: String, local: String, upload: bool },
     /// A remote change: the toast for a failure (`Couldn't ...`) and for success.
     Changed { conn: String, what: String, done: String },
-    Read { conn: String, path: String, name: String },
-    Write { conn: String, path: String },
+    Read { conn: String, path: String, name: String, request: u64 },
+    Write { conn: String, path: String, content: String },
 }
+
+#[path = "ssh_sftp_editor.rs"]
+pub(crate) mod sftp_editor;
 
 /// A destructive SFTP action waiting for its confirm, with its target captured when it opened.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,14 +89,30 @@ pub struct HostForm {
     pub key_path: TextEdit,
     pub password: TextEdit,
     pub passphrase: TextEdit,
+    /// Organize: the host's group, empty for none.
+    pub group: TextEdit,
+    /// Organize: comma-separated tags.
+    pub tags: TextEdit,
     pub error: Option<String>,
     pub saving: bool,
+}
+
+/// The open host menu: the host id, the secondary-press point (none when it opened from More),
+/// and `rail` for the sidebar menu, which has no favorite row.
+pub struct HostMenu {
+    pub id: String,
+    pub at: Option<rune::PointerPress>,
+    pub rail: bool,
 }
 
 #[derive(Default)]
 pub struct SshUi {
     pub model: model::ssh::State,
     pub form: HostForm,
+    /// The host library's search (`SSHHostsView`). Not stored: it is the view's own field.
+    pub query: TextEdit,
+    /// The host whose menu is open, where it opened, and whether it is the rail's shorter menu.
+    pub host_menu: Option<HostMenu>,
     /// The credential prompt's field and its "save to keychain" box.
     pub secret: TextEdit,
     pub save_secret: bool,
@@ -101,6 +125,8 @@ pub struct SshUi {
     pub naming: Option<(NameKind, String, Option<Entry>)>,
     pub name: TextEdit,
     pub file_text: TextEdit,
+    pub file_saving: bool,
+    pub open_request: u64,
     attempts: u64,
 }
 
@@ -113,6 +139,13 @@ fn failure(result: &Result<Option<Value>, WsError>) -> Option<(String, String)> 
 }
 
 impl State {
+    /// The native launch's config, kept where the web entry keeps it (`first_run_start`): the
+    /// desktop app's own server is told by its host-local credential (`ssh_available`, the
+    /// system folder dialog, Reveal in file manager), and only this config carries it.
+    pub(crate) fn remember_launch_config(&mut self, config: &client::Config) {
+        self.first_run.config = Some(config.clone());
+    }
+
     /// SSH is served to the desktop app's own server only.
     pub(crate) fn ssh_available(&self) -> bool {
         self.first_run.config.as_ref().is_some_and(|c| c.host_local.is_some())
@@ -344,31 +377,12 @@ impl State {
                 }
                 self.sftp_refresh(&conn);
             }
-            Call::Read { conn, path, name } => match (failed, data.as_str()) {
-                (None, Some(content)) => {
-                    let file = model::ssh::EditingFile {
-                        connection_id: conn,
-                        path,
-                        name,
-                        content: content.to_owned(),
-                        original_content: content.to_owned(),
-                    };
-                    self.ssh.file_text = edit(content);
-                    self.ssh.model.set_editing_content(content);
-                    self.ssh.model.set_editing_file(Some(file));
-                    self.overlays.open(FILE_EDITOR);
-                }
-                (failed, _) => self.toast_error(&format!("Couldn't open {name}"), &failed.map(|f| f.1).unwrap_or_default()),
-            },
-            Call::Write { conn, path } => match failed {
-                Some((_, message)) => self.toast_error("Couldn't save the file", &message),
-                None => {
-                    if let Some(file) = self.ssh.model.editing_file.as_mut().filter(|f| f.connection_id == conn && f.path == path) {
-                        file.original_content = file.content.clone();
-                    }
-                    self.toasts.push(self.now, ToastKind::Success, format!("Saved {}", sftp::local_file_name(&path)), None);
-                }
-            },
+            Call::Read { conn, path, name, request } => {
+                self.sftp_read_settled(conn, path, name, request, failed, data.as_str());
+            }
+            Call::Write { conn, path, content } => {
+                self.sftp_write_settled(conn, path, content, failed);
+            }
         }
     }
 
@@ -414,71 +428,60 @@ impl State {
         self.ssh.model.select_profile(None);
     }
 
+    /// Leave the SSH workspace when it owns the main area, so a project-pane action lands in
+    /// the mounted project tree. No-op when no SSH workspace is open.
+    pub(crate) fn leave_ssh_workspace_if_open(&mut self) {
+        if !self.ssh.model.workspace_open {
+            return;
+        }
+        log::info!("[ssh] leaving the workspace for a project action");
+        self.close_ssh_workspace();
+    }
+
+    /// The workspace tab shortcuts while SSH owns the main area
+    /// (`use-workspace-keyboard.ts`): close and cycle act on the SSH tabs, and New tab
+    /// returns to Hosts so the user picks the host to connect to. Like classic, an open
+    /// agent launcher keeps the shortcut for itself.
+    pub(crate) fn ssh_workspace_shortcut(&mut self, id: &str) -> bool {
+        if !self.ssh.model.workspace_open
+            || !self.ssh_available()
+            || self.workspace.tree().agent_launcher_pane_id.is_some()
+        {
+            return false;
+        }
+        let handled = match id {
+            "closeTab" => {
+                let tab = self.ssh.model.active_tab.clone();
+                if tab != HOSTS_TAB {
+                    self.ssh_request_close(&tab);
+                }
+                true
+            }
+            "nextTerminal" => {
+                self.ssh.model.cycle_tab(true);
+                true
+            }
+            "prevTerminal" => {
+                self.ssh.model.cycle_tab(false);
+                true
+            }
+            "newTerminal" => {
+                self.ssh.model.set_active_tab(HOSTS_TAB);
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            log::info!("[ssh] workspace shortcut handled in the SSH tabs");
+        }
+        handled
+    }
+
     pub(crate) fn ssh_connect(&mut self, profile_id: &str) {
         let tab = self.ssh_attempt_id();
         log::info!("[ssh] opening a session for host {profile_id}");
         let effects = self.ssh.model.open_session(&tab, profile_id);
         self.ssh_run(effects);
-    }
-
-    pub(crate) fn ssh_edit_host(&mut self, profile_id: Option<&str>) {
-        let profile = profile_id.and_then(|id| self.ssh.model.profile(id).cloned());
-        let form = &mut self.ssh.form;
-        *form = HostForm::default();
-        match &profile {
-            Some(p) => {
-                form.id = Some(p.id.clone());
-                form.name = edit(&p.name);
-                form.host = edit(&p.host);
-                form.port = edit(&p.port.to_string());
-                form.username = edit(&p.username);
-                form.auth = p.auth_method.clone();
-                form.key_path = edit(p.private_key_path.as_deref().unwrap_or_default());
-            }
-            None => {
-                form.port = edit("22");
-                form.auth = "key".into();
-            }
-        }
-        self.overlays.open(EDITOR);
-    }
-
-    /// Saves the editor's host; `connect` opens a session once it is saved.
-    pub(crate) fn ssh_save_host(&mut self, connect: bool) {
-        let form = &mut self.ssh.form;
-        let text = |e: &TextEdit| e.text.trim().to_owned();
-        let (host, username) = (text(&form.host), text(&form.username));
-        let Ok(port) = text(&form.port).parse::<u16>().map_err(drop).and_then(|p| if p == 0 { Err(()) } else { Ok(p) }) else {
-            form.error = Some("Port must be a number from 1 to 65535.".into());
-            return;
-        };
-        if host.is_empty() || username.is_empty() {
-            form.error = Some("Enter the host address and the username.".into());
-            return;
-        }
-        let existing = form.id.as_deref().and_then(|id| self.ssh.model.profile(id)).cloned();
-        let id = form.id.clone().unwrap_or_else(|| format!("ssh-{:x}", (self.now * 1000.0) as u64));
-        let name = Some(text(&form.name)).filter(|n| !n.is_empty()).unwrap_or_else(|| host.clone());
-        let key_path = Some(text(&form.key_path)).filter(|k| !k.is_empty() && form.auth == "key");
-        let profile = Profile {
-            id,
-            name,
-            host,
-            port,
-            username,
-            auth_method: form.auth.clone(),
-            private_key_path: key_path,
-            ..existing.unwrap_or_default()
-        };
-        let password = (form.auth == "password").then(|| form.password.text.clone());
-        let passphrase = (form.auth == "key").then(|| form.passphrase.text.clone());
-        let payload = model::ssh::save_payload(&profile, password.as_deref(), passphrase.as_deref());
-        // The typed secrets leave the form with the request.
-        form.password = TextEdit::default();
-        form.passphrase = TextEdit::default();
-        form.error = None;
-        form.saving = true;
-        self.call(WsRequestType::SshSaveProfile, payload, Pending::Ssh(Call::Save { profile: Box::new(profile), connect }));
     }
 
     /// Opens the delete confirm for this host, capturing which one it is.
@@ -589,9 +592,7 @@ impl State {
         if entry.is_dir() {
             self.sftp_list(conn, &entry.path);
         } else {
-            let payload = json!({ "request": { "connectionId": conn, "remotePath": entry.path } });
-            let call = Call::Read { conn: conn.to_owned(), path: entry.path.clone(), name: entry.name.clone() };
-            self.call(WsRequestType::SftpReadFile, payload, Pending::Ssh(call));
+            self.sftp_open_file(conn, entry);
         }
     }
 
@@ -714,19 +715,6 @@ impl State {
             (NameKind::Rename, None) => return,
         };
         self.command(kind, payload, Pending::Ssh(Call::Changed { conn, what, done }));
-    }
-
-    pub(crate) fn sftp_save_file(&mut self) {
-        let Some(file) = self.ssh.model.editing_file.as_mut() else { return };
-        file.content = self.ssh.file_text.text.clone();
-        let (conn, path, content) = (file.connection_id.clone(), file.path.clone(), file.content.clone());
-        let payload = json!({ "request": { "connectionId": conn, "remotePath": path, "content": content } });
-        self.call(WsRequestType::SftpWriteFile, payload, Pending::Ssh(Call::Write { conn, path }));
-    }
-
-    pub(crate) fn sftp_close_file(&mut self) {
-        self.ssh.model.set_editing_file(None);
-        self.close(FILE_EDITOR);
     }
 }
 

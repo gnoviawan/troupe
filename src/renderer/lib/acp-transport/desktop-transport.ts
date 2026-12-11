@@ -52,6 +52,10 @@ export class DesktopAcpTransport extends WsAcpTransport {
     return null
   }
 
+  protected override expectsDeviceChallenge(): boolean {
+    return false
+  }
+
   /**
    * Desktop sessions are replayed from the Tauri store, not a host-persisted
    * log, so a host that reports history as unsupported simply has no cursor

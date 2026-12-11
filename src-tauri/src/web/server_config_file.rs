@@ -361,6 +361,10 @@ pub struct ServerAdminContext {
     /// during the pending-restart window would save a config the client was
     /// never redirected to (the re-exec loads the last file written).
     pub apply_in_flight: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Owner-only host-local credential issued for this standalone server.
+    /// Device-control routes verify it themselves; it is never serialized or
+    /// exposed in a response.
+    pub host_local_credential: Option<crate::web::auth::WebAuthToken>,
 }
 
 impl ServerAdminContext {
@@ -371,6 +375,7 @@ impl ServerAdminContext {
         Self {
             state_dir: cfg.service_account_state_dir(),
             apply_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            host_local_credential: None,
             current: ServerSetupAnswers {
                 host: cfg.host.clone(),
                 port: cfg.port,

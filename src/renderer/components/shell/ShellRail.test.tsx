@@ -414,10 +414,10 @@ describe('ShellRail', () => {
       ).toBeNull()
     })
 
-    it('paints the Rail with the background surface (Paper 2.2) and no patches inside', () => {
+    it('paints the Rail with the Rail ground (Paper 2.2) and no page patches inside', () => {
       renderRail()
       const nav = screen.getByTestId('shell-rail')
-      expect(nav).toHaveClass('bg-background', 'group/rail')
+      expect(nav).toHaveClass('bg-rail-ground', 'group/rail')
       // Scopes the Rail keycap fill (`--rail-keycap` in index.css).
       expect(nav).toHaveAttribute('data-rail-surface')
       expect(nav.querySelector('.bg-background')).toBeNull()

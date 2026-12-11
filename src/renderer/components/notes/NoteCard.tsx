@@ -234,7 +234,9 @@ function NoteEditor({ note, onDone }: { note: ThreadNote; onDone: () => void }):
         className={cn(
           'max-h-72 min-h-10 w-full resize-none rounded-md border-[0.5px] border-field-border bg-background px-2 py-1.5',
           'text-sm leading-5 text-foreground placeholder:text-muted-foreground pointer-coarse:text-base',
-          FIELD_FOCUS_CLASS
+          FIELD_FOCUS_CLASS,
+          // The 0.5px resting hairline steps up to the 1px focus edge every field shows.
+          'focus-visible:border'
         )}
       />
       <div className="flex items-center justify-end gap-1">

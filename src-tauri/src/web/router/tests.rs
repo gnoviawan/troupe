@@ -308,6 +308,29 @@ async fn agent_idle_window_returns_the_ipc_envelope() {
     );
 }
 
+
+#[tokio::test]
+async fn release_notes_answers_null_without_network_for_an_invalid_version() {
+    assert!(requires_token("/host/release-notes/1.2.3"));
+    let dir = TempDir::new("release-notes");
+    let too_long = "1".repeat(65);
+    let resp = test_router_with_fixture(dir.path())
+        .oneshot(
+            Request::builder()
+                .uri(format!("/host/release-notes/{too_long}"))
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.expect("read body");
+    let parsed: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(parsed["success"], true);
+    assert!(parsed["data"].is_null());
+}
+
 #[tokio::test]
 async fn post_agent_idle_window_applies_a_settings_choice() {
     let _guard = crate::web::agent_reaper::IDLE_WINDOW_TEST_LOCK.lock().await;
@@ -450,6 +473,93 @@ async fn health_reports_admitted_for_non_loopback_with_opt_in() {
         parsed["allowRemoteWrites"], true,
         "non-loopback peer with opt-in must be admitted"
     );
+}
+
+/// A `/health`-only router on an injectable `ConnectionRuntime`, for the
+/// `hostId` coverage below — `router_with_static` always builds a default
+/// runtime with no remote-auth dir.
+fn health_probe_router(connections: ConnectionRuntime) -> Router {
+    let pty = crate::web::test_pty_manager();
+    Router::new()
+        .route("/health", get(host_routes::health_check))
+        .with_state(AppState {
+            acp: Arc::new(AcpManager::new(vec![])),
+            terminal_events: pty.terminal_events(),
+            cwd_tracker: pty.cwd_tracker(),
+            git_tracker: pty.git_tracker(),
+            exit_code_tracker: pty.exit_code_tracker(),
+            pty,
+            relay: Arc::new(WsRelaySink::new()),
+            registry: Arc::new(crate::web::project_registry::ProjectRegistry::new()),
+            history_mode: HistoryMode::LiveOnly,
+            acp_catalog: None,
+            acp_install: None,
+            store: None,
+            allow_remote_writes: false,
+            shared_live_writes_denied: false,
+            pending_oauth_flows: std::sync::Arc::new(parking_lot::RwLock::new(
+                std::collections::HashMap::new(),
+            )),
+            oauth_base_url: "http://127.0.0.1".to_string(),
+            web_auth: None,
+            server_admin: None,
+            connections,
+        })
+}
+
+async fn health_body(app: Router) -> serde_json::Value {
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("read body");
+    serde_json::from_slice(&body).expect("health body is JSON")
+}
+
+/// A host that never created remote identity state answers `hostId:null`
+/// (remote-access v1a review) — and the probe stays read-only: no `remote/`
+/// directory materializes as a side effect.
+#[tokio::test]
+async fn health_reports_null_host_id_without_remote_identity() {
+    let dir = TempDir::new("health-host-id-absent");
+    let app = health_probe_router(
+        ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf()),
+    );
+    let parsed = health_body(app).await;
+    assert!(parsed["hostId"].is_null(), "{parsed}");
+    assert!(
+        !dir.path().join("remote").exists(),
+        "a /health probe must never create remote identity state"
+    );
+}
+
+/// A host with remote identity reports its durable id on `/health`, and the
+/// runtime caches it: the next probe answers the same id even after the
+/// identity file is gone — a polled probe does not hit the filesystem every
+/// request (remote-access v1a review).
+#[tokio::test]
+async fn health_reports_and_caches_the_remote_host_id() {
+    let dir = TempDir::new("health-host-id");
+    let identity =
+        crate::web::auth::identity::HostIdentity::load_or_create(dir.path(), "Test host")
+            .expect("create identity");
+    let app = health_probe_router(
+        ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf()),
+    );
+    let parsed = health_body(app.clone()).await;
+    assert_eq!(parsed["hostId"].as_str(), Some(identity.id.as_str()));
+    fs::remove_file(dir.path().join("remote/identity.json")).expect("remove identity");
+    let cached = health_body(app).await;
+    assert_eq!(cached["hostId"].as_str(), Some(identity.id.as_str()));
 }
 
 /// Bug-report routes (spec-bug-report-dialog): both are registered in the
@@ -713,6 +823,7 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/projects/default",
         "/projects/p-1",
         "/link/preview",
+        "/chat/image",
         "/mcp-servers",
         "/mcp-servers/probe",
         "/mcp-servers/oauth/start",
@@ -888,6 +999,57 @@ async fn gated_router_admits_bearer_token() {
         .await
         .expect("router response");
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn chat_image_requires_the_bearer_header() {
+    let dir = TempDir::new("gated-chat-image");
+    let app = gated_router_with_fixture(dir.path());
+    // A private address is refused by the handler with 400, so a passed gate
+    // does not open a network fetch.
+    let uri = "/chat/image?url=https://127.0.0.1/a.png";
+    let missing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    let cookie = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("Cookie", "token=t0ken")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(
+        cookie.status(),
+        StatusCode::UNAUTHORIZED,
+        "a cookie is not the gate's credential"
+    );
+    let bearer = app
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header("Authorization", "Bearer t0ken")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_ne!(
+        bearer.status(),
+        StatusCode::UNAUTHORIZED,
+        "the bearer the web client sends must pass the gate"
+    );
 }
 
 #[tokio::test]
@@ -1403,6 +1565,7 @@ fn admin_ctx(state_dir: &Path) -> ServerAdminContext {
     ServerAdminContext {
         state_dir: state_dir.to_path_buf(),
         apply_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        host_local_credential: None,
         current: ServerSetupAnswers {
             host: "127.0.0.1".to_string(),
             port: 8080,
@@ -1439,6 +1602,22 @@ fn standalone_router_with_origins(
     allow_remote_writes: bool,
     origins: OriginPolicy,
 ) -> Router {
+    standalone_router_with_admin(
+        dir,
+        web_auth,
+        allow_remote_writes,
+        origins,
+        admin_ctx(state_dir),
+    )
+}
+
+fn standalone_router_with_admin(
+    dir: &Path,
+    web_auth: Option<Arc<WebAuth>>,
+    allow_remote_writes: bool,
+    origins: OriginPolicy,
+    admin: ServerAdminContext,
+) -> Router {
     router_with_static(
         Arc::new(AcpManager::new(vec![])),
         crate::web::test_pty_manager(),
@@ -1449,8 +1628,101 @@ fn standalone_router_with_origins(
         false,
         web_auth,
         origins,
-        Some(admin_ctx(state_dir)),
+        Some(admin),
     )
+}
+
+#[tokio::test]
+async fn devices_control_passes_the_bearer_gate_only_with_host_local_proof() {
+    let dir = TempDir::new("devices-control-gate-static");
+    let state_dir = TempDir::new("devices-control-gate-state");
+    let mut admin = admin_ctx(state_dir.path());
+    admin.host_local_credential = Some(
+        crate::web::auth::WebAuthToken::new("devices-control-test-credential").expect("non-empty"),
+    );
+    let bearer = Arc::new(WebAuth::new(
+        crate::web::auth::WebAuthToken::new("devices-control-bearer").expect("non-empty"),
+    ));
+    let app = standalone_router_with_admin(
+        dir.path(),
+        Some(bearer),
+        false,
+        OriginPolicy::default(),
+        admin,
+    );
+
+    // No bearer is needed on this owner-only control path. The request reaches
+    // the handler, which then reports that this reduced router fixture has no
+    // remote-device registry; a generic gate refusal would instead be the
+    // literal 401 UNAUTHORIZED shape.
+    use crate::server_devices_proof as proof;
+    let client = "ab".repeat(32);
+    let server = proof::challenge(&client).unwrap();
+    let mac = proof::proof("devices-control-test-credential", "troupe-control-client", &server, &client);
+    let admitted = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/server/devices")
+                .header(proof::CLIENT_NONCE, &client)
+                .header(proof::SERVER_NONCE, &server)
+                .header(proof::CLIENT_PROOF, &mac)
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181))))
+                .body(Body::empty())
+                .expect("build admitted request"),
+        )
+        .await
+        .expect("admitted response");
+    let parsed = body_json(admitted).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "AUTH_UNAVAILABLE", "{parsed}");
+
+    for (label, builder) in [
+        (
+            "missing credential",
+            Request::builder()
+                .uri("/server/devices")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+        (
+            "wrong credential",
+            Request::builder()
+                .uri("/server/devices")
+                .header(troupe_protocol::HOST_LOCAL_HEADER, "wrong")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+        (
+            "non-loopback peer",
+            Request::builder()
+                .uri("/server/devices")
+                .header(
+                    troupe_protocol::HOST_LOCAL_HEADER,
+                    "devices-control-test-credential",
+                )
+                .extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 8], 48181)))),
+        ),
+        (
+            "proxied loopback peer",
+            Request::builder()
+                .uri("/server/devices")
+                .header(
+                    troupe_protocol::HOST_LOCAL_HEADER,
+                    "devices-control-test-credential",
+                )
+                .header("x-forwarded-for", "203.0.113.8")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 48181)))),
+        ),
+    ] {
+        let refused = app
+            .clone()
+            .oneshot(builder.body(Body::empty()).expect("build refused request"))
+            .await
+            .expect("refused response");
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{label}");
+        let parsed = body_json(refused).await;
+        assert_eq!(parsed["success"], false, "{label}: {parsed}");
+        assert_eq!(parsed["code"], "HOST_LOCAL_REQUIRED", "{label}: {parsed}");
+    }
 }
 
 async fn body_json(response: Response) -> serde_json::Value {
@@ -2134,4 +2406,329 @@ async fn server_config_post_allows_remote_origin_with_writes_opted_in() {
     assert_eq!(resp.status(), StatusCode::OK);
     let parsed = body_json(resp).await;
     assert_eq!(parsed["data"]["ok"], true, "{parsed}");
+}
+
+#[tokio::test]
+async fn tunnel_status_refuses_ungated_proxy_origin() {
+    let dir = TempDir::new("tunnel-status-static");
+    let state_dir = TempDir::new("tunnel-status-state");
+    let response = standalone_router(dir.path(), state_dir.path(), None, false)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/server/tunnel/status")
+                .header("origin", "https://proxy.example")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn tunnel_save_refuses_ungated_proxy_origin_without_persisting() {
+    let dir = TempDir::new("tunnel-save-static");
+    let state_dir = TempDir::new("tunnel-save-state");
+    let response = standalone_router(dir.path(), state_dir.path(), None, false)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/server/tunnel")
+                .header("origin", "https://proxy.example")
+                .header("content-type", "application/json")
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))))
+                .body(Body::from(r#"{"mode":"external","url":"https://x.example"}"#))
+                .expect("build request"),
+        )
+        .await
+        .expect("router response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(!state_dir.path().join("remote/routes.json").exists());
+}
+
+const TUNNEL_HOST_LOCAL_CREDENTIAL: &str = "tunnel-host-local-test-credential";
+const TUNNEL_BEARER: &str = "tunnel-remote-bearer";
+
+fn tunnel_test_auth() -> Arc<WebAuth> {
+    let gate = WebAuth::new(crate::web::auth::WebAuthToken::new(TUNNEL_BEARER).expect("non-empty"));
+    gate.set_host_local_credential(
+        crate::web::auth::WebAuthToken::new(TUNNEL_HOST_LOCAL_CREDENTIAL).expect("non-empty"),
+    );
+    Arc::new(gate)
+}
+
+fn standalone_router_with_tunnel_controls(
+    dir: &Path,
+    state_dir: &Path,
+    web_auth: Option<Arc<WebAuth>>,
+    allow_remote_writes: bool,
+) -> (Router, Arc<crate::web::listeners_api::Listeners>) {
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let pty = crate::web::test_pty_manager();
+    let relay = Arc::new(WsRelaySink::new());
+    let registry = Arc::new(crate::web::project_registry::ProjectRegistry::new());
+    let store = Arc::new(
+        WebStore::open(
+            state_dir.join("store.json"),
+            crate::web::store::StorePolicy::default(),
+        )
+        .expect("open test web store"),
+    );
+    let listeners = Arc::new(crate::web::listeners_api::Listeners::new(
+        crate::web::listeners_api::ListenerParts {
+            acp: Arc::clone(&acp),
+            pty: Arc::clone(&pty),
+            relay: Arc::clone(&relay),
+            registry: Arc::clone(&registry),
+            acp_catalog: None,
+            acp_install: None,
+            store,
+            state_dir: state_dir.to_path_buf(),
+            allow_remote_writes,
+            remote_policy: crate::web::host_policy::current(),
+            rune_client: crate::web::assets::rune::RuneClient::Off,
+        },
+    ));
+    relay.set_listeners(Some(Arc::clone(&listeners)));
+    let app = router_with_static(
+        acp,
+        pty,
+        relay,
+        registry,
+        dir,
+        allow_remote_writes,
+        false,
+        web_auth,
+        OriginPolicy::default(),
+        Some(admin_ctx(state_dir)),
+    );
+    (app, listeners)
+}
+
+fn tunnel_save_request(peer: SocketAddr, host_local: bool, proxied: bool) -> Request<Body> {
+    let builder = Request::builder()
+        .method("POST")
+        .uri("/server/tunnel")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {TUNNEL_BEARER}"))
+        .extension(ConnectInfo(peer));
+    let builder = if host_local {
+        builder.header(
+            troupe_protocol::HOST_LOCAL_HEADER,
+            TUNNEL_HOST_LOCAL_CREDENTIAL,
+        )
+    } else {
+        builder
+    };
+    let builder = if proxied {
+        builder.header("x-forwarded-for", "203.0.113.8")
+    } else {
+        builder
+    };
+    builder
+        .body(Body::from(r#"{"mode":"external","url":"https://x.example"}"#))
+        .expect("build tunnel save request")
+}
+
+#[tokio::test]
+async fn tunnel_save_refuses_a_proxied_loopback_bearer() {
+    let dir = TempDir::new("tunnel-save-proxied-static");
+    let state_dir = TempDir::new("tunnel-save-proxied-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        true,
+    );
+    let bearer_only = app
+        .clone()
+        .oneshot(
+            tunnel_save_request(SocketAddr::from(([127, 0, 0, 1], 54321)), false, true),
+        )
+        .await
+        .expect("router response");
+    let parsed = body_json(bearer_only).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+
+    let proxied_host_local = app
+        .oneshot(
+            tunnel_save_request(SocketAddr::from(([127, 0, 0, 1], 54321)), true, true),
+        )
+        .await
+        .expect("router response");
+    let parsed = body_json(proxied_host_local).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+    assert!(!state_dir.path().join("remote/routes.json").exists());
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn tunnel_save_refuses_host_local_proof_from_a_non_loopback_peer() {
+    let dir = TempDir::new("tunnel-save-remote-static");
+    let state_dir = TempDir::new("tunnel-save-remote-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        true,
+    );
+    let response = app
+        .oneshot(tunnel_save_request(
+            SocketAddr::from(([192, 0, 2, 8], 54321)),
+            true,
+            false,
+        ))
+        .await
+        .expect("router response");
+    let parsed = body_json(response).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+    assert!(!state_dir.path().join("remote/routes.json").exists());
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn tunnel_save_allows_the_host_local_header_from_direct_loopback() {
+    let dir = TempDir::new("tunnel-save-hostlocal-static");
+    let state_dir = TempDir::new("tunnel-save-hostlocal-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    let response = app
+        .oneshot(tunnel_save_request(
+            SocketAddr::from(([127, 0, 0, 1], 54321)),
+            true,
+            false,
+        ))
+        .await
+        .expect("router response");
+    let parsed = body_json(response).await;
+    assert_eq!(parsed["success"], true, "{parsed}");
+    assert_eq!(parsed["data"]["tunnelMode"]["mode"], "external");
+    assert!(state_dir.path().join("remote/routes.json").exists());
+    listeners.stop_all().await;
+}
+
+fn tunnel_status_request(peer: SocketAddr) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/server/tunnel/status")
+        .header("authorization", format!("Bearer {TUNNEL_BEARER}"))
+        .extension(ConnectInfo(peer))
+        .body(Body::empty())
+        .expect("build tunnel status request")
+}
+
+#[tokio::test]
+async fn tunnel_status_reads_for_a_view_only_remote_client_without_secrets() {
+    let dir = TempDir::new("tunnel-status-read-static");
+    let state_dir = TempDir::new("tunnel-status-read-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    listeners
+        .start_tunnel(Some(crate::remote::TunnelMode::External {
+            url: "https://troupe.example.com".to_string(),
+        }))
+        .await
+        .expect("start external tunnel advertisement");
+
+    let response = app
+        .oneshot(tunnel_status_request(SocketAddr::from(([192, 0, 2, 8], 54321))))
+        .await
+        .expect("router response");
+    let parsed = body_json(response).await;
+    assert_eq!(parsed["success"], true, "{parsed}");
+    assert_eq!(parsed["data"]["tunnelMode"]["mode"], "external");
+    assert_eq!(parsed["data"]["tunnel"], "https://troupe.example.com");
+    assert_eq!(parsed["data"]["tunnelRunning"], true);
+    assert!(
+        !parsed.to_string().contains("#token="),
+        "read status must not disclose a share token: {parsed}"
+    );
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn tunnel_share_requires_the_same_direct_host_proof_as_save() {
+    let dir = TempDir::new("tunnel-share-static");
+    let state_dir = TempDir::new("tunnel-share-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(), state_dir.path(), Some(tunnel_test_auth()), true,
+    );
+    for (peer, proof, proxy, allowed) in [
+        (SocketAddr::from(([127, 0, 0, 1], 54321)), false, false, false),
+        (SocketAddr::from(([127, 0, 0, 1], 54321)), true, true, false),
+        (SocketAddr::from(([192, 0, 2, 8], 54321)), true, false, false),
+        (SocketAddr::from(([127, 0, 0, 1], 54321)), true, false, true),
+    ] {
+        let mut request = tunnel_save_request(peer, proof, proxy);
+        *request.uri_mut() = "/server/tunnel/share".parse().unwrap();
+        let response = app.clone().oneshot(request).await.expect("router response");
+        let parsed = body_json(response).await;
+        assert_eq!(parsed["success"], allowed, "{parsed}");
+        if !allowed {
+            assert_eq!(parsed["code"], "FORBIDDEN");
+        }
+    }
+    listeners.stop_all().await;
+}
+
+#[tokio::test]
+async fn proxy_peer_boundary_applies_without_a_token_gate() {
+    use axum::extract::ConnectInfo;
+    use axum::http::{Request, StatusCode};
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+    async fn observe(
+        ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ) -> String {
+        peer.ip().is_loopback().to_string()
+    }
+    for (header, expected) in [(None, "true"), (Some("cf-connecting-ip"), "false"), (Some("x-forwarded-for"), "false")] {
+        let app = super::gate::maybe_gate_api(None, None,
+            crate::web::capabilities::WriteFlags { allow_remote_writes: false, shared_live_writes_denied: false },
+            axum::Router::new().route("/probe", axum::routing::get(observe)));
+        let mut request = Request::builder().uri("/probe");
+        if let Some(header) = header { request = request.header(header, "127.0.0.1"); }
+        let mut request = request.body(axum::body::Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()));
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 100).await.unwrap();
+        assert_eq!(body.as_ref(), expected.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn proxied_ungated_automation_reads_keep_admission_but_writes_are_refused() {
+    for header in ["cf-connecting-ip", "x-forwarded-for"] {
+        let flags = crate::web::capabilities::WriteFlags {
+            allow_remote_writes: false,
+            shared_live_writes_denied: false,
+        };
+        let routes = crate::web::automation_api::automation_router::<()>(
+            crate::web::automation_api::AutomationRouteState {
+                service: None, token_gated: false, write_flags: flags,
+            });
+        let app = super::gate::maybe_gate_api(None, None, flags, routes);
+        for (method, expected) in [("GET", StatusCode::SERVICE_UNAVAILABLE), ("POST", StatusCode::FORBIDDEN)] {
+            let response = app.clone().oneshot(Request::builder()
+                .method(method).uri("/api/automations?projectId=test")
+                .header(header, "127.0.0.1").header("content-type", "application/json")
+                .extension(ConnectInfo("127.0.0.1:1234".parse::<SocketAddr>().unwrap()))
+                .body(Body::from(r#"{"projectId":"test","name":"test"}"#)).unwrap()).await.unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
 }

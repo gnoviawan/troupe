@@ -134,7 +134,7 @@ impl State {
                 .and_then(|id| self.project_name(id));
             let indexed = self.chats.get(session_id).map(|c| c.title.as_str());
             let title = session.and_then(|s| s.title.as_deref()).filter(|t| !t.is_empty()).or(indexed);
-            let notice = chat::notice(&event, project.as_deref(), title);
+            let notice = crate::push::chat_notice(&event, project.as_deref(), title, self.push.hide_content);
             self.post_notice(notice);
         }
 
@@ -217,6 +217,7 @@ impl State {
                 if self.workspace.project() != Some(project.as_str()) {
                     self.select_project(&project);
                 } else {
+                    self.leave_ssh_workspace_if_open();
                     self.leave_quick_view("notification");
                 }
                 self.notify.pending_terminal = Some((project, terminal_id));

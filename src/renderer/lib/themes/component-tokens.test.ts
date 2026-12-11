@@ -3,7 +3,7 @@ import { applyColorTheme } from './apply-color-theme'
 import { BUNDLED_COLOR_THEMES } from './bundled-themes'
 import { contrastRatio, FOCUS_CONTRAST_MIN, oklchComponentsToHex } from './color-utils'
 import { COMPONENT_TOKEN_DEFAULTS } from './component-tokens'
-import { CONTAINER, S_DEFAULT } from './termul-light-chrome'
+import { CONTAINER, S_CARD, S_CONTROL } from './termul-light-chrome'
 
 /** Tokens added for the Troupe Light v2 composer, keycaps and Rail keycap. */
 const LIFT_TOKENS = [
@@ -46,19 +46,21 @@ describe('component tokens', () => {
 
   it('lifts the composer, tabs, keycaps and Rail keycap in Troupe Light', () => {
     const vars = emittedVars('termul-light')
-    expect(vars['--composer-shadow']).toBe(S_DEFAULT)
-    expect(vars['--prompt-panel-shadow']).toBe(S_DEFAULT)
+    expect(vars['--composer-shadow']).toBe(S_CARD)
+    expect(vars['--prompt-panel-shadow']).toBe(S_CARD)
     expect(vars['--keycap-fill']).toBe(CONTAINER)
-    expect(vars['--keycap-shadow']).toBe(S_DEFAULT)
-    expect(vars['--rail-keycap-shadow']).toBe(S_DEFAULT)
+    expect(vars['--keycap-shadow']).toBe(S_CONTROL)
+    expect(vars['--rail-keycap-shadow']).toBe(S_CONTROL)
     expect(vars['--rail-keycap-fill']).toBe(CONTAINER)
   })
 
   it('gives the status rail a white fill, a 1px ink ring and a drop in Troupe Light', () => {
     const vars = emittedVars('termul-light')
     expect(vars['--rail-fill']).toBe(CONTAINER)
-    expect(vars['--rail-edge']).toBe('#20202014')
-    expect(vars['--shadow-rail']).toBe('0 0 0 1px #20202014, 0 1px 2px #2020201f')
+    expect(vars['--rail-edge']).toBe('#17171714')
+    expect(vars['--shadow-rail']).toBe(
+      '0 0 0 1px #17171714, 0 1px 2px #1717171f, 0 4px 8px -4px #1717171a'
+    )
   })
 
   it('draws the status rail from the muted fill, a 0.5px edge and a black drop in dark themes', () => {

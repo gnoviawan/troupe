@@ -21,7 +21,7 @@ import { githubApi } from '@/lib/github-api'
 import { checksToFetchLogs, fixCiPrompt } from '@/lib/github-handoff/fix-ci'
 import { resolveCommentsPrompt } from '@/lib/github-handoff/resolve-comments'
 import { reviewPrPrompt } from '@/lib/github-handoff/review'
-import { startIssuePrompt } from '@/lib/github-handoff/start'
+import { askDraft, issueBranchSlug, startIssuePrompt } from '@/lib/github-handoff/start'
 import { renderHandoffPrompt } from '@/lib/github-handoff/untrusted'
 import { logFrontendError } from '@/lib/log-api'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
@@ -146,7 +146,7 @@ async function pullRequestTurn(
 /**
  * Hand a GitHub issue or PR to an agent chat (CAP-5 to CAP-8) through the
  * shared launch path. Every chat is linked to its item; Ask and Review reopen
- * their existing chat. Start leaves its prompt as an unsent composer draft.
+ * their existing chat. Start leaves its prompt, and Ask an opening question, as an unsent composer draft.
  * Troupe never resolves threads or closes items itself. Never rejects: a
  * failure is shown as a toast and logged.
  */
@@ -189,9 +189,17 @@ async function handOff(
     return
   }
 
+  // A review reads one head: after a push, Review starts over on the new code.
+  const headSha = action === 'review' ? detail.pr?.headSha : undefined
   if (REOPENED.has(action)) {
     const existing = (useGithubChatLinksStore.getState().byProject[projectId] ?? [])
-      .filter((l) => l.itemId === itemId && l.action === action && sessionExists(l.sessionId))
+      .filter(
+        (l) =>
+          l.itemId === itemId &&
+          l.action === action &&
+          sessionExists(l.sessionId) &&
+          (!headSha || !l.headSha || l.headSha === headSha)
+      )
       .at(-1)
     if (existing) {
       openAgentChatInOwnProject(existing.sessionId, `github.handoff.${action}`)
@@ -212,7 +220,7 @@ async function handOff(
   }
 
   const projectRoot = getDefaultCwdForProject(projectId)
-  let newWorktree: { projectRoot: string; baseBranch: string } | undefined
+  let newWorktree: { projectRoot: string; baseBranch: string; branchSlug?: string } | undefined
   if (IN_NEW_WORKTREE.has(action)) {
     const base = await worktreeApi.resolveBaseBranch(projectRoot)
     if (!base.success || !base.data) {
@@ -220,10 +228,23 @@ async function handOff(
       log('error', action, `Hand-off of ${itemId} could not resolve a base branch`)
       return
     }
-    newWorktree = { projectRoot, baseBranch: base.data.defaultBase }
+    newWorktree = {
+      projectRoot,
+      baseBranch: base.data.defaultBase,
+      // Start working names its branch after the issue; Fix CI and Resolve
+      // comments move onto the PR head, so their launch branch never shows.
+      ...(action === 'start'
+        ? { branchSlug: issueBranchSlug(itemRef.number, detail.item.title) }
+        : {})
+    }
   }
 
-  const draft = action === 'start' ? renderHandoffPrompt(startIssuePrompt(detail)) : null
+  const draft =
+    action === 'start'
+      ? renderHandoffPrompt(startIssuePrompt(detail))
+      : action === 'ask'
+        ? askDraft(itemRef.kind)
+        : null
   const reviewTurn =
     action === 'review' && detail.pr
       ? textTurn(renderHandoffPrompt(reviewPrPrompt(detail, detail.pr)))
@@ -257,7 +278,8 @@ async function handOff(
     action,
     itemId,
     item: { repo: detail.repo, kind: itemRef.kind, number: itemRef.number },
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    ...(headSha ? { headSha } : {})
   })
 
   try {

@@ -162,6 +162,7 @@ impl Buffer {
                 old.cells.resize(cols, Cell::blank(fill));
                 old.wrapped = wrapped;
                 old.status = None;
+                old.separator = false;
                 old.touch();
                 self.lines.push_back(old);
                 return;

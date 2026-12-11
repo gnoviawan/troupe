@@ -647,7 +647,8 @@ impl State {
             log::info!("[limits] a newer turn replaced a scheduled continue; cancelling it");
             self.cancel_resume(provider, &session);
         }
-        // The open Background panel's elapsed times tick each second while a command runs.
+        // The open Background panel's elapsed times tick each second while a command runs
+        // (running subagents' timers tick in `subagent_tick`).
         let ticking = self.chat.background_open.as_deref().and_then(|id| self.chat.acp.sessions.get(id)).is_some_and(|session| ui::chat::background::commands(session).iter().any(|c| c.running));
         if ticking {
             let due = (now + 1.0).floor();

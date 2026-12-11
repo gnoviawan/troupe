@@ -14,7 +14,7 @@ use crate::State;
 /// `AUTO_RESUME_FAILED_REASON`: a resume that ended with the chat still stopped.
 pub const RESUME_FAILED_REASON: &str = "could not reconnect to the agent";
 /// `CODEX_CLI_SIGNED_OUT_MESSAGE`: a stopped Codex chat signs in from the launcher.
-pub const CODEX_SIGNED_OUT: &str = "Codex signed out. Sign in again to continue this chat.";
+pub const CODEX_SIGNED_OUT: &str = model::chat_activity::CODEX_SIGNED_OUT;
 /// The overlay key of "Reload this chat?".
 pub const RELOAD_CONFIRM: &str = "reload-chat-confirm";
 /// `RECONNECT_GRACE_MS`: a reconnect shorter than this shows nothing.
@@ -106,13 +106,34 @@ impl State {
         let Some(session) = self.chat.acp.sessions.get(session_id) else { return };
         let resume_failed = session.status == SessionStatus::Closed
             && model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
-        self.chat.reader.dismissed_error.remove(session_id);
+        let error = session.last_error.clone().flatten();
         if resume_failed {
+            self.chat.reader.dismissed_error.remove(session_id);
             return self.resume_stopped_chat(session_id);
         }
-        if let Some(error) = session.last_error.clone().flatten() {
-            self.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
+        // The prompt goes again: wait for its note record before touching the error notice, so
+        // a not-ready return leaves the notice and its Retry in place.
+        let last_prompt = self
+            .chat
+            .acp
+            .messages
+            .get(session_id)
+            .and_then(|messages| model::acp::queries::last_own_user_prompt_blocks(messages))
+            .map(ui::composer::send::display_token_text)
+            .unwrap_or_default();
+        if !self.notes_ready_for(session_id, &last_prompt) {
+            return;
         }
+        // The mentioned canvas layers are read again first; Retry runs once they are back.
+        let display = self
+            .chat
+            .acp
+            .messages
+            .get(session_id)
+            .and_then(|messages| model::acp::queries::last_own_user_prompt_blocks(messages))
+            .map(<[serde_json::Value]>::to_vec)
+            .unwrap_or_default();
+        let Some(canvas) = self.retry_canvas(session_id, true, &display) else { return };
         // The wire is built now from the last prompt; the model uses it if that prompt is still
         // the last one once the chat reopens.
         let wire = self
@@ -121,7 +142,20 @@ impl State {
             .messages
             .get(session_id)
             .and_then(|messages| model::acp::queries::last_own_user_prompt_blocks(messages))
-            .map(|display| model::acp::RetryWire { display: display.to_vec(), wire: ui::composer::retry_wire_blocks(display, &[]) });
+            .map(|display| model::acp::RetryWire {
+                display: display.to_vec(),
+                wire: ui::composer::retry_wire_blocks_with_notes(display, &[], self.notes_of(session_id), canvas.as_ref()),
+            });
+        // A prompt that was only a deleted note's pill leaves nothing to send: say so and keep
+        // the error notice, as the live Retry does.
+        if wire.as_ref().is_some_and(|retry| retry.wire.is_empty()) {
+            self.toast_error("Nothing left to retry", "The prompt only mentioned a note that was deleted.");
+            return;
+        }
+        self.chat.reader.dismissed_error.remove(session_id);
+        if let Some(error) = error {
+            self.chat.reader.dismissed_error.insert(session_id.to_owned(), error);
+        }
         self.acp_step(Event::RetryCrashedSession(session_id.to_owned(), wire));
     }
 
@@ -262,7 +296,10 @@ impl State {
     /// The reconnect pill: the link has been down past the grace, or the host is offline.
     pub(crate) fn transport_pill_shown(&self) -> Option<bool> {
         let since = self.chat.lifecycle.down_since?;
-        let host_offline = matches!(self.status, client::link::Status::Halted { .. } | client::link::Status::Stopped);
+        let host_offline = matches!(
+            self.status,
+            client::link::Status::Halted { .. } | client::link::Status::Stopped | client::link::Status::HostOffline
+        );
         (host_offline || self.now - since >= RECONNECT_GRACE_S).then_some(host_offline)
     }
 

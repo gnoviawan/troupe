@@ -147,7 +147,35 @@ fn the_caret_block_draws_as_source_and_a_mermaid_fence_as_a_diagram_elsewhere() 
 }
 
 #[test]
+fn an_svg_preview_uses_the_files_own_size() {
+    assert_eq!(super::svg_points(r#"<svg width="32" height="16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg width="32px" height="16px"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 40 20"></svg>"#), (40.0, 20.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0,0,24,24"></svg>"#), (24.0, 24.0));
+    assert_eq!(super::svg_points(r#"<svg viewBox="0, 0, 32, 16"></svg>"#), (32.0, 16.0));
+    assert_eq!(super::svg_points("<svg></svg>"), (300.0, 150.0));
+    assert_eq!(
+        super::svg_points(r#"<svg viewBox="0 0 24 24"><rect width="10" height="10"/></svg>"#),
+        (24.0, 24.0)
+    );
+    assert_eq!(
+        super::svg_points(r#"<svg stroke-width="2" viewBox="0 0 32 16"></svg>"#),
+        (32.0, 16.0)
+    );
+    assert_eq!(
+        super::svg_points(r#"<svg width="100%" height="100%" viewBox="0 0 40 20"></svg>"#),
+        (40.0, 20.0)
+    );
+    assert_eq!(super::svg_points(r#"<svg viewBox="0 0 8000 8000"></svg>"#), (300.0, 150.0));
+    assert_eq!(super::svg_points(r#"<svg width="10€" height="10"></svg>"#), (300.0, 10.0));
+}
+
+#[test]
 fn only_markdown_files_have_the_document_view() {
+    assert!(super::is_svg("/p/logo.svg"));
+    assert!(super::is_svg("/p/LOGO.SVG"));
+    assert!(!super::is_svg("/p/.svg"));
+    assert!(!super::is_svg("/p/main.rs"));
     assert!(super::is_markdown("/p/README.md"));
     assert!(super::is_markdown("/p/NOTES.MD"));
     assert!(!super::is_markdown("/p/.md"));
@@ -191,6 +219,7 @@ fn open_html(phone: bool) -> Runtime<Editors> {
     e.open(path, None);
     let read = Read { content: "<p>hi</p>".into(), modified_at: 1.0, content_hash: Some(sha256_hex("<p>hi</p>")) };
     e.step(Event::Loaded { path: path.to_owned(), result: Ok(read) });
+    e.effects.clear();
     let view: fn(&Editors, &mut rune::Cx<Editors>) -> El = if phone { |s, cx| html_view(s, cx, true) } else { |s, cx| html_view(s, cx, false) };
     let mut rt = Runtime::new(e, view, (1000.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
@@ -254,4 +283,157 @@ fn a_markdown_preview_asks_the_apps_store_for_its_images_by_file() {
     assert!(asked.borrow().contains(&(path.to_owned(), "assets/turntable.png".to_owned())));
     let broken = rt.elements().iter().any(|e| e.label.as_deref() == Some("Turntable"));
     assert!(broken, "without a picture the image shows its alt text");
+}
+
+fn tap(rt: &mut Runtime<Editors>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+#[test]
+fn a_phone_editor_shows_save_and_pressing_it_writes_the_dirty_buffer() {
+    let path = "/p/site/index.html";
+    let mut rt = open_html(true);
+    assert!(rt.find(&format!("editor-save-{path}")).is_some(), "phone Save button");
+    assert!(rt.state.effects.is_empty(), "clean: the button is disabled");
+    rt.update(|e, _| {
+        e.focused = Some(path.to_owned());
+        e.key(path, &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    });
+    rt.frame(0.016);
+    tap(&mut rt, &format!("editor-save-{path}"));
+    assert!(matches!(rt.state.effects.first(), Some(Effect::Write { path: p, .. }) if p == path));
+}
+
+#[test]
+fn a_markdown_file_has_an_outline_panel_whose_rows_jump_and_whose_toggle_hides_it() {
+    let path = "/p/outline.md";
+    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n");
+    assert!(rt.find(&format!("toc-panel-{path}")).is_some(), "wide pane outline");
+    assert!(rt.find(&format!("editor-outline-toggle-{path}")).is_some(), "toolbar outline toggle");
+    assert!(rt.find(&format!("toc-row-{path}-2:Install:0")).is_some(), "nested heading row");
+    tap(&mut rt, &format!("toc-row-{path}-2:Install:0"));
+    assert_eq!(rt.state.docs.docs[path].editor.line_col(), (3, 1));
+    assert_eq!(rt.state.focused.as_deref(), Some(path));
+    tap(&mut rt, &format!("editor-outline-toggle-{path}"));
+    assert!(rt.find(&format!("toc-panel-{path}")).is_none(), "toggle hides the panel");
+    assert!(!rt.state.toc.open);
+}
+
+#[test]
+fn the_outline_footer_top_is_a_focusable_button_that_returns_to_the_first_line() {
+    let path = "/p/top.md";
+    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n");
+    tap(&mut rt, &format!("toc-row-{path}-2:Install:0"));
+    assert_eq!(rt.state.docs.docs[path].editor.line_col(), (3, 1));
+    let top = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(&format!("toc-top-{path}")))
+        .cloned()
+        .expect("outline footer Top button");
+    assert_eq!(top.role, "button");
+    assert_eq!(top.label.as_deref(), Some("Scroll to top"));
+    assert!(top.focusable, "Top takes keyboard focus");
+    tap(&mut rt, &format!("toc-top-{path}"));
+    assert_eq!(rt.state.docs.docs[path].editor.line_col(), (1, 1));
+}
+
+#[test]
+fn a_read_only_buffer_keeps_the_phone_save_button_disabled() {
+    let path = "/p/site/index.html";
+    let mut rt = open_html(true);
+    rt.update(|e, _| {
+        e.focused = Some(path.to_owned());
+        e.key(path, &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+        let doc = e.docs.docs.get_mut(path).unwrap();
+        assert!(doc.is_dirty());
+        doc.draft_conflict = Some(model::editor::Draft { content: "draft".into(), saved_at: 0.0 });
+        assert!(doc.read_only());
+    });
+    rt.frame(0.016);
+    let save = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("editor-save-{path}"))).expect("phone Save");
+    assert!(!save.focusable, "a disabled Save takes no focus");
+    tap(&mut rt, &format!("editor-save-{path}"));
+    assert!(rt.state.effects.iter().all(|e| !matches!(e, Effect::Write { .. })), "a read-only buffer is not written");
+}
+
+fn row_info(rt: &Runtime<Editors>, key: &str) -> Option<rune::ElementInfo> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
+}
+
+fn focused_key(rt: &Runtime<Editors>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+}
+
+fn press(rt: &mut Runtime<Editors>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+#[test]
+fn a_focused_outline_parent_collapses_with_left_and_expands_with_right() {
+    let path = "/p/keys.md";
+    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n");
+    let parent = format!("toc-row-{path}-1:Guide:0");
+    let child = format!("toc-row-{path}-2:Install:0");
+    let focus = parent.clone();
+    rt.update(move |_, tx| tx.focus(focus, true));
+    rt.frame(0.016);
+    assert_eq!(focused_key(&rt).as_deref(), Some(parent.as_str()));
+    assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(true));
+
+    press(&mut rt, Key::Left);
+    assert!(row_info(&rt, &child).is_none(), "Left hides the children");
+    assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(false));
+    assert_eq!(focused_key(&rt).as_deref(), Some(parent.as_str()), "focus stays on the parent");
+    press(&mut rt, Key::Left);
+    assert!(row_info(&rt, &child).is_none(), "Left on a collapsed parent does nothing");
+
+    press(&mut rt, Key::Right);
+    assert!(row_info(&rt, &child).is_some(), "Right shows the children again");
+    assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(true));
+    press(&mut rt, Key::Right);
+    assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(true), "Right on an open parent does nothing");
+    assert_eq!(rt.state.docs.docs[path].editor.line_col(), (1, 1), "disclosure keys never jump");
+}
+
+#[test]
+fn outline_arrows_move_focus_and_a_leaf_ignores_left_and_right() {
+    let path = "/p/leaf.md";
+    let mut rt = open(path, "# Guide\n\n## Install\n\nText\n");
+    let parent = format!("toc-row-{path}-1:Guide:0");
+    let child = format!("toc-row-{path}-2:Install:0");
+    let focus = parent.clone();
+    rt.update(move |_, tx| tx.focus(focus, true));
+    rt.frame(0.016);
+    press(&mut rt, Key::Down);
+    assert_eq!(focused_key(&rt).as_deref(), Some(child.as_str()), "Down moves to the next heading");
+    assert_eq!(row_info(&rt, &child).expect("leaf row").expanded, None, "a leaf has no aria-expanded");
+    press(&mut rt, Key::Left);
+    press(&mut rt, Key::Right);
+    assert_eq!(focused_key(&rt).as_deref(), Some(child.as_str()));
+    assert!(row_info(&rt, &child).is_some());
+    assert_eq!(row_info(&rt, &parent).expect("parent row").expanded, Some(true), "a leaf's arrows leave its parent open");
+    press(&mut rt, Key::Up);
+    assert_eq!(focused_key(&rt).as_deref(), Some(parent.as_str()), "Up moves back");
+}
+
+#[test]
+fn an_svg_opens_as_a_preview_and_source_shows_the_markup() {
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    let path = "/p/logo.svg";
+    let mut rt = open(path, svg);
+    assert!(rt.state.previewing(path));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-preview")), "preview draws the image");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("svg-checker")), "the drawing sits on the checkerboard");
+    rt.update(|e, _| e.set_preview(path, false));
+    rt.frame(0.02);
+    assert!(!rt.state.previewing(path));
+    assert!(rt.elements().iter().filter(|e| !e.exiting).all(|e| e.key.as_deref() != Some("svg-preview")));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("editor-surface-"))), "source shows the editor");
 }

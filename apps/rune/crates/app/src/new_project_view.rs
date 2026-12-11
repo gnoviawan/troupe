@@ -2,6 +2,7 @@
 //! picker (`DirectoryPicker`). On a phone the fields and buttons are 44 px with 16 px text,
 //! and the footer stacks full width (`PHONE_MODAL_*`, `TOUCH_FIELD_CLASS`).
 
+use ui::overlay::FieldMenu as _;
 use model::new_project as np;
 use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -24,6 +25,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str, phone: boo
     let font = if phone { sans(16.0, 400.0, 24.0) } else { sans(14.0, 400.0, 20.0) };
     let e = text_input(edit, font)
         .single_line()
+        .align_y(rune::Align::Center)
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -33,7 +35,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str, phone: boo
         .radius(4.0)
         .fill(c.secondary)
         .border(1.0, c.border)
-        .focus_ring(1.0, 0.0, c.focus_ring);
+        .focus_within_ring(1.0, -1.0, c.focus_ring);
     if phone { e.h(44.0) } else { e }
 }
 
@@ -80,7 +82,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .border(1.0, c.border)
         .focusable(true)
         .child(text("Browse").font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0)).color(c.foreground))
-        .on_press_tx(|s: &mut State, tx: &mut Tx| s.browse_folder(PickFor::NewProject, tx));
+        .on_press(|s: &mut State, tx: &mut Tx| s.browse_folder(PickFor::NewProject, tx));
     let path = row()
         .key("root-row")
         .w_full()
@@ -91,13 +93,13 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
                 .grow(1.0)
                 .min_w(0.0)
                 .autofocus()
-                .on_edit(|s: &mut State| &mut s.rail.project_path)
+                .on_edit_menu(|s: &mut State| &mut s.rail.project_path)
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project()),
         )
         .child(browse);
     let name = field(t, &r.project_name, "My Project", "Project Name", phone)
         .key("project-name")
-        .on_edit(|s: &mut State| &mut s.rail.project_name)
+        .on_edit_menu(|s: &mut State| &mut s.rail.project_name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project());
     let existing = s.projects.store.projects.iter().map(|p| p.name.as_str());
     let warning = np::name_warning(&r.project_name.text, existing).map(|w| {
