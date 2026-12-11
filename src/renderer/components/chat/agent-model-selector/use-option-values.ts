@@ -16,37 +16,111 @@ export const REJECTED_TITLE = 'Not available for this agent'
  */
 const rejectionWriteQueues = new Map<string, Promise<void>>()
 
-function persistRejection(agentConfigId: string, optionId: string, value: string): void {
-  const key = PersistenceKeys.agentRejectedOptionValues(agentConfigId)
-  const prev = rejectionWriteQueues.get(key) ?? Promise.resolve()
-  // Each write reads the CURRENT stored record inside the chain, so two
-  // rejections can never race their reads against each other.
-  const next = prev.then(async () => {
-    const result = await persistenceApi.read<PersistedRejectedOptionValues>(key)
-    const record: PersistedRejectedOptionValues = {}
-    // A failed read is treated as an empty record and only ever merged —
-    // never written back on its own — so it cannot wipe stored rejections.
-    if (result.success && result.data) {
-      for (const [id, values] of Object.entries(result.data)) record[id] = values
+/** A refusal whose save could not read the stored record yet, per persistence key. */
+interface QueuedRejection {
+  optionId: string
+  value: string
+}
+
+/**
+ * Refusals waiting to be merged into the stored record, per persistence key.
+ * A read that fails must never be written back as the record: doing so would
+ * replace every refusal stored for the agent with the value just refused
+ * (#2764). The values stay here and merge into the record on the next
+ * successful read (the next refusal, or the panel's effect read).
+ */
+const queuedRejections = new Map<string, QueuedRejection[]>()
+
+function queueRejection(key: string, optionId: string, value: string): void {
+  const queued = queuedRejections.get(key) ?? []
+  if (!queued.some((r) => r.optionId === optionId && r.value === value)) {
+    queued.push({ optionId, value })
+  }
+  queuedRejections.set(key, queued)
+}
+
+/** Hands `taken` back to the queue, keeping any refusals queued meanwhile. */
+function requeueRejections(key: string, taken: QueuedRejection[]): void {
+  const queued = queuedRejections.get(key) ?? []
+  const merged = [...taken]
+  for (const rejection of queued) {
+    if (!merged.some((r) => r.optionId === rejection.optionId && r.value === rejection.value)) {
+      merged.push(rejection)
     }
+  }
+  queuedRejections.set(key, merged)
+}
+
+/** One read-merge-write of everything queued for `key`. A failed read writes nothing. */
+async function saveQueuedRejections(key: string): Promise<void> {
+  const waiting = queuedRejections.get(key)
+  if (!waiting?.length) return
+  queuedRejections.delete(key)
+
+  const record: PersistedRejectedOptionValues = {}
+  try {
+    const result = await persistenceApi.read<PersistedRejectedOptionValues>(key)
+    if (!result.success) {
+      // Writing the queued values alone would replace the stored record.
+      requeueRejections(key, waiting)
+      return
+    }
+    if (result.data) {
+      for (const [id, values] of Object.entries(result.data)) record[id] = [...values]
+    }
+  } catch {
+    requeueRejections(key, waiting)
+    return
+  }
+
+  for (const { optionId, value } of waiting) {
     const values = new Set(record[optionId] ?? [])
     values.add(value)
     record[optionId] = [...values]
-    const write = await persistenceApi.write(key, { ...record })
-    if (!write.success) {
-      void logFrontendError({
-        level: 'warn',
-        source: 'selector.rejectedOptionValues',
-        message: 'failed to persist a rejected option value (details withheld)'
-      })
-    }
-  })
-  rejectionWriteQueues.set(
-    key,
-    next.finally(() => {
-      if (rejectionWriteQueues.get(key) === next) rejectionWriteQueues.delete(key)
+  }
+
+  let failed = false
+  try {
+    const write = await persistenceApi.write(key, record)
+    failed = !write.success
+  } catch {
+    failed = true
+  }
+  if (failed) {
+    requeueRejections(key, waiting)
+    void logFrontendError({
+      level: 'warn',
+      source: 'selector.rejectedOptionValues',
+      message: 'failed to persist a rejected option value (details withheld)'
     })
-  )
+    return
+  }
+  // Refusals that arrived while this save was on the wire are next in the
+  // chain. A failed read or write above is not retried here: it waits for the
+  // next refusal or the panel's effect read.
+  if (queuedRejections.get(key)?.length) flushRejections(key)
+}
+
+function persistRejection(agentConfigId: string, optionId: string, value: string): void {
+  const key = PersistenceKeys.agentRejectedOptionValues(agentConfigId)
+  queueRejection(key, optionId, value)
+  flushRejections(key)
+}
+
+/**
+ * Runs the queued refusals for `key` through the serialized chain, so the
+ * read-modify-write of one save never races another.
+ */
+function flushRejections(key: string): void {
+  if (!queuedRejections.get(key)?.length) return
+  const prev = rejectionWriteQueues.get(key) ?? Promise.resolve()
+  // Each write reads the CURRENT stored record inside the chain, so two
+  // rejections can never race their reads against each other.
+  const next = prev.then(() => saveQueuedRejections(key))
+  const chained = next.finally(() => {
+    if (rejectionWriteQueues.get(key) === chained) rejectionWriteQueues.delete(key)
+  })
+  rejectionWriteQueues.set(key, chained)
   next.catch(() => {
     // Observed by the chain itself; nothing further to do.
   })
@@ -95,10 +169,13 @@ export function useRejectedOptionValues(
     if (!agentConfigId) return
     let cancelled = false
     void (async () => {
-      const result = await persistenceApi.read<PersistedRejectedOptionValues>(
-        PersistenceKeys.agentRejectedOptionValues(agentConfigId)
-      )
-      if (cancelled || !result.success || !result.data) return
+      const key = PersistenceKeys.agentRejectedOptionValues(agentConfigId)
+      const result = await persistenceApi.read<PersistedRejectedOptionValues>(key)
+      if (cancelled) return
+      // A refusal whose save read failed merges into the record now that this
+      // read succeeded (#2764).
+      flushRejections(key)
+      if (!result.success || !result.data) return
       // Drop entries for options the agent no longer advertises.
       const advertised = new Set(genericOptions.map((o) => o.id))
       const flat: Record<string, true> = {}
