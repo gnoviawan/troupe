@@ -263,3 +263,38 @@ fn project_settings_after_about_requests_no_poll_or_wake() {
     s.tunnel_tick(|_| panic!("closed App settings must not schedule polling"));
     assert!(s.about.sent.is_empty());
 }
+
+#[test]
+fn linked_host_on_saved_quick_can_switch_to_the_connect_address() {
+    let mut s = host_admin();
+    let connect = json!({"available":true, "hostname":"0123456789abcdef.usetroupe.dev", "unavailableReason":null});
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":connect})));
+    assert_eq!(s.about.tunnel.mode, 0);
+    assert_eq!(s.about.tunnel.options().last(), Some(&"Troupe Connect address (stable)"));
+    assert_eq!(s.about.tunnel.connect_unavailable, None);
+    s.about.tunnel.mode = MANAGED;
+    s.about.tunnel.dirty = true;
+    assert_eq!(s.about.tunnel.preview().as_deref(), Some("https://0123456789abcdef.usetroupe.dev"));
+    assert_eq!(s.about.tunnel.warning(), "This address stays the same across restarts");
+    s.save_tunnel();
+    let (tag, request) = s.about.sent.last().unwrap();
+    assert_eq!(*tag, AboutFetch::TunnelSave);
+    assert_eq!(request.body, Some(json!({"mode":"managed"})));
+    s.tunnel_fetched(AboutFetch::TunnelSave, Ok(json!({"tunnelMode":{"mode":"managed", "hostname":"0123456789abcdef.usetroupe.dev"}})));
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"managed", "hostname":"0123456789abcdef.usetroupe.dev"}, "connectTunnel":connect})));
+    assert_eq!(s.about.tunnel.mode, MANAGED);
+}
+
+#[test]
+fn connect_address_is_hidden_with_the_reason_when_unavailable() {
+    let mut s = host_admin();
+    for (reason, copy) in [
+        ("not-linked", "Link this host to Troupe Connect to use its stable address."),
+        ("e2ee-only", "The Troupe Connect address is off while end-to-end encrypted relay only is on."),
+        ("not-provisioned", "Troupe Connect has not assigned this host an address yet."),
+    ] {
+        s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":{"available":false, "hostname":null, "unavailableReason":reason}})));
+        assert_eq!(s.about.tunnel.options().len(), 3, "{reason}");
+        assert_eq!(s.about.tunnel.connect_unavailable, Some(copy));
+    }
+}

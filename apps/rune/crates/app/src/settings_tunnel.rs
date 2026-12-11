@@ -34,13 +34,34 @@ pub struct TunnelUi {
     pub dirty: bool,
     pub share_pending: bool,
     pub share_requested: bool,
+    /// The Troupe Connect address when the host may select it (`connectTunnel.hostname`).
+    pub connect_hostname: Option<String>,
+    /// Why the Troupe Connect address cannot be selected (`connectTunnel.unavailableReason`).
+    pub connect_unavailable: Option<&'static str>,
+}
+/// Index of "Troupe Connect address (stable)" in the tunnel address select.
+pub const MANAGED: usize = 3;
+/// Mirrors the host's `ConnectTunnelUnavailable::message`.
+pub fn connect_unavailable_message(reason: &str) -> Option<&'static str> {
+    match reason {
+        "not-linked" => Some("Link this host to Troupe Connect to use its stable address."),
+        "e2ee-only" => Some("The Troupe Connect address is off while end-to-end encrypted relay only is on."),
+        "not-provisioned" => Some("Troupe Connect has not assigned this host an address yet."),
+        _ => None,
+    }
 }
 impl TunnelUi {
+    pub fn options(&self) -> Vec<&'static str> {
+        let mut options = vec!["Quick tunnel", "Named Cloudflare tunnel", "Use my own URL"];
+        if self.connect_hostname.is_some() { options.push("Troupe Connect address (stable)"); }
+        options
+    }
     pub fn warning(&self) -> &'static str {
         if self.mode == 0 { "This address changes every time the tunnel restarts" }
         else { "This address stays the same across restarts" }
     }
     pub fn preview(&self) -> Option<String> {
+        if self.mode == MANAGED { return self.connect_hostname.as_ref().map(|host| format!("https://{host}")); }
         (self.mode == 1 && !self.hostname.text.is_empty()).then(|| format!("https://{}", self.hostname.text))
     }
     pub fn validation_error(&self) -> Option<&'static str> {
@@ -55,6 +76,7 @@ impl TunnelUi {
         match self.mode {
             1 => json!({"mode":"named", "tunnelId":self.id.text, "credentialsFile":self.credentials.text, "hostname":self.hostname.text}),
             2 => json!({"mode":"external", "url":self.url.text}),
+            MANAGED => json!({"mode":"managed"}),
             _ => json!({"mode":"quick"}),
         }
     }
@@ -176,9 +198,14 @@ impl State {
         let t = &mut self.about.tunnel;
         if tag != AboutFetch::TunnelShare { t.error = None; t.load_failed = false; }
         if tag != AboutFetch::TunnelShare { t.running = data["tunnelRunning"].as_bool().unwrap_or(false); }
+        if tag == AboutFetch::TunnelStatus {
+            let connect = &data["connectTunnel"];
+            t.connect_hostname = connect["available"].as_bool().unwrap_or(false).then(|| connect["hostname"].as_str().map(str::to_owned)).flatten();
+            t.connect_unavailable = connect["unavailableReason"].as_str().and_then(connect_unavailable_message);
+        }
         if tag == AboutFetch::TunnelStatus && !t.dirty {
             let mode = &data["tunnelMode"];
-            t.mode = match mode["mode"].as_str() { Some("named") => 1, Some("external") => 2, _ => 0 };
+            t.mode = match mode["mode"].as_str() { Some("named") => 1, Some("external") => 2, Some("managed") => MANAGED, _ => 0 };
             t.id = TextEdit::new(mode["tunnelId"].as_str().unwrap_or_default());
             t.credentials = TextEdit::new(mode["credentialsFile"].as_str().unwrap_or_default());
             t.hostname = TextEdit::new(mode["hostname"].as_str().unwrap_or_default());
@@ -204,10 +231,12 @@ pub(crate) fn view(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if !s.remote_policy_message().is_empty() { body = body.child(words(s.remote_policy_message().into())); }
     if state.loading { body = body.child(words("Loading tunnel address".into())); }
     if state.running { body = body.child(words("Turn remote access off to change the address.".into())); }
-    let select = crate::settings_pages::select(s, t, layer, ("tunnel-mode", "Tunnel address"), &["Quick tunnel", "Named Cloudflare tunnel", "Use my own URL"], Some(state.mode), |s, i| {
+    let select = crate::settings_pages::select(s, t, layer, ("tunnel-mode", "Tunnel address"), &state.options(), Some(state.mode), |s, i| {
         if s.tunnel_allowed() && !s.about.tunnel.running && !s.about.tunnel.busy && !s.about.tunnel.loading && !s.about.tunnel.load_failed { s.about.tunnel.dirty = true; s.about.tunnel.mode = i; s.about.tunnel.error = None; s.about.tunnel.success = false; }
     }).disabled(disabled);
     body = body.child(select);
+    if let Some(reason) = state.connect_unavailable { body = body.child(words(reason.into())); }
+    if state.mode == MANAGED && let Some(preview) = state.preview() { body = body.child(words(preview)); }
     macro_rules! field {
         ($label:expr, $member:ident) => {
             let control = ui::panel_field(t, &state.$member, $label, phone).disabled(disabled);
