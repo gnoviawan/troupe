@@ -321,6 +321,14 @@ async fn run_daemon_loop(
             }
         }
 
+        if cfg.has_pending_unlink() && tokio::time::Instant::now() >= next_unlink_retry_at {
+            next_unlink_retry_at = tokio::time::Instant::now() + PENDING_UNLINK_RETRY;
+            let dir = state_dir.clone();
+            tokio::spawn(async move {
+                retry_pending_unlink(&dir).await;
+            });
+        }
+
         tokio::select! {
             _ = wait_stopped(&mut stop_rx) => {
                 rt.relay_connected.store(false, Ordering::Relaxed);

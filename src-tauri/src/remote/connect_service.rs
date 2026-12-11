@@ -393,7 +393,7 @@ pub async fn link_host(
     with_connect_state_lock(state_dir, || {
         let mut cfg = load_for_update(state_dir)?;
         cfg.linked = true;
-        cfg.pending_unlinks.retain(|p| p.connect_url != url);
+        cfg.pending_unlinks.retain(|p| !(p.connect_url == url && p.host_id == host.id));
         cfg.connect_url = url;
         cfg.app_public_url = app_public_url;
         cfg.workspace_root = validated_ws;
@@ -632,9 +632,6 @@ async fn send_heartbeat_inner(
     if !cfg.linked {
         return Ok(());
     }
-    if cfg.has_pending_unlink() {
-        retry_pending_unlink(state_dir).await;
-    }
     let Some(sent_token) = cfg.host_link_token.clone() else {
         return Err("missing host link token".into());
     };
@@ -836,6 +833,9 @@ pub async fn poll_headless_link_once(
                 ));
             };
             let app_public_url = fetch_app_public_url(&client, connect_url).await;
+            let host_id = HostIdentity::load_or_create(state_dir, &default_host_display_name())
+                .map_err(|e| ("HOST_IDENTITY_ERROR".to_string(), format!("Cannot load host identity: {e:?}")))?
+                .id;
             with_connect_state_lock(state_dir, || {
                 if !PendingHeadlessRequest::load(state_dir)
                     .as_ref()
@@ -848,7 +848,7 @@ pub async fn poll_headless_link_once(
                 }
                 let mut cfg = load_for_update(state_dir)?;
                 cfg.linked = true;
-                cfg.pending_unlinks.retain(|p| p.connect_url != connect_url);
+                cfg.pending_unlinks.retain(|p| !(p.connect_url == connect_url && p.host_id == host_id));
                 cfg.connect_url = connect_url.to_string();
                 cfg.app_public_url = app_public_url;
                 cfg.issuer_public_spki = spki;
