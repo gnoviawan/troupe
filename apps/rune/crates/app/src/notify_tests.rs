@@ -65,7 +65,7 @@ fn a_chat_without_a_title_is_named_from_its_first_message() {
 fn a_chat_title_prefers_the_live_title_then_the_index_then_the_first_message() {
     let mut s = with_chat();
     s.chat.acp.messages.insert("s1".into(), vec![message("user", "First words")]);
-    s.chat.acp.session_index.push(json!({ "id": "s1", "title": "Indexed name" }));
+    s.chat.acp.session_index.push(json!({ "id": "s1", "title": "Indexed name" }).as_object().cloned().expect("an index row"));
     permission(&mut s, "r1");
     s.notify_tick(1.0, true);
     assert_eq!(bodies(&s), vec!["Deploy — needs approval"], "the live title wins");
