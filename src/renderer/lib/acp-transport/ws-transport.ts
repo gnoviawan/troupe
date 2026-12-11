@@ -219,11 +219,6 @@ export function resolveWsUrl(
   return `${proto}//${locationLike.host}/ws`
 }
 
-/**
- * `authenticate` refusals that halt the channel (token, protocol version,
- * client identity). The handshake path already logs/handles each, so the
- * event-tail isolation must not double-log the rethrow.
- */
 function isPendingApprovalReply(reply: unknown): boolean {
   if (!reply || typeof reply !== 'object') return false
   const device = (reply as { device?: unknown }).device
@@ -239,6 +234,11 @@ function pendingApprovalCode(reply: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
+/**
+ * `authenticate` refusals that halt the channel (token, protocol version,
+ * client identity). The handshake path already logs/handles each, so the
+ * event-tail isolation must not double-log the rethrow.
+ */
 function isHandshakeRefusal(err: unknown): boolean {
   return (
     err instanceof AcpTransportError &&
@@ -825,6 +825,17 @@ export class WsAcpTransport implements AcpTransport {
     }
     this.attachVisibilityListeners()
     if (this.socket?.readyState === WebSocket.OPEN && this.authed) return
+    // A device approval poll is watching this open, not yet authenticated
+    // socket. Re-racing would close it and restart the poll; the poll closes
+    // it after approval so the reconnect authenticates.
+    if (
+      this.approvalPollAbort &&
+      this.socket?.readyState === WebSocket.OPEN &&
+      !this.authed &&
+      !this.connecting
+    ) {
+      throw new AcpTransportError('DEVICE_PENDING', 'Device approval pending')
+    }
     if (this.connecting) return this.connecting
     this.connecting = this.openSocket()
     try {
@@ -2633,7 +2644,6 @@ export class WsAcpTransport implements AcpTransport {
       })
   }
 
-  /** Hand an already-authenticated probe socket to the ordinary transport machinery. */
   /**
    * Poll `get_auth_status` on the current socket while the host owner approves
    * this device, then close the socket so the reconnect re-authenticates with
@@ -2701,6 +2711,7 @@ export class WsAcpTransport implements AcpTransport {
     )
   }
 
+  /** Hand an already-authenticated probe socket to the ordinary transport machinery. */
   private adoptAuthenticatedSocket(winner: RouteRaceWinner<WebSocket>): void {
     this.wireAdoptedSocket(winner.connection)
     const replyDevice = (winner.rawAuthReply as { device?: { id?: unknown; access?: unknown } })

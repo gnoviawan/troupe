@@ -345,6 +345,15 @@ describe('WsAcpTransport saved-host routes', () => {
     await until(() => host.conns[0].received.some((frame) => frame.type === 'get_auth_status'))
     expect(host.conns[0].closedByClient).toBe(false)
 
+    // A second connect() while approval is pending keeps the polled socket
+    // instead of re-racing, closing it and restarting the poll.
+    const waitingFlags = vi.mocked(flagDeviceWaiting).mock.calls.length
+    await expect(transport.connect()).rejects.toMatchObject({ code: 'DEVICE_PENDING' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(host.conns).toHaveLength(1)
+    expect(host.conns[0].closedByClient).toBe(false)
+    expect(vi.mocked(flagDeviceWaiting).mock.calls.length).toBe(waitingFlags)
+
     host.approval = 'approved'
     await vi.advanceTimersByTimeAsync(1_000)
     await until(() => host.conns[0].closedByClient)
