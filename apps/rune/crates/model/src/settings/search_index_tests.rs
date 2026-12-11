@@ -62,6 +62,10 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     // Paired devices and the terminal renderer are still not drawn. The translucent sidebar is macOS desktop only.
     assert!(!desktop.contains(&"Paired devices") && !web.contains(&"Paired devices"));
     assert!(!desktop.contains(&"Renderer") && !web.contains(&"Renderer"));
+    // The Troupe Connect page is listed, but its rows are not drawn yet, so search must not offer them.
+    for connect in ["Troupe Connect account", "Include this computer in Troupe Connect", "End-to-end encrypted relay only"] {
+        assert!(!desktop.contains(&connect) && !web.contains(&connect), "{connect}");
+    }
     assert!(!web.contains(&"Translucent sidebar"));
     assert!(super::listed(false, true).iter().any(|e| e.label == "Translucent sidebar"));
     assert!(!super::listed(false, false).iter().any(|e| e.label == "Translucent sidebar"));
