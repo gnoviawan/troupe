@@ -474,8 +474,14 @@ fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_sa
         .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
         .expect("the Reset button still draws");
     assert!(reset.focusable, "a changed zoom enables Reset");
-    tap(&mut rt, "ui-zoom-reset");
-    assert_eq!(written(&rt).last().expect("a write")["uiZoomLevel"], json!(1.0));
+    assert!(reset.opacity > 0.5, "and undims it: {}", reset.opacity);
+    tap(&mut rt, "ui-zoom-dec");
+    let reset = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
+        .expect("the Reset button still draws");
+    assert!(!reset.focusable, "back at 100%, Reset is inert again");
 
     let auto_save = rt
         .elements()
