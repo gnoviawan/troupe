@@ -170,14 +170,15 @@ fn stacked(t: &Tokens, key: &str, heading: Heading<'_>, actions: Vec<El>, conten
         .children(content)
 }
 
-/// A split section's left column: the title and meta, the help, then the actions.
+/// A split section's left column: the title and meta, the help, then the actions, which wrap
+/// onto a new line when they do not fit the 240 px column (`flex flex-wrap`).
 pub fn split_heading(t: &Tokens, heading: Heading<'_>, actions: Vec<El>) -> El {
     let mut left = col().key("head").w(HEADING).pt(4.0).gap(6.0).items_start().child(title_line(t, heading));
     if !heading.description.is_empty() {
         left = left.child(help(t, heading.description));
     }
     if !actions.is_empty() {
-        left = left.child(row().key("actions").pt(6.0).gap(8.0).items_center().children(actions));
+        left = left.child(row().key("actions").w_full().pt(6.0).gap(8.0).items_center().flex_wrap().children(actions));
     }
     left
 }
