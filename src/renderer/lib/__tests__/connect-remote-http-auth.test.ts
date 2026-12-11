@@ -273,3 +273,137 @@ describe('workspace HTTP on an E2EE-only relay', () => {
     expect(readCalls()).toBe(1)
   })
 })
+
+describe('remote HTTP bound to one route snapshot', () => {
+  const fetchMock = vi.fn<typeof fetch>()
+  const calls = (part: string) =>
+    fetchMock.mock.calls.filter(([input]) => String(input).includes(part)).map(([i]) => String(i))
+
+  beforeEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    __resetActiveRemoteRouteForTesting()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('sends nothing and reports ROUTE_CHANGED when another route is adopted during the relay check', async () => {
+    // The relay check and the capability refresh both probe /health.
+    const healthAnswers: Array<(res: Response) => void> = []
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url === 'https://connect.example/v1/relay/host-1/health') {
+        return new Promise<Response>((resolve) => {
+          healthAnswers.push(resolve)
+        })
+      }
+      if (url.endsWith('/health')) return new Promise<Response>(() => {})
+      return new Response(JSON.stringify({ success: true, data: 'contents' }), { status: 200 })
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+    const pending = getJson('/fs/read?path=a.txt')
+    await vi.waitFor(() => expect(calls('/v1/relay/host-1/health')).toHaveLength(2))
+    setActiveRemoteRoute({
+      hostId: 'host-2',
+      hostPublicSpki: 'host-spki-2',
+      route: { url: 'https://host-2.example.ts.net', kind: 'tunnel' }
+    })
+    for (const answer of healthAnswers) {
+      answer(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    }
+    expect(await pending).toMatchObject({ success: false, code: 'ROUTE_CHANGED' })
+    expect(calls('/fs/read')).toHaveLength(0)
+  })
+
+  it('does not join or publish a device-session exchange started for another route', async () => {
+    let answerChallengeA: (res: Response) => void = () => {}
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url === 'https://a.example/api/auth/session/challenge') {
+        return new Promise<Response>((resolve) => {
+          answerChallengeA = resolve
+        })
+      }
+      if (url === 'https://b.example/api/auth/session/challenge') {
+        return new Promise<Response>(() => {})
+      }
+      if (url === 'https://a.example/api/auth/session') {
+        return new Response(JSON.stringify({ session: 'sess-a', expiresAt: Date.now() + 600_000 }))
+      }
+      if (url.endsWith('/health')) return new Promise<Response>(() => {})
+      return new Response(JSON.stringify({ success: false, error: 'no', code: 'UNAUTHORIZED' }), {
+        status: 401
+      })
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://a.example', kind: 'tunnel' }
+    })
+    void getJson('/fs/read')
+    await vi.waitFor(() => expect(calls('a.example/api/auth/session/challenge')).toHaveLength(1))
+
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://b.example', kind: 'tunnel' }
+    })
+    void getJson('/fs/list')
+    await vi.waitFor(() => expect(calls('b.example/api/auth/session/challenge')).toHaveLength(1))
+
+    answerChallengeA(
+      new Response(JSON.stringify({ nonce: 'n', expiresAt: Date.now() + 60_000 }), { status: 200 })
+    )
+    await vi.waitFor(() => expect(calls('a.example/api/auth/session')).toHaveLength(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(getActiveRemoteAuthHeaders().Authorization).toBeUndefined()
+  })
+
+  function relayWith(answer: { health: () => Response; read: () => Response }): void {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) return answer.health()
+      return answer.read()
+    })
+    setActiveRemoteRoute({
+      hostId: 'host-1',
+      hostPublicSpki: 'host-spki',
+      route: { url: 'https://connect.example', kind: 'relay' }
+    })
+  }
+  const e2eeOnly = () =>
+    new Response(JSON.stringify({ success: false, code: 'E2EE_ONLY', error: 'E2EE only' }), {
+      status: 403
+    })
+  const ok = () =>
+    new Response(JSON.stringify({ success: true, data: 'contents' }), { status: 200 })
+
+  it('re-checks an allowed relay verdict so E2EE-only turned on later keeps workspace HTTP local', async () => {
+    vi.useFakeTimers()
+    let e2ee = false
+    relayWith({ health: () => (e2ee ? e2eeOnly() : ok()), read: ok })
+    expect(await getJson('/fs/read?path=a.txt')).toMatchObject({ success: true })
+    expect(calls('/fs/read')).toHaveLength(1)
+
+    e2ee = true
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(await getJson('/fs/read?path=b.txt')).toMatchObject({ code: 'E2EE_ONLY' })
+    expect(calls('/fs/read')).toHaveLength(1)
+  })
+
+  it('stops sending once a real request is refused as E2EE_ONLY', async () => {
+    relayWith({ health: ok, read: e2eeOnly })
+    expect(await getJson('/fs/read?path=a.txt')).toMatchObject({ code: 'E2EE_ONLY' })
+    expect(await getJson('/fs/read?path=b.txt')).toMatchObject({ code: 'E2EE_ONLY' })
+    expect(calls('/fs/read')).toHaveLength(1)
+  })
+})
