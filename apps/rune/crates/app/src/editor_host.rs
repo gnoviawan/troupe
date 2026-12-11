@@ -254,8 +254,10 @@ impl State {
                         None => self.editors.step(Event::ReadBack { path, content, disk: None }),
                     }
                 }
-                Effect::Saved { path, clean } => {
-                    self.note_self_save(&path);
+                Effect::Saved { path, clean, wrote } => {
+                    if wrote {
+                        self.note_self_save(&path);
+                    }
                     self.editor_images_forget(&path);
                     let auto = self.auto_save_landed(&path);
                     let overwrite = self.editor_host.overwriting.remove(&path);

@@ -246,8 +246,9 @@ pub enum Effect {
     /// `POST /fs/write`; `expected` is the sha256 precondition.
     Write { path: String, content: String, expected: Option<String> },
     /// A save landed (or there was nothing to write). `clean`: the buffer still equals what
-    /// is on disk, so a tab waiting to close may close.
-    Saved { path: String, clean: bool },
+    /// is on disk, so a tab waiting to close may close. `wrote`: this save sent a write, so
+    /// the watcher's next change to this path is this client's own.
+    Saved { path: String, clean: bool, wrote: bool },
     /// A save failed; the buffer stays dirty.
     SaveFailed { path: String, message: String },
     /// The write's reply was lost: read the file to learn whether it landed.
@@ -447,7 +448,7 @@ fn written(doc: &mut Doc, content: &str, now: f64) -> Vec<Effect> {
     if std::mem::take(&mut doc.queued) {
         fx.extend(save(doc, false));
     } else {
-        fx.push(Effect::Saved { path: doc.path.clone(), clean: !doc.is_dirty() });
+        fx.push(Effect::Saved { path: doc.path.clone(), clean: !doc.is_dirty(), wrote: true });
     }
     fx
 }
@@ -480,7 +481,7 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
         if overwrite {
             doc.hash = None;
         }
-        return vec![Effect::Saved { path, clean: true }];
+        return vec![Effect::Saved { path, clean: true, wrote: false }];
     }
     let content = doc.disk_text();
     doc.saving = Some(content.clone());
