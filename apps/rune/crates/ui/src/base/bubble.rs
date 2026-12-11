@@ -2,7 +2,7 @@
 //! a chat message's rounded box in seven variants. `ghost` spans the row with no box. Text is
 //! 14 px on a 1.625 line (`leading-relaxed`).
 
-use rune::{El, InlineIcon, Link, LinkPaint, Pixels, col, row, text};
+use rune::{Color, El, InlineIcon, Link, LinkPaint, Pixels, col, row, text};
 use theme::icons as i;
 use theme::Tokens;
 
@@ -51,10 +51,35 @@ pub struct BubbleLink {
     pub icon: Option<Pixels>,
 }
 
+/// A composer token's chip in a bubble (`SkillChip`, `FileChip`, ...): its label range, its
+/// leading glyph in `ink`, and the file it opens when it is a button (`OpenableChip`).
+pub struct BubbleChip {
+    pub range: std::ops::Range<usize>,
+    pub glyph: ChipGlyph,
+    pub ink: Color,
+    pub link: Option<ChipLink>,
+}
+
+/// A chip's leading mark: a 12 px glyph, or a note's 6 px colour dot (one pixel, rounded).
+pub enum ChipGlyph {
+    Icon(&'static rune::Icon),
+    Dot(Pixels),
+}
+
+/// What a chip that is a button opens: the link its press hands the bubble's handler, its
+/// tooltip and its accessible name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChipLink {
+    pub url: String,
+    pub help: String,
+    pub label: String,
+}
+
 pub struct Bubble {
     body: String,
     spans: Vec<rune::Span>,
     links: Vec<BubbleLink>,
+    chips: Vec<BubbleChip>,
     variant: BubbleVariant,
     align: BubbleAlign,
     max_w: f32,
@@ -68,6 +93,7 @@ impl Bubble {
             body: body.into(),
             spans: Vec::new(),
             links: Vec::new(),
+            chips: Vec::new(),
             variant: BubbleVariant::Default,
             align: BubbleAlign::Start,
             max_w: f32::INFINITY,
@@ -99,6 +125,11 @@ impl Bubble {
         self
     }
     /// Lets people select the body's text (`El::selectable`).
+    /// The body's composer-token chips.
+    pub fn chips(mut self, chips: Vec<BubbleChip>) -> Self {
+        self.chips = chips;
+        self
+    }
     pub fn selectable(mut self, on: bool) -> Self {
         self.selectable = on;
         self
@@ -139,6 +170,18 @@ impl Bubble {
             words = words
                 .inline_icon(chip.range.start, icon.size(size).gap(4.0))
                 .link(Link::new(chip.range.clone(), chip.url.clone()).hover(LinkPaint::new().underline(t.colors.primary)).help(chip.url));
+        }
+        for chip in self.chips {
+            let icon = match chip.glyph {
+                ChipGlyph::Icon(glyph) => InlineIcon::glyph(glyph).color(chip.ink).size(12.0).gap(4.0),
+                ChipGlyph::Dot(pixels) => InlineIcon::image(pixels).size(6.0).radius(3.0).gap(4.0),
+            };
+            words = words.inline_icon(chip.range.start, icon);
+            if let Some(open) = chip.link {
+                // `cursor-pointer underline-offset-2 hover:underline`, in the chip's own ink.
+                let link = Link::new(chip.range.clone(), open.url).role("button").label(open.label).help(open.help);
+                words = words.link(link.hover(LinkPaint::new().underline(chip.ink)));
+            }
         }
         let words = wire(words);
         let mut content = col().child(words);

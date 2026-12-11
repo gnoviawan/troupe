@@ -456,7 +456,9 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
     let id = if in_tab { TAB_STASH_MENU } else { STASH_MENU };
     let trigger = trigger.on_press(move |s: &mut State| s.overlays.open(id));
     let can_stash = !s.git.cache.statuses(cwd).is_empty() && !s.git.busy();
-    let generating = s.git.generating;
+    // `StashMenu`'s `writesOff`: a read-only server or a running git action; `git_stash` also
+    // refuses while a commit message generates.
+    let writes_off = !s.writes_admitted() || s.git.mutating || s.git.generating;
     let save_cwd = cwd.to_owned();
     let mut menu = Menu::new(id)
         .width(256.0)
@@ -473,15 +475,24 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
         let index = stash.index;
         let op = |label: &str, glyph_name: &str, op: StashOp| {
             let cwd = cwd.to_owned();
-            MenuItem::new(label).icon(glyph(glyph_name)).disabled(generating).on_select(move |s: &mut State| s.git_stash(cwd.clone(), op, index))
+            MenuItem::new(label).icon(glyph(glyph_name)).disabled(writes_off).on_select(move |s: &mut State| s.git_stash(cwd.clone(), op, index))
         };
-        let ops = Menu::new(format!("{id}-{index}"))
+        let sub = format!("{id}-{index}");
+        let ops = Menu::new(sub.clone())
             .width(176.0)
+            .open(s.overlays.is_open(&sub))
             .item(op("Apply", "ClipboardPaste", StashOp::Apply))
             .item(op("Pop", "ArchiveRestore", StashOp::Pop))
             .separator()
             .item(op("Drop", "Trash2", StashOp::Drop).destructive());
-        menu = menu.item(MenuItem::new(format!("stash@{{{index}}}  {}", stash.message)).submenu(ops));
+        let row = MenuItem::new(format!("stash@{{{index}}}  {}", stash.message)).submenu(ops).on_select(move |s: &mut State| {
+            // One stash's actions at a time, as one `DropdownMenuSub` opens at a time.
+            if let Some(open) = s.overlays.above(id).first().cloned() {
+                s.close(&open);
+            }
+            s.overlays.open(sub.clone());
+        });
+        menu = menu.item(row);
     }
     menu.build(t, layer, trigger)
 }

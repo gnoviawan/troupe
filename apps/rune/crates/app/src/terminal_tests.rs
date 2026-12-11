@@ -69,14 +69,14 @@ fn spawned(s: &mut crate::State, call: u64, id: &str) {
     });
 }
 
-/// The terminal layout calls sent since the hydration read (call 8), oldest first: (call,
+/// The terminal layout calls sent since the hydration read (call 9), oldest first: (call,
 /// written value or None for a read).
 fn layout_calls(s: &crate::State) -> Vec<(u64, Option<serde_json::Value>)> {
     s.sync
         .sent
         .iter()
         .filter_map(|c| match c {
-            client::ws::Command::Call { call, payload, .. } if *call > 8 && payload["key"].as_str().is_some_and(|k| k.ends_with("/terminals/p-a")) => {
+            client::ws::Command::Call { call, payload, .. } if *call > 9 && payload["key"].as_str().is_some_and(|k| k.ends_with("/terminals/p-a")) => {
                 Some((*call, payload.get("value").map(|v| v["data"].clone())))
             }
             _ => None,
@@ -91,8 +91,8 @@ fn layout_writes(s: &crate::State) -> Vec<serde_json::Value> {
 /// Alpha on screen with its workspace record and terminal layout read (`saved` terminals).
 fn alpha_with_layout(saved: serde_json::Value) -> crate::State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, serde_json::Value::Null));
-    s.apply(crate::tests::read_reply(8, saved));
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(9, saved));
     s.terminal_layout_tick();
     s
 }
@@ -297,9 +297,9 @@ fn a_rename_survives_a_failed_write_and_its_retry() {
 #[test]
 fn a_failed_layout_read_is_read_again_before_any_save() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
     let err = troupe_protocol::ws::WsError { code: "closed".into(), message: String::new(), details: None };
-    s.apply(client::ws::Output::Reply { call: 8, result: Err(err) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Err(err) });
     spawned(&mut s, 41, "pty-1");
     let due = s.terminal_layout_tick().expect("a read again is due");
     assert!(layout_calls(&s).is_empty(), "nothing is written over a layout not read");
@@ -725,8 +725,8 @@ fn a_refused_new_terminal_titles_its_toast_with_the_error_or_the_fallback() {
 #[test]
 fn a_detected_shell_from_the_new_tab_menu_refused_at_the_cap_toasts_the_limit_message() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, serde_json::Value::Null));
     s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(9, serde_json::Value::Null));
     assert!(s.workspace_settled());
     s.terms.sent.clear();
     let pane = s.workspace.tree().active_pane_id.clone();

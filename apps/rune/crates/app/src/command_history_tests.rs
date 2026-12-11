@@ -7,11 +7,11 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use super::{CONFIRM, KEY, ago};
 use crate::State;
 
-/// Project `p-a` shown, its workspace and terminal layout read (calls 7 and 8).
+/// Project `p-a` shown, its workspace and terminal layout read (calls 8 and 9).
 fn showing() -> State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s
 }
 

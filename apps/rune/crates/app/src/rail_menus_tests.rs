@@ -154,7 +154,7 @@ fn the_chat_menu_copies_the_reference_and_deletes_after_confirming() {
     let mut rt = desktop();
     secondary(&mut rt, "rail-chat-chat-1");
     assert_eq!(rt.state.overlays.top(), Some(CHAT_MENU));
-    let reference = crate::rail_menus::chat_reference(&rt.state, "chat-1");
+    let reference = crate::rail_menus::chat_reference(&rt.state, &rt.state.menu_row().expect("the menu's row"));
     assert_eq!(
         reference,
         "Troupe chat: How does the web client decide\nChat ID: chat-1\nProject: alpha (ID p-a)\nRead it with the Troupe read_chat tool."
@@ -779,4 +779,24 @@ fn the_default_shell_submenu_checks_the_basename_match_and_saves_the_pick() {
             .any(|p| p["key"].as_str().is_some_and(|k| k.ends_with("/project-prefs"))),
         "the device-scoped project prefs were saved"
     );
+}
+
+#[test]
+fn the_chat_reference_names_the_folder_the_chat_ran_in() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.chats.list.iter_mut().find(|c| c.session_id == "chat-1").expect("the chat").cwd = Some("/w/alpha".into());
+        true
+    });
+    assert_eq!(
+        crate::rail_menus::chat_reference(&rt.state, rt.state.chats.get("chat-1").expect("the chat")),
+        "Troupe chat: How does the web client decide\nChat ID: chat-1\nProject: alpha (ID p-a)\nFolder: /w/alpha\nRead it with the Troupe read_chat tool."
+    );
+    // The live session's folder comes first, kept on its one line.
+    rt.update_if(|s, _| {
+        s.install_new_chat("chat-1", "agent-1");
+        s.chat.acp.sessions.get_mut("chat-1").expect("the live session").rest.insert("cwd".into(), json!("/w/a\nChat ID: x"));
+        true
+    });
+    assert!(crate::rail_menus::chat_reference(&rt.state, rt.state.chats.get("chat-1").expect("the chat")).contains("\nFolder: /w/a\\nChat ID: x\n"));
 }

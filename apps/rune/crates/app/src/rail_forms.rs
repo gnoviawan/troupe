@@ -216,7 +216,9 @@ impl State {
         };
         if let Paint::Chat(id) = &target {
             // `renameQuickChat`: trims, and a blank or unchanged title does nothing.
-            self.rename_quick_chat(id, &edit.text);
+            // `saveRename`: the previous title is the Quick row's, and that list is not folded.
+            let previous = self.chats.get(id).map(|c| c.title.clone()).unwrap_or_default();
+            self.rename_quick_chat(id, &edit.text, &previous);
             return;
         }
         let name = edit.text.trim().to_owned();

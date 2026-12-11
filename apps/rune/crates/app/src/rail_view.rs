@@ -358,7 +358,8 @@ fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool) -> El {
 fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: bool, still: bool) -> Vec<El> {
     let is_active = s.active_project().is_some_and(|a| a.id == project.id);
     // `useProjectChats`: scoped by the project's worktree pick.
-    let chats: Vec<&Chat> = s.rail_project_chats(project);
+    let folded = s.rail_project_chats(project);
+    let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
     let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
     let id = project.id.clone();
     let menu_id = project.id.clone();
@@ -594,7 +595,7 @@ pub(crate) fn hidden_count(total: usize, pinned: Option<usize>) -> usize {
 /// project row; `peek` draws the collapsed rail's chat peek, whose keys start `rail-peek-`.
 pub(crate) fn chat_list(s: &State, t: &'static Tokens, key: &str, chats: Vec<&Chat>, nested: bool, peek: bool) -> Vec<El> {
     let open = crate::view::active_chat_session(s);
-    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.session_id == id));
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     // The peek's list keeps its own "Show more", which goes with the peek (no `expandedKey`).
     let all = if peek { s.rail.peek.shown_all() || s.rail.drag.peek_shows_all() } else { s.rail.shown_all.contains(key) };
     let hidden = hidden_count(chats.len(), pinned);
@@ -656,12 +657,8 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
     }
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
-    let (hover_id, menu_id, more_id, open_id) = (
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-        chat.session_id.clone(),
-    );
+    // The menu acts on this row as the list rendered it (folded or not).
+    let (hover_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     let menu_open = s.overlays.is_open(crate::rail::CHAT_MENU)
         && s.rail.chat.as_deref() == Some(&chat.session_id);
     // The "More actions" button is always there for keyboards and screen readers; it shows,
@@ -680,7 +677,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .hover(c.row_hover)
         .opacity(if hovered { 1.0 } else { 0.0 })
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
-        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_id));
+        .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
     let facts = crate::rail_live_view::chat_facts(s, chat);
     let trailing = if hovered {
         let mut actions = row().key("rail-chat-actions").gap(4.0).items_center();
@@ -760,7 +757,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
             }
         })
         .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| {
-            s.open_chat_menu(&menu_id, at)
+            s.open_chat_menu(&menu_row, at)
         });
     let e = if open { ui::paint::shadows(e, keycap_shadow) } else { e };
     let e = crate::rail_drag::draggable(s, chat, peek, e);

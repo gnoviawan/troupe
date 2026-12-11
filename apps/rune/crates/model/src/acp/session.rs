@@ -29,6 +29,10 @@ pub struct SessionCreatedEvent {
     pub models: Option<Value>,
     #[serde(default)]
     pub config_options: Option<Vec<Value>>,
+    /// The registry servers the app's launch started the session with
+    /// (`recordRegistryMcpServers`); the host's own event names none.
+    #[serde(default)]
+    pub registry_mcp_servers: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -314,6 +318,11 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         let id = event.session_id.clone();
+        if let Some(servers) = &event.registry_mcp_servers {
+            self.book
+                .registry_mcp
+                .insert(id.clone(), super::warm::mcp_fingerprint(servers));
+        }
         if let Some(session) = self.sessions.get_mut(&id) {
             add_advertised_options(session, &event);
             if session

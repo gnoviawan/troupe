@@ -134,7 +134,7 @@ pub use effect::Effect;
 pub use ensure::{EnsureId, Holder};
 pub use event::Event;
 pub use oneshot::BugReportInput;
-pub use chain::index_entry_from_summary;
+pub use chain::{fold_rows, index_entry_from_summary};
 pub use handoff::{build_conversation_context, cap_context_fragment};
 pub use switch::agent_wide_values;
 pub use warm::{PrepareOptions, PrepareRequest, PrepareStatus};
@@ -146,6 +146,7 @@ use mcp::{McpBook, RegistryOp};
 pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
+pub use launcher_options::launch_picks;
 pub use restore::RunId;
 pub use transcript::{
     CommandsUpdateEvent, CompactionNotice, HistoryPayload, MessageChunkEvent, PayloadMetadata,

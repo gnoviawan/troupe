@@ -185,6 +185,29 @@ pub fn clear_subscription_for_host(
     Ok(())
 }
 
+/// Delete every push preference belonging to `host_id`: its subscriptions-map
+/// entry (and matching legacy record), its host-scoped hide-content flag, and
+/// the last-host pointer when it names this host. Saved-host removal calls this
+/// before deleting the host record so no host state survives removal.
+pub fn clear_host_push_prefs(store: &dyn KeyValueStore, host_id: &str) -> Result<(), String> {
+    if host_id.is_empty() {
+        return Ok(());
+    }
+    let has_record = read_subscription_map(store).contains_key(host_id)
+        || matches!(read_legacy_record(store), Some((Some(host), _, _, _)) if host == host_id);
+    if has_record {
+        clear_subscription_for_host(store, host_id)?;
+    }
+    let hide_key = hide_content_storage_key(Some(host_id));
+    if store.get_item(&hide_key).is_some() {
+        store.remove_item(&hide_key)?;
+    }
+    if load_last_host_id(store).as_deref() == Some(host_id) {
+        store.remove_item(LAST_HOST_ID_STORAGE_KEY)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OtherEndpointOwners {
     pub owners: Vec<StoredPushSubscription>,

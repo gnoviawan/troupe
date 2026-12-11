@@ -42,8 +42,8 @@ fn at(kind: ItemKind, number: u64) -> ItemRef {
 /// Alpha on screen, a git repo with an agent configured, and item `at` loaded.
 fn ready(item: &ItemRef) -> State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(Output::Reply { call: 7, result: Ok(None) });
     s.apply(Output::Reply { call: 8, result: Ok(None) });
+    s.apply(Output::Reply { call: 9, result: Ok(None) });
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A" }])));
@@ -90,7 +90,7 @@ fn prompts(s: &State) -> Vec<Value> {
 
 fn start_chat(s: &mut State, session: &str) {
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));
-    s.launch_created("agent-1".into(), Ok(Some(json!({ "sessionId": session }))));
+    s.launch_created("agent-1".into(), Vec::new(), Ok(Some(json!({ "sessionId": session }))));
 }
 
 fn stored_link(session: &str, action: &str, head: Option<&str>) -> Value {

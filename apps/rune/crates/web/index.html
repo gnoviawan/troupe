@@ -116,20 +116,37 @@ async function installSavedHostsBridge(options = {}) {
             reject(new Error('IndexedDB is unavailable'));
             return;
         }
-        const req = idb.open('troupe-remote-v1', 3);
-        req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
-            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
-            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        // React owns this schema and bumps its version; open unversioned so a
+        // newer React-created database still opens here (same onupgradeneeded).
+        const openAt = (version) => {
+            const req = version === undefined
+                ? idb.open('troupe-remote-v1')
+                : idb.open('troupe-remote-v1', version);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+                if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+                if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+            };
+            req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
+            req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+            req.onsuccess = () => {
+                const db = req.result;
+                db.onversionchange = () => db.close();
+                // Databases left at v1/v2 by older clients are missing stores the
+                // bridges use; close and reopen with an explicit upgrade that creates
+                // only the missing ones instead of failing later in transaction().
+                if (!db.objectStoreNames.contains('hosts')
+                    || !db.objectStoreNames.contains('keys')
+                    || !db.objectStoreNames.contains('chats')) {
+                    db.close();
+                    openAt(Math.max(db.version + 1, 3));
+                    return;
+                }
+                resolve(db);
+            };
         };
-        req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
-        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
-        req.onsuccess = () => {
-            const db = req.result;
-            db.onversionchange = () => db.close();
-            resolve(db);
-        };
+        openAt();
     });
     const normalizeRouteUrl = (raw) => {
         if (typeof raw !== 'string') return null;
@@ -359,6 +376,34 @@ async function installSavedHostsBridge(options = {}) {
             }
             return true;
         },
+        putAsync(hostJson) {
+            let parsed;
+            try {
+                parsed = typeof hostJson === 'string' ? JSON.parse(hostJson) : hostJson;
+            } catch {
+                return Promise.reject(new Error('Invalid saved host JSON'));
+            }
+            const host = normalizeHost(parsed);
+            if (!host) return Promise.reject(new Error('Invalid saved host record'));
+            return enqueue(async () => {
+                if (idb && !memoryOnly) {
+                    const db = await openRemoteDb();
+                    try {
+                        await new Promise((resolve, reject) => {
+                            const tx = db.transaction('hosts', 'readwrite');
+                            tx.oncomplete = () => resolve();
+                            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                            tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                            tx.objectStore('hosts').put(host);
+                        });
+                    } finally {
+                        db.close();
+                    }
+                }
+                hosts.set(host.id, host);
+                return true;
+            });
+        },
         deleteAsync(hostId) {
             return enqueue(async () => {
                 if (idb) {
@@ -400,20 +445,36 @@ async function installDeviceBridge() {
     const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
         .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
     const openRemoteDb = () => new Promise((resolve, reject) => {
-        const req = indexedDB.open('troupe-remote-v1', 3);
-        req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
-            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
-            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        // React owns this schema; open unversioned so newer React databases open.
+        const openAt = (version) => {
+            const req = version === undefined
+                ? indexedDB.open('troupe-remote-v1')
+                : indexedDB.open('troupe-remote-v1', version);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+                if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+                if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+            };
+            req.onerror = () => reject(req.error);
+            req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+            req.onsuccess = () => {
+                const db = req.result;
+                db.onversionchange = () => db.close();
+                // Databases left at v1/v2 by older clients are missing stores the
+                // bridges use; close and reopen with an explicit upgrade that creates
+                // only the missing ones instead of failing later in transaction().
+                if (!db.objectStoreNames.contains('hosts')
+                    || !db.objectStoreNames.contains('keys')
+                    || !db.objectStoreNames.contains('chats')) {
+                    db.close();
+                    openAt(Math.max(db.version + 1, 3));
+                    return;
+                }
+                resolve(db);
+            };
         };
-        req.onerror = () => reject(req.error);
-        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
-        req.onsuccess = () => {
-            const db = req.result;
-            db.onversionchange = () => db.close();
-            resolve(db);
-        };
+        openAt();
     });
     const transact = async (mode, operation) => {
         const db = await openRemoteDb();
@@ -551,20 +612,37 @@ async function installOfflineChatsBridge(options = {}) {
             reject(new Error('IndexedDB is unavailable'));
             return;
         }
-        const req = idb.open('troupe-remote-v1', 3);
-        req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
-            if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
-            if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+        // React owns this schema and bumps its version; open unversioned so a
+        // newer React-created database still opens here (same onupgradeneeded).
+        const openAt = (version) => {
+            const req = version === undefined
+                ? idb.open('troupe-remote-v1')
+                : idb.open('troupe-remote-v1', version);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains('hosts')) db.createObjectStore('hosts', { keyPath: 'id' });
+                if (!db.objectStoreNames.contains('keys')) db.createObjectStore('keys');
+                if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: ['hostId', 'chatId'] });
+            };
+            req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
+            req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
+            req.onsuccess = () => {
+                const db = req.result;
+                db.onversionchange = () => db.close();
+                // Databases left at v1/v2 by older clients are missing stores the
+                // bridges use; close and reopen with an explicit upgrade that creates
+                // only the missing ones instead of failing later in transaction().
+                if (!db.objectStoreNames.contains('hosts')
+                    || !db.objectStoreNames.contains('keys')
+                    || !db.objectStoreNames.contains('chats')) {
+                    db.close();
+                    openAt(Math.max(db.version + 1, 3));
+                    return;
+                }
+                resolve(db);
+            };
         };
-        req.onerror = () => reject(req.error || new Error('Remote IndexedDB open failed'));
-        req.onblocked = () => reject(new Error('Remote IndexedDB upgrade blocked'));
-        req.onsuccess = () => {
-            const db = req.result;
-            db.onversionchange = () => db.close();
-            resolve(db);
-        };
+        openAt();
     });
 
     const memory = new Map();

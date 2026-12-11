@@ -58,11 +58,15 @@ pub struct Challenge {
 impl Challenge {
     #[cfg(test)]
     pub fn new(dir: PathBuf, carrier: &str) -> Result<Self, Error> {
+        // Fail closed: the default write peer is a non-loopback TEST-NET-1
+        // address, so `redeem_pairing` caps FullControl grants to view-only.
+        // Tests that need a write-capable redemption opt in explicitly via
+        // `new_for_peer` with a loopback peer.
         Self::new_for_peer(
             dir,
             carrier,
             "unknown",
-            SocketAddr::from(([127, 0, 0, 1], 0)),
+            SocketAddr::from(([192, 0, 2, 1], 0)),
             WriteFlags {
                 allow_remote_writes: false,
                 shared_live_writes_denied: false,

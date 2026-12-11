@@ -368,6 +368,10 @@ impl State {
         if self.now < at {
             return Some(at);
         }
+        // A git write in flight holds the index; the refresh runs once it settles.
+        if self.git.mutating {
+            return None;
+        }
         self.fs_watch.git_at = None;
         if !self.fs_watch.git {
             return None;

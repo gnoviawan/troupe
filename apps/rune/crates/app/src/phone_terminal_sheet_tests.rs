@@ -20,8 +20,8 @@ fn spawned(s: &mut State, call: u64, id: &str) {
 /// A phone showing project `p-a` with terminal `pty-1` on screen.
 fn phone() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     spawned(&mut s, 41, "pty-1");
     s.terms.names.insert("pty-1".into(), "build".into());
     let mut rt = Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
@@ -70,8 +70,8 @@ fn over_a_terminal_the_header_opens_terminal_actions_not_more() {
 #[test]
 fn away_from_a_terminal_the_header_button_is_more() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     assert_eq!(label(&rt, "phone-more-button").as_deref(), Some("More"));
     tap(&mut rt, "phone-more-button");

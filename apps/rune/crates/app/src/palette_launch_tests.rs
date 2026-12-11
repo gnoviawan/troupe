@@ -12,8 +12,8 @@ use crate::tests::{read_reply, showing_alpha};
 /// Alpha shown, with two saved terminal profiles.
 fn with_profiles() -> State {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.settings_loaded(Ok(Some(json!({
         "defaultShell": "/bin/sh",
         "terminalProfiles": [

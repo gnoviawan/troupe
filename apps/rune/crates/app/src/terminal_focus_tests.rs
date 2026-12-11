@@ -21,8 +21,8 @@ fn writes(rt: &rune::Runtime<crate::State>) -> Vec<String> {
 #[test]
 fn typing_right_after_new_terminal_reaches_its_shell() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {

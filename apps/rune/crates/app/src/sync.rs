@@ -147,6 +147,8 @@ pub(crate) enum Pending {
     ComposerOptions(Box<model::acp::Effect>),
     /// The saved composer picks of a config, read before the first write merges into them.
     SavedPicks(String),
+    /// An agent's refused option values (`agents/rejected-option-values/<config>`).
+    RejectedValues(String, crate::composer_selector_rejected::RejectedCall),
     /// A subagent's `stop_subagent`, by the record's id.
     StopSubagent(String),
     /// The empty-chat discard's `delete_session { onlyIfEmpty }`, by the old chat's id.
@@ -167,8 +169,8 @@ pub(crate) enum Pending {
     Agent(Box<model::acp::Effect>),
     /// The launcher's `spawn_agent`, by the launch's number (`ComposerUi::launch_seq`).
     LaunchSpawn(u64),
-    /// Then its `create_session`, on that agent.
-    LaunchSession(String, u64),
+    /// Then its `create_session`, on that agent, with the registry servers it starts.
+    LaunchSession(String, u64, Vec<Value>),
     /// A project's saved commands, for the command history modal.
     ReadHistory(String),
     /// The acp model's MCP registry read.
@@ -332,6 +334,7 @@ impl State {
         self.chat.previews.borrow_mut().requeue_inflight();
         if self.host.is_some() {
             self.new_project_link_replaced();
+            self.skill_index_host_replaced();
         }
         self.host = Some(host);
         self.reset_host_probe();
@@ -392,6 +395,12 @@ impl State {
         // submenu and the terminal menus share that list.
         self.fetch_shells();
         self.ssh_begin();
+        // A new chat starts with the registry's servers, so it is read with the connection
+        // (`useAcpMcp`), not only once Connectors or Settings opens.
+        if !self.chat.acp.mcp_servers_loaded {
+            log::info!("[app] reading the MCP registry");
+            self.acp_step(model::acp::Event::LoadMcpServers(Vec::new()));
+        }
         self.layout_step(LayoutEvent::StartHydrate);
         self.palette_link_reset();
     }
@@ -637,6 +646,7 @@ impl State {
         for (tag, result) in fetched {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
+                crate::host::Fetch::SkillIndex(root) => self.skill_index_read(root, result),
                 crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
                 crate::host::Fetch::FactoryKey => self.factory_key_fetched(result),
                 crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
@@ -1040,15 +1050,16 @@ impl State {
             Pending::Control(effect) => self.control_settled(call, *effect, result),
             Pending::ComposerOptions(effect) => self.composer_options_read(*effect, result),
             Pending::SavedPicks(config_id) => self.saved_picks_read(config_id, result),
+            Pending::RejectedValues(config_id, kind) => self.rejected_values_replied(config_id, kind, result),
             Pending::Agent(effect) => self.agent_command_settled(*effect, result),
             Pending::LaunchSpawn(seq) if seq == self.composer.launch_seq => {
                 self.launch_spawned(result)
             }
-            Pending::LaunchSession(agent_id, seq) if seq == self.composer.launch_seq => {
-                self.launch_created(agent_id, result)
+            Pending::LaunchSession(agent_id, seq, servers) if seq == self.composer.launch_seq => {
+                self.launch_created(agent_id, servers, result)
             }
             Pending::LaunchSpawn(_) => self.cancelled_launch_replied(None, result),
-            Pending::LaunchSession(agent_id, _) => {
+            Pending::LaunchSession(agent_id, ..) => {
                 self.cancelled_launch_replied(Some(agent_id), result)
             }
             Pending::ReadHistory(project) => self.history_read(project, result),

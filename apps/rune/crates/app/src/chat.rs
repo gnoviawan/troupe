@@ -29,7 +29,7 @@ fn is_turn_in_progress(e: &WsError) -> bool {
 
 /// `isOutcomeUncertainError`: the socket dropped, timed out, or halted before
 /// the reply, or the host no longer knows the outcome. The turn stays open.
-fn is_outcome_uncertain(e: &WsError) -> bool {
+pub(crate) fn is_outcome_uncertain(e: &WsError) -> bool {
     matches!(
         e.code.as_str(),
         "closed" | "timeout" | "agent_crashed" | "unauthorized" | "outcome_unknown" | "command_in_progress"
@@ -65,6 +65,16 @@ pub struct ChatUi {
     pub lightbox: Option<model::chat_media::Lightbox>,
     /// The chat the zoomed table came from.
     pub zoomed_session: Option<String>,
+    /// Mermaid views the reader moved, by diagram key.
+    pub(crate) diagram_views: std::collections::HashMap<String, model::diagram_view::PanZoom>,
+    /// The full-window diagram while it is open, and the chat it came from.
+    pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,
+    pub(crate) diagram_session: Option<String>,
+    /// Each project root's skill index (`loadSkillFileIndex`'s cache).
+    pub(crate) skill_index: BTreeMap<String, crate::chat_chips::SkillIndex>,
+    /// The chats drawn at the last skill index tick: one drawn anew is a mount, which may
+    /// refresh its index.
+    pub(crate) skill_index_shown: BTreeSet<String>,
     /// The link waiting for the user's "Open" (`ExternalLinkConfirm`); only one at a time.
     pub link_confirm: Option<String>,
     /// File links being checked on the host, by request: the link as written and its probe.
@@ -285,7 +295,7 @@ impl State {
             last_error_code: None,
             last_error_data: None,
             background_commands: None,
-            rest: ["cwd", "projectId", "kind"]
+            rest: ["cwd", "projectId", "kind", "worktreePath", "worktreeBranch"]
                 .into_iter()
                 .filter_map(|k| Some((k.to_owned(), meta.get(k).filter(|v| !v.is_null())?.clone())))
                 .collect(),
@@ -369,6 +379,8 @@ impl State {
                 "cwd": launch.cwd,
                 "projectId": launch.project_id,
                 "agentConfigId": launch.config_id,
+                "worktreePath": launch.worktree.as_ref().map(|w| &w.path),
+                "worktreeBranch": launch.worktree.as_ref().map(|w| &w.branch),
             })
         };
         self.install_chat(session_id, meta);
@@ -677,6 +689,22 @@ impl State {
         self.chat.copy_ticks.len() != before
     }
 
+    /// The chat the main view shows: a thread window's own chat, else an open quick chat, else
+    /// the active pane's. Snapshots and an unknown route show none.
+    pub(crate) fn shown_chat_session(&self) -> Option<String> {
+        match &self.route {
+            crate::Route::ThreadWindow(id) => Some(id.clone()),
+            crate::Route::Snapshots | crate::Route::NotFound(_) => None,
+            crate::Route::Workspace => match &self.new_chat.quick {
+                Some(_) => match self.quick_chat_tab() {
+                    Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
+                    _ => None,
+                },
+                None => crate::view::active_chat_session(self),
+            },
+        }
+    }
+
     /// Each frame: the full-window table belongs to its chat's message, as React's does, so it
     /// closes when that chat is no longer the one shown, and a table whose overlay went some
     /// other way is let go. True when a Download menu or the full-window table closed, so the
@@ -687,14 +715,7 @@ impl State {
         if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() {
             return false;
         }
-        // A quick chat, while one is open, is the main view; otherwise the active pane's chat.
-        let shown = match &self.new_chat.quick {
-            Some(_) => match self.quick_chat_tab() {
-                Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
-                _ => None,
-            },
-            None => crate::view::active_chat_session(self),
-        };
+        let shown = self.shown_chat_session();
         let mut changed = false;
         if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
             log::info!("[chat] table download menu closed: its chat is no longer shown");

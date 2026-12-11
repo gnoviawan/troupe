@@ -220,10 +220,31 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         );
     }
 
-    let body = col()
-        .w_full()
-        .gap(8.0)
-        .child(header)
+    let mut body = col().w_full().gap(8.0).child(header);
+
+    // React renders the host-action failure above the list as a bordered
+    // destructive box (`role="alert"` in `HostSwitcher.tsx`).
+    if let Some(err) = &s.host_switcher.action_error {
+        body = body.child(
+            row()
+                .key("host-action-error")
+                .role("alert")
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(c.destructive.alpha(0.1))
+                .border(1.0, c.destructive.alpha(0.3))
+                .child(
+                    text(err.clone())
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(c.destructive)
+                        .wrap(),
+                ),
+        );
+    }
+
+    let body = body
         .child(
             col()
                 .key("host-switcher-scroll")

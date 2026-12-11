@@ -12,8 +12,8 @@ fn texts(rt: &Runtime<State>) -> Vec<String> {
 
 fn phone_with_log() -> Runtime<State> {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
     let mut rt = runtime_with(s, (390.0, 844.0));
     rt.update_if(|s, _| {

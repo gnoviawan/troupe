@@ -347,3 +347,67 @@ fn a_checklist_item_toggles_in_the_note_body() {
     });
     assert_eq!(rt.state.notes_of(CHAT)[0].comment, "todo\n- [x] ship it", "a prose line is left alone");
 }
+
+/// The reads sent since the last call; writes stay queued.
+fn reads(s: &mut State) -> Vec<String> {
+    let (writes, reads) = std::mem::take(&mut s.git.unsent).into_iter().partition(|(_, r)| r.path == "/git/discard");
+    s.git.unsent = writes;
+    reads.into_iter().map(|(_, r)| r.path).collect()
+}
+
+/// `useGitChangedFiles` reads through the git status store, which holds reads while a write
+/// runs: a turn ending during Unstage all reads the chat's folder once the write settles.
+#[test]
+fn the_chats_folder_read_waits_for_a_git_write_to_settle() {
+    let mut rt = changed_chat();
+    rt.state.status = client::link::Status::Live;
+    rt.state.git.unsent.clear();
+    rt.state.git.mutating = true;
+    rt.state.chat_changes_tick();
+    assert_eq!(reads(&mut rt.state), Vec::<String>::new(), "no first read during the write");
+    rt.state.git.mutating = false;
+    rt.state.chat_changes_tick();
+    assert!(reads(&mut rt.state).iter().any(|p| p == "/git/status"));
+    // The debounced read after the turn's tools change waits as well.
+    rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
+    let (_, due) = rt.state.chat_changes_tick();
+    rt.state.now = due.expect("a debounced read");
+    rt.state.git.mutating = true;
+    rt.state.chat_changes_tick();
+    assert_eq!(reads(&mut rt.state), Vec::<String>::new(), "no debounced read during the write");
+    rt.state.git.mutating = false;
+    rt.state.chat_changes_tick();
+    assert!(reads(&mut rt.state).iter().any(|p| p == "/git/status"));
+}
+
+/// Discard all is a git write like the panel's: it marks one running until it settles, so
+/// no read slips in between its files, and it waits for another write to end first.
+#[test]
+fn discard_all_marks_a_git_write_until_it_settles() {
+    let mut rt = changed_chat();
+    rt.state.status = client::link::Status::Live;
+    rt.state.chat_changes_tick();
+    rt.state.git.unsent.clear();
+    rt.state.git.mutating = true;
+    rt.state.discard_chat_changes(CHAT);
+    assert!(rt.state.git.unsent.is_empty(), "no discard while another write runs");
+    rt.state.git.mutating = false;
+    rt.state.discard_chat_changes(CHAT);
+    assert!(rt.state.git.mutating, "the discard marks a write as running");
+    rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
+    let (_, due) = rt.state.chat_changes_tick();
+    rt.state.now = due.expect("a debounced read");
+    rt.state.chat_changes_tick();
+    assert_eq!(reads(&mut rt.state), Vec::<String>::new(), "no read during the discard");
+    let discards: Vec<_> = rt.state.git.unsent.drain(..).collect();
+    assert!(!discards.is_empty(), "a discard write goes out");
+    for (task, _) in discards {
+        rt.state.git_replied(task, Ok(serde_json::Value::Null));
+    }
+    while let Some((task, _)) = rt.state.git.unsent.first().cloned() {
+        rt.state.git.unsent.remove(0);
+        rt.state.git_replied(task, Ok(serde_json::Value::Null));
+    }
+    assert!(!rt.state.git.mutating, "the settle clears it");
+    assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Idle);
+}

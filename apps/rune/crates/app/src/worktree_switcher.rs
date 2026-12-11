@@ -142,7 +142,7 @@ impl State {
         wc::workspace_rows(p, &self.tab_paths(), &self.running_cwds(project))
     }
 
-    fn worktree_pick(&self, project: &str) -> Option<&str> {
+    pub(crate) fn worktree_pick(&self, project: &str) -> Option<&str> {
         self.layout.record.worktree_pick_by_project.get(project).map(String::as_str)
     }
 

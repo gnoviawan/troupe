@@ -60,8 +60,8 @@ fn an_agent_without_image_prompts_refuses_a_pasted_image_on_the_web() {
 #[test]
 fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None,

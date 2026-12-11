@@ -496,3 +496,21 @@ fn reload_on_a_refused_saves_notice_reads_the_disk_version() {
     assert!(!doc.external_conflict);
     assert_ne!(doc.load, model::editor::Load::Ready, "the disk version is read again");
 }
+
+#[test]
+fn a_change_during_a_git_write_refreshes_git_once_the_write_settles() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    tree(&mut s);
+    s.now = 10.0;
+    s.git.mutating = true;
+    s.apply(delta(&["/w/alpha/src/b.rs"]));
+    s.now = 11.0;
+    s.sync_fs_watch();
+    assert!(s.git.unsent.is_empty(), "no read races the write for the index lock");
+    s.git.mutating = false;
+    s.sync_fs_watch();
+    let paths: Vec<&str> = s.git.unsent.iter().map(|(_, req)| req.path.as_str()).collect();
+    assert_eq!(paths, vec!["/git/status"], "{paths:?}");
+}

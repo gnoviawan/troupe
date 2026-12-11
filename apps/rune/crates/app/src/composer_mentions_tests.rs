@@ -459,3 +459,36 @@ fn the_composers_own_folder_is_not_stored_as_a_recent() {
     let outside = menu::Entry { abs_path: "/x/y/".into(), ..folder.clone() };
     assert_eq!(rebase_recent(&outside, "/w/alpha"), Some(outside.clone()));
 }
+
+/// The host lists chat-2 (continuing chat-0 after a switch) with its agent config, never
+/// opened here; chat-2's agent is "Chat Scenario Agent".
+fn listed_with_agent(s: &mut crate::State) {
+    let six_minutes_ago = crate::ids::now_ms() - 6.0 * 60_000.0 - 1_000.0;
+    let row = |id: &str, from: Option<&str>, at: f64| {
+        json!({ "sessionId": id, "projectId": "p-a", "title": format!("Title {id}"), "stableAgentNamespace": "config:scenario", "continuedFrom": from, "createdAt": at, "lastActivityAt": at })
+    };
+    s.chats_listed(Ok(Some(json!([row("chat-1", None, six_minutes_ago), row("chat-2", Some("chat-0"), six_minutes_ago), row("chat-0", None, 1.0)]))));
+    s.chat.acp.agent_configs = vec![json!({ "id": "scenario", "name": "Chat Scenario Agent", "command": "x" }).as_object().cloned().expect("a config")];
+}
+
+#[test]
+fn a_conversation_row_names_its_agent_and_age_once_per_conversation() {
+    let (mut s, host) = chat();
+    listed_with_agent(&mut s);
+    s.draft_mut(&host).edit.insert("@");
+    highlight(&mut s, &host, "Conversations");
+    assert!(key(&mut s, &host, rune::Key::Right));
+    let view = s.menu_view(&host).expect("the conversations panel");
+    let chats: Vec<menu::ChatRef> = menu::flat(&view.sections)
+        .into_iter()
+        .filter_map(|item| match &item.row {
+            Row::Chat(chat) => Some(chat.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        chats,
+        [menu::ChatRef { title: "Title chat-2".into(), session_id: "chat-2".into(), agent: Some("Chat Scenario Agent".into()), age: "6m".into() }],
+        "the composer's own chat is left out and the switched chat-0 folds into chat-2"
+    );
+}
