@@ -59,6 +59,8 @@ mod canvas_web;
 mod cards_tests;
 mod chat;
 mod chat_changes;
+mod chat_chips;
+mod chat_diagrams;
 mod chat_clips;
 mod pending_prompts;
 #[cfg(test)]
@@ -131,6 +133,7 @@ mod composer_mentions;
 #[cfg(test)]
 mod composer_mentions_tests;
 mod composer_selector;
+mod composer_selector_rejected;
 mod composer_selector_setup;
 #[cfg(test)]
 mod composer_selector_tests;
@@ -170,6 +173,7 @@ mod host_switcher;
 #[cfg(test)]
 mod host_switcher_tests;
 mod host_switcher_view;
+mod host_switcher_writes;
 mod offline_host_view;
 pub use remote_hosts::{WebBaseUrlResolution, resolve_web_launch_route};
 mod first_run;
@@ -226,6 +230,8 @@ mod link_previews;
 mod launch;
 #[cfg(test)]
 mod launch_claim_tests;
+#[cfg(test)]
+mod launch_tests;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
@@ -253,6 +259,8 @@ mod notify;
 #[cfg(test)]
 mod notify_tests;
 mod offline_chat_cache;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod offline_chat_cache_tests;
 mod push;
 mod push_deep_link;
 mod push_move;
@@ -957,6 +965,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.focus_new_terminal(tx);
     changed |= state.blink_flipped();
     state.sync_chats();
+    changed |= state.close_gone_chat_overlays();
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
     changed |= state.run_workspace_requests();
     state.sync_new_chat(tx);

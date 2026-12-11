@@ -82,7 +82,8 @@ pub fn project_subtitle(project_name: Option<&str>, isolation: &Isolation, workt
 }
 
 /// The last segment of a path.
-fn folder_name(path: &str) -> &str {
+#[must_use]
+pub fn folder_name(path: &str) -> &str {
     path.split(['/', '\\']).rfind(|s| !s.is_empty()).unwrap_or(path)
 }
 

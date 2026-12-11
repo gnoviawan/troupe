@@ -406,8 +406,8 @@ fn authenticated_reply_sets_approval_and_resolves_matching_host_deep_link() {
 
 fn native_chat_state() -> State {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     assert!(s.workspace.ready, "alpha workspace ready");
     let session = json!({
         "id": "s1",

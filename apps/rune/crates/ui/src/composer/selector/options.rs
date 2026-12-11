@@ -258,8 +258,10 @@ fn choice_list<S: 'static>(
                 choices,
                 ..
             } => {
-                if sections.len() > 1 {
-                    box_el = box_el.child(
+                // With more than one section, the radios sit in a group the heading names
+                // (`<fieldset aria-labelledby>`), so a screen reader says which set they are.
+                let mut group = (sections.len() > 1).then(|| {
+                    col().role("group").label(label.clone()).w_full().child(
                         text(label.clone())
                             .font(sans(12.0, 400.0, 16.0))
                             .color(c.muted_foreground)
@@ -267,8 +269,8 @@ fn choice_list<S: 'static>(
                             .truncate()
                             .px(8.0)
                             .py(6.0),
-                    );
-                }
+                    )
+                });
                 for choice in choices {
                     let selected = value.as_deref() == Some(choice.value.as_str());
                     let on = hooks.act.clone();
@@ -327,7 +329,14 @@ fn choice_list<S: 'static>(
                             );
                         });
                     }
-                    box_el = box_el.child(nav(&me, item));
+                    let item = nav(&me, item);
+                    match group.take() {
+                        Some(g) => group = Some(g.child(item)),
+                        None => box_el = box_el.child(item),
+                    }
+                }
+                if let Some(g) = group {
+                    box_el = box_el.child(g);
                 }
             }
             ChoiceSection::Toggle {

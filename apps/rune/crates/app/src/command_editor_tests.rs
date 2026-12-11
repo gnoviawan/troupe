@@ -12,8 +12,8 @@ fn shown() -> rune::Runtime<crate::State> {
 
 fn sized(size: (f32, f32), touch: bool) -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let pane = s.workspace.tree().active_pane_id.clone();
     s.terms.sessions.spawn(41, "p-a", Some(pane));
     s.terminal_output(Output::Reply {

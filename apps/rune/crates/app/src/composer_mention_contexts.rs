@@ -70,8 +70,10 @@ impl State {
                 }
             };
         }
+        let saved = self.adopt_listed_chats();
         let plans: BTreeMap<String, Plan> =
             refs.iter().map(|(_, id)| (id.clone(), mention_transcript::plan(&self.chat.acp, id))).collect();
+        self.chat.acp.session_index = saved;
         let mut reads = BTreeMap::new();
         for plan in plans.values() {
             if let Plan::Read { read, .. } = plan {
@@ -143,7 +145,30 @@ impl State {
         self.resume_send(&host);
     }
 
+    /// React's index holds every listed chat; Rune's only the ones opened here. A mention
+    /// resolves and assembles its chain over both, as `delete_chat` does; the caller puts the
+    /// returned index back.
+    fn adopt_listed_chats(&mut self) -> Vec<Object> {
+        let saved = self.chat.acp.session_index.clone();
+        let listed = std::mem::take(&mut self.rail.listed);
+        self.chat.acp.adopt_listed_index(&listed);
+        self.rail.listed = listed;
+        saved
+    }
+
     fn build_mention_contexts(
+        &mut self,
+        refs: &[(String, String)],
+        plans: BTreeMap<String, Plan>,
+        reads: &BTreeMap<String, Option<Records>>,
+    ) -> ChatContexts {
+        let saved = self.adopt_listed_chats();
+        let contexts = self.chat_contexts_of(refs, plans, reads);
+        self.chat.acp.session_index = saved;
+        contexts
+    }
+
+    fn chat_contexts_of(
         &self,
         refs: &[(String, String)],
         mut plans: BTreeMap<String, Plan>,
@@ -160,7 +185,19 @@ impl State {
             if transcript.as_ref().is_some_and(|t| t.partial) {
                 log::warn!("[mention] a mentioned chat's chain is partly unreadable; its context is partial");
             }
-            (transcript, mention_transcript::agent_name_of(acp, id))
+            (transcript, self.mention_agent_name(id))
+        })
+    }
+
+    /// `agentNameOf`: the name of the agent config a chat's index row names. React's index
+    /// holds the host's listed chats too, so a chat never opened here reads its listed row.
+    pub(crate) fn mention_agent_name(&self, session_id: &str) -> Option<String> {
+        let acp = &self.chat.acp;
+        mention_transcript::agent_name_of(acp, session_id).or_else(|| {
+            let row = self.rail.listed.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(session_id))?;
+            let config = row.get("agentConfigId").and_then(Value::as_str).filter(|c| !c.is_empty())?;
+            let named = acp.agent_configs.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(config))?;
+            named.get("name").and_then(Value::as_str).map(str::to_owned)
         })
     }
 }

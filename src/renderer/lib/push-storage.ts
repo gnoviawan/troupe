@@ -12,8 +12,11 @@ export const PUSH_BOTH_OFF_STORAGE_KEY = 'troupe.push.bothOffHosts'
 /**
  * Recovery stage of a cross-host move marker. `moving` starts before step (a);
  * `restoring` is written by recovery before it touches the browser or a host.
+ * `restored-revoked` tombstones a restored row that recovery is revoking: a
+ * crash between the revoke and the cleanup must not let the next boot adopt
+ * a registration the old host already dropped.
  */
-export type PushMovePhase = 'moving' | 'restoring'
+export type PushMovePhase = 'moving' | 'restoring' | 'restored-revoked'
 
 export interface PushMoveInProgress {
   newHostId: string
@@ -34,6 +37,20 @@ export interface PushMoveInProgress {
   newEndpoint?: string
   /** New host's normalized VAPID public key, used to recognize a completed move. */
   newPublicKey?: string
+  /**
+   * Restore-path registration id, persisted between the old host's
+   * `push.subscribe` reply and the local record write so a crash in between
+   * can recognize or revoke the row instead of leaking it.
+   */
+  restoredSubscriptionId?: string
+  /** Endpoint the restore registration points at (the restored browser subscription). */
+  restoredEndpoint?: string
+  /**
+   * Set when the user explicitly disabled push while this move was still
+   * awaiting supersede bookkeeping: recovery finishes the bookkeeping but
+   * must never restore the old host's registration.
+   */
+  recoveryDisabled?: boolean
 }
 
 export interface PushStorage {
@@ -270,6 +287,17 @@ export function hasOtherEndpointOwner(
   return owners.length > 0 || hasUnattributedLegacy
 }
 
+export interface MarkEndpointOwnersSupersededResult {
+  /** Host records durably marked superseded (empty when the write failed). */
+  supersededHostIds: string[]
+  /**
+   * `true` when the subscriptions map could not be persisted. The caller must
+   * keep the move marker so a later boot retries the supersede instead of
+   * dropping it and leaving the old record forever active.
+   */
+  writeFailed: boolean
+}
+
 /**
  * Mark active local records on `oldEndpoint` (owned by other hosts) as
  * superseded by `newHostId`, and remove any unattributed legacy record for that
@@ -280,38 +308,44 @@ export function markEndpointOwnersSuperseded(
   newHostId: string,
   newHostName: string,
   oldEndpoint: string
-): string[] {
-  if (!storage || !newHostId || !oldEndpoint) return []
+): MarkEndpointOwnersSupersededResult {
+  const result: MarkEndpointOwnersSupersededResult = {
+    supersededHostIds: [],
+    writeFailed: false
+  }
+  if (!storage || !newHostId || !oldEndpoint) return result
+  const map = readStoredSubscriptionMap(storage)
   const supersededHostIds: string[] = []
-  try {
-    const map = readStoredSubscriptionMap(storage)
-    let changed = false
-    for (const entry of Object.values(map)) {
-      if (
-        entry.hostId !== newHostId &&
-        !entry.supersededByHostId &&
-        entry.endpoint === oldEndpoint
-      ) {
-        map[entry.hostId] = {
-          ...entry,
-          supersededByHostId: newHostId,
-          supersededByHostName: newHostName
-        }
-        supersededHostIds.push(entry.hostId)
-        changed = true
+  let changed = false
+  for (const entry of Object.values(map)) {
+    if (entry.hostId !== newHostId && !entry.supersededByHostId && entry.endpoint === oldEndpoint) {
+      map[entry.hostId] = {
+        ...entry,
+        supersededByHostId: newHostId,
+        supersededByHostName: newHostName
       }
+      supersededHostIds.push(entry.hostId)
+      changed = true
     }
-    if (changed) {
+  }
+  if (changed) {
+    try {
       storage.setItem(PUSH_SUBSCRIPTIONS_STORAGE_KEY, JSON.stringify(map))
+      result.supersededHostIds = supersededHostIds
+    } catch {
+      result.writeFailed = true
+      return result
     }
+  }
+  try {
     const legacy = readLegacyRecord(storage)
     if (legacy && legacy.hostId === null && legacy.endpoint === oldEndpoint) {
       storage.removeItem(PUSH_SUBSCRIPTION_STORAGE_KEY)
     }
   } catch {
-    // Ignore storage update errors; browser subscription was already replaced.
+    // Legacy key cleanup is best effort; the map write above is the durable one.
   }
-  return supersededHostIds
+  return result
 }
 
 export function clearUnattributedLegacyIfEndpoint(
@@ -354,6 +388,8 @@ export function readPushMoveInProgress(storage: PushStorage | null): PushMoveInP
     const newSubscriptionId = optionalNonEmptyString(parsed.newSubscriptionId)
     const newEndpoint = optionalNonEmptyString(parsed.newEndpoint)
     const newPublicKey = optionalNonEmptyString(parsed.newPublicKey)
+    const restoredSubscriptionId = optionalNonEmptyString(parsed.restoredSubscriptionId)
+    const restoredEndpoint = optionalNonEmptyString(parsed.restoredEndpoint)
     return {
       newHostId: parsed.newHostId,
       newHostName: parsed.newHostName,
@@ -366,14 +402,17 @@ export function readPushMoveInProgress(storage: PushStorage | null): PushMoveInP
       ...(oldPublicKey ? { oldPublicKey } : {}),
       oldHideContent: typeof parsed.oldHideContent === 'boolean' ? parsed.oldHideContent : true,
       ...(parsed.oldWasUnattributedLegacy === true ? { oldWasUnattributedLegacy: true } : {}),
-      ...(parsed.phase === 'restoring'
-        ? { phase: 'restoring' as const }
-        : parsed.phase === 'moving'
-          ? { phase: 'moving' as const }
-          : {}),
+      ...(parsed.phase === 'restoring' ||
+      parsed.phase === 'restored-revoked' ||
+      parsed.phase === 'moving'
+        ? { phase: parsed.phase }
+        : {}),
       ...(newSubscriptionId ? { newSubscriptionId } : {}),
       ...(newEndpoint ? { newEndpoint } : {}),
-      ...(newPublicKey ? { newPublicKey } : {})
+      ...(newPublicKey ? { newPublicKey } : {}),
+      ...(restoredSubscriptionId ? { restoredSubscriptionId } : {}),
+      ...(restoredEndpoint ? { restoredEndpoint } : {}),
+      ...(parsed.recoveryDisabled === true ? { recoveryDisabled: true } : {})
     }
   } catch {
     return null

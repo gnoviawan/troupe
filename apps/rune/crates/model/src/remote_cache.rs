@@ -279,6 +279,32 @@ pub fn offline_chat_payload_json(chat: &OfflineCachedChat) -> Value {
     })
 }
 
+/// One content block, matching React's `extractBlockText`: a non-blank `text`
+/// wins for every block type; otherwise a `resource_link` contributes its name
+/// and an embedded `resource` contributes its `text`.
+fn extract_block_text(part: &Value) -> String {
+    if let Some(text) = part
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return text.to_owned();
+    }
+    match part.get("type").and_then(Value::as_str) {
+        Some("resource_link") => part.get("name").and_then(Value::as_str),
+        Some("resource") => part
+            .get("resource")
+            .and_then(|resource| resource.get("text"))
+            .and_then(Value::as_str),
+        _ => None,
+    }
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or_default()
+    .to_owned()
+}
+
 fn extract_message_text(value: &Value) -> String {
     if let Some(text) = value.as_str() {
         return text.trim().to_owned();
@@ -286,17 +312,14 @@ fn extract_message_text(value: &Value) -> String {
     let Some(parts) = value.as_array() else {
         return String::new();
     };
-    let mut texts = Vec::new();
-    for part in parts {
-        let block_type = part.get("type").and_then(Value::as_str);
-        if block_type.is_some_and(|kind| kind != "text") {
-            continue;
-        }
-        if let Some(text) = part.get("text").and_then(Value::as_str) {
-            texts.push(text);
-        }
-    }
-    texts.join("\n").trim().to_owned()
+    parts
+        .iter()
+        .map(extract_block_text)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
 }
 
 /// Extract a read-only offline chat summary from a persisted session payload JSON value.
@@ -317,13 +340,19 @@ pub fn extract_offline_chat(chat_id: &str, payload: &Value, accessed: u64) -> Of
     let mut messages = Vec::new();
     if let Some(items) = payload.get("messages").and_then(Value::as_array) {
         for item in items {
+            // Skip handoff boundary markers and internal 'thought' turns like React.
+            if item.get("handoffBoundary").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
             let role = match item.get("role").and_then(Value::as_str) {
                 Some("user") => CachedMessageRole::User,
                 Some("agent" | "assistant") => CachedMessageRole::Assistant,
                 _ => continue,
             };
+            // `blocks` wins when it is an array; `content` is the legacy fallback.
             let Some(content) = item
                 .get("blocks")
+                .filter(|blocks| blocks.is_array())
                 .or_else(|| item.get("content"))
                 .map(extract_message_text)
                 .filter(|s| !s.is_empty())

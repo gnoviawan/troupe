@@ -58,6 +58,8 @@ pub struct SelectorUi {
     /// and the call that sent it. That call's answer drops it; a refusal drops it too, so the
     /// advertised value shows again. An earlier pick's answer leaves it (its generation).
     pub(crate) optimistic: BTreeMap<(String, String), (Value, client::CallId)>,
+    /// Option values each agent refused (`useRejectedOptionValues`).
+    pub(crate) rejected: crate::composer_selector_rejected::RejectedValues,
 }
 
 /// How long a failed favorites read waits before it is asked again.
@@ -110,6 +112,7 @@ impl State {
             self.read_catalog(&id);
         }
         self.selector_load_models(host);
+        self.load_rejected(host);
     }
 
     /// The agent whose model list the open panel waits on: the launcher's own agent, or the
@@ -285,7 +288,7 @@ impl State {
                 if !context && option.and_then(|o| ctx.effective_value(o)).as_deref() == Some(value.as_str()) {
                     return;
                 }
-                self.selector_set_option(host, &option_id, Value::String(value))
+                self.selector_try_set(host, &option_id, Value::String(value))
             }
             SelectorAct::ToggleOption { option_id, checked } => {
                 let ctx = self.selector_ctx(host);
@@ -303,7 +306,7 @@ impl State {
                     None => None,
                 };
                 if let Some(wire) = wire {
-                    self.selector_set_option(host, &option_id, wire);
+                    self.selector_try_set(host, &option_id, wire);
                 }
             }
             SelectorAct::RetryModels => {
@@ -820,12 +823,16 @@ impl State {
                     .unwrap_or_default();
                 values.insert(option_id.to_owned(), value);
                 entry.1["configValues"] = Value::Object(values);
-                let model = self
-                    .selector_ctx(host)
-                    .catalog()
-                    .and_then(|c| c.current_value);
+                let ctx = self.selector_ctx(host);
+                let model = ctx.catalog().and_then(|c| c.current_value);
+                // `modelValuesPatch`: only an option that follows the model is saved per model;
+                // the model and mode options are agent-wide.
+                let scoped = ctx.options.iter().any(|o| {
+                    o.get("id").and_then(Value::as_str) == Some(option_id)
+                        && !matches!(o.get("category").and_then(Value::as_str), Some("model" | "mode"))
+                });
                 let mut patch = json!({ "configValues": { option_id: stored } });
-                if let Some(model) = model {
+                if let Some(model) = model.filter(|_| scoped) {
                     patch["modelValues"] = json!({ model: { option_id: stored } });
                 }
                 self.save_picks(config_id, patch);

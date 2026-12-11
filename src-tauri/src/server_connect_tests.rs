@@ -48,3 +48,31 @@ fn parses_status_link_request_and_unlink_subcommands() {
     assert!(parse_connect_args(&args(&["link"])).is_err());
     assert!(parse_connect_args(&args(&["request"])).is_err());
 }
+
+#[tokio::test]
+async fn waiter_timeout_keeps_a_replacement_pending_request() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let replacement = PendingHeadlessRequest {
+        version: 1,
+        connect_url: "https://connect.example".into(),
+        request_id: "req-new".into(),
+        code: "123456".into(),
+        target_github_login: "octo".into(),
+        display_name: None,
+        expires_at_ms: now_ms() + 120_000,
+    };
+    replacement.save(dir.path()).unwrap();
+
+    let code = wait_for_pending_approval(
+        dir.path(),
+        "https://connect.example",
+        "req-old",
+        "octo",
+        None,
+        now_ms().saturating_sub(1),
+    )
+    .await;
+
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(PendingHeadlessRequest::load(dir.path()), Some(replacement));
+}

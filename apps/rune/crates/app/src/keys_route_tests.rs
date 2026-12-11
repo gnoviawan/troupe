@@ -25,8 +25,8 @@ fn toast_titles(s: &State) -> Vec<String> {
 /// Alpha shown with its workspace record and terminals read.
 fn shown() -> State {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s
 }
 

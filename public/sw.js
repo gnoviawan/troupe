@@ -703,6 +703,21 @@ function isRuneWindowClient(client) {
   }
 }
 
+/**
+ * True when a window client is showing the React shell. The React SPA's
+ * client routes live in the URL hash (a hash router), so the shell is only
+ * ever at `/` or `/index.html` — every other same-origin path is a non-shell
+ * document (`/preview/<token>` previews, `/canvas/<id>` docs, API answers).
+ */
+function isReactShellClient(client) {
+  try {
+    const pathname = new URL(client.url).pathname
+    return pathname === '/' || pathname === '/index.html'
+  } catch {
+    return false
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   if (event.notification && typeof event.notification.close === 'function') {
     event.notification.close()
@@ -732,9 +747,18 @@ self.addEventListener('notificationclick', (event) => {
               // Ignore focus failures on detached/backgrounded clients.
             }
           }
+          // The deep link targets the shell the REUSED window is actually
+          // running: a Rune tab gets a /rune/ link, a React tab a / link. A
+          // window on neither shell (a /preview/<token> tab, a canvas doc)
+          // gets `preferredClient`, like a cold openWindow below — it must
+          // not inherit the React shell just for being same-origin.
           const target = resolveClickDeepLink(
             data,
-            isRuneWindowClient(existing) ? 'rune' : preferredClient
+            isRuneWindowClient(existing)
+              ? 'rune'
+              : isReactShellClient(existing)
+                ? 'react'
+                : preferredClient
           )
           const acked = await sendPushNavigateWithAck(existing, {
             type: 'troupe:push-navigate',

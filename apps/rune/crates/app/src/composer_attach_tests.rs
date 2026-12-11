@@ -226,8 +226,8 @@ fn text_drop() -> Arrival {
 /// A desktop-sized app showing the tabs of `chats`, the last one active.
 fn showing_chats(chats: &[&str]) -> rune::Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     for id in chats {
@@ -345,8 +345,8 @@ fn a_locked_composer_drops_its_drop_target_and_a_gone_attachment_closes_the_view
 #[test]
 fn a_disabled_phone_tile_never_opens_the_picker() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     crate::tests::tap(&mut rt, "composer-launcher-p-a-add");
@@ -377,8 +377,8 @@ fn the_launcher_stages_attachments_and_its_launch_checks_the_agent() {
 #[test]
 fn a_launch_with_an_embedded_file_for_an_agent_that_embeds_nothing_keeps_the_draft() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
@@ -470,8 +470,8 @@ fn a_picked_image_past_10_mb_links_without_reading_it_whole() {
 #[test]
 fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let host = Host::Launcher("p-a".into());
     s.attach_files(&host, vec![ReadFile { name: "shot.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] }]);
     let send = ui::composer::compose(&Default::default(), &[], None, &staged(&s, &host)).ok().flatten().expect("a send");
@@ -565,8 +565,8 @@ fn the_web_hit_test_picks_the_composer_under_the_pointer() {
 
 fn open_chat(size: (f32, f32)) -> rune::Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.host = Some(crate::host::Host::quiet());
     s.install_new_chat("chat-1", "agent-1");
     s.chat.acp.agents.insert(
@@ -628,8 +628,8 @@ fn an_os_drop_on_the_launcher_stages_the_file_there() {
     let dir = Scratch::new("os-launch");
     let notes = dir.file("notes.md", b"launch");
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     s.host = Some(crate::host::Host::quiet());
     s.composer.picked_read = true;
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));

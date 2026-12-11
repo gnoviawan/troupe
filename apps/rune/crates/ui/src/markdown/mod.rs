@@ -16,6 +16,7 @@ mod fences;
 mod gallery;
 mod highlight;
 mod links;
+mod mermaid;
 mod rendered;
 mod segments;
 mod style;
@@ -27,6 +28,8 @@ mod action_tests;
 mod fences_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod mermaid_tests;
 #[cfg(test)]
 mod rendered_tests;
 #[cfg(test)]
@@ -55,6 +58,7 @@ pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
 pub use links::{FILE_SCHEME, LinkTarget, classify, find_paths, link_file_paths};
+pub use mermaid::{DIAGRAM_ZOOM, DiagramHooks, ZoomedDiagram, diagram_zoom, fullscreen_fit};
 pub use rendered::{Rendered, rendered_text};
 pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
@@ -135,6 +139,10 @@ pub struct Hooks<S> {
     /// `chatMediaFromMarkdown` has them before `images` sees their key, and a shown image is
     /// a button that opens the viewer. Without it `images` gets each source as written.
     pub chat_media: Option<ChatMedia<S>>,
+    /// The bubble chips' skill index and note colours. Chat transcripts set it.
+    pub chips: Option<crate::chat::user_chips::ChipHooks>,
+    /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
+    pub diagrams: Option<DiagramHooks<S>>,
     /// A configured MCP server's icon, by the name a tool call parsed.
     /// None when that server has no resolved icon.
     pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
@@ -186,6 +194,8 @@ impl<S> Clone for Hooks<S> {
             link_scan: self.link_scan.clone(),
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
+            chips: self.chips.clone(),
+            diagrams: self.diagrams.clone(),
             mcp_icon: self.mcp_icon.clone(),
         }
     }
@@ -206,6 +216,8 @@ impl<S> Default for Hooks<S> {
             link_scan: None,
             visible_rows: None,
             chat_media: None,
+            chips: None,
+            diagrams: None,
             mcp_icon: Rc::new(|_| None),
         }
     }
@@ -422,9 +434,13 @@ pub(super) fn render_markdown<S: 'static>(t: &'static Tokens, key: &str, src: St
             if frame.language == Some(PLAN_LANGUAGE) {
                 return el().a11y_hidden();
             }
-            code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open || streaming, &code_key, &code_hooks)
+            code_card::<S>(t, card, frame.index, frame.language.unwrap_or(""), frame.source.to_owned(), frame.open || streaming, &code_key, &code_hooks, None)
         })
-        .diagram_frame(move |card, frame| code_card::<S>(t, card, frame.index, "mermaid", frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks))
+        .diagram_frame(move |card, frame| {
+            let key = format!("{diagram_key}-{}", frame.index);
+            let (stage, fullscreen) = mermaid::inline(t, card, &key, frame.source, frame.open || streaming, &diagram_hooks);
+            code_card::<S>(t, stage, frame.index, "mermaid", frame.source.to_owned(), frame.open || streaming, &diagram_key, &diagram_hooks, fullscreen)
+        })
         .render(&style)
 }
 
@@ -456,6 +472,19 @@ pub(crate) fn copy_button<S: 'static>(t: &'static Tokens, size: IconActionSize, 
     }
 }
 
+/// A fenced block's source as a file: Troupe's `CodeDownloadAction`, where the fence language
+/// itself is the extension.
+pub(crate) fn code_download(language: &str, source: String) -> Download {
+    let ext = if language.is_empty() || language == "text" { "txt" } else { language };
+    Download {
+        filename: format!("file.{ext}"),
+        contents: source,
+        mime: "text/plain;charset=utf-8".to_owned(),
+        title: "Save code".to_owned(),
+        error: "Failed to download".to_owned(),
+    }
+}
+
 /// Streamdown's `CodeBlock`: a rounded card with the language and the Download and Copy
 /// buttons over the code (or a diagram), which sits in its own inset panel.
 #[allow(clippy::too_many_arguments)]
@@ -468,10 +497,9 @@ fn code_card<S: 'static>(
     open: bool,
     parent_key: &str,
     hooks: &Hooks<S>,
+    fullscreen: Option<El>,
 ) -> El {
     let c = &t.colors;
-    // Troupe's `CodeDownloadAction`: the fence language itself is the extension.
-    let ext = if language.is_empty() || language == "text" { "txt" } else { language };
     let download = IconActionButton::new(&i::DOWNLOAD, "Download")
         .size(IconActionSize::Sm)
         .disabled(open)
@@ -479,13 +507,7 @@ fn code_card<S: 'static>(
     let download = if open || source.is_empty() {
         download
     } else if let Some(save) = hooks.on_download.clone() {
-        let file = Download {
-            filename: format!("file.{ext}"),
-            contents: source.clone(),
-            mime: "text/plain;charset=utf-8".to_owned(),
-            title: "Save code".to_owned(),
-            error: "Failed to download".to_owned(),
-        };
+        let file = code_download(language, source.clone());
         download.key(format!("code-download-{parent_key}-{index}")).on_press(move |s: &mut S, tx: &mut rune::Tx| save(s, file.clone(), tx))
     } else {
         download
@@ -496,7 +518,9 @@ fn code_card<S: 'static>(
         let copy_key = format!("copy:{parent_key}:code:{index}");
         copy_button(t, IconActionSize::Sm, &copy_key, source, hooks, false)
     };
-    let buttons = vec![download, copy];
+    let mut buttons = vec![download, copy];
+    // A diagram's View fullscreen follows Copy (`mermaid-block-actions`).
+    buttons.extend(fullscreen);
     col()
         .w_full()
         .my(16.0)

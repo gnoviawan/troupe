@@ -32,6 +32,8 @@ pub struct PhoneUi {
     pub query: TextEdit,
     /// The chat a recents sheet acts on.
     pub chat: Option<String>,
+    /// The Recents row that opened the sheet, as the list rendered it (folded).
+    pub chat_row: Option<model::chats::Chat>,
     /// The file a Files row's ⋯ sheet acts on.
     pub file: Option<String>,
     /// What the drawer's list shows.
@@ -361,8 +363,8 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     };
     let row_on_screen = match s.phone.section {
         Section::Chats => header_chat(s).is_some_and(|id| {
-            project.is_some_and(|p| s.chats.of_project(&p.id).any(|c| c.session_id == id && shown(c)))
-                || s.chats.quick().any(|c| c.session_id == id && shown(c))
+            project.is_some_and(|p| s.fold_switched(s.chats.of_project(&p.id).collect()).iter().any(|c| c.shows(&id) && shown(c)))
+                || s.fold_switched(s.chats.quick().collect()).iter().any(|c| c.shows(&id) && shown(c))
         }),
         _ => true,
     };
@@ -520,10 +522,11 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .map(|p| s.chats.of_project(&p.id).count())
         .unwrap_or(0)
         + s.chats.quick().count();
-    let recents: Vec<&Chat> = project
-        .map(|p| s.chats.of_project(&p.id).filter(hit).collect())
-        .unwrap_or_default();
-    let mut quick: Vec<&Chat> = s.chats.quick().filter(hit).collect();
+    // `useChatHistoryEntries` folds each switched conversation before the search filters it.
+    let folded = project.map(|p| s.fold_switched(s.chats.of_project(&p.id).collect())).unwrap_or_default();
+    let recents: Vec<&Chat> = folded.iter().map(|c| &**c).filter(hit).collect();
+    let folded_quick = s.fold_switched(s.chats.quick().collect());
+    let mut quick: Vec<&Chat> = folded_quick.iter().map(|c| &**c).filter(hit).collect();
     quick.sort_by(|a, b| b.created_at.total_cmp(&a.created_at));
     // The empty line sits under Recents. It does not replace Quick chats.
     let spaced = !recents.is_empty();

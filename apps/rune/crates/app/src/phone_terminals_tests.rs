@@ -21,8 +21,8 @@ fn spawned(s: &mut State, call: u64, id: &str) {
 /// A phone showing project `p-a` with the drawer open on its Terminals section.
 fn drawer(terminals: &[&str]) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     for (i, id) in terminals.iter().enumerate() {
         spawned(&mut s, 41 + i as u64, id);
     }
@@ -325,8 +325,8 @@ fn a_rename_is_kept_when_a_direct_drawer_close_happens() {
 /// A phone with alpha's workspace on screen and the drawer open.
 fn history_phone() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(crate::tests::read_reply(7, serde_json::Value::Null));
     s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    s.apply(crate::tests::read_reply(9, serde_json::Value::Null));
     assert!(s.workspace.ready, "the history tab can show only once the workspace is on screen");
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     tap(&mut rt, "phone-menu");

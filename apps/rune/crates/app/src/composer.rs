@@ -309,16 +309,36 @@ impl State {
                         branch,
                         workspace: Some(workspace),
                     },
-                    None => ui::composer::view::Foot::Chat { branch },
+                    None => ui::composer::view::Foot::Chat { worktree: None, branch },
                 }
             }
-            Host::Chat(_) => ui::composer::view::Foot::Chat { branch },
+            Host::Chat(id) => match self.chat_worktree(id) {
+                Some((worktree, branch)) => ui::composer::view::Foot::Chat { worktree: Some(worktree), branch },
+                None => ui::composer::view::Foot::Chat { worktree: None, branch },
+            },
             Host::Launcher(id) if id == crate::new_chat::QUICK => ui::composer::view::Foot::Quick,
             Host::Launcher(id) => {
                 let workspace = self.launch_workspace(id, branch.as_deref());
                 ui::composer::view::Foot::Launcher { branch, workspace }
             }
         }
+    }
+
+    /// `ComposerWorktreeLabel`: a worktree chat's folder name and branch, the listed worktree's
+    /// (fresh after a checkout) before the one recorded at launch; never the project's.
+    fn chat_worktree(&self, id: &str) -> Option<(String, Option<String>)> {
+        let text = |key: &str| self.chat.acp.sessions.get(id).and_then(|s| s.rest.get(key)?.as_str().map(str::to_owned));
+        let chat = self.chats.get(id);
+        let path = text("worktreePath").or_else(|| chat?.worktree_path.clone()).filter(|p| !p.is_empty())?;
+        let recorded = text("worktreeBranch").or_else(|| chat?.worktree_branch.clone());
+        let key = model::workspace::normalize_path(&path);
+        let listed = self.project_of(&Host::Chat(id.to_owned())).and_then(|project| {
+            let project = self.projects.store.projects.iter().find(|p| p.id == project)?;
+            let worktrees = project.client.worktrees.as_deref()?;
+            worktrees.iter().find(|w| model::workspace::normalize_path(&w.path) == key).map(|w| w.branch.clone())
+        });
+        let branch = listed.filter(|b| !b.is_empty()).or(recorded).filter(|b| !b.is_empty());
+        Some((model::phone_shell::folder_name(&path).to_owned(), branch))
     }
 
     /// The trigger at the draft's caret, unless Escape closed it there.
@@ -357,13 +377,17 @@ impl State {
                 let chats: Vec<ChatRef> = self
                     .project_of(host)
                     .map(|p| {
-                        self.chats
-                            .of_project(&p)
-                            .filter(|c| c.session_id != skip)
+                        // `projectConversations`: a switched conversation is offered once, and
+                        // not at all from a composer open on any of its sessions.
+                        let now = crate::ids::now_ms().max(0.0) as u64;
+                        self.fold_switched(self.chats.of_project(&p).collect())
+                            .iter()
+                            .filter(|c| !c.shows(skip))
                             .map(|c| ChatRef {
                                 title: c.label().to_owned(),
                                 session_id: c.session_id.clone(),
-                                agent: None,
+                                agent: self.mention_agent_name(&c.session_id),
+                                age: model::remote_cache::format_relative_time_ms(c.last_activity_at.max(0.0) as u64, now),
                             })
                             .collect()
                     })

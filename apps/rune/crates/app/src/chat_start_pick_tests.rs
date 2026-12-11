@@ -25,8 +25,8 @@ fn host() -> Host {
 /// screen.
 fn empty_chat(cwd: &str) -> State {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
     project.client.git_branch = Some("main".into());
@@ -139,7 +139,7 @@ fn an_existing_worktree_pick_starts_the_chat_there_and_takes_its_tab() {
 
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
     assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["worktreePath"], FEAT);
-    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     assert_eq!(chat_tabs(&s), ["chat-9"], "the new chat takes the empty chat's tab");
     let prompts = calls(&s, WsRequestType::SendPrompt);
     assert_eq!(prompts.len(), 1);
@@ -162,7 +162,7 @@ fn an_empty_chat_another_client_sent_to_is_kept() {
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     send(&mut s);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
-    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     let discard = calls_with_id(&s, WsRequestType::DeleteSession);
     assert_eq!(discard.len(), 1);
     s.apply(client::ws::Output::Reply { call: discard[0].0, result: Ok(Some(json!({ "deleted": false, "kept": true }))) });
@@ -192,6 +192,7 @@ fn a_cancelled_restart_does_not_keep_the_on_screen_picks() {
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
     s.launch_created(
         "agent-2".into(),
+        Vec::new(),
         Ok(Some(json!({
             "sessionId": "chat-9",
             "models": {
@@ -256,7 +257,7 @@ fn a_restart_applies_the_options_the_empty_chat_shows() {
             "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }]
         }]
     });
-    s.launch_created("agent-2".into(), Ok(Some(advertised)));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(advertised)));
     s.flush_chat();
     assert!(calls(&s, WsRequestType::SendPrompt).is_empty(), "the prompt waits until the options are applied");
     let mode = calls_with_id(&s, WsRequestType::SetMode);
@@ -423,7 +424,7 @@ fn a_late_file_read_lands_in_the_replacement() {
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     send(&mut s);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
-    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     assert!(!s.composer_locked(&host()), "the restart is over");
     s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
     assert!(s.draft(&host()).is_none_or(|d| d.attachments.is_empty()), "nothing in the gone chat's draft");
@@ -490,7 +491,7 @@ fn a_saved_draft_landing_during_the_restart_is_kept() {
             assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("left over"), "the text comes back to the chat");
         } else {
             s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2", "capabilities": { "promptCapabilities": { "embeddedContext": true } } }))));
-            s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+            s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
             let new = Host::Chat("chat-9".into());
             assert_eq!(s.draft(&new).map(|d| d.edit.text.as_str()), Some("left over"), "the text is in the new chat's composer");
         }
@@ -534,7 +535,7 @@ fn an_older_host_gets_the_plain_delete() {
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     send(&mut s);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
-    s.launch_created("agent-2".into(), Ok(Some(json!({ "sessionId": "chat-9" }))));
+    s.launch_created("agent-2".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     let discard = calls_with_id(&s, WsRequestType::DeleteSession);
     let refused = troupe_protocol::ws::WsError { code: "unsupported".into(), message: "malformed delete_session payload".into(), details: None };
     s.apply(client::ws::Output::Reply { call: discard[0].0, result: Err(refused) });

@@ -238,9 +238,14 @@ fn to_http(route: git::Route, command_id: Option<String>) -> HttpRequest {
 }
 
 impl State {
-    /// The active project's folder: the working copy the panel shows.
+    /// `useColumnWorkingCopy`: the working copy the panel shows, the switcher's listed worktree
+    /// pick, else the active project's folder.
     pub fn git_cwd(&self) -> Option<String> {
-        self.active_project()?.path.clone().filter(|p| !p.is_empty())
+        let project = self.active_project()?;
+        if let Some(worktree) = model::worktrees::active_worktree(project, self.worktree_pick(&project.id)) {
+            return Some(worktree.path.clone());
+        }
+        project.path.clone().filter(|p| !p.is_empty())
     }
 
     /// Whether `cwd`'s commit box is the panel's (`summary`, `description`, `amend`).
@@ -378,9 +383,7 @@ impl State {
                 }
                 Effect::Log { message, .. } => log::warn!("{message}"),
                 Effect::Toast { message } => self.toast_error(&message, ""),
-                Effect::ReconcileWorktree { cwd } => {
-                    log::info!("[git-status] branch switched in {cwd}; worktree owners re-list on the next projects frame");
-                }
+                Effect::ReconcileWorktree { cwd } => self.reconcile_worktree_owner_of(&cwd),
                 Effect::ScheduleDiffStat { cwd, at } => self.git.due.push((cwd, at)),
                 Effect::Settled { task, outcome } => self.git_settled(task, outcome),
             }
@@ -485,7 +488,10 @@ impl State {
                     }
                 }
             }
-            Then::ChatDiscard { session, cwd, root } => self.chat_discard_settled(session, cwd, root, failed),
+            Then::ChatDiscard { session, cwd, root } => {
+                self.git.mutating = false;
+                self.chat_discard_settled(session, cwd, root, failed);
+            }
             Then::Diff(key) => {
                 self.git.reading.remove(&key);
             }
@@ -525,6 +531,15 @@ impl State {
         if self.status != client::link::Status::Live {
             return None;
         }
+        // A worktree picked during a write resets its commit box now, not over what is typed next.
+        if let Some(cwd) = self.git_cwd() {
+            self.git_reset_drafts(&cwd);
+        }
+        // `unstageFiles` awaits each path's write before the next: a read sent between them
+        // holds `.git/index.lock` and fails the next write, so reads wait for the batch.
+        if self.git.mutating {
+            return None;
+        }
         let now_ms = self.now * 1000.0;
         let due: Vec<String> = {
             let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.git.due).into_iter().partition(|(_, at)| *at <= now_ms);
@@ -535,21 +550,27 @@ impl State {
             self.git_step(Event::DiffStatDue(cwd));
         }
         let cwd = self.git_cwd()?;
+        // The project takes its own folder's branch even while the panel shows a worktree.
+        let folder = self.active_project().and_then(|p| p.path.clone()).filter(|p| !p.is_empty());
         let fresh = matches!(&self.git.read, Some((read, at)) if *read == cwd && self.now - at < POLL_SECS);
         if !fresh {
             let first = self.git.read.as_ref().is_none_or(|(read, _)| *read != cwd);
             self.git.read = Some((cwd.clone(), self.now));
             if first {
-                self.git_reset_drafts(&cwd);
                 self.git_step(Event::WatchDiffStat(cwd.clone()));
                 self.git_step(Event::FetchStashes(cwd.clone()));
                 self.git_step(Event::FetchBranches(cwd.clone()));
             }
             self.git_step(Event::RefreshWorkingCopy(cwd.clone()));
+            if let Some(folder) = folder.as_ref().filter(|f| normalize_path(f) != normalize_path(&cwd)) {
+                self.git_step(Event::FetchCommitContext(folder.clone()));
+            }
         }
         let tab_next = self.refresh_tab_cwds(&cwd);
         self.read_open_diffs();
-        self.copy_branch(&cwd);
+        if let Some(folder) = folder {
+            self.copy_branch(&folder);
+        }
         let next = self.git.read.as_ref().map(|(_, at)| at + POLL_SECS).into_iter().chain(tab_next).reduce(f64::min);
         let trailing = self.git.due.iter().map(|(_, at)| at / 1000.0).reduce(f64::min);
         [next, trailing].into_iter().flatten().reduce(f64::min)
@@ -602,12 +623,20 @@ impl State {
         if self.git.draft_cwd.as_deref() == Some(cwd) {
             return;
         }
-        self.git.draft_cwd = Some(cwd.to_owned());
+        let left = self.git.draft_cwd.replace(cwd.to_owned());
         // A generation still running answers into nothing: its token is stale now.
         self.git.generation_token += 1;
-        self.git.summary = TextEdit::default();
-        self.git.description = TextEdit::default();
-        self.git.amend = false;
+        // A Git tab holds its own message, as each `GitPanel` does: the one on the working copy
+        // the panel leaves keeps the shared box, and the one it moves onto brings its own.
+        let incoming = self.git.others.remove(&normalize_path(cwd)).unwrap_or_default();
+        let outgoing = CommitDraft {
+            summary: std::mem::replace(&mut self.git.summary, incoming.summary),
+            description: std::mem::replace(&mut self.git.description, incoming.description),
+            amend: std::mem::replace(&mut self.git.amend, incoming.amend),
+        };
+        if let Some(left) = left.filter(|l| self.git_other_cwds().iter().any(|c| normalize_path(c) == normalize_path(l))) {
+            self.git.others.insert(normalize_path(&left), outgoing);
+        }
         self.git.filter = TextEdit::default();
         self.git.discard.clear();
         self.git.pending_branch = None;
@@ -773,6 +802,7 @@ impl State {
 
     /// Discards `paths` (relative to `root`) for a chat's Changes panel.
     pub(crate) fn git_chat_discard(&mut self, session: String, cwd: String, root: String, paths: Vec<String>) {
+        self.git.mutating = true;
         self.git_action(Event::DiscardFiles(root.clone(), paths), Then::ChatDiscard { session, cwd, root });
     }
 

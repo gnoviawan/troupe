@@ -102,9 +102,11 @@ pub struct Workspace {
 /// The working copy a composer shows under its card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Foot {
-    /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch".
-    Chat { branch: Option<String> },
-    /// The launcher's context strip: Troupe Connect target pickers + the Workspace pick.
+    /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch", or
+    /// the worktree folder's name in its place for a chat in a worktree.
+    Chat { worktree: Option<String>, branch: Option<String> },
+    /// The launcher's context strip: Troupe Connect target pickers plus the Workspace pick and
+    /// what it needs; `workspace` is None for a folder that is not a git repo.
     Launcher { branch: Option<String>, workspace: Option<Workspace> },
     /// A quick chat's launcher: it runs in a folder the host owns, so it has no strip.
     Quick,
@@ -376,11 +378,13 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
 pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     match foot {
-        Foot::Chat { branch } => {
+        Foot::Chat { worktree, branch } => {
+            let name = worktree.as_deref().unwrap_or("Current checkout");
             let label = match branch {
-                Some(b) => format!("Current checkout · {b}"),
-                None => "Current checkout".to_owned(),
+                Some(b) => format!("{name} · {b}"),
+                None => name.to_owned(),
             };
+            let lead = if worktree.is_some() { named("FolderGit2") } else { &i::FOLDER };
             row()
                 .key("worktree")
                 .h(28.0)
@@ -388,7 +392,7 @@ pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWo
                 .gap(8.0)
                 .items_center()
                 .min_w(0.0)
-                .child(icon(&i::FOLDER, 14.0).color(c.muted_foreground))
+                .child(icon(lead, 14.0).color(c.muted_foreground))
                 .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate())
         }
         Foot::Quick | Foot::Launcher { workspace: None, .. } => row().key("worktree").h(28.0),

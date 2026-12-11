@@ -28,8 +28,8 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
 /// A chat tab showing chat-1, at `size` (a phone below 768 points).
 fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 7, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
@@ -224,7 +224,7 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
     let chat = ui::composer::menu::Item {
         label: "Other".into(),
         description: None,
-        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None }),
+        row: ui::composer::menu::Row::Chat(ui::composer::menu::ChatRef { title: "Other".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }),
     };
     let mut tx = rune::Tx::default();
     rt.state.composer_pick(&host(), &chat, &mut tx);

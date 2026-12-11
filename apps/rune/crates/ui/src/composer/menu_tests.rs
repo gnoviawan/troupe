@@ -102,7 +102,7 @@ fn file_name_entries_keep_directories_dedupe_and_cap_files_and_folders_independe
 
 #[test]
 fn mention_search_sections_order_local_hits_then_files_then_folders() {
-    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None }];
+    let chats = [super::menu::ChatRef { title: "alpha plan".into(), session_id: "chat-2".into(), agent: None, age: "now".into() }];
     let notes = [super::menu::NoteRef { id: "note-1".into(), title: "alpha note".into(), kind: "Note".into() }];
     let matches = vec![entry("main.rs", "src/main.rs", false), entry("src", "src", true)];
     let sections = super::menu::mention_sections(

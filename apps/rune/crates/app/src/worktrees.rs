@@ -277,6 +277,18 @@ impl State {
         self.reconcile_worktrees_at(project, root);
     }
 
+    /// `reconcileWorktreeOwnerOf`: after a branch switch in `cwd`, re-list the worktrees of the
+    /// project that lists it, so its chip and chats show the new branch now.
+    pub(crate) fn reconcile_worktree_owner_of(&mut self, cwd: &str) {
+        let key = model::workspace::normalize_path(cwd);
+        let lists = |p: &&Project| p.client.worktrees.as_deref().is_some_and(|ws| ws.iter().any(|w| model::workspace::normalize_path(&w.path) == key));
+        let Some(owner) = self.projects.store.projects.iter().find(lists).map(|p| p.id.clone()) else {
+            return;
+        };
+        log::info!("[worktree-reconciler] branch switch in a worktree of project {owner}: reconcile worktrees");
+        self.reconcile_worktrees(&owner);
+    }
+
     /// `reconcileProjectWorktrees` when the caller already holds the root, as a group import does
     /// before the projects watch has listed the registration.
     pub(crate) fn reconcile_worktrees_at(&mut self, project: &str, root: String) {

@@ -198,10 +198,11 @@ impl State {
     /// Each frame: closes a full-window table and lets a selection of a chat no longer shown go, releases the watches of
     /// closed chats, reads the visible chat's folder on first sight and again 0.5 s after its
     /// tool calls change or its turn ends (`useGitChangedFiles`); a Git view on that folder
-    /// counts as looking at its changes. Returns whether a table or its Download menu closed,
-    /// and when this tick wants to run next.
+    /// counts as looking at its changes. Returns whether a table, its Download menu or a
+    /// full-window diagram closed, and when this tick wants to run next.
     pub(crate) fn chat_changes_tick(&mut self) -> (bool, Option<f64>) {
-        let changed = self.table_zoom_tick();
+        let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
+        self.skill_index_tick();
         let visible = crate::view::active_chat_session(self);
         // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
         // `selection_visible` counts it, not only the active pane's tab.
@@ -241,6 +242,10 @@ impl State {
             }
             _ => true,
         };
+        // A git write in flight holds the index; the read runs once it settles.
+        if refresh && self.git.mutating {
+            return (changed, skeleton);
+        }
         if refresh {
             self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: None });
             self.refresh_chat_folder(&session, &cwd);
@@ -352,7 +357,7 @@ impl State {
     pub(crate) fn discard_chat_changes(&mut self, session: &str) {
         let Some(view) = self.chat_changes(session) else { return };
         let busy = ui::chat::turn_active(&self.chat.acp, session) || self.chat.changes.phase(session) == Phase::Running;
-        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || !self.writes_admitted() {
+        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || self.git.mutating || !self.writes_admitted() {
             return;
         }
         let root = view.changes.row_base.clone();

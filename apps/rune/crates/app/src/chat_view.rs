@@ -94,6 +94,8 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
             mark: images.as_ref().and_then(|cache| cache.clip_mark()),
             message_id: None,
         }),
+        chips: Some(crate::chat_chips::hooks(s, session)),
+        diagrams: Some(crate::chat_diagrams::hooks(s, session)),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
         on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {
@@ -800,6 +802,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(table) = s.chat.zoomed_table.as_ref().filter(|_| s.overlays.is_open(TABLE_ZOOM)) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
+    crate::chat_diagrams::layer(s, t, layer);
     crate::chat_lightbox::layer(s, t, layer);
     table_download_menu(s, t, layer);
     link_confirm(s, t, layer);

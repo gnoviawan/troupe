@@ -228,7 +228,7 @@ fn connect_grant_enrolls_device_honors_require_approval_and_blocks_revoked_keys(
 
 #[test]
 fn fallible_load_pending_request_and_workspace_root_validation_enforce_boundaries() {
-    use super::{default_workspace_root, validate_workspace_root, PendingHeadlessRequest};
+    use super::{validate_workspace_root, PendingHeadlessRequest};
 
     let dir = tempfile::tempdir().unwrap();
     assert!(ConnectConfigFile::load(dir.path()).unwrap().is_none());
@@ -257,7 +257,6 @@ fn fallible_load_pending_request_and_workspace_root_validation_enforce_boundarie
     assert!(PendingHeadlessRequest::load(dir2.path()).is_none());
 
     // validate_workspace_root accepts safe subdirectories and rejects dangerous roots
-    assert!(validate_workspace_root(&default_workspace_root(), dir2.path()).is_ok());
     let valid_ws = dir2.path().parent().unwrap().join("troupe-test-ws/projects");
     assert!(validate_workspace_root(&valid_ws.to_string_lossy(), dir2.path()).is_ok());
 
@@ -318,11 +317,11 @@ fn fallible_load_pending_request_and_workspace_root_validation_enforce_boundarie
 
     // PendingRemoteUnlink redacts host_link_token in Debug output
     let cfg_with_unlink = ConnectConfigFile {
-        pending_unlink: Some(super::PendingRemoteUnlink {
+        pending_unlinks: vec![super::PendingRemoteUnlink {
             connect_url: "https://connect.usetroupe.dev".into(),
             host_id: "host-1".into(),
             host_link_token: "thl_pending_secret_999".into(),
-        }),
+        }],
         ..Default::default()
     };
     assert!(!format!("{cfg_with_unlink:?}").contains("thl_pending_secret_999"));
@@ -407,4 +406,218 @@ fn enroll_connect_device_replays_retry_credentials_within_window() {
         stored.approval_code_hash.as_deref(),
         Some(approval_code_hash(&code2).as_str())
     );
+}
+
+#[test]
+fn default_workspace_root_uses_a_valid_home_and_falls_back_otherwise() {
+    use super::{default_workspace_root_from, validate_workspace_root};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let fallback_base = tmp.path().join("tmp");
+    let fallback = fallback_base.join("troupe-user").join("TroupeProjects");
+    let home = tmp.path().join("people").join("alice");
+    std::fs::create_dir_all(&home).unwrap();
+
+    let chosen = default_workspace_root_from(Some(&home.to_string_lossy()), &fallback_base);
+    assert_eq!(std::path::PathBuf::from(&chosen), home.join("TroupeProjects"));
+    let state = tmp.path().join("state");
+    assert!(validate_workspace_root(&chosen, &state).is_ok());
+
+    for bad_home in [None, Some("/root"), Some("/"), Some("/home"), Some("relative/home")] {
+        assert_eq!(
+            std::path::PathBuf::from(default_workspace_root_from(bad_home, &fallback_base)),
+            fallback,
+            "home {bad_home:?} must fall back"
+        );
+    }
+    assert!(validate_workspace_root(&fallback.to_string_lossy(), &state).is_ok());
+}
+
+#[test]
+fn workspace_root_must_be_a_directory_and_state_dir_symlinks_resolve_like_the_filesystem() {
+    use super::validate_workspace_root;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let file = tmp.path().join("notes.txt");
+    std::fs::write(&file, b"x").unwrap();
+    assert!(validate_workspace_root(&file.to_string_lossy(), &state).is_err());
+    assert!(validate_workspace_root(&file.join("projects").to_string_lossy(), &state).is_err());
+    let missing_child = tmp.path().join("ws").join("projects");
+    assert!(validate_workspace_root(&missing_child.to_string_lossy(), &state).is_ok());
+
+    #[cfg(unix)]
+    {
+        let real_parent = tmp.path().join("real");
+        std::fs::create_dir_all(real_parent.join("inner")).unwrap();
+        std::fs::create_dir_all(real_parent.join("state")).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(real_parent.join("inner"), &link).unwrap();
+        // `link/../state` is `real/state` on disk, not the lexical `<tmp>/state`.
+        let state_via_link = link.join("..").join("state");
+        let inside_real_state = real_parent.join("state").join("projects");
+        assert!(
+            validate_workspace_root(&inside_real_state.to_string_lossy(), &state_via_link).is_err(),
+            "workspace inside the real state dir must be rejected"
+        );
+        let lexical_sibling = tmp.path().join("state").join("projects");
+        assert!(validate_workspace_root(&lexical_sibling.to_string_lossy(), &state_via_link).is_ok());
+    }
+}
+
+#[test]
+fn connect_state_files_are_registered_host_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    ConnectConfigFile::default().save(dir.path()).unwrap();
+    crate::web::host_secrets::protect_auth_dir(dir.path());
+    assert!(crate::web::host_secrets::exposed(&dir.path().join("remote/connect.json")));
+    assert!(crate::web::host_secrets::exposed(
+        &dir.path().join("remote/connect_pending_request.json")
+    ));
+}
+
+fn sample_pending_request(id: &str) -> super::PendingHeadlessRequest {
+    super::PendingHeadlessRequest {
+        version: 1,
+        connect_url: "https://connect.usetroupe.dev".into(),
+        request_id: id.into(),
+        code: "123456".into(),
+        target_github_login: "gnoviawan".into(),
+        display_name: None,
+        expires_at_ms: 9_999_999_999_999,
+    }
+}
+
+#[test]
+fn connect_saves_reconcile_a_visible_replacement_whose_directory_sync_failed() {
+    use crate::web::auth::persistence::fail_next_directory_sync;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = ConnectConfigFile {
+        linked: true,
+        display_name: Some("Synced".into()),
+        ..Default::default()
+    };
+    fail_next_directory_sync();
+    cfg.save(dir.path()).expect("visible replacement counts as saved");
+    let loaded = ConnectConfigFile::load(dir.path()).unwrap().unwrap();
+    assert!(loaded.linked);
+    assert_eq!(loaded.display_name.as_deref(), Some("Synced"));
+
+    let pending = sample_pending_request("req-sync");
+    fail_next_directory_sync();
+    pending.save(dir.path()).expect("visible ticket counts as saved");
+    assert_eq!(super::PendingHeadlessRequest::load(dir.path()), Some(pending));
+}
+
+#[test]
+fn pending_request_remove_treats_absent_as_removed_and_reports_other_failures() {
+    use super::PendingHeadlessRequest;
+
+    let dir = tempfile::tempdir().unwrap();
+    PendingHeadlessRequest::remove(dir.path()).expect("absent state dir counts as removed");
+    sample_pending_request("req-1").save(dir.path()).unwrap();
+    PendingHeadlessRequest::remove(dir.path()).unwrap();
+    PendingHeadlessRequest::remove(dir.path()).expect("absent ticket counts as removed");
+
+    std::fs::create_dir(dir.path().join("remote/connect_pending_request.json")).unwrap();
+    assert!(PendingHeadlessRequest::remove(dir.path()).is_err());
+}
+
+#[test]
+fn enroll_connect_device_delivers_credentials_the_registry_committed_despite_sync_failure() {
+    use crate::web::auth::persistence::fail_next_directory_sync;
+    use crate::web::auth::principal::RemoteAuth;
+    use crate::web::auth::registry::Credential;
+    use crate::web::host_policy::RemotePolicy;
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let mut reg = DeviceRegistry::load(dir.path()).unwrap();
+    reg.require_approval = true;
+    reg.save(dir.path()).unwrap();
+    auth.refresh().unwrap();
+
+    let (_pair, device_spki) = generate_test_p256();
+    let t0 = 1_700_000_000_000;
+    fail_next_directory_sync();
+    let first = auth
+        .enroll_connect_device(&device_spki, None, None, Access::FullControl, t0, RemotePolicy::Unrestricted)
+        .expect("committed fresh enrollment is delivered");
+    assert!(first.created);
+    let stored = auth.device(&first.device.id).expect("row committed");
+    assert!(Credential::verify(&first.credential, &stored.credential_hash));
+
+    fail_next_directory_sync();
+    let rotated = auth
+        .enroll_connect_device(
+            &device_spki,
+            None,
+            None,
+            Access::FullControl,
+            t0 + 35_000,
+            RemotePolicy::Unrestricted,
+        )
+        .expect("committed rotation is delivered");
+    assert_ne!(rotated.credential, first.credential);
+    let stored = auth.device(&first.device.id).expect("row intact");
+    assert!(Credential::verify(&rotated.credential, &stored.credential_hash));
+}
+
+#[test]
+fn enroll_connect_device_enforces_the_shared_pending_limit_for_new_rows_only() {
+    use crate::web::auth::pairing::{Error as PairingError, MAX_PENDING_DEVICES};
+    use crate::web::auth::principal::RemoteAuth;
+    use crate::web::auth::registry::{Approval, Device};
+    use crate::web::host_policy::RemotePolicy;
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let (_pair, existing_spki) = generate_test_p256();
+    let mut reg = DeviceRegistry::load(dir.path()).unwrap();
+    reg.require_approval = true;
+    for i in 0..MAX_PENDING_DEVICES {
+        reg.devices.push(Device {
+            id: format!("pending-{i}"),
+            name: "Pending".into(),
+            platform: "web".into(),
+            first_seen: 1,
+            last_seen: 1,
+            access: Access::ViewOnly,
+            approval: Approval::Pending,
+            public_spki: if i == 0 { existing_spki.clone() } else { format!("spki-{i}") },
+            credential_hash: String::new(),
+            revoked: false,
+            approval_code_hash: None,
+            origin: DeviceOrigin::Connect,
+            legacy_device_id: None,
+        });
+    }
+    reg.save(dir.path()).unwrap();
+    auth.refresh().unwrap();
+
+    let (_pair, fresh_spki) = generate_test_p256();
+    let now = 1_700_000_000_000;
+    let refused = auth.enroll_connect_device(
+        &fresh_spki,
+        None,
+        None,
+        Access::FullControl,
+        now,
+        RemotePolicy::Unrestricted,
+    );
+    assert!(matches!(refused, Err(PairingError::PendingLimit)));
+    assert_eq!(DeviceRegistry::load(dir.path()).unwrap().devices.len(), MAX_PENDING_DEVICES);
+
+    let retried = auth
+        .enroll_connect_device(
+            &existing_spki,
+            None,
+            None,
+            Access::FullControl,
+            now,
+            RemotePolicy::Unrestricted,
+        )
+        .expect("an existing pending row may still re-enroll");
+    assert_eq!(retried.device.id, "pending-0");
 }

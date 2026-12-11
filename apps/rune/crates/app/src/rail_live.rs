@@ -3,6 +3,7 @@
 //! `useAgentChatProjectSignals`), its chat list scoped by the worktree pick
 //! (`useProjectChats`), and the needs-you count's open (`openOutsideNeedsYou`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::types::SessionStatus;
@@ -177,11 +178,12 @@ impl State {
 
     /// `useProjectChats`: the project's chats, newest first, scoped by the worktree pick (a
     /// picked worktree keeps its own chats; the project folder keeps all of them).
-    pub(crate) fn rail_project_chats<'a>(&'a self, project: &Project) -> Vec<&'a Chat> {
+    pub(crate) fn rail_project_chats<'a>(&'a self, project: &Project) -> Vec<Cow<'a, Chat>> {
         let pick = self.layout.record.worktree_pick_by_project.get(&project.id).map(String::as_str);
         let narrow = model::worktrees::active_worktree(project, pick).map(|w| model::workspace::normalize_path(&w.path));
         let project_id = project.id.clone();
-        self.chats
+        let scoped = self
+            .chats
             .list
             .iter()
             .filter(|c| c.project_id.as_deref() == Some(project_id.as_str()))
@@ -190,11 +192,56 @@ impl State {
                     c.cwd.as_deref().and_then(|cwd| model::working_copies::working_copy_key(cwd, project)).as_ref() == Some(key)
                 })
             })
-            .collect()
+            .collect();
+        self.fold_switched(scoped)
     }
 
+    /// `foldEntries`: a chat continued after an agent switch is one row. The edge is the
+    /// host's, or the index's while the host's has not landed yet.
+    pub(crate) fn fold_switched<'a>(&self, chats: Vec<&'a Chat>) -> Vec<Cow<'a, Chat>> {
+        model::chats::fold_chains(chats, |c| {
+            c.continued_from.clone().filter(|from| !from.is_empty()).or_else(|| {
+                let from = self.index_entry(&c.session_id)?.get("continuedFrom")?.as_str()?;
+                (!from.is_empty()).then(|| from.to_owned())
+            })
+        })
+    }
+
+    /// The row a menu or sheet acts on: the row its list rendered (React's `entry`), so a
+    /// folded list's row reads the chain and an unfolded list's row reads its own session;
+    /// without one, the chat itself. A chat gone from the list has none, so its menu closes.
+    pub(crate) fn listed_row<'a>(&'a self, session_id: &str, row: Option<&'a Chat>) -> Option<Cow<'a, Chat>> {
+        let listed = self.chats.get(session_id)?;
+        Some(Cow::Borrowed(row.filter(|r| r.session_id == session_id).unwrap_or(listed)))
+    }
+
+    /// A row menu, delete confirm or Recents sheet whose chat left the list closes, as React
+    /// unmounts it with its entry, so Back never lands on an overlay nobody sees.
+    pub(crate) fn close_gone_chat_overlays(&mut self) -> bool {
+        let mut closed = false;
+        for key in [crate::rail::CHAT_MENU, crate::rail::DELETE_CHAT] {
+            if self.overlays.is_open(key) && self.menu_row().is_none() {
+                self.close(key);
+                closed = true;
+            }
+        }
+        if self.overlays.is_open(crate::phone::RECENTS) && self.recents_row().is_none() {
+            self.close(crate::phone::RECENTS);
+            closed = true;
+        }
+        closed
+    }
+
+    /// The desktop chat menu's (and chat delete confirm's) row.
+    pub(crate) fn menu_row(&self) -> Option<Cow<'_, Chat>> {
+        self.listed_row(self.rail.chat.as_deref()?, self.rail.chat_row.as_ref())
+    }
+
+    /// A chat's index row; React's index holds the host's listed chats too, so a chat never
+    /// opened here reads its listed row.
     fn index_entry(&self, session_id: &str) -> Option<&serde_json::Map<String, Value>> {
-        self.chat.acp.session_index.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(session_id))
+        let of = |e: &&serde_json::Map<String, Value>| e.get("id").and_then(Value::as_str) == Some(session_id);
+        self.chat.acp.session_index.iter().find(of).or_else(|| self.rail.listed.iter().find(of))
     }
 
     /// The chat's agents in run order (the index's `agents`, consecutive repeats folded).
@@ -206,6 +253,29 @@ impl State {
             .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             .unwrap_or_default();
         model::chat_activity::stack_agent_ids(&agents)
+    }
+
+    /// A row's agents: a switched conversation's sequence across its sessions
+    /// (`mergedAgentSequence`, a member without `agents` counting its `agentConfigId`) when
+    /// that names two or more, else the newest session's.
+    pub(crate) fn row_agents(&self, chat: &Chat) -> Vec<String> {
+        if chat.absorbed.is_empty() {
+            return self.chat_agents(&chat.session_id);
+        }
+        let mut merged: Vec<String> = Vec::new();
+        for id in chat.absorbed.iter().chain([&chat.session_id]) {
+            let entry = self.index_entry(id);
+            let sequence: Vec<String> = match entry.and_then(|e| e.get("agents")).and_then(Value::as_array) {
+                Some(agents) => agents.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+                None => entry.and_then(|e| e.get("agentConfigId")).and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_owned).into_iter().collect(),
+            };
+            for agent in sequence {
+                if merged.last() != Some(&agent) {
+                    merged.push(agent);
+                }
+            }
+        }
+        if merged.len() > 1 { merged } else { self.chat_agents(&chat.session_id) }
     }
 
     /// "Started by <title>" for a chat another chat's agent started.

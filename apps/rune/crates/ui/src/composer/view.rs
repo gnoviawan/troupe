@@ -639,6 +639,14 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
     } else {
         e = e.child(el().grow(1.0));
     }
+    if let Row::Chat(chat) = &item.row {
+        e = e.child(
+            text(format!("{} · {}", chat.agent.as_deref().unwrap_or("Agent"), chat.age))
+                .key(format!("{key}-row-{n}-meta"))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground),
+        );
+    }
     if item.row.selected() {
         e = e.child(icon(&i::CHECK, 14.0).color(c.foreground));
     }

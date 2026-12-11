@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::composer::Pill;
 use crate::markdown::{Hooks, LinkChipView};
 
-use super::user_inline;
+use super::super::user_chips::{Inline, inline};
 
 #[test]
 fn urls_inside_composer_pill_labels_are_not_link_chips() {
@@ -13,7 +13,7 @@ fn urls_inside_composer_pill_labels_are_not_link_chips() {
     hooks.link_chips = Some(Rc::new(|url, _| {
         Some(LinkChipView { label: format!("chip {url}"), icon: None })
     }));
-    let (shown, _, links) = user_inline(theme::tokens("termul", true), &display, &hooks);
+    let Inline { text: shown, links, .. } = inline(theme::tokens("termul", true), &display, &hooks);
     assert_eq!(shown, "https://inside-pill.dev/file chip https://outside.dev/ok");
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].url, "https://outside.dev/ok");
@@ -26,7 +26,7 @@ fn user_bubble_chip_labels_truncate_near_reacts_48_columns() {
     hooks.link_chips = Some(Rc::new(move |_, _| {
         Some(LinkChipView { label: long.clone(), icon: None })
     }));
-    let (shown, _, links) = user_inline(theme::tokens("termul", true), "https://outside.dev/ok", &hooks);
+    let Inline { text: shown, links, .. } = inline(theme::tokens("termul", true), "https://outside.dev/ok", &hooks);
     assert_eq!(shown, format!("{}…", "a".repeat(47)));
     assert_eq!(shown.chars().count(), 48);
     assert_eq!(links.len(), 1);

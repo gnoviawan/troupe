@@ -2,7 +2,7 @@ use client::link::Status;
 use client::ws::{Command, Output};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
-use troupe_protocol::ws::WsWatchName;
+use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
 use crate::{State, view};
 
@@ -29,7 +29,8 @@ pub(crate) fn read_reply(call: u64, value: Value) -> Output {
 }
 
 /// A state that asked for its projects, its layout (call 1), active project (call 2) and
-/// project prefs (call 3), `settings/app` (4), the shortcuts (5) and the chats (6).
+/// project prefs (call 3), `settings/app` (4), the shortcuts (5), the chats (6) and the MCP
+/// registry (7).
 pub(crate) fn connected() -> State {
     let mut s = State::default();
     s.begin();
@@ -53,6 +54,19 @@ fn the_agents_watch_starts_with_the_connection() {
         s.sync.sent.iter().any(|command| matches!(command, Command::Watch { watch, .. } if *watch == WsWatchName::Agents)),
         "settings sign-in prompts do not wait for a workspace record"
     );
+}
+
+#[test]
+fn the_mcp_registry_is_read_with_the_connection() {
+    let s = connected();
+    let reads = |s: &State| {
+        s.sync
+            .sent
+            .iter()
+            .filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY))
+            .count()
+    };
+    assert_eq!(reads(&s), 1, "a new chat starts with the registry's servers before Connectors opens");
 }
 
 #[test]
@@ -233,8 +247,8 @@ fn failed(call: u64) -> Output {
     }
 }
 
-/// Alpha selected and shown, every read `begin` sent answered (calls 1 to 6): its workspace
-/// record is read with call 7 and its terminals with call 8.
+/// Alpha selected and shown, every read `begin` sent answered (calls 1 to 7): its workspace
+/// record is read with call 8 and its terminals with call 9.
 pub(crate) fn showing_alpha() -> State {
     let mut s = connected();
     s.apply(read_reply(2, json!("p-a")));
@@ -262,7 +276,7 @@ fn tab_kinds(s: &State) -> Vec<String> {
 #[test]
 fn a_workspace_record_that_failed_to_read_is_never_written_over() {
     let mut s = showing_alpha();
-    s.apply(failed(7));
+    s.apply(failed(8));
     assert_eq!(s.workspace.project(), Some("p-a"), "a fresh workspace still shows");
     s.workspace.focus_pane("elsewhere");
     s.persist_workspace();
@@ -272,8 +286,8 @@ fn a_workspace_record_that_failed_to_read_is_never_written_over() {
 #[test]
 fn a_workspace_record_that_does_not_decode_is_never_written_over() {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, json!({ "openFiles": "not a list" })));
-    s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(8, json!({ "openFiles": "not a list" })));
+    s.apply(read_reply(9, Value::Null));
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), Vec::<&str>::new());
 }
@@ -288,8 +302,8 @@ fn saved_terminal_tabs_survive_while_no_terminal_is_live() {
         ] },
         "activePaneId": "l1"
     });
-    s.apply(read_reply(7, record));
-    s.apply(read_reply(8, json!({ "activeTerminalId": "t1", "terminals": [{ "id": "t1", "name": "Terminal 1", "shell": "bash", "cwd": "/w/alpha" }], "updatedAt": "2026-11-24T00:00:00Z" })));
+    s.apply(read_reply(8, record));
+    s.apply(read_reply(9, json!({ "activeTerminalId": "t1", "terminals": [{ "id": "t1", "name": "Terminal 1", "shell": "bash", "cwd": "/w/alpha" }], "updatedAt": "2026-11-24T00:00:00Z" })));
     assert_eq!(tab_kinds(&s), ["term-t1", "git-/w/alpha"]);
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"]);
@@ -298,11 +312,11 @@ fn saved_terminal_tabs_survive_while_no_terminal_is_live() {
 #[test]
 fn a_failed_workspace_write_is_sent_again_with_the_same_value() {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"]);
-    s.apply(failed(9));
+    s.apply(failed(10));
     s.workspace.revision += 1;
     s.persist_workspace();
     assert_eq!(s.workspace_writes(), ["p-a"], "the same record goes out again");

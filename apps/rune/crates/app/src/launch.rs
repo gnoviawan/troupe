@@ -253,6 +253,11 @@ impl State {
         // A new launch replaces the failed worktree card the launcher showed.
         self.clear_failed_launch_card(project_id);
         log::info!("[launch] starting {config_id} in {project_id}");
+        // The new chat takes the agent's saved picks. A quick launcher never read them (it
+        // restores no worktree choice), so they are read while the agent starts.
+        if matches!(self.chat.saved_picks.get(&config_id), None | Some(crate::controls::SavedPicks::Unread(_))) {
+            self.read_saved_picks(config_id.clone());
+        }
         let quick = project_id == QUICK;
         let pane = (!quick).then(|| {
             self.workspace
@@ -448,12 +453,15 @@ impl State {
             self.toast_error(refusal, "");
             return;
         }
+        // The chat starts with the registry's enabled servers, as `createSession` picks them.
+        let servers = self.chat.acp.registry_mcp_servers(&agent_id);
+        log::info!("[launch] {agent_id} starts with {} registry MCP servers", servers.len());
         // `kind: "quick"` asks the host for the chat's folder; the client sends none.
-        let create = create_payload(&agent_id, &launch);
-        self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.composer.launch_seq));
+        let create = create_payload(&agent_id, &launch, &servers);
+        self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.composer.launch_seq, servers));
     }
 
-    pub(crate) fn launch_created(&mut self, agent_id: String, result: Result<Option<Value>, WsError>) {
+    pub(crate) fn launch_created(&mut self, agent_id: String, servers: Vec<Value>, result: Result<Option<Value>, WsError>) {
         let reply = match result {
             Ok(reply) => reply.unwrap_or(Value::Null),
             Err(e) => {
@@ -480,6 +488,7 @@ impl State {
             "modes": reply.get("modes"),
             "models": reply.get("models"),
             "configOptions": reply.get("configOptions"),
+            "registryMcpServers": servers,
         });
         match serde_json::from_value(created) {
             Ok(created) => self.acp_step(model::acp::Event::SessionCreated(created)),
@@ -550,18 +559,28 @@ impl State {
             }
             return self.send_launch(session_id, launch.send);
         }
-        // The model and options the originating launcher's selector picked (`applyPendingLauncherOptions`).
-        if let Some(picks) = self.take_launcher_picks(&source_project, &launch.config_id) {
-            match serde_json::from_value(picks) {
-                Ok(picks) => {
-                    let ui = &mut self.composer;
-                    ui.launch_hold_seq += 1;
-                    let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
-                    ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
-                    self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
-                }
-                Err(e) => log::warn!("[launch] unreadable launcher picks: {e}"),
-            }
+        // The model and options the launcher shows: its own picks over the agent's saved record
+        // (`applyPendingLauncherOptions`), against the lists the chat's session advertises.
+        let pending = self.take_launcher_picks(&source_project, &launch.config_id).and_then(|picks| {
+            serde_json::from_value(picks).map_err(|e| log::warn!("[launch] unreadable launcher picks: {e}")).ok()
+        });
+        let picks = {
+            let saved = match self.chat.saved_picks.get(&launch.config_id) {
+                Some(crate::controls::SavedPicks::Read(saved)) => Some(saved),
+                _ => None,
+            };
+            let rest = self.chat.acp.sessions.get(&session_id).map(|s| &s.rest);
+            let listed = |key: &str| rest.and_then(|r| r.get(key)).filter(|v| !v.is_null());
+            let options = listed("configOptions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+            model::acp::launch_picks(pending, saved, listed("models"), listed("modes"), options)
+        };
+        if let Some(picks) = picks {
+            log::info!("[launch] chat {session_id} takes the launcher's picks");
+            let ui = &mut self.composer;
+            ui.launch_hold_seq += 1;
+            let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
+            ui.launch_holds.insert(request, LaunchHold { session_id: session_id.clone(), send: None, since: self.now });
+            self.acp_step(Event::ApplyPendingLauncherOptions(session_id.clone(), Some(picks), request));
         }
         if launch.quick() {
             self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
@@ -704,14 +723,15 @@ pub(crate) fn is_launch_claim(request: u64) -> bool {
     request == LAUNCH_CLAIM
 }
 
-/// The `session/new` payload of a launch: a quick chat asks the host for its folder (`kind:
-/// "quick"`); a worktree launch links the chat to its worktree (`worktreePath`,
-/// `worktreeBranch`), as `newSession` sends them.
-pub(crate) fn create_payload(agent_id: &str, launch: &Launch) -> Value {
+/// The `session/new` payload of a launch, with the MCP servers it starts: a quick chat asks the
+/// host for its folder (`kind: "quick"`); a worktree launch links the chat to its worktree
+/// (`worktreePath`, `worktreeBranch`), as `newSession` sends them.
+pub(crate) fn create_payload(agent_id: &str, launch: &Launch, mcp_servers: &[Value]) -> Value {
     if launch.quick() {
-        return json!({ "agentId": agent_id, "kind": "quick" });
+        return json!({ "agentId": agent_id, "kind": "quick", "mcpServers": mcp_servers });
     }
-    let mut create = json!({ "agentId": agent_id, "cwd": launch.cwd, "projectId": launch.project_id });
+    let mut create =
+        json!({ "agentId": agent_id, "cwd": launch.cwd, "projectId": launch.project_id, "mcpServers": mcp_servers });
     if let Some(w) = &launch.worktree {
         if !w.path.is_empty() {
             create["worktreePath"] = json!(w.path);

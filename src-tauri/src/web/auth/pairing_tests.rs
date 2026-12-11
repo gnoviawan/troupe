@@ -70,9 +70,17 @@ fn signed_payload(challenge: &Value, secret: &str, key: &TestKey, pairing: bool)
 }
 
 fn redeem_with_challenge(dir: &std::path::Path, code: &str, key: &TestKey) -> Result<(Device, troupe_protocol::ws::DeviceAuthenticateReply), crate::web::auth::challenge::Error> {
-    let mut challenge = Challenge::new(dir.to_path_buf(), "ws")
-        .unwrap()
-        .with_policy_for_test(RemotePolicy::Unrestricted);
+    // Opt into a loopback write peer explicitly: `Challenge::new` fails closed
+    // (non-loopback), and these tests assert the FullControl grant survives.
+    let mut challenge = Challenge::new_for_peer(
+        dir.to_path_buf(),
+        "ws",
+        "unknown",
+        local_peer(),
+        default_flags(),
+        RemotePolicy::Unrestricted,
+    )
+    .unwrap();
     let payload = signed_payload(&challenge.payload(), code, key, true);
     challenge.authenticate(&payload)
 }
@@ -133,6 +141,30 @@ fn redeem_once_recovers_same_key_and_credential_then_authenticates() {
     let error = redeem_with_challenge(dir.path(), &grant.code, &other).unwrap_err();
     assert_eq!(error, crate::web::auth::challenge::Error::Pairing(Error::WrongKey));
     assert_eq!(DeviceRegistry::load(dir.path()).unwrap().devices.len(), 1);
+}
+
+#[test]
+fn challenge_new_fails_closed_capping_full_control_grants_to_view_only() {
+    // `Challenge::new` must not hand tests a write-capable write_peer: a
+    // FullControl pairing code redeemed through it is capped to view-only,
+    // exactly like a remote peer under `allow_remote_writes: false`.
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let grant = auth
+        .create_pairing(
+            &host_principal(),
+            Access::FullControl,
+            crate::web::auth::challenge::now(),
+            RemotePolicy::Unrestricted,
+        )
+        .unwrap();
+    let key = TestKey::new();
+    let mut challenge = Challenge::new(dir.path().to_path_buf(), "ws")
+        .unwrap()
+        .with_policy_for_test(RemotePolicy::Unrestricted);
+    let payload = signed_payload(&challenge.payload(), &grant.code, &key, true);
+    let (device, _) = challenge.authenticate(&payload).unwrap();
+    assert_eq!(device.access, Access::ViewOnly);
 }
 
 #[test]

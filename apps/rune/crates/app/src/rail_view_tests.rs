@@ -215,3 +215,107 @@ fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_dr
     assert!(!chats_chevron(&rt).moving(), "and it lands");
     assert_eq!(listed(&rt), 0);
 }
+
+/// Alpha's chats as the host lists them: (id, title, continues, last activity).
+fn with_listed(rows: &[(&str, &str, Option<&str>, f64)]) -> Runtime<State> {
+    with_rows(
+        rows.iter()
+            .map(|(id, title, from, at)| json!({ "sessionId": id, "projectId": "p-a", "title": title, "continuedFrom": from, "createdAt": at, "lastActivityAt": at }))
+            .collect(),
+    )
+}
+
+/// The host's chat list rows as given.
+fn with_rows(chats: Vec<serde_json::Value>) -> Runtime<State> {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, serde_json::Value::Null));
+    }
+    s.apply(projects_frame());
+    s.apply(Output::Reply { call: 6, result: Ok(Some(json!(chats))) });
+    runtime_with(s, (1280.0, 800.0))
+}
+
+/// Project p-a's row for `session_id`, as the rail lists it.
+fn project_row(rt: &Runtime<State>, session_id: &str) -> model::chats::Chat {
+    let project = rt.state.projects.store.projects.iter().find(|p| p.id == "p-a").expect("project p-a");
+    rt.state.rail_project_chats(project).into_iter().find(|c| c.session_id == session_id).expect("the row").into_owned()
+}
+
+#[test]
+fn a_chat_continued_after_an_agent_switch_is_one_row() {
+    let rt = with_listed(&[("chat-1", "after switch", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0), ("chat-2", "Other", None, 5.0)]);
+    assert!(!present(&rt, "rail-chat-chat-0"), "the switched-from session folds into its continuer");
+    assert!(present(&rt, "rail-chat-chat-1"));
+    assert!(present(&rt, "rail-chat-chat-2"));
+    assert_eq!(listed(&rt), 2);
+}
+
+#[test]
+fn a_folded_row_takes_the_newest_real_title_of_its_chain() {
+    let rt = with_listed(&[("chat-1", "Untitled Chat 2", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    assert_eq!(listed(&rt), 1);
+    assert!(label(&rt, "rail-chat-chat-1").is_some_and(|l| l.starts_with("switch test")), "{:?}", label(&rt, "rail-chat-chat-1"));
+}
+
+#[test]
+fn a_live_switch_folds_before_the_host_list_has_the_edge() {
+    let mut rt = with_listed(&[("chat-1", "after switch", None, 20.0), ("chat-0", "switch test", None, 10.0)]);
+    assert_eq!(listed(&rt), 2);
+    rt.update_if(|s, _| {
+        let serde_json::Value::Object(row) = json!({ "id": "chat-1", "projectId": "p-a", "continuedFrom": "chat-0" }) else { unreachable!() };
+        s.chat.acp.session_index.push(row);
+        true
+    });
+    rt.frame(0.016);
+    assert!(!present(&rt, "rail-chat-chat-0"));
+    assert_eq!(listed(&rt), 1);
+}
+
+#[test]
+fn a_folded_rows_chat_reference_names_the_rows_title() {
+    let rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    let reference = crate::rail_menus::chat_reference(&rt.state, &project_row(&rt, "chat-1"));
+    assert!(reference.starts_with("Troupe chat: switch test\nChat ID: chat-1\n"), "{reference}");
+}
+
+#[test]
+fn a_folded_rows_delete_confirm_names_the_rows_title() {
+    let mut rt = with_listed(&[("chat-1", "Untitled Chat", Some("chat-0"), 20.0), ("chat-0", "switch test", None, 10.0)]);
+    let (x, y) = rt.find("rail-chat-chat-1").expect("the row");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let delete = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some("Delete chat") || e.text.as_deref() == Some("Delete chat"))
+        .and_then(|e| e.key)
+        .expect("Delete chat");
+    tap(&mut rt, &delete);
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Delete “switch test”? This action cannot be undone."), "{texts:?}");
+}
+
+#[test]
+fn a_folded_row_of_chats_never_opened_here_stacks_each_members_agents() {
+    let rt = with_rows(vec![
+        json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "agents": ["second"], "createdAt": 20.0, "lastActivityAt": 20.0 }),
+        json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "agents": ["first"], "createdAt": 10.0, "lastActivityAt": 10.0 }),
+    ]);
+    let row = project_row(&rt, "chat-1");
+    assert_eq!(rt.state.row_agents(&row), ["first", "second"]);
+}
+
+#[test]
+fn a_folded_row_keeps_the_conversations_started_by() {
+    let rt = with_rows(vec![
+        json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "after", "continuedFrom": "chat-0", "createdAt": 20.0, "lastActivityAt": 20.0 }),
+        json!({ "sessionId": "chat-0", "projectId": "p-a", "title": "before", "startedBy": "chat-p", "createdAt": 10.0, "lastActivityAt": 10.0 }),
+        json!({ "sessionId": "chat-p", "projectId": "p-a", "title": "Parent", "createdAt": 5.0, "lastActivityAt": 5.0 }),
+    ]);
+    let row = project_row(&rt, "chat-1");
+    assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
+}

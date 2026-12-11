@@ -293,6 +293,29 @@ mod store {
         }
     }
 
+    pub async fn save_host_async(host: &SavedHost) -> Result<(), String> {
+        let Ok(text) = serde_json::to_string(host) else {
+            return Err("Could not serialize saved host".to_owned());
+        };
+        let Some(bridge) = hosts_bridge() else {
+            return Err("Saved host store is unavailable".to_owned());
+        };
+        let function = js_sys::Reflect::get(&bridge, &JsValue::from_str("putAsync"))
+            .ok()
+            .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+            .ok_or_else(|| "Saved host durable write is unavailable".to_owned())?;
+        let value = function
+            .call1(&bridge, &JsValue::from_str(&text))
+            .map_err(|_| "Could not start saved host write".to_owned())?;
+        let promise = value
+            .dyn_into::<js_sys::Promise>()
+            .map_err(|_| "Saved host write did not return a promise".to_owned())?;
+        wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map_err(|_| "IndexedDB failed to persist the saved host".to_owned())?;
+        Ok(())
+    }
+
     pub async fn delete_host_async(host_id: &str) -> Result<(), String> {
         let Some(bridge) = hosts_bridge() else {
             return Err("Saved host store is unavailable".to_owned());
@@ -542,6 +565,14 @@ pub(crate) fn save_host(hosts: &SavedHosts, host: &SavedHost) {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn try_save(hosts: &SavedHosts) -> Result<(), String> {
     store::try_save(hosts)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn save_host_async(host: &SavedHost) -> Result<(), String> {
+    if host.id.is_empty() || host.id == LOCAL_HOST_ID {
+        return Ok(());
+    }
+    store::save_host_async(host).await
 }
 
 #[cfg(target_arch = "wasm32")]

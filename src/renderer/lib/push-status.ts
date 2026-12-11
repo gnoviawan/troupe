@@ -60,7 +60,11 @@ export async function getPushStatusUnlocked(env?: PushEnvironment): Promise<Push
   try {
     const recovered = await runInterruptedMoveRecovery(resolved, resolved.transport)
     if (recovered) {
-      if (recovered.result.kind === 'restored-old' && hostId === recovered.move.newHostId) {
+      if (
+        (recovered.result.kind === 'restored-old' ||
+          recovered.result.kind === 'restored-pending') &&
+        hostId === recovered.move.newHostId
+      ) {
         return {
           state: 'error',
           hideContent,
@@ -87,6 +91,21 @@ export async function getPushStatusUnlocked(env?: PushEnvironment): Promise<Push
     const stored = readStoredSubscriptionForHost(resolved.storage, hostId)
     const registration = await getExistingPushRegistration(resolved.serviceWorker)
     const browserSub = await registration?.pushManager?.getSubscription()
+    // A restored-pending recovery: the old host's registration and the live
+    // browser subscription exist but the local record write never landed —
+    // the stale record cannot prove on, the subscription itself can.
+    if (
+      recovered?.result.kind === 'restored-pending' &&
+      hostId === recovered.move.oldHostId &&
+      browserSub &&
+      browserSub.endpoint === recovered.result.endpoint
+    ) {
+      return {
+        state: 'on',
+        hideContent,
+        subscriptionId: recovered.result.subscriptionId
+      }
+    }
     if (
       browserSub &&
       stored &&

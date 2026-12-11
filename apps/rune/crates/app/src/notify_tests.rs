@@ -12,8 +12,8 @@ use model::workspace::{Event as WorkspaceEvent, Tab};
 /// Alpha with its workspace on screen.
 fn alpha() -> State {
     let mut s = showing_alpha();
-    s.apply(read_reply(7, Value::Null));
     s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
     assert!(s.workspace.ready, "alpha's workspace shows");
     s
 }

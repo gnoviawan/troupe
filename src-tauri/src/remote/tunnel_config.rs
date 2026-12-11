@@ -155,14 +155,14 @@ impl TunnelMode {
             });
         }
         let tunnel = Self::from(saved.tunnel);
+        // Managed credentials are Connect-provisioned: a saved selection never
+        // outlives an unlink, an E2EE-only switch or a rotated token.
+        if matches!(tunnel, Self::Managed { .. }) {
+            return Ok(connect_managed_tunnel(state).unwrap_or(Self::Quick));
+        }
         tunnel
             .public_url()
             .map_err(|reason| TunnelConfigError::Invalid { reason })?;
-        if matches!(tunnel, Self::Quick) {
-            if let Some(managed) = connect_managed_tunnel(state) {
-                return Ok(managed);
-            }
-        }
         Ok(tunnel)
     }
 
