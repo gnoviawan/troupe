@@ -460,13 +460,17 @@ fn the_time_limits_are_read_only_and_set_on_the_server() {
 fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_save_select() {
     let mut rt = desktop();
     open(&mut rt);
+    // Let the settings page's open fade finish: `ElementInfo::opacity` includes ancestors.
+    for _ in 0..30 {
+        rt.frame(1.0 / 30.0);
+    }
     let reset = rt
         .elements()
         .into_iter()
         .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
         .expect("the Reset button is drawn");
     assert!(!reset.focusable, "Reset is inert at 100%");
-    assert!(reset.opacity < 0.5, "and dimmed: {}", reset.opacity);
+    assert!((reset.opacity - 0.4).abs() < 0.01, "and dimmed: {}", reset.opacity);
     tap(&mut rt, "ui-zoom-inc");
     let reset = rt
         .elements()
@@ -474,7 +478,7 @@ fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_sa
         .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
         .expect("the Reset button still draws");
     assert!(reset.focusable, "a changed zoom enables Reset");
-    assert!(reset.opacity > 0.5, "and undims it: {}", reset.opacity);
+    assert!(reset.opacity > 0.99, "and undims it: {}", reset.opacity);
     tap(&mut rt, "ui-zoom-dec");
     let reset = rt
         .elements()
