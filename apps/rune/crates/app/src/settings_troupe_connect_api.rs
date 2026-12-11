@@ -6,7 +6,10 @@
 //! tokens, poll secrets, start tickets, grants, or GitHub tokens.
 
 use client::http::Method;
-use model::connect::{ConnectSession, normalize_connect_url, take_connect_session_fragment};
+use model::connect::{
+    ConnectFragment, ConnectSession, OAUTH_ISSUER_MISMATCH_MESSAGE, normalize_connect_url,
+    take_connect_session_fragment, trusted_oauth_issuer,
+};
 use rune::Waker;
 use serde_json::{Value, json};
 
@@ -14,6 +17,11 @@ use crate::State;
 
 #[cfg(target_arch = "wasm32")]
 const SESSION_STORAGE_KEY: &str = "troupe.connect.session.v1";
+/// The issuer a web OAuth sign-in started against, kept across the redirect
+/// (`OAUTH_ORIGIN_STORAGE_KEY` in `src/renderer/lib/troupe-connect/client.ts`).
+#[cfg(target_arch = "wasm32")]
+const OAUTH_ORIGIN_STORAGE_KEY: &str = "troupe.connect.oauthOrigin.v1";
+pub(crate) const OAUTH_ISSUER_MISMATCH: &str = "OAUTH_ISSUER_MISMATCH";
 
 pub(crate) const OAUTH_POLL_INTERVAL_S: f64 = 1.5;
 pub(crate) const OAUTH_POLL_MAX_S: f64 = 240.0;
@@ -35,11 +43,15 @@ pub enum ConnectControlAsk {
     },
     TokenLogin {
         connect_url: String,
+        /// `TroupeConnectModel::sign_in_generation` at send; an older reply is dropped.
+        generation: u64,
     },
     Logout,
     #[allow(dead_code)]
     StartOAuthPoll {
         connect_url: String,
+        /// `TroupeConnectModel::sign_in_generation` at send; an older reply is dropped.
+        generation: u64,
     },
     CheckOAuthPoll {
         poll_id: String,
@@ -85,6 +97,8 @@ pub struct OAuthPollState {
     pub expires_at: f64,
     pub next_poll_at: f64,
     pub in_flight: bool,
+    /// `TroupeConnectModel::sign_in_generation` the poll started under.
+    pub generation: u64,
 }
 
 impl OAuthPollState {
@@ -292,6 +306,36 @@ mod session_store {
             let _ = storage.remove_item(SESSION_STORAGE_KEY);
         }
     }
+
+    #[cfg(target_arch = "wasm32")]
+    fn tab_storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.session_storage().ok().flatten()
+    }
+
+    /// Remembers the issuer before the OAuth redirect; false when the browser would not keep it.
+    #[cfg(target_arch = "wasm32")]
+    pub fn remember_oauth_issuer(issuer: &str) -> bool {
+        let Some(storage) = tab_storage() else {
+            return false;
+        };
+        storage.set_item(OAUTH_ORIGIN_STORAGE_KEY, issuer).is_ok()
+            && storage.get_item(OAUTH_ORIGIN_STORAGE_KEY).ok().flatten().as_deref() == Some(issuer)
+    }
+
+    /// Reads and forgets the issuer remembered before the OAuth redirect.
+    #[cfg(target_arch = "wasm32")]
+    pub fn take_oauth_issuer() -> Option<String> {
+        let storage = tab_storage()?;
+        let value = storage.get_item(OAUTH_ORIGIN_STORAGE_KEY).ok().flatten();
+        let _ = storage.remove_item(OAUTH_ORIGIN_STORAGE_KEY);
+        value
+    }
+
+    /// Native sign-in polls instead of redirecting, so there is no issuer to carry over.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_oauth_issuer() -> Option<String> {
+        None
+    }
 }
 
 pub(crate) fn load_persisted_session() -> Option<ConnectSession> {
@@ -431,6 +475,18 @@ impl State {
     /// Restore persisted `ConnectSession` on startup and consume `#connect_session=...` fragment
     /// on web OAuth redirect, stripping the token from the browser URL bar immediately.
     pub(crate) fn troupe_connect_boot(&mut self, launch_hash: &str) -> String {
+        let remembered = session_store::take_oauth_issuer();
+        self.troupe_connect_boot_with(launch_hash, remembered.as_deref())
+    }
+
+    /// `troupe_connect_boot` with the issuer remembered before the OAuth redirect, if any. The
+    /// fragment's session is accepted only from that issuer (else the saved session's, else
+    /// the default), never from whatever server the fragment names.
+    pub(crate) fn troupe_connect_boot_with(
+        &mut self,
+        launch_hash: &str,
+        remembered_issuer: Option<&str>,
+    ) -> String {
         if let Some(saved) = load_persisted_session() {
             self.troupe_connect.model.set_connect_url(&saved.connect_url);
             self.troupe_connect.url_edit =
@@ -438,24 +494,48 @@ impl State {
             self.troupe_connect.url_customized = true;
             self.troupe_connect.model.session = Some(saved);
         }
-        let fallback_url = self.troupe_connect.model.connect_url.clone();
-        let (taken, cleaned_hash) = take_connect_session_fragment(launch_hash, &fallback_url);
-        if let Some((session_token, connect_url)) = taken {
-            log::info!("[troupe-connect] consumed Connect OAuth session from launch fragment");
-            self.troupe_connect.model.set_connect_url(&connect_url);
-            self.troupe_connect.url_edit =
-                rune::TextEdit::new(&self.troupe_connect.model.connect_url);
-            self.troupe_connect.url_customized = true;
-            let session = ConnectSession {
-                connect_url: self.troupe_connect.model.connect_url.clone(),
+        let saved_url = self
+            .troupe_connect
+            .model
+            .session
+            .as_ref()
+            .map(|s| s.connect_url.clone());
+        let trusted = trusted_oauth_issuer(remembered_issuer, saved_url.as_deref());
+        let (taken, cleaned_hash) = take_connect_session_fragment(launch_hash, &trusted);
+        match taken {
+            ConnectFragment::None => {}
+            ConnectFragment::Session {
                 session_token,
-                issuer_public_spki: String::new(),
-                user: None,
-            };
-            save_persisted_session(&session);
-            self.troupe_connect.model.session = Some(session);
-            #[cfg(target_arch = "wasm32")]
-            strip_browser_hash(&cleaned_hash);
+                connect_url,
+            } => {
+                log::info!("[troupe-connect] consumed Connect OAuth session from launch fragment");
+                self.troupe_connect.model.set_connect_url(&connect_url);
+                self.troupe_connect.url_edit =
+                    rune::TextEdit::new(&self.troupe_connect.model.connect_url);
+                self.troupe_connect.url_customized = true;
+                let session = ConnectSession {
+                    connect_url: self.troupe_connect.model.connect_url.clone(),
+                    session_token,
+                    issuer_public_spki: String::new(),
+                    user: None,
+                };
+                save_persisted_session(&session);
+                self.troupe_connect.model.session = Some(session);
+                #[cfg(target_arch = "wasm32")]
+                strip_browser_hash(&cleaned_hash);
+            }
+            ConnectFragment::IssuerMismatch { fragment_url } => {
+                log::warn!(
+                    "[troupe-connect] discarded OAuth fragment from {fragment_url}; sign-in started against {trusted}"
+                );
+                self.troupe_connect.model.record_failure(
+                    Some(OAUTH_ISSUER_MISMATCH),
+                    OAUTH_ISSUER_MISMATCH_MESSAGE,
+                    None,
+                );
+                #[cfg(target_arch = "wasm32")]
+                strip_browser_hash(&cleaned_hash);
+            }
         }
         if self.troupe_connect.model.session.is_some() {
             self.troupe_connect_fetch_control_plane();
@@ -510,6 +590,7 @@ impl State {
         self.troupe_connect_control_send(
             ConnectControlAsk::TokenLogin {
                 connect_url: connect_url.clone(),
+                generation: self.troupe_connect.model.sign_in_generation,
             },
             Method::Post,
             format!("{connect_url}/v1/auth/token-login"),
@@ -522,6 +603,28 @@ impl State {
         self.troupe_connect.model.clear_error();
         #[cfg(target_arch = "wasm32")]
         {
+            let issuer = self.troupe_connect.model.connect_url.clone();
+            if !session_store::remember_oauth_issuer(&issuer) {
+                // The redirect back is trusted only from the remembered issuer, else the saved
+                // session's, else the default (`buildGithubOAuthStartUrl`).
+                let saved_url = self
+                    .troupe_connect
+                    .model
+                    .session
+                    .as_ref()
+                    .map(|s| s.connect_url.clone());
+                if trusted_oauth_issuer(None, saved_url.as_deref()) != issuer {
+                    log::warn!("[troupe-connect] session storage unavailable; OAuth to {issuer} not started");
+                    self.troupe_connect.model.record_failure(
+                        Some("OAUTH_ORIGIN_UNAVAILABLE"),
+                        &format!(
+                            "This browser blocked session storage, so sign-in to {issuer} could not finish. Allow site storage and try again."
+                        ),
+                        None,
+                    );
+                    return;
+                }
+            }
             if let Some(window) = web_sys::window() {
                 let raw_href = window
                     .location()
@@ -545,6 +648,7 @@ impl State {
             self.troupe_connect_control_send(
                 ConnectControlAsk::StartOAuthPoll {
                     connect_url: connect_url.clone(),
+                    generation: self.troupe_connect.model.sign_in_generation,
                 },
                 Method::Post,
                 format!("{connect_url}/v1/auth/poll"),

@@ -360,6 +360,7 @@ fn native_oauth_poll_uses_poll_ticket_and_poll_secret_header_and_persists_sessio
     s.troupe_connect_control_replied(
         ConnectControlAsk::StartOAuthPoll {
             connect_url: "https://connect.usetroupe.dev".into(),
+            generation: s.troupe_connect.model.sign_in_generation,
         },
         Ok(json!({
             "pollId": "poll_abc",
@@ -416,6 +417,7 @@ fn native_oauth_poll_uses_poll_ticket_and_poll_secret_header_and_persists_sessio
     s.troupe_connect_control_replied(
         ConnectControlAsk::StartOAuthPoll {
             connect_url: "https://connect.usetroupe.dev".into(),
+            generation: s.troupe_connect.model.sign_in_generation,
         },
         Ok(json!({
             "pollId": "poll_ok",
@@ -878,6 +880,7 @@ fn oauth_poll_at(started_at: f64, expires_at: f64) -> crate::settings_troupe_con
         expires_at,
         next_poll_at: started_at + 1.5,
         in_flight: false,
+        generation: 0,
     }
 }
 
@@ -1413,4 +1416,107 @@ fn e2ee_only_turned_on_in_a_fleet_refresh_keeps_workspace_http_off_the_live_rela
         }
         other => panic!("expected an E2EE_ONLY refusal, got {other:?}"),
     }
+}
+
+#[test]
+fn a_sign_in_reply_landing_after_sign_out_does_not_restore_the_session() {
+    let tmp = std::env::temp_dir().join(format!(
+        "troupe-connect-test-{}-{}",
+        std::process::id(),
+        crate::ids::uuid()
+    ));
+    crate::remote_hosts::override_test_file(Some(tmp.join("remote").join("client.json")));
+
+    let mut s = loaded();
+    s.troupe_connect_start_token_login(json!({ "githubToken": "ghp_x" }));
+    let login = s.troupe_connect.sent_control.last().expect("token-login sent").ask.clone();
+    s.troupe_connect_start_oauth_flow();
+    let poll_start = s.troupe_connect.sent_control.last().expect("poll start sent").ask.clone();
+
+    s.troupe_connect_sign_out();
+    assert!(!s.troupe_connect.model.loading, "sign-out ends the pending sign-in");
+
+    s.troupe_connect_control_replied(
+        login,
+        Ok(json!({ "sessionToken": "late_tok", "issuerPublicSpki": "spki" })),
+    );
+    assert!(s.troupe_connect.model.session.is_none());
+    s.troupe_connect_control_replied(
+        poll_start,
+        Ok(json!({ "pollId": "poll_late", "pollSecret": "sec", "startTicket": "tick" })),
+    );
+    assert!(s.troupe_connect.oauth_poll.is_none(), "no poll starts for a signed-out attempt");
+    assert!(s.troupe_connect.pending_open_url.is_none());
+    assert!(!tmp.join("remote").join("connect-session.json").exists());
+
+    // A sign-in started after sign-out still works.
+    s.troupe_connect_start_token_login(json!({ "githubToken": "ghp_y" }));
+    let login = s.troupe_connect.sent_control.last().expect("token-login sent").ask.clone();
+    s.troupe_connect_control_replied(
+        login,
+        Ok(json!({ "sessionToken": "fresh_tok", "issuerPublicSpki": "spki" })),
+    );
+    assert_eq!(
+        s.troupe_connect.model.session.as_ref().map(|x| x.session_token.as_str()),
+        Some("fresh_tok")
+    );
+
+    crate::remote_hosts::override_test_file(None);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn an_oauth_poll_from_before_an_issuer_change_does_not_sign_in() {
+    let mut s = loaded();
+    s.now = 10.0;
+    let mut poll = oauth_poll_at(10.0, 130.0);
+    poll.generation = s.troupe_connect.model.sign_in_generation;
+    poll.in_flight = true;
+    s.troupe_connect.oauth_poll = Some(poll);
+    s.troupe_connect.model.set_connect_url("https://self.example.com");
+
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::CheckOAuthPoll { poll_id: "poll_slow".into() },
+        Ok(json!({ "status": "authenticated", "sessionToken": "late_tok" })),
+    );
+    assert!(s.troupe_connect.model.session.is_none());
+    assert!(s.troupe_connect.oauth_poll.is_none());
+}
+
+#[test]
+fn a_web_oauth_redirect_is_accepted_only_from_the_remembered_issuer() {
+    let tmp = std::env::temp_dir().join(format!(
+        "troupe-connect-test-{}-{}",
+        std::process::id(),
+        crate::ids::uuid()
+    ));
+    crate::remote_hosts::override_test_file(Some(tmp.join("remote").join("client.json")));
+
+    // Sign-in started against self.example.com; the fragment names another server.
+    let mut s = crate::State::default();
+    let cleaned = s.troupe_connect_boot_with(
+        "#/c/chat-1&connect_session=tok_evil&connect_url=https%3A%2F%2Fevil.example.com",
+        Some("https://self.example.com"),
+    );
+    assert_eq!(cleaned, "#/c/chat-1", "the token is stripped from the URL either way");
+    assert!(s.troupe_connect.model.session.is_none());
+    assert_eq!(
+        s.troupe_connect.model.error.as_deref(),
+        Some(model::connect::OAUTH_ISSUER_MISMATCH_MESSAGE)
+    );
+    assert!(!tmp.join("remote").join("connect-session.json").exists());
+
+    // The same redirect from the remembered issuer signs in there.
+    let mut s = crate::State::default();
+    s.troupe_connect_boot_with(
+        "#connect_session=tok_ok&connect_url=https%3A%2F%2Fself.example.com",
+        Some("https://self.example.com"),
+    );
+    let session = s.troupe_connect.model.session.as_ref().expect("signed in");
+    assert_eq!(session.session_token, "tok_ok");
+    assert_eq!(session.connect_url, "https://self.example.com");
+    assert!(s.troupe_connect.model.error.is_none());
+
+    crate::remote_hosts::override_test_file(None);
+    let _ = std::fs::remove_dir_all(&tmp);
 }

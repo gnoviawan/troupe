@@ -321,6 +321,9 @@ impl State {
                 Some(json!({})),
             );
         }
+        // A token-login or OAuth reply still in flight belongs to the signed-out attempt.
+        self.troupe_connect.model.bump_sign_in_generation();
+        self.troupe_connect.model.loading = false;
         self.troupe_connect_clear_session_state();
         self.troupe_connect.model.clear_error();
     }
@@ -550,8 +553,15 @@ impl State {
                     Err(_) => {}
                 }
             }
-            ConnectControlAsk::TokenLogin { connect_url } => {
+            ConnectControlAsk::TokenLogin {
+                connect_url,
+                generation,
+            } => {
                 if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
+                    return;
+                }
+                if generation != self.troupe_connect.model.sign_in_generation {
+                    log::info!("[troupe-connect] dropped a token-login reply from before sign-out");
                     return;
                 }
                 self.troupe_connect.model.loading = false;
@@ -591,8 +601,15 @@ impl State {
                     );
                 }
             }
-            ConnectControlAsk::StartOAuthPoll { connect_url } => {
+            ConnectControlAsk::StartOAuthPoll {
+                connect_url,
+                generation,
+            } => {
                 if normalize_connect_url(&connect_url) != self.troupe_connect.model.connect_url {
+                    return;
+                }
+                if generation != self.troupe_connect.model.sign_in_generation {
+                    log::info!("[troupe-connect] dropped an OAuth poll start from before sign-out");
                     return;
                 }
                 self.troupe_connect.model.loading = false;
@@ -630,6 +647,7 @@ impl State {
                             expires_at: self.now + server_ttl_s,
                             next_poll_at: self.now + OAUTH_POLL_INTERVAL_S,
                             in_flight: false,
+                            generation,
                         });
                     }
                     Err(err) => self.troupe_connect.model.record_failure(
@@ -644,6 +662,11 @@ impl State {
                     return;
                 };
                 if active.poll_id != poll_id {
+                    return;
+                }
+                if active.generation != self.troupe_connect.model.sign_in_generation {
+                    log::info!("[troupe-connect] dropped an OAuth poll reply from an older sign-in");
+                    self.troupe_connect.oauth_poll = None;
                     return;
                 }
                 if active.expired(self.now) {

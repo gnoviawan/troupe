@@ -141,6 +141,9 @@ pub struct TroupeConnectModel {
     pub composer_target_host_id: Option<String>,
     pub composer_target_repo: Option<ConnectRemoteRepo>,
     pub advanced_open: bool,
+    /// Sign-in generation: sign-out and an issuer change bump it, and a sign-in reply sent
+    /// under an older generation is dropped instead of restoring the session.
+    pub sign_in_generation: u64,
 }
 
 impl Default for TroupeConnectModel {
@@ -162,6 +165,7 @@ impl Default for TroupeConnectModel {
             composer_target_host_id: None,
             composer_target_repo: None,
             advanced_open: false,
+            sign_in_generation: 0,
         }
     }
 }
@@ -209,17 +213,46 @@ pub fn human_fleet_status(host: &FleetHostRecord, is_http_origin: bool) -> &'sta
     }
 }
 
-/// Consume `connect_session` (and optional `connect_url`) from a URL fragment,
-/// returning `((session_token, normalized_connect_url), cleaned_hash)`.
+/// Retryable sign-in error shown when the OAuth redirect names another issuer than the one the
+/// sign-in started with (`consumeConnectSessionFragment` rejects it the same way).
+pub const OAUTH_ISSUER_MISMATCH_MESSAGE: &str =
+    "Sign-in came back from a different Troupe Connect server than the one it started with. Sign in again.";
+
+/// What a launch fragment carried for Troupe Connect web sign-in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectFragment {
+    /// No `connect_session` in the fragment.
+    None,
+    /// A session token issued by the trusted issuer.
+    Session {
+        session_token: String,
+        connect_url: String,
+    },
+    /// A session token whose `connect_url` is not the trusted issuer: discarded.
+    IssuerMismatch { fragment_url: String },
+}
+
+/// The issuer an OAuth redirect may come back from: the one remembered before navigating,
+/// else the saved session's, else the default (`consumeConnectSessionFragment`).
 #[must_use]
-pub fn take_connect_session_fragment(
-    hash: &str,
-    fallback_connect_url: &str,
-) -> (Option<(String, String)>, String) {
+pub fn trusted_oauth_issuer(remembered: Option<&str>, saved_session_url: Option<&str>) -> String {
+    normalize_connect_url(
+        remembered
+            .filter(|u| !u.trim().is_empty())
+            .or(saved_session_url)
+            .unwrap_or(DEFAULT_CONNECT_URL),
+    )
+}
+
+/// Consume `connect_session` (and optional `connect_url`) from a URL fragment, returning what
+/// it carried and the cleaned hash. The token is stripped from the hash either way; it is
+/// accepted only when the fragment names no issuer or names `trusted_issuer`.
+#[must_use]
+pub fn take_connect_session_fragment(hash: &str, trusted_issuer: &str) -> (ConnectFragment, String) {
     let prefixed = hash.starts_with('#');
     let body = hash.strip_prefix('#').unwrap_or(hash);
     if !body.contains("connect_session=") {
-        return (None, hash.to_owned());
+        return (ConnectFragment::None, hash.to_owned());
     }
     let mut token = None;
     let mut connect_url = None;
@@ -248,14 +281,25 @@ pub fn take_connect_session_fragment(
         }
     }
     let Some(token) = token else {
-        return (None, hash.to_owned());
+        return (ConnectFragment::None, hash.to_owned());
     };
-    let resolved_url = connect_url.unwrap_or_else(|| normalize_connect_url(fallback_connect_url));
     let mut cleaned = kept.join("&");
     if prefixed && !cleaned.is_empty() {
         cleaned.insert(0, '#');
     }
-    (Some((token, resolved_url)), cleaned)
+    let trusted = normalize_connect_url(trusted_issuer);
+    if let Some(fragment_url) = connect_url
+        && fragment_url != trusted
+    {
+        return (ConnectFragment::IssuerMismatch { fragment_url }, cleaned);
+    }
+    (
+        ConnectFragment::Session {
+            session_token: token,
+            connect_url: trusted,
+        },
+        cleaned,
+    )
 }
 
 fn percent_decode_lossy(raw: &str) -> String {
@@ -346,6 +390,7 @@ impl TroupeConnectModel {
         let changed = normalized != self.connect_url;
         self.connect_url = normalized.clone();
         if changed {
+            self.bump_sign_in_generation();
             self.composer_target_host_id = None;
             self.composer_target_repo = None;
             if self
@@ -362,6 +407,11 @@ impl TroupeConnectModel {
         if let Some(session) = &mut self.session {
             session.connect_url = normalized;
         }
+    }
+
+    /// Invalidates sign-in replies still in flight (sign-out, issuer change).
+    pub fn bump_sign_in_generation(&mut self) {
+        self.sign_in_generation = self.sign_in_generation.wrapping_add(1);
     }
 
     pub fn apply_fleet(

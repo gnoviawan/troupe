@@ -68,13 +68,18 @@ fn copy_labels_and_quota_error_match_react_1_to_1() {
     offline.online = false;
     assert_eq!(human_fleet_status(&offline, true), "Offline");
 
+    // The fragment's issuer matches the one remembered before the redirect: accepted.
+    let remembered = trusted_oauth_issuer(Some("https://self.example.com/"), None);
     let (parsed, cleaned) = take_connect_session_fragment(
         "#/c/chat-1&connect_session=tok%20123&connect_url=https%3A%2F%2Fself.example.com%2F",
-        DEFAULT_CONNECT_URL,
+        &remembered,
     );
     assert_eq!(
         parsed,
-        Some(("tok 123".into(), "https://self.example.com".into()))
+        ConnectFragment::Session {
+            session_token: "tok 123".into(),
+            connect_url: "https://self.example.com".into(),
+        }
     );
     assert_eq!(cleaned, "#/c/chat-1");
 
@@ -198,4 +203,52 @@ fn merges_connect_and_local_github_repos_and_detects_cloned_paths() {
     let paths = vec![Some("/Users/dev/Troupe/gnoviawan/troupe".to_owned())];
     assert!(is_repo_registered("gnoviawan/troupe", &paths));
     assert!(!is_repo_registered("octocat/hello-world", &paths));
+}
+
+#[test]
+fn a_fragment_naming_another_issuer_is_discarded_and_still_stripped() {
+    // Nothing remembered and no saved session: only the default issuer is trusted.
+    let trusted = trusted_oauth_issuer(None, None);
+    assert_eq!(trusted, DEFAULT_CONNECT_URL);
+    let (parsed, cleaned) = take_connect_session_fragment(
+        "#/c/chat-1&connect_session=tok_evil&connect_url=https%3A%2F%2Fevil.example.com",
+        &trusted,
+    );
+    assert_eq!(
+        parsed,
+        ConnectFragment::IssuerMismatch {
+            fragment_url: "https://evil.example.com".into()
+        }
+    );
+    assert_eq!(cleaned, "#/c/chat-1", "the token never stays in the URL bar");
+
+    // The remembered issuer wins over the saved session's, so a saved session's issuer does
+    // not admit a redirect when sign-in started against another server.
+    let trusted = trusted_oauth_issuer(Some("https://self.example.com"), Some(DEFAULT_CONNECT_URL));
+    let (parsed, _) = take_connect_session_fragment(
+        "#connect_session=tok&connect_url=https%3A%2F%2Fconnect.usetroupe.dev",
+        &trusted,
+    );
+    assert!(matches!(parsed, ConnectFragment::IssuerMismatch { .. }));
+
+    // A fragment without `connect_url` signs in to the trusted issuer, never another one.
+    let (parsed, cleaned) = take_connect_session_fragment("#connect_session=tok", &trusted);
+    assert_eq!(
+        parsed,
+        ConnectFragment::Session {
+            session_token: "tok".into(),
+            connect_url: "https://self.example.com".into(),
+        }
+    );
+    assert_eq!(cleaned, "");
+}
+
+#[test]
+fn an_issuer_change_bumps_the_sign_in_generation() {
+    let mut model = TroupeConnectModel::default();
+    let start = model.sign_in_generation;
+    model.set_connect_url(DEFAULT_CONNECT_URL);
+    assert_eq!(model.sign_in_generation, start, "same issuer keeps the generation");
+    model.set_connect_url("https://self.example.com");
+    assert_eq!(model.sign_in_generation, start + 1);
 }
