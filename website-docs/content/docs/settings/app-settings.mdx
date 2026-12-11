@@ -99,9 +99,26 @@ Change any shortcut in the list. See [Keyboard shortcuts](/docs/settings/keyboar
 
 ## Experimental
 
-The **Experimental** page has early clients and features you can try on this device. When your Troupe build offers none, the page shows **Nothing to try yet**.
+The **Experimental** page has early clients and features you can try on this device. Rune is a new client that is still being built. The **Clients** group lets you try it. The choice applies to this device only, so other devices keep their own client. When your Troupe build offers nothing to try, the page shows **Nothing to try yet**.
 
-In the browser version, when the server serves the Rune web client, the **Clients** group has **Try the Rune client**. Rune is a new client that is still being built. Select **Try** to open it on this device. To come back, open **Settings** > **About** in Rune and select **Switch back**, or run **Switch back to the classic client** from the command palette. The choice applies to this device only, so other devices keep their own client.
+### Use Rune in the desktop app
+
+**Use Rune on this computer** opens the Rune desktop app instead of this app. It shows on macOS, and on Windows and Linux on x64 computers.
+
+1. Select **Use Rune**.
+2. Select **Switch to Rune**. The dialog says whether running terminal sessions close and working chats stop.
+
+Troupe downloads Rune if it is not installed yet, closes, and opens Rune with the same projects and chats. The button reads **Installing Rune…** during the download. If the download or the switch fails, Troupe stays open and shows **Could not switch to Rune** with the reason. Rune comes from the nightly release, also when you use the stable channel, and Troupe downloads newer Rune builds in the background.
+
+From then on, Troupe opens Rune when it starts. To come back, open **Settings** > **About** in Rune and select **Switch back**. On macOS, **Switch back to the classic app** is also in the app menu. Rune closes and the classic app opens, now and on later starts.
+
+To open the classic app once and keep Rune as the choice, start Troupe with `--classic`, or hold `Shift` as it starts on macOS or Windows.
+
+If Rune stops twice in a row as it opens, Troupe opens the classic app and shows **Rune failed to start**. If Rune's files are gone, it shows **Rune is not installed**. In both cases this computer goes back to the classic app. Select **Use Rune** to try again.
+
+### Try Rune in the browser version
+
+When the server serves the Rune web client, the **Clients** group has **Try the Rune client**. Select **Try** to open Rune in this browser. To come back, open **Settings** > **Experimental** or **Settings** > **About** in Rune and select **Switch back**, or run **Switch back to the classic client** from the command palette.
 
 ## About
 
