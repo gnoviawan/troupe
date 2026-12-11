@@ -82,6 +82,9 @@ fn the_notes_buttons_show_the_open_chats_note_count_and_its_cards_name_the_autho
     use model::notes::{NoteColor, NoteKind, ThreadNote};
     use serde_json::Value;
     let mut s = crate::tests::showing_alpha();
+    // The layout read (call 1) must be answered too: without it the layout store stays idle and
+    // the tool strip's press cannot open the side panel (`mutate` is inert until it is ready).
+    s.apply(crate::tests::read_reply(1, Value::Null));
     s.apply(crate::tests::read_reply(8, Value::Null));
     s.apply(crate::tests::read_reply(9, Value::Null));
     assert!(s.workspace.ready, "alpha's workspace shows");
