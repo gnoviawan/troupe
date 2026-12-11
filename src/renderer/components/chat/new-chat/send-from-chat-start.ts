@@ -14,6 +14,7 @@ import { serverAdmitsRemoteWrites } from '@/lib/tauri-runtime'
 import {
   handoffLaunchToComputer,
   launchBaseBranch,
+  paneInVisibleTree,
   provisionSelectedComposerRepo,
   resolveDifferentTargetHostId
 } from '@/lib/troupe-connect/launch-handoff'
@@ -160,9 +161,10 @@ export function sendFromChatStart(args: {
     const session = state.sessions[sessionId]
     const configId = session ? chatConfigId(state, session) : null
     if (differentHostId) {
+      // A `resource_link` is a host-local file mention: the handoff carries
+      // text only, so it would arrive as a bare filename. Refuse like a file.
       const hasAttachments =
-        blocks.some((b) => b.type !== 'text' && b.type !== 'resource_link') ||
-        displayBlocks.some((b) => b.type !== 'text')
+        blocks.some((b) => b.type !== 'text') || displayBlocks.some((b) => b.type !== 'text')
       const handedOff = handoffLaunchToComputer({
         targetHostId: differentHostId,
         baseBranch: launchBaseBranch(targetRepo, pick?.baseBranch ?? null),
@@ -193,17 +195,20 @@ export function sendFromChatStart(args: {
           return 'blocked'
         }
         if (!reply) return 'blocked'
+        // Provisioning switched to the target's project; the chat's pane may
+        // belong to the previous tree.
+        const launchPaneId = paneInVisibleTree(paneId)
         const { started } = launchChat({
           configId,
           projectId: reply.projectId,
-          surface: { kind: 'pane', paneId },
+          surface: { kind: 'pane', paneId: launchPaneId },
           checkout: { launchCwd: reply.projectPath },
           newWorktree: makeWorktree ? { projectRoot: reply.projectPath, baseBranch } : undefined,
           placeholder: { ...shown, initialUserBlocks: displayBlocks },
           onOpened: (id) =>
-            useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, paneId),
+            useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, launchPaneId),
           onRollback: (id) =>
-            useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, paneId),
+            useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, launchPaneId),
           beforeStart: async () => ({
             blocks,
             pending: hasPendingLauncherOptions(pending) ? pending : null

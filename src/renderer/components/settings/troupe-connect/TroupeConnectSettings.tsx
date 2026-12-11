@@ -85,7 +85,18 @@ export function TroupeConnectSettings(): React.JSX.Element {
       return
     }
     if (typeof window !== 'undefined') {
-      window.location.assign(buildGithubOAuthStartUrl(connectUrl))
+      let startUrl: string
+      try {
+        startUrl = buildGithubOAuthStartUrl(connectUrl)
+      } catch (err) {
+        // The issuer could not be kept across the redirect: stay here and say so.
+        useTroupeConnectStore.setState({
+          error: err instanceof Error ? err.message : String(err),
+          quotaExceeded: null
+        })
+        return
+      }
+      window.location.assign(startUrl)
     }
   }
 

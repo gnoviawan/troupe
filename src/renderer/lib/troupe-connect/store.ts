@@ -49,6 +49,19 @@ import {
 const CROSS_HOST_LAUNCH_KEY = 'troupe.connect.pendingLaunch.v1'
 
 let authGeneration = 0
+/** Start order of `refresh()` calls. */
+let refreshSeq = 0
+/**
+ * Refreshes started before this are stale: a newer refresh published, or a
+ * fleet mutation made what they read out of date. Independent of auth
+ * generation, which only moves on sign-in, sign-out and server changes.
+ */
+let refreshFloor = 0
+
+/** Make every in-flight refresh stale (its fleet read predates a mutation). */
+function invalidateInFlightRefreshes(): void {
+  refreshFloor = refreshSeq + 1
+}
 
 export interface CrossHostLaunchIntent {
   targetHostId: string
@@ -182,6 +195,18 @@ function extractErrorState(err: unknown): {
   return { error: msg, quotaExceeded: null }
 }
 
+/**
+ * A sign-in succeeded only if its session is still the store's once the
+ * follow-up refresh returns: sign-out, a server change or a refused refresh
+ * during it took the session away.
+ */
+function ownsSession(gen: number, session: ConnectPersistedSession): boolean {
+  return (
+    gen === authGeneration &&
+    useTroupeConnectStore.getState().session?.sessionToken === session.sessionToken
+  )
+}
+
 export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   initialized: false,
   loading: false,
@@ -245,6 +270,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
 
   refresh: async () => {
     const gen = authGeneration
+    const seq = ++refreshSeq
     const storeSessionAtStart = get().session
     const session = storeSessionAtStart ?? loadPersistedConnectSession()
     const tokenAtStart = storeSessionAtStart
@@ -253,6 +279,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     const hadStoreSessionAtStart = storeSessionAtStart !== null
     const isStale = (): boolean => {
       if (gen !== authGeneration) return true
+      if (seq < refreshFloor) return true
       const currentToken = get().session?.sessionToken ?? null
       if (hadStoreSessionAtStart) return currentToken !== tokenAtStart
       return currentToken !== null && currentToken !== tokenAtStart
@@ -342,6 +369,8 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         : currentTargetHostId
     const nextComposerTargetRepo = unauthorized ? null : get().composerTargetRepo
 
+    // This is now the newest published fleet; older in-flight reads are stale.
+    refreshFloor = Math.max(refreshFloor, seq)
     set({
       loading: false,
       meta,
@@ -367,7 +396,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       }
       set({ session, entitlement, loading: false })
       await get().refresh()
-      return true
+      return ownsSession(gen, session)
     } catch (err) {
       if (gen === authGeneration) {
         set({ loading: false, ...extractErrorState(err) })
@@ -397,7 +426,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       }
       set({ session, entitlement, loading: false })
       await get().refresh()
-      return true
+      return ownsSession(gen, session)
     } catch (err) {
       if (gen === authGeneration) {
         set({ loading: false, ...extractErrorState(err) })
@@ -408,18 +437,22 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
 
   signOut: async () => {
     ++authGeneration
+    // The account's repositories leave the Composer picker now; the refresh
+    // below brings back the ones the active host provides on its own.
     set({
       loading: false,
       session: null,
       entitlement: null,
       fleetHosts: [],
       pendingRequests: [],
+      githubRepos: [],
       quotaExceeded: null,
       error: null,
       composerTargetHostId: null,
       composerTargetRepo: null
     })
     await signOutFromConnect()
+    await get().refresh()
   },
 
   linkCurrentHost: async (options) => {
@@ -487,6 +520,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     if (!session) return
     try {
       await deleteConnectFleetHost(session, hostId)
+      invalidateInFlightRefreshes()
       const nextHosts = get().fleetHosts.filter((h) => h.hostId !== hostId)
       const currentTarget = get().composerTargetHostId
       set({

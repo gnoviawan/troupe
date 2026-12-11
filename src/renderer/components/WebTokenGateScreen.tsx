@@ -14,7 +14,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { logFrontendError } from '@/lib/log-api'
-import { buildGithubOAuthStartUrl, fetchConnectMeta } from '@/lib/troupe-connect/client'
+import {
+  buildGithubOAuthStartUrl,
+  ConnectApiError,
+  fetchConnectMeta
+} from '@/lib/troupe-connect/client'
 import { isHostedWebClient } from '@/lib/troupe-connect/hosted-mode'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { satisfyWebAuthWithConnect, submitWebAuthToken, useWebAuthGate } from '@/lib/web-auth-gate'
@@ -52,7 +56,11 @@ export function WebTokenGateScreen(): React.JSX.Element {
         message: err instanceof Error ? err.message : String(err),
         source: 'WebTokenGateScreen.connect'
       })
-      setError('Could not reach Troupe Connect. Try again.')
+      setError(
+        err instanceof ConnectApiError && err.code === 'OAUTH_ORIGIN_UNAVAILABLE'
+          ? err.message
+          : 'Could not reach Troupe Connect. Try again.'
+      )
     } finally {
       setConnectBusy(false)
     }

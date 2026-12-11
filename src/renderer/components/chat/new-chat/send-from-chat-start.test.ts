@@ -285,6 +285,20 @@ describe('sendFromChatStart', () => {
     expect(toastError).toHaveBeenCalledWith('Pick a base branch for the new worktree.')
   })
 
+  it('refuses a cross-computer handoff that would drop a file mention, keeping the draft', () => {
+    useTroupeConnectStore.setState({ composerTargetHostId: 'host-b' } as never)
+    const mention: ContentBlock[] = [
+      { type: 'text', text: 'read (notes.md)' },
+      { type: 'resource_link', uri: 'file:///work/notes.md', name: 'notes.md' }
+    ]
+    const result = sendFromChatStart({ sessionId: 's1', blocks: mention, displayBlocks: display })
+    expect(result).toBe('blocked')
+    expect(toastError).toHaveBeenCalledWith(
+      'Switch to the destination computer before attaching local files so attachments are not lost.'
+    )
+    expect(globalThis.sessionStorage?.getItem('troupe.connect.pendingLaunch.v1') ?? null).toBeNull()
+  })
+
   describe('with a GitHub target repository', () => {
     const repo = {
       fullName: 'acme/other',

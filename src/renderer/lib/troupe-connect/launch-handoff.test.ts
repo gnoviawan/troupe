@@ -15,7 +15,9 @@ vi.mock('./host-calls', async (importOriginal) => ({
   ensureGithubRepoOnActiveHost: ensureRepo
 }))
 
+import { projectSwitch } from '@/lib/project-switch/coordinator'
 import { useProjectStore } from '@/stores/project-store'
+import { useWorkspaceStore } from '@/stores/workspace-store'
 import {
   consumeConnectSessionFragment,
   hasConnectSession,
@@ -25,6 +27,7 @@ import {
 import {
   handoffLaunchToComputer,
   launchBaseBranch,
+  paneInVisibleTree,
   provisionSelectedComposerRepo,
   resolveLaunchProject
 } from './launch-handoff'
@@ -157,6 +160,61 @@ describe('launch branch and project resolution', () => {
     expect(ensureRepo).toHaveBeenCalledWith(
       expect.objectContaining({ repoFullName: 'acme/other', baseBranch: 'main' })
     )
+  })
+
+  it('keeps a repository the user picked while the previous one downloaded', async () => {
+    useProjectStore.setState({ projects: [{ id: 'pb', name: 'other', path: '/b' }] } as never)
+    useTroupeConnectStore.setState({ composerTargetRepo: repo })
+    const newer = { ...repo, fullName: 'acme/third', name: 'third' }
+    ensureRepo.mockImplementationOnce(async () => {
+      useTroupeConnectStore.getState().setComposerTargetRepo(newer)
+      return { projectId: 'pb', projectPath: '/b', cloned: true }
+    })
+
+    await provisionSelectedComposerRepo()
+
+    expect(useTroupeConnectStore.getState().composerTargetRepo).toBe(newer)
+  })
+
+  it('consumes the selection it downloaded', async () => {
+    useProjectStore.setState({ projects: [{ id: 'pb', name: 'other', path: '/b' }] } as never)
+    useTroupeConnectStore.setState({ composerTargetRepo: repo })
+    ensureRepo.mockResolvedValueOnce({ projectId: 'pb', projectPath: '/b', cloned: true })
+
+    await provisionSelectedComposerRepo()
+
+    expect(useTroupeConnectStore.getState().composerTargetRepo).toBeNull()
+  })
+
+  it("returns only once the target project's workspace tree is on screen", async () => {
+    vi.spyOn(projectSwitch, 'isBound').mockReturnValue(true)
+    useWorkspaceStore.setState({ activeProjectId: 'pa' } as never)
+    useProjectStore.setState({
+      activeProjectId: 'pa',
+      projects: [{ id: 'pb', name: 'other', path: '/b' }]
+    } as never)
+    useTroupeConnectStore.setState({ composerTargetRepo: repo })
+    ensureRepo.mockResolvedValueOnce({ projectId: 'pb', projectPath: '/b', cloned: true })
+
+    let done = false
+    const pending = provisionSelectedComposerRepo().then(() => {
+      done = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(done).toBe(false)
+
+    useWorkspaceStore.setState({ activeProjectId: 'pb' } as never)
+    await pending
+    expect(done).toBe(true)
+  })
+
+  it('resolves a pane captured before a project switch against the new tree', () => {
+    useWorkspaceStore.setState({
+      root: { type: 'leaf', id: 'pane-b', tabs: [], activeTabId: null }
+    } as never)
+    expect(paneInVisibleTree('pane-a')).toBeUndefined()
+    expect(paneInVisibleTree('pane-b')).toBe('pane-b')
+    expect(paneInVisibleTree(undefined)).toBeUndefined()
   })
 
   it('takes the project ID and path from the same project', () => {

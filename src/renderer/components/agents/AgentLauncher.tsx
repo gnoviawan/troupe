@@ -24,6 +24,7 @@ import {
 import { type LauncherTarget, useLauncherPlace } from '@/components/agents/launcher/launcher-target'
 import { LauncherOverlayChrome } from '@/components/agents/launcher/overlay-chrome'
 import {
+  launchIsolationForProject,
   persistedIsolationMode,
   prepareLaunchWorktree
 } from '@/components/agents/launcher/prepare-launch-worktree'
@@ -126,6 +127,7 @@ import {
 } from '@/lib/agents/supported-acp-agents'
 import { dialogApi, persistenceApi } from '@/lib/api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { fileMentionBlocks } from '@/lib/composer/retry-wire'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { logFrontendError } from '@/lib/log-api'
 import { replaceCommandTokensInline } from '@/lib/skill-tokens'
@@ -134,6 +136,7 @@ import { isTauriContext } from '@/lib/tauri-runtime'
 import {
   handoffLaunchToComputer,
   launchBaseBranch,
+  paneInVisibleTree,
   provisionSelectedComposerRepo,
   resolveDifferentTargetHostId
 } from '@/lib/troupe-connect/launch-handoff'
@@ -1328,7 +1331,9 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
         displayPromptText,
         contextBlocks: contexts?.blocks ?? [],
         configId: selectedConfig?.id ?? null,
-        hasAttachments: attachments.length > 0
+        // File mentions are host-local `resource_link`s; the handoff carries
+        // text only, so treat them like attachments and keep the draft.
+        hasAttachments: attachments.length > 0 || fileMentionBlocks(prompt).length > 0
       })
       if (handedOff) {
         launchDraftValueRef.current = ''
@@ -1396,8 +1401,13 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     })
     const preparedKeySnapshot = preparedKey
     const configSnapshot = selectedConfig
-    const paneSnapshot = paneId
-    const surfaceSnapshot = place.surface
+    // A target repository switched the project: the launcher's pane belongs
+    // to the previous tree, so resolve it against the tree now on screen.
+    const paneSnapshot = paneInVisibleTree(paneId)
+    const surfaceSnapshot: typeof place.surface =
+      place.surface.kind === 'pane'
+        ? { kind: 'pane', paneId: paneInVisibleTree(place.surface.paneId) }
+        : place.surface
     const quickLauncherSnapshot = surfaceSnapshot.kind === 'quick' ? quickLauncherOnScreen() : null
     const projectIdSnapshot = resolvedProjectId
     const projectRootSnapshot = resolvedLaunchCwd
@@ -1435,16 +1445,23 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     // (`launchChat`) so `git worktree add`'s stderr lines stream into the
     // in-timeline progress card while the checkout runs. The agent's cwd is
     // still the worktree path from the first turn.
-    const makeWorktree = isolationMode === 'worktree' && canUseWorktree
+    // A target repository moves the launch to another project, where the
+    // existing-worktree pick (scoped to the open project) does not apply.
+    const launchIsolation = launchIsolationForProject(
+      isolationMode,
+      activeProjectId,
+      projectIdSnapshot
+    )
+    const makeWorktree = launchIsolation === 'worktree' && canUseWorktree
     let checkout: LaunchCheckout = { launchCwd: projectRootSnapshot }
 
     // Existing worktree is a read: resolve it BEFORE the placeholder exists, so
     // a stale worktree toasts and returns with nothing to roll back.
-    if (isolationMode === 'existing') {
+    if (launchIsolation === 'existing') {
       try {
         checkout = await holdComposer(() =>
           prepareLaunchWorktree({
-            isolationMode,
+            isolationMode: launchIsolation,
             projectRoot: projectRootSnapshot,
             projectId: projectIdSnapshot,
             existingWorktreeId
@@ -1526,7 +1543,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     // Open the chat immediately; worktree prepare + ACP spawn/session/send
     // continue in the chat view.
     const claimedId =
-      preparedKeySnapshot != null && isolationMode === 'current'
+      preparedKeySnapshot != null && launchIsolation === 'current'
         ? useAcpStore.getState().claimPreparedChat(preparedKeySnapshot, projectIdSnapshot)
         : null
 

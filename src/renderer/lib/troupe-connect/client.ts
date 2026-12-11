@@ -6,6 +6,7 @@
 import type { EphemeralGithubCloneToken, Route } from '@shared/types/generated/protocol'
 import type { DeviceCredential } from '@/lib/device-credential'
 import { getJson, postJsonOnce } from '@/lib/ipc/http'
+import { logFrontendError } from '@/lib/log-api'
 import { randomUUID } from '@/lib/uuid'
 import { toBase64Url } from './e2ee-ws'
 import { readStoredConnectSession, writeStoredConnectSession } from './session-cache'
@@ -257,6 +258,8 @@ async function connectFetchJson<T>(
     }
   })
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
+  // An abort while reading the body must not pass for an empty reply.
+  init.signal?.throwIfAborted()
   if (!res.ok) {
     throw new ConnectApiError(
       typeof body.error === 'string' ? body.error : `HTTP ${res.status}`,
@@ -280,10 +283,29 @@ export function buildGithubOAuthStartUrl(
   pollTicket?: string
 ): string {
   const base = normalizeConnectServerUrl(connectUrl)
+  let retained = false
   try {
-    globalThis.sessionStorage?.setItem(OAUTH_ORIGIN_STORAGE_KEY, base)
+    const storage = globalThis.sessionStorage
+    if (storage) {
+      storage.setItem(OAUTH_ORIGIN_STORAGE_KEY, base)
+      retained = storage.getItem(OAUTH_ORIGIN_STORAGE_KEY) === base
+    }
   } catch {
-    // Ignore sessionStorage errors
+    retained = false
+  }
+  // The redirect callback trusts only the stored issuer, else the saved
+  // session's, else the default (`consumeConnectSessionFragment`), never the
+  // fragment alone. A desktop poll sign-in has no callback to trust.
+  if (!retained && !pollTicket) {
+    const callbackIssuer = normalizeConnectServerUrl(
+      loadPersistedConnectSession()?.connectUrl ?? DEFAULT_CONNECT_URL
+    )
+    if (callbackIssuer !== base) {
+      throw new ConnectApiError(
+        `This browser blocked session storage, so sign-in to ${base} could not finish. Allow site storage and try again.`,
+        'OAUTH_ORIGIN_UNAVAILABLE'
+      )
+    }
   }
   const back = redirectUri ?? (typeof location !== 'undefined' ? location.href : '')
   const url = new URL('/v1/auth/github/start', base)
@@ -292,22 +314,37 @@ export function buildGithubOAuthStartUrl(
   return url.toString()
 }
 
-export async function startDesktopGithubSignInPoll(connectUrl: string): Promise<{
+export async function startDesktopGithubSignInPoll(
+  connectUrl: string,
+  setupTimeoutMs = 15_000
+): Promise<{
   pollId: string
   pollSecret: string
   startUrl: string
   expiresAtMs: number
 }> {
   const normalizedUrl = normalizeConnectServerUrl(connectUrl)
-  const created = await connectFetchJson<{
+  // A stalled setup would leave the sign-in button disabled with no browser
+  // opened; the deadline covers the request and reading its body.
+  const signal = AbortSignal.timeout(setupTimeoutMs)
+  let created: {
     pollId: string
     pollSecret: string
     startTicket: string
     expiresAtMs: number
-  }>(normalizedUrl, '/v1/auth/poll', {
-    method: 'POST',
-    body: '{}'
-  })
+  }
+  try {
+    created = await connectFetchJson(normalizedUrl, '/v1/auth/poll', {
+      method: 'POST',
+      body: '{}',
+      signal
+    })
+  } catch (err) {
+    if (signal.aborted && !(err instanceof ConnectApiError)) {
+      throw new ConnectApiError('Troupe Connect did not answer. Try again.', 'OAUTH_SETUP_TIMEOUT')
+    }
+    throw err
+  }
   const startUrl = buildGithubOAuthStartUrl(normalizedUrl, undefined, created.startTicket)
   return {
     pollId: created.pollId,
@@ -422,8 +459,20 @@ export async function signOutFromConnect(): Promise<void> {
       { method: 'POST', body: '{}' },
       session.sessionToken
     )
-  } catch {
-    // Ignore network errors during logout
+  } catch (err) {
+    // Local sign-out already happened; record the server-side failure without
+    // the token or the response body.
+    const reason =
+      err instanceof ConnectApiError
+        ? `${err.code}${err.status !== undefined ? ` (HTTP ${err.status})` : ''}`
+        : err instanceof Error
+          ? err.name
+          : 'unknown error'
+    void logFrontendError({
+      level: 'warn',
+      source: 'troupe-connect.signOut',
+      message: `Troupe Connect logout request to ${session.connectUrl} failed: ${reason}`
+    })
   }
 }
 

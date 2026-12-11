@@ -20,8 +20,10 @@ import { toast } from 'sonner'
 import type { ContentBlock } from '@/lib/acp-api'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
+import { projectSwitch } from '@/lib/project-switch/coordinator'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { useProjectStore } from '@/stores/project-store'
+import { findPaneById, useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import { mintRepoCloneToken } from './client'
 import { ensureGithubRepoOnActiveHost } from './host-calls'
@@ -103,6 +105,48 @@ async function waitForProjectListed(projectId: string, timeoutMs = 2000): Promis
 }
 
 /**
+ * Waits until the workspace shows `projectId`'s tree. Selecting a project only
+ * records the intent; the tree commits later, and a launch that opens its chat
+ * tab before then would target the previous project's panes. Resolves `false`
+ * on timeout, or when the selection moves elsewhere (another pick, a rollback).
+ */
+export async function waitForVisibleProject(
+  projectId: string,
+  timeoutMs = 10_000
+): Promise<boolean> {
+  const visible = (): boolean => useWorkspaceStore.getState().activeProjectId === projectId
+  if (visible()) return true
+  // No mounted workspace: nothing will commit a tree, so there is nothing to wait for.
+  if (!projectSwitch.isBound()) return false
+  return new Promise((resolve) => {
+    const finish = (result: boolean): void => {
+      clearTimeout(timer)
+      unsubWorkspace()
+      unsubProject()
+      resolve(result)
+    }
+    const unsubWorkspace = useWorkspaceStore.subscribe(() => {
+      if (visible()) finish(true)
+    })
+    const unsubProject = useProjectStore.subscribe((state) => {
+      if (state.activeProjectId !== projectId) finish(false)
+    })
+    const timer = setTimeout(() => finish(false), timeoutMs)
+  })
+}
+
+/**
+ * The pane a launch opens its chat in, resolved against the tree that is on
+ * screen now: a pane captured before a project switch is gone from the new
+ * tree, so the launch falls back to that tree's active pane.
+ */
+export function paneInVisibleTree(paneId: string | undefined): string | undefined {
+  if (!paneId) return undefined
+  const pane = findPaneById(useWorkspaceStore.getState().root, paneId)
+  return pane?.type === 'leaf' ? paneId : undefined
+}
+
+/**
  * Provisions a GitHub repo on the active host (`~/Troupe/<owner>/<repo>`),
  * minting a 1-hour single-repo ephemeral GitHub clone token if signed into
  * Troupe Connect. Selects the registered project in `useProjectStore`.
@@ -141,6 +185,9 @@ export async function provisionGithubRepoForLaunch(input: {
 
   await waitForProjectListed(reply.projectId)
   useProjectStore.getState().selectProject(reply.projectId)
+  if (!(await waitForVisibleProject(reply.projectId)) && projectSwitch.isBound()) {
+    log('warn', `Workspace for project ${reply.projectId} did not open before the launch`)
+  }
   log(
     'info',
     `Repository ${input.repoFullName} ready as project ${reply.projectId} (cloned=${reply.cloned})`
@@ -153,13 +200,16 @@ export async function provisionGithubRepoForLaunch(input: {
  * clearing the selection once the project is registered.
  */
 export async function provisionSelectedComposerRepo(): Promise<EnsureGithubRepoReply | null> {
-  const { composerTargetRepo, setComposerTargetRepo } = useTroupeConnectStore.getState()
+  const { composerTargetRepo } = useTroupeConnectStore.getState()
   if (!composerTargetRepo) return null
   const reply = await provisionGithubRepoForLaunch({
     repoFullName: composerTargetRepo.fullName,
     baseBranch: launchBaseBranch(composerTargetRepo, null)
   })
-  setComposerTargetRepo(null)
+  // The picker stays usable while the repository downloads: consume only the
+  // selection this launch used, never one the user made meanwhile.
+  const store = useTroupeConnectStore.getState()
+  if (store.composerTargetRepo === composerTargetRepo) store.setComposerTargetRepo(null)
   return reply
 }
 
