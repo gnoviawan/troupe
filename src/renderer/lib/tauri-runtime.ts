@@ -60,18 +60,21 @@ type HealthBody = {
   standaloneServer?: unknown
   remotePolicy?: unknown
 }
-let serverCapability: ServerCapabilityState = {
-  admitted: false,
-  caseInsensitivePaths: true,
-  standaloneServer: false,
-  // No trustworthy /health answer yet. This is not a confirmed Off policy;
-  // callers that fail closed must preserve user choices until resolution.
-  remotePolicy: 'unresolved',
-  inFlight: false,
-  resolved: false,
-  retryTimer: null,
-  retryCount: 0
+function unresolvedServerCapability(): ServerCapabilityState {
+  return {
+    admitted: false,
+    caseInsensitivePaths: true,
+    standaloneServer: false,
+    // No trustworthy /health answer yet. This is not a confirmed Off policy;
+    // callers that fail closed must preserve user choices until resolution.
+    remotePolicy: 'unresolved',
+    inFlight: false,
+    resolved: false,
+    retryTimer: null,
+    retryCount: 0
+  }
 }
+let serverCapability: ServerCapabilityState = unresolvedServerCapability()
 const serverCapabilitySubscribers = new Set<() => void>()
 let capabilityProbeGeneration = 0
 
@@ -141,13 +144,8 @@ export function refreshServerCapability(): void {
   if (isTauriContext()) return
   ++capabilityProbeGeneration
   clearRetryTimer()
-  serverCapability = {
-    ...serverCapability,
-    inFlight: false,
-    resolved: false,
-    retryTimer: null,
-    retryCount: 0
-  }
+  // Every field describes the previous host; none may survive a route change.
+  serverCapability = unresolvedServerCapability()
   primeServerCapability()
 }
 
