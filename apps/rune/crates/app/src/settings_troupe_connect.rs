@@ -499,6 +499,17 @@ impl State {
                             self.troupe_connect
                                 .model
                                 .apply_fleet(fleet, &mut self.remote_hosts, now_ms);
+                            // The fleet carries the computer's current E2EE-only setting: a
+                            // switch made since this route connected applies from here on.
+                            let verdict = self.relay_plaintext_http();
+                            if let Some(host) = &mut self.host
+                                && host.plaintext_http() != verdict
+                            {
+                                log::info!(
+                                    "[troupe-connect] relay plaintext HTTP now {verdict:?} from the fleet list"
+                                );
+                                host.set_plaintext_http(verdict);
+                            }
                             // Fleet sync only upserts, so persisting each host covers native (whole file)
                             // and web (per-host IndexedDB rows).
                             for host in self.remote_hosts.hosts() {

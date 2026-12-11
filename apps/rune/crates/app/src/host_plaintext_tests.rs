@@ -92,3 +92,41 @@ fn the_bare_health_probe_is_never_held() {
     let health = Held::Request(HttpRequest::get("/health"), Fetch::HostHealth);
     assert!(matches!(gate.admit(health), Admit::Send(_)));
 }
+
+#[test]
+fn a_probed_allowed_verdict_expires_so_e2ee_only_turned_on_later_is_honored() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Unknown);
+    assert!(matches!(
+        gate.admit_at(read("/a"), 0.0),
+        Admit::Hold { probe: true }
+    ));
+    let released = gate.settle_at(&Ok(serde_json::json!({ "ok": true })), 0.0);
+    assert_eq!(released.len(), 1);
+    assert!(matches!(
+        gate.admit_at(read("/b"), ALLOWED_TTL_MS - 1.0),
+        Admit::Send(_)
+    ));
+
+    // Past the TTL the next request waits for a fresh probe instead of going out.
+    assert!(matches!(
+        gate.admit_at(read("/c"), ALLOWED_TTL_MS),
+        Admit::Hold { probe: true }
+    ));
+    let released = gate.settle_at(&refused(403, "E2EE_ONLY"), ALLOWED_TTL_MS);
+    assert_eq!(released.len(), 1);
+    assert!(matches!(
+        gate.admit_at(read("/d"), ALLOWED_TTL_MS + 1.0),
+        Admit::Refuse(_)
+    ));
+}
+
+#[test]
+fn an_allowed_verdict_set_from_the_fleet_does_not_expire_on_its_own() {
+    let mut gate = PlaintextGate::default();
+    gate.set(PlaintextHttp::Allowed);
+    assert!(matches!(
+        gate.admit_at(read("/a"), ALLOWED_TTL_MS * 10.0),
+        Admit::Send(_)
+    ));
+}

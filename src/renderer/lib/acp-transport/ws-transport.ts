@@ -7,6 +7,7 @@ import {
   pollDeviceApproval,
   validDeviceChallenge
 } from '../device-auth'
+import { recordDeviceEnrollment } from '../device-auth-persist'
 import { type DeviceChallenge, deviceSecurityState } from '../device-credential'
 import {
   hasStoredDeviceCredential,
@@ -2375,9 +2376,11 @@ export class WsAcpTransport implements AcpTransport {
     }
     ensureWinnerStillOpen()
     if (winner.rawAuthReply && typeof winner.rawAuthReply === 'object') {
-      await this.deviceAuth
-        .enrolled(winner.rawAuthReply as { credential?: string; device?: { id?: unknown } })
-        .catch(() => {})
+      await recordDeviceEnrollment(
+        this.deviceAuth,
+        winner.rawAuthReply as { credential?: string; device?: { id?: unknown } },
+        'WsAcpTransport.openRacedSocket'
+      )
     }
     ensureWinnerStillOpen()
     if (isPendingApprovalReply(winner.rawAuthReply)) {
@@ -2689,6 +2692,11 @@ export class WsAcpTransport implements AcpTransport {
         if (this.approvalPollAbort === abortController) {
           this.approvalPollAbort = null
         }
+        // The host just answered the poll: the approval wait is not downtime.
+        // Start a fresh unreachable budget; the reconnect still authenticates
+        // again on a new socket.
+        this.firstUnreachableAt = null
+        this.unreachableAttempts = 0
         if (pollSocket && this.socket === pollSocket) {
           pollSocket.close()
         } else if (this.socket && !this.authed) {

@@ -3,7 +3,7 @@
 //! The record's private key and credential are secrets. They never appear in
 //! `Debug`; the native store keeps them in the owner-only remote client file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
@@ -197,6 +197,8 @@ struct Inner {
     pairing: Mutex<Option<Pairing>>,
     connect_grants: Mutex<BTreeMap<String, String>>,
     records: Mutex<BTreeMap<String, DeviceKeyRecord>>,
+    /// Hosts whose cached record holds a credential the store failed to write.
+    unsaved: Mutex<BTreeSet<String>>,
 }
 
 /// The credential layer shared by the main socket and every route probe. Its
@@ -240,6 +242,7 @@ impl DeviceAuth {
                 pairing: Mutex::new(None),
                 connect_grants: Mutex::new(BTreeMap::new()),
                 records: Mutex::new(BTreeMap::new()),
+                unsaved: Mutex::new(BTreeSet::new()),
             }),
         }
     }
@@ -388,6 +391,7 @@ impl DeviceAuth {
         if challenge.version != 2 {
             return Err(DeviceAuthError::CryptoUnavailable);
         }
+        self.flush_unsaved(&challenge.host_id);
         let pairing = self
             .inner
             .pairing
@@ -509,9 +513,41 @@ impl DeviceAuth {
             changed = true;
         }
         if changed {
-            self.inner.store.save(host_id, &record);
-            self.cache(host_id, record);
+            self.cache(host_id, record.clone());
+            self.persist(host_id, &record);
         }
+    }
+
+    /// Write an enrolled record. The pairing secret is already spent, so a failed write is
+    /// kept for a retry on the next handshake rather than lost at the next start.
+    fn persist(&self, host_id: &str, record: &DeviceKeyRecord) {
+        let mut unsaved = self.unsaved();
+        match self.inner.store.try_save(host_id, record) {
+            Ok(()) => {
+                unsaved.remove(host_id);
+            }
+            Err(e) => {
+                log::warn!("[client] device credential write failed ({e}); retrying on the next handshake");
+                unsaved.insert(host_id.to_owned());
+            }
+        }
+    }
+
+    /// Retry a credential write that failed earlier for `host_id`.
+    fn flush_unsaved(&self, host_id: &str) {
+        if !self.unsaved().contains(host_id) {
+            return;
+        }
+        if let Some(record) = self.record(host_id) {
+            self.persist(host_id, &record);
+        }
+    }
+
+    fn unsaved(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        self.inner
+            .unsaved
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Clear trust for one host id from both memory and the backing store,
@@ -564,6 +600,7 @@ impl DeviceAuth {
     pub fn clear_host_memory(&self, host_id: &str) {
         self.inner.store.clear_memory(host_id);
         self.records().remove(host_id);
+        self.unsaved().remove(host_id);
         let mut pairing = self
             .inner
             .pairing
