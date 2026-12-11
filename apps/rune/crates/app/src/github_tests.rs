@@ -345,3 +345,28 @@ fn the_pr_header_copies_the_head_branch_name() {
     assert_eq!(copied.label.as_deref(), Some("Branch name copied"));
     assert_eq!(copied.help.as_deref(), Some("Copied"));
 }
+
+#[test]
+fn retry_asks_the_host_again_after_the_remote_becomes_github() {
+    let mut s = on_alpha();
+    s.github_tick();
+    let (task, request) = s.github.unsent.remove(0);
+    assert_eq!(request.path, "/github/context");
+    // No GitHub remote yet: the panel's status view.
+    s.github_replied(
+        task,
+        Ok(json!({
+            "auth": { "state": "connected", "host": "github.com", "account": "ann", "scopes": [], "tokenSource": "keyring", "missingScopes": [], "fixCommands": [] },
+            "repo": { "kind": "not_github" },
+        })),
+    );
+    assert!(s.github.unsent.is_empty());
+    // The origin is a github.com remote now: Retry must read the context again rather than
+    // keep the cached "not a GitHub repository".
+    s.github_retry_context();
+    let (task, request) = s.github.unsent.remove(0);
+    assert_eq!(request.path, "/github/context", "Retry sends a fresh context read");
+    s.github_replied(task, Ok(host("/github/context")));
+    let context = s.github.cache.context("/w/alpha").data.expect("the context");
+    assert_ne!(blocker(&context), Some(Blocker::NotGithub), "the remote resolves after Retry");
+}

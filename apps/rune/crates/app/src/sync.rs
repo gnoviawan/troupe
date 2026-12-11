@@ -248,8 +248,8 @@ pub struct Sync {
     auth_methods_gave_up: bool,
     /// A remember arrived before the key had a revision. The book is written after the read.
     auth_methods_pending: bool,
-    /// A project `add_project` created, selected when its registry row lands.
-    select_when_listed: Option<String>,
+    /// A project `add_project` or `/projects/ensure-repo` created, selected when its registry row lands.
+    pub(crate) select_when_listed: Option<String>,
     /// The project a `set_default_project` is in flight for; one at a time.
     pub(crate) defaulting: Option<String>,
     /// Every command sent, for the tests (a test state has no host).
@@ -330,7 +330,10 @@ impl State {
     }
 
     /// Takes the link and asks for everything the shell shows.
-    pub(crate) fn connect(&mut self, host: Host) {
+    pub(crate) fn connect(&mut self, mut host: Host) {
+        // Decided before `begin` sends anything on the new route.
+        host.set_plaintext_http(self.relay_plaintext_http());
+        host.set_relay_auth(self.relay_connect_auth());
         self.chat.previews.borrow_mut().requeue_inflight();
         if self.host.is_some() {
             self.new_project_link_replaced();
@@ -674,6 +677,7 @@ impl State {
                     self.comu_permissions_fetched(tag, result)
                 }
                 crate::host::Fetch::Strip(tag) => self.strip_fetched(tag, result),
+                crate::host::Fetch::TroupeConnect(tag) => self.troupe_connect_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv {
@@ -1018,12 +1022,16 @@ impl State {
                 }
             },
             Pending::ReadLastAgent => match result {
-                Ok(reply) => self.last_agent_loaded(stored_value(reply)),
+                Ok(reply) => {
+                    self.last_agent_loaded(stored_value(reply));
+                    self.troupe_connect_check_waiting_launch();
+                }
                 Err(e) => {
                     log::warn!("[app] reading the last agent failed: {}", e.code);
                     self.agents_read_lost(&e);
                     if e.code != CLOSED {
                         self.last_agent_loaded(None);
+                        self.troupe_connect_check_waiting_launch();
                     }
                 }
             },
@@ -1283,6 +1291,7 @@ impl State {
             );
         }
         self.workspace.activate(project_id, hydrated);
+        self.troupe_connect_check_waiting_launch();
     }
 
     /// Bring the selected project's tree on screen: its parked tree at once, else after its

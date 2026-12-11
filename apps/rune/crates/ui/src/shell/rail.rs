@@ -152,20 +152,38 @@ pub fn project_row<S: 'static>(
         return e;
     }
     let e = match worktree {
-        // `RailWorktreeBranch`: the name keeps its width, the branch takes what is left.
-        Some(branch) => e.child(label_text(t, name, 500.0).grow(0.0)).child(
-            row()
-                .key("worktree-branch")
-                .role("button")
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .items_center()
-                .label(format!("Worktree: {branch}. Switch worktree"))
-                .on_press(on_branch)
-                .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
-                .child(text(branch.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
-        ),
+        // `RailWorktreeBranch`: the name keeps its own width (it shrinks only when the two
+        // together overflow), and the branch takes what is left. `label_text` grows from a
+        // zero basis, so the name needs a plain, content-sized text here or it collapses to 0.
+        Some(branch) => e
+            .child(
+                text(name.to_owned())
+                    .font(sans(12.0, 500.0, 16.0))
+                    .color(c.secondary_foreground)
+                    .single_line()
+                    .truncate()
+                    .min_w(0.0),
+            )
+            .child(
+                row()
+                    .key("worktree-branch")
+                    .role("button")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .items_center()
+                    .label(format!("Worktree: {branch}. Switch worktree"))
+                    .on_press(on_branch)
+                    .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
+                    .child(
+                        text(branch.to_owned())
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(c.muted_foreground)
+                            .single_line()
+                            .truncate()
+                            .min_w(0.0),
+                    ),
+            ),
         None => e.child(label_text(t, name, 500.0)),
     };
     match trailing {

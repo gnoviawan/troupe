@@ -277,28 +277,41 @@ export async function fetchConnectMeta(connectUrl: string): Promise<ConnectMetaR
   return connectFetchJson<ConnectMetaReply>(connectUrl, '/v1/meta', { method: 'GET' })
 }
 
+/** The issuer the OAuth callback will trust from session storage, as it reads it. */
+function readPendingOAuthIssuer(): string | null {
+  try {
+    return globalThis.sessionStorage?.getItem(OAUTH_ORIGIN_STORAGE_KEY) ?? null
+  } catch {
+    return null
+  }
+}
+
 export function buildGithubOAuthStartUrl(
   connectUrl: string,
   redirectUri?: string,
   pollTicket?: string
 ): string {
   const base = normalizeConnectServerUrl(connectUrl)
-  let retained = false
   try {
-    const storage = globalThis.sessionStorage
-    if (storage) {
-      storage.setItem(OAUTH_ORIGIN_STORAGE_KEY, base)
-      retained = storage.getItem(OAUTH_ORIGIN_STORAGE_KEY) === base
-    }
+    globalThis.sessionStorage?.setItem(OAUTH_ORIGIN_STORAGE_KEY, base)
   } catch {
-    retained = false
+    // Checked below through what the callback will read.
+  }
+  // A failed write can leave an older sign-in's issuer behind, which the
+  // callback would trust over this one; drop it.
+  if (readPendingOAuthIssuer() !== base) {
+    try {
+      globalThis.sessionStorage?.removeItem(OAUTH_ORIGIN_STORAGE_KEY)
+    } catch {
+      // Checked below.
+    }
   }
   // The redirect callback trusts only the stored issuer, else the saved
   // session's, else the default (`consumeConnectSessionFragment`), never the
   // fragment alone. A desktop poll sign-in has no callback to trust.
-  if (!retained && !pollTicket) {
+  if (!pollTicket) {
     const callbackIssuer = normalizeConnectServerUrl(
-      loadPersistedConnectSession()?.connectUrl ?? DEFAULT_CONNECT_URL
+      readPendingOAuthIssuer() ?? loadPersistedConnectSession()?.connectUrl ?? DEFAULT_CONNECT_URL
     )
     if (callbackIssuer !== base) {
       throw new ConnectApiError(
@@ -448,7 +461,10 @@ export async function signInWithTokenOrDev(
   return { session, entitlement: data.entitlement }
 }
 
-export async function signOutFromConnect(): Promise<void> {
+const LOGOUT_TIMEOUT_MS = 5_000
+
+/** Clears the local session, then revokes it on the server within `timeoutMs`. */
+export async function signOutFromConnect(timeoutMs = LOGOUT_TIMEOUT_MS): Promise<void> {
   const session = loadPersistedConnectSession()
   savePersistedConnectSession(null)
   if (!session) return
@@ -456,7 +472,7 @@ export async function signOutFromConnect(): Promise<void> {
     await connectFetchJson(
       session.connectUrl,
       '/v1/auth/logout',
-      { method: 'POST', body: '{}' },
+      { method: 'POST', body: '{}', signal: AbortSignal.timeout(timeoutMs) },
       session.sessionToken
     )
   } catch (err) {

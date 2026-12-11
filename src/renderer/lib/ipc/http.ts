@@ -50,11 +50,18 @@ import {
   noteRelayProbeUnreachable,
   type RelayPlaintextHttp,
   relayProbeBackingOff,
+  relayProbeFailure,
   setActiveRelayPlaintextHttp,
   setActiveRemoteDeviceSession
 } from '../active-remote-route'
 import { runCommand } from '../command-engine'
-import { awaitWithAbort, deviceFetch, SESSION_EXCHANGE_TIMEOUT_MS } from '../device-session'
+import {
+  awaitWithAbort,
+  deviceFetch,
+  handleDeviceSessionRefusal,
+  isDeviceTrustErrorCode,
+  SESSION_EXCHANGE_TIMEOUT_MS
+} from '../device-session'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 import { authHeader } from '../web-auth-token'
@@ -72,6 +79,31 @@ export function serverBase(): string {
   if (remoteBase) return remoteBase
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
+}
+
+/**
+ * A typed device-trust refusal (`DEVICE_REVOKED`, `REMOTE_POLICY_OFF`, ...)
+ * from a remote host: drop that host's credential so revoked trust is not kept
+ * locally. Only while `remote` is still the active route does it also drop the
+ * cached session and move the page's auth gate, as `deviceFetch` does; a late
+ * refusal from a host switched away from leaves the new host's state alone.
+ */
+async function noteDeviceTrustRefusal(
+  remote: ActiveRemoteRouteState,
+  res: Response,
+  source: string
+): Promise<boolean> {
+  if (res.status !== 401 && res.status !== 403) return false
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { code?: unknown } | null
+  const code = typeof body?.code === 'string' ? body.code : null
+  if (!isDeviceTrustErrorCode(code)) return false
+  const active = isActiveRemoteRoute(remote)
+  if (active) clearActiveRemoteDeviceSession()
+  await handleDeviceSessionRefusal(remote.hostId, code, source, { pageScoped: active })
+  return true
 }
 
 /** The in-flight exchange and the route it mints for; only that route joins it. */
@@ -127,7 +159,10 @@ async function mintActiveRemoteDeviceSession(
         headers: relayHeaders,
         signal: controller.signal
       })
-      if (!challengeRes.ok) return false
+      if (!challengeRes.ok) {
+        await noteDeviceTrustRefusal(remote, challengeRes, 'remote-device-session')
+        return false
+      }
       const challengeBody = (await challengeRes.json()) as {
         hostId?: string
         nonce?: string
@@ -158,7 +193,10 @@ async function mintActiveRemoteDeviceSession(
         }),
         signal: controller.signal
       })
-      if (!sessionRes.ok) return false
+      if (!sessionRes.ok) {
+        await noteDeviceTrustRefusal(remote, sessionRes, 'remote-device-session')
+        return false
+      }
       const sessionBody = (await sessionRes.json()) as {
         session?: string
         expiresAt?: number
@@ -222,7 +260,8 @@ let inFlightRelayProbe: { endpointBase: string; promise: Promise<void> } | null 
  * only after forwarding to the host) records `allowed`, and only a 403
  * `E2EE_ONLY` records `refused`. Everything else (a 401 for an expired Connect
  * session, another 403, a 5xx, an unreadable body, a network error, a
- * timeout) leaves it `unknown` and backs off for that relay.
+ * timeout) leaves it `unknown` and backs off for that relay until a new
+ * Connect session or route; after a 401 requests answer `UNAUTHORIZED`.
  */
 async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<void> {
   const endpointBase = remote.endpointBase
@@ -245,7 +284,11 @@ async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<
         return
       }
     }
-    noteRelayProbeUnreachable(endpointBase)
+    noteRelayProbeUnreachable(
+      endpointBase,
+      Date.now(),
+      res.status === 401 ? 'unauthorized' : 'unreachable'
+    )
   } catch {
     // Unknown verdict: workspace requests stay local until a probe succeeds.
     noteRelayProbeUnreachable(endpointBase)
@@ -261,6 +304,8 @@ async function probeRelayPlaintextHttp(remote: ActiveRemoteRouteState): Promise<
  * sends the body. An `allowed` verdict expires
  * (`RELAY_PLAINTEXT_ALLOWED_TTL_MS`) and an `E2EE_ONLY` refusal of a real
  * request flips it, so turning E2EE-only on is honored without a route change.
+ * A `refused` verdict expires too (`RELAY_PLAINTEXT_REFUSED_TTL_MS`), so
+ * turning it off is honored as well.
  */
 async function relayPlaintextAdmission(
   remote: ActiveRemoteRouteState,
@@ -293,6 +338,17 @@ function relayAdmissionUnknownResponse(): Response {
         'Could not confirm that the Troupe Connect relay accepts this request yet; try again in a moment'
     }),
     { status: 503, headers: { 'content-type': 'application/json' } }
+  )
+}
+
+function relayUnauthorizedResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      success: false,
+      code: 'UNAUTHORIZED',
+      error: 'Sign in to Troupe Connect again to reach this computer through the relay'
+    }),
+    { status: 401, headers: { 'content-type': 'application/json' } }
   )
 }
 
@@ -383,16 +439,22 @@ export async function fetchServerWithAuth(
   }
   const admission = await relayPlaintextAdmission(remote, signal)
   if (admission === 'refused') return e2eeOnlyResponse()
-  if (admission === 'unknown') return relayAdmissionUnknownResponse()
+  if (admission === 'unknown') {
+    return relayProbeFailure(remote.endpointBase) === 'unauthorized'
+      ? relayUnauthorizedResponse()
+      : relayAdmissionUnknownResponse()
+  }
   if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
   await noteE2eeOnlyRefusal(remote, res)
+  if (await noteDeviceTrustRefusal(remote, res, 'remote-http')) return res
   if (res.status === 401) {
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
     clearActiveRemoteDeviceSession()
     if (await mintActiveRemoteDeviceSession(signal, remote)) {
       if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
       res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
+      await noteDeviceTrustRefusal(remote, res, 'remote-http')
     }
   }
   return res

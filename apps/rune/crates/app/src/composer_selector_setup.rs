@@ -82,7 +82,7 @@ impl State {
             config_id: config.id.clone(),
             previous,
         });
-        self.agents_loaded(Some(Value::Array(next.clone())));
+        self.agents_edited(Some(Value::Array(next.clone())));
         self.write_shared(Shared::AcpAgents, Value::Array(next));
         if self.composer.selector.setup_save.is_some() && !self.shared_read(Shared::AcpAgents) {
             self.selector_agents_saved(Err("The agent list was not read yet.".to_owned()));
@@ -103,7 +103,7 @@ impl State {
             }
             Err(message) => {
                 log::warn!("[composer] saving an agent config failed");
-                self.agents_loaded(Some(Value::Array(save.previous)));
+                self.agents_edited(Some(Value::Array(save.previous)));
                 if let Some(draft) = self.composer.drafts.get_mut(&save.host) {
                     draft.selector.setup_save = SaveState::Failed { message };
                 }

@@ -60,6 +60,8 @@ pub(crate) struct RenameHold {
 /// the same file is held too.
 #[derive(Default)]
 struct Held {
+    /// The project that asked for the write: only a close in that project drops it.
+    project: String,
     overwrite: bool,
     asked: bool,
     /// The last held write, sent as is when the file's tab closed meanwhile.
@@ -88,6 +90,7 @@ impl State {
     /// Mounts a file for every editor tab of the visible project and drops files whose tab
     /// closed; then runs what the files asked.
     pub(crate) fn sync_editors(&mut self) {
+        self.drop_closed_saves();
         self.refresh_save_shortcut();
         let mut shown = BTreeSet::new();
         for leaf in model::workspace::leaves(self.workspace.root()) {
@@ -168,6 +171,7 @@ impl State {
     /// The rename of `from` to `to` answered: the saves it held write now, at the new path
     /// when it moved the file.
     pub(crate) fn rename_answered(&mut self, from: &str, to: &str, renamed: bool) {
+        self.drop_closed_saves();
         let Some(at) = self.editor_host.renames.iter().position(|h| h.sent && h.from == from && h.to == to) else {
             return;
         };
@@ -191,6 +195,21 @@ impl State {
         self.run_editor_effects();
     }
 
+    /// A file closed in a project drops the saves a rename holds for it in that project: its
+    /// unsaved text was discarded, as React's save finds no open file (`if (!file) return
+    /// false`). A project left parks its files rather than closing them, so their held saves
+    /// still write, even when another project closes the same path.
+    fn drop_closed_saves(&mut self) {
+        for closed in std::mem::take(&mut self.workspace.closed_files) {
+            for hold in &mut self.editor_host.renames {
+                if hold.held.get(&closed.path).is_some_and(|held| held.project == closed.project) {
+                    hold.held.remove(&closed.path);
+                    log::info!("[editor] a save held by a rename was dropped: its file was closed");
+                }
+            }
+        }
+    }
+
     fn run_editor_effects_once(&mut self) {
         for effect in std::mem::take(&mut self.editors.effects) {
             match effect {
@@ -203,12 +222,14 @@ impl State {
                 }
                 Effect::Write { path, content, expected } => {
                     let asked = !self.editor_host.auto.writing.contains(&path);
+                    let project = self.workspace.store.active_project_id.clone();
                     if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
                         log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
                         if let Some(doc) = self.editors.docs.docs.get_mut(&path) {
                             doc.saving = None;
                         }
                         let held = hold.held.entry(path).or_default();
+                        held.project = project;
                         held.overwrite |= expected.is_none();
                         held.asked |= asked;
                         held.content = content;

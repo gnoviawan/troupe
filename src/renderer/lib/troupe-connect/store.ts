@@ -451,8 +451,9 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       composerTargetHostId: null,
       composerTargetRepo: null
     })
-    await signOutFromConnect()
-    await get().refresh()
+    // The logout request clears the stored session before its first await,
+    // so the refresh already reads the signed-out state.
+    await Promise.all([signOutFromConnect(), get().refresh()])
   },
 
   linkCurrentHost: async (options) => {

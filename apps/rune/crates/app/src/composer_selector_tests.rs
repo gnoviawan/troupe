@@ -10,7 +10,7 @@ use crate::composer::Host;
 use crate::tests::loaded;
 
 /// The store calls sent since `from`, as (call, key, value).
-fn store_calls(s: &crate::State, kind: WsRequestType, from: usize) -> Vec<(u64, String, Value)> {
+pub(super) fn store_calls(s: &crate::State, kind: WsRequestType, from: usize) -> Vec<(u64, String, Value)> {
     s.sync.sent[from..]
         .iter()
         .filter_map(|c| match c {
@@ -344,6 +344,7 @@ fn the_launchers_model_pick_is_applied_to_its_new_chat() {
     assert!(s.composer.selector.launcher_picks.contains_key(&host), "the pick waits for the launch");
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
+    crate::launch_claim_tests::no_saved_picks(&mut s, "agent-1");
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
     let models = json!({ "currentModelId": "sonnet", "availableModels": [
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
@@ -499,6 +500,7 @@ fn a_launch_prompt_held_for_picks_that_never_settle_goes_after_the_timeout() {
             session_id: "chat-9".into(),
             send: Some(ui::composer::Send::Text { text: "go".into() }),
             since: 0.0,
+            awaiting: None,
         },
     );
     assert_eq!(s.launch_holds_tick(10.0), Some(30.0), "it waits");
@@ -1125,7 +1127,7 @@ fn live_chat_panel() -> (rune::Runtime<crate::State>, Host) {
 }
 
 /// [`live_chat_panel`] with `extra` options after Thinking.
-fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
+pub(super) fn live_chat_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
     let mut s = crate::tests::showing_alpha();
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
@@ -1448,88 +1450,6 @@ fn a_mode_category_choice_already_shown_is_not_set_again() {
     let sent = rt.state.sync.sent.len();
     set(&mut rt, "code");
     assert_eq!(rt.state.sync.sent.len(), sent, "nor is the held pick");
-}
-
-/// A footer option the agent may refuse: Style, Terse (current) or Chatty.
-fn style() -> Value {
-    json!({ "id": "style", "name": "Style", "type": "select", "currentValue": "terse",
-            "options": [{ "value": "terse", "name": "Terse" }, { "value": "chatty", "name": "Chatty" }] })
-}
-
-/// The footer's Style choices as (value, unavailable).
-fn style_choices(s: &crate::State, host: &Host) -> Vec<(String, bool)> {
-    let (_, rest) = crate::composer_selector_view::option_sections(&s.selector_ctx(host));
-    rest.iter()
-        .find_map(|section| match section {
-            model::selector::ChoiceSection::Radio { id, choices, .. } if id == "style" => {
-                Some(choices.iter().map(|c| (c.value.clone(), c.unavailable)).collect())
-            }
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
-fn set_option(rt: &mut rune::Runtime<crate::State>, host: &Host, option_id: &str, value: &str) -> u64 {
-    let act = SelectorAct::SetOption { option_id: option_id.into(), value: value.into() };
-    rt.update(|s, tx| s.selector_act(host, act.clone(), tx));
-    rt.state.sync.last_call()
-}
-
-fn fail(rt: &mut rune::Runtime<crate::State>, call: u64, code: &str) {
-    let error = WsError { code: code.into(), message: "no".into(), details: None };
-    rt.update_if(|s, _| {
-        s.apply(Output::Reply { call, result: Err(error.clone()) });
-        true
-    });
-}
-
-#[test]
-fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is_not() {
-    let (mut rt, host) = live_chat_panel_with(&[style()]);
-    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
-    let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
-    let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
-    let reads_of = |s: &crate::State| store_calls(s, WsRequestType::StoreRead, 0).into_iter().filter(|(_, k, _)| *k == key).count();
-    let reads = reads_of(&rt.state);
-    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
-
-    // A dropped socket says nothing about the value: it stays, and nothing is saved.
-    let call = set_option(&mut rt, &host, "style", "chatty");
-    fail(&mut rt, call, "closed");
-    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
-    // Nor is a Thinking refusal recorded (`onEffort` is not `trySet`).
-    let call = set_option(&mut rt, &host, "effort", "low");
-    fail(&mut rt, call, "INVALID_PARAMS");
-    assert_eq!(reads_of(&rt.state), reads, "neither is saved");
-
-    // The agent refuses it: hidden at once, then saved over the stored record.
-    let call = set_option(&mut rt, &host, "style", "chatty");
-    fail(&mut rt, call, "INVALID_PARAMS");
-    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false)], "the refused value is hidden");
-    let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, 0).into_iter().rev().find(|(_, k, _)| *k == key).expect("the record is read first");
-    let from = rt.state.sync.sent.len();
-    rt.state.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 2, "value": { "_version": 1, "data": { "mode": ["x"] } } }))) });
-    let writes: Vec<_> = store_calls(&rt.state, WsRequestType::StoreWrite, from).into_iter().filter(|(_, k, _)| *k == key).collect();
-    assert_eq!(writes.len(), 1);
-    assert_eq!(writes[0].2, json!({ "mode": ["x"], "style": ["chatty"] }), "merged into what is stored");
-}
-
-#[test]
-fn the_panel_opens_with_the_agents_saved_refusals_and_a_refused_current_value_disabled() {
-    let (mut rt, host) = live_chat_panel_with(&[style()]);
-    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
-    let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
-    let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
-    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(false), tx));
-    let from = rt.state.sync.sent.len();
-    rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
-    let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, from)
-        .into_iter()
-        .find(|(_, k, _)| *k == key)
-        .expect("opening the panel reads the agent's refusals");
-    let stored = json!({ "revision": 2, "value": { "_version": 1, "data": { "style": ["terse", "chatty"] } } });
-    rt.state.apply(Output::Reply { call: read, result: Ok(Some(stored)) });
-    assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), true)], "the current one stays, disabled");
 }
 
 #[test]

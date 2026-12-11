@@ -391,11 +391,15 @@ impl Emu {
         }
     }
 
+    /// `_resetBufferLine`: the row's cells and its command marks go. xterm.js disposes the
+    /// markers of a reset row, so a `clear` drops the divider and the status dot drawn there.
     pub fn reset_line(&mut self, y: usize) {
         let fill = self.erase_style();
         let line = self.row(y);
         line.fill(Cell::blank(fill));
         line.wrapped = false;
+        line.status = None;
+        line.separator = false;
     }
 
     /// The region's lines `at..` shift down `n` (a blank `fill` line enters at `at`, the

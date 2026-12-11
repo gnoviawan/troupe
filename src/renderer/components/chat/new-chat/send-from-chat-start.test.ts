@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { launchChat, writesRef, toastError, persistWrite, deleteEmpty, ensureRepo } = vi.hoisted(
-  () => ({
+const { launchChat, writesRef, toastError, persistWrite, deleteEmpty, ensureRepo, openInOwn } =
+  vi.hoisted(() => ({
+    openInOwn: vi.fn(),
     ensureRepo: vi.fn(),
     deleteEmpty: vi.fn(async (): Promise<'deleted' | 'kept' | 'absent'> => 'deleted'),
     launchChat: vi.fn(),
     writesRef: { current: true },
     toastError: vi.fn(),
     persistWrite: vi.fn(async () => ({ success: true }))
-  })
-)
+  }))
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(async () => {}) }))
 vi.mock('@/lib/api', () => ({
@@ -21,6 +21,7 @@ vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   serverAdmitsRemoteWrites: () => writesRef.current
 }))
 vi.mock('@/components/agents/launcher/launch-chat', () => ({ launchChat }))
+vi.mock('@/lib/open-agent-chat', () => ({ openAgentChatInOwnProject: openInOwn }))
 vi.mock('@/lib/troupe-connect/host-calls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/troupe-connect/host-calls')>()),
   ensureGithubRepoOnActiveHost: ensureRepo
@@ -318,6 +319,37 @@ describe('sendFromChatStart', () => {
       await expect(result).resolves.toBe('blocked')
       expect(launchChat).not.toHaveBeenCalled()
       expect(toastError).toHaveBeenCalledWith('clone failed: 403')
+    })
+
+    it('gives a same-project launch failure its tab back in place', async () => {
+      useTroupeConnectStore.setState({ composerTargetRepo: repo } as never)
+      ensureRepo.mockResolvedValueOnce({ projectId: 'p1', projectPath: '/work', cloned: false })
+
+      await expect(send()).resolves.toBe('restarted')
+      const remap = vi.spyOn(useWorkspaceStore.getState(), 'remapAgentChatSession')
+      launchChat.mock.calls[0]?.[0].onRollback('launch-1')
+      expect(remap).toHaveBeenCalledWith('launch-1', 's1', 'pane-1')
+      started.reject(new Error('aborted'))
+      await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith('aborted'))
+      expect(openInOwn).not.toHaveBeenCalled()
+    })
+
+    it("recovers a cross-project launch failure in the chat's own project, not the repo's pane", async () => {
+      useTroupeConnectStore.setState({ composerTargetRepo: repo } as never)
+      useProjectStore.setState({
+        projects: [project, { id: 'p2', name: 'other', path: '/other', isGitRepo: true }]
+      } as never)
+      ensureRepo.mockResolvedValueOnce({ projectId: 'p2', projectPath: '/other', cloned: true })
+
+      await expect(send()).resolves.toBe('restarted')
+      expect(launchChat.mock.calls[0]?.[0].projectId).toBe('p2')
+      const remap = vi.spyOn(useWorkspaceStore.getState(), 'remapAgentChatSession')
+      launchChat.mock.calls[0]?.[0].onRollback('launch-1')
+      expect(remap).not.toHaveBeenCalled()
+      started.reject(new Error('aborted'))
+
+      await vi.waitFor(() => expect(openInOwn).toHaveBeenCalledWith('s1', expect.any(String)))
+      expect(persistWrite).toHaveBeenCalledWith('chat-draft/p1/s1', 'hello there')
     })
 
     it("clones and branches the target with its own default branch, not the source pick's", async () => {

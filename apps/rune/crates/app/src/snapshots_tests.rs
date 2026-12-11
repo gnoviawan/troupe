@@ -130,6 +130,25 @@ fn the_page_lists_cards_and_a_card_delete_opens_the_confirm_naming_it() {
     }
 }
 
+/// `MobileSnapshotCard`'s inline rename: the phone's Rename tap puts the keyboard in the field,
+/// with the old name in it, as React's `autoFocus` does.
+#[test]
+fn the_phone_rename_tap_focuses_the_field_with_the_old_name() {
+    let mut rt = Runtime::new(page(), view, (390.0, 844.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    crate::tests::tap(&mut rt, "rename-b");
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("snapshot-rename"));
+    assert_eq!(rt.state.snapshots.renaming.as_deref(), Some("b"));
+    assert_eq!(rt.state.snapshots.rename.text, "Beta");
+    // The keys land in the field, not the page.
+    rt.key(rune::KeyEvent { key: rune::Key::Text("!".into()), mods: rune::Mods::default() });
+    rt.frame(0.05);
+    assert_eq!(rt.state.snapshots.rename.text, "Beta!");
+}
+
 #[test]
 fn the_route_reads_from_the_hash() {
     assert_eq!(Route::from_hash("#/snapshots"), Route::Snapshots);

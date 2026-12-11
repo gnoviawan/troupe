@@ -371,7 +371,7 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
         .child(row().w(80.0).justify_end().help(commit.date.clone()).child(text(relative_time(&commit.date, now)).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground)))
         .child(text(commit.short_hash.clone()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground).w(80.0).pl(16.0))
         .focusable(false)
-        .on_press(move |s: &mut State| s.select_commit(&cwd_owned, &hash))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.history_select(&cwd_owned, &hash, tx))
         .on_double_press(move |s: &mut State| s.history_open_first_file(&open_cwd, &open_hash));
     if selected { r.radius(6.0).fill(c.row_hover_solid) } else { r.hover(c.foreground.alpha(0.03)) }
 }
@@ -449,6 +449,29 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
     let refresh = ui::base::panel_styles::panel_icon_button(t, glyph("RefreshCw"), "Refresh history")
         .key("git-history-refresh")
         .on_press(move |s: &mut State| s.refresh_log(&refresh_cwd));
+    // `HistoryToolbar`'s details toggle: React's `PanelRight`, `aria-pressed` while the pane
+    // shows, and "Hide details (Esc)" on hover.
+    let open = !s.history_filters(cwd).detail_hidden;
+    let toggle_cwd = cwd.to_owned();
+    let details = row()
+        .key("git-history-details")
+        .role("button")
+        .label(if open { "Hide details" } else { "Show details" })
+        .checked(open)
+        .w(28.0)
+        .h(28.0)
+        .center()
+        .radius(6.0)
+        .fill(if open { c.row_hover } else { Color::TRANSPARENT })
+        .hover(c.foreground.alpha(0.03))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .help(if open { "Hide details (Esc)" } else { "Show details" })
+        .on_press(move |s: &mut State| {
+            let filters = s.history.filters.entry(toggle_cwd.clone()).or_default();
+            filters.detail_hidden = !filters.detail_hidden;
+        })
+        .child(icon(glyph("PanelRight"), 14.0).color(if open { c.foreground } else { c.muted_foreground }).a11y_hidden());
     row()
         .w_full()
         .h(44.0)
@@ -462,6 +485,7 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .child(row().grow(1.0))
         .child(text(count).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground))
         .child(refresh)
+        .child(details)
 }
 
 /// `CommitDetailPane`.
@@ -523,7 +547,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
     }
     top = top
         .child(meta("Author", "User", author, false))
-        .child(meta("Date", "Clock", commit.date.clone(), false))
+        .child(meta("Date", "Clock", commit_date(&commit.date, now_ms()), false))
         .child(hash_row(t, commit, meta("Hash", "GitCommit", commit.hash.clone(), true)));
     if !commit.parents.is_empty() {
         top = top.child(parents_row(t, cwd, commit));

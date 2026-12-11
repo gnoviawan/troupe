@@ -21,6 +21,7 @@ pub mod diagram_view;
 pub mod thread_window;
 pub mod compact;
 pub mod comu_control;
+pub mod connect;
 pub mod consent_arm;
 pub mod device_trust;
 pub mod editor;

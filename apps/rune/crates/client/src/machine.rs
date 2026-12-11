@@ -169,6 +169,11 @@ pub type CallId = u64;
 pub enum SocketEvent {
     Opened(Attempt),
     Text(Attempt, String),
+    /// Asynchronous browser WebCrypto signature result for [`Effect::Sign`].
+    Signed {
+        socket: Attempt,
+        signature: Option<String>,
+    },
     /// The socket closed or failed; `code` is the close code when there was one.
     Closed {
         socket: Attempt,
@@ -202,6 +207,16 @@ pub enum Effect<O> {
     Send {
         socket: Attempt,
         text: String,
+    },
+    /// Sign `transcript` with the browser WebCrypto device key for `public_spki`
+    /// and report [`SocketEvent::Signed`] on `socket`.
+    Sign {
+        socket: Attempt,
+        public_spki: String,
+        transcript: String,
+        /// Wait for the key's pending IndexedDB commit first: the payload enrolls a
+        /// new key ([`crate::device::enrolls_new_key`]).
+        await_commit: bool,
     },
     Close {
         socket: Attempt,

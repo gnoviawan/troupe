@@ -1820,7 +1820,7 @@ export async function reapplyPersistedComposerOptions(
         if (live?.models || !modelOption) {
           const before = live?.configOptions ?? []
           await get().setModel(sessionId, target, { persist: false })
-          if (Object.keys(savedModelValues(saved, target)).length > 0) {
+          if (Object.keys(savedModelValues(saved, target, before)).length > 0) {
             await waitForReadvertisedOptions(get, sessionId, before)
           }
         } else {
@@ -1842,8 +1842,12 @@ export async function reapplyPersistedComposerOptions(
       // The switch re-advertised the options; compare later changes to that.
       baseline = optionValueBaseline(get().sessions[sessionId])
     }
-    const model = currentSessionModel(get().sessions[sessionId])
-    await applyValues({ ...agentWide, ...savedModelValues(saved, model) }, model)
+    const after = get().sessions[sessionId]
+    const model = currentSessionModel(after)
+    await applyValues(
+      { ...agentWide, ...savedModelValues(saved, model, after?.configOptions ?? []) },
+      model
+    )
   } finally {
     reapplyInFlight.delete(sessionId)
     if (reapplyRerun.delete(sessionId)) {

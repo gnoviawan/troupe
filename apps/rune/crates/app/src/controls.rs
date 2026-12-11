@@ -106,7 +106,8 @@ impl State {
             Ok(reply) => stored_value(reply).filter(Value::is_object).unwrap_or_else(|| json!({})),
             Err(e) => {
                 log::warn!("[chat] reading the saved composer picks of {config_id} failed, not saving yet: {}", e.code);
-                self.chat.saved_picks.insert(config_id, SavedPicks::Unread(queued));
+                self.chat.saved_picks.insert(config_id.clone(), SavedPicks::Unread(queued));
+                self.launch_saved_picks_landed(&config_id);
                 return;
             }
         };
@@ -117,6 +118,7 @@ impl State {
             self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
         }
         self.launch_isolation_read(&config_id);
+        self.launch_saved_picks_landed(&config_id);
     }
 
     /// Runs a control effect; any other effect comes back.

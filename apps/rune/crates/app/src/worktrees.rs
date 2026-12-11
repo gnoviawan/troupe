@@ -145,7 +145,23 @@ pub struct WorktreesUi {
     pub start_waiting: BTreeMap<String, crate::chat_start_pick::StartWaiting>,
     /// The empty chat whose waiting send is running again: it does not wait twice.
     pub start_resuming: Option<String>,
+    /// The active project's re-list clock (`useWorktreeReconciler`).
+    pub reconciler: Reconciler,
 }
+
+/// `useWorktreeReconciler`: React re-lists the active project's worktrees when the Rail mounts
+/// and when the project changes, then every [`RECONCILE_EVERY_SECS`]. Here the clock is the
+/// project on screen and the poll's time.
+#[derive(Default)]
+pub struct Reconciler {
+    /// The project the clock runs for.
+    project: Option<String>,
+    /// When it lists again.
+    due: Option<f64>,
+}
+
+/// `RECONCILE_INTERVAL_MS`: the hook's re-list period.
+pub const RECONCILE_EVERY_SECS: f64 = 60.0;
 
 fn epoch_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
@@ -287,6 +303,32 @@ impl State {
         };
         log::info!("[worktree-reconciler] branch switch in a worktree of project {owner}: reconcile worktrees");
         self.reconcile_worktrees(&owner);
+    }
+
+    /// `useWorktreeReconciler`: re-list the active project's worktrees when it comes on screen
+    /// (the hook's mount and project change) and every `RECONCILE_EVERY_SECS` after, so a
+    /// worktree made outside the app (`git worktree add`) shows up without a worktree action.
+    /// Returns when it lists next.
+    pub(crate) fn worktree_reconcile_tick(&mut self, now: f64) -> Option<f64> {
+        if self.status != client::link::Status::Live {
+            return None;
+        }
+        let Some(project) = self.active_project().map(|p| p.id.clone()) else {
+            return None;
+        };
+        if self.worktrees.reconciler.project.as_deref() != Some(project.as_str()) {
+            log::debug!("[worktree-reconciler] project on screen: re-list its worktrees");
+            self.worktrees.reconciler.project = Some(project.clone());
+            self.worktrees.reconciler.due = Some(now + RECONCILE_EVERY_SECS);
+            self.reconcile_worktrees(&project);
+            return self.worktrees.reconciler.due;
+        }
+        if self.worktrees.reconciler.due.is_some_and(|due| due <= now) {
+            log::debug!("[worktree-reconciler] minute up: re-list the active project's worktrees");
+            self.worktrees.reconciler.due = Some(now + RECONCILE_EVERY_SECS);
+            self.reconcile_worktrees(&project);
+        }
+        self.worktrees.reconciler.due
     }
 
     /// `reconcileProjectWorktrees` when the caller already holds the root, as a group import does
@@ -571,6 +613,7 @@ impl State {
             Ok(listed) => listed,
             Err(e) => {
                 let c = error_code(&e);
+                log::debug!("[worktree-reconciler] list failed code={c}");
                 if (c == "NOT_A_GIT_REPO" || c == "GIT_NOT_FOUND") && p.client.is_git_repo != Some(false) {
                     self.update_client(project, ClientFields { is_git_repo: Some(false), ..ClientFields::default() });
                 }

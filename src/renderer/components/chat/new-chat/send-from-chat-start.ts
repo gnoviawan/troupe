@@ -10,6 +10,7 @@ import { seedComposerDraft } from '@/components/chat/use-composer-draft'
 import type { ContentBlock, SessionId } from '@/lib/acp-api'
 import { moveSessionTempFiles } from '@/lib/attachment-temp-cleanup'
 import { logFrontendError } from '@/lib/log-api'
+import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
 import { serverAdmitsRemoteWrites } from '@/lib/tauri-runtime'
 import {
   handoffLaunchToComputer,
@@ -198,6 +199,10 @@ export function sendFromChatStart(args: {
         // Provisioning switched to the target's project; the chat's pane may
         // belong to the previous tree.
         const launchPaneId = paneInVisibleTree(paneId)
+        // The chat's tab lives in its own project's tree; another project's
+        // pane must not take it back when the launch rolls back.
+        const sameProject = reply.projectId === session.projectId
+        let rolledBack = false
         const { started } = launchChat({
           configId,
           projectId: reply.projectId,
@@ -207,8 +212,12 @@ export function sendFromChatStart(args: {
           placeholder: { ...shown, initialUserBlocks: displayBlocks },
           onOpened: (id) =>
             useWorkspaceStore.getState().remapAgentChatSession(sessionId, id, launchPaneId),
-          onRollback: (id) =>
-            useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, launchPaneId),
+          onRollback: (id) => {
+            rolledBack = true
+            if (sameProject) {
+              useWorkspaceStore.getState().remapAgentChatSession(id, sessionId, launchPaneId)
+            }
+          },
           beforeStart: async () => ({
             blocks,
             pending: hasPendingLauncherOptions(pending) ? pending : null
@@ -223,6 +232,7 @@ export function sendFromChatStart(args: {
             toast.error(err instanceof Error ? err.message : 'Failed to start the chat')
             const text = textOf(displayBlocks)
             if (text) seedComposerDraft(session.projectId, sessionId, text)
+            if (rolledBack && !sameProject) openAgentChatInOwnProject(sessionId, SOURCE)
           }
         )
         return 'restarted'

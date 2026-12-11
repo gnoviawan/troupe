@@ -1,0 +1,535 @@
+//! Settings → Troupe Connect state, host commands, cross-computer switching, and
+//! Composer GitHub repository preparation (`TroupeConnectSettings.tsx`, `#2386`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use client::http::{HttpError, HttpRequest, Method};
+use model::connect::{
+    self, ConnectRemoteRepo, DEFAULT_CONNECT_URL, TroupeConnectModel, normalize_connect_url,
+};
+use rune::TextEdit;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{
+    ConnectLinkStatus, EnsureGithubRepoReply, GithubAccessibleRepo, GithubReposReply,
+};
+
+use crate::settings_troupe_connect_api::{
+    ConnectControlAsk, ConnectInbox, OAuthPollState, clear_persisted_session,
+};
+use crate::State;
+use crate::host::Fetch;
+
+pub use crate::settings_troupe_connect_view::page;
+
+pub const PAGE: &str = connect::PAGE;
+pub const ADVANCED_DISCLOSURE: &str = "troupe-connect-advanced";
+
+pub(crate) const CROSS_HOST_INTENT_TTL_S: f64 = 120.0;
+
+/// Sign-out could not delete the saved session and the server has not confirmed the logout.
+pub(crate) const SIGN_OUT_NOT_SAVED: &str =
+    "Could not remove the Troupe Connect session from this device. Sign out again to retry.";
+/// How long a launch waits for its project to be listed and active after the repository is
+/// ready or the computer is reached, before it ends with its prompt kept.
+pub(crate) const WORKSPACE_WAIT_S: f64 = 120.0;
+
+/// A second cross-computer Send while one is still on its way.
+pub(crate) const HANDOFF_PENDING: &str =
+    "A chat is still on its way to another computer. Send again once it starts.";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectFetch {
+    HostStatus,
+    HostGithubRepos,
+    LinkHost,
+    UnlinkHost,
+    SaveHostSettings,
+    EnsureRepoLaunch { seq: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRepoPrep {
+    pub seq: u64,
+    pub repo_full_name: String,
+    pub base_branch: Option<String>,
+    pub make_worktree: bool,
+    pub worktree_base: Option<String>,
+    /// The composer's target repo this launch took: a failed download puts it back, so the
+    /// kept draft sends to the same repo again (`provisionSelectedComposerRepo` clears it
+    /// only once the project is registered).
+    pub composer_repo: Option<ConnectRemoteRepo>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaitingWorkspaceLaunch {
+    pub seq: u64,
+    pub project_id: String,
+    pub project_path: String,
+    pub make_worktree: bool,
+    pub worktree_base: Option<String>,
+    /// Past this (app clock seconds) the launch ends with its prompt kept.
+    pub deadline: f64,
+}
+
+/// The composer a cross-computer Send left, as it was: put back when the switch fails before
+/// the destination takes the launch, and the source of the attachments an aborted launch
+/// restores.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SourceDraft {
+    pub host: crate::composer::Host,
+    pub edit: TextEdit,
+    pub attachments: Vec<ui::composer::Attachment>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrossHostLaunchIntent {
+    pub target_host_id: String,
+    pub send: ui::composer::Send,
+    pub source: Option<SourceDraft>,
+    pub repo: Option<ConnectRemoteRepo>,
+    pub preferred_agent_id: Option<String>,
+    pub preferred_agent_name: Option<String>,
+    pub make_worktree: bool,
+    pub base_branch: Option<String>,
+    pub expires_at: f64,
+}
+
+pub struct TroupeConnectUi {
+    pub model: TroupeConnectModel,
+    pub url_edit: TextEdit,
+    pub url_dirty: bool,
+    pub url_customized: bool,
+    pub workspace_edit: TextEdit,
+    pub name_edit: TextEdit,
+    pub token_edit: TextEdit,
+    pub dev_login_edit: TextEdit,
+    pub approval_codes: BTreeMap<String, TextEdit>,
+    pub approving_requests: BTreeSet<String>,
+    pub removing_hosts: BTreeSet<String>,
+    pub remote_connect_repos: Vec<ConnectRemoteRepo>,
+    pub local_host_repos: Vec<GithubAccessibleRepo>,
+    pub oauth_poll: Option<OAuthPollState>,
+    pub pending_open_url: Option<String>,
+    pub pending_repo_prep: Option<PendingRepoPrep>,
+    pub waiting_workspace_launch: Option<WaitingWorkspaceLaunch>,
+    pub launch_source_project_id: Option<String>,
+    /// The launch a cross-computer intent started: if it ends without a chat, its prompt goes
+    /// back to a launcher here (`restorePromptOnAbort`).
+    pub intent_launch_seq: Option<u64>,
+    /// The intent launch targets a repository whose project is not resolved yet: until the
+    /// ensure-repo reply names it, the launch's project id is only the fallback project's,
+    /// and an aborted launch must not put the prompt in that unrelated launcher.
+    pub intent_launch_repo_pending: bool,
+    pub cross_host_intent: Option<CrossHostLaunchIntent>,
+    /// A prompt whose Copy prompt action was pressed: copied to the clipboard on the next
+    /// tick (`settings_troupe_connect_restore`).
+    pub pending_copy: Option<String>,
+    /// Abort toasts holding a prompt that found no launcher, by toast id.
+    pub recovery_toasts: BTreeMap<u64, String>,
+    pub switch_seq: u64,
+    /// Send order of fleet reads (`ConnectControlAsk::Fleet`).
+    pub fleet_seq: u64,
+    /// Fleet replies sent before this are stale: a newer read applied, or a removal made what
+    /// they read out of date (the lobby refreshes while older reads are still out).
+    pub fleet_floor: u64,
+    /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
+    /// launch puts them back with its prompt.
+    pub intent_launch_attachments: Vec<ui::composer::Attachment>,
+    /// Sign-out could not delete the saved session: it stays until the server confirms the
+    /// logout, so a retained token is never left valid.
+    pub sign_out_unconfirmed: bool,
+    pub(crate) remote_device_auth: Option<client::DeviceAuth>,
+    pub(crate) orig_local_config: Option<client::Config>,
+    pub(crate) orig_local_host_id: Option<String>,
+    pub(crate) inbox: ConnectInbox,
+    #[cfg(test)]
+    pub sent: Vec<(ConnectFetch, HttpRequest)>,
+    #[cfg(test)]
+    pub sent_control: Vec<crate::settings_troupe_connect_api::ConnectControlSent>,
+}
+
+impl Default for TroupeConnectUi {
+    fn default() -> Self {
+        Self {
+            model: TroupeConnectModel::default(),
+            url_edit: TextEdit::new(DEFAULT_CONNECT_URL),
+            url_dirty: false,
+            url_customized: false,
+            workspace_edit: TextEdit::new(""),
+            name_edit: TextEdit::new(""),
+            token_edit: TextEdit::new(""),
+            dev_login_edit: TextEdit::new("gnoviawan"),
+            approval_codes: BTreeMap::new(),
+            approving_requests: BTreeSet::new(),
+            removing_hosts: BTreeSet::new(),
+            remote_connect_repos: Vec::new(),
+            local_host_repos: Vec::new(),
+            oauth_poll: None,
+            pending_open_url: None,
+            pending_repo_prep: None,
+            waiting_workspace_launch: None,
+            launch_source_project_id: None,
+            intent_launch_seq: None,
+            intent_launch_repo_pending: false,
+            cross_host_intent: None,
+            pending_copy: None,
+            recovery_toasts: BTreeMap::new(),
+            switch_seq: 0,
+            fleet_seq: 0,
+            fleet_floor: 0,
+            intent_launch_attachments: Vec::new(),
+            sign_out_unconfirmed: false,
+            remote_device_auth: None,
+            orig_local_config: None,
+            orig_local_host_id: None,
+            inbox: ConnectInbox::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
+            #[cfg(test)]
+            sent_control: Vec::new(),
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn troupe_connect_send(&mut self, tag: ConnectFetch, request: HttpRequest) {
+        #[cfg(test)]
+        self.troupe_connect.sent.push((tag.clone(), request.clone()));
+        if let Some(host) = &mut self.host {
+            host.request(request, Fetch::TroupeConnect(tag));
+        }
+    }
+
+    pub(crate) fn troupe_connect_opened(&mut self) {
+        self.troupe_connect_refresh();
+    }
+
+    pub(crate) fn troupe_connect_refresh(&mut self) {
+        self.troupe_connect.model.initialized = true;
+        self.troupe_connect.model.loading = true;
+        self.troupe_connect_send(ConnectFetch::HostStatus, HttpRequest::get("/connect/status"));
+        self.troupe_connect_send(
+            ConnectFetch::HostGithubRepos,
+            HttpRequest {
+                method: Method::Post,
+                path: "/github/repos".into(),
+                body: Some(json!({})),
+                command_id: None,
+            },
+        );
+        self.troupe_connect_fetch_control_plane();
+    }
+
+    pub(crate) fn troupe_connect_save_url(&mut self) {
+        let prev_url = self.troupe_connect.model.connect_url.clone();
+        let raw = self.troupe_connect.url_edit.text.trim().to_owned();
+        self.troupe_connect.url_dirty = false;
+        self.troupe_connect.url_customized = true;
+        self.troupe_connect.model.set_connect_url(&raw);
+        let normalized = self.troupe_connect.model.connect_url.clone();
+        self.troupe_connect.url_edit = TextEdit::new(&normalized);
+        if normalized != prev_url {
+            self.troupe_connect.oauth_poll = None;
+            self.troupe_connect.remote_connect_repos.clear();
+            self.troupe_connect
+                .model
+                .merge_github_repos(Vec::new(), &self.troupe_connect.local_host_repos);
+            if self.troupe_connect.model.session.is_none() {
+                clear_persisted_session();
+            }
+        }
+        if self.troupe_connect.model.host_status.is_some() {
+            self.troupe_connect_update_settings(json!({ "connectUrl": normalized }));
+        }
+        self.troupe_connect_sync_relay_auth();
+        self.troupe_connect_fetch_control_plane();
+    }
+
+    pub(crate) fn troupe_connect_link(&mut self) {
+        let Some(session) = self.troupe_connect.model.session.clone() else {
+            self.troupe_connect.model.error =
+                Some("Sign in with GitHub first to link this computer.".into());
+            return;
+        };
+        self.troupe_connect.model.linking_host = true;
+        self.troupe_connect.model.clear_error();
+        let display_name = {
+            let trimmed = self.troupe_connect.name_edit.text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        };
+        let body = json!({
+            "sessionToken": session.session_token,
+            "connectUrl": session.connect_url,
+            "displayName": display_name,
+        });
+        self.troupe_connect_send(
+            ConnectFetch::LinkHost,
+            HttpRequest {
+                method: Method::Post,
+                path: "/connect/link".into(),
+                body: Some(body),
+                command_id: None,
+            },
+        );
+    }
+
+    pub(crate) fn troupe_connect_unlink(&mut self) {
+        self.troupe_connect.model.linking_host = true;
+        self.troupe_connect.model.clear_error();
+        self.troupe_connect_send(
+            ConnectFetch::UnlinkHost,
+            HttpRequest {
+                method: Method::Post,
+                path: "/connect/unlink".into(),
+                body: Some(json!({})),
+                command_id: None,
+            },
+        );
+    }
+
+    pub(crate) fn troupe_connect_update_settings(&mut self, patch: Value) {
+        self.troupe_connect.model.clear_error();
+        self.troupe_connect_send(
+            ConnectFetch::SaveHostSettings,
+            HttpRequest {
+                method: Method::Post,
+                path: "/connect/settings".into(),
+                body: Some(patch),
+                command_id: None,
+            },
+        );
+    }
+
+    pub(crate) fn troupe_connect_sign_in_oauth(&mut self) {
+        if self
+            .troupe_connect
+            .model
+            .meta
+            .as_ref()
+            .is_some_and(|m| m.dev_auth_enabled)
+        {
+            let login = {
+                let raw = self.troupe_connect.dev_login_edit.text.trim();
+                if raw.is_empty() {
+                    "gnoviawan".to_owned()
+                } else {
+                    raw.to_owned()
+                }
+            };
+            self.troupe_connect_start_token_login(json!({ "devLogin": login }));
+            return;
+        }
+        self.troupe_connect_start_oauth_flow();
+    }
+
+    pub(crate) fn troupe_connect_sign_in_token(&mut self) {
+        let token = self.troupe_connect.token_edit.text.trim().to_owned();
+        if token.is_empty() {
+            return;
+        }
+        self.troupe_connect.token_edit = TextEdit::new("");
+        self.troupe_connect_start_token_login(json!({ "githubToken": token }));
+    }
+
+    /// Ends the session here. False when its saved copy could not be deleted.
+    pub(crate) fn troupe_connect_clear_session_state(&mut self) -> bool {
+        let removed = clear_persisted_session();
+        self.troupe_connect.model.session = None;
+        self.troupe_connect.model.entitlement = None;
+        self.troupe_connect.model.fleet_hosts.clear();
+        self.troupe_connect.model.pending_requests.clear();
+        self.troupe_connect.model.composer_target_host_id = None;
+        self.troupe_connect.model.composer_target_repo = None;
+        self.troupe_connect.oauth_poll = None;
+        self.troupe_connect.approving_requests.clear();
+        self.troupe_connect.removing_hosts.clear();
+        self.troupe_connect.remote_connect_repos.clear();
+        self.troupe_connect
+            .model
+            .merge_github_repos(Vec::new(), &self.troupe_connect.local_host_repos);
+        self.troupe_connect_sync_relay_auth();
+        removed
+    }
+
+    pub(crate) fn troupe_connect_sign_out(&mut self) {
+        if let Some(session) = self.troupe_connect.model.session.clone() {
+            let base = normalize_connect_url(&session.connect_url);
+            let auth = vec![(
+                "Authorization".to_owned(),
+                format!("Bearer {}", session.session_token),
+            )];
+            self.troupe_connect_control_send(
+                ConnectControlAsk::Logout,
+                Method::Post,
+                format!("{base}/v1/auth/logout"),
+                auth,
+                Some(json!({})),
+            );
+        }
+        // A token-login or OAuth reply still in flight belongs to the signed-out attempt.
+        self.troupe_connect.model.bump_sign_in_generation();
+        self.troupe_connect.model.loading = false;
+        // A pending computer switch belonged to the session that is ending.
+        self.troupe_connect_abort_switch("signed out");
+        if !clear_persisted_session() {
+            // The token would sign in again on restart: keep the session until the server
+            // confirms the logout, and say so (retry with Sign out).
+            self.troupe_connect.sign_out_unconfirmed = true;
+            self.troupe_connect.model.error = Some(SIGN_OUT_NOT_SAVED.into());
+            return;
+        }
+        self.troupe_connect.sign_out_unconfirmed = false;
+        self.troupe_connect_clear_session_state();
+        self.troupe_connect.model.clear_error();
+    }
+
+    pub(crate) fn troupe_connect_fetched(
+        &mut self,
+        tag: ConnectFetch,
+        result: Result<Value, HttpError>,
+    ) {
+        match tag {
+            ConnectFetch::HostStatus
+            | ConnectFetch::LinkHost
+            | ConnectFetch::UnlinkHost
+            | ConnectFetch::SaveHostSettings => {
+                self.troupe_connect.model.loading = false;
+                self.troupe_connect.model.linking_host = false;
+                match result {
+                    Ok(value) => {
+                        if let Ok(status) = serde_json::from_value::<ConnectLinkStatus>(value) {
+                            if self.troupe_connect.workspace_edit.text.is_empty() {
+                                self.troupe_connect.workspace_edit =
+                                    TextEdit::new(&status.workspace_root);
+                            }
+                            if self.troupe_connect.name_edit.text.is_empty() {
+                                self.troupe_connect.name_edit = TextEdit::new(&status.display_name);
+                            }
+                            let preserve_url = self.troupe_connect.url_dirty
+                                || self.troupe_connect.url_customized
+                                || self.troupe_connect.model.session.is_some();
+                            if !preserve_url {
+                                let prev = self.troupe_connect.model.connect_url.clone();
+                                self.troupe_connect
+                                    .model
+                                    .set_connect_url(&status.connect_url);
+                                self.troupe_connect.url_edit =
+                                    TextEdit::new(&self.troupe_connect.model.connect_url);
+                                if self.troupe_connect.model.connect_url != prev {
+                                    self.troupe_connect_fetch_control_plane();
+                                }
+                            }
+                            let first_status = self.troupe_connect.model.host_status.is_none();
+                            self.troupe_connect.model.host_status = Some(status);
+                            if first_status {
+                                // This computer and the encrypted-relay row draw only now.
+                                self.settings_row_arrived();
+                            }
+                            if matches!(tag, ConnectFetch::LinkHost | ConnectFetch::UnlinkHost)
+                                && self.troupe_connect.model.session.is_some()
+                            {
+                                self.troupe_connect_fetch_control_plane();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let (code, msg) = http_error_parts(&err);
+                        self.troupe_connect
+                            .model
+                            .record_failure(code.as_deref(), &msg, None);
+                    }
+                }
+            }
+            ConnectFetch::HostGithubRepos => {
+                self.troupe_connect.model.loading = false;
+                if let Ok(value) = result
+                    && let Ok(reply) = serde_json::from_value::<GithubReposReply>(value)
+                {
+                    self.troupe_connect.local_host_repos = reply.repos;
+                    self.troupe_connect.model.merge_github_repos(
+                        self.troupe_connect.remote_connect_repos.clone(),
+                        &self.troupe_connect.local_host_repos,
+                    );
+                }
+            }
+            ConnectFetch::EnsureRepoLaunch { seq } => {
+                if seq != self.composer.launch_seq || self.composer.launching.is_none() {
+                    return;
+                }
+                let Some(prep) = self
+                    .troupe_connect
+                    .pending_repo_prep
+                    .take()
+                    .filter(|p| p.seq == seq)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(value) => {
+                        let reply = match serde_json::from_value::<EnsureGithubRepoReply>(value) {
+                            Ok(reply) => reply,
+                            Err(err) => {
+                                log::warn!("[troupe-connect] invalid ensure-repo reply: {err}");
+                                self.troupe_connect_repo_prep_failed(prep);
+                                self.toast_error(
+                                    "Failed to prepare GitHub repository",
+                                    "Invalid server response.",
+                                );
+                                return;
+                            }
+                        };
+                        let same_project = self
+                            .troupe_connect
+                            .launch_source_project_id
+                            .as_deref()
+                            == Some(reply.project_id.as_str());
+                        self.troupe_connect.intent_launch_repo_pending = false;
+                        if let Some(launch) = self.composer.launching.as_mut() {
+                            launch.project_id = reply.project_id.clone();
+                            launch.cwd = reply.project_path.clone();
+                            launch.spawn["projectId"] = json!(reply.project_id);
+                            if !same_project {
+                                launch.pane = None;
+                            }
+                        }
+                        if self
+                            .projects
+                            .store
+                            .projects
+                            .iter()
+                            .any(|p| p.id == reply.project_id)
+                        {
+                            self.select_project(&reply.project_id);
+                        } else {
+                            self.sync.select_when_listed = Some(reply.project_id.clone());
+                        }
+                        self.troupe_connect.waiting_workspace_launch =
+                            Some(WaitingWorkspaceLaunch {
+                                seq,
+                                project_id: reply.project_id,
+                                project_path: reply.project_path,
+                                make_worktree: prep.make_worktree,
+                                worktree_base: prep.worktree_base,
+                                deadline: self.now
+                                    + crate::settings_troupe_connect::WORKSPACE_WAIT_S,
+                            });
+                        self.troupe_connect_check_waiting_launch();
+                    }
+                    Err(err) => {
+                        let (_, msg) = http_error_parts(&err);
+                        log::warn!("[troupe-connect] ensure-repo failed; the draft stays");
+                        self.troupe_connect_repo_prep_failed(prep);
+                        self.toast_error("Failed to prepare GitHub repository", &msg);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn http_error_parts(err: &HttpError) -> (Option<String>, String) {
+    match err {
+        HttpError::Refused { code, message, .. } => (Some(code.clone()), message.clone()),
+        other => (None, other.to_string()),
+    }
+}

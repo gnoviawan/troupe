@@ -41,6 +41,11 @@ let relayPlaintextHttpAtMs = 0
  * before it can admit plaintext workspace HTTP for long.
  */
 export const RELAY_PLAINTEXT_ALLOWED_TTL_MS = 30_000
+/**
+ * How long a `refused` verdict stands. The owner can also turn E2EE-only off,
+ * so the relay is asked again after this instead of refusing until a reload.
+ */
+export const RELAY_PLAINTEXT_REFUSED_TTL_MS = 30_000
 let cachedDeviceSession: { hostId: string; bearer: string; expiresAtMs: number } | null = null
 const listeners = new Set<() => void>()
 
@@ -94,7 +99,10 @@ export function setActiveRemoteRoute(
 ): void {
   const prevBase = current?.endpointBase ?? null
   const nextBase = input ? routeEndpointBase(input.route, input.hostId) : null
-  if (nextBase !== prevBase) relayPlaintextHttp = 'unknown'
+  if (nextBase !== prevBase) {
+    relayPlaintextHttp = 'unknown'
+    relayProbeBackoff.clear()
+  }
   if (!input) {
     current = null
     cachedDeviceSession = null
@@ -133,13 +141,12 @@ export function getActiveRemoteRoute(): ActiveRemoteRouteState | null {
 
 export function getActiveRelayPlaintextHttp(nowMs = Date.now()): RelayPlaintextHttp {
   if (current?.route.kind !== 'relay') return 'allowed'
-  if (
-    relayPlaintextHttp === 'allowed' &&
-    nowMs - relayPlaintextHttpAtMs >= RELAY_PLAINTEXT_ALLOWED_TTL_MS
-  ) {
-    return 'unknown'
-  }
-  return relayPlaintextHttp
+  if (relayPlaintextHttp === 'unknown') return 'unknown'
+  const ttlMs =
+    relayPlaintextHttp === 'allowed'
+      ? RELAY_PLAINTEXT_ALLOWED_TTL_MS
+      : RELAY_PLAINTEXT_REFUSED_TTL_MS
+  return nowMs - relayPlaintextHttpAtMs >= ttlMs ? 'unknown' : relayPlaintextHttp
 }
 
 /** True while `route` is still the adopted route (same host and endpoint). */
@@ -178,21 +185,63 @@ export function setActiveRelayPlaintextHttp(
 
 const RELAY_PROBE_BACKOFF_MIN_MS = 2_000
 const RELAY_PROBE_BACKOFF_MAX_MS = 60_000
-const relayProbeBackoff = new Map<string, { untilMs: number; delayMs: number }>()
+
+/** Why the last `/health` probe of a relay was inconclusive. */
+export type RelayProbeFailure = 'unreachable' | 'unauthorized'
+
+interface RelayProbeBackoff {
+  untilMs: number
+  delayMs: number
+  failure: RelayProbeFailure
+  /** The Connect session the probe carried; signing in again lifts the back-off. */
+  sessionToken: string | null
+}
+
+const relayProbeBackoff = new Map<string, RelayProbeBackoff>()
+
+function liveRelayProbeBackoff(endpointBase: string, nowMs: number): RelayProbeBackoff | null {
+  const entry = relayProbeBackoff.get(endpointBase)
+  if (!entry || entry.untilMs <= nowMs) return null
+  if (entry.sessionToken !== (readStoredConnectSession()?.sessionToken ?? null)) {
+    relayProbeBackoff.delete(endpointBase)
+    return null
+  }
+  return entry
+}
 
 /** True while a failed `/health` probe of `endpointBase` is backing off. */
 export function relayProbeBackingOff(endpointBase: string, nowMs = Date.now()): boolean {
-  const entry = relayProbeBackoff.get(endpointBase)
-  return !!entry && entry.untilMs > nowMs
+  return liveRelayProbeBackoff(endpointBase, nowMs) !== null
 }
 
-/** A probe of `endpointBase` got no reply (network error or timeout); back off, doubling. */
-export function noteRelayProbeUnreachable(endpointBase: string, nowMs = Date.now()): void {
+/** Why the probe of `endpointBase` that is still backing off failed, else `null`. */
+export function relayProbeFailure(
+  endpointBase: string,
+  nowMs = Date.now()
+): RelayProbeFailure | null {
+  return liveRelayProbeBackoff(endpointBase, nowMs)?.failure ?? null
+}
+
+/**
+ * A probe of `endpointBase` was inconclusive: no reply, or a 401 from the
+ * Connect edge (`unauthorized`). Back off, doubling, until a new Connect
+ * session or route lifts it.
+ */
+export function noteRelayProbeUnreachable(
+  endpointBase: string,
+  nowMs = Date.now(),
+  failure: RelayProbeFailure = 'unreachable'
+): void {
   const prev = relayProbeBackoff.get(endpointBase)
   const delayMs = prev
     ? Math.min(prev.delayMs * 2, RELAY_PROBE_BACKOFF_MAX_MS)
     : RELAY_PROBE_BACKOFF_MIN_MS
-  relayProbeBackoff.set(endpointBase, { untilMs: nowMs + delayMs, delayMs })
+  relayProbeBackoff.set(endpointBase, {
+    untilMs: nowMs + delayMs,
+    delayMs,
+    failure,
+    sessionToken: readStoredConnectSession()?.sessionToken ?? null
+  })
 }
 
 export function getActiveRemoteHttpBase(): string | null {

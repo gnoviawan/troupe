@@ -159,6 +159,22 @@ impl<M: Machine> WebDriver<M> {
         }
     }
 
+    fn close_socket(&mut self, socket: Attempt) {
+        self.sockets.remove(&socket);
+        self.challenges.remove(&socket);
+        self.queue
+            .borrow_mut()
+            .retain(|ev| ev_socket(ev) != Some(socket));
+    }
+
+    fn abort_socket(&mut self, socket: Attempt) {
+        self.close_socket(socket);
+        self.queue
+            .borrow_mut()
+            .push_back(SocketEvent::Closed { socket, code: None });
+        (self.notify)();
+    }
+
     /// Send an authenticate signed by the page's non-extractable WebCrypto key.
     /// The machine's placeholder proves nothing and must never reach the network;
     /// if asynchronous signing cannot finish the socket closes instead.
@@ -177,24 +193,34 @@ impl<M: Machine> WebDriver<M> {
         }
         let Some(challenge) = self.challenges.get(&socket).cloned() else {
             log::warn!("[client] dropping a device authenticate with no pinned challenge");
-            let _ = websocket.close();
+            self.abort_socket(socket);
             return;
         };
-        let secret = ["credential", "pairingCode", "token"]
+        let secret = ["credential", "pairingCode", "connectGrant", "token"]
             .iter()
             .find_map(|key| payload.get(*key).and_then(Value::as_str).map(str::to_owned));
         let public_spki = payload.get("publicSpki").and_then(Value::as_str).map(str::to_owned);
         let Some((secret, public_spki)) = secret.zip(public_spki) else {
-            let _ = websocket.close();
+            self.abort_socket(socket);
             return;
         };
         let text = transcript(&challenge, &secret, &public_spki);
         let Some(promise) = browser_device::sign(&public_spki, &text) else {
             log::warn!("[client] browser device key is unavailable; closing the socket");
-            let _ = websocket.close();
+            self.abort_socket(socket);
             return;
         };
+        // Only a new key's enrollment waits for IndexedDB; an issued credential goes
+        // out now and a refused write is retried on the next handshake.
+        let commit = crate::device::enrolls_new_key(&payload)
+            .then(|| browser_device::pending_commit(&public_spki))
+            .flatten();
         wasm_bindgen_futures::spawn_local(async move {
+            if let Err(e) = browser_device::committed(commit).await {
+                log::warn!("[client] {e}; closing the socket before authenticating");
+                let _ = websocket.close();
+                return;
+            }
             let signed = JsFuture::from(promise).await.ok().and_then(|value| value.as_string());
             let valid = signed
                 .as_ref()
@@ -240,9 +266,43 @@ impl<M: Machine> WebDriver<M> {
                     }
                 }
                 Effect::Send { socket, text } => self.send_text(socket, text),
-                Effect::Close { socket } => {
-                    self.sockets.remove(&socket);
+                Effect::Sign {
+                    socket,
+                    public_spki,
+                    transcript,
+                    await_commit,
+                } => {
+                    let Some(promise) = browser_device::sign(&public_spki, &transcript) else {
+                        self.queue
+                            .borrow_mut()
+                            .push_back(SocketEvent::Signed { socket, signature: None });
+                        (self.notify)();
+                        continue;
+                    };
+                    let queue = self.queue.clone();
+                    let notify = self.notify.clone();
+                    let commit = await_commit.then(|| browser_device::pending_commit(&public_spki)).flatten();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let durable = browser_device::committed(commit).await;
+                        let signed = match durable {
+                            Ok(()) => JsFuture::from(promise).await.ok().and_then(|value| value.as_string()),
+                            Err(e) => {
+                                log::warn!("[client] {e}; refusing to sign the route challenge");
+                                None
+                            }
+                        };
+                        let signature = signed.filter(|sig| {
+                            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                .decode(sig)
+                                .is_ok_and(|bytes| bytes.len() == 64)
+                        });
+                        queue
+                            .borrow_mut()
+                            .push_back(SocketEvent::Signed { socket, signature });
+                        notify();
+                    });
                 }
+                Effect::Close { socket } => self.close_socket(socket),
                 Effect::WakeAt(due) => self.wakes.push(due),
                 Effect::Output(output) => outputs.push(output),
             }
@@ -250,16 +310,70 @@ impl<M: Machine> WebDriver<M> {
     }
 }
 
+fn ev_socket(event: &SocketEvent) -> Option<Attempt> {
+    Some(match event {
+        SocketEvent::Opened(socket) | SocketEvent::Text(socket, _) => *socket,
+        SocketEvent::Signed { socket, .. } | SocketEvent::Closed { socket, .. } => *socket,
+    })
+}
+
+/// Send one HTTP request to an absolute `url` with custom headers and return `(status, body)`.
+pub async fn http_send_raw(
+    url: &str,
+    method: Method,
+    extra_headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
+    let js = |e: JsValue| format!("{e:?}");
+    let headers = Headers::new().map_err(js)?;
+    headers.set("Accept", "application/json").map_err(js)?;
+    for (name, value) in extra_headers {
+        headers.set(name, value).map_err(js)?;
+    }
+    let init = RequestInit::new();
+    init.set_method(method.as_str());
+    if let (Some(body), Method::Post | Method::Put) = (body, method) {
+        headers.set("Content-Type", "application/json").map_err(js)?;
+        init.set_body(&JsValue::from_str(body));
+    }
+    init.set_headers(&headers);
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(HTTP_BUDGET_MS)));
+    let req = Request::new_with_str_and_init(url, &init).map_err(js)?;
+    let window = web_sys::window().ok_or_else(|| "no window".to_owned())?;
+    let response: Response = JsFuture::from(window.fetch_with_request(&req))
+        .await
+        .map_err(js)?
+        .dyn_into()
+        .map_err(js)?;
+    let status = response.status();
+    let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
+        .await
+        .map_err(js)?;
+    Ok((status, js_sys::Uint8Array::new(&buffer).to_vec()))
+}
+
 /// One request, body included, may take this long, as on native.
 const HTTP_BUDGET_MS: u32 = 30_000;
 
 /// `GET path` for a raw body (`/fs/raw`): the bytes on success, else the Troupe refusal.
 pub async fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError> {
+    http_get_bytes_with(config, path, &[]).await
+}
+
+/// [`http_get_bytes`] with `extra` headers (the Connect edge's own credential on a relay route).
+pub async fn http_get_bytes_with(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+) -> Result<Vec<u8>, HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let headers = Headers::new().map_err(js)?;
     if let Some(token) = &config.token {
         headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    }
+    for (name, value) in extra {
+        headers.set(name, value).map_err(js)?;
     }
     let init = RequestInit::new();
     init.set_method("GET");
@@ -279,6 +393,15 @@ pub async fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, Http
 
 /// Send one HTTP request with `fetch` and read the Troupe body.
 pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpError> {
+    http_send_with(config, request, &[]).await
+}
+
+/// [`http_send`] with `extra` headers.
+pub async fn http_send_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+) -> Result<Value, HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let headers = Headers::new().map_err(js)?;
@@ -287,6 +410,9 @@ pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, 
         headers
             .set("Authorization", &format!("Bearer {token}"))
             .map_err(js)?;
+    }
+    for (name, value) in extra {
+        headers.set(name, value).map_err(js)?;
     }
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;
@@ -310,7 +436,7 @@ pub async fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, 
     }
     init.set_headers(&headers);
     // The signal also aborts the body read below.
-    init.set_signal(Some(&AbortSignal::timeout_with_u32(HTTP_BUDGET_MS)));
+    init.set_signal(Some(&AbortSignal::timeout_with_u32(u32::try_from(request.budget_ms()).unwrap_or(u32::MAX))));
     let req = Request::new_with_str_and_init(&url, &init).map_err(js)?;
     let window = web_sys::window().ok_or_else(|| HttpError::Network("no window".into()))?;
     let response: Response = JsFuture::from(window.fetch_with_request(&req))
@@ -335,6 +461,16 @@ const STREAM_BUDGET_MS: u32 = 600_000;
 pub async fn http_send_ndjson(
     config: &Config,
     request: &HttpRequest,
+    on_frame: impl FnMut(Value),
+) -> Result<Value, HttpError> {
+    http_send_ndjson_with(config, request, &[], on_frame).await
+}
+
+/// [`http_send_ndjson`] with `extra` headers.
+pub async fn http_send_ndjson_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
     mut on_frame: impl FnMut(Value),
 ) -> Result<Value, HttpError> {
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
@@ -346,6 +482,9 @@ pub async fn http_send_ndjson(
     headers.set("Content-Type", "application/json").map_err(js)?;
     if let Some(token) = &config.token {
         headers.set("Authorization", &format!("Bearer {token}")).map_err(js)?;
+    }
+    for (name, value) in extra {
+        headers.set(name, value).map_err(js)?;
     }
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;

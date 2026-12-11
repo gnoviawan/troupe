@@ -214,7 +214,6 @@ describe('workspace HTTP on an E2EE-only relay', () => {
     healthBaseline
 
   it.each([
-    ['an expired Connect session (401)', 401, { success: false, code: 'UNAUTHORIZED' }],
     ['a 403 without E2EE_ONLY', 403, { success: false, code: 'FORBIDDEN' }],
     ['a relay 5xx', 503, { success: false, code: 'HOST_OFFLINE' }],
     ['an unreadable 403', 403, 'not json']

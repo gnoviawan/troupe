@@ -306,6 +306,9 @@ impl Emu {
                 let b = self.buf_mut();
                 let extra = b.lines.len().saturating_sub(rows);
                 b.lines.drain(..extra);
+                // xterm.js's `trimStart` counts the lines it lets go, so a position taken in
+                // the buffer (a selection, the prompt mark) moves up with the lines that stayed.
+                b.dropped += extra;
             }
             _ => {}
         }

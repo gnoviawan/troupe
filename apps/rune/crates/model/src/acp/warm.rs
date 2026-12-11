@@ -492,7 +492,7 @@ impl State {
     pub fn registry_mcp_current(&self, session_id: &str) -> Option<bool> {
         let session = self.sessions.get(session_id)?;
         let recorded = self.book.registry_mcp.get(session_id)?;
-        let servers = self.registry_mcp_servers(&session.agent_id);
+        let (servers, _) = self.registry_mcp_servers(&session.agent_id);
         Some(mcp_fingerprint(&servers) == *recorded)
     }
 

@@ -37,3 +37,11 @@ fn recents_dates_use_the_local_calendar_day() {
     assert_eq!(short_date_in(new_year, next_day, &zone(7)), "Jan 1");
     assert_eq!(short_date_in(new_year, next_day, &zone(0)), "Dec 31, 2023");
 }
+
+#[test]
+fn a_commit_date_prints_the_local_date_and_a_two_digit_clock() {
+    // 2023-11-14T22:13:20Z: the next morning at UTC+7, the same afternoon at UTC-8.
+    assert_eq!(long_datetime_in(AT, &zone(7)), "Nov 15, 2023, 05:13 AM");
+    assert_eq!(long_datetime_in(AT, &zone(-8)), "Nov 14, 2023, 02:13 PM");
+    assert_eq!(long_datetime_in(AT, &zone(0)), "Nov 14, 2023, 10:13 PM");
+}

@@ -1225,7 +1225,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     try {
       const configId = configIdForAgentId(get(), session.agentId)
       const restore =
-        values ?? (configId ? savedModelValues(await readComposerOptions(configId), modelId) : {})
+        values ??
+        (configId
+          ? savedModelValues(await readComposerOptions(configId), modelId, session.configOptions)
+          : {})
       if (latestModelPick.get(sessionId) !== seq) return
       const live = get().sessions[sessionId]
       if (!live) return

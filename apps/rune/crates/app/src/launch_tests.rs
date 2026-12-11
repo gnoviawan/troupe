@@ -28,6 +28,11 @@ fn ready() -> State {
 }
 
 fn launch(s: &mut State, project: &str, agent_id: &str) {
+    launch_replying(s, project, json!({ "agentId": agent_id }));
+}
+
+/// A launch whose spawn reply is `spawned`: the agent's registration.
+fn launch_replying(s: &mut State, project: &str, spawned: Value) {
     if project == QUICK {
         s.open_new_quick_chat("test");
     } else {
@@ -36,7 +41,7 @@ fn launch(s: &mut State, project: &str, agent_id: &str) {
     let host = Host::Launcher(project.into());
     s.draft_mut(&host).edit.insert("go");
     s.composer_send(&host);
-    s.launch_spawned(Ok(Some(json!({ "agentId": agent_id }))));
+    s.launch_spawned(Ok(Some(spawned)));
 }
 
 /// The newest `create_session` call: its id and payload.
@@ -85,4 +90,59 @@ fn a_launched_chat_runs_the_registry_list_until_the_list_changes() {
     assert_eq!(s.connectors(&chat).footnote, Footnote::None, "no Reload for the list it started with");
     s.chat.acp.mcp_servers[1].insert("enabled".into(), json!(true));
     assert_eq!(s.chat.acp.registry_mcp_current("chat-9"), Some(false), "Linear switched on after it started");
+}
+
+/// Alpha's registry with an HTTP server, Context7, switched on beside GitHub.
+fn ready_with_http() -> State {
+    let mut s = ready();
+    let context7 = json!({ "id": "c7", "name": "Context7", "type": "http", "url": "https://mcp.example.test/mcp", "enabled": true });
+    s.chat.acp.mcp_servers.push(context7.as_object().cloned().expect("object"));
+    s
+}
+
+fn spawned_taking_http(http: bool) -> Value {
+    json!({ "agentId": "agent-9", "capabilities": { "mcpCapabilities": { "http": http } } })
+}
+
+fn toasts(s: &State) -> Vec<(String, Option<String>)> {
+    s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect()
+}
+
+#[test]
+fn a_launched_chat_warns_when_its_agent_cannot_take_an_http_server() {
+    let mut s = ready_with_http();
+    launch_replying(&mut s, "p-a", spawned_taking_http(false));
+    assert_eq!(create_payload(&s)["mcpServers"], github(), "Context7 stays behind");
+    assert_eq!(
+        toasts(&s),
+        vec![("Some MCP servers were skipped".to_owned(), Some("Context7 require HTTP or SSE support from this agent.".to_owned()))]
+    );
+}
+
+#[test]
+fn a_quick_chat_warns_when_its_agent_cannot_take_an_http_server() {
+    let mut s = ready_with_http();
+    launch_replying(&mut s, QUICK, spawned_taking_http(false));
+    assert_eq!(
+        toasts(&s),
+        vec![("Some MCP servers were skipped".to_owned(), Some("Context7 require HTTP or SSE support from this agent.".to_owned()))]
+    );
+}
+
+#[test]
+fn a_launched_chat_whose_agent_takes_every_server_warns_of_none() {
+    let mut s = ready_with_http();
+    launch_replying(&mut s, "p-a", spawned_taking_http(true));
+    let names: Vec<Value> = create_payload(&s)["mcpServers"].as_array().expect("servers").iter().map(|server| server["name"].clone()).collect();
+    assert_eq!(names, vec![json!("GitHub"), json!("Context7")]);
+    assert_eq!(toasts(&s), Vec::<(String, Option<String>)>::new());
+}
+
+#[test]
+fn a_launched_chat_records_how_many_servers_it_started_with() {
+    let mut s = ready_with_http();
+    launch_replying(&mut s, "p-a", spawned_taking_http(true));
+    let (call, _) = create_call(&s);
+    s.apply(Output::Reply { call, result: Ok(Some(json!({ "sessionId": "chat-9" }))) });
+    assert_eq!(s.chat.acp.sessions["chat-9"].rest["mcpServerCount"], json!(2));
 }

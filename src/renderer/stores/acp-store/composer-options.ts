@@ -147,12 +147,24 @@ export function agentWideValues(
   )
 }
 
-/** The values saved for `modelId`. A model never tuned, or a record from before per-model values, has none. */
+/**
+ * The values saved for `modelId`. A model never tuned, or a record from before
+ * per-model values, has none. Entries `options` lists as the model or a mode
+ * are agent-wide: an older launcher also saved them per model, where they
+ * would undo a later agent-wide pick.
+ */
 export function savedModelValues(
   saved: PersistedComposerOptions | null | undefined,
-  modelId: string | null | undefined
+  modelId: string | null | undefined,
+  options: readonly SessionConfigOption[]
 ): OptionValues {
-  return (modelId ? saved?.modelValues?.[modelId] : undefined) ?? {}
+  const values = (modelId ? saved?.modelValues?.[modelId] : undefined) ?? {}
+  return Object.fromEntries(
+    Object.entries(values).filter(([optionId]) => {
+      const option = options.find((o) => o.id === optionId)
+      return option == null || isScopedOption(option)
+    })
+  )
 }
 
 /**

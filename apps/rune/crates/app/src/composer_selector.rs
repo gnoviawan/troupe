@@ -44,6 +44,8 @@ pub struct SelectorUi {
     pub(crate) acp_catalog_asked: bool,
     /// The launcher's picks before its chat exists, by host: (config, `LauncherPicks` JSON).
     pub launcher_picks: BTreeMap<Host, (String, Value)>,
+    /// The agent whose saved picks a launcher was seeded from (`AgentLauncher`'s restore).
+    pub(crate) launcher_restored: BTreeMap<Host, String>,
     /// A model pick a cancel-then-switch arms with, by session.
     pub(crate) arm_picks: BTreeMap<String, SwitchModelPick>,
     /// The setup screen's `acp/agents` write on the wire.
@@ -154,10 +156,11 @@ impl State {
         self.selector_setup_prepare(host, &target, false);
     }
 
-    /// `AgentLauncher`'s warm: a launcher on screen starts its saved agent silently in the
-    /// project folder, so the agent's whole option list (effort, modes) shows before the first
-    /// send. A saved model list alone has no effort. A key already preparing, prepared or
-    /// failed is left alone, so this can run every poll.
+    /// `AgentLauncher`'s warm: a launcher on screen selects its agent (`useLauncherPlace`) and
+    /// starts it silently in the project folder, so the agent's whole option list (effort,
+    /// modes) shows before the first send. A saved model list alone has no effort. A quick
+    /// chat's launcher has no folder: it shows the agent's saved picks instead. A key already
+    /// preparing, prepared or failed is left alone, so this can run every poll.
     pub(crate) fn launcher_warm(&mut self) {
         let shown: Vec<Host> = self
             .composer
@@ -181,6 +184,10 @@ impl State {
             else {
                 continue;
             };
+            self.launcher_selects(&host, &config_id);
+            if project == crate::new_chat::QUICK {
+                self.quick_launcher_restore(&host, &config_id);
+            }
             let cwd = self.selector_ctx(&host).cwd;
             let status = self.chat.acp.prepare_status(&config_id, &cwd);
             if cwd.is_empty() || status.preparing || status.prepared || status.error.is_some() {
@@ -192,7 +199,7 @@ impl State {
     }
 
     /// The open panels, for a reply that may unblock their lists.
-    fn open_selector_hosts(&self) -> Vec<Host> {
+    pub(crate) fn open_selector_hosts(&self) -> Vec<Host> {
         self.composer
             .drafts
             .iter()
@@ -896,6 +903,7 @@ impl State {
         config_id: &str,
     ) -> Option<Value> {
         let host = Host::Launcher(project_id.to_owned());
+        self.composer.selector.launcher_restored.remove(&host);
         let (cfg, picks) = self.composer.selector.launcher_picks.remove(&host)?;
         (cfg == config_id).then_some(picks)
     }

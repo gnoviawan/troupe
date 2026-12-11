@@ -6,7 +6,9 @@ vi.mock('@/lib/log-api', () => ({ logFrontendError }))
 import {
   buildGithubOAuthStartUrl,
   ConnectApiError,
+  consumeConnectSessionFragment,
   DEFAULT_CONNECT_URL,
+  loadPersistedConnectSession,
   normalizeConnectServerUrl,
   savePersistedConnectSession,
   signOutFromConnect,
@@ -14,6 +16,26 @@ import {
 } from './client'
 
 const SELF_HOSTED = 'https://connect.example.test'
+
+/** Session storage holding a stale issuer whose writes fail; `removable` lets it be dropped. */
+function staleIssuerStorage(staleIssuer: string, removable: boolean): Storage {
+  const items = new Map<string, string>([['troupe.connect.oauthOrigin.v1', staleIssuer]])
+  return {
+    get length() {
+      return items.size
+    },
+    clear: () => items.clear(),
+    key: () => null,
+    getItem: (key) => items.get(key) ?? null,
+    removeItem: (key) => {
+      if (!removable) throw new DOMException('blocked', 'SecurityError')
+      items.delete(key)
+    },
+    setItem: () => {
+      throw new DOMException('quota', 'QuotaExceededError')
+    }
+  }
+}
 
 function blockedStorage(): Storage {
   return {
@@ -59,6 +81,28 @@ describe('buildGithubOAuthStartUrl', () => {
     )
   })
 
+  it('drops a stale pending issuer so the default-issuer callback is kept', () => {
+    vi.stubGlobal('sessionStorage', staleIssuerStorage(SELF_HOSTED, true))
+    const base = normalizeConnectServerUrl(DEFAULT_CONNECT_URL)
+    expect(buildGithubOAuthStartUrl(base, 'https://app.example.test/')).toContain(
+      '/v1/auth/github/start'
+    )
+    history.replaceState(
+      null,
+      '',
+      `/#connect_session=tcs_new&connect_url=${encodeURIComponent(base)}`
+    )
+    expect(consumeConnectSessionFragment()?.sessionToken).toBe('tcs_new')
+  })
+
+  it('stops before the redirect when a stale pending issuer cannot be removed', () => {
+    vi.stubGlobal('sessionStorage', staleIssuerStorage(SELF_HOSTED, false))
+    const base = normalizeConnectServerUrl(DEFAULT_CONNECT_URL)
+    expect(() => buildGithubOAuthStartUrl(base, 'https://app.example.test/')).toThrow(
+      ConnectApiError
+    )
+  })
+
   it('does not need the stored issuer for a desktop poll sign-in', () => {
     vi.stubGlobal('sessionStorage', blockedStorage())
     expect(buildGithubOAuthStartUrl(SELF_HOSTED, undefined, 'ticket-1')).toContain('poll_ticket')
@@ -101,5 +145,27 @@ describe('signOutFromConnect', () => {
     const payload = JSON.stringify(logFrontendError.mock.calls[0])
     expect(payload).toContain('logout')
     expect(payload).not.toContain('tcs_secret_token')
+  })
+
+  it('gives up on a logout request that never answers', async () => {
+    savePersistedConnectSession({
+      connectUrl: SELF_HOSTED,
+      sessionToken: 'tcs_1',
+      issuerPublicSpki: '',
+      user: null
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+          })
+      )
+    )
+
+    await expect(signOutFromConnect(20)).resolves.toBeUndefined()
+    expect(loadPersistedConnectSession()).toBeNull()
+    expect(JSON.stringify(logFrontendError.mock.calls[0])).toContain('logout')
   })
 })

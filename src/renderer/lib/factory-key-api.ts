@@ -3,9 +3,11 @@ import type { AgentConfig } from '@/lib/acp-api'
 import { getActiveRemoteHttpBase } from '@/lib/active-remote-route'
 import { hasHttpAuth } from '@/lib/device-session'
 import {
+  E2EE_ONLY_CODE,
   fetchServerWithAuth,
   InsecureTransportError,
   isSecureOrLoopbackUrl,
+  RELAY_ADMISSION_UNKNOWN_CODE,
   resolveRemoteOrLocalAuthHeaders,
   serverBase
 } from '@/lib/ipc/http'
@@ -27,6 +29,30 @@ function saveError(reason: unknown): Error {
   )
 }
 
+/**
+ * A fixed message for a request the Troupe Connect relay path kept back (an
+ * E2EE-only computer, or admission not confirmed yet); never response text.
+ */
+async function relayRefusal(response: Response): Promise<Error | null> {
+  let body: { code?: unknown } | null = null
+  try {
+    body = (await response.clone().json()) as { code?: unknown } | null
+  } catch {
+    body = null
+  }
+  if (body?.code === E2EE_ONLY_CODE) {
+    return new Error(
+      'This computer only accepts end-to-end encrypted connections, so a Factory API key cannot be checked or sent through the Troupe Connect relay.'
+    )
+  }
+  if (body?.code === RELAY_ADMISSION_UNKNOWN_CODE) {
+    return new Error(
+      'Could not confirm that the Troupe Connect relay accepts this request yet. Try again in a moment.'
+    )
+  }
+  return null
+}
+
 /** The key is sent only to the host; it is never persisted in renderer storage. */
 export const factoryKeyApi = {
   async status(): Promise<boolean> {
@@ -42,6 +68,8 @@ export const factoryKeyApi = {
       headers: auth
     }))
     if (!response.ok) {
+      const refusal = await relayRefusal(response)
+      if (refusal) throw refusal
       if (isRemote && (response.status === 401 || response.status === 403)) return false
       throw new Error(`Could not check Factory API key status (HTTP ${response.status})`)
     }
@@ -88,6 +116,8 @@ export const factoryKeyApi = {
       throw err
     }
     if (!response.ok) {
+      const refusal = await relayRefusal(response)
+      if (refusal) throw refusal
       if (response.status === 401 || response.status === 403) {
         throw new Error('Sign in to the Troupe server before entering an API key.')
       }

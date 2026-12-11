@@ -141,6 +141,11 @@ impl<M: Machine> Driver<M> {
                         let _ = tx.send(Outgoing::Text(text));
                     }
                 }
+                Effect::Sign { socket, .. } => {
+                    let _ = self
+                        .events_tx
+                        .send(SocketEvent::Signed { socket, signature: None });
+                }
                 Effect::Close { socket } => {
                     if let Some(tx) = self.sockets.remove(&socket) {
                         let _ = tx.send(Outgoing::Close);
@@ -301,8 +306,13 @@ fn pump(
     }
 }
 
-/// Send one HTTP request and read the Troupe body.
-pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpError> {
+/// Send one HTTP request to an absolute `url` with custom headers and return `(status, body)`.
+pub fn http_send_raw(
+    url: &str,
+    method: Method,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<(u16, Vec<u8>), String> {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -311,6 +321,62 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
         .tls_config(tls)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into();
+    let network = |e: ureq::Error| e.to_string();
+    let mut response = match method {
+        Method::Get | Method::Delete => {
+            let mut builder = if method == Method::Get {
+                agent.get(url)
+            } else {
+                agent.delete(url)
+            };
+            builder = builder.header("Accept", "application/json");
+            for (name, value) in headers {
+                builder = builder.header(name, value);
+            }
+            builder.call().map_err(network)?
+        }
+        Method::Post | Method::Put => {
+            let mut builder = if method == Method::Post {
+                agent.post(url)
+            } else {
+                agent.put(url)
+            };
+            builder = builder.header("Accept", "application/json");
+            for (name, value) in headers {
+                builder = builder.header(name, value);
+            }
+            builder
+                .content_type("application/json")
+                .send(body.unwrap_or("").as_bytes())
+                .map_err(network)?
+        }
+    };
+    let status = response.status().as_u16();
+    let bytes = response.body_mut().read_to_vec().map_err(network)?;
+    Ok((status, bytes))
+}
+
+/// Send one HTTP request and read the Troupe body.
+pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpError> {
+    http_send_with(config, request, &[])
+}
+
+/// [`http_send`] with `extra` headers (the Connect edge's own credential on a relay route).
+pub fn http_send_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+) -> Result<Value, HttpError> {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_millis(request.budget_ms())))
         .build()
         .into();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
@@ -325,6 +391,9 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             };
             if let Some(bearer) = &bearer {
                 builder = builder.header("Authorization", bearer);
+            }
+            for (name, value) in extra {
+                builder = builder.header(name, value);
             }
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
@@ -349,6 +418,9 @@ pub fn http_send(config: &Config, request: &HttpRequest) -> Result<Value, HttpEr
             };
             if let Some(bearer) = &bearer {
                 builder = builder.header("Authorization", bearer);
+            }
+            for (name, value) in extra {
+                builder = builder.header(name, value);
             }
             if let Some(id) = &request.command_id {
                 builder = builder.header(COMMAND_ID_HEADER, id);
@@ -386,6 +458,16 @@ pub fn http_send_ndjson(
     request: &HttpRequest,
     on_frame: &mut dyn FnMut(Value),
 ) -> Result<Value, HttpError> {
+    http_send_ndjson_with(config, request, &[], on_frame)
+}
+
+/// [`http_send_ndjson`] with `extra` headers.
+pub fn http_send_ndjson_with(
+    config: &Config,
+    request: &HttpRequest,
+    extra: &[(String, String)],
+    on_frame: &mut dyn FnMut(Value),
+) -> Result<Value, HttpError> {
     use std::io::Read;
 
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
@@ -405,6 +487,9 @@ pub fn http_send_ndjson(
     let mut builder = agent.post(&url);
     if let Some(token) = &config.token {
         builder = builder.header("Authorization", &format!("Bearer {token}"));
+    }
+    for (name, value) in extra {
+        builder = builder.header(name, value);
     }
     if let Some(id) = &request.command_id {
         builder = builder.header(COMMAND_ID_HEADER, id);
@@ -468,6 +553,15 @@ pub const MAX_RAW_BYTES: u64 = 100 * 1024 * 1024;
 
 /// `GET path` for a raw body (`/fs/raw`): the bytes on success, else the Troupe refusal.
 pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError> {
+    http_get_bytes_with(config, path, &[])
+}
+
+/// [`http_get_bytes`] with `extra` headers.
+pub fn http_get_bytes_with(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+) -> Result<Vec<u8>, HttpError> {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -483,6 +577,9 @@ pub fn http_get_bytes(config: &Config, path: &str) -> Result<Vec<u8>, HttpError>
     let mut builder = agent.get(&url);
     if let Some(token) = &config.token {
         builder = builder.header("Authorization", &format!("Bearer {token}"));
+    }
+    for (name, value) in extra {
+        builder = builder.header(name, value);
     }
     let mut response = builder.call().map_err(network)?;
     let status = response.status().as_u16();

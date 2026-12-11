@@ -108,6 +108,8 @@ pub struct FirstRun {
     /// A submitted token waiting for its check.
     pending_token: Option<String>,
     pub(crate) config: Option<Config>,
+    /// When the token screen next re-reads the Troupe Connect fleet (`first_run_fleet`).
+    pub(crate) token_fleet_refresh_at: Option<f64>,
     /// The config the startup link was opened with, so a policy retry does not replace it.
     pub(crate) connected_config: Option<Config>,
     /// Startup timed out and opened the shell; later health replies are recovery probes.
@@ -219,6 +221,7 @@ impl State {
                 &self.status,
                 client::link::Status::Halted { code, .. }
                     if code.eq_ignore_ascii_case("unauthorized")
+                        || code == "AUTH_INVALID_SECRET"
                         || code == "DEVICE_AUTH_UNAVAILABLE"
                         || code == "HOST_KEY_CHANGED"
                         || matches!(
@@ -390,7 +393,10 @@ impl State {
         }
         f.auth = verdict;
         match verdict {
-            AuthGate::Unauthorized => log::info!("[first-run] the server refused the boot probe; showing the token screen"),
+            AuthGate::Unauthorized => {
+                log::info!("[first-run] the server refused the boot probe; showing the token screen");
+                self.first_run_token_gate_fleet();
+            }
             _ => {
                 if verdict == AuthGate::NetworkError {
                     log::info!("[first-run] the boot probe failed; connecting anyway");

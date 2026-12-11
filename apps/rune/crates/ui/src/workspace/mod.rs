@@ -192,6 +192,13 @@ impl Ids for Uuids {
     }
 }
 
+/// A file closed in `project`, which may share the path with a file another project has open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedFile {
+    pub project: String,
+    pub path: String,
+}
+
 pub struct Workspace {
     pub store: store::State,
     pub files: Files,
@@ -223,6 +230,10 @@ pub struct Workspace {
     /// The terminal tab whose close waits for "Close Terminal" (`closeConfirmTerminal`).
     pub confirm_terminal: Option<String>,
     pub requests: Vec<Request>,
+    /// Files closed since the app last took them. Their unsaved text was discarded (Discard,
+    /// Don't Save) or already written, so a save that project still holds for one must not
+    /// write. A project switch parks its files instead of closing them.
+    pub closed_files: Vec<ClosedFile>,
     /// Log lines the store produced, for the app to write.
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
@@ -253,6 +264,7 @@ impl Workspace {
             confirm_terminal_close: true,
             confirm_terminal: None,
             requests: Vec::new(),
+            closed_files: Vec::new(),
             logs: Vec::new(),
             revision: 0,
             seen_active_tabs: BTreeMap::new(),
@@ -413,7 +425,7 @@ impl Workspace {
         if let Tab::Editor { file_path, .. } = tab
             && self.tab(&store::editor_tab_id(file_path)).is_none()
         {
-            self.files.close(file_path);
+            self.close_file(file_path);
         }
         let still_there = store::leaves(&self.store.tree.root).iter().any(|leaf| leaf.id == active);
         if still_there && self.store.tree.active_pane_id != active {
@@ -425,9 +437,14 @@ impl Workspace {
         let id = store::editor_tab_id(path);
         match self.tab_in(pane, &id) {
             Some(tab) => self.close_now(pane, &tab),
-            None if self.tab(&id).is_none() => self.files.close(path),
+            None if self.tab(&id).is_none() => self.close_file(path),
             None => {}
         }
+    }
+
+    fn close_file(&mut self, path: &str) {
+        self.files.close(path);
+        self.closed_files.push(ClosedFile { project: self.store.active_project_id.clone(), path: path.to_owned() });
     }
 
     /// The unsaved-changes dialog's Discard.

@@ -9,6 +9,7 @@ import { HOST_GOING_AWAY_CLOSE_CODE, probeHostHealth } from './acp-transport/hos
 import type { AcpTransport } from './acp-transport/types'
 import { HANDSHAKE_TIMEOUT_MS } from './acp-transport/ws-transport-timing'
 import {
+  getActiveHostBaseUrl,
   isSamePageOrigin,
   resolveActiveHostBaseUrl,
   resolveActiveHostWsUrl
@@ -25,6 +26,7 @@ import {
   resolveKnownDeviceHostId
 } from './device-session'
 import { activateAuthenticatedHost, getActiveHostId, switchHost } from './host-context'
+import { ROUTE_CHANGED_CODE } from './ipc/http'
 import { logFrontendError } from './log-api'
 import { normalizeRouteUrl, savedHostsStore } from './saved-hosts'
 import { isTauriContext } from './tauri-runtime'
@@ -60,6 +62,41 @@ let relayVerdict: { hostId: string; base: string; usesRelay: boolean } | null = 
 subscribeActiveRemoteRoute(() => {
   relayVerdict = null
 })
+
+/** How many times one dispatch restarts its carrier choice after a route change. */
+const MAX_CARRIER_SELECTIONS = 3
+
+/** The route state a carrier choice depends on: selected host, adopted route, winning base. */
+interface CarrierRoute {
+  hostId: string
+  endpoint: string
+  base: string
+}
+
+function carrierRouteSnapshot(): CarrierRoute {
+  return {
+    hostId: getActiveHostId(),
+    endpoint: getActiveRemoteRoute()?.endpointBase ?? '',
+    base: getActiveHostBaseUrl() ?? ''
+  }
+}
+
+/**
+ * Whether the route moved since `before`. The first route resolution fills an
+ * empty base cache; that fill alone is not a change.
+ */
+function carrierRouteChangedSince(before: CarrierRoute): boolean {
+  const now = carrierRouteSnapshot()
+  return (
+    now.hostId !== before.hostId ||
+    now.endpoint !== before.endpoint ||
+    (before.base !== '' && now.base !== before.base)
+  )
+}
+
+function isRouteChanged(err: unknown): boolean {
+  return (err as StoreError | null)?.code === ROUTE_CHANGED_CODE
+}
 
 export class WebStoreSocket {
   private socket: WebSocket | null = null
@@ -236,12 +273,36 @@ export class WebStoreSocket {
   }
 
   async connect(): Promise<void> {
-    const shared = await this.sharedCarrier()
+    const shared = await this.selectCarrier()
     if (shared) return this.connectSharedCarrier(shared)
-    return this.connectOwnSocket()
   }
 
-  private async connectOwnSocket(): Promise<void> {
+  /**
+   * Pick the carrier and, for the dedicated socket, open it, both from one
+   * route snapshot: a route adopted while the socket URL resolves (a relay,
+   * whose endpoint serves no root `/ws`) restarts the choice instead of
+   * opening the dedicated socket on the new route.
+   */
+  private async selectCarrier(): Promise<AcpTransport | null> {
+    for (let attempt = 1; ; attempt += 1) {
+      const snapshot = carrierRouteSnapshot()
+      const shared = await this.sharedCarrier()
+      if (shared) return shared
+      try {
+        await this.connectOwnSocket(snapshot)
+        return null
+      } catch (err) {
+        if (!isRouteChanged(err) || attempt >= MAX_CARRIER_SELECTIONS) throw err
+        void logFrontendError({
+          level: 'info',
+          source: 'web-store-socket.selectCarrier',
+          message: 'Host route changed while choosing the store carrier; choosing again'
+        })
+      }
+    }
+  }
+
+  private async connectOwnSocket(snapshot?: CarrierRoute): Promise<void> {
     if (this.halted) throw this.halted
     const deviceHalt = this.activeDeviceHalt()
     if (deviceHalt) throw deviceHalt
@@ -266,6 +327,12 @@ export class WebStoreSocket {
                 message: 'Selected host has no usable route from this page'
               } satisfies StoreError
             }
+            if (snapshot !== undefined && carrierRouteChangedSince(snapshot)) {
+              throw {
+                code: ROUTE_CHANGED_CODE,
+                message: 'The host route changed before the store socket opened'
+              } satisfies StoreError
+            }
             return this.open(targetUrl)
           })
     this.connecting = connectPromise
@@ -279,11 +346,10 @@ export class WebStoreSocket {
   async request<T>(type: WsRequestType, payload: unknown): Promise<T> {
     // One carrier decision for dispatch: `connect()` would decide again, and a
     // relay adopted in between would leave this request on an unopened socket.
-    const shared = await this.sharedCarrier()
+    const shared = await this.selectCarrier()
     if (shared?.callHostWs) {
       return shared.callHostWs<T>(type, (payload ?? {}) as Record<string, unknown>)
     }
-    await this.connectOwnSocket()
     return new Promise<T>((resolve, reject) => {
       const id = randomUUID()
       const frame: WsRequest = { id, type, payload }

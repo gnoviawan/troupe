@@ -1,7 +1,8 @@
 //! Literal device-credential vectors and native store behavior. These values are
 //! copied from the server's `challenge_tests.rs`; byte equality is the contract.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use serde_json::json;
@@ -244,6 +245,169 @@ fn secrets_are_redacted_from_debug_output() {
     assert!(debug.contains("<redacted>"));
 }
 
+struct FailingDeviceStore;
+
+impl DeviceCredentialStore for FailingDeviceStore {
+    fn load(&self, _host_id: &str) -> Option<DeviceKeyRecord> {
+        None
+    }
+
+    fn save(&self, _host_id: &str, _record: &DeviceKeyRecord) {}
+
+    fn try_save(&self, _host_id: &str, _record: &DeviceKeyRecord) -> Result<(), String> {
+        Err("disk full".into())
+    }
+
+    fn clear(&self, _host_id: &str) {}
+}
+
+#[test]
+fn ensure_key_record_propagates_store_failure_and_does_not_cache_unpersisted_key() {
+    let auth = DeviceAuth::new(Arc::new(FailingDeviceStore));
+    let err = auth
+        .ensure_key_record("host", Some(PUBLIC_SPKI))
+        .expect_err("write failure must surface");
+    assert_eq!(err, DeviceAuthError::StorageFailed("disk full".into()));
+    assert!(!auth.restore("host"));
+    assert!(!auth.has_credential("host"));
+    assert!(auth.records().is_empty(), "unpersisted key must not be cached");
+}
+
+/// Writes fail while `failing` is set; successful writes are kept.
+#[derive(Default)]
+struct FlakyDeviceStore {
+    failing: std::sync::atomic::AtomicBool,
+    saved: Mutex<BTreeMap<String, DeviceKeyRecord>>,
+    writes: std::sync::atomic::AtomicUsize,
+}
+
+impl DeviceCredentialStore for FlakyDeviceStore {
+    fn load(&self, host_id: &str) -> Option<DeviceKeyRecord> {
+        self.saved.lock().unwrap().get(host_id).cloned()
+    }
+
+    fn save(&self, host_id: &str, record: &DeviceKeyRecord) {
+        let _ = self.try_save(host_id, record);
+    }
+
+    fn try_save(&self, host_id: &str, record: &DeviceKeyRecord) -> Result<(), String> {
+        self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("transaction aborted".into());
+        }
+        self.saved.lock().unwrap().insert(host_id.to_owned(), record.clone());
+        Ok(())
+    }
+
+    fn clear(&self, host_id: &str) {
+        self.saved.lock().unwrap().remove(host_id);
+    }
+}
+
+#[test]
+fn a_failed_enrollment_write_is_retried_on_the_next_handshake() {
+    use std::sync::atomic::Ordering;
+    let store = Arc::new(FlakyDeviceStore::default());
+    let auth = DeviceAuth::new(store.clone());
+    auth.ensure_key_record("host", Some(PUBLIC_SPKI)).unwrap();
+    auth.set_connect_grant("host", Some("grant-jwt".into()));
+
+    store.failing.store(true, Ordering::SeqCst);
+    auth.enrolled("host", &json!({"credential":"enrolled-cred","device":{"id":"dev-1"}}));
+    assert_eq!(store.load("host").and_then(|r| r.credential), None);
+    assert!(auth.has_credential("host"), "the issued credential stays in memory");
+
+    store.failing.store(false, Ordering::SeqCst);
+    let payload = auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(payload["credential"], json!("enrolled-cred"));
+    assert_eq!(
+        store.load("host").and_then(|r| r.credential).as_deref(),
+        Some("enrolled-cred")
+    );
+
+    let writes = store.writes.load(Ordering::SeqCst);
+    auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(store.writes.load(Ordering::SeqCst), writes, "saved records are not rewritten");
+}
+
+/// The browser's shape: `try_save` starts the write and returns, and IndexedDB
+/// reports a refused commit later.
+#[derive(Default)]
+struct WriteBehindStore {
+    started: Mutex<Vec<DeviceKeyRecord>>,
+    refused: Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl DeviceCredentialStore for WriteBehindStore {
+    fn load(&self, _host_id: &str) -> Option<DeviceKeyRecord> {
+        None
+    }
+
+    fn save(&self, host_id: &str, record: &DeviceKeyRecord) {
+        let _ = self.try_save(host_id, record);
+    }
+
+    fn try_save(&self, _host_id: &str, record: &DeviceKeyRecord) -> Result<(), String> {
+        self.started.lock().unwrap().push(record.clone());
+        Ok(())
+    }
+
+    fn clear(&self, _host_id: &str) {}
+
+    fn take_write_failure(&self, host_id: &str) -> bool {
+        self.refused.lock().unwrap().remove(host_id)
+    }
+}
+
+#[test]
+fn a_credential_write_that_fails_to_commit_after_starting_is_retried_on_the_next_handshake() {
+    let store = Arc::new(WriteBehindStore::default());
+    let auth = DeviceAuth::new(store.clone());
+    auth.ensure_key_record("host", Some(PUBLIC_SPKI)).unwrap();
+    auth.set_connect_grant("host", Some("grant-jwt".into()));
+    auth.enrolled("host", &json!({"credential":"enrolled-cred","device":{"id":"dev-1"}}));
+    assert_eq!(store.started.lock().unwrap().len(), 2);
+
+    store.refused.lock().unwrap().insert("host".into());
+    auth.payload(&challenge(), None, true).unwrap();
+    let started = store.started.lock().unwrap().clone();
+    assert_eq!(started.len(), 3, "the refused write is started again");
+    assert_eq!(started[2].credential.as_deref(), Some("enrolled-cred"));
+
+    auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(store.started.lock().unwrap().len(), 3, "a committed write is not repeated");
+}
+
+#[test]
+fn connect_grant_enables_alternate_route_authentication_until_enrolled() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let auth = DeviceAuth::new(store.clone());
+    assert!(!auth.can_authenticate_route("host"));
+
+    let record = auth.ensure_key_record("host", Some(PUBLIC_SPKI)).unwrap();
+    assert!(!record.public_spki.is_empty());
+    assert!(!auth.can_authenticate_route("host"));
+
+    auth.set_connect_grant("host", Some("grant-jwt".into()));
+    assert!(auth.has_connect_grant("host"));
+    assert!(auth.can_authenticate_route("host"));
+
+    let payload = auth.payload(&challenge(), None, true).unwrap();
+    assert_eq!(payload["connectGrant"], json!("grant-jwt"));
+    assert_eq!(payload["publicSpki"], json!(record.public_spki));
+
+    auth.enrolled(
+        "host",
+        &json!({"credential":"enrolled-cred","device":{"id":"dev-connect"}}),
+    );
+    assert!(!auth.has_connect_grant("host"));
+    assert!(auth.can_authenticate_route("host"));
+    assert_eq!(
+        store.load("host").and_then(|r| r.credential),
+        Some("enrolled-cred".into())
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::super::native_file::{self, FileDeviceStore};
@@ -350,4 +514,36 @@ mod native {
         assert!(auth.has_credential("host-alpha"));
         assert_eq!(store.load("host-alpha").and_then(|r| r.credential), Some("cred-alpha".into()));
     }
+}
+
+#[test]
+fn an_expired_connect_grant_counts_as_absent_so_a_retry_mints_again() {
+    let auth = DeviceAuth::new(Arc::new(MemoryDeviceStore::new()));
+    auth.set_connect_grant_until("host-1", Some("grant-1".into()), Some(1_000));
+    assert!(auth.has_connect_grant_at("host-1", 999));
+    assert!(!auth.has_connect_grant_at("host-1", 1_000), "past expiresAtMs the grant is gone");
+    assert!(!auth.has_connect_grant_at("host-1", 0), "and it was dropped, not just hidden");
+
+    auth.set_connect_grant("host-2", Some("grant-2".into()));
+    assert!(auth.has_connect_grant_at("host-2", u64::MAX), "a grant without an expiry stays");
+}
+
+#[test]
+fn cancelling_device_auth_for_a_host_drops_its_connect_grant_only() {
+    let auth = DeviceAuth::new(Arc::new(MemoryDeviceStore::new()));
+    auth.set_connect_grant("host-1", Some("grant-1".into()));
+    auth.set_connect_grant("host-2", Some("grant-2".into()));
+    auth.clear_host("host-1");
+    assert!(!auth.has_connect_grant("host-1"), "the grant was bound to the cleared key");
+    assert!(auth.has_connect_grant("host-2"));
+}
+
+#[test]
+fn only_an_enrolling_payload_waits_for_the_browser_key_commit() {
+    assert!(!enrolls_new_key(&json!({"credential": "c", "publicSpki": "k"})));
+    assert!(!enrolls_new_key(&json!({"credential": "c", "token": "t"})), "a credential wins");
+    assert!(enrolls_new_key(&json!({"pairingCode": "p"})));
+    assert!(enrolls_new_key(&json!({"connectGrant": "g"})));
+    assert!(enrolls_new_key(&json!({"token": "t"})));
+    assert!(!enrolls_new_key(&json!({"publicSpki": "k"})));
 }

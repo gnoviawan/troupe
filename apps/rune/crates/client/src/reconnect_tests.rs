@@ -51,7 +51,7 @@ impl Host {
                     assert_eq!(Some(socket), self.socket, "sent on the current socket");
                     self.sent.push(serde_json::from_str(&text).unwrap());
                 }
-                Effect::Close { .. } | Effect::WakeAt(_) => {}
+                Effect::Close { .. } | Effect::Sign { .. } | Effect::WakeAt(_) => {}
                 Effect::Output(o) => out.push(o),
             }
         }
