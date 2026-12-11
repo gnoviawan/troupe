@@ -232,6 +232,32 @@ pub fn with_model(profile: &Object, model: &str, model_config_id: Option<&str>) 
     vec![("model", json!(model)), ("configOptions", Value::Object(values))]
 }
 
+/// `withSavedValues` for config options: each option's current value replaced by the profile's
+/// saved pick when it has one, in the agent's JSON type (`wireConfigValue`), so a saved
+/// Thinking level or Fast mode shows even before the agent lists it again.
+#[must_use]
+pub fn with_saved_options(mut options: Vec<Value>, saved: &Object) -> Vec<Value> {
+    for option in &mut options {
+        let Some(id) = option.get("id").and_then(Value::as_str).map(str::to_owned) else { continue };
+        let Some(stored) = saved.get(&id).and_then(Value::as_str) else { continue };
+        if let Some(wire) = crate::selector::wire_config_value(option, stored)
+            && let Some(obj) = option.as_object_mut()
+        {
+            obj.insert("currentValue".into(), wire);
+        }
+    }
+    options
+}
+
+/// `withModel`'s option half: the profile's saved config values with `option_id` set to
+/// `value` (a Thinking level or Fast mode pick), as the pair an edit saves.
+#[must_use]
+pub fn with_option(profile: &Object, option_id: &str, value: &str) -> Object {
+    let mut values = profile.get("configOptions").and_then(Value::as_object).cloned().unwrap_or_default();
+    values.insert(option_id.to_owned(), json!(value));
+    values
+}
+
 /// `withSavedValues` for models: the agent's `(id, name)` choices with the profile's saved
 /// model added when the agent does not list it (any more), so a saved value stays visible.
 #[must_use]

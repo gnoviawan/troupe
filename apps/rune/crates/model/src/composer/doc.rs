@@ -77,7 +77,7 @@ impl Pill {
             Pill::Conversation { title, session_id } => conversation_token(title, session_id),
             Pill::Tool { id } => format!("{TOOL_START}{id}{TOOL_END}"),
             Pill::Note { title, note_id } => note_token(title, note_id),
-            Pill::Canvas { label, ids } => model::canvas_mention::token(&model::canvas_mention::CanvasRef { label: label.clone(), ids: ids.clone() }),
+            Pill::Canvas { label, ids } => crate::canvas_mention::token(&crate::canvas_mention::CanvasRef { label: label.clone(), ids: ids.clone() }),
         }
     }
 
@@ -248,7 +248,7 @@ fn token_at(rest: &str) -> Option<(Pill, usize)> {
         CONV_START => (CONV_END, CONV_START.len_utf8()),
         TOOL_START => (TOOL_END, TOOL_START.len_utf8()),
         NOTE_START => (NOTE_END, NOTE_START.len_utf8()),
-        model::canvas_mention::TOKEN_START => (model::canvas_mention::TOKEN_END, model::canvas_mention::TOKEN_START.len_utf8()),
+        crate::canvas_mention::TOKEN_START => (crate::canvas_mention::TOKEN_END, crate::canvas_mention::TOKEN_START.len_utf8()),
         _ => return None,
     };
     let end = after(rest, body_at, end_char)?;
@@ -294,8 +294,8 @@ fn token_at(rest: &str) -> Option<(Pill, usize)> {
             Some((title, id)) if !title.is_empty() && is_note_id(id) => Pill::Note { title: title.into(), note_id: id.into() },
             _ => return None,
         },
-        model::canvas_mention::TOKEN_START => {
-            let r = model::canvas_mention::decode(inner)?;
+        crate::canvas_mention::TOKEN_START => {
+            let r = crate::canvas_mention::decode(inner)?;
             Pill::Canvas { label: r.label, ids: r.ids }
         }
         _ => return None,

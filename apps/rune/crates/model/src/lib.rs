@@ -20,6 +20,7 @@ pub mod chats;
 pub mod diagram_view;
 pub mod thread_window;
 pub mod compact;
+pub mod composer;
 pub mod comu_control;
 pub mod connect;
 pub mod consent_arm;

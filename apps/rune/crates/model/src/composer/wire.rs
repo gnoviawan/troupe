@@ -84,7 +84,7 @@ pub fn wire_text(
     value: &str,
     skills: &[(String, String)],
     chats: Option<&BTreeMap<String, Gap>>,
-    canvas: Option<&BTreeMap<String, model::canvas_mention::Gap>>,
+    canvas: Option<&BTreeMap<String, crate::canvas_mention::Gap>>,
 ) -> String {
     let with_commands = replace_commands(&serialize_contexts(value));
     let plain = replace_conversations(&replace_files(&with_commands), |title, id| {
@@ -99,17 +99,17 @@ pub fn wire_text(
     });
     let with_canvas = replace_canvas(&plain, |r| {
         let gap = match canvas {
-            None => Some(model::canvas_mention::Gap::Closed),
+            None => Some(crate::canvas_mention::Gap::Closed),
             Some(gaps) => gaps.get(&r.key()).copied(),
         };
-        model::canvas_mention::wire_label(r, gap)
+        crate::canvas_mention::wire_label(r, gap)
     });
     format_with_skills(skills, &replace_notes(&replace_tools(&with_canvas)))
 }
 
 /// `replaceCanvasTokensInline`: each well-formed canvas token as `label(ref)`.
-pub fn replace_canvas(value: &str, label: impl Fn(&model::canvas_mention::CanvasRef) -> String) -> String {
-    use model::canvas_mention::{TOKEN_END, TOKEN_START, decode};
+pub fn replace_canvas(value: &str, label: impl Fn(&crate::canvas_mention::CanvasRef) -> String) -> String {
+    use crate::canvas_mention::{TOKEN_END, TOKEN_START, decode};
     let mut out = String::new();
     let mut i = 0;
     while let Some(start) = find(value, i, TOKEN_START) {
@@ -127,8 +127,8 @@ pub fn replace_canvas(value: &str, label: impl Fn(&model::canvas_mention::Canvas
 }
 
 /// `extractCanvasRefs`: the mentioned layer sets, once each, in pill order.
-pub fn canvas_refs(value: &str) -> Vec<model::canvas_mention::CanvasRef> {
-    let refs = std::cell::RefCell::new(Vec::<model::canvas_mention::CanvasRef>::new());
+pub fn canvas_refs(value: &str) -> Vec<crate::canvas_mention::CanvasRef> {
+    let refs = std::cell::RefCell::new(Vec::<crate::canvas_mention::CanvasRef>::new());
     replace_canvas(value, |r| {
         let mut refs = refs.borrow_mut();
         if !refs.iter().any(|seen| seen.key() == r.key()) {
@@ -220,11 +220,10 @@ pub fn copy_text(value: &str) -> String {
     sanitize(&serialize_contexts(value))
 }
 
-/// A queued prompt's one-line text (`previewQueuedPrompt`): each context as its
-/// `[Context N]` marker, every pill as plain text, trimmed.
-pub fn queue_preview(value: &str) -> String {
+/// `replaceSelectionContextsWithMarkers`: each context as its `[Context N]` marker.
+fn context_markers(value: &str) -> String {
     let mut n = 0;
-    let marked: String = context_segments(value)
+    context_segments(value)
         .into_iter()
         .map(|seg| match seg {
             ContextSeg::Text(text) => text,
@@ -233,8 +232,19 @@ pub fn queue_preview(value: &str) -> String {
                 format!("[Context {n}]")
             }
         })
-        .collect();
-    super::js_trim(&sanitize(&marked)).to_owned()
+        .collect()
+}
+
+/// A queued prompt's one-line text (`previewQueuedPrompt`): each context as its
+/// `[Context N]` marker, every pill as plain text, trimmed.
+pub fn queue_preview(value: &str) -> String {
+    js_trim(&sanitize(&context_markers(value))).to_owned()
+}
+
+/// The text a chat's first prompt titles from (`deriveTitle`): as [`queue_preview`], but a
+/// tool pill reads as its label rather than the instruction the agent gets.
+pub fn title_text(value: &str) -> String {
+    js_trim(&sanitize(&replace_tool_labels(&context_markers(value)))).to_owned()
 }
 
 /// `formatPromptWithSkills`.
@@ -502,6 +512,14 @@ pub fn replace_tools(value: &str) -> String {
         return value.to_owned();
     }
     tool_text(value, |t| t.wire).0
+}
+
+/// `replaceToolTokensWithLabels`.
+fn replace_tool_labels(value: &str) -> String {
+    if !value.contains([TOOL_START, TOOL_END]) {
+        return value.to_owned();
+    }
+    tool_text(value, |t| t.label).0
 }
 
 /// `hasToolTokens`.

@@ -41,6 +41,63 @@ fn bodies(s: &State) -> Vec<&str> {
     s.notify.sent.iter().map(|n| n.body.as_str()).collect()
 }
 
+fn message(role: &str, text: &str) -> model::acp::types::ChatMessage {
+    serde_json::from_value(json!({ "id": "m1", "role": role, "blocks": [{ "type": "text", "text": text }], "streaming": false, "timestamp": 0 }))
+        .expect("a message")
+}
+
+fn permission(s: &mut State, id: &str) {
+    let permission = json!({ "requestId": id, "agentId": "a1", "sessionId": "s1", "options": [], "toolCall": null });
+    s.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
+}
+
+#[test]
+fn a_chat_without_a_title_is_named_from_its_first_message() {
+    let mut s = with_chat();
+    s.chat.acp.sessions.get_mut("s1").expect("s1").title = None;
+    s.chat.acp.messages.insert("s1".into(), vec![message("user", "Fix the login bug\nand the header")]);
+    permission(&mut s, "r1");
+    s.notify_tick(1.0, true);
+    assert_eq!(bodies(&s), vec!["Fix the login bug — needs approval"], "a just-started chat names its first line");
+}
+
+#[test]
+fn a_chat_title_prefers_the_live_title_then_the_index_then_the_first_message() {
+    let mut s = with_chat();
+    s.chat.acp.messages.insert("s1".into(), vec![message("user", "First words")]);
+    s.chat.acp.session_index.push(json!({ "id": "s1", "title": "Indexed name" }).as_object().cloned().expect("an index row"));
+    permission(&mut s, "r1");
+    s.notify_tick(1.0, true);
+    assert_eq!(bodies(&s), vec!["Deploy — needs approval"], "the live title wins");
+
+    s.chat.acp.sessions.get_mut("s1").expect("s1").title = Some("  ".into());
+    permission(&mut s, "r2");
+    s.notify_tick(2.0, true);
+    assert_eq!(bodies(&s)[1], "Indexed name — needs approval", "a blank live title falls to the index");
+
+    s.chat.acp.session_index.clear();
+    permission(&mut s, "r3");
+    s.notify_tick(3.0, true);
+    assert_eq!(bodies(&s)[2], "First words — needs approval", "with no title at all, the first message names it");
+}
+
+#[test]
+fn a_chat_title_falls_back_to_the_host_list_and_then_the_placeholder() {
+    let mut s = with_chat();
+    s.chat.acp.sessions.get_mut("s1").expect("s1").title = None;
+    s.chats.replace(vec![
+        serde_json::from_value(json!({ "sessionId": "s1", "projectId": "p-a", "title": "Listed name" })).expect("a chat"),
+    ]);
+    permission(&mut s, "r1");
+    s.notify_tick(1.0, true);
+    assert_eq!(bodies(&s), vec!["Listed name — needs approval"]);
+
+    s.chats.replace(Vec::new());
+    permission(&mut s, "r2");
+    s.notify_tick(2.0, true);
+    assert_eq!(bodies(&s)[1], "Agent Chat — needs approval", "nothing names it: React's placeholder");
+}
+
 #[test]
 fn a_finished_turn_pings_once_with_the_project_and_chat_names() {
     let mut s = with_chat();

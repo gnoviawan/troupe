@@ -40,6 +40,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         worktree_card: |_, _, _| None,
         select: |_, _, _| {},
         note_flash: |_, _| None,
+        note_marks: |_, _| Default::default(),
         message_sheet: |s: &mut S, _, sheet| s.sheets.push(sheet),
         keeps_notes: |_, _| true,
         has_selection: |s: &S, _| s.selection,
