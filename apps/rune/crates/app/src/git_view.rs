@@ -637,9 +637,9 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 /// The phone sheet's body (`GitPanel`'s mobile variant): the file list with touch rows, or,
-/// with a file selected, that file's diff and a back button.
-pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) -> El {
-    let height = (window.1 * 0.9 - 72.0).max(320.0);
+/// with a file selected, that file's diff and a back button. It fills the sheet (`fill()`), so
+/// the list scrolls inside it and the commit composer stays at the sheet's bottom.
+pub fn phone_panel(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     // The folder the sheet was opened on: a worktree chat's Open in Git shows its own.
     let Some(cwd) = s.git_sheet_cwd() else {
         return parts::empty_changes(t, Some("not a git repository"));
@@ -661,7 +661,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
                 s.git_step(model::git::Event::SetSelectedFile(None));
             });
         let body = crate::git_diff::diff_body(s, t, GIT_SHEET, &cwd, &file, s.git.selected_staged);
-        return col().key("git-sheet-diff").w_full().h(height).child(back).child(body);
+        return col().key("git-sheet-diff").w_full().grow(1.0).min_h(0.0).child(back).child(body);
     }
     let mut actions = surface_actions(s, t, layer, &cwd, false);
     let branch = actions.remove(0);
@@ -684,7 +684,8 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     col()
         .key("git-sheet-body")
         .w_full()
-        .h(height)
+        .grow(1.0)
+        .min_h(0.0)
         .child(header)
         .child(ui::base::scroll_area::scroll_area(t, "git-sheet-scroll", body).grow(1.0).min_h(0.0))
         .child(phone_commit_box(s, t, &cwd, layer))

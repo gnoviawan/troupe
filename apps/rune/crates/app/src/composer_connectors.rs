@@ -42,7 +42,7 @@ impl State {
     }
 
     /// Read the registry once, for a composer about to show it.
-    fn read_connectors(&mut self) {
+    pub(crate) fn read_connectors(&mut self) {
         if !self.chat.acp.mcp_servers_loaded {
             log::info!("[composer.connectors] reading the MCP registry");
             self.acp_step(Event::LoadMcpServers(Vec::new()));

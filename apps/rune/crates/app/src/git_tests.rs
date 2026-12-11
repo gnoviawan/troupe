@@ -486,6 +486,21 @@ fn git_tab(s: &State) -> (String, String) {
 }
 
 #[test]
+fn the_phone_git_sheet_keeps_commit_on_screen() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.open_git_sheet(Some("/w/alpha".into()));
+    answer_all(&mut s, host);
+    let rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    let (commit, _) = rt.presented("git-commit").expect("the commit button");
+    assert!(
+        commit[1] + commit[3] <= 844.5,
+        "Commit stays on the 844-point screen: {commit:?}"
+    );
+    assert!(commit[3] >= 40.0, "the whole 44-point button is drawn: {commit:?}");
+}
+
+#[test]
 fn the_phone_sheet_on_a_worktree_ignores_another_working_copys_selected_file() {
     let mut s = on_alpha();
     answer_all(&mut s, host);

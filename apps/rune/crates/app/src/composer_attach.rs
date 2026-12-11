@@ -357,16 +357,21 @@ impl State {
     }
 
     /// The Attach row and the phone's tiles: the system picker on the desktop, a file input on
-    /// the web.
-    pub(crate) fn composer_pick_files(&mut self, host: &Host, kind: PickKind, tx: &mut Tx) {
+    /// the web. `refocus` hands the prompt back to the field when the picker closes, as React's
+    /// add menu does on close (the phone sheet keeps focus on its `+` instead).
+    pub(crate) fn composer_pick_files(&mut self, host: &Host, kind: PickKind, tx: &mut Tx, refocus: bool) {
         if self.composer_locked(host) || self.host.is_none() {
             return;
         }
         self.composer.attach.last_host = Some(host.clone());
         log::info!("[composer] attach: opening the file picker ({kind:?})");
+        // The menu has closed: give the prompt back. On the desktop the native dialog takes
+        // focus meanwhile, so the answer below asks again once it has closed.
+        if refocus {
+            self.refocus_field_quietly(host, tx);
+        }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = tx;
             let Some(wake) = self.waker.clone() else { return };
             let target = (host.clone(), self.host_mount_epoch(host));
             let ok = crate::composer_attach_web::pick(target, kind, self.composer.attach.inbox.clone(), wake);
@@ -381,12 +386,18 @@ impl State {
                 options = options.filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"]);
             }
             let host = host.clone();
-            tx.open_file(options, move |s: &mut State, answer, _tx| match answer {
-                Ok(Some(path)) => s.attach_paths(&host, &[path]),
-                Ok(None) => log::info!("[composer] attach: picker cancelled"),
-                Err(e) => {
-                    log::warn!("[composer] attach: the file picker failed: {e}");
-                    s.toast_error(attach::PICKER_FAILED, "");
+            tx.open_file(options, move |s: &mut State, answer, tx| {
+                match answer {
+                    Ok(Some(path)) => s.attach_paths(&host, &[path]),
+                    Ok(None) => log::info!("[composer] attach: picker cancelled"),
+                    Err(e) => {
+                        log::warn!("[composer] attach: the file picker failed: {e}");
+                        s.toast_error(attach::PICKER_FAILED, "");
+                    }
+                }
+                // The picker owned focus while it was up: put it back in the prompt.
+                if refocus {
+                    s.refocus_field_quietly(&host, tx);
                 }
             });
         }

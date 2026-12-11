@@ -591,6 +591,25 @@ fn drop_on(rt: &mut rune::Runtime<State>, key: &str, paths: Vec<PathBuf>) {
 }
 
 #[test]
+fn the_attach_row_hands_focus_back_to_the_prompt() {
+    let mut rt = open_chat((1280.0, 800.0));
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|s, tx| {
+        s.composer_add(&host, "attach", tx);
+        true
+    });
+    rt.frame(0.06);
+    rt.frame(0.08);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(
+        focused.as_deref(),
+        Some("composer-chat-chat-1-field"),
+        "the picker leaves the prompt focused, so Enter sends"
+    );
+}
+
+#[test]
 fn an_os_drop_on_the_chat_composer_shows_the_overlay_then_stages_the_file() {
     let dir = Scratch::new("os-chat");
     let notes = dir.file("notes.md", b"# hi");

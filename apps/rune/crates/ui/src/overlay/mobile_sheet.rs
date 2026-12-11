@@ -90,6 +90,11 @@ pub struct MobileSheet {
     body: Vec<El>,
     open: bool,
     drag: SheetDrag,
+    /// A sheet with a definite height (`h-[calc(90dvh - …)]`), as the Git sheet is; else the
+    /// sheet is at most 85 % of the window and as tall as its content.
+    fixed_height: Option<f32>,
+    /// The body does not scroll: its child fills the sheet's height and scrolls itself.
+    fill_body: bool,
     close: Option<Close>,
     back: Option<Box<dyn Fn(El) -> El>>,
     on_drag: Option<Box<dyn FnOnce(El, f32) -> El>>,
@@ -104,6 +109,8 @@ impl MobileSheet {
             body: Vec::new(),
             open: false,
             drag: SheetDrag::default(),
+            fixed_height: None,
+            fill_body: false,
             close: None,
             back: None,
             on_drag: None,
@@ -120,6 +127,18 @@ impl MobileSheet {
     }
     pub fn open(mut self, o: bool) -> Self {
         self.open = o;
+        self
+    }
+    /// A definite sheet height in points, beyond the default 85 % of the window (React's Git
+    /// sheet uses 90dvh so its footer stays on screen).
+    pub fn height(mut self, h: f32) -> Self {
+        self.fixed_height = Some(h);
+        self
+    }
+    /// The body takes the sheet's remaining height instead of scrolling: its one child owns
+    /// the scrolling (the Git panel's file list) and keeps its footer at the sheet's bottom.
+    pub fn fill(mut self) -> Self {
+        self.fill_body = true;
         self
     }
     /// The drag in progress, from the app's state.
@@ -157,7 +176,7 @@ impl MobileSheet {
     pub fn build(self, t: &Tokens, window: (f32, f32), layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
-        let max_h = window.1 * 0.85;
+        let max_h = self.fixed_height.unwrap_or(window.1 * 0.85);
         let handle = close.press(
             row()
                 .key("handle")
@@ -210,14 +229,16 @@ impl MobileSheet {
             .w_full()
             .shrink()
             .min_h(0.0)
-            .px(12.0)
-            .pt(4.0)
-            .pb(12.0)
-            .gap(8.0)
-            .items_stretch()
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .children(self.body);
-        let sheet = col()
+            .items_stretch();
+        // A filling body is not a scroll viewport: its child (a panel with its own list) takes
+        // the sheet's remaining height, so its footer sits at the sheet's bottom.
+        let body = if self.fill_body {
+            body.grow(1.0).pb(12.0)
+        } else {
+            body.px(12.0).pt(4.0).pb(12.0).gap(8.0).scroll(rune::ScrollSpec { stick_bottom: false })
+        };
+        let body = body.children(self.body);
+        let mut sheet = col()
             .key(format!("{}-sheet", self.key))
             .role("dialog")
             .label(self.title)
@@ -230,6 +251,9 @@ impl MobileSheet {
             .offset(0.0, self.drag.y)
             .child(header)
             .child(body);
+        if let Some(h) = self.fixed_height {
+            sheet = sheet.h(h);
+        }
         let sheet = close.surface(sheet);
         let fade = 1.0 - (self.drag.y / max_h.max(1.0)).clamp(0.0, 1.0);
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.8)).opacity(fade));

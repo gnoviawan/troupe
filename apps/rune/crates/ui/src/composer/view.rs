@@ -68,6 +68,9 @@ pub struct Hooks<S> {
     /// ArrowUp and ArrowDown prompt recall, before `key` (`useComposerPromptHistory`); the view
     /// skips it on the phone and while the field is disabled.
     pub history: OnKey<S>,
+    /// The composer's laid-out width in points, after layout: below [`NARROW_PX`] it lays the
+    /// toolbar out as React's narrow mode does.
+    pub measured: OnWidth<S>,
     /// The field's laid-out width in points, after layout. Prompt recall reads it to tell a
     /// soft-wrapped line from the first and last visual line.
     pub field_width: OnWidth<S>,
@@ -111,6 +114,7 @@ impl<S> Clone for Hooks<S> {
             changed: self.changed.clone(),
             key: self.key.clone(),
             history: self.history.clone(),
+            measured: self.measured.clone(),
             field_width: self.field_width.clone(),
             paste: self.paste.clone(),
             pick: self.pick.clone(),
@@ -179,6 +183,9 @@ pub struct Spec<'a> {
     pub edit: &'a TextEdit,
     pub place: Place,
     pub fold: Fold,
+    /// The pane is narrower than [`NARROW_PX`]: React's narrow composer (no docked fold, the
+    /// model chip scrolling in the toolbar's remaining width) so Send stays inside the card.
+    pub narrow: bool,
     pub busy: bool,
     pub disabled: bool,
     pub placeholder: String,
@@ -235,6 +242,10 @@ pub struct Spec<'a> {
 pub const PLACEHOLDER: &str = "Ask anything… (/ for commands, @ for files and chats)";
 pub const PHONE_PLACEHOLDER: &str = "Ask anything…";
 
+/// React's narrow composer breakpoint (`NARROW_PANE_PX`): a pane narrower than this drops the
+/// docked fold and lets the model chip scroll, so the prompt and Send keep the card's width.
+pub const NARROW_PX: f32 = 400.0;
+
 /// A Troupe tool's glyph (`TERMUL_TOOL_ICONS`).
 pub fn tool_icon(id: &str) -> &'static rune::Icon {
     match id {
@@ -281,11 +292,14 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
     // The editor's min and max height (`CHAT_START_INPUT_*`, 26 to 78 in a chat,
     // `COMPOSER_PHONE_INPUT_*`); 14 px text on 1.625 lines, 16 px on the phone.
     // Opens on focus: up to six lines (`COMPOSER_FOLD_MAX_HEIGHT`).
-    let (min_h, max_h, font) = match (spec.place, spec.fold) {
-        (Place::Start, _) => (40.0, 160.0, chat_field_style()),
-        (Place::Chat, Fold::Off) => (26.0, 78.0, chat_field_style()),
-        (Place::Chat, _) => (26.0, 22.75 * 6.0, chat_field_style()),
-        (Place::Phone, _) => (24.0, 120.0, sans(16.0, 400.0, 24.0)),
+    let (min_h, max_h, font) = match (spec.place, spec.fold, spec.narrow) {
+        (Place::Start, ..) => (40.0, 160.0, chat_field_style()),
+        // React keeps the docked composer's six-line cap on a narrow pane even though it
+        // never folds there (`dockedFold`, not `foldEnabled`), so a draft grows the same way.
+        (Place::Chat, _, true) => (26.0, 22.75 * 6.0, chat_field_style()),
+        (Place::Chat, Fold::Off, _) => (26.0, 78.0, chat_field_style()),
+        (Place::Chat, _, _) => (26.0, 22.75 * 6.0, chat_field_style()),
+        (Place::Phone, ..) => (24.0, 120.0, sans(16.0, 400.0, 24.0)),
     };
     let (edit, change, key, paste, submit, field_width) = (
         hooks.edit.clone(),
@@ -309,6 +323,11 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
         .on_submit(move |s: &mut S, tx| submit(s, tx))
         .on_layout_tx(move |s: &mut S, rect, tx| field_width(s, rect[2], tx))
         .disabled(spec.disabled);
+    // React's placeholder is one line, clipped with an ellipsis (`::before` out of flow,
+    // `white-space: nowrap; text-overflow: ellipsis`); a wrapped field would instead wrap the
+    // hint over several lines, a character or two per line in a narrow pane. The field is
+    // unwrapped only while it is empty, so typed text keeps its soft wrapping.
+    let input = if spec.edit.text.is_empty() { input.nowrap() } else { input };
     rune::auto_grow(input, 1, 8).min_h(min_h).max_h(max_h)
 }
 
@@ -764,11 +783,33 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     if let Some(mode) = spec.mode.as_ref().filter(|m| !m.modes.is_empty() && spec.place != Place::Phone) {
         start = start.child(super::controls::mode_chip(t, &spec.key, mode, rest, &hooks.control, layer));
     }
+    // React's narrow toolbar (`toolbarMode === 'narrow'`): the right group takes the free
+    // width and the model chip scrolls inside it, so the left group and Send always fit. On a
+    // wide pane the group hugs its content and nothing scrolls.
+    let narrow = spec.narrow && spec.place != Place::Phone;
+    let chip_slot = |key: String, chip: El| -> El {
+        if narrow {
+            row()
+                .key(key)
+                .grow(1.0)
+                .min_w(0.0)
+                .items_center()
+                .justify_end()
+                .scroll_x()
+                .child(chip)
+        } else {
+            chip
+        }
+    };
     let mut end = row()
         .key(format!("{}-tools-end", spec.key))
         .gap(4.0)
         .items_center()
-        .min_w(0.0);
+        .min_w(0.0)
+        .justify_end();
+    if narrow {
+        end = end.grow(1.0);
+    }
     let cta = spec.cta.take();
     let (cta, phone_cta) = if spec.place == Place::Phone { (None, cta) } else { (cta, None) };
     if let Some(cta) = cta {
@@ -780,14 +821,14 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         if spec.place == Place::Phone {
             start = start.child(chip);
         } else {
-            end = end.child(chip);
+            end = end.child(chip_slot(format!("{}-tools-chip", spec.key), chip));
         }
     } else if let Some(agent) = &spec.agent {
         let chip = super::agent_menu::agent_chip(t, &spec, agent, hooks, layer);
         if spec.place == Place::Phone {
             start = start.child(chip);
         } else {
-            end = end.child(chip);
+            end = end.child(chip_slot(format!("{}-tools-chip", spec.key), chip));
         }
     }
     // `ClaudeAccountChip` and its twins: right of the mode chip (on the phone, of the pill).
@@ -888,7 +929,11 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         Some(id) => tray.matched(id.as_str()),
         None => tray,
     };
-    let mut host = col().key(spec.key.clone()).w_full();
+    let measured = hooks.measured.clone();
+    let mut host = col()
+        .key(spec.key.clone())
+        .w_full()
+        .on_layout_tx(move |s: &mut S, rect, tx| measured(s, rect[2], tx));
     if let Some(menu) = &spec.menu {
         let over = menu_surface(t, &spec.key, menu, hooks).pin(Some(8.0), None, Some(8.0), Some(4.0));
         host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));
