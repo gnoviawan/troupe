@@ -195,6 +195,8 @@ impl State {
         self.rail.rename = Some(Rename { target: Paint::Chat(session_id.to_owned()), edit });
         self.rail.rename_shown = Some(shown.to_owned());
         self.rail.rename_focused = false;
+        // A collapsed rail draws the field in its chat peek.
+        self.open_peek_for_chat(session_id);
         tx.focus_when_shown(RENAME_FIELD, false);
     }
 

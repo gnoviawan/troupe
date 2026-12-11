@@ -3,11 +3,16 @@ import { acpRenameChat } from '@/lib/acp-api'
 import { logFrontendError } from '@/lib/log-api'
 import { useAcpStore } from '@/stores/acp-store'
 
-/** Set a chat title in the index and in the open session record. */
-function setChatTitle(sessionId: string, title: string): void {
+/**
+ * Set a chat title in the index and in the open session record. `alias`
+ * marks the index entry as the user's own title once the host stored it.
+ */
+function setChatTitle(sessionId: string, title: string, alias = false): void {
   useAcpStore.setState((state) => ({
     sessionIndex: state.sessionIndex.map((entry) =>
-      entry.id === sessionId ? { ...entry, title } : entry
+      entry.id === sessionId
+        ? { ...entry, title, ...(alias ? { localAlias: true as const } : {}) }
+        : entry
     ),
     sessions: state.sessions[sessionId]
       ? { ...state.sessions, [sessionId]: { ...state.sessions[sessionId], title } }
@@ -60,7 +65,9 @@ export function renameChat(
       const canonical = stored ?? title
       confirmedTitle.set(sessionId, canonical)
       if (latestRequest.get(sessionId) === request) {
-        if (canonical !== title) setChatTitle(sessionId, canonical)
+        // Always, even when unchanged: it marks the title as the user's own
+        // and repairs a list refresh that landed between the two.
+        setChatTitle(sessionId, canonical, true)
         latestRequest.delete(sessionId)
         confirmedTitle.delete(sessionId)
       }

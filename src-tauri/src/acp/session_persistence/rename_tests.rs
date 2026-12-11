@@ -142,6 +142,36 @@ async fn the_alias_survives_a_restart() {
 }
 
 #[tokio::test]
+async fn a_closed_chat_is_renamed_on_disk_before_the_reply() {
+    let (root, persistence) = project_chat().await;
+    persistence
+        .finalize_session("session-1", PersistedSessionStatus::Closed)
+        .await
+        .unwrap();
+    // No writer now: the rename takes the inline write.
+    persistence
+        .set_local_alias("session-1", "Closed name")
+        .await
+        .unwrap();
+    // A resume after the rename reopens on the stored alias.
+    persistence.reopen_writer("session-1").await.unwrap();
+    assert_eq!(
+        persistence.metadata("session-1").unwrap().title.as_deref(),
+        Some("Closed name")
+    );
+    persistence.shutdown().await.unwrap();
+    drop(persistence);
+
+    let reopened = SessionPersistence::open(root.path().join("store"))
+        .await
+        .unwrap();
+    let metadata = reopened.metadata("session-1").unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Closed name"));
+    assert_eq!(metadata.title_source, Some(TitleSource::LocalAlias));
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_blank_title_or_unknown_chat_is_refused() {
     let (_root, persistence) = project_chat().await;
     assert!(persistence

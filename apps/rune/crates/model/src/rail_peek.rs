@@ -100,6 +100,17 @@ impl Peek {
         self.closing = if on { None } else { Some(now + CLOSE_DELAY) };
     }
 
+    /// Shows `target`'s panel at once, with no open delay: a rename started from a collapsed
+    /// chat icon needs its row, drawn expanded, on screen now.
+    pub fn open_now(&mut self, target: Target) {
+        if self.shown.as_ref() != Some(&target) {
+            self.shown_all = false;
+        }
+        self.shown = Some(target);
+        self.pending = None;
+        self.closing = None;
+    }
+
     /// Closes at once (a chat opened from the peek, the rail expanded, Escape). Focus stays
     /// where it was, so it does not reopen the panel until it moves.
     pub fn close(&mut self) {

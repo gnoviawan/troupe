@@ -47,6 +47,9 @@ pub struct Chat {
     /// The session this one continues after an in-chat agent switch.
     #[serde(default)]
     pub continued_from: Option<String>,
+    /// Where the title came from (`titleSource`); `local_alias` is the user's own title.
+    #[serde(default)]
+    pub title_source: Option<String>,
     /// The older sessions of a switched conversation this row stands for, oldest first
     /// ([`fold_chains`]); empty on a listed row.
     #[serde(skip)]
@@ -74,6 +77,12 @@ impl Chat {
     #[must_use]
     pub fn is_quick(&self) -> bool {
         self.kind.as_deref() == Some("quick")
+    }
+
+    /// The user chose this title (`titleSource: local_alias`), so it is never a placeholder.
+    #[must_use]
+    pub fn is_local_alias(&self) -> bool {
+        self.title_source.as_deref() == Some("local_alias")
     }
 
     /// The chat's project; the host's unassigned sentinel (a quick or older chat) and an empty
@@ -181,7 +190,8 @@ pub fn fold_chains<'a>(chats: Vec<&'a Chat>, edge: impl Fn(&Chat) -> Option<Stri
                 return Some(Cow::Borrowed(newest));
             }
             let mut row = newest.clone();
-            if let Some(named) = members.iter().rev().find(|m| !untitled_title(&m.title)) {
+            // The user's own title shows even when it reads like the placeholder (`localAlias`).
+            if let Some(named) = members.iter().rev().find(|m| m.is_local_alias() || !untitled_title(&m.title)) {
                 row.title.clone_from(&named.title);
             }
             row.created_at = members.iter().map(|m| m.created_at).fold(f64::INFINITY, f64::min);

@@ -602,7 +602,8 @@ pub(crate) fn chat_list(s: &State, t: &'static Tokens, key: &str, chats: Vec<&Ch
     let mut out: Vec<El> = chats
         .iter()
         .enumerate()
-        .filter(|(i, _)| row_shown(*i, pinned, all))
+        // A row being renamed stays, past the limit too (React's `keepShown`).
+        .filter(|(i, chat)| row_shown(*i, pinned, all) || renaming(s, &Paint::Chat(chat.session_id.clone())).is_some())
         .map(|(i, chat)| chat_row(s, t, chat, Some(i) == pinned, peek))
         .collect();
     if hidden > 0 || all {

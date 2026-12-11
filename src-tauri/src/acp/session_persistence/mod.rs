@@ -1418,7 +1418,10 @@ impl SessionPersistence {
             metadata.last_activity_at = now_millis();
             previous
         };
-        drop(registration);
+        // Held until the alias is on disk: `reopen_writer` installs a new
+        // catalog entry under this lock, and `persist_mark_inline` skips an
+        // entry that is no longer the catalog's. Released earlier, a resume in
+        // between would drop the write while the rename still reported success.
         let write_error = match self.runtime(session_id) {
             Ok(runtime) => {
                 if self
@@ -1449,6 +1452,7 @@ impl SessionPersistence {
             metadata.title_source = previous.1;
             return Err(error);
         }
+        drop(registration);
         // The session's own metadata now holds the alias, and `recover()`
         // rebuilds `sessions.json` from it. A failed index write must not
         // report a rename that is already durable as refused.

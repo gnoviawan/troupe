@@ -33,6 +33,25 @@ impl State {
         true
     }
 
+    /// On the collapsed rail, shows the chat peek of `session_id`'s project at once, so a rename
+    /// started from its icon (F2 or the row menu) draws its field in the peek.
+    pub(crate) fn open_peek_for_chat(&mut self, session_id: &str) {
+        if !self.rail.collapsed_drawn.get() {
+            return;
+        }
+        let project = self
+            .projects
+            .store
+            .projects
+            .iter()
+            .find(|p| self.rail_project_chats(p).iter().any(|c| c.session_id == session_id))
+            .map(|p| p.id.clone());
+        if let Some(project) = project {
+            log::debug!("[rail] chat peek opened for a rename");
+            self.rail.peek.open_now(Target::Chats(project));
+        }
+    }
+
     /// The collapsed-rail trigger the focused element (by key) belongs to: a project icon opens
     /// its card, a chat icon or the "···" its project's chat peek.
     fn focused_trigger(&self, key: &str) -> Option<Target> {
@@ -90,10 +109,17 @@ impl State {
     /// card and other projects' menus hold nothing.
     fn peek_held(&self) -> bool {
         let Some(Target::Chats(id)) = self.rail.peek.shown() else { return false };
-        if !self.overlays.is_open(crate::rail::CHAT_MENU) {
-            return false;
-        }
-        let Some(sid) = self.rail.chat.as_deref() else { return false };
+        // A rename field open on one of its rows holds it too (`open={… || editingId !== null}`).
+        let renaming = match self.rail.rename.as_ref().map(|r| &r.target) {
+            Some(crate::rail::Paint::Chat(sid)) => Some(sid.as_str()),
+            _ => None,
+        };
+        let sid = if self.overlays.is_open(crate::rail::CHAT_MENU) {
+            self.rail.chat.as_deref()
+        } else {
+            renaming
+        };
+        let Some(sid) = sid else { return false };
         let Some(project) = self.projects.store.projects.iter().find(|p| p.id == *id) else { return false };
         self.rail_project_chats(project).iter().any(|c| c.session_id == sid)
     }

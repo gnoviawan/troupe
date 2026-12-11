@@ -353,6 +353,7 @@ impl State {
                 worktree_branch: None,
                 started_by: None,
                 continued_from: None,
+                title_source: None,
                 absorbed: Vec::new(),
             });
         }

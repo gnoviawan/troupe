@@ -288,3 +288,28 @@ fn a_chat_menu_on_one_of_the_peeked_projects_rows_holds_the_peek() {
     tick(&mut rt, 21.1);
     assert_eq!(rt.state.rail.peek.shown(), None);
 }
+
+#[test]
+fn f2_on_a_collapsed_chat_icon_renames_it_in_the_peek_which_stays_up() {
+    let mut rt = collapsed(3, json!({}));
+    rt.update(|_, tx| tx.focus_when_shown("rail-chat-chat-1", false));
+    rt.frame(0.016);
+    rt.frame(0.032);
+    rt.key(KeyEvent { key: Key::Function(2), mods: Mods::default() });
+    rt.frame(0.05);
+    assert_eq!(rt.state.rail.peek.shown(), Some(&Target::Chats("p-a".into())), "the peek opens at once");
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD), "the field is drawn in the peek");
+    // Focus on the field (not a trigger) and the pointer away: the rename holds the peek.
+    tick_focused(&mut rt, 10.0, Some(crate::rail_forms::RENAME_FIELD));
+    tick_focused(&mut rt, 12.0, Some(crate::rail_forms::RENAME_FIELD));
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD));
+}
+
+#[test]
+fn a_chat_past_show_more_stays_in_the_peek_while_it_is_renamed() {
+    let mut rt = collapsed(7, json!({}));
+    rt.update(|s, tx| s.start_chat_rename("chat-6", "Chat 6", tx));
+    rt.frame(0.05);
+    assert!(!rt.state.rail.peek.shown_all(), "the peek list stays folded");
+    assert!(present(&rt, crate::rail_forms::RENAME_FIELD), "but the renamed row is drawn");
+}

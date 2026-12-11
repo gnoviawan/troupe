@@ -298,8 +298,11 @@ impl State {
                 let canonical = stored.filter(|t| !t.is_empty()).unwrap_or_else(|| title.to_owned());
                 if newest {
                     self.phone.renaming.remove(session_id);
-                    if canonical != title {
-                        self.set_chat_title(session_id, &canonical);
+                    // Always, even when unchanged: a list refresh may have landed in between,
+                    // and the title is now the user's own (`localAlias`).
+                    self.set_chat_title(session_id, &canonical);
+                    if let Some(chat) = self.chats.list.iter_mut().find(|c| c.session_id == session_id) {
+                        chat.title_source = Some("local_alias".to_owned());
                     }
                 } else if let Some((_, confirmed)) = self.phone.renaming.get_mut(session_id) {
                     *confirmed = canonical;
