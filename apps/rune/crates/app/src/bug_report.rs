@@ -6,11 +6,13 @@
 //! uses the model's one-shot run and never logs the draft.
 //!
 //! It also holds the crash prompt: when the desktop's panic hook left a `last-crash.txt`, the
-//! shell opens "Troupe closed unexpectedly", whose Report a bug button opens this dialog with
-//! the crash file and the application log attached. Nothing is sent without the user.
+//! desktop consumes it and the shell opens "Troupe closed unexpectedly", whose Report a bug
+//! button opens this dialog with the crash file and the application log attached. Both are
+//! redacted with the host's own rules (`model::bug_report::redact`) before they reach the
+//! report, and nothing is sent without the user.
 
 use ui::overlay::FieldMenu as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::acp::{BugReportInput, Event as AcpEvent};
@@ -39,16 +41,15 @@ pub struct Shot {
     pub png: Vec<u8>,
 }
 
-/// The crash the previous run left, read by the desktop at launch. The file is renamed once
-/// the user dismisses or reports it, so the prompt shows once.
+/// The crash the previous run left, read by the desktop at launch. It is redacted and consumed
+/// (renamed to `.shown` by the desktop's `logs::clear_crash`) before it reaches the shell, so
+/// the prompt shows once and holding the text is all this state does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Crash {
-    /// `last-crash.txt`: what closed, the version, the OS, the message and the backtrace.
+    /// `last-crash.txt`, redacted: what closed, the version, the OS, the message and the backtrace.
     pub summary: String,
-    /// The tail of the Rune application log, when it could be read.
+    /// The tail of the Rune application log, redacted, when it could be read.
     pub log: Option<String>,
-    /// The crash file to rename after the user decides.
-    pub file: Option<PathBuf>,
 }
 
 /// What a `/log/*` reply answers.
@@ -105,6 +106,15 @@ pub struct BugReportUi {
 /// The end of the application log attached to a crash report.
 const LOG_ATTACHMENT_LABEL: &str = "troupe-rune.log tail (the end of the run that closed)";
 
+/// GitHub's issue-body limit, in characters (`body is too long (maximum is 65536 characters)`).
+/// The preview, the submit and the clipboard fallback all use this one bounded body.
+const ISSUE_BODY_MAX: usize = 65_536;
+
+/// Room the crash sections' own markdown needs: the two `<details>` blocks, their labels and
+/// fence lines. The dynamic fence grows with the longest backtick run in each text, so this is
+/// a start and [`fit_issue_body`] is the hard stop.
+const CRASH_MARKDOWN_ROOM: usize = 1024;
+
 /// A `<details>` block whose fence nothing in `text` can close, as the report's own log tail
 /// does.
 fn details(summary: &str, text: &str) -> String {
@@ -113,37 +123,59 @@ fn details(summary: &str, text: &str) -> String {
     format!("<details>\n<summary>{summary}</summary>\n\n{fence}text\n{text}\n{fence}\n\n</details>\n")
 }
 
-/// The crash report sections: the crash file, then the application log.
-fn crash_sections(crash: &Crash) -> String {
+/// `text`'s head, at most `max` characters: a long crash file keeps its start, where the
+/// message is.
+fn head(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let end = text.char_indices().nth(max).map_or(text.len(), |(i, _)| i);
+    format!("{}…[truncated]", &text[..end])
+}
+
+/// `text`'s end, at most `max` characters: the log tail keeps the lines just before the close.
+fn tail_text(text: &str, max: usize) -> String {
+    let chars = text.chars().count();
+    if chars <= max {
+        return text.to_owned();
+    }
+    let start = text.char_indices().nth(chars - max).map_or(text.len(), |(i, _)| i);
+    format!("[truncated]…{}", &text[start..])
+}
+
+/// Cut `body` to [`ISSUE_BODY_MAX`] on a character boundary: the last stop for a report whose
+/// own markdown is over GitHub's limit.
+fn fit_issue_body(mut body: String) -> String {
+    if body.chars().count() <= ISSUE_BODY_MAX {
+        return body;
+    }
+    let cut = body.char_indices().nth(ISSUE_BODY_MAX).map_or(body.len(), |(i, _)| i);
+    body.truncate(cut);
+    body
+}
+
+/// The crash report sections: the crash file, then the application log, each cut so the whole
+/// body stays under GitHub's issue-body limit while the crash keeps its message and the log its
+/// newest lines.
+fn crash_sections(crash: &Crash, base_chars: usize) -> String {
+    let room = ISSUE_BODY_MAX
+        .saturating_sub(base_chars)
+        .saturating_sub(CRASH_MARKDOWN_ROOM);
+    let summary = head(&crash.summary, room / 3);
+    let log = crash
+        .log
+        .as_deref()
+        .filter(|log| !log.is_empty())
+        .map(|log| tail_text(log, room - room / 3));
     let mut out = String::from("\n### Crash report\n\n");
-    out.push_str(&details("last-crash.txt (the run that closed unexpectedly)", &crash.summary));
+    out.push_str(&details("last-crash.txt (the run that closed unexpectedly)", &summary));
     out.push_str("\n### Application log\n\n");
-    match crash.log.as_deref() {
-        Some(log) if !log.is_empty() => out.push_str(&details(LOG_ATTACHMENT_LABEL, log)),
-        _ => out.push_str("_The application log (troupe-rune.log) was unavailable._\n"),
+    match log {
+        Some(log) => out.push_str(&details(LOG_ATTACHMENT_LABEL, &log)),
+        None => out.push_str("_The application log (troupe-rune.log) was unavailable._\n"),
     }
     out
 }
-
-/// Renames the crash file to `.shown` so the prompt shows once, as the desktop's own
-/// `logs::clear_crash` does; an unwritable folder falls back to removing it.
-#[cfg(not(target_arch = "wasm32"))]
-fn clear_file(path: &Path) {
-    if std::fs::symlink_metadata(path).is_err() {
-        return;
-    }
-    let mut shown = path.as_os_str().to_owned();
-    shown.push(".shown");
-    let shown = PathBuf::from(shown);
-    let _ = std::fs::remove_file(&shown);
-    if std::fs::rename(path, &shown).is_err() && std::fs::remove_file(path).is_err() {
-        log::warn!("[ReportBugDialog] could not clear the crash file");
-    }
-}
-
-/// The web client never sees a desktop crash file.
-#[cfg(target_arch = "wasm32")]
-fn clear_file(_path: &Path) {}
 
 fn log_boundary(message: &str) {
     log::warn!("[ReportBugDialog] {message}");
@@ -185,28 +217,36 @@ impl State {
         }
     }
 
-    /// Offers the crash the desktop read at launch. The prompt opens now and sends nothing:
-    /// its Report a bug button only opens the report dialog.
-    pub fn offer_crash(&mut self, summary: String, log: Option<String>, file: Option<PathBuf>) {
+    /// Offers the crash the desktop read at launch, redacted with the host's own rules so the
+    /// crash file and the application log never carry a secret or the user's home path into the
+    /// report. The prompt opens now and sends nothing: its Report a bug button only opens the
+    /// report dialog.
+    pub fn offer_crash(&mut self, summary: String, log: Option<String>) {
+        let summary = bug_report::redact::redact_text(&summary);
         if summary.trim().is_empty() {
             return;
         }
-        self.bug.crash = Some(Crash { summary, log, file });
+        log::info!(
+            "[ReportBugDialog] crash offered (summary {} chars, log {})",
+            summary.chars().count(),
+            if log.is_some() { "attached" } else { "none" }
+        );
+        let log = log.map(|log| bug_report::redact::redact_text(&log));
+        self.bug.crash = Some(Crash { summary, log });
         self.overlays.open(CRASH_KEY);
     }
 
-    /// Not now: closes the crash prompt, drops the attachment and renames the crash file.
+    /// Not now: closes the crash prompt and drops the attachment. The desktop consumed the crash
+    /// file before offering it, so there is nothing to rename here.
     pub(crate) fn dismiss_crash(&mut self) {
-        self.clear_crash_file();
         self.bug.crash = None;
         self.close(CRASH_KEY);
         log::info!("[ReportBugDialog] crash prompt dismissed");
     }
 
-    /// Report a bug: renames the crash file and opens the report dialog prefilled, with the
-    /// crash and the application log attached to the markdown the user previews and submits.
+    /// Report a bug: opens the report dialog prefilled, with the crash and the application log
+    /// attached to the markdown the user previews and submits.
     pub(crate) fn report_crash(&mut self) {
-        self.clear_crash_file();
         self.close(CRASH_KEY);
         self.open_bug_report();
         self.bug.title = TextEdit::new("Troupe closed unexpectedly");
@@ -216,24 +256,16 @@ impl State {
 
     /// A generic close (Escape, Back, the stack popping under a dialog) removes an overlay
     /// without its own close handler. Once neither the prompt nor the report is open, the
-    /// crash file is renamed and the attachment dropped, so a later report never inherits it.
+    /// attachment is dropped, so a later report never inherits it. The crash file itself was
+    /// consumed when the desktop read it, so nothing here touches the disk.
     fn forget_closed_crash(&mut self) {
         if self.bug.crash.is_some() && !self.overlays.is_open(CRASH_KEY) && !self.overlays.is_open(KEY) {
-            self.clear_crash_file();
             self.bug.crash = None;
         }
     }
 
-    /// Renames the crash file once, keeping the in-memory attachment for the open report.
-    fn clear_crash_file(&mut self) {
-        if let Some(crash) = &mut self.bug.crash
-            && let Some(file) = crash.file.take()
-        {
-            clear_file(&file);
-        }
-    }
-
-    /// The report markdown: the model's report, plus the crash and app log when attached.
+    /// The report markdown: the model's report, plus the crash and app log when attached, cut
+    /// to GitHub's issue-body limit.
     fn bug_body(&self) -> String {
         let mut body = bug_report::markdown(
             &self.bug_context(),
@@ -242,9 +274,9 @@ impl State {
             self.bug.shots.len(),
         );
         if let Some(crash) = &self.bug.crash {
-            body.push_str(&crash_sections(crash));
+            body.push_str(&crash_sections(crash, body.chars().count()));
         }
-        body
+        fit_issue_body(body)
     }
 
     /// A paste into the dialog. An image is staged. Text still goes into the field.

@@ -4,7 +4,7 @@ use log::LevelFilter;
 
 use super::{
     ATTACH_MAX_BYTES, FILE_NAME, MAX_BYTES, attached_log, clear_crash, crash_file, crash_text, default_export_dir,
-    export, export_new, level, open, read_crash, tail, timestamp, write_crash,
+    export, export_new, is_first_app_panic, level, open, read_crash, tail, timestamp, write_crash,
 };
 
 #[test]
@@ -105,6 +105,59 @@ fn a_crash_file_is_written_read_and_cleared_once() {
     assert!(std::fs::read_to_string(&shown).unwrap().contains("boom"));
     clear_crash(&crash);
     assert!(!crash.exists(), "clearing an already cleared crash is a no-op");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_worker_thread_panic_is_not_a_crash_and_keeps_the_first_panic_slot() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let app = std::thread::current().id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::thread::current().id());
+    })
+    .join()
+    .unwrap();
+    let worker = rx.recv().unwrap();
+    assert_ne!(worker, app);
+
+    let first = AtomicBool::new(true);
+    assert!(
+        !is_first_app_panic(worker, app, &first),
+        "a worker thread's panic is not the app closing unexpectedly"
+    );
+    assert!(
+        first.load(Ordering::SeqCst),
+        "and it does not use up the first-panic slot"
+    );
+    assert!(is_first_app_panic(app, app, &first), "the app's own first panic is the crash");
+    assert!(!first.load(Ordering::SeqCst), "which consumes the slot");
+    assert!(!is_first_app_panic(app, app, &first), "a later panic must not replace it");
+}
+
+#[test]
+fn a_crash_shows_once_and_a_fresh_one_is_offered_again() {
+    let dir = std::env::temp_dir().join(format!("l3-show-once-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let crash = crash_file(&dir);
+    write_crash(&crash, "first crash", "   0: frame");
+    assert!(read_crash(&dir).is_some());
+
+    // `offer_last_crash` consumes the file right after reading it.
+    clear_crash(&crash);
+    assert_eq!(read_crash(&dir), None, "the same crash is never offered twice");
+    assert_eq!(read_crash(&dir), None, "not even when a prompt or a quit runs again");
+    assert!(dir.join("last-crash.txt.shown").exists());
+
+    // A newer panic still leaves a crash for its own prompt: dismissing report A does not
+    // consume report B.
+    write_crash(&crash, "second crash", "   0: frame");
+    let text = read_crash(&dir).expect("the new crash");
+    assert!(text.contains("second crash"));
+    clear_crash(&crash);
+    assert_eq!(read_crash(&dir), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -2,8 +2,9 @@
 //! `troupe-rune.log` in the Tauri app's log directory (`app_log_dir`), beside its
 //! `termul.log`. A file past 5 MB at launch moves to `.prev`, as the Tauri app keeps one old
 //! file. Debug builds also print to stderr. `RUST_LOG` sets the level (`info` by default: the
-//! GPU and socket crates' debug lines fill megabytes a minute). Panics land in the file, and
-//! also in `last-crash.txt` beside it, for the next start's crash prompt.
+//! GPU and socket crates' debug lines fill megabytes a minute). Panics land in the file; the
+//! first one on the app's own thread also lands in `last-crash.txt` beside it, for the next
+//! start's crash prompt (a worker thread's panic is not the app closing).
 //!
 //! The Help menu's log actions read the same file.
 //!
@@ -98,13 +99,23 @@ pub fn init(log_dir: &Path) -> Startup {
     }
     let crash = crash_file(log_dir);
     let first_panic = std::sync::atomic::AtomicBool::new(true);
+    // A panic is only the app closing unexpectedly when it runs on the thread that runs the
+    // app. A worker thread's panic (a socket reader, an agent's stderr pump) is contained by
+    // that thread while the app keeps going, so it must record nothing and must not use up the
+    // first-panic slot. A panic this thread later recovers with `catch_unwind` cannot be told
+    // apart from a fatal one inside the hook — both run the hook before the unwind — so the
+    // app's own thread is the line drawn here.
+    let app_thread = std::thread::current().id();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("[panic] {info}");
         log::logger().flush();
-        // The first panic is the root cause: a later panic during the shutdown it causes must
-        // not replace it.
-        if first_panic.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        let thread = std::thread::current().id();
+        if thread != app_thread {
+            log::error!("[panic] on a worker thread; the app keeps running and no crash is recorded");
+        } else if is_first_app_panic(thread, app_thread, &first_panic) {
+            // The first panic is the root cause: a later panic during the shutdown it causes
+            // must not replace it.
             write_crash(&crash, &info.to_string(), &std::backtrace::Backtrace::force_capture().to_string());
         } else {
             log::error!("[panic] a later panic; the first crash report is kept");
@@ -112,6 +123,17 @@ pub fn init(log_dir: &Path) -> Startup {
         previous(info);
     }));
     Startup { file: path, rotated }
+}
+
+/// Whether a panic on `thread` is the app's crash: it must run on the thread that runs the app
+/// and be the first such panic this run, so a later panic during the shutdown it causes cannot
+/// replace the root cause. A worker thread's panic never uses up the slot.
+fn is_first_app_panic(
+    thread: std::thread::ThreadId,
+    app: std::thread::ThreadId,
+    first: &std::sync::atomic::AtomicBool,
+) -> bool {
+    thread == app && first.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Where a panic leaves its report for the next start.

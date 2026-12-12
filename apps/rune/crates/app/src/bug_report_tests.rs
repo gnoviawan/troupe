@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use client::http::HttpError;
 use serde_json::json;
 
@@ -125,20 +123,11 @@ fn a_late_collect_of_an_earlier_open_is_dropped() {
     assert_eq!(s.bug.collect, Collect::Collecting);
 }
 
-fn crash_file(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("l3-report-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("last-crash.txt")
-}
-
 #[test]
 fn the_crash_prompt_opens_the_prefilled_report_with_both_attachments() {
-    let file = crash_file("report");
     let summary = "Troupe closed unexpectedly\n\nVersion: 0.8.0\nMessage:\nboom\n\nBacktrace:\n   0: frame\n";
-    std::fs::write(&file, summary).unwrap();
     let mut s = State::default();
-    s.offer_crash(summary.into(), Some("2026 log line\n".into()), Some(file.clone()));
+    s.offer_crash(summary.into(), Some("2026 log line\n".into()));
     assert!(s.overlays.is_open(CRASH_KEY));
     assert!(s.bug.sent.is_empty(), "opening the prompt sends nothing");
 
@@ -146,8 +135,6 @@ fn the_crash_prompt_opens_the_prefilled_report_with_both_attachments() {
     assert!(!s.overlays.is_open(CRASH_KEY));
     assert!(s.overlays.is_open(KEY));
     assert_eq!(s.bug.title.text, "Troupe closed unexpectedly");
-    assert!(!file.exists(), "the crash file shows once");
-    assert!(file.with_file_name("last-crash.txt.shown").exists());
     assert_eq!(s.bug.sent.len(), 1);
     assert_eq!(s.bug.sent[0].0, Step::Collect(1));
     assert!(
@@ -162,41 +149,91 @@ fn the_crash_prompt_opens_the_prefilled_report_with_both_attachments() {
     assert!(body.contains("   0: frame"));
     assert!(body.contains("### Application log"));
     assert!(body.contains("2026 log line"));
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+/// The crash file and the Rune log never pass through the host's diagnostics collector, so
+/// they take the host's own masks (`redact_line` + `scrub_home`) before they reach the report:
+/// both sections, `password=`, `Bearer` and `$HOME` alike.
+#[test]
+fn the_crash_section_and_the_log_section_take_the_hosts_masks() {
+    let summary = concat!(
+        "Troupe closed unexpectedly\n",
+        "password=summary-pass\n",
+        "auth: Bearer abcdef0123456789\n",
+        "cd $HOME/projects/troupe\n",
+    );
+    let log = concat!(
+        "password=log-pass\n",
+        "auth: Bearer zyxwvutsrq9876543210\n",
+        "cd $HOME/app\n",
+    );
+    let mut s = State::default();
+    s.offer_crash(summary.into(), Some(log.into()));
+    s.report_crash();
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let body = s.bug_markdown().expect("the preview");
+    let (crash_section, log_section) = body
+        .split_once("### Application log")
+        .expect("both sections are in the report");
+    for (section, password, token) in [
+        (crash_section, "summary-pass", "abcdef0123456789"),
+        (log_section, "log-pass", "zyxwvutsrq9876543210"),
+    ] {
+        for secret in [password, token, "$HOME"] {
+            assert!(!section.contains(secret), "the report kept {secret}:\n{section}");
+        }
+        assert!(section.contains("password=[redacted]"), "{section}");
+        assert!(section.contains("Bearer [redacted]"), "{section}");
+    }
+    assert!(crash_section.contains("~/projects/troupe"), "{crash_section}");
+    assert!(log_section.contains("~/app"), "{log_section}");
+}
+
+/// A crash file and a log tail are each bounded on their own; their sum plus the report's
+/// markdown still has to stay under GitHub's 65,536-character issue-body limit, and the
+/// preview, the submit and the clipboard fallback all use this one body.
+#[test]
+fn a_huge_crash_and_log_stay_under_githubs_issue_body_limit() {
+    let summary = format!("Troupe closed unexpectedly\nMessage:\n{}", "s".repeat(80_000));
+    let log = format!("{}the last line\n", "x".repeat(80_000));
+    let mut s = State::default();
+    s.offer_crash(summary, Some(log));
+    s.report_crash();
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let body = s.bug_markdown().expect("the preview");
+    assert!(
+        body.chars().count() <= 65_536,
+        "the body is {} characters",
+        body.chars().count()
+    );
+    assert!(body.contains("Troupe closed unexpectedly"), "the crash keeps its head");
+    assert!(body.contains("the last line"), "the log keeps its end");
 }
 
 #[test]
-fn dismissing_the_crash_prompt_clears_the_file_and_the_attachment() {
-    let file = crash_file("dismiss");
-    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
+fn dismissing_the_crash_prompt_drops_the_attachment() {
     let mut s = State::default();
-    s.offer_crash("Troupe closed unexpectedly\n".into(), None, Some(file.clone()));
+    s.offer_crash("Troupe closed unexpectedly\n".into(), None);
     s.dismiss_crash();
     assert!(!s.overlays.is_open(CRASH_KEY));
     assert!(s.bug.crash.is_none());
-    assert!(!file.exists());
-    assert!(file.with_file_name("last-crash.txt.shown").exists());
     assert!(s.bug.sent.is_empty());
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn cancelling_the_prefilled_report_drops_the_crash_attachment() {
-    let file = crash_file("cancel");
-    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
     let mut s = State::default();
-    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()), Some(file.clone()));
+    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()));
     s.report_crash();
     s.close_bug_report();
     assert!(!s.overlays.is_open(KEY));
     assert!(s.bug.crash.is_none(), "a later manual report does not inherit the crash");
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn the_crash_prompt_shows_a_report_button_without_sending() {
     let mut s = State::default();
-    s.offer_crash("Troupe closed unexpectedly\n\nMessage:\nboom\n".into(), None, None);
+    s.offer_crash("Troupe closed unexpectedly\n\nMessage:\nboom\n".into(), None);
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crash-report"), "the Report a bug button");
     assert!(present(&rt, "crash-dismiss"));
@@ -204,28 +241,21 @@ fn the_crash_prompt_shows_a_report_button_without_sending() {
 }
 
 #[test]
-fn escaping_the_crash_prompt_clears_the_file_and_the_attachment() {
-    let file = crash_file("escape");
-    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
+fn escaping_the_crash_prompt_drops_the_attachment() {
     let mut s = State::default();
-    s.offer_crash("Troupe closed unexpectedly\n".into(), None, Some(file.clone()));
+    s.offer_crash("Troupe closed unexpectedly\n".into(), None);
     let mut rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crash-summary"), "the prompt is up");
     rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
     rt.frame(0.3);
     assert!(!rt.state.overlays.is_open(CRASH_KEY));
     assert!(rt.state.bug.crash.is_none(), "no stale attachment");
-    assert!(!file.exists(), "the crash file shows once");
-    assert!(file.with_file_name("last-crash.txt.shown").exists());
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn escaping_the_prefilled_report_drops_the_crash_attachment() {
-    let file = crash_file("escape-report");
-    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
     let mut s = State::default();
-    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()), Some(file.clone()));
+    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()));
     s.report_crash();
     let mut rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "bug-title"), "the report is up");
@@ -233,7 +263,6 @@ fn escaping_the_prefilled_report_drops_the_crash_attachment() {
     rt.frame(0.3);
     assert!(!rt.state.overlays.is_open(KEY));
     assert!(rt.state.bug.crash.is_none(), "a later report does not inherit the crash");
-    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
 /// `ReportBugDialog.tsx:233-238`: the success toast carries "Open issue", which opens the

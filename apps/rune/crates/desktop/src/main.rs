@@ -107,17 +107,19 @@ fn main() {
     stop_server();
 }
 
-/// Hands the crash the previous run left to the shell, which opens its prompt on the next
-/// frame with the crash file and the end of the application log. Nothing is sent: the prompt
-/// only offers to open the report dialog.
+/// Hands the crash the previous run left to the shell, which opens its prompt on the next frame
+/// with the crash file and the end of the application log. The file is consumed as it is read,
+/// so dismissing the prompt, quitting, a re-crash or a prompt that panics can never offer the
+/// same crash twice. Nothing is sent: the prompt only offers to open the report dialog.
 fn offer_last_crash(app: &rune::App<State>, log_dir: &std::path::Path, log_file: &std::path::Path, rotated: bool) {
     let Some(summary) = logs::read_crash(log_dir) else {
         return;
     };
+    // Show once. The shell never renames the file: holding the text is all it does.
+    logs::clear_crash(&logs::crash_file(log_dir));
     log::info!("[startup] a crash from the previous run is waiting; the shell offers a report");
     let log = logs::tail(&logs::attached_log(log_file, rotated), logs::ATTACH_MAX_BYTES).map(|tail| tail.text);
-    let file = logs::crash_file(log_dir);
-    app.handle().update(move |s, _| s.offer_crash(summary, log, Some(file)));
+    app.handle().update(move |s, _| s.offer_crash(summary, log));
 }
 
 /// The window's, taskbar's and Dock's icon. On Windows it is the exe's icon resource, which
