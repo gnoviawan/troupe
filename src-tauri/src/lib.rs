@@ -2491,6 +2491,9 @@ pub fn run() {
             commands::project_icon_resolve,
             // Link preview (favicon + title) for links written in agent chat
             commands::link_preview_resolve,
+            // Troupe Connect control-plane HTTP for the desktop webview, whose
+            // CSP does not allow the Connect origin (#2806)
+            commands::connect_http_request,
             // MCP server icons for the Connectors menu and tool-call rows
             commands::mcp_server_icons_resolve,
             // Secure storage commands

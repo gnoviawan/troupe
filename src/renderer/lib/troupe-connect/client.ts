@@ -8,6 +8,12 @@ import type { DeviceCredential } from '@/lib/device-credential'
 import { getJson, postJsonOnce } from '@/lib/ipc/http'
 import { logFrontendError } from '@/lib/log-api'
 import { randomUUID } from '@/lib/uuid'
+import {
+  type ConnectHttpInit,
+  type ConnectHttpReply,
+  ConnectTransportError,
+  connectHttp
+} from './connect-http'
 import { toBase64Url } from './e2ee-ws'
 import { readStoredConnectSession, writeStoredConnectSession } from './session-cache'
 
@@ -217,7 +223,7 @@ export async function requestConnectEnrollmentGrant(
   const session = loadPersistedConnectSession()
   if (!session) return null
   const dpop = await signConnectDpopHeader(record, 'POST', '/v1/grants')
-  const res = await fetch(buildConnectApiUrl(session.connectUrl, '/v1/grants'), {
+  const res = await sendConnectRequest(session.connectUrl, '/v1/grants', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -227,7 +233,7 @@ export async function requestConnectEnrollmentGrant(
     body: JSON.stringify({ hostId })
   })
   if (!res.ok) return null
-  const data = (await res.json()) as { connectGrant?: string }
+  const data = (res.json ?? {}) as { connectGrant?: string }
   return typeof data.connectGrant === 'string' ? data.connectGrant : null
 }
 
@@ -243,13 +249,34 @@ export class ConnectApiError extends Error {
   }
 }
 
+/**
+ * One Connect API request: `fetch` on the web, the host command on the Tauri
+ * desktop, whose CSP blocks the Connect origin (#2806). A host transport
+ * failure surfaces as `ConnectApiError` with the host's code.
+ */
+async function sendConnectRequest(
+  connectUrl: string,
+  path: `/v1/${string}`,
+  init: ConnectHttpInit
+): Promise<ConnectHttpReply> {
+  const url = buildConnectApiUrl(connectUrl, path)
+  try {
+    return await connectHttp(url, normalizeConnectServerUrl(connectUrl), path, init)
+  } catch (err) {
+    if (err instanceof ConnectTransportError) {
+      throw new ConnectApiError(err.message, err.code)
+    }
+    throw err
+  }
+}
+
 async function connectFetchJson<T>(
   connectUrl: string,
   path: `/v1/${string}`,
-  init: RequestInit = {},
+  init: ConnectHttpInit,
   sessionToken?: string | null
 ): Promise<T> {
-  const res = await fetch(buildConnectApiUrl(connectUrl, path), {
+  const res = await sendConnectRequest(connectUrl, path, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -257,9 +284,10 @@ async function connectFetchJson<T>(
       ...(init.headers ?? {})
     }
   })
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
-  // An abort while reading the body must not pass for an empty reply.
-  init.signal?.throwIfAborted()
+  const body = (res.json !== null && typeof res.json === 'object' ? res.json : {}) as Record<
+    string,
+    unknown
+  >
   if (!res.ok) {
     throw new ConnectApiError(
       typeof body.error === 'string' ? body.error : `HTTP ${res.status}`,
@@ -350,7 +378,8 @@ export async function startDesktopGithubSignInPoll(
     created = await connectFetchJson(normalizedUrl, '/v1/auth/poll', {
       method: 'POST',
       body: '{}',
-      signal
+      signal,
+      timeoutMs: setupTimeoutMs
     })
   } catch (err) {
     if (signal.aborted && !(err instanceof ConnectApiError)) {
@@ -407,7 +436,8 @@ export async function pollDesktopGithubSignIn(
           headers: {
             'X-Troupe-Poll-Secret': pollSecret
           },
-          signal
+          signal,
+          timeoutMs: remainingMs
         }
       )
     } catch (err) {
@@ -472,7 +502,7 @@ export async function signOutFromConnect(timeoutMs = LOGOUT_TIMEOUT_MS): Promise
     await connectFetchJson(
       session.connectUrl,
       '/v1/auth/logout',
-      { method: 'POST', body: '{}', signal: AbortSignal.timeout(timeoutMs) },
+      { method: 'POST', body: '{}', signal: AbortSignal.timeout(timeoutMs), timeoutMs },
       session.sessionToken
     )
   } catch (err) {

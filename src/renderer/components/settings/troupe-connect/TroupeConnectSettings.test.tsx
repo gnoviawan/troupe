@@ -73,6 +73,7 @@ describe('TroupeConnectSettings', () => {
     initialize: vi.fn().mockResolvedValue(undefined),
     refresh: vi.fn().mockResolvedValue(undefined),
     setConnectUrl: vi.fn(),
+    saveConnectUrl: vi.fn().mockResolvedValue(undefined),
     signInDevOrToken: vi.fn().mockResolvedValue(true),
     signInViaSystemBrowser: vi.fn().mockResolvedValue(true),
     signOut: vi.fn().mockResolvedValue(undefined),
@@ -125,12 +126,35 @@ describe('TroupeConnectSettings', () => {
         workspaceRoot: '/Users/dev/Troupe',
         lastError: null
       },
+      savingConnectUrl: false,
       error: null,
       quotaExceeded: null,
       composerTargetHostId: null,
       composerTargetRepo: null,
       ...baseActions
     })
+  })
+
+  it('saves the Connect URL through the host write, even without host status', () => {
+    useTroupeConnectStore.setState({ hostStatus: null })
+    render(<TroupeConnectSettings />)
+    fireEvent.change(screen.getByLabelText('Troupe Connect server'), {
+      target: { value: 'https://connect.self.test:8443' }
+    })
+    fireEvent.click(
+      screen.getByLabelText('Troupe Connect server').parentElement!.querySelector('button')!
+    )
+    expect(baseActions.saveConnectUrl).toHaveBeenCalledWith('https://connect.self.test:8443')
+    expect(baseActions.setConnectUrl).not.toHaveBeenCalled()
+  })
+
+  it('keeps sign-in disabled, with a reason, while the host saves the Connect URL', () => {
+    useTroupeConnectStore.setState({ savingConnectUrl: true })
+    render(<TroupeConnectSettings />)
+    expect(screen.getByRole('button', { name: 'Sign in with GitHub' })).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Saving the Troupe Connect server on this computer'
+    )
   })
 
   it('renders plain-language signed-out state with Sign in with GitHub and force-mounted collapsed Advanced disclosure', () => {

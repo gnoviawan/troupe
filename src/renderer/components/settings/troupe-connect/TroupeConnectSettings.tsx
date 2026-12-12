@@ -36,11 +36,12 @@ export function TroupeConnectSettings(): React.JSX.Element {
     fleetHosts,
     pendingRequests,
     hostStatus,
+    savingConnectUrl,
     error,
     quotaExceeded,
     initialize,
     refresh,
-    setConnectUrl,
+    saveConnectUrl,
     signInDevOrToken,
     signInViaSystemBrowser,
     signOut,
@@ -134,10 +135,19 @@ export function TroupeConnectSettings(): React.JSX.Element {
                     browsers do not count toward the limit.
                   </span>
                 </div>
-                <Button size="sm" disabled={loading} onClick={handlePrimarySignIn}>
+                <Button
+                  size="sm"
+                  disabled={loading || savingConnectUrl}
+                  onClick={handlePrimarySignIn}
+                >
                   Sign in with GitHub
                 </Button>
               </div>
+              {savingConnectUrl && (
+                <span className="text-xs text-muted-foreground" role="status">
+                  Saving the Troupe Connect server on this computer…
+                </span>
+              )}
               {meta?.devAuthEnabled && (
                 <div className="flex items-center gap-2 border-t-[0.5px] border-border pt-2.5">
                   <span className="text-xs text-muted-foreground">Local preview username</span>
@@ -498,14 +508,8 @@ export function TroupeConnectSettings(): React.JSX.Element {
             <Button
               variant="secondary"
               size="xs"
-              onClick={() => {
-                setConnectUrl(urlDraft)
-                if (hostStatus) {
-                  void updateCurrentHostSettings({ connectUrl: urlDraft })
-                } else {
-                  void refresh()
-                }
-              }}
+              disabled={savingConnectUrl}
+              onClick={() => void saveConnectUrl(urlDraft)}
             >
               Save
             </Button>
@@ -535,7 +539,7 @@ export function TroupeConnectSettings(): React.JSX.Element {
               <Button
                 variant="secondary"
                 size="xs"
-                disabled={!tokenDraft.trim() || loading}
+                disabled={!tokenDraft.trim() || loading || savingConnectUrl}
                 onClick={() => {
                   const tok = tokenDraft.trim()
                   setTokenDraft('')

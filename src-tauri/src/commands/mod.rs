@@ -83,6 +83,7 @@ pub mod troupe_mcp;
 pub mod canvas;
 pub mod command_editor;
 pub mod comu;
+pub mod connect_http;
 pub mod diagnostics;
 pub mod git;
 pub mod github;
@@ -110,6 +111,7 @@ pub use troupe_mcp::*;
 pub use canvas::*;
 pub use command_editor::*;
 pub use comu::*;
+pub use connect_http::*;
 pub use diagnostics::*;
 pub use git::*;
 pub use github::*;
@@ -130,6 +132,9 @@ pub use worktree::*;
 /// Get available shells
 #[cfg(test)]
 mod browser_tests;
+
+#[cfg(test)]
+mod connect_http_tests;
 
 #[cfg(test)]
 mod notification_tests;
