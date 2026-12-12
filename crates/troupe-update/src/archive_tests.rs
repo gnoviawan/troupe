@@ -255,3 +255,42 @@ fn a_deflated_zip_unpacks() {
     archive::unpack(buf.get_ref(), true, dir.path()).unwrap();
     assert_eq!(fs::read(dir.path().join("troupe-rune")).unwrap().len(), 5000);
 }
+
+#[test]
+fn the_manifest_url_pins_stable_to_the_shell_version_and_nightly_to_the_moving_release() {
+    use archive::{rune_manifest_url, Channel};
+    assert_eq!(
+        rune_manifest_url(Channel::Stable, "0.8.0"),
+        "https://github.com/gnoviawan/troupe/releases/download/v0.8.0/rune-stable.json"
+    );
+    assert_eq!(
+        rune_manifest_url(Channel::Nightly, "0.8.3"),
+        "https://github.com/gnoviawan/troupe/releases/download/nightly/rune-nightly.json"
+    );
+}
+
+#[test]
+fn only_nightly_reads_as_the_nightly_channel() {
+    use archive::Channel;
+    assert_eq!(Channel::parse(Some("nightly")), Channel::Nightly);
+    assert_eq!(Channel::parse(Some(" Nightly ")), Channel::Nightly);
+    assert_eq!(Channel::parse(Some("stable")), Channel::Stable);
+    assert_eq!(Channel::parse(Some("insider")), Channel::Stable);
+    assert_eq!(Channel::parse(Some("beta")), Channel::Stable);
+    assert_eq!(Channel::parse(None), Channel::Stable);
+}
+
+#[test]
+fn a_manifest_reads_its_default_client_and_older_ones_have_none() {
+    let (bytes, sig, ext) = archive_fixture();
+    let asset = asset_for("0.8.0", bytes, sig, ext);
+    let plain: Manifest = serde_json::from_str(&manifest_json("0.8.0", &asset)).unwrap();
+    assert_eq!(plain.default_client, None);
+    let mut value: serde_json::Value =
+        serde_json::from_str(&manifest_json("0.8.0", &asset)).unwrap();
+    value["defaultClient"] = "react".into();
+    let killed: Manifest = serde_json::from_value(value).unwrap();
+    assert_eq!(killed.default_client.as_deref(), Some("react"));
+    // The schema is unchanged: the field is optional and the asset still checks out.
+    assert!(killed.asset(platform()).is_ok());
+}

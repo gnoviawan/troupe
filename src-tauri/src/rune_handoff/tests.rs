@@ -20,9 +20,9 @@ use super::choice_tests::{nightly, shell};
 use super::install::{self, Asset, Installed};
 use super::*;
 
-const TEST_PUBKEY: &str = include_str!("fixtures/test.key.pub");
+pub(super) const TEST_PUBKEY: &str = include_str!("fixtures/test.key.pub");
 
-fn archive() -> (&'static [u8], &'static str, &'static str) {
+pub(super) fn archive() -> (&'static [u8], &'static str, &'static str) {
     if cfg!(windows) {
         (
             include_bytes!("fixtures/good.zip"),
@@ -38,7 +38,7 @@ fn archive() -> (&'static [u8], &'static str, &'static str) {
     }
 }
 
-fn asset_for(version: &str, bytes: &[u8], signature: &str, ext: &str) -> Asset {
+pub(super) fn asset_for(version: &str, bytes: &[u8], signature: &str, ext: &str) -> Asset {
     let platform = install::platform_key().unwrap_or("linux-x64");
     Asset {
         file: format!("troupe-rune-{version}-{platform}.{ext}"),
@@ -49,11 +49,11 @@ fn asset_for(version: &str, bytes: &[u8], signature: &str, ext: &str) -> Asset {
     }
 }
 
-fn key() -> minisign_verify::PublicKey {
+pub(super) fn key() -> minisign_verify::PublicKey {
     crate::server_update::resolve_public_key(TEST_PUBKEY).expect("test key")
 }
 
-fn install_good(root: &Path, version: &str) -> anyhow::Result<Installed> {
+pub(super) fn install_good(root: &Path, version: &str) -> anyhow::Result<Installed> {
     let (bytes, sig, ext) = archive();
     install::install(
         root,
@@ -670,7 +670,7 @@ fn a_local_manifest_installs_from_beside_it() {
     let parsed = rt.block_on(install::fetch_manifest(&source)).unwrap();
     let asset = parsed.asset(platform).unwrap().clone();
     let fetched = rt
-        .block_on(install::fetch_archive(&source, &asset))
+        .block_on(install::fetch_archive(&source, &asset, false))
         .unwrap();
     let root = dir.path().join("rune");
     assert_eq!(
@@ -689,8 +689,43 @@ fn the_release_source_refuses_archives_off_the_project() {
         .build()
         .unwrap();
     assert!(rt
-        .block_on(install::fetch_archive(&install::Source::Release, &asset))
+        .block_on(install::fetch_archive(
+            &install::Source::Release(install::rune_manifest_url(
+                install::Channel::Stable,
+                "9.9.1"
+            )),
+            &asset,
+            false
+        ))
         .is_err());
+}
+
+/// Held by every test that reads or moves the Settings row's progress numbers.
+pub(super) static PROGRESS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn only_the_foreground_install_reports_progress_and_a_retry_starts_from_zero() {
+    let _progress = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    // #2793: a background download leaves the Settings row's numbers alone.
+    let body: &[u8] = b"rune archive bytes!!";
+    let (_, sig, ext) = archive();
+    let mut asset = asset_for("9.9.1", body, sig, ext);
+    asset.url = drip(body, Duration::ZERO, usize::MAX, Duration::ZERO);
+    install::report(7, 9);
+    let source = install::Source::Url("http://127.0.0.1:9/rune-nightly.json".into());
+    let got = rt
+        .block_on(install::fetch_archive(&source, &asset, false))
+        .unwrap();
+    assert_eq!((got.as_slice(), install::progress()), (body, (7, 9)));
+    // A retry that fails before its download shows 0, not the last attempt's 50%.
+    install::report(50, 100);
+    let missing = install::Source::File(tempfile::tempdir().unwrap().path().join("none.json"));
+    let root = tempfile::tempdir().unwrap();
+    let shell = shell("9.9.1");
+    let retry = install::fetch_and_install(root.path(), &missing, &shell);
+    assert!(rt.block_on(retry).is_err());
+    assert_eq!(install::progress(), (0, 0));
 }
 
 /// Serves one HTTP response of `body` on loopback, one byte every `gap`, pausing `stall` after
