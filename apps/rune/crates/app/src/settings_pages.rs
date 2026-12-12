@@ -27,7 +27,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         crate::settings_troupe_connect::PAGE => crate::settings_troupe_connect::page(s, t, phone),
         model::settings::troupe_mcp::PAGE => crate::settings_troupe_mcp::page(s, t),
         "preferences" => preferences(s, t, phone, layer),
-        "terminal" => terminal(s, t, layer),
+        "terminal" => terminal(s, t, phone, layer),
         "ai-agents" => agents(s, t, phone, layer),
         "shortcuts" => settings_shortcuts::shortcuts(s, t, phone),
         "experimental" => vec![crate::client_switch::experimental_page(t)],
@@ -40,6 +40,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
 pub(crate) fn select(
     s: &State,
     t: &'static Tokens,
+    phone: bool,
     layer: &mut Vec<El>,
     (id, label): (&'static str, &str),
     options: &[&str],
@@ -51,6 +52,7 @@ pub(crate) fn select(
         .label(label)
         .width(240.0)
         .text_size(12.0)
+        .touch(phone)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {
@@ -64,6 +66,7 @@ pub(crate) fn select(
 pub(crate) fn select_raw(
     s: &State,
     t: &'static Tokens,
+    phone: bool,
     layer: &mut Vec<El>,
     id: &'static str,
     label: &str,
@@ -76,6 +79,7 @@ pub(crate) fn select_raw(
         .label(label)
         .width(180.0)
         .text_size(12.0)
+        .touch(phone)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {
@@ -244,6 +248,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
                 Some(select(
                     s,
                     t,
+                    phone,
                     layer,
                     ("editor-auto-save", "Auto save"),
                     &[
@@ -268,7 +273,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             )],
         )],
     );
-    let links = links_group(s, t, layer);
+    let links = links_group(s, t, phone, layer);
     let colours = swatches(
         t,
         "Default project color",
@@ -302,7 +307,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
 }
 
 /// `LinksGroup`. The Troupe browser is the desktop app's, so the web client has no row.
-fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+fn links_group(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Option<El> {
     if crate::settings_about::is_web(s) {
         return None;
     }
@@ -316,6 +321,7 @@ fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El>
     let control = select(
         s,
         t,
+        phone,
         layer,
         ("link-open-mode", "Open links in"),
         &["Default browser", "Troupe browser"],
@@ -501,7 +507,7 @@ pub(crate) fn disclosure(
     )
 }
 
-fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
+fn terminal(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
     let size = number(s, "terminalFontSize").unwrap_or(14.0);
     let font = stepper(
@@ -590,6 +596,7 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                     Some(select(
                         s,
                         t,
+                        phone,
                         layer,
                         ("default-shell", "Default shell"),
                         &labels,
@@ -664,6 +671,7 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                 Some(select(
                     s,
                     t,
+                    phone,
                     layer,
                     ("terminal-scrollback", "Scrollback"),
                     &BUFFERS.map(|(_, l)| l),
@@ -746,6 +754,7 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
     let idle_select = select(
         s,
         t,
+        phone,
         layer,
         ("agent-idle-window", "Close idle chats after"),
         &IDLE.map(|(_, l)| l),

@@ -209,8 +209,9 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
             .items_center()
             .child(text(reset).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground));
         if s.at_reset {
-            // React disables the button at the reset value: dimmed, and no press.
-            b = b.opacity(0.4);
+            // React disables the button at the reset value: dimmed, inert to assistive
+            // technology, and with no press.
+            b = b.opacity(0.4).disabled(true);
         } else {
             b = b.focusable(true).hover(c.secondary);
             b = wire(&format!("{}-reset", s.key), b);

@@ -167,7 +167,7 @@ fn preapprovals(
         })
         .collect();
     let labels: Vec<&str> = actions.iter().map(|a| a.label()).collect();
-    let select = crate::settings_pages::select_raw(s, t, layer, action_key, "Action to pre-approve", &labels, Some(s.policies.pick(action_key)), move |s, i| {
+    let select = crate::settings_pages::select_raw(s, t, phone, layer, action_key, "Action to pre-approve", &labels, Some(s.policies.pick(action_key)), move |s, i| {
         s.policies.set_pick(action_key, i);
     });
     let select = if phone { select.w_full() } else { select.w(240.0) };
