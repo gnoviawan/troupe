@@ -398,7 +398,7 @@ pub async fn link_host(
         cfg.app_public_url = app_public_url;
         cfg.workspace_root = validated_ws;
         cfg.issuer_public_spki = issuer_public_spki;
-        cfg.display_name = Some(display_name);
+        cfg.display_name = Some(display_name.clone());
         cfg.github_user_id = Some(linked.github_user_id);
         cfg.github_login = Some(linked.github_login);
         cfg.host_link_token = Some(host_link_token);
@@ -414,6 +414,7 @@ pub async fn link_host(
     })?;
 
     *rt.last_error.lock() = None;
+    rename_host_identity(state_dir, &display_name);
     notify_config_changed(state_dir);
     log::info!("Computer linked to Troupe Connect");
     Ok(current_status(state_dir))
@@ -549,6 +550,10 @@ pub async fn update_settings(
         Some(ws) => Some(validate_workspace_root(ws, state_dir)?),
         None => None,
     };
+    let renamed_to = input
+        .display_name
+        .as_deref()
+        .and_then(crate::web::auth::identity::clean_display_name);
     let is_linked = with_connect_state_lock(state_dir, || {
         let mut cfg = load_for_update(state_dir)?;
         if let Some(url) = validated_url {
@@ -564,11 +569,8 @@ pub async fn update_settings(
             }
             cfg.connect_url = url;
         }
-        if let Some(name) = input.display_name {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() {
-                cfg.display_name = Some(trimmed.chars().take(64).collect());
-            }
+        if let Some(name) = renamed_to.clone() {
+            cfg.display_name = Some(name);
         }
         if let Some(e2ee) = input.e2ee_only {
             cfg.e2ee_only = e2ee;
@@ -583,11 +585,34 @@ pub async fn update_settings(
         cfg.save(state_dir).map_err(|e| save_err("settings", e))?;
         Ok(cfg.linked)
     })?;
+    if let Some(name) = renamed_to.as_deref() {
+        rename_host_identity(state_dir, name);
+    }
     notify_config_changed(state_dir);
     if is_linked {
         let _ = send_heartbeat(state_dir, registry).await;
     }
     Ok(current_status(state_dir))
+}
+
+/// One name per computer (#2840 H1): the device-trust identity follows the
+/// Connect computer name. The open auth service renames in memory and on
+/// disk; without one, only the file changes. A host with no identity yet
+/// creates it later under the saved Connect name.
+pub fn rename_host_identity(state_dir: &Path, name: &str) {
+    let result = match crate::web::auth::principal::RemoteAuth::shared_open(state_dir) {
+        Some(auth) => auth.rename_host(name).map(|_| ()),
+        None => HostIdentity::rename(state_dir, name).map(|_| ()),
+    };
+    match result {
+        Ok(()) => log::info!("[connect] computer name saved for device trust"),
+        Err(crate::web::auth::persistence::Error::Io(e))
+            if e.kind() == std::io::ErrorKind::NotFound =>
+        {
+            log::info!("[connect] no host identity yet; it takes the computer name when created");
+        }
+        Err(_) => log::warn!("[connect] computer name not saved for device trust"),
+    }
 }
 
 #[derive(Serialize)]

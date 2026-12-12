@@ -755,3 +755,25 @@ async fn heartbeat_propagates_state_lock_failures_and_keeps_runtime_origins() {
     assert!(!is_linked_connect_app_origin("https://app-heartbeat.usetroupe.dev"));
     assert!(ConnectConfigFile::load(dir.path()).unwrap().unwrap().managed_hostname.is_none());
 }
+
+#[tokio::test]
+async fn update_settings_renames_the_device_trust_identity_too() {
+    let dir = TempDir::new().unwrap();
+    ConnectConfigFile::default().save(dir.path()).unwrap();
+    let before = HostIdentity::load_or_create(dir.path(), "Troupe").unwrap();
+    let status = update_settings(
+        dir.path(),
+        None,
+        UpdateConnectSettingsInput {
+            display_name: Some("  HOME ".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("rename saves");
+    assert_eq!(status.display_name, "HOME");
+    let after = HostIdentity::load_existing(dir.path()).unwrap();
+    assert_eq!(after.display_name, "HOME");
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.public_spki, before.public_spki);
+}

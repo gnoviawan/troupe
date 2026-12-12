@@ -106,3 +106,58 @@ fn corrupt_first_boot_race_winner_is_rejected_untouched() {
     assert!(matches!(error, Error::Corrupt));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
+
+#[test]
+fn rename_changes_only_the_display_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = HostIdentity::load_or_create(dir.path(), LEGACY_DEFAULT_NAME).unwrap();
+    let renamed = HostIdentity::rename(dir.path(), "  HOME\n ").unwrap();
+    assert_eq!(renamed.display_name, "HOME");
+    assert_eq!(renamed.id, first.id);
+    assert_eq!(renamed.public_spki, first.public_spki);
+    assert_eq!(renamed.private_pkcs8, first.private_pkcs8);
+    assert_eq!(renamed.generation, first.generation);
+    let reloaded = HostIdentity::load_existing(dir.path()).unwrap();
+    assert_eq!(reloaded.display_name, "HOME");
+}
+
+#[test]
+fn rename_refuses_an_empty_name_and_caps_length() {
+    let dir = tempfile::tempdir().unwrap();
+    HostIdentity::load_or_create(dir.path(), "HOME").unwrap();
+    assert!(matches!(HostIdentity::rename(dir.path(), " \t "), Err(Error::Corrupt)));
+    assert_eq!(HostIdentity::load_existing(dir.path()).unwrap().display_name, "HOME");
+    let long = "x".repeat(200);
+    let renamed = HostIdentity::rename(dir.path(), &long).unwrap();
+    assert_eq!(renamed.display_name.chars().count(), MAX_DISPLAY_NAME_CHARS);
+}
+
+#[test]
+fn rename_without_an_identity_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let error = HostIdentity::rename(dir.path(), "HOME").unwrap_err();
+    assert!(matches!(error, Error::Io(ref e) if e.kind() == std::io::ErrorKind::NotFound));
+}
+
+#[test]
+fn clean_display_name_strips_controls_and_trims() {
+    assert_eq!(clean_display_name("\u{7}studio-mac \n").as_deref(), Some("studio-mac"));
+    assert_eq!(clean_display_name("   "), None);
+}
+
+#[test]
+fn shared_auth_renames_in_memory_and_migrates_the_legacy_name() {
+    let dir = tempfile::tempdir().unwrap();
+    HostIdentity::load_or_create(dir.path(), LEGACY_DEFAULT_NAME).unwrap();
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        display_name: Some("HOME".into()),
+        ..Default::default()
+    }
+    .save(dir.path())
+    .unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert_eq!(auth.host().display_name, "HOME");
+    auth.rename_host("studio-mac").unwrap();
+    assert_eq!(auth.host().display_name, "studio-mac");
+    assert_eq!(HostIdentity::load_existing(dir.path()).unwrap().display_name, "studio-mac");
+}

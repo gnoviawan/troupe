@@ -96,23 +96,51 @@ pub struct RemoteAuth {
     pub(crate) push: Mutex<crate::web::push::subscriptions::Subscriptions>,
     dir: PathBuf,
     pub(crate) storage_dir: PathBuf,
-    host: HostIdentity,
+    host: RwLock<HostIdentity>,
     pub(crate) registry: RwLock<DeviceRegistry>,
     pub(crate) pairing: Mutex<super::pairing::PairingStore>,
     pub(crate) trust_sockets: Mutex<Vec<super::pairing::TrustSocket>>,
     pub(crate) device_cancellations: Mutex<Vec<DeviceSocketCancellation>>,
 }
 
+/// The computer's one name when nothing better is saved: the Connect name,
+/// else the OS hostname (#2840 H1). Never the old literal "Troupe".
+fn preferred_host_name(dir: &Path) -> String {
+    super::connect_grant::ConnectConfigFile::load_or_default(dir)
+        .display_name
+        .and_then(|name| super::identity::clean_display_name(&name))
+        .unwrap_or_else(crate::remote::connect_service::default_host_display_name)
+}
+
+/// Load (or create) the host identity under its one name. An identity still
+/// named the pre-#2840 default takes the preferred name once.
+fn open_host_identity(dir: &Path) -> Result<HostIdentity> {
+    let preferred = preferred_host_name(dir);
+    let host = HostIdentity::load_or_create(dir, &preferred)?;
+    if host.display_name == super::identity::LEGACY_DEFAULT_NAME
+        && preferred != super::identity::LEGACY_DEFAULT_NAME
+    {
+        match HostIdentity::rename(dir, &preferred) {
+            Ok(renamed) => {
+                log::info!("Remote host identity took its computer name");
+                return Ok(renamed);
+            }
+            Err(_) => log::warn!("Remote host identity kept its legacy name: rename failed"),
+        }
+    }
+    Ok(host)
+}
+
 impl RemoteAuth {
     fn open(dir: PathBuf, normalized_dir: PathBuf) -> Result<Arc<Self>> {
         crate::web::host_secrets::protect_auth_dir(&dir);
-        let host = HostIdentity::load_or_create(&dir, "Troupe")?;
+        let host = open_host_identity(&dir)?;
         let registry = DeviceRegistry::load(&dir)?;
         Ok(Arc::new(Self {
             push: Mutex::new(crate::web::push::subscriptions::Subscriptions::default()),
             dir: normalized_dir,
             storage_dir: dir,
-            host,
+            host: RwLock::new(host),
             registry: RwLock::new(registry),
             pairing: Mutex::new(super::pairing::PairingStore::new()),
             trust_sockets: Mutex::new(Vec::new()),
@@ -149,8 +177,19 @@ impl RemoteAuth {
             .and_then(|cache| cache.read().get(&key).and_then(Weak::upgrade))
     }
 
-    pub fn host(&self) -> &HostIdentity {
-        &self.host
+    /// This host's identity. A copy: a rename may replace it at any time.
+    pub fn host(&self) -> HostIdentity {
+        self.host.read().clone()
+    }
+
+    /// Rename this computer (#2840 H1): the device-trust name follows the
+    /// Troupe Connect computer name, so every device sees one name. Applies
+    /// to new challenges at once; no restart.
+    pub fn rename_host(&self, name: &str) -> Result<HostIdentity> {
+        let mut host = self.host.write();
+        let renamed = HostIdentity::rename(&self.storage_dir, name)?;
+        *host = renamed.clone();
+        Ok(renamed)
     }
 
     pub fn refresh(&self) -> Result<()> {
@@ -175,7 +214,7 @@ impl RemoteAuth {
     pub fn revoke(&self, id: &str) -> Result<()> {
         self.registry.write().revoke(&self.storage_dir, id)?;
         if self.push.lock().revoke(self, id).is_err() { log::warn!("Remote push cleanup failed after revocation"); }
-        crate::web::push::events::notify_device_revoked(&self.host.id, id);
+        crate::web::push::events::notify_device_revoked(&self.host.read().id, id);
         Ok(())
     }
 

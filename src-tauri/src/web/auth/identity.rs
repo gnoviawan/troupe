@@ -29,6 +29,29 @@ impl std::fmt::Debug for HostIdentity {
     }
 }
 
+/// The name every identity before #2840 H1 was created with. A host that
+/// still carries it takes its Connect name (or the OS hostname) on next open.
+pub const LEGACY_DEFAULT_NAME: &str = "Troupe";
+
+/// The most characters a computer name keeps (the same cap Connect applies).
+pub const MAX_DISPLAY_NAME_CHARS: usize = 64;
+
+/// A computer name as stored: trimmed, control characters removed, at most
+/// [`MAX_DISPLAY_NAME_CHARS`] characters. `None` when nothing is left.
+#[must_use]
+pub fn clean_display_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_DISPLAY_NAME_CHARS)
+        .collect();
+    let cleaned = cleaned.trim_end().to_string();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
 impl HostIdentity {
     fn generate(name: &str, generation: u64, id: String) -> Result<Self> {
         let rng = SystemRandom::new();
@@ -114,6 +137,22 @@ impl HostIdentity {
     pub fn load_existing(dir: &Path) -> Result<Self> {
         let path = persistence::remote_existing(dir)?.join("identity.json");
         Self::read_validated(&path)
+    }
+
+    /// Give this computer a new display name (one name per computer, #2840
+    /// H1). Only `display_name` changes: the id, keys and generation stay, so
+    /// paired devices keep trusting the host. An empty name is refused.
+    pub fn rename(dir: &Path, name: &str) -> Result<Self> {
+        let name = clean_display_name(name).ok_or(Error::Corrupt)?;
+        let path = persistence::remote(dir)?.join("identity.json");
+        let mut value = Self::read_validated(&path)?;
+        if value.display_name == name {
+            return Ok(value);
+        }
+        value.display_name = name;
+        persistence::write(&path, &value, false)?;
+        log::info!("Remote host identity renamed");
+        Ok(value)
     }
 
     pub fn reset(dir: &Path) -> Result<Self> {
