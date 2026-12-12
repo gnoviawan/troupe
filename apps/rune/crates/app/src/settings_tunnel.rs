@@ -38,6 +38,9 @@ pub struct TunnelUi {
     pub connect_hostname: Option<String>,
     /// Why the Troupe Connect address cannot be selected (`connectTunnel.unavailableReason`).
     pub connect_unavailable: Option<&'static str>,
+    /// "End-to-end encrypted relay only" is on (`connectTunnel.unavailableReason == "e2ee-only"`),
+    /// which keeps the tunnel off and so leaves pairing without a route (#2840).
+    pub relay_only: bool,
 }
 /// Index of "Troupe Connect address (stable)" in the tunnel address select.
 pub const MANAGED: usize = 3;
@@ -84,6 +87,13 @@ fn post(path: &str, body: Value) -> HttpRequest {
     HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id: None }
 }
 impl State {
+    /// "Pair a device" has no route on this desktop: End-to-end encrypted relay only keeps the
+    /// tunnel off, so `pairing.create` would fail with `PAIRING_UNAVAILABLE` (#2840). Connect
+    /// devices enroll by signing in to Troupe Connect instead (React `relayOnlyBlocksPairing`).
+    pub(crate) fn pairing_blocked_by_relay_only(&self) -> bool {
+        !crate::settings_about::is_web(self) && self.about.tunnel.relay_only && !self.about.tunnel.running
+    }
+
     pub(crate) fn tunnel_allowed(&self) -> bool {
         self.remote_writes_allowed() && self.about.tunnel.credential_available
     }
@@ -201,6 +211,7 @@ impl State {
             let connect = &data["connectTunnel"];
             t.connect_hostname = connect["available"].as_bool().unwrap_or(false).then(|| connect["hostname"].as_str().map(str::to_owned)).flatten();
             t.connect_unavailable = connect["unavailableReason"].as_str().and_then(connect_unavailable_message);
+            t.relay_only = connect["unavailableReason"].as_str() == Some("e2ee-only");
         }
         if tag == AboutFetch::TunnelStatus && !t.dirty {
             let mode = &data["tunnelMode"];

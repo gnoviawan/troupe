@@ -31,7 +31,7 @@ fn joined_words(rt: &rune::Runtime<crate::State>) -> String {
         .join("\n")
 }
 
-fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
+pub(crate) fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
     ConnectLinkStatus {
         linked: false,
         connect_url: connect_url.into(),
@@ -1571,9 +1571,33 @@ fn assert_held_requests_refused_as_e2ee_only(
 
 const VIEW_ONLY_NOTICE: &str = "troupe-connect-view-only-notice";
 
+/// The active host's connection config: this desktop's own server holds the
+/// host-local credential; another computer (or a Rune web tab without it) does not.
+fn host_config(host_local: bool) -> client::Config {
+    client::Config {
+        base_url: "http://127.0.0.1:1".into(),
+        token: None,
+        device_id: "d".into(),
+        client_instance_id: "i".into(),
+        seed: 0,
+        host_local: host_local.then(|| client::HostLocalCredential::new(|| Some("host-proof".into()))),
+        device: None,
+    }
+}
+
 fn connect_page(policy: &str, linked: bool, host_writes: Option<bool>) -> rune::Runtime<crate::State> {
+    connect_page_on(policy, linked, host_writes, true)
+}
+
+fn connect_page_on(
+    policy: &str,
+    linked: bool,
+    host_writes: Option<bool>,
+    this_desktop: bool,
+) -> rune::Runtime<crate::State> {
     let mut s = loaded();
     s.first_run.remote_policy = Some(policy.into());
+    s.first_run.config = Some(host_config(this_desktop));
     let mut rt = runtime_with(s, (1280.0, 1400.0));
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "page-troupe-connect");
@@ -1597,7 +1621,7 @@ fn linked_host_without_remote_writes_warns_connect_devices_can_only_view() {
     let rt = connect_page("unrestricted", true, Some(false));
     assert!(present(&rt, VIEW_ONLY_NOTICE));
     assert!(view_only_shows(&rt, "Devices on Troupe Connect can only view"));
-    assert!(view_only_shows(&rt, "Turn on Allow full control in Remote access to let them make changes."));
+    assert!(view_only_shows(&rt, "Turn on Allow full control above to let them make changes."));
 }
 
 #[test]
@@ -1658,4 +1682,84 @@ fn opening_troupe_connect_loads_the_notice_inputs_without_visiting_about() {
     rt.update_if(|_, _| true);
     rt.frame(1.0);
     assert!(!present(&rt, VIEW_ONLY_NOTICE));
+}
+
+// #2840: "Allow full control" sits beside the view-only notice and changes the host live.
+
+const FULL_CONTROL_SWITCH: &str = "troupe-connect-allow-full-control-switch";
+
+fn full_control_requests(rt: &rune::Runtime<crate::State>) -> Vec<serde_json::Value> {
+    rt.state
+        .troupe_connect
+        .sent
+        .iter()
+        .filter(|(tag, req)| *tag == ConnectFetch::SetHostWrites && req.path == "/server/remote-writes")
+        .filter_map(|(_, req)| req.body.clone())
+        .collect()
+}
+
+#[test]
+fn allow_full_control_turns_on_host_writes_and_clears_the_notice() {
+    let mut rt = connect_page("unrestricted", true, Some(false));
+    assert!(view_only_shows(&rt, "Allow full control"));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    assert_eq!(full_control_requests(&rt), vec![json!({ "allowWrites": true })]);
+
+    rt.state.troupe_connect_fetched(ConnectFetch::SetHostWrites, Ok(json!({ "remoteWrites": true })));
+    rt.update_if(|_, _| true);
+    rt.frame(1.0);
+    assert!(!present(&rt, VIEW_ONLY_NOTICE));
+    assert!(rt.state.about.host_allows_writes);
+}
+
+#[test]
+fn allow_full_control_shows_the_host_refusal() {
+    let mut rt = connect_page("unrestricted", true, Some(false));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    rt.state.troupe_connect_fetched(
+        ConnectFetch::SetHostWrites,
+        Err(client::http::HttpError::Network("offline".into())),
+    );
+    rt.update_if(|_, _| true);
+    rt.frame(1.0);
+    assert!(present(&rt, "troupe-connect-full-control-error"));
+    assert!(present(&rt, VIEW_ONLY_NOTICE));
+}
+
+#[test]
+fn allow_full_control_is_locked_with_the_admin_text_under_a_view_only_policy() {
+    let mut rt = connect_page("view-only", true, Some(false));
+    assert!(view_only_shows(&rt, "Limited to view-only by your administrator"));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    assert!(full_control_requests(&rt).is_empty());
+}
+
+#[test]
+fn allow_full_control_is_disabled_with_a_reason_unless_the_active_host_is_this_desktop() {
+    // Another computer is active (or Rune web has no host-local credential):
+    // the host would refuse the change, so the switch says why and sends nothing.
+    let mut rt = connect_page_on("unrestricted", true, Some(false), false);
+    assert!(view_only_shows(&rt, "Change this from Troupe on the host computer. Only Troupe running there can change it."));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    assert!(full_control_requests(&rt).is_empty());
+    rt.state.troupe_connect_set_full_control(true);
+    assert!(full_control_requests(&rt).is_empty(), "the action is refused too, not only the switch");
+
+    // This desktop's own server: the switch works and keeps its description.
+    let mut rt = connect_page_on("unrestricted", true, Some(false), true);
+    assert!(!view_only_shows(&rt, "Only Troupe running there can change it."));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    assert_eq!(full_control_requests(&rt), vec![json!({ "allowWrites": true })]);
+}
+
+#[test]
+fn this_computer_reads_encrypted_relay_like_your_computers() {
+    let mut rt = connect_page("unrestricted", true, Some(true));
+    if let Some(status) = rt.state.troupe_connect.model.host_status.as_mut() {
+        status.e2ee_only = true;
+    }
+    rt.update_if(|_, _| true);
+    rt.frame(1.0);
+    assert!(view_only_shows(&rt, "Online · Encrypted relay"));
+    assert!(!view_only_shows(&rt, "Online · Cloud"));
 }

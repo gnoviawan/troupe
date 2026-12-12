@@ -127,7 +127,7 @@ fn a_refused_pairing_says_the_listener_is_missing() {
     rt.frame(0.016);
     let tree = rt.accessibility_json().to_string();
     assert!(tree.contains("Connect another device"));
-    assert!(tree.contains("Pairing is unavailable until a LAN listener or tunnel is running."));
+    assert!(tree.contains("Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead."));
     assert!(tree.contains("Access"));
     assert!(tree.contains("View only"));
     assert!(tree.contains("Full control"));

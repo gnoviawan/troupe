@@ -112,6 +112,11 @@ pub(in crate::web::ws) struct ConnState {
     pub(in crate::web::ws) device_cancellation: tokio_util::sync::CancellationToken,
     /// Removes that registration when the connection state drops.
     pub(in crate::web::ws) device_cancellation_registration: Option<crate::web::auth::principal::DeviceSocketRegistration>,
+    /// Woken when the owner turns "Allow full control" off while this remote
+    /// socket holds write through it.
+    pub(in crate::web::ws) remote_writes_cancellation: tokio_util::sync::CancellationToken,
+    /// Removes that registration when the connection state drops.
+    pub(in crate::web::ws) remote_writes_registration: Option<crate::web::remote_writes::WriteSocketRegistration>,
     /// Device presence, held for the connection's life: dropped with the read
     /// loop, so presence goes away exactly when the connection does.
     presence: Option<PresenceGuard>,
@@ -138,6 +143,8 @@ impl ConnState {
             subscriptions,
             device_cancellation: tokio_util::sync::CancellationToken::new(),
             device_cancellation_registration: None,
+            remote_writes_cancellation: tokio_util::sync::CancellationToken::new(),
+            remote_writes_registration: None,
             presence: None,
             challenge: None,
             trust_registration: None,
@@ -595,6 +602,11 @@ fn pre_auth_reply(request: &WsRequest, conn: &mut ConnState, env: &HandlerEnv) -
                 conn.device_cancellation.clone(),
             ));
         }
+    }
+    if conn.access.write_follows_remote_writes() {
+        conn.remote_writes_registration = Some(crate::web::remote_writes::register_write_socket(
+            conn.remote_writes_cancellation.clone(),
+        ));
     }
     let trust_principal = conn.principal.as_ref().cloned();
     if let Some(principal) = trust_principal {

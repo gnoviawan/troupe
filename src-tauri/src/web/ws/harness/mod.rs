@@ -59,6 +59,8 @@ mod relay_liveness_tests;
 #[cfg(test)]
 mod relay_prompt_tests;
 #[cfg(test)]
+mod remote_writes_socket_tests;
+#[cfg(test)]
 mod watch_hub_tests;
 mod store_tests;
 #[cfg(test)]
@@ -183,6 +185,13 @@ impl Host {
 
     /// Open a connection: the production relay loop on a fault carrier.
     pub(crate) fn connect(&self) -> Conn {
+        // The harness peer is a local, write-capable connection.
+        self.connect_from(SocketAddr::from(([127, 0, 0, 1], 0)))
+    }
+
+    /// Open a connection whose upgrade came from `socket_peer` (a remote
+    /// address exercises the non-loopback write rules).
+    pub(crate) fn connect_from(&self, socket_peer: SocketAddr) -> Conn {
         let (carrier, peer) = pair();
         let (done_tx, done) = watch::channel(false);
         let state = self.state.clone();
@@ -202,9 +211,7 @@ impl Host {
                 }
             }
             let _finished = Finished(done_tx);
-            // The harness peer is a local, write-capable connection.
-            let local_peer = SocketAddr::from(([127, 0, 0, 1], 0));
-            serve_socket(lease, carrier, state, local_peer, Carrier::Ws, false, local_peer.ip().to_string()).await;
+            serve_socket(lease, carrier, state, socket_peer, Carrier::Ws, false, socket_peer.ip().to_string()).await;
         });
         Conn { peer, task, done }
     }

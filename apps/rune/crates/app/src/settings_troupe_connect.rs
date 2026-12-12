@@ -28,7 +28,19 @@ pub const ADVANCED_DISCLOSURE: &str = "troupe-connect-advanced";
 /// `CONNECT_VIEW_ONLY_NOTICE`). The notice joins title and body, like the quota warning.
 pub(crate) const VIEW_ONLY_NOTICE_TITLE: &str = "Devices on Troupe Connect can only view";
 pub(crate) const VIEW_ONLY_NOTICE_BODY: &str =
-    "Turn on Allow full control in Remote access to let them make changes.";
+    "Turn on Allow full control above to let them make changes.";
+
+/// The host-wide "Allow full control" row on this page (React `CONNECT_FULL_CONTROL_ROW`, #2840).
+pub(crate) const FULL_CONTROL_KEY: &str = "troupe-connect-allow-full-control";
+pub(crate) const FULL_CONTROL_LABEL: &str = "Allow full control";
+pub(crate) const FULL_CONTROL_DESCRIPTION: &str =
+    "Let devices on Troupe Connect and remote access prompt agents, run commands, and edit files. Off: view only.";
+/// Why the switch is disabled when the active host is not this desktop, or this
+/// Rune web tab has no host-local credential (React `HOST_REMOTE_WRITES_HOST_ONLY`).
+pub(crate) const FULL_CONTROL_HOST_ONLY: &str =
+    "Change this from Troupe on the host computer. Only Troupe running there can change it.";
+/// Host route that changes "Allow full control" while the server runs.
+pub(crate) const HOST_REMOTE_WRITES_PATH: &str = "/server/remote-writes";
 
 pub(crate) const CROSS_HOST_INTENT_TTL_S: f64 = 120.0;
 
@@ -55,6 +67,8 @@ pub enum ConnectFetch {
     NoticePolicy,
     /// `/server/tunnel/status` for the view-only notice's host remote-writes setting.
     NoticeHostWrites,
+    /// `POST /server/remote-writes`: the "Allow full control" switch.
+    SetHostWrites,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +165,10 @@ pub struct TroupeConnectUi {
     /// The host's remote-writes setting (`/server/tunnel/status` `remoteWrites`) for the
     /// view-only notice; `None` until read or when unreadable, which hides the notice.
     pub notice_host_writes: Option<bool>,
+    /// "Allow full control" is being changed on the host.
+    pub full_control_saving: bool,
+    /// The host refused or failed the last "Allow full control" change.
+    pub full_control_error: Option<String>,
     pub(crate) remote_device_auth: Option<client::DeviceAuth>,
     pub(crate) orig_local_config: Option<client::Config>,
     pub(crate) orig_local_host_id: Option<String>,
@@ -193,6 +211,8 @@ impl Default for TroupeConnectUi {
             intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,
+            full_control_saving: false,
+            full_control_error: None,
             remote_device_auth: None,
             orig_local_config: None,
             orig_local_host_id: None,
@@ -216,6 +236,45 @@ impl State {
         linked
             && self.device_trust_policy() == model::device_trust::RemotePolicy::Unrestricted
             && self.troupe_connect.notice_host_writes == Some(false)
+    }
+
+    /// The "Allow full control" switch: ask the host to change its remote-writes setting live
+    /// (`POST /server/remote-writes`, host-local only). Refused here while the administrator
+    /// policy is not unrestricted or a change is already out.
+    /// Whether this client can change "Allow full control": the active host is
+    /// this desktop's own server, or this Rune web tab holds its host-local
+    /// credential. The host refuses `/server/remote-writes` without it.
+    pub(crate) fn full_control_changeable(&self) -> bool {
+        self.first_run
+            .config
+            .as_ref()
+            .and_then(|config| config.host_local.as_ref())
+            .and_then(client::HostLocalCredential::read)
+            .is_some()
+    }
+
+    pub(crate) fn troupe_connect_set_full_control(&mut self, allow: bool) {
+        if !self.full_control_changeable() {
+            log::info!("[troupe-connect] Allow full control not changed: the active host is not this desktop");
+            return;
+        }
+        if self.device_trust_policy() != model::device_trust::RemotePolicy::Unrestricted
+            || self.troupe_connect.full_control_saving
+        {
+            return;
+        }
+        log::info!("[troupe-connect] changing Allow full control (allow={allow})");
+        self.troupe_connect.full_control_saving = true;
+        self.troupe_connect.full_control_error = None;
+        self.troupe_connect_send(
+            ConnectFetch::SetHostWrites,
+            HttpRequest {
+                method: Method::Post,
+                path: HOST_REMOTE_WRITES_PATH.into(),
+                body: Some(json!({ "allowWrites": allow })),
+                command_id: None,
+            },
+        );
     }
 
     /// Load the view-only notice's inputs, the administrator policy and the host's
@@ -509,6 +568,27 @@ impl State {
                     log::warn!("[troupe-connect] host remote-writes setting unreadable");
                 }
                 self.troupe_connect.notice_host_writes = writes;
+            }
+            ConnectFetch::SetHostWrites => {
+                self.troupe_connect.full_control_saving = false;
+                match result {
+                    Ok(data) => {
+                        let writes = data["remoteWrites"].as_bool();
+                        log::info!("[troupe-connect] Allow full control changed (allow={writes:?})");
+                        self.troupe_connect.notice_host_writes = writes;
+                        if let Some(writes) = writes {
+                            self.about.allow_writes = writes;
+                            self.device_trust_host_writes_updated(writes);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("[troupe-connect] changing Allow full control failed");
+                        self.troupe_connect.full_control_error = Some(match error {
+                            HttpError::Refused { message, .. } => message,
+                            other => other.to_string(),
+                        });
+                    }
+                }
             }
             ConnectFetch::EnsureRepoLaunch { seq } => {
                 if seq != self.composer.launch_seq || self.composer.launching.is_none() {

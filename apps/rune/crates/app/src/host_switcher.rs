@@ -193,8 +193,26 @@ impl State {
         HostReachability::Unknown
     }
 
+    /// This desktop computer's own host id (its Troupe Connect link status), or `None` in a
+    /// browser, which has no "This computer" row. Read from the link status the local host
+    /// reported, kept across a switch to another computer.
+    pub(crate) fn this_desktop_host_id(&self) -> Option<String> {
+        if !self.host_switcher.is_desktop {
+            return None;
+        }
+        if let Some(id) = &self.troupe_connect.orig_local_host_id {
+            return Some(id.clone());
+        }
+        if self.host_switcher.active_host_id != LOCAL_HOST_ID {
+            return None;
+        }
+        self.troupe_connect.model.host_status.as_ref().map(|h| h.host_id.clone())
+    }
+
     /// Visible and archived host rows matching React's `HostSwitcher`:
-    /// desktop lists `"This computer"` first above saved remote hosts.
+    /// desktop lists `"This computer"` first above saved remote hosts. A saved copy of this
+    /// computer's own Connect record is left out: it would list this PC twice and route it to
+    /// itself through the relay (#2840).
     #[must_use]
     pub fn host_switcher_display_hosts(&self) -> (Vec<DisplayHost>, Vec<DisplayHost>) {
         let mut visible = Vec::new();
@@ -213,7 +231,11 @@ impl State {
             });
         }
 
+        let this_host_id = self.this_desktop_host_id();
         for host in self.remote_hosts.hosts() {
+            if this_host_id.as_deref() == Some(host.id.as_str()) {
+                continue;
+            }
             let item = DisplayHost {
                 id: host.id.clone(),
                 display_name: host.display_name.clone(),

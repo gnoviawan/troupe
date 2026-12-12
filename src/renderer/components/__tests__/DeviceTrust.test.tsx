@@ -10,6 +10,7 @@ import { DevicePendingScreen } from '@/components/DevicePendingScreen'
 import { ServerQrPanel } from '@/components/ServerQrPanel'
 import {
   _resetDeviceTrustStoreForTesting,
+  DEVICE_TRUST_COPY,
   recordPendingApprovalCode
 } from '@/hooks/use-device-trust'
 import { type AcpTransport, AcpTransportError } from '@/lib/acp-transport'
@@ -402,7 +403,9 @@ describe('Device trust UI (d8)', () => {
         <ServerQrPanel allowWrites={true} remotePolicy="unrestricted" createPairing={unavailable} />
       )
       expect(
-        await screen.findByText('Pairing is unavailable until a LAN listener or tunnel is running.')
+        await screen.findByText(
+          'Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.'
+        )
       ).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
       third.unmount()
@@ -617,6 +620,25 @@ describe('Device trust UI (d8)', () => {
       expect(transport.createPairing).toHaveBeenCalledWith('full-control')
     })
 
+    it('disables Pair a device under End-to-end encrypted relay only and points to Troupe Connect (#2840)', async () => {
+      tauriRef.current = true
+      remoteStatusRef.current = {
+        ...DESKTOP_RUNNING_STATUS,
+        tunnelUrl: null,
+        connectTunnel: { available: false, hostname: null, unavailableReason: 'e2ee-only' }
+      }
+      const transport = makeFakeTransport([APPROVED_TABLET])
+      render(<DevicesSection transport={transport} />)
+
+      expect(await screen.findByText('iPad Air')).toBeInTheDocument()
+      const pair = screen.getByRole('button', { name: 'Pair a device' })
+      expect(pair).toBeDisabled()
+      expect(screen.getByText(DEVICE_TRUST_COPY.pairingRelayOnly)).toBeInTheDocument()
+      fireEvent.click(pair)
+      expect(screen.queryByTestId('pairing-qr')).toBeNull()
+      expect(transport.createPairing).not.toHaveBeenCalled()
+    })
+
     it('lets an approved full-control browser on a desktop shared-live host create a pairing and respects policy', async () => {
       tauriRef.current = false
       standaloneRef.current = false
@@ -810,7 +832,7 @@ describe('Device trust UI (d8)', () => {
       expect(change).toBeDisabled()
       expect(
         within(compatRow).getByText(
-          'Legacy token clients keep their access. Pair this device again to change it.'
+          'Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it.'
         )
       ).toBeInTheDocument()
       fireEvent.click(change)
@@ -832,7 +854,7 @@ describe('Device trust UI (d8)', () => {
       const tabletRow = await screen.findByTestId(`device-row-${APPROVED_TABLET.id}`)
       fireEvent.click(within(tabletRow).getByRole('button', { name: 'Change to Full control' }))
       expect(await within(tabletRow).findByRole('alert')).toHaveTextContent(
-        'Legacy token clients keep their access. Pair this device again to change it.'
+        'Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it.'
       )
     })
 

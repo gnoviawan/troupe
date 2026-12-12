@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { Monitor, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useHostRemoteWrites } from '@/hooks/use-host-remote-writes'
-import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
+import { useHostRemoteWrites, useSetHostRemoteWrites } from '@/hooks/use-host-remote-writes'
+import { remotePolicyAdminText, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { buildGithubOAuthStartUrl } from '@/lib/troupe-connect/client'
@@ -16,12 +16,14 @@ import { SettingsSection, useSettingsSectionVisible } from '../SettingsLayout'
 import { SettingsNotice } from '../SettingsNotice'
 import { SettingsSwitchRow } from '../SettingsSwitchRow'
 import {
+  CONNECT_FULL_CONTROL_ROW,
   CONNECT_VIEW_ONLY_NOTICE,
   humanFleetStatus,
   planSummaryLabel,
   showConnectViewOnlyNotice,
   TROUPE_CONNECT_ANCHORS,
-  TROUPE_CONNECT_PAGE_ID
+  TROUPE_CONNECT_PAGE_ID,
+  thisComputerStatusLabel
 } from './troupe-connect-copy'
 
 export function TroupeConnectSettings(): React.JSX.Element {
@@ -66,6 +68,8 @@ export function TroupeConnectSettings(): React.JSX.Element {
   const serverPolicy = useServerRemotePolicy()
   const remotePolicy = isDesktop ? (remoteStatus?.remotePolicy ?? 'unresolved') : serverPolicy
   const hostRemoteWrites = useHostRemoteWrites(visible && Boolean(hostStatus?.linked))
+  const fullControl = useSetHostRemoteWrites()
+  const fullControlAdminText = remotePolicyAdminText(remotePolicy)
 
   useEffect(() => {
     if (visible) {
@@ -279,11 +283,11 @@ export function TroupeConnectSettings(): React.JSX.Element {
                           : 'bg-muted-foreground'
                     )}
                   />
-                  {isLinked && hostStatus.relayConnected
-                    ? 'Online · Cloud'
-                    : isLinked
-                      ? 'Linked · Connecting'
-                      : 'Not linked'}
+                  {thisComputerStatusLabel(
+                    isLinked,
+                    Boolean(hostStatus.relayConnected),
+                    Boolean(hostStatus.e2eeOnly)
+                  )}
                 </span>
                 <span className="truncate text-xs text-muted-foreground">
                   {hostStatus.displayName}
@@ -309,7 +313,31 @@ export function TroupeConnectSettings(): React.JSX.Element {
                 }
               }}
             />
+            {isLinked && (
+              <SettingsSwitchRow
+                id={CONNECT_FULL_CONTROL_ROW.id}
+                label={CONNECT_FULL_CONTROL_ROW.label}
+                description={
+                  fullControlAdminText ??
+                  fullControl.unavailableReason ??
+                  CONNECT_FULL_CONTROL_ROW.description
+                }
+                checked={remotePolicy === 'unrestricted' && hostRemoteWrites === true}
+                disabled={
+                  fullControl.saving ||
+                  fullControl.unavailableReason !== null ||
+                  remotePolicy !== 'unrestricted' ||
+                  hostRemoteWrites === null
+                }
+                onToggle={(checked) => void fullControl.setAllowWrites(checked)}
+              />
+            )}
           </SettingsCard>
+          {fullControl.error && (
+            <SettingsNotice tone="danger" role="alert">
+              {fullControl.error}
+            </SettingsNotice>
+          )}
           {showConnectViewOnlyNotice(isLinked, remotePolicy, hostRemoteWrites) && (
             <SettingsNotice tone="warning" data-testid="troupe-connect-view-only-notice">
               <div className="flex flex-col gap-1">

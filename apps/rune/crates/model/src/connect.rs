@@ -213,6 +213,22 @@ pub fn human_fleet_status(host: &FleetHostRecord, is_http_origin: bool) -> &'sta
     }
 }
 
+/// The status line of "This computer", in the same words as "Your computers"
+/// ([`human_fleet_status`]): the end-to-end encrypted relay reads "Encrypted relay" in both
+/// places (React `thisComputerStatusLabel`, #2840).
+#[must_use]
+pub const fn this_computer_status_label(linked: bool, relay_connected: bool, e2ee_only: bool) -> &'static str {
+    if !linked {
+        "Not linked"
+    } else if !relay_connected {
+        "Linked · Connecting"
+    } else if e2ee_only {
+        "Online · Encrypted relay"
+    } else {
+        "Online · Cloud"
+    }
+}
+
 /// Retryable sign-in error shown when the OAuth redirect names another issuer than the one the
 /// sign-in started with (`consumeConnectSessionFragment` rejects it the same way).
 pub const OAUTH_ISSUER_MISMATCH_MESSAGE: &str =
@@ -419,6 +435,7 @@ impl TroupeConnectModel {
         fleet: ConnectFleetReply,
         saved_hosts: &mut SavedHosts,
         now: u64,
+        this_host_id: Option<&str>,
     ) {
         self.entitlement = Some(fleet.entitlement);
         self.fleet_hosts = fleet.hosts;
@@ -434,11 +451,15 @@ impl TroupeConnectModel {
             session.issuer_public_spki = fleet.issuer_public_spki;
             session.user = Some(fleet.user);
         }
-        self.sync_fleet_into_saved_hosts(saved_hosts, now);
+        self.sync_fleet_into_saved_hosts(saved_hosts, now, this_host_id);
     }
 
-    pub fn sync_fleet_into_saved_hosts(&self, saved_hosts: &mut SavedHosts, now: u64) {
-        for host in &self.fleet_hosts {
+    /// Save the Connect computers as remote hosts. `this_host_id` is this desktop computer's
+    /// own id: the host switcher already lists it as "This computer", so its Connect record is
+    /// never saved as a remote host (it would list this PC twice and route it to itself through
+    /// the relay, #2840). Browsers pass `None`: they have no "This computer" row.
+    pub fn sync_fleet_into_saved_hosts(&self, saved_hosts: &mut SavedHosts, now: u64, this_host_id: Option<&str>) {
+        for host in self.fleet_hosts.iter().filter(|h| Some(h.host_id.as_str()) != this_host_id) {
             let identity = AuthHost {
                 id: host.host_id.clone(),
                 display_name: host.display_name.clone(),

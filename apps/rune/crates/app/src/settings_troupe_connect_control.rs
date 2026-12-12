@@ -82,9 +82,13 @@ impl State {
                     Ok(value) => {
                         if let Ok(fleet) = serde_json::from_value::<ConnectFleetReply>(value) {
                             let now_ms = crate::ids::now_ms() as u64;
-                            self.troupe_connect
-                                .model
-                                .apply_fleet(fleet, &mut self.remote_hosts, now_ms);
+                            let this_host_id = self.this_desktop_host_id();
+                            self.troupe_connect.model.apply_fleet(
+                                fleet,
+                                &mut self.remote_hosts,
+                                now_ms,
+                                this_host_id.as_deref(),
+                            );
                             // The fleet carries the computer's current E2EE-only setting: a
                             // switch made since this route connected applies from here on.
                             let verdict = self.relay_plaintext_http();

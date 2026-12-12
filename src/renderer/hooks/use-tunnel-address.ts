@@ -1,6 +1,7 @@
 import type { ConnectTunnelChoice, TunnelMode } from '@shared/types/ipc.types'
 import { useEffect, useState } from 'react'
 import { deviceFetch } from '@/lib/device-session'
+import { hostLocalCredential } from '@/lib/host-local-credential'
 import { bodyToResult, postJson, serverBase } from '@/lib/ipc/http'
 import { logFrontendError } from '@/lib/log-api'
 import { remoteServerApi } from '@/lib/tauri-remote-api'
@@ -34,28 +35,6 @@ function shareUrlFromStatus(status: TunnelStatus, previous: string | null): stri
     return token ? `${url}#token=${encodeURIComponent(token)}` : url
   }
   return null
-}
-// A host launcher may bootstrap its private credential in the fragment.
-// Keep it tab-local; ordinary bearer-authenticated browsers never receive it.
-function hostLocalCredential(): string | undefined {
-  try {
-    const fragment = new URLSearchParams(window.location.hash.slice(1))
-    const supplied = fragment.get('hostLocalToken')
-    if (supplied) {
-      window.sessionStorage.setItem('troupe.hostLocalToken', supplied)
-      fragment.delete('hostLocalToken')
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname +
-          window.location.search +
-          (fragment.size ? '#' + fragment.toString() : '')
-      )
-    }
-    return supplied ?? window.sessionStorage.getItem('troupe.hostLocalToken') ?? undefined
-  } catch {
-    return undefined
-  }
 }
 export function useTunnelAddress(enabled = true, hostLocalProof = hostLocalCredential()) {
   const [saved, setSaved] = useState<TunnelMode>({ mode: 'quick' })

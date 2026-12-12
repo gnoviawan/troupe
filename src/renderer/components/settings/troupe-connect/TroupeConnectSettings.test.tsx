@@ -34,7 +34,7 @@ vi.mock('@/lib/ipc/http', async () => {
   return {
     ...actual,
     postJson: (path: string, body: unknown, signal?: AbortSignal) =>
-      path === '/server/tunnel/status'
+      path === '/server/tunnel/status' || path === '/server/remote-writes'
         ? postJsonMock(path, body)
         : actual.postJson(path, body, signal)
   }
@@ -339,7 +339,7 @@ describe('TroupeConnectSettings', () => {
       expect(postJsonMock).toHaveBeenCalledWith('/server/tunnel/status', {})
       expect(screen.getByText('Devices on Troupe Connect can only view')).toBeTruthy()
       expect(
-        screen.getByText('Turn on Allow full control in Remote access to let them make changes.')
+        screen.getByText('Turn on Allow full control above to let them make changes.')
       ).toBeTruthy()
     })
 
@@ -386,6 +386,73 @@ describe('TroupeConnectSettings', () => {
       await waitFor(() => expect(postJsonMock).toHaveBeenCalledWith('/server/tunnel/status', {}))
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(notice()).toBeNull()
+    })
+
+    it('turns on Allow full control on the host with the host-local credential (#2840)', async () => {
+      window.sessionStorage.setItem('troupe.hostLocalToken', 'host-local-proof')
+      const sent: Array<{ url: string; headers: Record<string, string>; body: unknown }> = []
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input)
+        if (!url.endsWith('/server/remote-writes')) throw new Error(`unexpected fetch ${url}`)
+        const body = JSON.parse(String(init?.body)) as { allowWrites: boolean }
+        sent.push({ url, headers: init?.headers as Record<string, string>, body })
+        hostWritesRef.current = body.allowWrites
+        return new Response(
+          JSON.stringify({ success: true, data: { remoteWrites: body.allowWrites } }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      })
+      try {
+        useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+        render(<TroupeConnectSettings />)
+        await waitFor(() => expect(notice()).not.toBeNull())
+        const toggle = screen.getByRole('switch', { name: 'Allow full control' })
+        expect(toggle.getAttribute('aria-checked')).toBe('false')
+        expect(toggle).not.toBeDisabled()
+        fireEvent.click(toggle)
+        await waitFor(() => expect(sent).toHaveLength(1))
+        expect(sent[0].body).toEqual({ allowWrites: true })
+        expect(sent[0].headers['x-troupe-host-local']).toBe('host-local-proof')
+        expect(postJsonMock).not.toHaveBeenCalledWith('/server/remote-writes', expect.anything())
+        await waitFor(() => expect(notice()).toBeNull())
+        expect(
+          screen.getByRole('switch', { name: 'Allow full control' }).getAttribute('aria-checked')
+        ).toBe('true')
+      } finally {
+        fetchSpy.mockRestore()
+        window.sessionStorage.removeItem('troupe.hostLocalToken')
+      }
+    })
+
+    it('disables Allow full control with a reason in a browser without the host-local credential', async () => {
+      window.sessionStorage.removeItem('troupe.hostLocalToken')
+      const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      try {
+        useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+        render(<TroupeConnectSettings />)
+        await waitFor(() => expect(notice()).not.toBeNull())
+        const toggle = screen.getByRole('switch', { name: 'Allow full control' })
+        expect(toggle).toBeDisabled()
+        expect(
+          screen.getByText(
+            'Change this from Troupe on the host computer. Only Troupe running there can change it.'
+          )
+        ).toBeTruthy()
+        fireEvent.click(toggle)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(fetchSpy).not.toHaveBeenCalled()
+      } finally {
+        fetchSpy.mockRestore()
+      }
+    })
+
+    it('locks Allow full control with the administrator text under a view-only policy', async () => {
+      remotePolicyRef.current = 'view-only'
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      render(<TroupeConnectSettings />)
+      const toggle = await screen.findByRole('switch', { name: 'Allow full control' })
+      expect(toggle).toBeDisabled()
+      expect(screen.getByText('Limited to view-only by your administrator')).toBeTruthy()
     })
 
     it('hides when the administrator policy forces view-only, off, or is unresolved', () => {

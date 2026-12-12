@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
 
 use crate::web::auth;
@@ -377,11 +377,28 @@ fn tunnel_policy_refusal(
     None
 }
 
+/// What a host-local-only admin route is called in its refusal log and copy.
+struct AdminRoute {
+    route: &'static str,
+    refusal: &'static str,
+}
+
+const TUNNEL_ADMIN: AdminRoute = AdminRoute {
+    route: "/server/tunnel",
+    refusal: "changing the public tunnel requires the host-local desktop client",
+};
+
+const REMOTE_WRITES_ADMIN: AdminRoute = AdminRoute {
+    route: "/server/remote-writes",
+    refusal: "changing Allow full control requires the host-local desktop client",
+};
+
 fn tunnel_admin_refusal(
     peer: SocketAddr,
     headers: &HeaderMap,
     state: &AppState,
     remote_policy: host_policy::RemotePolicy,
+    admin: &AdminRoute,
 ) -> Option<IpcBody<serde_json::Value>> {
     if let Some(refusal) = tunnel_policy_refusal(remote_policy) {
         return Some(refusal);
@@ -391,14 +408,11 @@ fn tunnel_admin_refusal(
     }
     tracing::warn!(
         target: "termul::web::router",
-        route = "/server/tunnel",
+        route = admin.route,
         peer = %peer,
-        "tunnel administration refused without direct host-local proof",
+        "host administration refused without direct host-local proof",
     );
-    Some(IpcBody::err(
-        "changing the public tunnel requires the host-local desktop client",
-        "FORBIDDEN",
-    ))
+    Some(IpcBody::err(admin.refusal, "FORBIDDEN"))
 }
 
 
@@ -458,7 +472,7 @@ pub(super) async fn server_tunnel_share(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current()) {
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &TUNNEL_ADMIN) {
         return Json(forbidden).into_response();
     }
     let Some(listeners) = state.relay.listeners() else {
@@ -479,7 +493,7 @@ pub(super) async fn server_tunnel_post(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current()) {
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &TUNNEL_ADMIN) {
         return Json(forbidden).into_response();
     }
     let Some(listeners) = state.relay.listeners() else {
@@ -500,6 +514,42 @@ pub(super) async fn server_tunnel_post(
             tracing::warn!(target: "termul::web::router", "tunnel address save failed");
             Json(IpcBody::<serde_json::Value>::err(error.into_message(), "REMOTE_TUNNEL_FAILED"))
                 .into_response()
+        }
+    }
+}
+
+/// Body of `POST /server/remote-writes`: the host-wide "Allow full control".
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteWritesBody {
+    /// `true` lets remote and Troupe Connect devices make changes.
+    pub allow_writes: bool,
+}
+
+/// Change the host-wide remote-writes setting while the server runs (#2840).
+/// Same gate as tunnel administration: host-local proof and an unrestricted
+/// administrator policy. Answers the non-secret tunnel status.
+pub(super) async fn server_remote_writes_post(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<RemoteWritesBody>,
+) -> Response {
+    if state.web_auth.is_none() && !state.allow_remote_writes && !origin_is_loopback(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(forbidden) = tunnel_admin_refusal(peer, &headers, &state, host_policy::current(), &REMOTE_WRITES_ADMIN) {
+        return Json(forbidden).into_response();
+    }
+    let Some(listeners) = state.relay.listeners() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match listeners.set_remote_writes(body.allow_writes).await {
+        Ok(status) => Json(IpcBody::ok(tunnel_status_read(status))).into_response(),
+        Err(error) => {
+            tracing::warn!(target: "termul::web::router", "host remote-writes change failed");
+            let code = error.code();
+            Json(IpcBody::<serde_json::Value>::err(error.into_message(), code)).into_response()
         }
     }
 }

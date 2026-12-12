@@ -2,17 +2,19 @@
 
 use model::connect::{
     DEFAULT_MAX_HOSTS, PRO_MAX_HOSTS, human_fleet_status, plan_summary_label,
+    this_computer_status_label,
 };
 use rune::{El, TextEdit, col, el, icon, row, text};
 use serde_json::json;
 use theme::Tokens;
-use ui::settings::{Tone, card, described, switch_row, toned_notice};
+use ui::settings::{Tone, card, described, switch_row, switch_row_with, toned_notice};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::settings_troupe_connect::{
-    ADVANCED_DISCLOSURE, VIEW_ONLY_NOTICE_BODY, VIEW_ONLY_NOTICE_TITLE,
+    ADVANCED_DISCLOSURE, FULL_CONTROL_DESCRIPTION, FULL_CONTROL_HOST_ONLY, FULL_CONTROL_KEY, FULL_CONTROL_LABEL,
+    VIEW_ONLY_NOTICE_BODY, VIEW_ONLY_NOTICE_TITLE,
 };
 
 fn field(t: &'static Tokens, edit: &TextEdit, label: &str, phone: bool, width: Option<f32>) -> El {
@@ -277,13 +279,15 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     // 3. This computer
     if let Some(host_status) = &m.host_status {
         let is_linked = host_status.linked;
-        let (dot_color, status_text) = if is_linked && host_status.relay_connected {
-            (c.success, "Online · Cloud")
+        let dot_color = if is_linked && host_status.relay_connected {
+            c.success
         } else if is_linked {
-            (c.warning, "Linked · Connecting")
+            c.warning
         } else {
-            (c.muted_foreground, "Not linked")
+            c.muted_foreground
         };
+        let status_text =
+            this_computer_status_label(is_linked, host_status.relay_connected, host_status.e2ee_only);
         let subtitle = match &host_status.github_login {
             Some(login) => format!("{} · @{login}", host_status.display_name),
             None => host_status.display_name.clone(),
@@ -338,11 +342,39 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 })
             },
         );
-        let mut this_computer = vec![card(
-            t,
-            "troupe-connect-this-computer",
-            vec![status_row, link_switch],
-        )];
+        let mut computer_rows = vec![status_row, link_switch];
+        if is_linked {
+            // Host-wide "Allow full control" beside the notice that asks for it (#2840).
+            let policy = s.device_trust_policy();
+            let unrestricted = policy == model::device_trust::RemotePolicy::Unrestricted;
+            let writes = s.troupe_connect.notice_host_writes;
+            let admin = s.remote_policy_message();
+            // Only this desktop (or a Rune web tab with its host-local credential) may change it.
+            let changeable = s.full_control_changeable();
+            let description = if !admin.is_empty() {
+                admin
+            } else if !changeable {
+                FULL_CONTROL_HOST_ONLY
+            } else {
+                FULL_CONTROL_DESCRIPTION
+            };
+            let checked = unrestricted && writes == Some(true);
+            let disabled =
+                !changeable || !unrestricted || writes.is_none() || s.troupe_connect.full_control_saving;
+            computer_rows.push(switch_row_with(
+                t,
+                FULL_CONTROL_KEY,
+                FULL_CONTROL_LABEL,
+                description,
+                checked,
+                disabled,
+                move |e| e.on_press(move |s: &mut State| s.troupe_connect_set_full_control(!checked)),
+            ));
+        }
+        let mut this_computer = vec![card(t, "troupe-connect-this-computer", computer_rows)];
+        if let Some(error) = &s.troupe_connect.full_control_error {
+            this_computer.push(toned_notice(t, "troupe-connect-full-control-error", Tone::Danger, error));
+        }
         if s.troupe_connect_view_only_notice() {
             this_computer.push(toned_notice(
                 t,
