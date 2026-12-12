@@ -1,22 +1,34 @@
 //! Hands this desktop app off to the Rune desktop app (`troupe-rune`) and back, per device.
 //!
-//! One file, `<data dir>/ui-choice.json` = `{client, runeVersion, failedStarts}`, holds the
-//! choice. Startup reads it before Tauri builds anything: with `client: "rune"` and an
-//! install under `<data dir>/rune/<version>/`, it starts `troupe-rune` (with this exe in
-//! `TROUPE_CLASSIC_EXE`, so Rune can switch back) and exits without a window. Rune and its
-//! `troupe-server` take the data-dir lock this app would hold, so the two never run at once.
+//! One file, `<data dir>/ui-choice.json` =
+//! `{client?, runeVersion?, failedStarts, remoteDefault?}`, holds the choice.
+//! Startup reads it before Tauri builds anything, and one pure function, [`effective`], decides
+//! the start: an explicit `client` wins, else the cached `remoteDefault` kill switch, else the
+//! build's default (Rune on builds with the `rune-web` feature). On stable, Rune runs only from
+//! the install under `<data dir>/rune/<version>/` whose version equals this app's; on nightly
+//! the newest install that has not failed runs, so Rune's own update to a newer version takes
+//! the next start. Once Rune runs, older installs go. Then it starts `troupe-rune` (with this
+//! exe in `TROUPE_CLASSIC_EXE`, so Rune can switch back) and exits without a window. Rune and
+//! its `troupe-server` take the data-dir lock this app would hold, so the two never run at once.
+//! With no matching install this app opens and fetches it in the background, writing no choice.
 //!
 //! A Rune start that ends within [`FAST_EXIT`] with a failure counts in `failedStarts`; two in
-//! a row set `client: "react"` and this app opens with a toast. After each failed start the
-//! handoff waits for the data dir's lock to be free, since a crashed Rune's `troupe-server`
-//! holds it until it notices and stops. A newer install from the
-//! background update is tried first and becomes the version once it starts; the version before
-//! it stays until then. `--classic`, or Shift held on start (macOS, Windows), opens this app
-//! and leaves the choice alone. Every step reads the file and writes it whole, so a repeat is
-//! harmless.
+//! a row mark that install failed (a `.failed` file in its folder), and only the newest failed
+//! install is kept. A marked install is skipped and not fetched again: on nightly the next
+//! older install is tried, else this app opens with a toast. A new version is tried by itself,
+//! and "Use Rune" clears the marks. After each failed
+//! start the handoff waits for the data dir's lock to be free, since a crashed Rune's
+//! `troupe-server` holds it until it notices and stops.
+//! `--classic`, or Shift held on start (macOS, Windows), opens this app and leaves the choice
+//! alone. Every step reads the file and writes it whole, so a repeat is harmless.
 
+mod choice;
 pub mod install;
 
+pub use choice::*;
+
+#[cfg(test)]
+mod choice_tests;
 #[cfg(test)]
 mod tests;
 
@@ -24,11 +36,11 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub const CHOICE_FILE: &str = "ui-choice.json";
 /// The installs' folder under the data dir.
@@ -37,7 +49,7 @@ pub const RUNE_DIR: &str = "rune";
 const LOG_FILE: &str = "handoff.log";
 /// A Rune start that ends sooner than this with a failure counts as a failed start.
 pub const FAST_EXIT: Duration = Duration::from_secs(10);
-/// Failed starts in a row that send the choice back to React.
+/// Failed starts in a row that mark the version failed and open the classic app.
 pub const MAX_FAILED_STARTS: u32 = 2;
 /// The env var Rune reads to switch back.
 pub const CLASSIC_EXE_ENV: &str = "TROUPE_CLASSIC_EXE";
@@ -47,63 +59,6 @@ const WAIT_UNLOCK_ENV: &str = "TROUPE_RUNE_HANDOFF_WAIT";
 const WAIT_UNLOCK: Duration = Duration::from_secs(15);
 /// How long the startup process stays (windowless) to finish a background update.
 const UPDATE_GRACE: Duration = Duration::from_secs(600);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Client {
-    #[default]
-    React,
-    Rune,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UiChoice {
-    #[serde(default, deserialize_with = "client_or_react")]
-    pub client: Client,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rune_version: Option<String>,
-    #[serde(default)]
-    pub failed_starts: u32,
-}
-
-/// An unknown client reads as React, the default.
-fn client_or_react<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Client, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(match value.as_str() {
-        Some("rune") => Client::Rune,
-        _ => Client::React,
-    })
-}
-
-pub fn choice_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(CHOICE_FILE)
-}
-
-pub fn rune_root(data_dir: &Path) -> PathBuf {
-    data_dir.join(RUNE_DIR)
-}
-
-/// The choice; a missing or unreadable file is the default (React).
-pub fn read_choice(data_dir: &Path) -> UiChoice {
-    fs::read(choice_path(data_dir))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
-/// Writes the whole choice through a temp file and a rename.
-pub fn write_choice(data_dir: &Path, choice: &UiChoice) -> std::io::Result<()> {
-    fs::create_dir_all(data_dir)?;
-    let tmp = data_dir.join(format!("{CHOICE_FILE}.{}.tmp", std::process::id()));
-    let mut file = fs::File::create(&tmp)?;
-    file.write_all(&serde_json::to_vec_pretty(choice).map_err(std::io::Error::other)?)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, choice_path(data_dir)).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
-}
 
 /// Tauri's `app_data_dir` for `identifier`: dirs' `data_dir` joined with it.
 pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
@@ -144,27 +99,24 @@ pub(crate) fn try_log_line(data_dir: &Path, line: &str) -> std::io::Result<()> {
     writeln!(file, "{secs} pid {} {line}", std::process::id())
 }
 
-/// Why this app opened instead of Rune, for the toast.
+/// Why this app opened instead of Rune, for the toast. A missing install is no fallback: the
+/// start is [`Effective::ClassicFetchingRune`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fallback {
     /// Rune ended at start twice in a row.
     Failed,
-    /// The choice named Rune and no install was there.
-    Missing,
 }
 
 impl Fallback {
     pub fn title(self) -> &'static str {
         match self {
             Fallback::Failed => "Rune failed to start",
-            Fallback::Missing => "Rune is not installed",
         }
     }
 
     pub fn message(self) -> &'static str {
         match self {
             Fallback::Failed => "It stopped twice as it opened, so Troupe opened the classic app. Try Rune again in Settings, Experimental.",
-            Fallback::Missing => "Its files are gone from this computer, so Troupe opened the classic app. Install it again in Settings, Experimental.",
         }
     }
 }
@@ -223,27 +175,37 @@ impl Spawner for OsSpawner {
 pub enum Outcome {
     /// Rune runs (or a running Rune took the launch); this process ends.
     HandedOff { version: String },
-    /// Open this app; `Some` names why it opened instead of Rune.
-    OpenReact(Option<Fallback>),
+    /// Open this app as `effective` says; `fallback` names a failure on this start, for the
+    /// toast.
+    OpenReact {
+        effective: Effective,
+        fallback: Option<Fallback>,
+    },
 }
 
-/// The handoff for a start with `choice` read from `data_dir`: start the newest install,
-/// watch it for `fast_exit`, retry or fall back. Writes the choice as it learns.
-pub fn hand_off(data_dir: &Path, spawner: &mut dyn Spawner, fast_exit: Duration) -> Outcome {
+/// The handoff for a start with the choice read from `data_dir`: start the install
+/// [`effective`] picks, watch it for `fast_exit`, retry or fall back. Writes the choice as it
+/// learns, never `client`.
+pub fn hand_off(
+    data_dir: &Path,
+    shell: &Shell,
+    spawner: &mut dyn Spawner,
+    fast_exit: Duration,
+) -> Outcome {
     let mut choice = read_choice(data_dir);
-    if choice.client != Client::Rune {
-        return Outcome::OpenReact(None);
-    }
     let root = rune_root(data_dir);
+    let mut fallback = None;
     loop {
-        let installs = install::installed_versions(&root);
-        // The newest install first: a background update becomes the version once it starts.
-        let Some(version) = installs.first().cloned() else {
-            log_line(data_dir, "no Rune install; opening the classic app");
-            choice.client = Client::React;
-            choice.failed_starts = 0;
-            let _ = write_choice(data_dir, &choice);
-            return Outcome::OpenReact(Some(Fallback::Missing));
+        let installs = install::installs(&root);
+        let version = match effective(&choice, shell, &installs) {
+            Effective::Rune(version) => version,
+            other => {
+                log_line(data_dir, &format!("opening the classic app: {other:?}"));
+                return Outcome::OpenReact {
+                    effective: other,
+                    fallback,
+                };
+            }
         };
         let exe = root.join(&version).join(install::rune_exe_name());
         let started = Instant::now();
@@ -278,7 +240,7 @@ pub fn hand_off(data_dir: &Path, spawner: &mut dyn Spawner, fast_exit: Duration)
                     choice.rune_version = Some(version.clone());
                     choice.failed_starts = 0;
                     let _ = write_choice(data_dir, &choice);
-                    install::remove_other_versions(&root, &version);
+                    install::remove_older_versions(&root, &version);
                 }
                 return Outcome::HandedOff { version };
             }
@@ -310,16 +272,25 @@ pub fn hand_off(data_dir: &Path, spawner: &mut dyn Spawner, fast_exit: Duration)
                         ),
                     );
                 }
-                let previous = choice.rune_version.clone();
-                if previous.as_deref() != Some(version.as_str()) && installs.len() > 1 {
-                    // A new install that fails at start goes; the version before it stays.
-                    let _ = fs::remove_dir_all(root.join(&version));
-                }
                 if choice.failed_starts >= MAX_FAILED_STARTS {
-                    choice.client = Client::React;
                     choice.failed_starts = 0;
                     let _ = write_choice(data_dir, &choice);
-                    return Outcome::OpenReact(Some(Fallback::Failed));
+                    fallback = Some(Fallback::Failed);
+                    // The mark takes this install out of `effective`, so each pass tries an
+                    // older one (nightly) until none is left. Without it the loop would rerun
+                    // this one.
+                    if let Err(e) = install::mark_failed(&root, &version) {
+                        log_line(
+                            data_dir,
+                            &format!("cannot mark Rune {version} failed: {}", e.kind()),
+                        );
+                        return Outcome::OpenReact {
+                            effective: Effective::ClassicAfterFailure,
+                            fallback,
+                        };
+                    }
+                    log_line(data_dir, &format!("Rune {version} marked failed"));
+                    continue;
                 }
                 let _ = write_choice(data_dir, &choice);
             }
@@ -407,25 +378,38 @@ pub fn at_startup(identifier: &str, pubkey: Option<&str>) -> Startup {
         std::env::remove_var(WAIT_UNLOCK_ENV);
         wait_for_unlock(&data_dir, WAIT_UNLOCK);
     }
-    // A missing file is the common start; this is the only work it costs.
-    if read_choice(&data_dir).client != Client::Rune {
-        return Startup::OpenReact;
-    }
-    if classic_requested() {
-        log_line(
-            &data_dir,
-            "classic app requested on start; the choice stays rune",
-        );
-        return Startup::OpenReact;
+    let shell = Shell::current();
+    let installs = install::installs(&rune_root(&data_dir));
+    let first = effective(&read_choice(&data_dir), &shell, &installs);
+    *STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()) = Some(first.clone());
+    match first {
+        Effective::Classic => return Startup::OpenReact,
+        _ if classic_requested() => {
+            log_line(
+                &data_dir,
+                "classic app requested on start; the choice stays",
+            );
+            *STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Effective::Classic);
+            return Startup::OpenReact;
+        }
+        // No thread before Tauri's startup is done with the environment: the fetch starts when
+        // the classic window first asks for the notice or the status.
+        Effective::ClassicFetchingRune(_) | Effective::ClassicAfterFailure => {
+            log_line(&data_dir, &format!("opening the classic app: {first:?}"));
+            FETCH.store(FETCH_PENDING, Ordering::SeqCst);
+            return Startup::OpenReact;
+        }
+        Effective::Rune(_) => {}
     }
     let update = {
         let data_dir = data_dir.clone();
-        std::thread::spawn(move || update_in_background(&data_dir))
+        let shell = shell.clone();
+        std::thread::spawn(move || update_in_background(&data_dir, &shell))
     };
     let mut spawner = OsSpawner {
         classic_exe: std::env::current_exe().ok(),
     };
-    match hand_off(&data_dir, &mut spawner, FAST_EXIT) {
+    match hand_off(&data_dir, &shell, &mut spawner, FAST_EXIT) {
         Outcome::HandedOff { version } => {
             log::info!("[rune-handoff] Rune {version} took the start");
             let deadline = Instant::now() + UPDATE_GRACE;
@@ -434,32 +418,80 @@ pub fn at_startup(identifier: &str, pubkey: Option<&str>) -> Startup {
             }
             Startup::Exit
         }
-        Outcome::OpenReact(fallback) => {
+        Outcome::OpenReact {
+            effective,
+            fallback,
+        } => {
+            *STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()) = Some(effective);
             *FALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = fallback;
+            // Rune did not take the start; a new version may follow the failure.
+            FETCH.store(FETCH_PENDING, Ordering::SeqCst);
             Startup::OpenReact
         }
     }
 }
 
-/// Fetches a newer archive than the newest install, for the next start to run.
-fn update_in_background(data_dir: &Path) {
+/// The background fetch of this app's Rune version: none, pending (waiting for the classic
+/// window), running, done (installed or nothing to do), failed.
+static FETCH: AtomicU8 = AtomicU8::new(FETCH_NONE);
+const FETCH_NONE: u8 = 0;
+const FETCH_PENDING: u8 = 1;
+const FETCH_RUNNING: u8 = 2;
+const FETCH_DONE: u8 = 3;
+const FETCH_FAILED: u8 = 4;
+
+/// How this start resolved, for the status.
+static STARTED_AS: Mutex<Option<Effective>> = Mutex::new(None);
+
+/// Starts the pending background fetch once, on its own thread.
+fn start_pending_fetch() {
+    if FETCH
+        .compare_exchange(
+            FETCH_PENDING,
+            FETCH_RUNNING,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return;
+    }
+    let Ok(data_dir) = data_dir() else {
+        FETCH.store(FETCH_FAILED, Ordering::SeqCst);
+        return;
+    };
+    std::thread::spawn(move || {
+        let ok = update_in_background(&data_dir, &Shell::current());
+        FETCH.store(if ok { FETCH_DONE } else { FETCH_FAILED }, Ordering::SeqCst);
+    });
+}
+
+fn fetch_state() -> &'static str {
+    match FETCH.load(Ordering::SeqCst) {
+        FETCH_PENDING => "pending",
+        FETCH_RUNNING => "running",
+        FETCH_DONE => "done",
+        FETCH_FAILED => "failed",
+        _ => "none",
+    }
+}
+
+/// Fetches the archive [`wants_archive`] picks, for the next start to run. False on a failure.
+fn update_in_background(data_dir: &Path, shell: &Shell) -> bool {
     let root = rune_root(data_dir);
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(rt) => rt,
-        Err(_) => return,
+        Err(_) => return false,
     };
     let source = install::Source::from_env();
     let result = runtime.block_on(async {
         let platform = install::platform_key().ok_or_else(|| anyhow::anyhow!("no platform"))?;
         let manifest = install::fetch_manifest(&source).await?;
-        let newest = install::installed_versions(&root).into_iter().next();
-        if newest
-            .as_deref()
-            .is_some_and(|v| !crate::server_update::is_newer(&manifest.version, v))
-        {
+        let installs = install::installs(&root);
+        if !wants_archive(shell, &installs, &manifest.version) {
             return Ok(None);
         }
         let asset = manifest.asset(platform)?.clone();
@@ -469,12 +501,21 @@ fn update_in_background(data_dir: &Path) {
         Ok::<_, anyhow::Error>(Some(manifest.version))
     });
     match result {
-        Ok(Some(version)) => log_line(
-            data_dir,
-            &format!("update: Rune {version} installed for the next start"),
-        ),
-        Ok(None) => log_line(data_dir, "update: no newer Rune"),
-        Err(e) => log_line(data_dir, &format!("update failed: {e:#}")),
+        Ok(Some(version)) => {
+            log_line(
+                data_dir,
+                &format!("update: Rune {version} installed for the next start"),
+            );
+            true
+        }
+        Ok(None) => {
+            log_line(data_dir, "update: no Rune to fetch for this version");
+            true
+        }
+        Err(e) => {
+            log_line(data_dir, &format!("update failed: {e:#}"));
+            false
+        }
     }
 }
 
@@ -489,9 +530,7 @@ fn data_dir() -> Result<PathBuf, String> {
 /// Nightly and stable builds (the `rune-web` feature) offer Rune; `TROUPE_RUNE_HANDOFF=1` does too, for
 /// local builds.
 pub fn available() -> bool {
-    install::platform_key().is_some()
-        && (cfg!(feature = "rune-web")
-            || crate::brand_env::value("RUNE_HANDOFF").is_some_and(|v| v.trim() == "1"))
+    install::platform_key().is_some() && (cfg!(feature = "rune-web") || choice::local_handoff())
 }
 
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
@@ -524,20 +563,37 @@ pub fn relaunch() {
 #[serde(rename_all = "camelCase")]
 pub struct HandoffStatus {
     pub available: bool,
+    /// The client this computer is set to: the explicit choice, else the default.
     pub client: Client,
+    /// Whether `client` is the user's own choice.
+    pub explicit: bool,
     pub installed_version: Option<String>,
+    /// How a start would go now (a finished fetch turns `classicFetchingRune` into `rune`).
+    pub effective: Effective,
+    /// How this start went.
+    pub started_as: Option<Effective>,
+    /// The background fetch: `none`, `pending`, `running`, `done` or `failed`.
+    pub fetch: &'static str,
 }
 
 #[tauri::command]
 pub fn rune_handoff_status() -> Result<HandoffStatus, String> {
+    start_pending_fetch();
     let data_dir = data_dir()?;
     let choice = read_choice(&data_dir);
+    let shell = Shell::current();
+    let installs = install::installs(&rune_root(&data_dir));
     Ok(HandoffStatus {
         available: available(),
-        client: choice.client,
-        installed_version: install::installed_versions(&rune_root(&data_dir))
-            .into_iter()
-            .next(),
+        client: choice
+            .client
+            .or(choice.remote_default)
+            .unwrap_or(shell.default),
+        explicit: choice.client.is_some(),
+        effective: effective(&choice, &shell, &installs),
+        installed_version: installs.into_iter().next().map(|i| i.version),
+        started_as: STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        fetch: fetch_state(),
     })
 }
 
@@ -547,9 +603,11 @@ pub struct HandoffNotice {
     pub description: &'static str,
 }
 
-/// The fallback toast's text, once.
+/// The fallback toast's text, once. The classic window asks at mount, so this also starts a
+/// pending background fetch.
 #[tauri::command]
 pub fn rune_handoff_take_notice() -> Option<HandoffNotice> {
+    start_pending_fetch();
     FALLBACK
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -591,23 +649,52 @@ pub async fn rune_handoff_install() -> Result<String, String> {
     Ok(version)
 }
 
-/// Sets `client: rune`, then quits through the normal exit cleanup and starts again, which hands
-/// off to Rune.
-#[tauri::command]
-pub fn rune_handoff_switch(app: tauri::AppHandle) -> Result<(), String> {
-    let data_dir = data_dir()?;
-    if install::installed_versions(&rune_root(&data_dir)).is_empty() {
-        return Err("Rune is not installed yet".into());
-    }
-    let mut choice = read_choice(&data_dir);
-    choice.client = Client::Rune;
-    choice.failed_starts = 0;
-    write_choice(&data_dir, &choice).map_err(|e| format!("cannot save the choice: {e}"))?;
+/// Quits through the normal exit cleanup and starts again, which hands off to Rune.
+fn quit_and_relaunch(app: &tauri::AppHandle, why: &str) -> Result<(), String> {
     if crate::exit_cleanup_in_progress() {
         return Err("Troupe is already quitting".into());
     }
     RELAUNCH.store(true, Ordering::SeqCst);
-    log::info!("[rune-handoff] switching to Rune");
+    log::info!("[rune-handoff] {why}");
     app.exit(0);
     Ok(())
+}
+
+/// "Use Rune on this computer": writes `client: rune` and clears every failure mark, so a
+/// failed install is tried again, when the next start would then run Rune. Returns that
+/// version. Nothing changes otherwise, so "Use Rune" never restarts into the classic app.
+pub fn switch_to_rune(data_dir: &Path, shell: &Shell) -> Result<String, String> {
+    let mut choice = read_choice(data_dir);
+    choice.client = Some(Client::Rune);
+    choice.failed_starts = 0;
+    let root = rune_root(data_dir);
+    let retried: Vec<Install> = install::installs(&root)
+        .into_iter()
+        .map(|i| Install { failed: false, ..i })
+        .collect();
+    let Effective::Rune(version) = effective(&choice, shell, &retried) else {
+        return Err("Rune is not installed yet".into());
+    };
+    write_choice(data_dir, &choice).map_err(|e| format!("cannot save the choice: {e}"))?;
+    install::clear_failed(&root);
+    Ok(version)
+}
+
+/// Sets `client: rune`, then quits and starts again, which hands off to Rune.
+#[tauri::command]
+pub fn rune_handoff_switch(app: tauri::AppHandle) -> Result<(), String> {
+    let version = switch_to_rune(&data_dir()?, &Shell::current())?;
+    quit_and_relaunch(&app, &format!("switching to Rune {version}"))
+}
+
+/// "Restart into Rune" once a first-start fetch finished: quits and starts again without
+/// writing `client`, so a default user stays a default user (and the kill switch reaches them).
+#[tauri::command]
+pub fn rune_handoff_restart(app: tauri::AppHandle) -> Result<(), String> {
+    let data_dir = data_dir()?;
+    let installs = install::installs(&rune_root(&data_dir));
+    match effective(&read_choice(&data_dir), &Shell::current(), &installs) {
+        Effective::Rune(_) => quit_and_relaunch(&app, "restarting into Rune"),
+        _ => Err("Rune is not ready yet".into()),
+    }
 }

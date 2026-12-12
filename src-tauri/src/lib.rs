@@ -2285,6 +2285,7 @@ pub fn run() {
             rune_handoff::rune_handoff_install,
             rune_handoff::rune_handoff_progress,
             rune_handoff::rune_handoff_switch,
+            rune_handoff::rune_handoff_restart,
             // Desktop `/ws` carrier over a Tauri `ipc::Channel`
             web::ws::channel::commands::ws_channel_open,
             web::ws::channel::commands::ws_channel_send,

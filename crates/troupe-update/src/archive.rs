@@ -315,12 +315,26 @@ pub fn installed_versions(root: &Path) -> Vec<String> {
     versions
 }
 
-/// Removes every install under `root` but `keep`, and leftover staging folders. Best effort: a
-/// file still in use stays for a later start.
-pub fn remove_other_versions(root: &Path, keep: &str) {
+/// A staging folder touched more recently than this may belong to an install still unpacking.
+const STAGING_GRACE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Removes every install under `root` older than `keep`, and leftover staging folders. `keep`
+/// and anything newer stay: a newer one may be an update waiting for the next start. A staging
+/// folder modified within [`STAGING_GRACE`] stays too. Best effort: a file still in use stays
+/// for a later start.
+pub fn remove_older_versions(root: &Path, keep: &str) {
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let stale = (is_version(&name) && name != keep) || name.starts_with(".staging-");
+        let stale = if name.starts_with(".staging-") {
+            entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= STAGING_GRACE)
+        } else {
+            is_version(&name) && crate::version::is_newer(keep, &name)
+        };
         if stale && entry.path().is_dir() {
             let _ = fs::remove_dir_all(entry.path());
         }
