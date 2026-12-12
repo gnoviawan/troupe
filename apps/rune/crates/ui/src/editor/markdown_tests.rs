@@ -206,7 +206,9 @@ fn a_mermaid_fence_in_the_document_view_has_the_chat_zoom_toolbar() {
 fn the_document_toolbar_shows_word_count_and_read_time_on_desktop() {
     let path = "/p/docs/guide.md";
     let rt = open(path, "# Hello world\n");
-    assert!(rt.find(&format!("editor-doc-stats-{path}")).is_some(), "the stats line is drawn");
+    let key = format!("editor-doc-stats-{path}");
+    let stats = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).expect("the stats line is drawn");
+    assert_eq!(stats.text.as_deref(), Some("2 words · 1 min read"), "the label is React's format");
 }
 
 #[test]
@@ -514,4 +516,35 @@ fn an_svg_opens_as_a_preview_and_source_shows_the_markup() {
     assert!(!rt.state.previewing(path));
     assert!(rt.elements().iter().filter(|e| !e.exiting).all(|e| e.key.as_deref() != Some("svg-preview")));
     assert!(rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("editor-surface-"))), "source shows the editor");
+}
+
+#[test]
+fn each_diagrams_controls_are_keyed_by_its_ordinal_not_its_line() {
+    let path = "/p/two.md";
+    let disk = "```mermaid\ngraph TD\n  A-->B\n```\n\n# Mid\n\n```mermaid\ngraph TD\n  C-->D\n```\n";
+    let mut rt = open_with_diagrams(path, disk);
+    rt.update(|e, _| e.focused = None);
+    rt.frame(0.016);
+    let shown = keys(&rt);
+    let zoom_in = |ordinal: usize| format!("diagram-zoom-in-editor-diagram-{path}-{ordinal}-0");
+    assert!(shown.iter().any(|k| *k == zoom_in(0)), "the first diagram's controls: {shown:?}");
+    assert!(shown.iter().any(|k| *k == zoom_in(1)), "the second diagram's controls: {shown:?}");
+}
+
+#[test]
+fn closing_a_file_drops_the_diagram_views_it_kept() {
+    let mut e = Editors::default();
+    let mut kept = model::diagram_view::PanZoom::default();
+    kept.apply(model::diagram_view::Action::ZoomIn);
+    e.diagram_views.insert("editor-diagram-/p/a.md-0-0".into(), kept);
+    e.diagram_views.insert("editor-diagram-/p/b.md-0-0".into(), kept);
+    e.diagram_views.insert("editor-diagram-/p/a.md-notes.md-0-0".into(), kept);
+    e.open("/p/a.md", None);
+    e.close("/p/a.md");
+    assert!(!e.diagram_views.contains_key("editor-diagram-/p/a.md-0-0"), "the closed file's diagram view goes");
+    assert!(e.diagram_views.contains_key("editor-diagram-/p/b.md-0-0"), "another file's view stays");
+    assert!(
+        e.diagram_views.contains_key("editor-diagram-/p/a.md-notes.md-0-0"),
+        "a file whose name starts with the closed file's name keeps its views"
+    );
 }

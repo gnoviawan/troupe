@@ -809,15 +809,28 @@ pub fn step(x: &mut Explorer, event: Event) -> Vec<Effect> {
             if !known {
                 return fx;
             }
-            let (listing, error) = match result {
-                Ok(entries) => (Listing::Ready(entries), None),
+            let listed = matches!(x.listings.get(&dir), Some(Listing::Ready(_)));
+            match result {
+                Ok(entries) => {
+                    x.listings.insert(dir.clone(), Listing::Ready(entries));
+                }
                 Err(message) => {
                     fx.push(log(Level::Warn, format!("explorer list failed {dir}: {message}")));
-                    (Listing::Failed(message.clone()), Some(message))
+                    if listed {
+                        // A refresh of a folder that already listed keeps it open on what it
+                        // shows: React's `refreshDirectory` fails silently and leaves
+                        // `expandedDirs` and the contents it had alone.
+                        x.listed(&dir, Some(&message), &mut fx);
+                        return fx;
+                    }
+                    x.listings.insert(dir.clone(), Listing::Failed(message.clone()));
+                    // React's `toggleDirectory` adds a folder to `expandedDirs` only once its
+                    // listing succeeds, so a saved folder that never loaded does not stay open.
+                    x.open.remove(&dir);
+                    x.listed(&dir, Some(&message), &mut fx);
                 }
-            };
-            x.listings.insert(dir.clone(), listing);
-            x.listed(&dir, error.as_deref(), &mut fx);
+            }
+            x.listed(&dir, None, &mut fx);
         }
         Event::Browse(dir) => {
             if !matches!(x.listings.get(&dir), Some(Listing::Ready(_) | Listing::Loading)) {

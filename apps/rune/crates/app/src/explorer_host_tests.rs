@@ -446,6 +446,60 @@ fn auto_save_picks_a_file_up_again_once_its_held_save_is_released_and_fails() {
     assert_eq!(s.next_auto_save(), Some(12.0), "the dirty buffer is auto saved again");
 }
 
+/// A project on screen rooted under a folder another project renames still follows it: the
+/// roots overlap, so its open file moved on disk too.
+#[test]
+fn a_rename_answering_after_its_project_was_left_moves_the_visible_projects_overlapping_files() {
+    let mut s = State::default();
+    s.host = Some(crate::host::Host::quiet());
+    activate_project(&mut s, "project-a", "/p", "/p/src/a.md", true);
+    let rename = Op::Rename { from: "/p/src".into(), to: "/p/lib".into() };
+    s.explorer.effects.push(model::explorer::Effect::Run(rename.clone()));
+    s.run_explorer_effects();
+    assert!(s.editor_host.renames.iter().any(|hold| hold.sent), "project A's rename is on the wire");
+
+    activate_project(&mut s, "project-b", "/p/src", "/p/src/b.md", false);
+    s.sync_editors();
+    s.explorer_fetched(crate::host::Fetch::ExplorerOp(rename), Ok(serde_json::Value::Null));
+
+    let tabs: Vec<String> = model::workspace::leaves(s.workspace.root())
+        .into_iter()
+        .flat_map(|leaf| leaf.tabs.iter())
+        .filter_map(|tab| match tab {
+            model::workspace::Tab::Editor { file_path, .. } => Some(file_path.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs, ["/p/lib/b.md"], "project B's tab follows its folder");
+    assert!(s.workspace.files.get("/p/lib/b.md").is_some(), "and its record");
+    assert!(s.workspace.files.get("/p/src/b.md").is_none());
+}
+
+/// One project, rooted at `root`, with `path` open in a tab and its record.
+fn activate_project(s: &mut State, project: &str, root: &str, path: &str, dirty: bool) {
+    let record = serde_json::json!({
+        "_version": 1,
+        "data": {
+            "openFiles": [{
+                "filePath": path,
+                "cursorPosition": { "line": 1, "col": 1 },
+                "scrollTop": 0.0,
+                "viewMode": "code",
+                "isDirty": dirty,
+                "draftContent": if dirty { serde_json::Value::String("unsaved draft".into()) } else { serde_json::Value::Null },
+                "lastModified": 1000.0
+            }],
+            "activeFilePath": serde_json::Value::Null,
+            "expandedDirs": [],
+            "activeTabId": model::workspace::editor_tab_id(path),
+            "paneLayout": { "type": "leaf", "id": "left", "tabs": [{ "type": "editor", "filePath": path }], "activeTabId": model::workspace::editor_tab_id(path) },
+            "activePaneId": "left"
+        }
+    });
+    let hydrated = model::persistence::hydrate(Some(record), Some(root), &[], None, s.workspace.ids(), &mut Vec::new());
+    s.activate_workspace(project, Some(hydrated));
+}
+
 /// The explorer's new root reads its git status, but not while a git write holds the index:
 /// the read goes out once, after the write settles.
 #[test]

@@ -174,16 +174,19 @@ pub fn record(workspace: &ProjectWorkspace, files: &Files) -> Record {
     }
 }
 
-/// `filterExpandedDirsByRoot`: the folders under the project's root, with `/` separators.
+/// `filterExpandedDirsByRoot`: the folders under the project's root, with `/` separators. A
+/// project at a filesystem root (`/`, `C:\`) keeps every folder under it.
 #[must_use]
 pub fn filter_expanded_dirs(dirs: &[String], root: Option<&str>) -> Vec<String> {
     let Some(root) = root.filter(|root| !root.is_empty()) else {
         return Vec::new();
     };
     let root = root.replace('\\', "/");
+    // `/` and `C:/` end with the separator already; a second one would match nothing.
+    let base = root.trim_end_matches('/');
     dirs.iter()
         .map(|dir| dir.replace('\\', "/"))
-        .filter(|dir| *dir == root || dir.starts_with(&format!("{root}/")))
+        .filter(|dir| *dir == root || *dir == base || (*dir).starts_with(&format!("{base}/")))
         .collect()
 }
 

@@ -18,6 +18,9 @@ regex-lite = "0.1"
 troupe-editor = { path = "../editor" }
 # The canvas layout only; the model links no UI.
 troupe-flow = { path = "../flow", default-features = false }
+# Word counting takes `\p{L}\p{N}`, React's general categories, not `is_alphanumeric`'s
+# Other_Alphabetic marks. Already in the graph through the text stack.
+unicode-general-category = "1"
 unicode-normalization = "0.1"
 url = "2"
 troupe-protocol = { path = "../../../../crates/troupe-protocol" }

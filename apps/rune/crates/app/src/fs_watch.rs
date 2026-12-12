@@ -79,6 +79,16 @@ impl State {
         self.fs_watch.saved.insert(path.to_owned(), self.now);
     }
 
+    /// The write's reply: holds the mark for its watcher event, but only while the send's mark
+    /// is unconsumed. A watcher event that already arrived took it, and a fresh mark would then
+    /// swallow a real external change (`noteSelfSave` once per write).
+    pub(crate) fn renew_self_save(&mut self, path: &str) {
+        let want = slash(path);
+        if let Some((_, at)) = self.fs_watch.saved.iter_mut().find(|(key, _)| slash(key) == want) {
+            *at = self.now;
+        }
+    }
+
     /// Drops reload toasts that the user closed or that expired, so the next change can toast.
     pub(crate) fn sweep_fs_reloads(&mut self) {
         self.fs_watch.reloads.retain(|id, _| self.toasts.contains(*id));
