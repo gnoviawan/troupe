@@ -295,6 +295,11 @@ pub fn launch(pending: &Pending) -> std::io::Result<()> {
 
 /// [`launch`] with `extra` variables set on the start (the updater's `TROUPE_APPLY_UPDATE`).
 pub fn launch_with(pending: &Pending, extra: &[(&str, &str)]) -> std::io::Result<()> {
+    launch_command(pending, extra).spawn().map(|_| ())
+}
+
+/// The start [`launch_with`] spawns.
+pub fn launch_command(pending: &Pending, extra: &[(&str, &str)]) -> Command {
     let mut command = Command::new(&pending.exe);
     for name in APPIMAGE_VARS {
         command.env_remove(name);
@@ -330,11 +335,11 @@ pub fn launch_with(pending: &Pending, extra: &[(&str, &str)]) -> std::io::Result
     command
         .env(WAIT_UNLOCK_ENV, "1")
         .env_remove(CLASSIC_EXE_ENV)
+        .env_remove(crate::updater::CLASSIC_VERSION_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .stderr(Stdio::null());
+    command
 }
 
 #[cfg(test)]

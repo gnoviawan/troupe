@@ -418,8 +418,37 @@ fn the_shells_channel_is_read_and_written_in_its_preferences() {
 
 #[test]
 fn install_and_restart_asks_the_classic_app_to_apply_its_update() {
+    use std::ffi::OsStr;
+    let pending = Pending { exe: "/opt/Troupe/troupe".into(), stale: vec![] };
+    let command = crate::switch_back::launch_command(&pending, &[(APPLY_UPDATE_ENV, "1")]);
+    let envs: Vec<_> = command.get_envs().collect();
     // The variable `src-tauri/src/rune_handoff/apply_update.rs` reads.
-    assert_eq!(APPLY_UPDATE_ENV, "TROUPE_APPLY_UPDATE");
+    assert!(envs.contains(&(OsStr::new("TROUPE_APPLY_UPDATE"), Some(OsStr::new("1")))));
+    assert!(envs.contains(&(OsStr::new("TROUPE_RUNE_HANDOFF_WAIT"), Some(OsStr::new("1")))));
+    assert!(envs.contains(&(OsStr::new("TROUPE_CLASSIC_EXE"), None)));
+    assert!(envs.contains(&(OsStr::new("TROUPE_CLASSIC_VERSION"), None)));
+    assert_eq!(command.get_program(), OsStr::new("/opt/Troupe/troupe"));
+    // A plain switch back asks for no update.
+    let plain = crate::switch_back::launch_command(&pending, &[]);
+    assert!(!plain.get_envs().any(|(name, _)| name == OsStr::new("TROUPE_APPLY_UPDATE")));
+}
+
+#[test]
+fn classic_mode_compares_the_feed_against_the_shells_version() {
+    let shell = |v: &'static str| move |name: &str| (name == "TROUPE_CLASSIC_VERSION").then(|| v.to_owned());
+    let feed = |v: &str| format!(r#"{{"version":"{v}"}}"#).into_bytes();
+    // Rune 0.8.3 started by a 0.8.5 shell: the shell is up to date on a 0.8.5 feed.
+    let current = shell_version(shell("0.8.5"), "0.8.3");
+    assert_eq!(current, "0.8.5");
+    assert_eq!(shell_offer(&feed("0.8.5"), &current).unwrap(), None);
+    assert_eq!(shell_offer(&feed("0.8.6"), &current).unwrap(), Some("0.8.6".to_owned()));
+    // Rune 0.8.6 (a background fetch) started by a 0.8.5 shell still offers the shell 0.8.6.
+    assert_eq!(shell_offer(&feed("0.8.6"), &shell_version(shell("v0.8.5"), "0.8.6")).unwrap(), Some("0.8.6".to_owned()));
+    // An older shell sets nothing: Rune's own version.
+    assert_eq!(shell_version(|_| None, "0.8.3"), "0.8.3");
+    assert_eq!(shell_offer(&feed("0.8.5"), &shell_version(|_| None, "0.8.3")).unwrap(), Some("0.8.5".to_owned()));
+    // A value that is not a version: Rune's own.
+    assert_eq!(shell_version(shell("latest"), "0.8.3"), "0.8.3");
 }
 
 #[cfg(unix)]

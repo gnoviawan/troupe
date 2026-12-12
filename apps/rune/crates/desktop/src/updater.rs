@@ -364,7 +364,9 @@ fn find(mode: &Mode, channel: Channel) -> anyhow::Result<Option<Found>> {
         Mode::Classic { .. } => {
             let feed = channel.shell_manifest().ok_or_else(|| anyhow::anyhow!("update checks are off"))?;
             let feed = shell::read_feed(&Source::pick_with(SHELL_MANIFEST_ENV, feed, env))?;
-            Ok(shell_offer(&feed, &current)?.map(|version| Found { source: rune_source(channel, &version, env), version, asset: None }))
+            // The shell installs its feed's version only when newer than its own.
+            let shell_current = shell::shell_version(env, &current);
+            Ok(shell_offer(&feed, &shell_current)?.map(|version| Found { source: rune_source(channel, &version, env), version, asset: None }))
         }
         Mode::Standalone { .. } => {
             let url = channel.manifest().ok_or_else(|| anyhow::anyhow!("update checks are off"))?;

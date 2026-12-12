@@ -16,6 +16,8 @@ use crate::switch_back::Classic;
 
 /// Overrides the shell's feed in Classic mode, as `TROUPE_RUNE_MANIFEST_URL` does Rune's.
 pub const SHELL_MANIFEST_ENV: &str = "TROUPE_SHELL_MANIFEST_URL";
+/// The classic app's version, which its handoff sets on every Rune start.
+pub const CLASSIC_VERSION_ENV: &str = "TROUPE_CLASSIC_VERSION";
 /// The largest shell feed read.
 const MAX_FEED_BYTES: usize = 1024 * 1024;
 /// The pacman database, and the names the AUR has carried the classic app under: an Arch
@@ -103,6 +105,20 @@ pub fn package_managed(classic: &Classic, db: &Path) -> bool {
         AUR_PACKAGES.iter().any(|p| name.starts_with(p))
             && std::fs::read_to_string(entry.path().join("files")).is_ok_and(|files| files.lines().any(|l| l == owned))
     })
+}
+
+/// The version the shell runs, which its feed is compared against (as the shell's update start
+/// does): `TROUPE_CLASSIC_VERSION`, else `own` when an older shell did not set it. The handoff
+/// may start a Rune older or newer than the shell (a failed newer install, a background fetch).
+pub fn shell_version(env: impl Fn(&str) -> Option<String>, own: &str) -> String {
+    match env(CLASSIC_VERSION_ENV).map(|v| troupe_update::normalize_version(v.trim())) {
+        Some(version) if troupe_update::is_version(&version) => version,
+        Some(_) => {
+            log::warn!("[updater] the classic app's version is not a version; comparing against Rune's");
+            own.to_owned()
+        }
+        None => own.to_owned(),
+    }
 }
 
 /// The version the shell's feed (`latest.json` or `nightly.json`) offers, when it is newer
