@@ -78,7 +78,7 @@ fn frontmatter_accepts_an_unindented_list_under_a_key() {
 #[test]
 fn brackets_inside_quoted_values_do_not_count_as_flow() {
     assert_eq!(document_stats("---\ntitle: \"a ] b\"\n---\nBody\n").words, 1, "a quoted `]`");
-    assert_eq!(document_stats("---\ntitle: 'a } b'\n---\nBody\n").words, 1, "a quoted `}`");
+    assert_eq!(document_stats("---\ntitle: 'a } b'\n---\nBody\n").words, 1, "a quoted closing brace");
     assert_eq!(document_stats("---\ntitle: \"a [ b\"\n---\nBody\n").words, 1, "a quoted `[`");
     assert_eq!(document_stats("---\ntitle: \"a \\\" ]\"\n---\nBody\n").words, 1, "an escaped quote stays inside the value");
 }
