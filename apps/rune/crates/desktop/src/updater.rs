@@ -269,12 +269,49 @@ fn read_manifest(source: &Source) -> anyhow::Result<troupe_update::Manifest> {
     }
 }
 
-fn read_archive(source: &Source, asset: &Asset, progress: impl FnMut(u64, u64)) -> anyhow::Result<Vec<u8>> {
-    use anyhow::Context as _;
+/// The archive for an install: a local file beside a local manifest, or a finished download
+/// that removes itself when dropped.
+enum Archive {
+    Downloaded(troupe_update::fetch::Download),
+    Local(PathBuf),
+}
+
+impl Archive {
+    fn path(&self) -> &Path {
+        match self {
+            Archive::Downloaded(download) => download.path(),
+            Archive::Local(path) => path,
+        }
+    }
+}
+
+/// Fetches the archive into `dir` (or finds it beside a local manifest), streaming a download
+/// to a temp file there. Nothing is held in memory, and a failed download leaves no file.
+fn read_archive(
+    source: &Source,
+    asset: &Asset,
+    dir: &Path,
+    progress: impl FnMut(u64, u64),
+) -> anyhow::Result<Archive> {
     match source {
-        Source::Release(_) => troupe_update::fetch::fetch_archive(asset, progress),
-        Source::Url(_) => troupe_update::fetch::get(&asset.url, troupe_update::MAX_ARCHIVE_BYTES, progress),
-        Source::File(path) => std::fs::read(path.parent().unwrap_or(Path::new(".")).join(&asset.file)).context("cannot read the local archive"),
+        Source::Release(_) => Ok(Archive::Downloaded(troupe_update::fetch::download_archive(
+            asset,
+            dir,
+            troupe_update::fetch::DEFAULT_TIMEOUTS,
+            progress,
+        )?)),
+        // The override names the manifest; the archive comes from the asset's own URL.
+        Source::Url(_) => Ok(Archive::Downloaded(troupe_update::fetch::download(
+            &asset.url,
+            asset.size,
+            troupe_update::MAX_ARCHIVE_BYTES,
+            dir,
+            troupe_update::fetch::DEFAULT_TIMEOUTS,
+            progress,
+        )?)),
+        Source::File(path) => Ok(Archive::Local(
+            path.parent().unwrap_or(Path::new(".")).join(&asset.file),
+        )),
     }
 }
 
@@ -313,13 +350,23 @@ fn check(manifest_url: &'static str) {
     });
 }
 
+/// Where a download lands before it is unpacked: the classic install root, or the folder
+/// beside the standalone exe, so the archive and the install share a filesystem.
+fn download_dir(mode: &Mode) -> PathBuf {
+    match mode {
+        Mode::Classic { root, .. } => root.clone(),
+        Mode::Standalone { exe } => exe.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(".")),
+    }
+}
+
 fn download() {
     let started = epoch();
     let Some(found) = lock(&FOUND).take() else { return };
     let Some(mode) = MODE.get().cloned() else { return };
+    let dir = download_dir(&mode);
     std::thread::spawn(move || {
         let mut last = 0u8;
-        let bytes = read_archive(&found.source, &found.asset, |got, total| {
+        let archive = read_archive(&found.source, &found.asset, &dir, |got, total| {
             let p = model::updater::percent(got, total);
             if p != last {
                 last = p;
@@ -330,7 +377,7 @@ fn download() {
             log::info!("[updater] download dropped; the channel changed");
             return;
         }
-        let result = bytes.and_then(|bytes| place(&mode, &found.version, &found.asset, &bytes, &public_key()?));
+        let result = archive.and_then(|archive| place(&mode, &found.version, &found.asset, archive.path(), &public_key()?));
         match result {
             Ok(ready) => {
                 if !keep_ready(started, ready) {
@@ -354,27 +401,46 @@ fn download() {
     });
 }
 
-/// Verifies `bytes` and unpacks them where `mode` installs. A failed check unpacks nothing.
-fn place(mode: &Mode, version: &str, asset: &Asset, bytes: &[u8], key: &minisign_verify::PublicKey) -> anyhow::Result<Ready> {
+/// Verifies `archive` and unpacks it where `mode` installs. A failed check unpacks nothing.
+fn place(mode: &Mode, version: &str, asset: &Asset, archive: &Path, key: &minisign_verify::PublicKey) -> anyhow::Result<Ready> {
     match mode {
         Mode::Classic { root, .. } => {
-            let installed = troupe_update::install(root, version, asset, bytes, key)?;
+            let installed = troupe_update::install_file(root, version, asset, archive, key)?;
             if installed == Installed::Already {
                 log::info!("[updater] Rune {version} was already installed");
             }
             Ok(Ready::Classic { root: root.clone(), version: version.to_owned(), remove: installed == Installed::New })
         }
-        Mode::Standalone { exe } => Ok(Ready::Standalone { staging: stage(exe, version, asset, bytes, key)? }),
+        Mode::Standalone { exe } => Ok(Ready::Standalone { staging: stage_file(exe, version, asset, archive, key)? }),
     }
 }
 
 /// Verifies and unpacks into `<exe dir>/.update-<version>/`, replacing an earlier attempt.
 pub fn stage(exe: &Path, version: &str, asset: &Asset, bytes: &[u8], key: &minisign_verify::PublicKey) -> anyhow::Result<PathBuf> {
-    use anyhow::Context as _;
     if !troupe_update::is_version(version) {
         anyhow::bail!("not a semver version");
     }
     troupe_update::verify(bytes, asset, key)?;
+    let staging = make_staging(exe, version)?;
+    finish_staging(&staging, || troupe_update::unpack(bytes, asset.file.ends_with(".zip"), &staging))?;
+    Ok(staging)
+}
+
+/// Verifies the archive file and unpacks it into `<exe dir>/.update-<version>/`, replacing an
+/// earlier attempt. The archive streams from disk, so it is never held in memory.
+pub fn stage_file(exe: &Path, version: &str, asset: &Asset, archive: &Path, key: &minisign_verify::PublicKey) -> anyhow::Result<PathBuf> {
+    if !troupe_update::is_version(version) {
+        anyhow::bail!("not a semver version");
+    }
+    troupe_update::verify_file(archive, asset, key)?;
+    let staging = make_staging(exe, version)?;
+    finish_staging(&staging, || troupe_update::unpack_file(archive, asset.file.ends_with(".zip"), &staging))?;
+    Ok(staging)
+}
+
+/// A fresh `<exe dir>/.update-<version>/`, clearing an earlier download of the same version.
+fn make_staging(exe: &Path, version: &str) -> anyhow::Result<PathBuf> {
+    use anyhow::Context as _;
     let dir = exe.parent().ok_or_else(|| anyhow::anyhow!("the app has no folder"))?;
     let staging = dir.join(format!("{STAGING_PREFIX}{version}"));
     if staging.exists() {
@@ -384,14 +450,20 @@ pub fn stage(exe: &Path, version: &str, asset: &Asset, bytes: &[u8], key: &minis
         std::fs::remove_dir_all(&staging).context("cannot clear an earlier download")?;
     }
     std::fs::create_dir(&staging).context("cannot create the update folder beside the app")?;
+    Ok(staging)
+}
+
+/// Marks the staging folder and unpacks into it; a failure removes the folder.
+fn finish_staging(staging: &Path, unpack: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    use anyhow::Context as _;
     let unpacked = std::fs::write(staging.join(STAGING_MARKER), b"")
         .context("cannot mark the update folder")
-        .and_then(|()| troupe_update::unpack(bytes, asset.file.ends_with(".zip"), &staging));
+        .and_then(|()| unpack());
     if let Err(e) = unpacked {
-        let _ = std::fs::remove_dir_all(&staging);
+        let _ = std::fs::remove_dir_all(staging);
         return Err(e);
     }
-    Ok(staging)
+    Ok(())
 }
 
 /// Swaps each staged file over its namesake beside the exe, keeping `<name>.old`. A failure
