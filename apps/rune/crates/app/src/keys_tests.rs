@@ -216,6 +216,7 @@ fn an_unbound_shortcut_in_the_menu_shows_not_set_without_a_keycap() {
         .find(|e| e.key.as_deref() == Some("record-commandHistory"))
         .expect("the menu's Command history row");
     assert!(cell.border_color.is_none(), "no keycap edge around an unbound shortcut");
+    assert_eq!([cell.inset[0], cell.inset[2]], [4.0, 4.0], "Not set keeps React's px-1 (4 px)");
     assert!(
         elements.iter().any(|e| e.path.starts_with(&cell.path) && e.text.as_deref() == Some("Not set")),
         "the row says Not set"

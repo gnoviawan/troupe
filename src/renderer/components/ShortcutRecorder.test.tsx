@@ -42,6 +42,6 @@ describe('ShortcutRecorder compact keycap (#2525 item 19)', () => {
   it('keeps the keycap for a bound shortcut', () => {
     const cell = renderRecorder(bound)
     expect(cell).toHaveTextContent('Ctrl+K')
-    expect(cell.className).toContain('border')
+    expect(cell.className).toContain('border-border')
   })
 })

@@ -1,7 +1,7 @@
-//! `Select` (`components/ui/select.tsx`): a 40 px field-styled trigger (`combobox`) that opens a
-//! `listbox` under it on the menu surface, as wide as the trigger, its picked option ticked in
-//! the 32 px lane. Up and Down move, Return picks, Escape closes; the listbox opens on the
-//! picked option.
+//! `Select` (`components/ui/select.tsx`): a 40 px field-styled trigger (`combobox`), 32 px in
+//! settings (`SettingsSelect`'s `h-8`) and 44 px on a phone, that opens a `listbox` under it on
+//! the menu surface, as wide as the trigger, its picked option ticked in the 32 px lane. Up and
+//! Down move, Return picks, Escape closes; the listbox opens on the picked option.
 
 use std::rc::Rc;
 
@@ -25,6 +25,7 @@ pub struct Select {
     label: String,
     group: Option<String>,
     width: f32,
+    height: Option<f32>,
     text_size: Option<f32>,
     wrap_options: bool,
     disabled: bool,
@@ -45,6 +46,7 @@ impl Select {
             label: String::new(),
             group: None,
             width: 224.0,
+            height: None,
             text_size: None,
             wrap_options: false,
             disabled: false,
@@ -75,6 +77,12 @@ impl Select {
     }
     pub fn width(mut self, w: f32) -> Self {
         self.width = w;
+        self
+    }
+    /// The trigger's height; unset keeps 40 (touch stays 44). Settings selects use 32, as
+    /// `SettingsSelect`'s `h-8`.
+    pub fn height(mut self, h: f32) -> Self {
+        self.height = Some(h);
         self
     }
     /// The trigger's text size; unset keeps 14 (touch stays 15).
@@ -138,7 +146,7 @@ impl Select {
         let trigger = if self.wrap_options { trigger.min_w(0.0).gap(8.0) } else { trigger };
         let font = if self.touch { 15.0 } else { self.text_size.unwrap_or(14.0) };
         let mut trigger = trigger
-            .h(if self.touch { 44.0 } else { 40.0 })
+            .h(if self.touch { 44.0 } else { self.height.unwrap_or(40.0) })
             .pl(13.0)
             .pr(13.0)
             .items_center()

@@ -149,7 +149,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
     layer.extend(pops);
 }
 
-/// Template, Color, Default Terminal and, for an empty folder, the git switch.
+/// Template, Color, Default terminal and, for an empty folder, the git switch.
 fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<El>) -> El {
     let c = &t.colors;
     let ui = &s.new_project;
@@ -158,9 +158,9 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
     let labels: Vec<&str> = templates.iter().map(|tpl| tpl.name.as_str()).collect();
     let template = &templates[chosen];
     let full = |e: El| if phone { e.w_full().h(44.0) } else { e.w_full() };
-    let select = full(crate::settings_pages::select(s, t, phone, pops, ("new-project-template", "Project Template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
+    let select = full(crate::settings_pages::select(s, t, phone, pops, ("new-project-template", "Project template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
     let small = |label: String| text(label).font(sans(12.0, 400.0, 16.5)).color(c.muted_foreground).wrap().w_full();
-    let mut template_block = col().key("template").w_full().child(caption(t, "Project Template")).child(select).child(small(template.description.clone()).key("template-description").mt(4.0));
+    let mut template_block = col().key("template").w_full().child(caption(t, "Project template")).child(select).child(small(template.description.clone()).key("template-description").mt(4.0));
     if let Some(vars) = template.env_vars.as_ref().filter(|v| !v.is_empty()) {
         let chips = vars.iter().map(|v| {
             text(format!("{}={}", v.key, v.value))
@@ -192,7 +192,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
     let colours = crate::settings_pages::swatches(t, "Color", colour, phone, |s, colour| s.rail.project_colour = Some(colour));
     let colour_block = col().key("color").w_full().child(caption(t, "Color").mb(8.0)).child(colours);
     let shell_block = {
-        let mut block = col().key("default-terminal").w_full().child(caption(t, "Default Terminal"));
+        let mut block = col().key("default-terminal").w_full().child(caption(t, "Default terminal"));
         if s.settings_ui.shells.is_none() && !s.settings_ui.shells_failed {
             block = block.child(row().key("shells-loading").w_full().h(36.0).radius(4.0).fill(c.muted.alpha(0.6)));
         } else {
@@ -203,7 +203,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
             } else {
                 (shells.iter().map(|sh| if sh.display_name.is_empty() { sh.name.as_str() } else { sh.display_name.as_str() }).collect(), shells.iter().position(|sh| sh.name == current))
             };
-            let select = crate::settings_pages::select(s, t, phone, pops, ("new-project-shell", "Default Terminal"), &labels, chosen, |s, i| {
+            let select = crate::settings_pages::select(s, t, phone, pops, ("new-project-shell", "Default terminal"), &labels, chosen, |s, i| {
                 if let Some(shell) = s.shells().get(i) {
                     s.new_project.shell = Some(shell.name.clone());
                 }

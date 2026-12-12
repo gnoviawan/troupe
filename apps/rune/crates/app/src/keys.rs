@@ -394,7 +394,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
             .role("button")
             .label(format!("Record {} shortcut", sc.label))
             .min_h(26.0)
-            .px(if unbound { 2.0 } else { 8.0 })
+            .px(if unbound { 4.0 } else { 8.0 })
             .py(4.0)
             .justify_center()
             .items_center()
