@@ -1,6 +1,11 @@
 import { type ConnectRuntime, createConnectRuntime, handleConnectHttp } from './app'
 import { hostRelayAuthTranscript, sha256B64Url, verifyP256Transcript } from './crypto'
-import { RelayRoomHub, type RelaySocketLike } from './relay-room'
+import {
+  authorizeRelayChannelSession,
+  relayChannelSessionToken,
+  selectedRelaySubprotocol
+} from './relay-client-auth'
+import { type RelayClientOrigin, RelayRoomHub, type RelaySocketLike } from './relay-room'
 import { SqliteConnectStore } from './store'
 import { createTunnelProvider, reapIdleTunnels, type TunnelProvider } from './tunnels'
 import { type ConnectConfig, DPOP_SKEW_MS, IDLE_TUNNEL_REAP_MS } from './types'
@@ -12,6 +17,7 @@ export type RelayWsData =
       hostId: string
       target: '/ws' | '/terminal/ws'
       expectedPublicSpki: string
+      origin: RelayClientOrigin
       channelId?: string
     }
 
@@ -145,19 +151,35 @@ export async function startConnectServer(input: {
             if (!host || !relayHub.isHostConnected(hostId, host.publicSpki)) {
               return new Response('Host relay tunnel offline', { status: 503 })
             }
-            if (relayHub.room(hostId).clientAdmission() !== 'ok') {
+            const nowMs = runtime.now ? runtime.now() : Date.now()
+            const isSession = await authorizeRelayChannelSession({
+              store,
+              hostId,
+              token: relayChannelSessionToken(request),
+              nowMs
+            })
+            const origin: RelayClientOrigin = {
+              clientClass: isSession ? 'session' : 'anonymous',
+              // The socket peer: this server is not behind Cloudflare, so a
+              // client-sent CF-Connecting-IP is not trusted here.
+              address: srv.requestIP(request)?.address ?? 'unknown'
+            }
+            if (relayHub.room(hostId).clientAdmission(nowMs, origin) !== 'ok') {
               return new Response('Too many relay connections to this host; try again shortly', {
                 status: 429,
                 headers: { 'Retry-After': '30' }
               })
             }
+            const subprotocol = selectedRelaySubprotocol(request)
             const upgraded = srv.upgrade(request, {
               data: {
                 role: 'client',
                 hostId,
                 target: suffix,
-                expectedPublicSpki: host.publicSpki
-              }
+                expectedPublicSpki: host.publicSpki,
+                origin
+              },
+              ...(subprotocol ? { headers: { 'Sec-WebSocket-Protocol': subprotocol } } : {})
             })
             if (upgraded) return undefined
             return new Response('WebSocket upgrade failed', { status: 500 })
@@ -174,7 +196,13 @@ export async function startConnectServer(input: {
         } else {
           const channelId = relayHub
             .room(ws.data.hostId)
-            .attachClient(sock, ws.data.target, ws.data.expectedPublicSpki)
+            .attachClient(
+              sock,
+              ws.data.target,
+              ws.data.expectedPublicSpki,
+              runtime.now ? runtime.now() : Date.now(),
+              ws.data.origin
+            )
           if (channelId) ws.data.channelId = channelId
         }
       },

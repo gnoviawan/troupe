@@ -11,6 +11,16 @@ import {
   stripConnectRelayHeaders
 } from './app'
 import { hostRelayAuthTranscript, sha256B64Url, verifyP256Transcript } from './crypto'
+import {
+  authorizeRelayChannelSession,
+  INTERNAL_CLIENT_ADDRESS_HEADER,
+  INTERNAL_CLIENT_CLASS_HEADER,
+  readRelayClientOrigin,
+  relayChannelSessionToken,
+  relayClientAddress,
+  selectedRelaySubprotocol,
+  stampRelayClientOrigin
+} from './relay-client-auth'
 import { HostRelayRoom, NULL_BODY_STATUSES, RelayRoomHub } from './relay-room'
 import { ConnectStore, type SqlDriver, type SqlParam } from './store-core'
 import { createTunnelProvider, reapIdleTunnels } from './tunnels'
@@ -226,6 +236,20 @@ export class ControlPlaneRoom {
       return Response.json(verdict, { status: verdict.ok ? 200 : verdict.status })
     }
 
+    if (request.method === 'POST' && url.pathname === '/__internal/authorize-relay-channel') {
+      const body = (await request.json().catch(() => ({}))) as {
+        hostId?: string
+        token?: string | null
+      }
+      const ok = await authorizeRelayChannelSession({
+        store: this.store,
+        hostId: body.hostId ?? '',
+        token: body.token ?? null,
+        nowMs: Date.now()
+      })
+      return Response.json({ ok })
+    }
+
     if (request.method === 'POST' && url.pathname === '/__internal/reap') {
       const rt = await this.getRuntime(url.origin)
       const reaped = await reapIdleTunnels(
@@ -282,10 +306,13 @@ export class RelayHostRoom {
       if (!isHost && !this.inner.isHostConnected(expectedSpki)) {
         return new Response('Host relay tunnel offline', { status: 503 })
       }
+      const origin = readRelayClientOrigin(request.headers)
       if (!isHost) {
-        const admission = this.inner.clientAdmission()
+        const admission = this.inner.clientAdmission(Date.now(), origin)
         if (admission !== 'ok') {
-          console.warn(`relay client refused for host ${this.inner.hostId}: ${admission}`)
+          console.warn(
+            `relay client refused for host ${this.inner.hostId} (${origin.clientClass}): ${admission}`
+          )
           return new Response('Too many relay connections to this host; try again shortly', {
             status: 429,
             headers: { 'Retry-After': '30' }
@@ -318,7 +345,13 @@ export class RelayHostRoom {
         serverSide.addEventListener('error', () => this.inner.detachHost(serverSide))
       } else {
         const target = url.pathname.endsWith('/terminal/ws') ? '/terminal/ws' : '/ws'
-        const channelId = this.inner.attachClient(serverSide, target, expectedSpki)
+        const channelId = this.inner.attachClient(
+          serverSide,
+          target,
+          expectedSpki,
+          Date.now(),
+          origin
+        )
         if (channelId) {
           serverSide.addEventListener('message', (ev) => {
             this.inner.onClientMessage(
@@ -333,9 +366,11 @@ export class RelayHostRoom {
           serverSide.addEventListener('error', () => this.inner.detachClient(channelId))
         }
       }
+      const subprotocol = isHost ? null : selectedRelaySubprotocol(request)
       return new Response(null, {
         status: 101,
-        webSocket: clientSide
+        webSocket: clientSide,
+        ...(subprotocol ? { headers: { 'Sec-WebSocket-Protocol': subprotocol } } : {})
       } as unknown as ResponseInit)
     }
 
@@ -389,6 +424,8 @@ export default {
         const roomHeaders = new Headers(request.headers)
         roomHeaders.delete(INTERNAL_HOST_SPKI_HEADER)
         roomHeaders.delete(INTERNAL_EXPECTED_SPKI_HEADER)
+        roomHeaders.delete(INTERNAL_CLIENT_CLASS_HEADER)
+        roomHeaders.delete(INTERNAL_CLIENT_ADDRESS_HEADER)
 
         if (suffix === '/host') {
           const ts = Number(url.searchParams.get('ts') ?? '0')
@@ -433,6 +470,27 @@ export default {
           }
           const { publicSpki } = (await keyRes.json()) as { publicSpki: string }
           roomHeaders.set(INTERNAL_EXPECTED_SPKI_HEADER, publicSpki)
+          // Session channels get their own budget; everything else is anonymous
+          // and also limited per client address (#2844 review).
+          const token = relayChannelSessionToken(request)
+          let clientClass: 'session' | 'anonymous' = 'anonymous'
+          if (token) {
+            const verdict = await cpStub
+              .fetch(
+                new Request('https://cp.internal/__internal/authorize-relay-channel', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ hostId, token })
+                })
+              )
+              .then((r) => r.json() as Promise<{ ok?: boolean }>)
+              .catch(() => ({ ok: false }))
+            if (verdict.ok === true) clientClass = 'session'
+          }
+          stampRelayClientOrigin(roomHeaders, {
+            clientClass,
+            address: relayClientAddress(request)
+          })
         } else {
           return new Response('Invalid relay websocket target', { status: 404 })
         }
