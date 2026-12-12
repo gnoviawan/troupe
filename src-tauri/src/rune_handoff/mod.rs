@@ -25,12 +25,17 @@
 //! `troupe-server` holds it until it notices and stops.
 //! `--classic`, or Shift held on start (macOS, Windows), opens this app and leaves the choice
 //! alone. Every step reads the file and writes it whole, so a repeat is harmless.
+//! `TROUPE_APPLY_UPDATE=1` (Rune's "Install and restart" in Classic mode) applies a shell
+//! update with no window and starts again ([`apply_update`]).
 
+pub mod apply_update;
 mod choice;
 pub mod install;
 
 pub use choice::*;
 
+#[cfg(test)]
+mod apply_update_tests;
 #[cfg(test)]
 mod choice_tests;
 #[cfg(test)]
@@ -363,15 +368,25 @@ static DATA_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub enum Startup {
     OpenReact,
     Exit,
+    /// `TROUPE_APPLY_UPDATE=1`: apply a shell update with no window, then start again
+    /// ([`apply_update::run`]). The data dir is `None` when it cannot be found.
+    ApplyUpdate {
+        data_dir: Option<PathBuf>,
+    },
 }
 
 /// The startup step, before Tauri builds anything. `identifier` and `pubkey` come from the
 /// app's config.
 pub fn at_startup(identifier: &str, pubkey: Option<&str>) -> Startup {
+    // Read and cleared first, before any thread, so no child inherits it.
+    let apply = apply_update::take_request();
     if let Some(key) = pubkey {
         install::set_public_key(key);
     }
     let Some(data_dir) = app_data_dir(identifier) else {
+        if apply {
+            return Startup::ApplyUpdate { data_dir: None };
+        }
         return Startup::OpenReact;
     };
     *DATA_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(data_dir.clone());
@@ -379,6 +394,12 @@ pub fn at_startup(identifier: &str, pubkey: Option<&str>) -> Startup {
         // Not for this app's own children (terminals, agents).
         std::env::remove_var(WAIT_UNLOCK_ENV);
         wait_for_unlock(&data_dir, WAIT_UNLOCK);
+    }
+    if apply {
+        log_line(&data_dir, "applying a shell update before the start");
+        return Startup::ApplyUpdate {
+            data_dir: Some(data_dir),
+        };
     }
     let shell = Shell::current();
     let installs = install::installs(&rune_root(&data_dir));
