@@ -722,7 +722,8 @@ fn only_the_foreground_install_reports_progress_and_a_retry_starts_from_zero() {
     install::report(50, 100);
     let missing = install::Source::File(tempfile::tempdir().unwrap().path().join("none.json"));
     let root = tempfile::tempdir().unwrap();
-    let retry = install::fetch_and_install(root.path(), &missing, &shell("9.9.1"));
+    let shell = shell("9.9.1");
+    let retry = install::fetch_and_install(root.path(), &missing, &shell);
     assert!(rt.block_on(retry).is_err());
     assert_eq!(install::progress(), (0, 0));
 }
