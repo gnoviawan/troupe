@@ -148,9 +148,18 @@ async fn close_revoked_terminal(
     tx: &mpsc::Sender<Message>,
     force_close: &CancellationToken,
 ) {
+    close_device_terminal(tx, force_close, 4001, DEVICE_REVOKED_CODE).await;
+}
+
+async fn close_device_terminal(
+    tx: &mpsc::Sender<Message>,
+    force_close: &CancellationToken,
+    code: u16,
+    reason: &'static str,
+) {
     let close = axum::extract::ws::CloseFrame {
-        code: 4001,
-        reason: DEVICE_REVOKED_CODE.into(),
+        code,
+        reason: reason.into(),
     };
     let admitted = tokio::time::timeout(
         Duration::from_millis(500),
@@ -301,6 +310,15 @@ where
                     .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
                 if no_longer_approved {
                     close_revoked_terminal(&tx, &force_close).await;
+                    break;
+                }
+                let access_changed = session.ctx.principal.as_ref()
+                    .and_then(|principal| principal.signed_device())
+                    .zip(session.ctx.remote_auth.as_ref())
+                    .is_some_and(|((device_id, access, approval), auth)| crate::web::auth::devices::device_access_changed(auth, device_id, access, approval));
+                if access_changed {
+                    info!("[terminal-ws] signed socket closing so the device reconnects with its changed access");
+                    close_device_terminal(&tx, &force_close, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON).await;
                     break;
                 }
                 continue;

@@ -24,6 +24,12 @@ pub use crate::settings_troupe_connect_view::page;
 pub const PAGE: &str = connect::PAGE;
 pub const ADVANCED_DISCLOSURE: &str = "troupe-connect-advanced";
 
+/// Warning shown while this linked host lets Connect devices only view (React
+/// `CONNECT_VIEW_ONLY_NOTICE`). The notice joins title and body, like the quota warning.
+pub(crate) const VIEW_ONLY_NOTICE_TITLE: &str = "Devices on Troupe Connect can only view";
+pub(crate) const VIEW_ONLY_NOTICE_BODY: &str =
+    "Turn on Allow full control in Remote access to let them make changes.";
+
 pub(crate) const CROSS_HOST_INTENT_TTL_S: f64 = 120.0;
 
 /// Sign-out could not delete the saved session and the server has not confirmed the logout.
@@ -192,6 +198,20 @@ impl Default for TroupeConnectUi {
 }
 
 impl State {
+    /// Whether Settings > Troupe Connect warns that Connect devices can only view: this host
+    /// is linked, the administrator policy is unrestricted (view-only and off show their own
+    /// admin text), and remote writes are off. The write source matches Paired devices:
+    /// the desktop host's remote-writes setting, or this web client's write admission.
+    pub(crate) fn troupe_connect_view_only_notice(&self) -> bool {
+        let linked = self.troupe_connect.model.host_status.as_ref().is_some_and(|status| status.linked);
+        let writes = if crate::settings_about::is_web(self) {
+            self.first_run.writes == model::setup::Writes::Admitted
+        } else {
+            self.about.host_allows_writes
+        };
+        linked && self.device_trust_policy() == model::device_trust::RemotePolicy::Unrestricted && !writes
+    }
+
     pub(crate) fn troupe_connect_send(&mut self, tag: ConnectFetch, request: HttpRequest) {
         #[cfg(test)]
         self.troupe_connect.sent.push((tag.clone(), request.clone()));

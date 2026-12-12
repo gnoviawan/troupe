@@ -42,6 +42,7 @@ pub(crate) enum DeviceTrustCall {
     Approve(String),
     Reject(String),
     Revoke(String),
+    SetAccess(String),
 }
 
 /// UI and model state for device trust in the Rune app.
@@ -333,7 +334,7 @@ impl State {
         }
     }
 
-    fn send_device_trust(&mut self, call_tag: DeviceTrustCall, build: impl FnOnce(client::CallId) -> Command) {
+    pub(crate) fn send_device_trust(&mut self, call_tag: DeviceTrustCall, build: impl FnOnce(client::CallId) -> Command) {
         let call = self.next_ws_call_id(Pending::DeviceTrust(call_tag));
         self.send(build(call));
     }
@@ -588,7 +589,7 @@ impl State {
         });
     }
 
-    /// Apply a reply to any of the five device-trust WS methods.
+    /// Apply a reply to any of the six device-trust WS methods.
     pub(crate) fn device_trust_replied(
         &mut self,
         call: DeviceTrustCall,
@@ -656,6 +657,7 @@ impl State {
                     self.device_trust.list.apply_action_err(&id, Some(&err.code));
                 }
             },
+            DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
             DeviceTrustCall::Revoke(id) => match decode_devices_revoke_reply(result) {
                 Ok(_) => {
                     log::info!("[device-trust] devices.revoke succeeded");

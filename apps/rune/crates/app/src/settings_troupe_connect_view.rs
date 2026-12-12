@@ -11,7 +11,9 @@ use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
-use crate::settings_troupe_connect::ADVANCED_DISCLOSURE;
+use crate::settings_troupe_connect::{
+    ADVANCED_DISCLOSURE, VIEW_ONLY_NOTICE_BODY, VIEW_ONLY_NOTICE_TITLE,
+};
 
 fn field(t: &'static Tokens, edit: &TextEdit, label: &str, phone: bool, width: Option<f32>) -> El {
     let f = ui::panel_field(t, edit, label, phone).h(if phone { 40.0 } else { 32.0 });
@@ -336,17 +338,26 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 })
             },
         );
+        let mut this_computer = vec![card(
+            t,
+            "troupe-connect-this-computer",
+            vec![status_row, link_switch],
+        )];
+        if s.troupe_connect_view_only_notice() {
+            this_computer.push(toned_notice(
+                t,
+                "troupe-connect-view-only-notice",
+                Tone::Warning,
+                &format!("{VIEW_ONLY_NOTICE_TITLE}. {VIEW_ONLY_NOTICE_BODY}"),
+            ));
+        }
         out.push(described(
             t,
             "troupe-connect-this-computer-group",
             "This computer",
             "Link this Troupe host so your other devices can open its chats and download GitHub projects automatically.",
             vec![],
-            vec![card(
-                t,
-                "troupe-connect-this-computer",
-                vec![status_row, link_switch],
-            )],
+            this_computer,
         ));
     }
 

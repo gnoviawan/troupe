@@ -5,6 +5,43 @@ import { SETTINGS_REVEAL_EVENT } from '../SettingsLayout'
 import { TroupeConnectSettings } from './TroupeConnectSettings'
 import { humanFleetStatus } from './troupe-connect-copy'
 
+const { tauriRef, remotePolicyRef, admitsWritesRef, remoteStatusRef } = vi.hoisted(() => ({
+  tauriRef: { current: false },
+  remotePolicyRef: {
+    current: 'unrestricted' as 'unrestricted' | 'view-only' | 'off' | 'unresolved'
+  },
+  admitsWritesRef: { current: false },
+  remoteStatusRef: {
+    current: null as null | {
+      allowWrites: boolean
+      remotePolicy: 'unrestricted' | 'view-only' | 'off'
+    }
+  }
+}))
+
+vi.mock('@/lib/tauri-runtime', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/tauri-runtime')>('@/lib/tauri-runtime')
+  return { ...actual, isTauriContext: () => tauriRef.current }
+})
+
+vi.mock('@/hooks/use-server-remote-policy', async () => {
+  const actual = await vi.importActual<typeof import('@/hooks/use-server-remote-policy')>(
+    '@/hooks/use-server-remote-policy'
+  )
+  return { ...actual, useServerRemotePolicy: () => remotePolicyRef.current }
+})
+
+vi.mock('@/hooks/use-server-admits-remote-writes', () => ({
+  useServerAdmitsRemoteWrites: () => admitsWritesRef.current
+}))
+
+vi.mock('@/stores/remote-status-store', async () => {
+  const actual = await vi.importActual<typeof import('@/stores/remote-status-store')>(
+    '@/stores/remote-status-store'
+  )
+  return { ...actual, useRemoteStatus: () => remoteStatusRef.current }
+})
+
 vi.mock('../SettingsLayout', () => ({
   SETTINGS_REVEAL_EVENT: 'settings:reveal',
   useSettingsSectionVisible: () => true
@@ -30,6 +67,10 @@ describe('TroupeConnectSettings', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    tauriRef.current = false
+    remotePolicyRef.current = 'unrestricted'
+    admitsWritesRef.current = false
+    remoteStatusRef.current = null
     useTroupeConnectStore.setState({
       initialized: true,
       loading: false,
@@ -235,5 +276,59 @@ describe('TroupeConnectSettings', () => {
         routes: [{ kind: 'tailnet', url: 'https://box.tailnet.ts.net' }]
       })
     ).toBe('Online · Tailnet')
+  })
+
+  describe('view-only warning for Connect devices', () => {
+    const linkedStatus = () => ({
+      ...useTroupeConnectStore.getState().hostStatus!,
+      linked: true,
+      relayConnected: true
+    })
+    const notice = () => screen.queryByTestId('troupe-connect-view-only-notice')
+
+    it('warns on a linked host whose remote writes are off', () => {
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      render(<TroupeConnectSettings />)
+      expect(notice()).not.toBeNull()
+      expect(screen.getByText('Devices on Troupe Connect can only view')).toBeTruthy()
+      expect(
+        screen.getByText('Turn on Allow full control in Remote access to let them make changes.')
+      ).toBeTruthy()
+    })
+
+    it('reads Allow full control from the desktop remote status', () => {
+      tauriRef.current = true
+      remoteStatusRef.current = { allowWrites: false, remotePolicy: 'unrestricted' }
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      const { unmount } = render(<TroupeConnectSettings />)
+      expect(notice()).not.toBeNull()
+      unmount()
+
+      remoteStatusRef.current = { allowWrites: true, remotePolicy: 'unrestricted' }
+      render(<TroupeConnectSettings />)
+      expect(notice()).toBeNull()
+    })
+
+    it('hides when the host is not linked', () => {
+      render(<TroupeConnectSettings />)
+      expect(notice()).toBeNull()
+    })
+
+    it('hides when remote writes are allowed', () => {
+      admitsWritesRef.current = true
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      render(<TroupeConnectSettings />)
+      expect(notice()).toBeNull()
+    })
+
+    it('hides when the administrator policy forces view-only, off, or is unresolved', () => {
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      for (const policy of ['view-only', 'off', 'unresolved'] as const) {
+        remotePolicyRef.current = policy
+        const { unmount } = render(<TroupeConnectSettings />)
+        expect(notice()).toBeNull()
+        unmount()
+      }
+    })
   })
 })

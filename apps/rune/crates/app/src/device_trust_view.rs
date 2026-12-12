@@ -7,9 +7,10 @@
 
 use ui::overlay::FieldMenu as _;
 use model::device_trust::{
-    DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, copy,
-    device_display_state, format_device_access, format_device_last_seen_with, format_device_state,
-    format_pairing_countdown,
+    DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, access_change_blocked,
+    copy, device_display_state, format_change_access_action, format_device_access,
+    format_device_last_seen_with, format_device_state, format_pairing_countdown,
+    toggled_device_access,
 };
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -488,6 +489,18 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
         details = details.child(row().pt(4.0).items_center().gap(8.0).child(code_control));
     }
 
+    // Administrator view-only policy blocks raising a device to full control.
+    let access_blocked = access_change_blocked(device.access, s.device_trust_policy());
+    if state == DeviceDisplayState::Approved && access_blocked {
+        details = details.child(
+            text(copy::ADMIN_VIEW_ONLY)
+                .key(format!("device-access-admin-{}", device.id))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
+
     if let Some(err_msg) = row_error {
         details = details.child(
             text(err_msg)
@@ -525,6 +538,17 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
                 );
         } else if state == DeviceDisplayState::Approved {
             let target = device.clone();
+            let access_id = device.id.clone();
+            let next_access = toggled_device_access(device.access);
+            actions = actions.child(
+                Button::new(format_change_access_action(device.access))
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .disabled(is_busy || access_blocked)
+                    .build(t)
+                    .key(format!("device-access-{}", device.id))
+                    .on_press(move |s: &mut State| s.set_device_access(&access_id, next_access)),
+            );
             actions = actions.child(
                 Button::new("Revoke")
                     .variant(ButtonVariant::Ghost)

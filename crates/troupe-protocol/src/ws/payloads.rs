@@ -715,6 +715,15 @@ impl std::fmt::Debug for DevicesApprovePayload {
     }
 }
 
+/// `devices.set_access` request payload: change an approved device's access.
+/// The reply is the updated [`DevicePublic`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DevicesSetAccessPayload {
+    pub device_id: String,
+    pub access: DeviceAccess,
+}
+
 /// `devices.reject` request payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

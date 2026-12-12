@@ -132,6 +132,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::DevicesRevokeReply>(g);
     add::<ws::DevicesApprovePayload>(g);
     add::<ws::DevicesRejectPayload>(g);
+    add::<ws::DevicesSetAccessPayload>(g);
     add::<ws::DevicesRejectReply>(g);
     add::<ws::DeviceApprovedEvent>(g);
     add::<ws::DeviceRevokedEvent>(g);

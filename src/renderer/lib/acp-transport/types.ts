@@ -805,6 +805,8 @@ export interface AcpTransport {
   ): Promise<DevicePublic>
   rejectDevice?(deviceId: string): Promise<DevicesRejectReply>
   revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
+  /** `devices.set_access`: change an approved device's access. */
+  setDeviceAccess?(deviceId: string, access: DeviceAccess): Promise<DevicePublic>
   /** Server-assigned id of this client's paired device when authenticated as one. */
   getAuthenticatedDeviceId?(): string | null
   /** Effective access granted to this authenticated device (`full-control` or `view-only`). */

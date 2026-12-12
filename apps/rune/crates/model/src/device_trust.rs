@@ -36,6 +36,9 @@ pub mod copy {
     pub const FULL_CONTROL_LABEL: &str = "Full control";
     pub const VIEW_ONLY_LABEL: &str = "View only";
     pub const THIS_DEVICE_BADGE: &str = "This device";
+    pub const CHANGE_ACCESS_TITLE: &str = "Change access";
+    pub const CHANGE_TO_FULL_CONTROL: &str = "Change to Full control";
+    pub const CHANGE_TO_VIEW_ONLY: &str = "Change to View only";
     pub const STATE_PENDING: &str = "Pending approval";
     pub const STATE_APPROVED: &str = "Approved";
     pub const STATE_REVOKED: &str = "Revoked";
@@ -130,6 +133,10 @@ pub fn classify_error(code: Option<&str>, scope: ErrorScope) -> ClassifiedError 
                 ErrorScope::Devices | ErrorScope::Action => copy::DEVICES_NOT_ALLOWED,
             },
         },
+        Some("REMOTE_POLICY_VIEW_ONLY") => ClassifiedError {
+            kind: DeviceTrustErrorKind::NotAllowed,
+            message: copy::ADMIN_VIEW_ONLY,
+        },
         Some("PAIRING_UNAVAILABLE") => ClassifiedError {
             kind: DeviceTrustErrorKind::Unavailable,
             message: copy::PAIRING_UNAVAILABLE,
@@ -203,6 +210,31 @@ pub const fn format_device_access(access: DeviceAccess) -> &'static str {
         DeviceAccess::FullControl => copy::FULL_CONTROL_LABEL,
         DeviceAccess::ViewOnly => copy::VIEW_ONLY_LABEL,
     }
+}
+
+/// The access a "Change access" action switches an approved device to.
+#[must_use]
+pub const fn toggled_device_access(access: DeviceAccess) -> DeviceAccess {
+    match access {
+        DeviceAccess::FullControl => DeviceAccess::ViewOnly,
+        DeviceAccess::ViewOnly => DeviceAccess::FullControl,
+    }
+}
+
+/// Label of the "Change access" action for a device that currently has `access`.
+#[must_use]
+pub const fn format_change_access_action(access: DeviceAccess) -> &'static str {
+    match access {
+        DeviceAccess::FullControl => copy::CHANGE_TO_VIEW_ONLY,
+        DeviceAccess::ViewOnly => copy::CHANGE_TO_FULL_CONTROL,
+    }
+}
+
+/// Whether administrator policy blocks changing a device with `access`: raising a
+/// view-only device to full control is refused under a view-only policy.
+#[must_use]
+pub fn access_change_blocked(access: DeviceAccess, policy: RemotePolicy) -> bool {
+    toggled_device_access(access) == DeviceAccess::FullControl && policy == RemotePolicy::ViewOnly
 }
 
 #[must_use]

@@ -1563,3 +1563,45 @@ fn assert_held_requests_refused_as_e2ee_only(
     );
     assert!(refused(&crate::host::Fetch::Shells), "the held /shells request is refused too, got {fetched:?}");
 }
+
+// Settings > Troupe Connect warns when Connect devices can only view (React
+// `TroupeConnectSettings` view-only notice).
+
+const VIEW_ONLY_NOTICE: &str = "troupe-connect-view-only-notice";
+
+fn connect_page(policy: &str, linked: bool, host_writes: bool) -> rune::Runtime<crate::State> {
+    let mut s = loaded();
+    s.first_run.remote_policy = Some(policy.into());
+    s.about.host_allows_writes = host_writes;
+    let mut rt = runtime_with(s, (1280.0, 1400.0));
+    tap(&mut rt, "rail-settings");
+    tap(&mut rt, "page-troupe-connect");
+    let mut status = sample_host_status("https://connect.usetroupe.dev");
+    status.linked = linked;
+    status.relay_connected = linked;
+    rt.state.troupe_connect.model.host_status = Some(status);
+    rt.update_if(|_, _| true);
+    rt.frame(0.016);
+    rt.frame(1.0);
+    rt
+}
+
+fn view_only_shows(rt: &rune::Runtime<crate::State>, literal: &str) -> bool {
+    rt.elements().into_iter().filter_map(|e| e.text).any(|t| t.contains(literal))
+}
+
+#[test]
+fn linked_host_without_remote_writes_warns_connect_devices_can_only_view() {
+    let rt = connect_page("unrestricted", true, false);
+    assert!(present(&rt, VIEW_ONLY_NOTICE));
+    assert!(view_only_shows(&rt, "Devices on Troupe Connect can only view"));
+    assert!(view_only_shows(&rt, "Turn on Allow full control in Remote access to let them make changes."));
+}
+
+#[test]
+fn view_only_notice_hides_when_unlinked_writes_allowed_or_policy_restricts() {
+    assert!(!present(&connect_page("unrestricted", false, false), VIEW_ONLY_NOTICE), "not linked");
+    assert!(!present(&connect_page("unrestricted", true, true), VIEW_ONLY_NOTICE), "writes allowed");
+    assert!(!present(&connect_page("view-only", true, false), VIEW_ONLY_NOTICE), "view-only policy");
+    assert!(!present(&connect_page("off", true, false), VIEW_ONLY_NOTICE), "off policy");
+}

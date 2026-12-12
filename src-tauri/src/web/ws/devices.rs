@@ -2,13 +2,15 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approve_device, ensure_manager, list_devices, reject_device, revoke_device, ManagementError,
+    approve_device, ensure_manager, list_devices, reject_device, revoke_device, set_device_access,
+    ManagementError,
 };
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::Access;
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent, DevicesApprovePayload, DevicesListPayload,
     DevicesListReply, DevicesRejectPayload, DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply,
+    DevicesSetAccessPayload,
 };
 
 fn refusal(id: String, error: ManagementError) -> WsReply {
@@ -176,4 +178,22 @@ pub(super) async fn handle_devices_reject(id: String, payload: &Value, env: &Han
             rejected: troupe_protocol::True,
         },
     )
+}
+
+/// `devices.set_access`: change an approved device's access. Its live sockets
+/// pick the new access up through the one-second live-state watchdog, which
+/// closes them with a reconnect (not revoked) close so they re-authenticate.
+pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return *reply,
+    };
+    let payload: DevicesSetAccessPayload = match parse_payload(&id, payload, "devices.set_access") {
+        Ok(payload) => payload,
+        Err(reply) => return *reply,
+    };
+    match set_device_access(&auth, &payload.device_id, wire_access(payload.access)) {
+        Ok(device) => ok_with_payload(id, &device),
+        Err(error) => refusal(id, error),
+    }
 }

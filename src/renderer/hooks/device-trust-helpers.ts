@@ -25,6 +25,9 @@ export const DEVICE_TRUST_COPY = {
   fullControlLabel: 'Full control',
   viewOnlyLabel: 'View only',
   thisDeviceBadge: 'This device',
+  changeAccessTitle: 'Change access',
+  changeToFullControl: 'Change to Full control',
+  changeToViewOnly: 'Change to View only',
   statePending: 'Pending approval',
   stateApproved: 'Approved',
   stateRevoked: 'Revoked',
@@ -79,6 +82,9 @@ export function classifyDeviceTrustError(
       code
     }
   }
+  if (code === 'REMOTE_POLICY_VIEW_ONLY') {
+    return { kind: 'not-allowed', message: DEVICE_TRUST_COPY.adminViewOnly, code }
+  }
   if (code === 'PAIRING_UNAVAILABLE') {
     return { kind: 'unavailable', message: DEVICE_TRUST_COPY.pairingUnavailable, code }
   }
@@ -117,6 +123,18 @@ export function formatDeviceAccess(access: DeviceAccess): string {
   return access === 'full-control'
     ? DEVICE_TRUST_COPY.fullControlLabel
     : DEVICE_TRUST_COPY.viewOnlyLabel
+}
+
+/** The access a "Change access" action switches an approved device to. */
+export function toggledDeviceAccess(access: DeviceAccess): DeviceAccess {
+  return access === 'full-control' ? 'view-only' : 'full-control'
+}
+
+/** Label of the "Change access" action for a device that currently has `access`. */
+export function formatChangeAccessAction(access: DeviceAccess): string {
+  return access === 'full-control'
+    ? DEVICE_TRUST_COPY.changeToViewOnly
+    : DEVICE_TRUST_COPY.changeToFullControl
 }
 
 export function formatDeviceState(state: DeviceDisplayState): string {

@@ -20,9 +20,11 @@ import {
   DEVICE_TRUST_COPY,
   type DeviceDisplayState,
   deviceDisplayState,
+  formatChangeAccessAction,
   formatDeviceAccess,
   formatDeviceLastSeen,
   formatDeviceState,
+  toggledDeviceAccess,
   useDeviceList
 } from '@/hooks/use-device-trust'
 import { useIsStandaloneServer } from '@/hooks/use-is-standalone-server'
@@ -81,7 +83,8 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
     clearActionError,
     approve,
     reject,
-    revoke
+    revoke,
+    setAccess
   } = useDeviceList({
     enabled: sectionVisible,
     remotePolicy: effectivePolicy,
@@ -234,6 +237,10 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                   const manualCode = manualCodes[device.id] ?? ''
                   const effectiveCode = (liveCode ?? manualCode).trim()
                   const rowError = actionError?.deviceId === device.id ? actionError.message : null
+                  const nextAccess = toggledDeviceAccess(device.access)
+                  // Administrator view-only policy blocks raising a device to full control.
+                  const accessChangeBlocked =
+                    nextAccess === 'full-control' && effectivePolicy === 'view-only'
 
                   return (
                     <li
@@ -298,6 +305,12 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                           </div>
                         ) : null}
 
+                        {state === 'approved' && accessChangeBlocked ? (
+                          <p className="text-xs leading-4 text-muted-foreground">
+                            {DEVICE_TRUST_COPY.adminViewOnly}
+                          </p>
+                        ) : null}
+
                         {rowError ? (
                           <p role="alert" className="text-xs text-destructive">
                             {rowError}
@@ -327,6 +340,17 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                               Reject
                             </Button>
                           </>
+                        ) : null}
+                        {state === 'approved' ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="secondary"
+                            disabled={isBusy || accessChangeBlocked}
+                            onClick={() => void setAccess(device.id, nextAccess)}
+                          >
+                            {formatChangeAccessAction(device.access)}
+                          </Button>
                         ) : null}
                         {state === 'approved' ? (
                           <Button

@@ -17,6 +17,11 @@ pub const DEVICE_APPROVAL_CODE_INVALID_CODE: &str = "DEVICE_APPROVAL_CODE_INVALI
 pub const DEVICE_APPROVAL_CODE_INVALID_MESSAGE: &str = "approval code does not match";
 pub const DEVICE_NOT_PENDING_CODE: &str = "DEVICE_NOT_PENDING";
 pub const DEVICE_NOT_PENDING_MESSAGE: &str = "device is not waiting for approval";
+pub const DEVICE_NOT_APPROVED_CODE: &str = "DEVICE_NOT_APPROVED";
+pub const DEVICE_NOT_APPROVED_MESSAGE: &str = "only an approved device can change access";
+/// Refusal for a full-control change while administrator policy caps remote
+/// access at view-only. The message is the policy's own admin text.
+pub const REMOTE_POLICY_VIEW_ONLY_CODE: &str = "REMOTE_POLICY_VIEW_ONLY";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_CODE: &str = "AUTH_UNAVAILABLE";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE: &str = "device registry unavailable";
 
@@ -208,6 +213,89 @@ pub(crate) fn approve_device_as_operator(
     drop(registry);
     log::info!("Remote device approved by the host-local operator");
     Ok(public)
+}
+
+/// Change the access of an approved, non-revoked device. Callers authorize
+/// with [`ensure_manager`] (or the host-local control proof) first. Full
+/// control is refused while administrator policy forces view-only.
+pub(crate) fn set_device_access(
+    auth: &RemoteAuth,
+    device_id: &str,
+    access: Access,
+) -> Result<DevicePublic, ManagementError> {
+    set_device_access_with_policy(auth, device_id, access, crate::web::host_policy::current())
+}
+
+pub(crate) fn set_device_access_with_policy(
+    auth: &RemoteAuth,
+    device_id: &str,
+    access: Access,
+    policy: crate::web::host_policy::RemotePolicy,
+) -> Result<DevicePublic, ManagementError> {
+    if matches!(access, Access::FullControl) && policy.forces_view_only() {
+        log::warn!("Remote device access change refused by administrator policy");
+        return Err(error(
+            REMOTE_POLICY_VIEW_ONLY_CODE,
+            crate::web::host_policy::ADMIN_VIEW_ONLY_MESSAGE,
+        ));
+    }
+    let unavailable = error(
+        DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+        DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+    );
+    let mut registry = auth.registry.write();
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    if current.revoked {
+        return Err(error(
+            super::principal::DEVICE_REVOKED_CODE,
+            super::principal::DEVICE_REVOKED_MESSAGE,
+        ));
+    }
+    if !matches!(current.approval, Approval::Approved) {
+        return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
+    }
+    if current.access != access {
+        registry.set_access(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+    }
+    let public = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .map(public_device)
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    drop(registry);
+    log::info!("Remote device access changed to {:?}", public.access);
+    Ok(public)
+}
+
+/// Close code for a signed socket whose device access changed: 1012 (service
+/// restart) makes clients reconnect, unlike the 4001 revoked close.
+pub const DEVICE_ACCESS_CHANGED_CLOSE_CODE: u16 = 1012;
+pub const DEVICE_ACCESS_CHANGED_REASON: &str = "DEVICE_ACCESS_CHANGED";
+
+/// Whether a socket that authenticated as an approved device with
+/// `authenticated_access` must reconnect because the live registry now holds
+/// a different access for it. Pending, rejected and revoked states are left
+/// to [`super::principal::device_socket_must_close`].
+pub(crate) fn device_access_changed(
+    auth: &RemoteAuth,
+    device_id: &str,
+    authenticated_access: &Access,
+    authenticated_approval: &Approval,
+) -> bool {
+    if !matches!(authenticated_approval, Approval::Approved) {
+        return false;
+    }
+    auth.device(device_id).is_some_and(|device| {
+        !device.revoked
+            && matches!(device.approval, Approval::Approved)
+            && &device.access != authenticated_access
+    })
 }
 
 pub(crate) fn reject_device(

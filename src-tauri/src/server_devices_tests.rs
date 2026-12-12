@@ -229,6 +229,7 @@ async fn start_control_server(state: AppState) -> (u16, tokio::task::JoinHandle<
         .route("/server/devices/approve", axum::routing::post(control_devices_approve))
         .route("/server/devices/reject", axum::routing::post(control_devices_reject))
         .route("/server/devices/revoke", axum::routing::post(control_devices_revoke))
+        .route("/server/devices/access", axum::routing::post(control_devices_access))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
         .await
@@ -501,6 +502,50 @@ async fn control_client_mac_is_single_use() {
             assert_eq!(reply["code"], "HOST_LOCAL_REQUIRED");
         }
     }
+    task.abort();
+}
+
+#[tokio::test]
+async fn control_access_route_requires_proof_and_changes_an_approved_device() {
+    use crate::server_devices_proof as proof;
+    let dir = tempfile::tempdir().unwrap();
+    let host = control_host(&dir);
+    crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "access-target",
+        "access-credential",
+        Approval::Approved,
+        Access::ViewOnly,
+    );
+    let (port, task) = start_control_server(host.state.clone()).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("http://127.0.0.1:{port}/server/devices/access");
+    let body = json!({"deviceId": "access-target", "access": "full-control"});
+
+    // The bearer-free request without the host-local proof is refused.
+    let refused = client.post(&url).json(&body).send().await.unwrap();
+    assert_eq!(refused.status().as_u16(), 403);
+    let refused: Value = refused.json().await.unwrap();
+    assert_eq!(refused["code"], "HOST_LOCAL_REQUIRED");
+    let auth = host.state.connections.remote_auth().unwrap();
+    assert_eq!(auth.device("access-target").unwrap().access, Access::ViewOnly);
+
+    let nonce = "ef".repeat(32);
+    let challenge: Value = client
+        .get(format!("http://127.0.0.1:{port}/server/devices"))
+        .header(proof::CLIENT_NONCE, &nonce)
+        .send().await.unwrap().json().await.unwrap();
+    let server = challenge["serverNonce"].as_str().unwrap();
+    let mac = proof::proof(CONTROL_CREDENTIAL, "troupe-control-client", server, &nonce);
+    let changed: Value = client.post(&url).json(&body)
+        .header(proof::CLIENT_NONCE, &nonce)
+        .header(proof::SERVER_NONCE, server)
+        .header(proof::CLIENT_PROOF, &mac)
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(changed["success"], true, "{changed}");
+    assert_eq!(changed["data"]["id"], "access-target");
+    assert_eq!(changed["data"]["access"], "full-control");
+    assert_eq!(auth.device("access-target").unwrap().access, Access::FullControl);
     task.abort();
 }
 

@@ -80,6 +80,22 @@ pub(super) async fn run_reader<St>(
                     device_close_queued = true;
                     continue;
                 }
+                let access_changed = conn.principal.as_ref()
+                    .and_then(|principal| principal.signed_device())
+                    .zip(conn.remote_auth.as_ref())
+                    .is_some_and(|((device_id, access, approval), auth)| crate::web::auth::devices::device_access_changed(auth, device_id, access, approval));
+                if access_changed {
+                    log::info!("Signed /ws socket closing so the device reconnects with its changed access");
+                    let close = Outbound::Close(axum::extract::ws::CloseFrame {
+                        code: crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE,
+                        reason: crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON.into(),
+                    });
+                    let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
+                    if queued != Ok(EnqueueOutcome::Enqueued) {
+                        break;
+                    }
+                    device_close_queued = true;
+                }
                 continue;
             }
             changed = routes.changed() => {

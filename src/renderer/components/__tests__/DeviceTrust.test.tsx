@@ -86,6 +86,9 @@ interface FakeTrustTransport extends Partial<AcpTransport> {
   revokeDevice: ReturnType<
     typeof vi.fn<(deviceId: string) => Promise<{ deviceId: string; revoked: true }>>
   >
+  setDeviceAccess: ReturnType<
+    typeof vi.fn<(deviceId: string, access: DeviceAccess) => Promise<DevicePublic>>
+  >
   getAuthenticatedDeviceId: ReturnType<typeof vi.fn<() => string | null>>
   getAuthenticatedDeviceAccess: ReturnType<typeof vi.fn<() => DeviceAccess | null>>
   cancelPendingDevice: ReturnType<typeof vi.fn<() => Promise<void>>>
@@ -133,6 +136,12 @@ function makeFakeTransport(
     revokeDevice: vi.fn(async (deviceId: string) => {
       currentList = currentList.map((d) => (d.id === deviceId ? { ...d, revoked: true } : d))
       return { deviceId, revoked: true as const }
+    }),
+    setDeviceAccess: vi.fn(async (deviceId: string, access: DeviceAccess) => {
+      currentList = currentList.map((d) => (d.id === deviceId ? { ...d, access } : d))
+      const updated = currentList.find((d) => d.id === deviceId)
+      if (!updated) throw new AcpTransportError('DEVICE_NOT_FOUND', 'device is not registered')
+      return updated
     }),
     getAuthenticatedDeviceId: vi.fn(() => currentDeviceId),
     getAuthenticatedDeviceAccess: vi.fn(() => currentDeviceAccess),
@@ -669,6 +678,79 @@ describe('Device trust UI (d8)', () => {
       render(<DevicesSection transport={writesOffTransport} />)
       expect(await screen.findByText('MacBook Pro')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Pair a device' })).toBeNull()
+    })
+
+    it('changes an approved device between View only and Full control with devices.set_access', async () => {
+      const { logFrontendError } = await import('@/lib/log-api')
+      const transport = makeFakeTransport([
+        APPROVED_LAPTOP,
+        APPROVED_TABLET,
+        REVOKED_DEVICE,
+        PENDING_PHONE
+      ])
+      render(<DevicesSection transport={transport} />)
+
+      const tabletRow = await screen.findByTestId(`device-row-${APPROVED_TABLET.id}`)
+      fireEvent.click(within(tabletRow).getByRole('button', { name: 'Change to Full control' }))
+      await waitFor(() =>
+        expect(transport.setDeviceAccess).toHaveBeenCalledWith('dev-approved-2', 'full-control')
+      )
+      expect(await within(tabletRow).findByText(/iPadOS · Full control/)).toBeInTheDocument()
+      expect(logFrontendError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: 'useDeviceList',
+          message: 'devices.set_access succeeded (access=full-control)'
+        })
+      )
+
+      const laptopRow = screen.getByTestId(`device-row-${APPROVED_LAPTOP.id}`)
+      fireEvent.click(within(laptopRow).getByRole('button', { name: 'Change to View only' }))
+      await waitFor(() =>
+        expect(transport.setDeviceAccess).toHaveBeenCalledWith('dev-approved-1', 'view-only')
+      )
+
+      // Revoked and pending rows have no access action.
+      const revokedRow = screen.getByTestId(`device-row-${REVOKED_DEVICE.id}`)
+      expect(within(revokedRow).queryByRole('button', { name: /Change to/ })).toBeNull()
+      const pendingRow = screen.getByTestId(`device-row-${PENDING_PHONE.id}`)
+      expect(within(pendingRow).queryByRole('button', { name: /Change to/ })).toBeNull()
+    })
+
+    it('disables raising a device to Full control with the admin text under a view-only policy', async () => {
+      remotePolicyRef.current = 'view-only'
+      const transport = makeFakeTransport([APPROVED_LAPTOP, APPROVED_TABLET])
+      render(<DevicesSection transport={transport} />)
+
+      const tabletRow = await screen.findByTestId(`device-row-${APPROVED_TABLET.id}`)
+      const raise = within(tabletRow).getByRole('button', { name: 'Change to Full control' })
+      expect(raise).toBeDisabled()
+      expect(
+        within(tabletRow).getByText('Limited to view-only by your administrator')
+      ).toBeInTheDocument()
+      fireEvent.click(raise)
+      expect(transport.setDeviceAccess).not.toHaveBeenCalled()
+
+      // Lowering a full-control device stays available.
+      const laptopRow = screen.getByTestId(`device-row-${APPROVED_LAPTOP.id}`)
+      const lower = within(laptopRow).getByRole('button', { name: 'Change to View only' })
+      expect(lower).toBeEnabled()
+      expect(within(laptopRow).queryByText('Limited to view-only by your administrator')).toBeNull()
+    })
+
+    it('shows the admin text when the host refuses full control by policy', async () => {
+      const transport = makeFakeTransport([APPROVED_TABLET])
+      transport.setDeviceAccess.mockRejectedValueOnce(
+        new AcpTransportError(
+          'REMOTE_POLICY_VIEW_ONLY',
+          'Limited to view-only by your administrator'
+        )
+      )
+      render(<DevicesSection transport={transport} />)
+      const tabletRow = await screen.findByTestId(`device-row-${APPROVED_TABLET.id}`)
+      fireEvent.click(within(tabletRow).getByRole('button', { name: 'Change to Full control' }))
+      expect(await within(tabletRow).findByRole('alert')).toHaveTextContent(
+        'Limited to view-only by your administrator'
+      )
     })
 
     it('shows visible error copy when approve, reject, or revoke fails', async () => {

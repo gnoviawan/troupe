@@ -931,6 +931,20 @@
       "required": ["deviceId", "revoked"],
       "type": "object"
     },
+    "DevicesSetAccessPayload": {
+      "additionalProperties": false,
+      "description": "`devices.set_access` request payload: change an approved device's access.\nThe reply is the updated [`DevicePublic`].",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/DeviceAccess"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "access"],
+      "type": "object"
+    },
     "EnsureGithubRepoReply": {
       "description": "`POST /projects/ensure-repo` response payload.",
       "properties": {
@@ -3176,6 +3190,7 @@
         "devices.revoke",
         "devices.approve",
         "devices.reject",
+        "devices.set_access",
         "authenticate_agent",
         "logout_agent",
         "delete_agent_session",

@@ -1484,6 +1484,20 @@
       "revoked": true
     }
   },
+  "devices.set_access": {
+    "id": "req-devices-set-access",
+    "ok": true,
+    "payload": {
+      "id": "device-approved",
+      "name": "Bob phone",
+      "platform": "ios",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "full-control",
+      "approval": "approved",
+      "revoked": false
+    }
+  },
   "devices.approve": {
     "id": "req-devices-approve",
     "ok": true,

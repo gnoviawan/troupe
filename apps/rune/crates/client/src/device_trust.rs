@@ -1,12 +1,13 @@
 //! Typed `/ws` request builders and reply/event decoders for device trust
 //! administration (`pairing.create`, `devices.list`, `devices.approve`,
-//! `devices.reject`, `devices.revoke`, and `device.*` live events).
+//! `devices.reject`, `devices.revoke`, `devices.set_access`, and `device.*` live events).
 
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DevicePairedEvent, DevicePublic, DeviceRevokedEvent,
     DevicesApprovePayload, DevicesListPayload, DevicesListReply, DevicesRejectPayload,
-    DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply, PairingCreatePayload,
+    DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply, DevicesSetAccessPayload,
+    PairingCreatePayload,
     PairingCreateReply, WsError, WsEvent, WsEventType, WsRequestType,
 };
 
@@ -89,6 +90,26 @@ pub fn devices_revoke_command(call: CallId, device_id: impl Into<String>) -> Com
     }
 }
 
+/// Build a typed `devices.set_access` `/ws` command.
+#[must_use]
+pub fn devices_set_access_command(
+    call: CallId,
+    device_id: impl Into<String>,
+    access: DeviceAccess,
+) -> Command {
+    let payload = serde_json::to_value(DevicesSetAccessPayload {
+        device_id: device_id.into(),
+        access,
+    })
+    .unwrap_or_else(|_| json!({}));
+    Command::Call {
+        call,
+        kind: WsRequestType::DevicesSetAccess,
+        payload,
+        ledgered: false,
+    }
+}
+
 fn bad_reply(what: &str, detail: impl std::fmt::Display) -> WsError {
     WsError {
         code: "bad_reply".into(),
@@ -139,6 +160,14 @@ pub fn decode_devices_revoke_reply(
 ) -> Result<DevicesRevokeReply, WsError> {
     let raw = result?.ok_or_else(|| bad_reply("devices.revoke", "missing payload"))?;
     serde_json::from_value(raw).map_err(|e| bad_reply("devices.revoke", e))
+}
+
+/// Decode a `devices.set_access` reply payload: the updated public device.
+pub fn decode_devices_set_access_reply(
+    result: Result<Option<Value>, WsError>,
+) -> Result<DevicePublic, WsError> {
+    let raw = result?.ok_or_else(|| bad_reply("devices.set_access", "missing payload"))?;
+    serde_json::from_value(raw).map_err(|e| bad_reply("devices.set_access", e))
 }
 
 /// Live host-level device-trust events delivered over `/ws`.

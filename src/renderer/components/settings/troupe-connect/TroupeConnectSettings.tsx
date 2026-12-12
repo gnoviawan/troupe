@@ -2,19 +2,24 @@ import { useEffect, useState } from 'react'
 import { Monitor, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
+import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import { buildGithubOAuthStartUrl } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
+import { useRemoteStatus } from '@/stores/remote-status-store'
 import { SettingsDisclosure } from '../SettingsDisclosure'
 import { SettingsCard, SettingsGroup } from '../SettingsGroup'
 import { SettingsSection, useSettingsSectionVisible } from '../SettingsLayout'
 import { SettingsNotice } from '../SettingsNotice'
 import { SettingsSwitchRow } from '../SettingsSwitchRow'
 import {
+  CONNECT_VIEW_ONLY_NOTICE,
   humanFleetStatus,
   planSummaryLabel,
+  showConnectViewOnlyNotice,
   TROUPE_CONNECT_ANCHORS,
   TROUPE_CONNECT_PAGE_ID
 } from './troupe-connect-copy'
@@ -52,6 +57,14 @@ export function TroupeConnectSettings(): React.JSX.Element {
   const [tokenDraft, setTokenDraft] = useState('')
   const [devLoginDraft, setDevLoginDraft] = useState('gnoviawan')
   const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({})
+  // Same write sources as Paired devices: the desktop host's remote status
+  // ("Allow full control"), or the connected server's capability on web.
+  const isDesktop = isTauriContext()
+  const remoteStatus = useRemoteStatus()
+  const serverPolicy = useServerRemotePolicy()
+  const serverAdmitsWrites = useServerAdmitsRemoteWrites()
+  const remotePolicy = isDesktop ? (remoteStatus?.remotePolicy ?? 'unresolved') : serverPolicy
+  const remoteWritesAllowed = isDesktop ? Boolean(remoteStatus?.allowWrites) : serverAdmitsWrites
 
   useEffect(() => {
     if (visible) {
@@ -287,6 +300,16 @@ export function TroupeConnectSettings(): React.JSX.Element {
               }}
             />
           </SettingsCard>
+          {showConnectViewOnlyNotice(isLinked, remotePolicy, remoteWritesAllowed) && (
+            <SettingsNotice tone="warning" data-testid="troupe-connect-view-only-notice">
+              <div className="flex flex-col gap-1">
+                <span className="font-medium text-foreground">
+                  {CONNECT_VIEW_ONLY_NOTICE.title}
+                </span>
+                <span>{CONNECT_VIEW_ONLY_NOTICE.body}</span>
+              </div>
+            </SettingsNotice>
+          )}
         </SettingsGroup>
       )}
 

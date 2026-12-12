@@ -407,3 +407,17 @@ fn pairing_lifetime_follows_the_host_clock_within_one_lifetime() {
     assert_eq!(pairing_lifetime_ms(50_000, 100_000), PAIRING_TTL_MS);
     assert_eq!(pairing_lifetime_ms(900_000, 100_000), PAIRING_TTL_MS);
 }
+
+#[test]
+fn change_access_action_toggles_labels_and_respects_view_only_policy() {
+    assert_eq!(toggled_device_access(DeviceAccess::ViewOnly), DeviceAccess::FullControl);
+    assert_eq!(toggled_device_access(DeviceAccess::FullControl), DeviceAccess::ViewOnly);
+    assert_eq!(format_change_access_action(DeviceAccess::ViewOnly), "Change to Full control");
+    assert_eq!(format_change_access_action(DeviceAccess::FullControl), "Change to View only");
+    assert!(access_change_blocked(DeviceAccess::ViewOnly, RemotePolicy::ViewOnly));
+    assert!(!access_change_blocked(DeviceAccess::FullControl, RemotePolicy::ViewOnly));
+    assert!(!access_change_blocked(DeviceAccess::ViewOnly, RemotePolicy::Unrestricted));
+    let refused = classify_error(Some("REMOTE_POLICY_VIEW_ONLY"), ErrorScope::Action);
+    assert_eq!(refused.kind, DeviceTrustErrorKind::NotAllowed);
+    assert_eq!(refused.message, "Limited to view-only by your administrator");
+}

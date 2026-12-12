@@ -447,6 +447,7 @@ pub fn router(
         r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
         r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
         r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
+        r = r.route("/server/devices/access", post(crate::server_devices::control_devices_access));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));
@@ -726,6 +727,7 @@ pub fn router_with_static(
         r = r.route("/server/devices/approve", post(crate::server_devices::control_devices_approve));
         r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
         r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
+        r = r.route("/server/devices/access", post(crate::server_devices::control_devices_access));
         r = r.route("/server/tunnel", post(server_tunnel_post));
         r = r.route("/server/tunnel/status", post(server_tunnel_status));
         r = r.route("/server/tunnel/share", post(server_tunnel_share));

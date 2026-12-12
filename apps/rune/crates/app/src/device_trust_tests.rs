@@ -1947,3 +1947,88 @@ fn picking_the_selected_access_again_keeps_the_code() {
     tap(&mut rt, "device-trust-access-view-only");
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1);
 }
+
+fn approved_device(id: &str, name: &str, access: &str, now_ms: u64) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "platform": "iOS",
+        "firstSeen": now_ms - 600_000,
+        "lastSeen": now_ms - 180_000,
+        "access": access,
+        "approval": "approved",
+        "revoked": false
+    })
+}
+
+fn desktop_about_with_policy(policy: &str) -> Runtime<State> {
+    let mut s = loaded();
+    s.device_trust.now_ms_override = Some(1_700_000_000_000);
+    s.first_run.remote_policy = Some(policy.into());
+    s.first_run.config = Some(host_config());
+    s.about.host_allows_writes = true;
+    open_about_runtime(s)
+}
+
+#[test]
+fn change_access_sends_devices_set_access_both_ways_and_refreshes() {
+    let mut rt = desktop_about();
+    let now_ms = 1_700_000_000_000_u64;
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(
+        &mut rt,
+        list_call,
+        json!([
+            approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms),
+            approved_device("dev-full", "Studio iPad", "full-control", now_ms),
+        ]),
+    );
+    assert!(shows(&rt, "Change to Full control"));
+    assert!(shows(&rt, "Change to View only"));
+
+    tap(&mut rt, "device-access-dev-viewer");
+    let (call, payload) =
+        last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
+    assert_eq!(payload, json!({ "deviceId": "dev-viewer", "access": "full-control" }));
+    let lists_before = calls_of(&rt, WsRequestType::DevicesList).len();
+    reply_ok(&mut rt, call, approved_device("dev-viewer", "Pocket Phone", "full-control", now_ms));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), lists_before + 1, "list refreshes");
+
+    tap(&mut rt, "device-access-dev-full");
+    let (_, payload) =
+        last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
+    assert_eq!(payload, json!({ "deviceId": "dev-full", "access": "view-only" }));
+}
+
+#[test]
+fn change_access_to_full_control_is_disabled_with_admin_text_under_view_only_policy() {
+    let mut rt = desktop_about_with_policy("view-only");
+    let now_ms = 1_700_000_000_000_u64;
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(
+        &mut rt,
+        list_call,
+        json!([
+            approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms),
+            approved_device("dev-full", "Studio iPad", "full-control", now_ms),
+        ]),
+    );
+    assert!(present(&rt, "device-access-admin-dev-viewer"));
+    assert!(!present(&rt, "device-access-admin-dev-full"));
+    assert!(shows(&rt, "Limited to view-only by your administrator"));
+    tap(&mut rt, "device-access-dev-viewer");
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+    // The state guard refuses too, whatever the view does.
+    rt.update_if(|s, _| {
+        s.set_device_access("dev-viewer", DeviceAccess::FullControl);
+        true
+    });
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
+
+    // Lowering a full-control device stays available.
+    tap(&mut rt, "device-access-dev-full");
+    let (call, payload) =
+        last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
+    assert_eq!(payload, json!({ "deviceId": "dev-full", "access": "view-only" }));
+    reply_err(&mut rt, call, "REMOTE_POLICY_VIEW_ONLY", "Limited to view-only by your administrator");
+}

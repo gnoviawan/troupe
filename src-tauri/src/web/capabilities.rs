@@ -426,6 +426,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.revoke"
         | "devices.approve"
         | "devices.reject"
+        | "devices.set_access"
         | "connect.status"
         | "ping"
         | "subscribe"

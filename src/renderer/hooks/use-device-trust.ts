@@ -25,11 +25,13 @@ export {
   type DeviceDisplayState,
   type DeviceTrustErrorKind,
   deviceDisplayState,
+  formatChangeAccessAction,
   formatDeviceAccess,
   formatDeviceLastSeen,
   formatDeviceState,
   formatPairingCountdown,
-  sortDevices
+  sortDevices,
+  toggledDeviceAccess
 } from './device-trust-helpers'
 
 export interface UseDevicePairingOptions {
@@ -403,6 +405,8 @@ export interface DeviceListState {
   approve: (deviceId: string, approvalCode: string, access: DeviceAccess) => Promise<boolean>
   reject: (deviceId: string) => Promise<boolean>
   revoke: (deviceId: string) => Promise<boolean>
+  /** Change an approved device's access. Full control is refused under a view-only policy. */
+  setAccess: (deviceId: string, access: DeviceAccess) => Promise<boolean>
 }
 
 export function useDeviceList({
@@ -622,6 +626,20 @@ export function useDeviceList({
     [remotePolicy, getTransport, runAction]
   )
 
+  const setAccess = useCallback(
+    async (deviceId: string, access: DeviceAccess): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
+      if (access === 'full-control' && remotePolicy === 'view-only') return false
+      const transport = getTransport()
+      if (typeof transport.setDeviceAccess !== 'function') return false
+      const setDeviceAccess = transport.setDeviceAccess.bind(transport)
+      return runAction(deviceId, 'devices.set_access', ` (access=${access})`, () =>
+        setDeviceAccess(deviceId, access)
+      )
+    },
+    [remotePolicy, getTransport, runAction]
+  )
+
   const resolvedTransport = getTransport()
   const currentDeviceId = resolvedTransport.getAuthenticatedDeviceId?.() ?? null
   const currentDeviceAccess = resolvedTransport.getAuthenticatedDeviceAccess?.() ?? null
@@ -645,7 +663,8 @@ export function useDeviceList({
     clearActionError,
     approve,
     reject,
-    revoke
+    revoke,
+    setAccess
   }
 }
 

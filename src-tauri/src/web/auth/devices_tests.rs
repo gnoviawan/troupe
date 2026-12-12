@@ -210,3 +210,83 @@ fn manager_permission_matrix_uses_live_registry_state() {
         DEVICE_MANAGEMENT_FORBIDDEN_CODE
     );
 }
+
+#[test]
+fn set_access_switches_an_approved_device_both_ways_and_persists() {
+    use crate::web::host_policy::RemotePolicy;
+    let (dir, auth) = auth_with(vec![device("device-access", Access::ViewOnly, Approval::Approved, None)]);
+    let upgraded =
+        set_device_access_with_policy(&auth, "device-access", Access::FullControl, RemotePolicy::Unrestricted).unwrap();
+    assert_eq!(upgraded.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    assert_eq!(upgraded.approval, troupe_protocol::ws::DeviceApproval::Approved);
+    assert_eq!(assert_memory_matches_disk(&auth, &dir, "device-access").access, Access::FullControl);
+    let downgraded =
+        set_device_access_with_policy(&auth, "device-access", Access::ViewOnly, RemotePolicy::Unrestricted).unwrap();
+    assert_eq!(downgraded.access, troupe_protocol::ws::DeviceAccess::ViewOnly);
+    let memory = assert_memory_matches_disk(&auth, &dir, "device-access");
+    assert_eq!(memory.access, Access::ViewOnly);
+    assert_eq!(memory.approval, Approval::Approved);
+    assert!(!memory.revoked);
+}
+
+#[test]
+fn set_access_refuses_pending_rejected_revoked_and_unknown_devices() {
+    use crate::web::host_policy::RemotePolicy;
+    let mut revoked = device("device-revoked", Access::ViewOnly, Approval::Approved, None);
+    revoked.revoked = true;
+    let (_dir, auth) = auth_with(vec![
+        device("device-pending", Access::ViewOnly, Approval::Pending, Some("123456")),
+        device("device-rejected", Access::ViewOnly, Approval::Rejected, None),
+        revoked,
+    ]);
+    let refuse = |id: &str| {
+        set_device_access_with_policy(&auth, id, Access::FullControl, RemotePolicy::Unrestricted)
+            .unwrap_err()
+            .code
+    };
+    assert_eq!(refuse("device-pending"), DEVICE_NOT_APPROVED_CODE);
+    assert_eq!(refuse("device-rejected"), DEVICE_NOT_APPROVED_CODE);
+    assert_eq!(refuse("device-revoked"), crate::web::auth::principal::DEVICE_REVOKED_CODE);
+    assert_eq!(refuse("device-missing"), DEVICE_NOT_FOUND_CODE);
+    assert_eq!(auth.device("device-pending").unwrap().access, Access::ViewOnly);
+    assert_eq!(auth.device("device-rejected").unwrap().access, Access::ViewOnly);
+    assert_eq!(auth.device("device-revoked").unwrap().access, Access::ViewOnly);
+}
+
+#[test]
+fn set_access_refuses_full_control_under_view_only_policy_but_allows_view_only() {
+    use crate::web::host_policy::{RemotePolicy, ADMIN_VIEW_ONLY_MESSAGE};
+    let (_dir, auth) = auth_with(vec![
+        device("device-capped", Access::ViewOnly, Approval::Approved, None),
+        device("device-full", Access::FullControl, Approval::Approved, None),
+    ]);
+    for policy in [RemotePolicy::ViewOnly, RemotePolicy::Off] {
+        let refused =
+            set_device_access_with_policy(&auth, "device-capped", Access::FullControl, policy).unwrap_err();
+        assert_eq!(refused.code, REMOTE_POLICY_VIEW_ONLY_CODE);
+        assert_eq!(refused.message, ADMIN_VIEW_ONLY_MESSAGE);
+    }
+    assert_eq!(auth.device("device-capped").unwrap().access, Access::ViewOnly);
+    let lowered =
+        set_device_access_with_policy(&auth, "device-full", Access::ViewOnly, RemotePolicy::ViewOnly).unwrap();
+    assert_eq!(lowered.access, troupe_protocol::ws::DeviceAccess::ViewOnly);
+}
+
+#[test]
+fn access_change_marks_live_approved_sockets_for_reconnect_only() {
+    use crate::web::host_policy::RemotePolicy;
+    let (_dir, auth) = auth_with(vec![
+        device("device-live", Access::ViewOnly, Approval::Approved, None),
+        device("device-waiting", Access::ViewOnly, Approval::Pending, Some("123456")),
+    ]);
+    // Unchanged access: the socket stays.
+    assert!(!device_access_changed(&auth, "device-live", &Access::ViewOnly, &Approval::Approved));
+    set_device_access_with_policy(&auth, "device-live", Access::FullControl, RemotePolicy::Unrestricted).unwrap();
+    // A socket that authenticated as view-only must reconnect to gain full control.
+    assert!(device_access_changed(&auth, "device-live", &Access::ViewOnly, &Approval::Approved));
+    assert!(!device_access_changed(&auth, "device-live", &Access::FullControl, &Approval::Approved));
+    // Pending sockets and unknown devices are left to the approval watchdog.
+    assert!(!device_access_changed(&auth, "device-waiting", &Access::FullControl, &Approval::Pending));
+    assert!(!device_access_changed(&auth, "device-missing", &Access::FullControl, &Approval::Approved));
+    assert_ne!(DEVICE_ACCESS_CHANGED_CLOSE_CODE, 4001);
+}
