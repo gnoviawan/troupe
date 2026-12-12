@@ -351,7 +351,8 @@ fn a_save_held_for_the_project_left_writes_its_own_text_while_the_visible_projec
         s.editor_host.writes,
         [("/p/lib/a.md".to_owned(), "ab".to_owned(), expected.clone()), ("/p/lib/b.md".to_owned(), "ab".to_owned(), expected)]
     );
-    assert_eq!(s.editors.docs.docs.get(SRC_A).map(|d| d.editor.text()).as_deref(), Some("a"), "project B's buffer is its own");
+    assert_eq!(s.editors.docs.docs.get("/p/lib/a.md").map(|d| d.editor.text()).as_deref(), Some("a"), "project B's buffer is its own, at the path it moved to");
+    assert!(!s.editors.docs.docs.contains_key(SRC_A), "the old path's buffer moved");
 }
 
 #[test]
