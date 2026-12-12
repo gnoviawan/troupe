@@ -4269,5 +4269,88 @@ describe('ConnectedTerminal', () => {
       await act(async () => {})
       expect(container.textContent).not.toContain('server restarted — session ended')
     })
+
+    it('marks the terminal disconnected and shows Session Interrupted when the shell exits (#2621)', async () => {
+      mockTerminalStoreState.setTerminalHealthStatus.mockReset()
+      mockTerminalStoreState.terminals = [
+        { id: 'store-term-1', ptyId: 'terminal-123', healthStatus: 'running' }
+      ]
+      mockTerminalStoreState.setTerminalHealthStatus.mockImplementation(
+        (id: string, status: string) => {
+          mockTerminalStoreState.terminals = mockTerminalStoreState.terminals.map((term) =>
+            term.id === id ? { ...term, healthStatus: status } : term
+          )
+        }
+      )
+
+      const { container, rerender } = render(
+        <ConnectedTerminal
+          terminalId="terminal-123"
+          storeTerminalId="store-term-1"
+          autoSpawn={false}
+        />
+      )
+
+      await vi.waitFor(() => {
+        expect(_capturedExitCallback).toBeTruthy()
+      })
+      expect(container.textContent).not.toContain('Session Interrupted')
+
+      await act(async () => {
+        _capturedExitCallback?.('terminal-123', 1)
+      })
+
+      expect(mockTerminalStoreState.setTerminalHealthStatus).toHaveBeenCalledWith(
+        'store-term-1',
+        'disconnected'
+      )
+
+      // Force a re-render past React.memo because the store mock has no Zustand subscription.
+      await act(async () => {
+        rerender(
+          <ConnectedTerminal
+            terminalId="terminal-123"
+            storeTerminalId="store-term-1"
+            autoSpawn={false}
+            className="after-exit"
+          />
+        )
+      })
+
+      expect(container.textContent).toContain('Session Interrupted')
+      expect(container.textContent).toContain('Reconnect Session')
+
+      vi.mocked(terminalApi).spawn.mockResolvedValueOnce({
+        success: true,
+        data: {
+          id: 'terminal-fresh-2621',
+          shell: 'bash',
+          cwd: '/home/user',
+          claim: 'fresh-lease-after-exit'
+        }
+      })
+
+      const reconnectButton = Array.from(container.querySelectorAll('button')).find((button) =>
+        (button.textContent ?? '').includes('Reconnect Session')
+      )
+      expect(reconnectButton).toBeTruthy()
+      await act(async () => {
+        reconnectButton?.click()
+      })
+
+      await vi.waitFor(() => expect(vi.mocked(terminalApi).spawn).toHaveBeenCalledTimes(1))
+      expect(mockTerminalStoreState.restartTerminal).not.toHaveBeenCalled()
+      expect(mockTerminalStoreState.setTerminalPtyId).toHaveBeenCalledWith(
+        'store-term-1',
+        'terminal-fresh-2621'
+      )
+      expect(mockTerminalStoreState.setTerminalHealthStatus).toHaveBeenCalledWith(
+        'store-term-1',
+        'running'
+      )
+
+      mockTerminalStoreState.terminals = []
+      mockTerminalStoreState.setTerminalHealthStatus.mockReset()
+    })
   })
 })
