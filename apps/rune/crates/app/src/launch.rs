@@ -703,10 +703,25 @@ impl State {
         let late: Vec<u64> =
             self.composer.launch_holds.iter().filter(|(_, h)| now - h.since >= LAUNCH_HOLD_TIMEOUT_S).map(|(r, _)| *r).collect();
         for request in late {
-            log::warn!("[launch] the launcher's picks did not settle in time; sending the first prompt");
-            self.launch_hold_released(request);
+            log::warn!("[launch] the launcher's picks did not settle in time");
+            self.launch_hold_timed_out(request, now);
         }
         self.composer.launch_holds.values().map(|h| h.since + LAUNCH_HOLD_TIMEOUT_S).reduce(f64::min)
+    }
+
+    /// A hold that timed out while its agent's saved picks were still being read: the launcher's
+    /// own picks are applied over no saved record, so a read that never lands does not drop them
+    /// (its first prompt then goes). The hold's clock restarts so the sets can settle; if they
+    /// never do, its prompt goes at the next timeout. With nothing held, the prompt goes at once.
+    fn launch_hold_timed_out(&mut self, request: u64, now: f64) {
+        let Some(awaiting) = self.composer.launch_holds.get_mut(&request).and_then(|h| h.awaiting.take()) else {
+            return self.launch_hold_released(request);
+        };
+        if let Some(hold) = self.composer.launch_holds.get_mut(&request) {
+            hold.since = now;
+        }
+        log::warn!("[launch] the agent's saved picks did not land; the launcher's own picks apply");
+        self.apply_launch_picks(request, &awaiting.config_id, awaiting.pending);
     }
 
     /// Whether `request` is a launch hold's.

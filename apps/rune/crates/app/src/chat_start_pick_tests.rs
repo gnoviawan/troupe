@@ -8,6 +8,7 @@ use model::prefs::Worktree;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
+use ui::composer::agent_menu::SwitchAct;
 use ui::composer::view::{Foot, Mode, Workspace, WorkspaceAct};
 
 use crate::State;
@@ -551,19 +552,21 @@ fn last_selected_writes(s: &State) -> Vec<Value> {
         .collect()
 }
 
-/// `replaceEmptyChat` (`rememberNewChatAgent`): an empty chat that starts again on another
-/// agent makes it the agent new chats start on; starting again on its own agent does not.
+/// `replaceEmptyChat` (`rememberNewChatAgent`): an empty chat that picks another agent remembers
+/// it at the pick, and starting again on its own agent does not.
 #[test]
 fn an_empty_chat_moved_to_another_agent_remembers_it() {
     let mut s = empty_chat("/w/alpha");
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
-    s.acp_step(model::acp::Event::ArmAgentSwitch("chat-1".into(), "cfg-b".into(), 0));
+    let mut tx = rune::Tx::default();
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered before any send");
     send(&mut s);
     assert_eq!(calls(&s, WsRequestType::SpawnAgent)[0]["config"]["configId"], "cfg-b", "it starts again on the armed agent");
     assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
     assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
-    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "and it is saved");
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the send does not remember it twice");
 
     let mut same = empty_chat("/w/alpha");
     same.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
@@ -572,19 +575,90 @@ fn an_empty_chat_moved_to_another_agent_remembers_it() {
 }
 
 /// An empty chat switched to another agent and sent where it already runs: the switch runs in
-/// place, and the agent is remembered all the same, as React moves the chat at the pick
+/// place, and the agent is remembered at the pick, as React moves the chat then
 /// (`replaceEmptyChat`). A plain send in place remembers nothing.
 #[test]
 fn an_empty_chat_switched_in_place_remembers_its_new_agent() {
     let mut s = empty_chat("/w/alpha");
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
-    s.acp_step(model::acp::Event::ArmAgentSwitch("chat-1".into(), "cfg-b".into(), 0));
+    let mut tx = rune::Tx::default();
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered");
     send(&mut s);
     assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
     assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
-    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "and it is saved");
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the send does not remember it twice");
 
     let mut plain = empty_chat("/w/alpha");
     send(&mut plain);
     assert!(last_selected_writes(&plain).is_empty(), "a send with no switch remembers nothing");
+}
+
+/// A chat with a transcript that switches agents keeps the new-chat agent alone: React arms the
+/// switch and only an empty chat moves to it (`replaceEmptyChat`).
+#[test]
+fn a_started_chat_switching_agents_remembers_nothing() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    let message = serde_json::from_value(json!({
+        "id": "u", "role": "user", "blocks": [{ "type": "text", "text": "Fix the build" }],
+        "streaming": false, "timestamp": 1.0, "seq": 1,
+    }))
+    .expect("message");
+    s.chat.acp.messages.insert("chat-1".into(), vec![message]);
+    let mut tx = rune::Tx::default();
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
+    assert!(last_selected_writes(&s).is_empty(), "a started chat does not change the new-chat agent");
+}
+
+/// An undone pick must not stay remembered: an empty chat that returns to its own agent after
+/// arming another remembers that agent, as React's `replaceEmptyChat` does at the same pick.
+#[test]
+fn an_empty_chat_that_cancels_its_switch_remembers_its_own_agent() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.composer.picked = Some("cfg".into());
+    let mut tx = rune::Tx::default();
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered");
+
+    s.composer_switch(&host(), SwitchAct::Cancel, &mut tx);
+    assert_eq!(
+        last_selected_writes(&s),
+        [json!({ "agentId": "cfg-b", "mode": "acp" }), json!({ "agentId": "cfg", "mode": "acp" })],
+        "the cancelled pick returns the new-chat agent to the chat's own"
+    );
+}
+
+/// Picking the chat's own agent again after arming another is the same undone pick.
+#[test]
+fn picking_its_own_agent_again_remembers_that_agent() {
+    let mut s = empty_chat("/w/alpha");
+    s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
+    s.composer.picked = Some("cfg".into());
+    let mut tx = rune::Tx::default();
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
+    s.composer_switch(&host(), SwitchAct::Agent("cfg".into()), &mut tx);
+    assert_eq!(
+        last_selected_writes(&s),
+        [json!({ "agentId": "cfg-b", "mode": "acp" }), json!({ "agentId": "cfg", "mode": "acp" })],
+        "picking the chat's own agent again is remembered"
+    );
+}
+
+/// The arm lands before the composer's agent list loads: the pick is written all the same, since
+/// React always remembers it.
+#[test]
+fn arming_another_agent_remembers_it_before_the_agent_list_loads() {
+    let mut s = empty_chat("/w/alpha");
+    // The model has the reply to a reload; the composer's list is still its older one.
+    let cfg = |id: &str, name: &str| serde_json::json!({ "id": id, "name": name, "command": format!("{id}-acp") });
+    s.acp_step(model::acp::Event::AgentConfigsChanged(vec![
+        cfg("cfg", "A").as_object().cloned().expect("object"),
+        cfg("cfg-b", "B").as_object().cloned().expect("object"),
+    ]));
+    assert!(s.composer.agents.iter().all(|agent| agent.id != "cfg-b"), "the composer's list has not caught up");
+    let mut tx = rune::Tx::default();
+    s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
+    assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered anyway");
 }

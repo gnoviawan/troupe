@@ -51,6 +51,30 @@ fn a_project_launcher_selects_its_agent_once_the_project_has_a_folder() {
     assert_eq!(selected(&s), Some("cfg-b"), "with a folder, the launcher's agent is selected");
 }
 
+/// #2770: the poll selects the launcher's shown agent only when it changes. An unchanged shown
+/// agent is not selected again, so a selection another feature made stands (React's effect runs
+/// on its deps, not on every render).
+#[test]
+fn the_launchers_selected_agent_follows_a_new_pick_and_is_not_re_selected_otherwise() {
+    let mut s = folderless_alpha();
+    s.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
+    set_alpha_folder(&mut s, Some("/w/alpha"));
+    s.launcher_warm();
+    assert_eq!(selected(&s), Some("cfg-b"), "the saved pick is selected");
+
+    // Another part of the app selects a different agent: the poll leaves it alone.
+    s.select_agent(Some("cfg-a".into()));
+    s.launcher_warm();
+    assert_eq!(selected(&s), Some("cfg-a"), "an unchanged shown agent is not selected again");
+
+    // A new pick changes the shown agent, so the next poll selects it.
+    s.composer.picked = Some("cfg-a".into());
+    s.launcher_warm();
+    s.composer.picked = Some("cfg-b".into());
+    s.launcher_warm();
+    assert_eq!(selected(&s), Some("cfg-b"), "a new pick is selected on the next warm");
+}
+
 /// The selector's setup saves the agent list optimistically. Done before the host's
 /// `acp/agents` reply, that must not count as the list's first read, or the reply would not
 /// select the saved agent.

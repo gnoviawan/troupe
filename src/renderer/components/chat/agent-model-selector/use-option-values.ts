@@ -1,3 +1,4 @@
+import type { IpcResult } from '@shared/types/ipc.types'
 import type { PersistedRejectedOptionValues } from '@shared/types/persistence.types'
 import { PersistenceKeys } from '@shared/types/persistence.types'
 import { useEffect, useState } from 'react'
@@ -95,10 +96,6 @@ async function saveQueuedRejections(key: string): Promise<void> {
     })
     return
   }
-  // Refusals that arrived while this save was on the wire are next in the
-  // chain. A failed read or write above is not retried here: it waits for the
-  // next refusal or the panel's effect read.
-  if (queuedRejections.get(key)?.length) flushRejections(key)
 }
 
 function persistRejection(agentConfigId: string, optionId: string, value: string): void {
@@ -170,12 +167,19 @@ export function useRejectedOptionValues(
     let cancelled = false
     void (async () => {
       const key = PersistenceKeys.agentRejectedOptionValues(agentConfigId)
-      const result = await persistenceApi.read<PersistedRejectedOptionValues>(key)
+      let result: IpcResult<PersistedRejectedOptionValues> | null = null
+      try {
+        result = await persistenceApi.read<PersistedRejectedOptionValues>(key)
+      } catch {
+        // A throw is a failed read, not an unhandled rejection.
+        result = null
+      }
       if (cancelled) return
-      // A refusal whose save read failed merges into the record now that this
-      // read succeeded (#2764).
+      if (!result?.success) return
+      // A refusal whose save read failed merges into the record now that this read
+      // succeeded (#2764).
       flushRejections(key)
-      if (!result.success || !result.data) return
+      if (!result.data) return
       // Drop entries for options the agent no longer advertises.
       const advertised = new Set(genericOptions.map((o) => o.id))
       const flat: Record<string, true> = {}

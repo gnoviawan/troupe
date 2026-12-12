@@ -15,7 +15,6 @@ use ui::composer::view::Place;
 
 use crate::State;
 use crate::composer::Host;
-use crate::controls::SavedPicks;
 
 /// The agent a composer's selector shows and the options it advertises.
 pub(crate) struct SelectorCtx {
@@ -143,7 +142,7 @@ impl State {
     }
 
     /// The working folder whose prepared session a launcher pick reads.
-    fn selector_cwd(&self, host: &Host) -> String {
+    pub(crate) fn selector_cwd(&self, host: &Host) -> String {
         match host {
             Host::Launcher(project) => {
                 self.projects.store.projects.iter().find(|p| &p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
@@ -239,7 +238,7 @@ impl State {
     }
 
     /// A config's last advertised options (`agentOptionsCache`).
-    fn cached_options(&self, config_id: &str) -> (Vec<Value>, Option<Value>) {
+    pub(crate) fn cached_options(&self, config_id: &str) -> (Vec<Value>, Option<Value>) {
         let cache = self.chat.acp.agent_options_cache.get(config_id);
         let options = cache.and_then(|c| c.get("configOptions")).and_then(Value::as_array).cloned().unwrap_or_default();
         let models = cache.and_then(|c| c.get("models")).filter(|v| !v.is_null()).cloned();
@@ -279,7 +278,7 @@ impl State {
     /// Options known for a config without a live chat: warm session, cache, then saved catalog.
     /// The warm session's own list comes first and whole (`draftSession?.configOptions ??
     /// cachedOptions`): effort and the other options live there, not in the saved catalog.
-    fn known_options(&self, config_id: &str, cwd: &str) -> (Vec<Value>, Option<Value>) {
+    pub(crate) fn known_options(&self, config_id: &str, cwd: &str) -> (Vec<Value>, Option<Value>) {
         let acp = &self.chat.acp;
         let prepared = (!cwd.is_empty())
             .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(config_id, cwd)))
@@ -300,12 +299,6 @@ impl State {
             Some(catalog) => (vec![option_of(&catalog)], None),
             None => (Vec::new(), None),
         }
-    }
-
-    fn saved_model_values(&self, config_id: &str, model_id: &str) -> Option<BTreeMap<String, String>> {
-        let Some(SavedPicks::Read(saved)) = self.chat.saved_picks.get(config_id) else { return None };
-        let values = saved.get("modelValues")?.get(model_id)?.as_object()?;
-        Some(values.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
     }
 
     /// The launcher agent's model-list state (`useLauncherSelectorSource`'s `modelStatus`, from
@@ -357,7 +350,6 @@ impl State {
             .as_deref()
             .filter(|v| !sel::same_config(Some(v), ctx.effective()) && !sel::same_config(Some(v), ctx.current.as_deref()));
         let known = |id: &str| sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &ctx.cwd, id);
-        let saved = |cfg: &str, model: &str| self.saved_model_values(cfg, model);
         let cached = |id: &str| self.cached_options(id).0;
         let favorites = self.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
@@ -387,7 +379,6 @@ impl State {
                 reserve_more_tab: false,
                 update_agent_ids: &updates,
                 known_catalog: &known,
-                saved_model_values: &saved,
                 cached_options_of: &cached,
             },
         )

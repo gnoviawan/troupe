@@ -199,7 +199,6 @@ fn project_panel_search_and_more() {
         reserve_more_tab: false,
         update_agent_ids: &updates,
         known_catalog: &|id| (id == "acp-registry:codex-acp").then(|| codex_cat.clone()),
-        saved_model_values: &|_, _| None,
         cached_options_of: &|_| Vec::new(),
     });
     assert_eq!(search_announcement(&proj, 0).as_deref(), Some("Enter picks GPT-5 · Codex"), "the highlighted hit names its agent");
@@ -239,7 +238,6 @@ fn project_panel_search_and_more() {
         reserve_more_tab: false,
         update_agent_ids: &updates,
         known_catalog: &|_| None,
-        saved_model_values: &|_, _| None,
         cached_options_of: &|_| Vec::new(),
     });
     assert_eq!(search_announcement(&proj_more, 0), None, "only a search announces");

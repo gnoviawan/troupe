@@ -92,7 +92,6 @@ fn the_panel_opens_with_the_agents_saved_refusals_and_a_refused_current_value_di
     assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), true)], "the current one stays, disabled");
 }
 
-
 /// A second footer option the agent may refuse: Tone, Dry (current) or Warm.
 fn tone() -> Value {
     json!({ "id": "tone", "name": "Tone", "type": "select", "currentValue": "dry",
@@ -191,4 +190,74 @@ fn arming_a_switch_with_the_panel_open_reads_the_new_agents_refusals() {
 
     poll(&mut rt);
     assert_eq!(reads_since(&rt.state, &key, from).len(), 1, "read once per agent change");
+}
+
+/// #2765: React's effect depends on the advertised option list too, so a list the agent newly
+/// advertises reads the saved refusals again while the panel stays open.
+#[test]
+fn a_new_advertised_option_list_reads_the_agents_refusals_again() {
+    let (mut rt, _host) = live_chat_panel_with(&[style()]);
+    let key = refusals_key(&mut rt);
+    let from = rt.state.sync.sent.len();
+
+    let options = rt.state.chat.acp.sessions.get_mut("chat-1").expect("the chat").rest.get_mut("configOptions").and_then(Value::as_array_mut).expect("its options");
+    options.push(tone());
+
+    poll(&mut rt);
+    assert_eq!(reads_since(&rt.state, &key, from).len(), 1, "a changed option list reads the refusals again");
+}
+
+/// #2765: a failed write must not drop the refusals it carried (`saveQueuedRejections`'
+/// requeue). The next save keeps them.
+#[test]
+fn a_save_whose_write_fails_keeps_its_refusals_for_the_next_save() {
+    let (mut rt, host) = live_chat_panel_with(&[style(), tone()]);
+    let key = refusals_key(&mut rt);
+    let call = set_option(&mut rt, &host, "style", "chatty");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    let read = reads_since(&rt.state, &key, 0).last().copied().expect("the record is read before the save");
+    rt.state.apply(Output::Reply { call: read, result: stored(json!({})) });
+    let write = store_calls(&rt.state, WsRequestType::StoreWrite, 0)
+        .into_iter()
+        .rev()
+        .find(|(_, k, _)| k == &key)
+        .map(|(call, _, _)| call)
+        .expect("the save writes");
+    fail(&mut rt, write, "closed");
+
+    // The next refusal reads again and keeps the value the failed write carried.
+    let from = rt.state.sync.sent.len();
+    let call = set_option(&mut rt, &host, "tone", "warm");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    let read = *reads_since(&rt.state, &key, from).last().expect("the record is read again");
+    rt.state.apply(Output::Reply { call: read, result: stored(json!({})) });
+    assert_eq!(writes_since(&rt.state, &key, from), [json!({ "style": ["chatty"], "tone": ["warm"] })], "the failed write's value is kept");
+}
+
+/// #2765: a refusal queued after a failed write is tried again when the link reconnects.
+#[test]
+fn a_save_whose_write_failed_is_tried_again_when_the_link_reconnects() {
+    let (mut rt, host) = live_chat_panel_with(&[style()]);
+    let key = refusals_key(&mut rt);
+    let call = set_option(&mut rt, &host, "style", "chatty");
+    fail(&mut rt, call, "INVALID_PARAMS");
+    let read = reads_since(&rt.state, &key, 0).last().copied().expect("the record is read before the save");
+    rt.state.apply(Output::Reply { call: read, result: stored(json!({})) });
+    let write = store_calls(&rt.state, WsRequestType::StoreWrite, 0)
+        .into_iter()
+        .rev()
+        .find(|(_, k, _)| k == &key)
+        .map(|(call, _, _)| call)
+        .expect("the save writes");
+    fail(&mut rt, write, "closed");
+
+    let from = rt.state.sync.sent.len();
+    rt.update_if(|s, _| {
+        s.selector_reconnected();
+        true
+    });
+    let reads = reads_since(&rt.state, &key, from);
+    assert_eq!(reads.len(), 1, "the new link reads the record again");
+    rt.state.apply(Output::Reply { call: reads[0], result: stored(json!({})) });
+    assert_eq!(writes_since(&rt.state, &key, from), [json!({ "style": ["chatty"] })], "the queued refusal is written");
 }

@@ -24,7 +24,7 @@ fn rejected_key(config_id: &str) -> String {
 /// What a rejected-values store call is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RejectedCall {
-    /// The panel's read as it opens.
+    /// The panel's read when it opens, or when its agent or advertised options change.
     Load,
     /// `persistRejection`'s read before its write.
     Read,
@@ -39,12 +39,14 @@ struct TrySet {
     value: String,
 }
 
-/// One config's `rejectionWriteQueues` entry: refusals waiting for the next write, and whether a
-/// read or write is on the wire.
+/// One config's `rejectionWriteQueues` entry: refusals waiting for the next write, the values a
+/// write on the wire carries, and whether a read or write is on the wire.
 #[derive(Default)]
 struct WriteQueue {
     busy: bool,
     waiting: Vec<(String, String)>,
+    /// The refusals the write on the wire carries: a failed write puts them back in `waiting`.
+    sent: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -54,8 +56,9 @@ pub(crate) struct RejectedValues {
     /// The selector's sets on the wire, by call.
     sets: BTreeMap<client::CallId, TrySet>,
     writes: BTreeMap<String, WriteQueue>,
-    /// The agent config each open panel last read the record of.
-    loaded: BTreeMap<Host, String>,
+    /// The agent config and advertised option ids each open panel last read the record of
+    /// (React's effect deps, `agentConfigId` and `genericOptions`).
+    loaded: BTreeMap<Host, (String, Vec<String>)>,
 }
 
 impl RejectedValues {
@@ -66,6 +69,12 @@ impl RejectedValues {
 
     fn add(&mut self, config_id: &str, option_id: &str, value: &str) {
         self.by_config.entry(config_id.to_owned()).or_default().insert((option_id.to_owned(), value.to_owned()));
+    }
+
+    /// The configs with refusals waiting to be saved and no call on the wire: a new link tries
+    /// them again.
+    pub(crate) fn queued(&self) -> Vec<String> {
+        self.writes.iter().filter(|(_, q)| !q.busy && !q.waiting.is_empty()).map(|(config_id, _)| config_id.clone()).collect()
     }
 }
 
@@ -119,11 +128,11 @@ impl State {
         }
     }
 
-    /// The panel opens, or its agent changes: read that agent's saved refusals again, and try
-    /// again a save whose read failed.
+    /// The panel opens, its agent changes or its advertised option list changes: read that
+    /// agent's saved refusals again, and try again a save whose read failed.
     pub(crate) fn load_rejected(&mut self, host: &Host) {
-        let Some(config_id) = self.selector_ctx(host).effective().map(str::to_owned) else { return };
-        self.composer.selector.rejected.loaded.insert(host.clone(), config_id.clone());
+        let Some(config_id) = self.rejected_agent_id(host) else { return };
+        self.record_rejected_load(host, &config_id);
         self.read_rejected(&config_id, RejectedCall::Load);
         if self.composer.selector.rejected.writes.get(&config_id).is_some_and(|q| !q.busy && !q.waiting.is_empty()) {
             log::info!("[composer] saving refused option values again after a failed read");
@@ -131,20 +140,64 @@ impl State {
         }
     }
 
-    /// `useRejectedOptionValues`' effect on `agentConfigId`: an open panel whose agent changed
-    /// (an armed switch, the launcher's pick) reads the new agent's refusals.
+    /// `useRejectedOptionValues`' effect: an open panel whose agent or advertised options
+    /// changed (an armed switch, the launcher's pick, a new option list) reads that agent's
+    /// refusals again. The agent id and the option ids are read cheaply, without building the
+    /// whole selector context on every poll.
     pub(crate) fn selector_rejected_tick(&mut self) {
         let open = self.open_selector_hosts();
         self.composer.selector.rejected.loaded.retain(|host, _| open.contains(host));
         for host in open {
-            let effective = self.selector_ctx(&host).effective().map(str::to_owned);
-            if effective.is_some() && self.composer.selector.rejected.loaded.get(&host) != effective.as_ref() {
+            let Some(config_id) = self.rejected_agent_id(&host) else { continue };
+            let signature = (config_id.clone(), self.rejected_option_ids(&host, &config_id));
+            if self.composer.selector.rejected.loaded.get(&host) != Some(&signature) {
                 self.load_rejected(&host);
             }
         }
     }
 
-    fn read_rejected(&mut self, config_id: &str, kind: RejectedCall) {
+    /// The agent the panel shows (`effectiveId`), without the full selector context.
+    fn rejected_agent_id(&self, host: &Host) -> Option<String> {
+        match host {
+            Host::Chat(id) => self.armed_config(id).or_else(|| self.chat_config_id(id)),
+            Host::Launcher(_) => self.shown_agent_id(host),
+        }
+    }
+
+    /// The option ids the agent's panel advertises (`genericOptions`), the effect's other dep.
+    fn rejected_option_ids(&self, host: &Host, config_id: &str) -> Vec<String> {
+        let ids = |options: Vec<Value>| -> Vec<String> {
+            options.iter().filter_map(|option| option.get("id").and_then(Value::as_str).map(str::to_owned)).collect()
+        };
+        let options = match host {
+            Host::Chat(id) => {
+                let armed = self.armed_config(id);
+                let target = self.chat.acp.switch_target_session(id);
+                match (armed.as_deref(), target) {
+                    // An armed target not warmed yet: the list it last advertised.
+                    (Some(armed), None) => self.cached_options(armed).0,
+                    _ => target
+                        .or_else(|| self.chat.acp.sessions.get(id))
+                        .and_then(|session| session.rest.get("configOptions"))
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                }
+            }
+            Host::Launcher(_) => {
+                let cwd = self.selector_cwd(host);
+                self.known_options(config_id, &cwd).0
+            }
+        };
+        ids(options)
+    }
+
+    fn record_rejected_load(&mut self, host: &Host, config_id: &str) {
+        let signature = (config_id.to_owned(), self.rejected_option_ids(host, config_id));
+        self.composer.selector.rejected.loaded.insert(host.clone(), signature);
+    }
+
+    pub(crate) fn read_rejected(&mut self, config_id: &str, kind: RejectedCall) {
         if kind == RejectedCall::Read {
             self.composer.selector.rejected.writes.entry(config_id.to_owned()).or_default().busy = true;
         }
@@ -179,6 +232,9 @@ impl State {
                 };
                 let mut record = record_of(stored_value(reply));
                 let waiting = self.composer.selector.rejected.writes.get_mut(&config_id).map(|q| std::mem::take(&mut q.waiting)).unwrap_or_default();
+                if let Some(queue) = self.composer.selector.rejected.writes.get_mut(&config_id) {
+                    queue.sent.clone_from(&waiting);
+                }
                 for (option_id, value) in waiting {
                     let mut values = values_of(&record, &option_id);
                     if !values.contains(&value) {
@@ -189,12 +245,27 @@ impl State {
                 self.write(&rejected_key(&config_id), Value::Object(record), Pending::RejectedValues(config_id, RejectedCall::Write));
             }
             RejectedCall::Write => {
-                if result.is_err() {
+                let failed = result.is_err();
+                if failed {
                     log::warn!("[composer] failed to persist a rejected option value (details withheld)");
                 }
                 let queue = self.composer.selector.rejected.writes.entry(config_id.clone()).or_default();
                 queue.busy = false;
-                if !queue.waiting.is_empty() {
+                if failed {
+                    // The values this write carried go back: a failed write must not drop them
+                    // (`saveQueuedRejections`' requeue). They go with the next refusal or panel
+                    // read, not in an immediate retry loop.
+                    let sent = std::mem::take(&mut queue.sent);
+                    for pair in sent {
+                        if !queue.waiting.contains(&pair) {
+                            queue.waiting.push(pair);
+                        }
+                    }
+                } else {
+                    queue.sent.clear();
+                }
+                let retry = !failed && !queue.waiting.is_empty();
+                if retry {
                     self.read_rejected(&config_id, RejectedCall::Read);
                 }
             }
