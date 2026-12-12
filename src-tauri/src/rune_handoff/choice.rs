@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{install, CHOICE_FILE, RUNE_DIR};
+use install::Channel;
+
+/// The classic updater's preferences in the data dir (the renderer's Tauri store).
+pub const UPDATER_PREFERENCES_FILE: &str = "updater-preferences.json";
+const UPDATE_CHANNEL_KEY: &str = "updater.updateChannel";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -175,6 +180,66 @@ pub fn wants_archive(shell: &Shell, installs: &[Install], offered: &str) -> bool
     installs
         .first()
         .is_none_or(|newest| crate::server_update::is_newer(offered, &newest.version))
+}
+
+/// The shell's update channel from `updater-preferences.json`; stable when unset or unreadable,
+/// as in the classic updater.
+pub fn update_channel(data_dir: &Path) -> Channel {
+    let prefs: Option<serde_json::Value> = fs::read(data_dir.join(UPDATER_PREFERENCES_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    Channel::parse(
+        prefs
+            .as_ref()
+            .and_then(|p| p.get(UPDATE_CHANNEL_KEY))
+            .and_then(|v| v.as_str()),
+    )
+}
+
+/// The channel the handoff fetches Rune from: the shell's setting, except that a nightly build
+/// always reads the nightly manifest (no stable release carries its version).
+pub fn handoff_channel(data_dir: &Path, shell: &Shell) -> Channel {
+    if is_nightly(&shell.version) {
+        Channel::Nightly
+    } else {
+        update_channel(data_dir)
+    }
+}
+
+/// A known client name from a manifest's `defaultClient`; anything else is no default.
+pub fn parse_client(name: Option<&str>) -> Option<Client> {
+    match name.map(str::trim) {
+        Some("rune") => Some(Client::Rune),
+        Some("react") => Some(Client::React),
+        _ => None,
+    }
+}
+
+/// Serialises this process's read-modify-write of the choice file: the startup handoff and the
+/// background fetch each change their own fields of it at the same time.
+static CHOICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Reads the choice, applies `change` and writes it whole when it changed, so a writer keeps
+/// the fields another one set meanwhile. Returns the choice as written.
+pub fn update_choice(
+    data_dir: &Path,
+    change: impl FnOnce(&mut UiChoice),
+) -> std::io::Result<UiChoice> {
+    let _guard = CHOICE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let before = read_choice(data_dir);
+    let mut choice = before.clone();
+    change(&mut choice);
+    if choice != before {
+        write_choice(data_dir, &choice)?;
+    }
+    Ok(choice)
+}
+
+/// Caches the release manifest's `defaultClient` (the kill switch) as `remoteDefault`; a
+/// manifest without one clears it. The user's explicit `client` is never touched.
+pub fn cache_remote_default(data_dir: &Path, default_client: Option<&str>) -> std::io::Result<()> {
+    let remote = parse_client(default_client);
+    update_choice(data_dir, |c| c.remote_default = remote).map(|_| ())
 }
 
 pub fn choice_path(data_dir: &Path) -> PathBuf {

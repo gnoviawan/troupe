@@ -14,8 +14,8 @@ pub mod version;
 
 pub use archive::{
     archive_name, archive_names, install, installed_versions, is_installed, is_version,
-    platform_key, remove_older_versions, rune_exe_name, unpack, verify, Asset, Installed, Manifest,
-    INSTALLED_MARKER, MANIFEST_URL, MAX_ARCHIVE_BYTES,
+    platform_key, remove_older_versions, rune_exe_name, rune_manifest_url, unpack, verify, Asset,
+    Channel, Installed, Manifest, INSTALLED_MARKER, MAX_ARCHIVE_BYTES,
 };
 pub use origin::validate_binary_url;
 pub use signature::{resolve_public_key, verify_signature};

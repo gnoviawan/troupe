@@ -1,7 +1,7 @@
-//! Verifying and unpacking a Rune desktop archive from `rune-nightly.json`
-//! (`scripts/rune/rune-nightly-manifest.mjs` writes it). An archive is checked against the
-//! manifest's size and sha256 and its minisign signature (the updater key in
-//! `tauri.conf.json`) before a byte of it is unpacked. The unpacker takes only the three
+//! Verifying and unpacking a Rune desktop archive from `rune-nightly.json` or a stable
+//! release's `rune-stable.json` (`scripts/rune/rune-nightly-manifest.mjs` writes both). An
+//! archive is checked against the manifest's size and sha256 and its minisign signature (the
+//! updater key in `tauri.conf.json`) before a byte of it is unpacked. The unpacker takes only the three
 //! regular files the packer puts at the archive root, so a path that climbs out, a link or any
 //! other entry fails the install. Installs land in `<root>/<version>/` through a staging
 //! folder and a rename, so a failed install leaves the folder as it was.
@@ -18,9 +18,36 @@ use sha2::{Digest, Sha256};
 
 use crate::signature::verify_signature;
 
-/// The manifest beside the nightly release's Rune archives.
-pub const MANIFEST_URL: &str =
-    "https://github.com/gnoviawan/troupe/releases/download/nightly/rune-nightly.json";
+/// The project's release downloads; each release carries its Rune manifest.
+const RELEASES_URL: &str = "https://github.com/gnoviawan/troupe/releases/download";
+
+/// The shell's update channel (`updater.updateChannel` in `updater-preferences.json`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Nightly,
+}
+
+impl Channel {
+    /// `nightly` is nightly; anything else (absent, `stable`, `insider`, unknown) is stable,
+    /// the classic updater's default.
+    pub fn parse(value: Option<&str>) -> Channel {
+        match value.map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if v == "nightly" => Channel::Nightly,
+            _ => Channel::Stable,
+        }
+    }
+}
+
+/// The Rune manifest for `version` on `channel`. Stable reads the immutable
+/// `rune-stable.json` on the `v<version>` release, so a shell fetches the archive of its own
+/// version; nightly reads the moving `rune-nightly.json` on the `nightly` release.
+pub fn rune_manifest_url(channel: Channel, version: &str) -> String {
+    match channel {
+        Channel::Stable => format!("{RELEASES_URL}/v{version}/rune-stable.json"),
+        Channel::Nightly => format!("{RELEASES_URL}/nightly/rune-nightly.json"),
+    }
+}
 /// The marker the install writes last; a version folder without it is not installed.
 pub const INSTALLED_MARKER: &str = ".installed";
 /// The largest archive the install downloads (a nightly Linux archive is about 120 MB).
@@ -41,6 +68,10 @@ pub struct Manifest {
     pub schema: u32,
     pub version: String,
     pub platforms: HashMap<String, Asset>,
+    /// The client a device with no explicit choice gets (`"rune"` or `"react"`): the fleet-wide
+    /// kill switch on a stable release. Absent in nightly and older manifests.
+    #[serde(default, alias = "defaultClient")]
+    pub default_client: Option<String>,
 }
 
 /// The manifest's key for this build's OS and CPU; None where no archive is published.
