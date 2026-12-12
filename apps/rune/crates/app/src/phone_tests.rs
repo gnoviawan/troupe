@@ -224,7 +224,8 @@ fn a_vertical_touch_on_a_group_heading_scrolls_the_list() {
     }
     let after = rt
         .find("recents-group-earlier")
-        .expect("the group heading still lays out");
+        .expect("the group heading still lays out")
+        .1;
     assert!(after < before - 40.0, "the list panned up: {before} -> {after}");
     assert!(rt.state.overlays.is_open(crate::DRAWER), "and the drawer stays open");
 }
