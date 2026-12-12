@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   deleteConnectFleetHost: vi.fn(),
   fetchActiveHostGithubRepos: vi.fn(),
   fetchHostConnectStatus: vi.fn(),
+  updateThisHostConnectSettings: vi.fn(),
   startDesktopGithubSignInPoll: vi.fn(),
   openUrlWithSystemBrowser: vi.fn(),
   logFrontendError: vi.fn(async () => {})
@@ -34,11 +35,12 @@ vi.mock('./client', async (importOriginal) => ({
 vi.mock('./host-calls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./host-calls')>()),
   fetchActiveHostGithubRepos: mocks.fetchActiveHostGithubRepos,
-  fetchHostConnectStatus: mocks.fetchHostConnectStatus
+  fetchHostConnectStatus: mocks.fetchHostConnectStatus,
+  updateThisHostConnectSettings: mocks.updateThisHostConnectSettings
 }))
 
 import type { ConnectPersistedSession, FleetHostRecord } from './client'
-import { savePersistedConnectSession } from './client'
+import { ConnectApiError, savePersistedConnectSession } from './client'
 import { useTroupeConnectStore } from './store'
 
 const session: ConnectPersistedSession = {
@@ -107,6 +109,8 @@ beforeEach(() => {
     githubRepos: [],
     composerTargetHostId: null,
     composerTargetRepo: null,
+    hostStatus: null,
+    savingConnectUrl: false,
     error: null
   })
 })
@@ -218,5 +222,57 @@ describe('troupe connect store', () => {
     expect(logged).toContain('troupe-connect.signIn')
     expect(logged).not.toContain('poll-secret-value')
     expect(logged).not.toContain('ticket-value')
+  })
+
+  it('shows a failed fleet refresh instead of keeping a stale list silently', async () => {
+    useTroupeConnectStore.setState({ session, fleetHosts: [host('a')] })
+    mocks.fetchConnectFleet.mockRejectedValueOnce(
+      new ConnectApiError('Troupe Connect reply is too large', 'CONNECT_HTTP_RESPONSE_TOO_LARGE')
+    )
+
+    await useTroupeConnectStore.getState().refresh()
+
+    expect(useTroupeConnectStore.getState().error).toBe(
+      'Could not refresh your computers: Troupe Connect reply is too large'
+    )
+    // The next good refresh clears it.
+    mocks.fetchConnectFleet.mockResolvedValueOnce(fleet([host('a')]))
+    await useTroupeConnectStore.getState().refresh()
+    expect(useTroupeConnectStore.getState().error).toBeNull()
+  })
+
+  it('makes sign-in wait until the host has saved a new Connect URL', async () => {
+    const selfHosted = 'https://connect.self.test:8443'
+    useTroupeConnectStore.setState({ hostStatus: { linked: false } as never })
+    const write = deferred<never>()
+    mocks.updateThisHostConnectSettings.mockReturnValueOnce(write.promise)
+    mocks.startDesktopGithubSignInPoll.mockRejectedValueOnce(new Error('stop here'))
+
+    const saving = useTroupeConnectStore.getState().saveConnectUrl(selfHosted)
+    expect(useTroupeConnectStore.getState().savingConnectUrl).toBe(true)
+    const signingIn = useTroupeConnectStore.getState().signInViaSystemBrowser()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(mocks.startDesktopGithubSignInPoll).not.toHaveBeenCalled()
+
+    write.resolve({ linked: false, connectUrl: selfHosted } as never)
+    await saving
+    await signingIn
+    expect(mocks.updateThisHostConnectSettings).toHaveBeenCalledWith({ connectUrl: selfHosted })
+    expect(mocks.startDesktopGithubSignInPoll).toHaveBeenCalledWith(selfHosted)
+    expect(useTroupeConnectStore.getState().savingConnectUrl).toBe(false)
+  })
+
+  it('writes the Connect URL to the host even when host status was unavailable at Save', async () => {
+    mocks.updateThisHostConnectSettings.mockRejectedValueOnce(new Error('no host'))
+
+    await useTroupeConnectStore.getState().saveConnectUrl('https://connect.self.test:8443')
+
+    expect(mocks.updateThisHostConnectSettings).toHaveBeenCalledWith({
+      connectUrl: 'https://connect.self.test:8443'
+    })
+    // An unreadable host is not an error to show; sign-in is ready again.
+    expect(useTroupeConnectStore.getState().error).toBeNull()
+    expect(useTroupeConnectStore.getState().savingConnectUrl).toBe(false)
+    expect(useTroupeConnectStore.getState().connectUrl).toBe('https://connect.self.test:8443')
   })
 })

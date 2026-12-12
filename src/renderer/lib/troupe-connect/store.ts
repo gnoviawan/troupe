@@ -59,6 +59,16 @@ let refreshSeq = 0
  */
 let refreshFloor = 0
 
+/**
+ * The host write of a newly saved Connect URL, while it runs. Sign-in waits
+ * for it: the desktop host only sends requests to the origin in its own
+ * `connect.json`, so a sign-in started before the write lands is refused.
+ */
+let pendingConnectUrlSave: Promise<void> | null = null
+
+/** The fleet refresh error on screen, so a later good refresh can clear it. */
+let shownFleetError: string | null = null
+
 /** Make every in-flight refresh stale (its fleet read predates a mutation). */
 function invalidateInFlightRefreshes(): void {
   refreshFloor = refreshSeq + 1
@@ -122,6 +132,8 @@ export interface TroupeConnectState {
   pendingRequests: PendingHeadlessHostRequest[]
   githubRepos: ConnectRemoteRepo[]
   hostStatus: ConnectLinkStatus | null
+  /** A new Connect URL is being written to the host; sign-in waits for it. */
+  savingConnectUrl: boolean
   error: string | null
   quotaExceeded: { plan: string; maxHosts: number; activeHosts: number; message: string } | null
   /** Target computer selected in Composer (`null` = current active host). */
@@ -130,6 +142,8 @@ export interface TroupeConnectState {
   composerTargetRepo: ConnectRemoteRepo | null
 
   setConnectUrl: (url: string) => void
+  /** Use `url` here and save it as the host's Connect URL before sign-in. */
+  saveConnectUrl: (url: string) => Promise<void>
   setComposerTargetHostId: (hostId: string | null) => void
   setComposerTargetRepo: (repo: ConnectRemoteRepo | null) => void
   clearError: () => void
@@ -246,6 +260,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   pendingRequests: [],
   githubRepos: [],
   hostStatus: null,
+  savingConnectUrl: false,
   error: null,
   quotaExceeded: null,
   composerTargetHostId: null,
@@ -274,6 +289,40 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       return
     }
     set({ connectUrl: normalized })
+  },
+
+  saveConnectUrl: async (url) => {
+    // Without a host status at Save the host may still take the write (it was
+    // only unreadable), so write anyway and stay quiet if it is refused.
+    const hostKnown = get().hostStatus !== null
+    get().setConnectUrl(url)
+    set({ savingConnectUrl: true })
+    const save = (async () => {
+      try {
+        const status = await updateThisHostConnectSettings({ connectUrl: url })
+        set({ hostStatus: status })
+      } catch (err) {
+        if (hostKnown) {
+          set(extractErrorState(err))
+        } else {
+          void logFrontendError({
+            level: 'warn',
+            source: 'troupe-connect.saveConnectUrl',
+            message: `Saving the Troupe Connect server ${normalizeConnectServerUrl(url)} on this computer failed: ${err instanceof Error ? err.message : String(err)}`
+          })
+        }
+      }
+    })()
+    pendingConnectUrlSave = save
+    try {
+      await save
+    } finally {
+      if (pendingConnectUrlSave === save) {
+        pendingConnectUrlSave = null
+        set({ savingConnectUrl: false })
+      }
+    }
+    await get().refresh()
   },
 
   setComposerTargetHostId: (hostId) => set({ composerTargetHostId: hostId }),
@@ -329,6 +378,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     let updatedSession = session
     let remoteRepos: ConnectRemoteRepo[] = []
     let unauthorized = false
+    let fleetError: string | null = null
 
     if (session) {
       try {
@@ -357,6 +407,10 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
           updatedSession = null
           fleetHosts = []
           entitlement = null
+        } else {
+          // Say the list could not be refreshed (a reply over the size cap,
+          // a network error) instead of leaving it silently stale.
+          fleetError = `Could not refresh your computers: ${extractErrorState(err).error}`
         }
       }
     } else {
@@ -398,7 +452,13 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
 
     // This is now the newest published fleet; older in-flight reads are stale.
     refreshFloor = Math.max(refreshFloor, seq)
+    const currentError = get().error
+    const nextError =
+      fleetError ??
+      (shownFleetError !== null && currentError === shownFleetError ? null : currentError)
+    shownFleetError = fleetError
     set({
+      error: nextError,
       loading: false,
       meta,
       hostStatus,
@@ -413,6 +473,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   },
 
   signInDevOrToken: async (input) => {
+    if (pendingConnectUrlSave) await pendingConnectUrlSave
     const gen = ++authGeneration
     set({ loading: true, error: null, quotaExceeded: null })
     try {
@@ -433,6 +494,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
   },
 
   signInViaSystemBrowser: async () => {
+    if (pendingConnectUrlSave) await pendingConnectUrlSave
     const gen = ++authGeneration
     const connectUrl = get().connectUrl
     set({ loading: true, error: null, quotaExceeded: null })
