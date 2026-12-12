@@ -158,7 +158,9 @@ jobs:
   # The Rune web client (the troupe-web wasm bundle), built as nightly.yml
   # builds it and embedded by the desktop and troupe-server builds below
   # through the `rune-web` feature. That feature is also what offers "Use Rune
-  # on this computer", which installs and updates Rune from the nightly release.
+  # on this computer"; a stable release installs and updates Rune from this
+  # tag's rune-stable.json (the rune-archives job below), not the nightly
+  # release.
   rune-web-bundle:
     name: Build the Rune web bundle
     needs: changelog
@@ -215,6 +217,27 @@ jobs:
           path: apps/rune/target/web-troupe/
           if-no-files-found: error
           retention-days: 1
+
+  # The stable Rune archives (troupe-rune + troupe-server per desktop target
+  # and the web bundle), built by rune.yml from this tag, notarized on macOS
+  # and smoke-tested on every target. publish_release uploads them with a
+  # version-pinned rune-stable.json so a shell always fetches the archive that
+  # matches its own version. rune.yml names its own web bundle
+  # `rune-archive-web-bundle`; it is not a release asset, and the
+  # `rune-nightly-*` download below cannot pick it up.
+  rune-archives:
+    name: Build stable Rune archives
+    needs: [changelog, mcp-snapshot]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rune.yml
+    with:
+      archives: true
+      smoke: true
+      require_notarized: true
+      version: ${{ needs.changelog.outputs.normalized_version }}
+      mcp_snapshot: true
+    secrets: inherit
 
   build:
     name: Build (${{ matrix.platform }})
@@ -837,7 +860,7 @@ jobs:
 
   publish_release:
     name: Validate, upload, and publish release
-    needs: [changelog, create_release, build, standalone-server]
+    needs: [changelog, create_release, build, standalone-server, rune-archives]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -857,6 +880,44 @@ jobs:
         with:
           pattern: release-*
           path: release-inputs
+
+      # A stable release always carries Rune. The `rune-nightly-*` pattern
+      # collects the four desktop archives and the web archive from rune.yml;
+      # its own `rune-archive-web-bundle` is not a release asset.
+      - name: Download the Rune archives
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: rune-nightly-*
+          path: rune-release
+          merge-multiple: true
+
+      - name: Validate the Rune archives and write rune-stable.json
+        env:
+          VERSION: ${{ needs.changelog.outputs.normalized_version }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for target in linux-x64 windows-x64 macos-aarch64 macos-x64; do
+            ext=tar.gz
+            [[ "$target" == windows-* ]] && ext=zip
+            archive="rune-release/troupe-rune-$VERSION-$target.$ext"
+            if [[ ! -s "$archive" || ! -s "$archive.sig" ]]; then
+              missing+=("$archive")
+            fi
+          done
+          if [[ "${#missing[@]}" -ne 0 ]]; then
+            echo "Missing Rune archive for a stable release:" >&2
+            printf '  - %s\n' "${missing[@]}" >&2
+            exit 1
+          fi
+          node scripts/rune/rune-nightly-manifest.mjs \
+            --version "$VERSION" \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --dir rune-release \
+            --name rune-stable.json \
+            --default-client rune \
+            --out rune-release/rune-stable.json
 
       - name: Validate and merge release inputs
         env:
@@ -938,6 +999,22 @@ jobs:
             echo "No validated release assets were collected." >&2
             exit 1
           fi
+
+      # The archives and their manifest go up before the classic manifests
+      # below, so a shell that reads rune-stable.json right after the release
+      # flips finds every archive it names.
+      - name: Upload the Rune archives and rune-stable.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          shopt -s nullglob
+          files=(rune-release/*)
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            echo "No Rune release assets were collected." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
 
       - name: Upload all validated release assets and updater manifest once
         env:
