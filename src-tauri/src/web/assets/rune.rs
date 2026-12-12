@@ -1,4 +1,5 @@
-//! The experimental Rune web client: a wasm bundle served at `/rune/`.
+//! The Rune web client: a wasm bundle served at `/rune/`, and the client `/`
+//! hands off to whenever a bundle exists.
 //!
 //! The bundle comes from a directory the operator names (`--rune-web-dir`),
 //! or from the copy a `rune-web` build embeds. The directory wins when both
@@ -6,10 +7,11 @@
 //! `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns it off. Off, `/rune/*`
 //! answers 404 and every `/` request gets the React client.
 //!
-//! The choice of client is per device, kept in the `troupe_ui` cookie.
-//! `/?ui=rune` sets it and redirects to `/rune/`, `/?ui=react` clears it and
-//! serves React, and `/` with `troupe_ui=rune` redirects to `/rune/`. The
-//! cookie only picks which static client loads; it never takes part in
+//! The choice of client is per device, kept in the `troupe_ui` cookie. With
+//! no cookie `/` redirects to `/rune/`. `/?ui=react` keeps this device on the
+//! React client for a year, `/?ui=react&fallback=1` only for this browser
+//! session (the boot-failure path), and `/?ui=rune` switches back to Rune.
+//! The cookie only picks which static client loads; it never takes part in
 //! authentication.
 
 use std::path::{Path, PathBuf};
@@ -34,8 +36,12 @@ pub const UI_COOKIE: &str = "troupe_ui";
 /// `Set-Cookie` that picks Rune on this device for a year.
 const SET_RUNE_COOKIE: &str = "troupe_ui=rune; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly";
 
-/// `Set-Cookie` that drops the choice, so `/` serves React again.
-const CLEAR_COOKIE: &str = "troupe_ui=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly";
+/// `Set-Cookie` that keeps React on this device for a year, from `?ui=react`.
+const SET_REACT_COOKIE: &str = "troupe_ui=react; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly";
+
+/// `Set-Cookie` that keeps React for this browser session only, from
+/// `?ui=react&fallback=1`. A session cookie carries no `Max-Age`/`Expires`.
+const SET_REACT_SESSION_COOKIE: &str = "troupe_ui=react; Path=/; SameSite=Lax; HttpOnly";
 
 /// Where `/rune/` reads its bundle from, resolved once at startup.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -167,12 +173,26 @@ async fn entry(State(source): State<Option<Source>>, request: Request, next: Nex
         return response;
     }
     if path == "/" && matches!(*request.method(), Method::GET | Method::HEAD) {
-        match ui_param(request.uri().query()) {
+        let query = request.uri().query();
+        match ui_param(query) {
             Some(Ui::React) => {
+                let fallback = fallback_param(query);
+                if fallback {
+                    tracing::warn!(
+                        target: "termul::web::rune",
+                        "Rune web client could not start in a browser; keeping the classic \
+                         client for this session"
+                    );
+                }
+                let cookie = if fallback {
+                    SET_REACT_SESSION_COOKIE
+                } else {
+                    SET_REACT_COOKIE
+                };
                 let mut response = next.run(request).await;
                 response
                     .headers_mut()
-                    .append(header::SET_COOKIE, HeaderValue::from_static(CLEAR_COOKIE));
+                    .append(header::SET_COOKIE, HeaderValue::from_static(cookie));
                 return response;
             }
             Some(Ui::Rune) if source.is_some() => {
@@ -183,7 +203,8 @@ async fn entry(State(source): State<Option<Source>>, request: Request, next: Nex
                 );
                 return response;
             }
-            None if source.is_some() && cookie_picks_rune(request.headers()) => {
+            // `?ui=rune` with the client off falls through to React below.
+            _ if source.is_some() && !cookie_picks_react(request.headers()) => {
                 return redirect_to_mount();
             }
             _ => {}
@@ -223,15 +244,25 @@ fn ui_param(query: Option<&str>) -> Option<Ui> {
     }
 }
 
-/// Whether a `Cookie` header carries `troupe_ui=rune`.
-fn cookie_picks_rune(headers: &HeaderMap) -> bool {
+/// Whether the query string carries `fallback=1`, the marker the Rune page
+/// adds when its wasm cannot start in this browser. It makes the React choice
+/// last for this session only, so a broken Rune bundle does not strand the
+/// device.
+fn fallback_param(query: Option<&str>) -> bool {
+    query
+        .map(|query| query.split('&').any(|pair| pair == "fallback=1"))
+        .unwrap_or(false)
+}
+
+/// Whether a `Cookie` header carries `troupe_ui=react`.
+fn cookie_picks_react(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .any(|(name, value)| name == UI_COOKIE && value == "rune")
+        .any(|(name, value)| name == UI_COOKIE && value == "react")
 }
 
 /// The bundle-relative file a `/rune/<raw>` URL names, with each segment
