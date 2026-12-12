@@ -768,7 +768,19 @@ jobs:
           bun-version: 1.3.x
 
       - name: Install Bun dependencies
-        run: bun install --frozen-lockfile
+        shell: bash
+        # A nightly runner occasionally stalls a registry tarball and reports
+        # IntegrityCheckFailed on an otherwise good lockfile (#2317). Retry with
+        # the download cache cleared before failing the lane.
+        run: |
+          for attempt in 1 2 3; do
+            if bun install --frozen-lockfile; then
+              exit 0
+            fi
+            echo "bun install failed (attempt $attempt of 3); clearing the bun cache" >&2
+            bun pm cache rm || true
+          done
+          exit 1
 
       - name: Bypass strict version alignment (nightly)
         run: bun scripts/align-version.ts --nightly
@@ -901,12 +913,39 @@ jobs:
           # Bare binaries cannot be stapled; Gatekeeper finds the ticket online.
           zip="$RUNNER_TEMP/notarize.zip"
           ditto -c -k --keepParent part "$zip"
-          result=$(xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" --wait --output-format json)
+          # Submit once, then poll separately: a runner can lose its connection
+          # while notarytool waits, and retrying the submission would upload the
+          # archive again (#2317).
+          submit=$(xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --output-format json)
+          id=$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$submit")
+          for attempt in 1 2 3; do
+            if xcrun notarytool wait "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID"; then
+              break
+            fi
+            echo "Notarization wait failed (attempt $attempt of 3); retrying." >&2
+            sleep "$((attempt * 15))"
+          done
+          # Read the final status; the wait's own network error says nothing
+          # about the submission, so this gets its own bounded retry.
+          result=
+          for attempt in 1 2 3; do
+            if result=$(xcrun notarytool info "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" --output-format json); then
+              break
+            fi
+            result=
+            echo "Notarization status read failed (attempt $attempt of 3); retrying." >&2
+            sleep "$((attempt * 15))"
+          done
+          if [[ -z "$result" ]]; then
+            echo "Could not read notarization status after 3 attempts." >&2
+            exit 1
+          fi
           status=$(node -e 'console.log(JSON.parse(process.argv[1]).status)' "$result")
           echo "Notarization: $status"
           if [[ "$status" != Accepted ]]; then
-            id=$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$result")
             xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
             exit 1
           fi
@@ -1009,7 +1048,19 @@ jobs:
           bun-version: 1.3.x
 
       - name: Install Bun dependencies
-        run: bun install --frozen-lockfile
+        shell: bash
+        # A nightly runner occasionally stalls a registry tarball and reports
+        # IntegrityCheckFailed on an otherwise good lockfile (#2317). Retry with
+        # the download cache cleared before failing the lane.
+        run: |
+          for attempt in 1 2 3; do
+            if bun install --frozen-lockfile; then
+              exit 0
+            fi
+            echo "bun install failed (attempt $attempt of 3); clearing the bun cache" >&2
+            bun pm cache rm || true
+          done
+          exit 1
 
       - name: Pack and sign the web archive
         env:

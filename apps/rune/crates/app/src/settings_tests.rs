@@ -1,5 +1,5 @@
 use client::ws::Command;
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
@@ -9,6 +9,30 @@ use crate::tests::{loaded, present, runtime_at, runtime_with, tap};
 
 fn desktop() -> Runtime<State> {
     runtime_at((1280.0, 800.0))
+}
+
+fn focus(rt: &mut Runtime<State>, key: &str) {
+    rt.update(|_, tx| tx.focus(key.to_owned(), true));
+    rt.frame(0.1);
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut out = None;
+    rt.update(|_, tx| out = tx.focused().map(str::to_owned));
+    out
+}
+
+fn focus_shown(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .is_some_and(|e| e.focus_visible)
 }
 
 /// The `settings/app` records written, oldest first.
@@ -34,6 +58,51 @@ fn open(rt: &mut Runtime<State>) {
     tap(rt, "rail-settings");
     assert_eq!(rt.state.overlays.top(), Some(APP));
     assert!(present(rt, "settings-page-preferences"));
+}
+
+/// #2484: React's rail moves focus with ArrowDown/ArrowRight and ArrowUp/ArrowLeft, wrapping
+/// at either end, and never changes the selected page (`SettingsLayout.tsx`
+/// `handleCategoryKeyDown`).
+#[test]
+fn arrow_keys_move_the_rail_focus_without_changing_the_page() {
+    let mut rt = desktop();
+    open(&mut rt);
+    assert_eq!(rt.state.settings_page().id, "preferences");
+    focus(&mut rt, "page-preferences");
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal"));
+    assert!(focus_shown(&rt, "page-terminal"), "the arrow-focused row draws its ring");
+    press(&mut rt, Key::Right);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal-profiles"));
+    assert!(focus_shown(&rt, "page-terminal-profiles"), "and keeps it on the next key");
+    press(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal"));
+    press(&mut rt, Key::Left);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-preferences"));
+
+    // The ends wrap: Up from the first page lands on the last, Down from it on the first.
+    press(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-about"));
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-preferences"));
+    assert_eq!(rt.state.settings_page().id, "preferences", "arrows move focus, not the selection");
+}
+
+/// The phone strip is the same rail, so the same keys move its focus.
+#[test]
+fn arrow_keys_move_the_phone_strip_focus_too() {
+    let mut rt = runtime_at((390.0, 844.0));
+    rt.update_if(|s, _| {
+        s.open_settings(None);
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+    focus(&mut rt, "page-preferences");
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal"));
+    press(&mut rt, Key::Up);
+    assert_eq!(focused(&mut rt).as_deref(), Some("page-preferences"));
 }
 
 #[test]

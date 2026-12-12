@@ -163,6 +163,34 @@ fn a_ready_code_shows_the_origin_and_hides_the_secret() {
     assert!(!shows(&rt, secret));
 }
 
+/// #2614: React's access selector clears "Copied" on every pick, including the option already
+/// in effect (`ServerQrPanel`'s `onValueChange`), while the code and its expiry stay.
+#[test]
+fn picking_the_selected_access_clears_copied_and_keeps_the_code() {
+    let mut rt = open_about();
+    load(&mut rt, true);
+    let call = pairing_calls(&rt)[0].0;
+    ready(&mut rt, call, "secret-keep", NOW_MS + 120_000);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update_if(|s, tx| {
+        s.copy_pairing_link(tx);
+        true
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, "Copied"));
+    let generation = rt.state.device_trust.pairing.generation;
+    let calls = pairing_calls(&rt).len();
+
+    tap(&mut rt, "device-trust-access-full-control");
+    settle(&mut rt);
+    assert!(!shows(&rt, "Copied"), "the selected pick clears the indicator");
+    assert!(shows(&rt, "Copy link"));
+    assert_eq!(pairing_calls(&rt).len(), calls, "no new code is minted");
+    assert!(rt.state.device_trust.pairing.url.is_some(), "the code stays");
+    assert_eq!(rt.state.device_trust.pairing.generation, generation, "the same code, not a re-mint");
+}
+
 #[test]
 fn view_only_access_asks_for_a_view_only_code() {
     let mut rt = open_about();
