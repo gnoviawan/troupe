@@ -428,6 +428,10 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.reject"
         | "devices.set_access"
         | "connect.status"
+        // A workspace HTTP request replayed through the router, whose auth
+        // gate applies the same write admission as over HTTP
+        // (`web::router::http_bridge`).
+        | "http.invoke"
         | "ping"
         | "subscribe"
         // The watches (projects, chat history, agents, file changes, store

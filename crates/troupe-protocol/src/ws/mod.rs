@@ -25,3 +25,8 @@ mod connect;
 pub use connect::*;
 #[cfg(test)]
 mod connect_tests;
+
+mod http_bridge;
+pub use http_bridge::*;
+#[cfg(test)]
+mod http_bridge_tests;
