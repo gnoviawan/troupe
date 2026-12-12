@@ -2032,3 +2032,53 @@ fn change_access_to_full_control_is_disabled_with_admin_text_under_view_only_pol
     assert_eq!(payload, json!({ "deviceId": "dev-full", "access": "view-only" }));
     reply_err(&mut rt, call, "REMOTE_POLICY_VIEW_ONLY", "Limited to view-only by your administrator");
 }
+
+#[test]
+fn change_this_device_to_view_only_asks_for_confirmation_first() {
+    use crate::device_trust_access::ACCESS_CONFIRM;
+    let mut rt = desktop_about();
+    let now_ms = 1_700_000_000_000_u64;
+    rt.update_if(|s, _| {
+        s.device_trust.list.current_device_id = Some("dev-self".into());
+        true
+    });
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(
+        &mut rt,
+        list_call,
+        json!([
+            approved_device("dev-self", "Studio iPad", "full-control", now_ms),
+            approved_device("dev-other", "Pocket Phone", "full-control", now_ms),
+        ]),
+    );
+
+    // Another device's downgrade still sends at once.
+    tap(&mut rt, "device-access-dev-other");
+    assert!(!rt.state.overlays.is_open(ACCESS_CONFIRM));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
+
+    // This device's downgrade stages the confirmation and sends nothing.
+    tap(&mut rt, "device-access-dev-self");
+    assert!(rt.state.overlays.is_open(ACCESS_CONFIRM));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
+    assert!(shows(&rt, "Change this device to View only?"));
+    assert!(shows(
+        &rt,
+        "Warning: Studio iPad is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back."
+    ));
+
+    // Cancel sends nothing.
+    tap(&mut rt, "cancel");
+    assert!(!rt.state.overlays.is_open(ACCESS_CONFIRM));
+    assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
+
+    // Confirm sends view-only and closes on success.
+    tap(&mut rt, "device-access-dev-self");
+    tap(&mut rt, "confirm");
+    let (call, payload) =
+        last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
+    assert_eq!(payload, json!({ "deviceId": "dev-self", "access": "view-only" }));
+    assert!(rt.state.overlays.is_open(ACCESS_CONFIRM), "stays open while in flight");
+    reply_ok(&mut rt, call, approved_device("dev-self", "Studio iPad", "view-only", now_ms));
+    assert!(!rt.state.overlays.is_open(ACCESS_CONFIRM));
+}

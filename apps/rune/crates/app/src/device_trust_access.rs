@@ -1,18 +1,69 @@
 //! Change an approved device's access from Paired devices (`devices.set_access`):
 //! View only <-> Full control. Raising a device to full control is refused under an
-//! administrator view-only policy, matching the host.
+//! administrator view-only policy, matching the host. Lowering THIS device to view-only
+//! asks for confirmation first, like revoking it does.
 //!
 //! Boundary logs record the action and outcome only — never credentials.
 
 use client::device_trust::{decode_devices_set_access_reply, devices_set_access_command};
-use model::device_trust::access_change_blocked;
+use model::device_trust::{access_change_blocked, toggled_device_access};
 use serde_json::Value;
-use troupe_protocol::ws::{DeviceAccess, WsError};
+use troupe_protocol::ws::{DeviceAccess, DevicePublic, WsError};
 
 use crate::State;
 use crate::device_trust::DeviceTrustCall;
 
+/// Overlay id of the "Change this device to View only?" confirmation.
+pub const ACCESS_CONFIRM: &str = "device-trust-access-confirm";
+
 impl State {
+    /// The row's change-access action: toggles the device's access, but stages a
+    /// confirmation first when THIS device would lower itself to view-only.
+    pub(crate) fn request_device_access_change(&mut self, device: DevicePublic) {
+        let next = toggled_device_access(device.access);
+        let is_current = self.device_trust.list.current_device_id.as_deref() == Some(device.id.as_str());
+        if !(is_current && next == DeviceAccess::ViewOnly) {
+            self.set_device_access(&device.id, next);
+            return;
+        }
+        if !self.device_trust_policy().allows_device_trust() {
+            return;
+        }
+        self.device_trust.list.action_error = None;
+        self.device_trust.access_confirm_target = Some(device);
+        self.overlays.open(ACCESS_CONFIRM);
+    }
+
+    /// Dismiss the self-downgrade confirmation without sending (ignored while in flight).
+    pub(crate) fn cancel_device_access_change(&mut self) {
+        if let Some(target) = &self.device_trust.access_confirm_target
+            && self.device_trust.list.is_busy(&target.id)
+        {
+            return;
+        }
+        self.dismiss_device_access_confirm();
+    }
+
+    /// Confirm the self-downgrade and send `devices.set_access` with view-only.
+    pub(crate) fn confirm_device_access_change(&mut self) {
+        let Some(target) = self.device_trust.access_confirm_target.clone() else {
+            self.close(ACCESS_CONFIRM);
+            return;
+        };
+        if !self.device_trust_policy().allows_device_trust() {
+            self.dismiss_device_access_confirm();
+            return;
+        }
+        self.set_device_access(&target.id, DeviceAccess::ViewOnly);
+    }
+
+    /// Drop the self-downgrade confirmation (Settings closed, About left, policy off).
+    pub(crate) fn dismiss_device_access_confirm(&mut self) {
+        if self.device_trust.access_confirm_target.take().is_some() || self.overlays.is_open(ACCESS_CONFIRM) {
+            self.close(ACCESS_CONFIRM);
+        }
+    }
+
     /// Send `devices.set_access` for an approved device. No-op while policy forbids device
     /// trust, or when a view-only policy blocks raising the device to full control.
     pub(crate) fn set_device_access(&mut self, device_id: &str, access: DeviceAccess) {
@@ -38,6 +89,9 @@ impl State {
             Ok(device) => {
                 log::info!("[device-trust] devices.set_access succeeded (access={:?})", device.access);
                 self.device_trust.list.apply_action_ok(id);
+                if self.device_trust.access_confirm_target.as_ref().is_some_and(|target| target.id == id) {
+                    self.dismiss_device_access_confirm();
+                }
                 self.refresh_devices();
             }
             Err(err) => {

@@ -28,6 +28,8 @@ export const DEVICE_TRUST_COPY = {
   changeAccessTitle: 'Change access',
   changeToFullControl: 'Change to Full control',
   changeToViewOnly: 'Change to View only',
+  selfViewOnlyConfirmTitle: 'Change this device to View only?',
+  selfViewOnlyConfirmLabel: 'Change this device to View only',
   statePending: 'Pending approval',
   stateApproved: 'Approved',
   stateRevoked: 'Revoked',
@@ -37,6 +39,15 @@ export const DEVICE_TRUST_COPY = {
   viewOnlyWarning:
     'This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust.'
 } as const
+
+/**
+ * Warning shown before THIS device lowers itself to view-only, which drops its
+ * own full control (including managing paired devices). Matches Rune's
+ * `self_view_only_confirm_message`.
+ */
+export function formatSelfViewOnlyConfirmMessage(name: string): string {
+  return `Warning: ${name} is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back.`
+}
 
 export type DeviceTrustErrorKind =
   | 'policy-off'

@@ -716,6 +716,45 @@ describe('Device trust UI (d8)', () => {
       expect(within(pendingRow).queryByRole('button', { name: /Change to/ })).toBeNull()
     })
 
+    it('asks for confirmation before This device changes itself to View only', async () => {
+      const transport = makeFakeTransport([APPROVED_LAPTOP, APPROVED_TABLET], APPROVED_LAPTOP.id)
+      render(<DevicesSection transport={transport} />)
+
+      const selfRow = await screen.findByTestId(`device-row-${APPROVED_LAPTOP.id}`)
+      fireEvent.click(within(selfRow).getByRole('button', { name: 'Change to View only' }))
+      expect(transport.setDeviceAccess).not.toHaveBeenCalled()
+      const dialog = screen.getByRole('alertdialog')
+      expect(within(dialog).getByText('Change this device to View only?')).toBeInTheDocument()
+      expect(
+        within(dialog).getByText(
+          'Warning: MacBook Pro is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back.'
+        )
+      ).toBeInTheDocument()
+
+      // Cancel sends nothing.
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(transport.setDeviceAccess).not.toHaveBeenCalled()
+
+      // Confirm sends view-only and closes the dialog.
+      fireEvent.click(within(selfRow).getByRole('button', { name: 'Change to View only' }))
+      const confirmDialog = screen.getByRole('alertdialog')
+      fireEvent.click(
+        within(confirmDialog).getByRole('button', { name: 'Change this device to View only' })
+      )
+      await waitFor(() =>
+        expect(transport.setDeviceAccess).toHaveBeenCalledWith('dev-approved-1', 'view-only')
+      )
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
+      // Raising another device still sends at once.
+      const tabletRow = screen.getByTestId(`device-row-${APPROVED_TABLET.id}`)
+      fireEvent.click(within(tabletRow).getByRole('button', { name: 'Change to Full control' }))
+      await waitFor(() =>
+        expect(transport.setDeviceAccess).toHaveBeenCalledWith('dev-approved-2', 'full-control')
+      )
+    })
+
     it('disables raising a device to Full control with the admin text under a view-only policy', async () => {
       remotePolicyRef.current = 'view-only'
       const transport = makeFakeTransport([APPROVED_LAPTOP, APPROVED_TABLET])

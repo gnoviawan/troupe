@@ -421,3 +421,13 @@ fn change_access_action_toggles_labels_and_respects_view_only_policy() {
     assert_eq!(refused.kind, DeviceTrustErrorKind::NotAllowed);
     assert_eq!(refused.message, "Limited to view-only by your administrator");
 }
+
+#[test]
+fn self_view_only_confirm_copy_matches_react() {
+    assert_eq!(copy::SELF_VIEW_ONLY_CONFIRM_TITLE, "Change this device to View only?");
+    assert_eq!(copy::SELF_VIEW_ONLY_CONFIRM_LABEL, "Change this device to View only");
+    assert_eq!(
+        self_view_only_confirm_message("Studio iPad"),
+        "Warning: Studio iPad is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back."
+    );
+}

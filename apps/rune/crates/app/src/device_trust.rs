@@ -61,6 +61,8 @@ pub struct DeviceTrustUi {
     pub manual_codes: BTreeMap<String, TextEdit>,
     /// The approved device awaiting revoke confirmation before `devices.revoke` sends.
     pub revoke_target: Option<DevicePublic>,
+    /// THIS device awaiting confirmation before it lowers itself to view-only.
+    pub access_confirm_target: Option<DevicePublic>,
     /// Full-screen gate for THIS device when pending approval or rejected.
     pub gate: ThisDeviceGate,
     /// What [`State::device_trust_reconcile`] last resolved, so it acts on transitions.
@@ -250,6 +252,7 @@ impl State {
             if self.device_trust.revoke_target.take().is_some() || self.overlays.is_open(REVOKE_CONFIRM) {
                 self.close(REVOKE_CONFIRM);
             }
+            self.dismiss_device_access_confirm();
         }
 
         if !resolved.pairing_allowed {
@@ -361,6 +364,7 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.dismiss_device_access_confirm();
     }
 
     /// Settings closed: stop background pairing regeneration and close revoke confirm.
@@ -369,6 +373,7 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.dismiss_device_access_confirm();
     }
 
     /// The pairing panel unmounts (hidden, About reopened, Settings closed): its code, any

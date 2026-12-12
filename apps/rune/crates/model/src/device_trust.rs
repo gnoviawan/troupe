@@ -39,6 +39,8 @@ pub mod copy {
     pub const CHANGE_ACCESS_TITLE: &str = "Change access";
     pub const CHANGE_TO_FULL_CONTROL: &str = "Change to Full control";
     pub const CHANGE_TO_VIEW_ONLY: &str = "Change to View only";
+    pub const SELF_VIEW_ONLY_CONFIRM_TITLE: &str = "Change this device to View only?";
+    pub const SELF_VIEW_ONLY_CONFIRM_LABEL: &str = "Change this device to View only";
     pub const STATE_PENDING: &str = "Pending approval";
     pub const STATE_APPROVED: &str = "Approved";
     pub const STATE_REVOKED: &str = "Revoked";
@@ -59,6 +61,16 @@ pub mod copy {
     pub const AUTH_UNAVAILABLE_TITLE: &str = "Device sign-in unavailable";
     pub const AUTH_UNAVAILABLE_DESCRIPTION: &str =
         "This device doesn't have a valid credential for this Troupe host. Scan a new pairing QR code from a trusted device or enter the server access token.";
+}
+
+/// Warning shown before THIS device lowers itself to view-only, which drops its
+/// own full control (including managing paired devices). Matches React's
+/// `formatSelfViewOnlyConfirmMessage`.
+#[must_use]
+pub fn self_view_only_confirm_message(name: &str) -> String {
+    format!(
+        "Warning: {name} is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back."
+    )
 }
 
 /// Authoritative administrator remote-access policy for device trust.

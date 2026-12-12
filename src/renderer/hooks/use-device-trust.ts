@@ -30,6 +30,7 @@ export {
   formatDeviceLastSeen,
   formatDeviceState,
   formatPairingCountdown,
+  formatSelfViewOnlyConfirmMessage,
   sortDevices,
   toggledDeviceAccess
 } from './device-trust-helpers'

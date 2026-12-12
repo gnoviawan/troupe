@@ -24,6 +24,7 @@ import {
   formatDeviceAccess,
   formatDeviceLastSeen,
   formatDeviceState,
+  formatSelfViewOnlyConfirmMessage,
   toggledDeviceAccess,
   useDeviceList
 } from '@/hooks/use-device-trust'
@@ -93,6 +94,8 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
 
   const [manualCodes, setManualCodes] = useState<Record<string, string>>({})
   const [revokeTarget, setRevokeTarget] = useState<DevicePublic | null>(null)
+  // THIS device awaiting confirmation before it lowers itself to view-only.
+  const [accessConfirmTarget, setAccessConfirmTarget] = useState<DevicePublic | null>(null)
   const [showPairQr, setShowPairQr] = useState(false)
 
   const currentDevice = currentDeviceId
@@ -139,6 +142,30 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
       setRevokeTarget((current) => (current?.id === targetId ? null : current))
     }
   }
+
+  const handleAccessChange = (device: DevicePublic): void => {
+    const nextAccess = toggledDeviceAccess(device.access)
+    if (device.id === currentDeviceId && nextAccess === 'view-only') {
+      clearActionError(device.id)
+      setAccessConfirmTarget(device)
+      return
+    }
+    void setAccess(device.id, nextAccess)
+  }
+
+  const handleConfirmAccessChange = async (): Promise<void> => {
+    if (!accessConfirmTarget) return
+    const targetId = accessConfirmTarget.id
+    const ok = await setAccess(targetId, 'view-only')
+    if (ok) {
+      setAccessConfirmTarget((current) => (current?.id === targetId ? null : current))
+    }
+  }
+
+  const accessDialogError =
+    accessConfirmTarget !== null && actionError?.deviceId === accessConfirmTarget.id
+      ? actionError.message
+      : null
 
   const revokeTargetIsCurrent = revokeTarget !== null && revokeTarget.id === currentDeviceId
   const revokeDialogError =
@@ -347,7 +374,7 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                             size="xs"
                             variant="secondary"
                             disabled={isBusy || accessChangeBlocked}
-                            onClick={() => void setAccess(device.id, nextAccess)}
+                            onClick={() => handleAccessChange(device)}
                           >
                             {formatChangeAccessAction(device.access)}
                           </Button>
@@ -400,6 +427,29 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
         {revokeDialogError ? (
           <p role="alert" className="text-xs text-destructive">
             {revokeDialogError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={accessConfirmTarget !== null}
+        title={DEVICE_TRUST_COPY.selfViewOnlyConfirmTitle}
+        message={
+          accessConfirmTarget ? formatSelfViewOnlyConfirmMessage(accessConfirmTarget.name) : ''
+        }
+        confirmLabel={DEVICE_TRUST_COPY.selfViewOnlyConfirmLabel}
+        cancelLabel="Cancel"
+        variant="danger"
+        isLoading={accessConfirmTarget !== null && busyDeviceIds.has(accessConfirmTarget.id)}
+        onConfirm={() => void handleConfirmAccessChange()}
+        onCancel={() => {
+          if (accessConfirmTarget && busyDeviceIds.has(accessConfirmTarget.id)) return
+          setAccessConfirmTarget(null)
+        }}
+      >
+        {accessDialogError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {accessDialogError}
           </p>
         ) : null}
       </ConfirmDialog>
