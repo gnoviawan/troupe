@@ -3,8 +3,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use log::LevelFilter;
 
 use super::{
-    ATTACH_MAX_BYTES, clear_crash, crash_file, crash_text, default_export_dir, export, export_new, level, read_crash,
-    tail, timestamp, write_crash,
+    ATTACH_MAX_BYTES, FILE_NAME, MAX_BYTES, attached_log, clear_crash, crash_file, crash_text, default_export_dir,
+    export, export_new, level, open, read_crash, tail, timestamp, write_crash,
 };
 
 #[test]
@@ -105,6 +105,24 @@ fn a_crash_file_is_written_read_and_cleared_once() {
     assert!(std::fs::read_to_string(&shown).unwrap().contains("boom"));
     clear_crash(&crash);
     assert!(!crash.exists(), "clearing an already cleared crash is a no-op");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_log_over_the_launch_bound_rotates_and_the_crash_attachment_follows_it() {
+    let dir = std::env::temp_dir().join(format!("l3-rotate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join(FILE_NAME);
+    std::fs::write(&log, vec![b'x'; (MAX_BYTES + 1) as usize]).unwrap();
+
+    let (file, rotated) = open(&log).expect("the log opens");
+    drop(file);
+    assert!(rotated);
+    assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
+    assert!(log.with_extension("log.prev").exists());
+    assert_eq!(attached_log(&log, rotated), log.with_extension("log.prev"));
+    assert_eq!(attached_log(&log, false), log.clone());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -68,14 +68,25 @@ impl Log for FileLog {
     }
 }
 
+/// What `init` opened.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Startup {
+    /// The log file this run writes.
+    pub file: PathBuf,
+    /// Whether the previous log was over the bound and moved to `.prev` at this launch.
+    pub rotated: bool,
+}
+
 /// Installs the logger and the panic hook. A log file that can't open leaves stderr only, and
 /// says why there.
-pub fn init(log_dir: &Path) -> PathBuf {
+pub fn init(log_dir: &Path) -> Startup {
     let path = log_dir.join(FILE_NAME);
-    let file = open(&path);
-    if let Err(e) = &file {
+    let opened = open(&path);
+    if let Err(e) = &opened {
         eprintln!("[logs] cannot open {}: {e}; logging to stderr only", path.display());
     }
+    let rotated = opened.as_ref().is_ok_and(|(_, rotated)| *rotated);
+    let file = opened.map(|(file, _)| file);
     let level = level(std::env::var("RUST_LOG").ok().as_deref());
     let logger = FileLog {
         stderr: cfg!(debug_assertions) || file.is_err(),
@@ -86,14 +97,21 @@ pub fn init(log_dir: &Path) -> PathBuf {
         log::set_max_level(level);
     }
     let crash = crash_file(log_dir);
+    let first_panic = std::sync::atomic::AtomicBool::new(true);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("[panic] {info}");
         log::logger().flush();
-        write_crash(&crash, &info.to_string(), &std::backtrace::Backtrace::force_capture().to_string());
+        // The first panic is the root cause: a later panic during the shutdown it causes must
+        // not replace it.
+        if first_panic.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            write_crash(&crash, &info.to_string(), &std::backtrace::Backtrace::force_capture().to_string());
+        } else {
+            log::error!("[panic] a later panic; the first crash report is kept");
+        }
         previous(info);
     }));
-    path
+    Startup { file: path, rotated }
 }
 
 /// Where a panic leaves its report for the next start.
@@ -190,14 +208,25 @@ pub struct Tail {
     pub truncated: bool,
 }
 
-fn open(path: &Path) -> std::io::Result<File> {
+fn open(path: &Path) -> std::io::Result<(File, bool)> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    if fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
+    let rotated = fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES);
+    if rotated {
         fs::rename(path, path.with_extension("log.prev"))?;
     }
-    OpenOptions::new().create(true).append(true).open(path)
+    Ok((OpenOptions::new().create(true).append(true).open(path)?, rotated))
+}
+
+/// The log file holding the end of the run that crashed, for the report's attachment: the
+/// current one, or the rotated `.prev` when this launch started a fresh file.
+pub fn attached_log(log_file: &Path, rotated: bool) -> PathBuf {
+    if rotated {
+        log_file.with_extension("log.prev")
+    } else {
+        log_file.to_path_buf()
+    }
 }
 
 /// The global level `RUST_LOG` names; a module-scoped directive keeps the default.
