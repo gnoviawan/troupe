@@ -62,6 +62,18 @@ fn created_before_the_read() -> (State, u64) {
     (s, read)
 }
 
+/// [`created_before_the_read`] with the launcher's own model picked before Send.
+fn picked_before_the_read() -> State {
+    let mut s = ready();
+    s.open_new_quick_chat("test");
+    let host = Host::Launcher(QUICK.into());
+    s.composer.selector.launcher_picks.insert(host.clone(), ("cfg-a".into(), json!({ "modelId": "opus" })));
+    s.draft_mut(&host).edit.insert("hi");
+    s.composer_send(&host);
+    quick_chat_created(&mut s);
+    s
+}
+
 #[test]
 fn a_saved_picks_read_still_out_at_session_creation_holds_the_picks_and_the_prompt() {
     let (mut s, read) = created_before_the_read();
@@ -81,6 +93,20 @@ fn a_failed_saved_picks_read_lets_the_held_prompt_go() {
     s.flush_chat();
     assert!(models_set(&s).is_empty(), "no saved model to set");
     assert_eq!(prompted(&s), [json!("chat-q")], "the first prompt goes");
+}
+
+/// #2770: a saved-picks read that never lands must not drop the launcher's own picks with the
+/// hold's timeout. They apply over no saved record, and the first prompt then goes.
+#[test]
+fn a_launch_whose_saved_picks_never_land_still_applies_the_launchers_own_picks() {
+    let mut s = picked_before_the_read();
+    assert!(models_set(&s).is_empty(), "nothing is set before the picks apply");
+    assert!(prompted(&s).is_empty(), "the first prompt waits for the picks");
+
+    s.launch_holds_tick(10_000.0);
+
+    assert_eq!(models_set(&s), [(json!("chat-q"), json!("opus"))], "the launcher's own model applies without the saved record");
+    assert!(prompted(&s).is_empty(), "the first prompt waits for the model to settle");
 }
 
 #[test]

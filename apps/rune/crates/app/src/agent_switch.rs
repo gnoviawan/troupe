@@ -120,6 +120,9 @@ impl State {
     fn arm_switch(&mut self, session: &str, config: &str) {
         log::info!("[composer] chat {session} arms a switch to {config}");
         self.acp_step(Event::ArmAgentSwitch(session.to_owned(), config.to_owned(), 0));
+        // An empty chat moves to the picked agent at once in React (`replaceEmptyChat`): it is
+        // remembered now, not when the chat finally sends.
+        self.remember_armed_agent(session);
     }
 
     /// Cancel-then-switch (`waitForTurnClear`, then arm): the arm goes once the cancelled turn

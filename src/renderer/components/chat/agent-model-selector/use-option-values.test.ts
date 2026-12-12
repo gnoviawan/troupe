@@ -96,4 +96,59 @@ describe('useRejectedOptionValues persistence', () => {
     expect(result.current.isRejected('b', 'y')).toBe(true)
     expect(result.current.isRejected('c', 'z')).toBe(true)
   })
+
+  it('merges a queued refusal only after the effect read succeeds', async () => {
+    const onSetConfig = rejectSet()
+    const { result, rerender } = renderHook(
+      ({ options }) => useRejectedOptionValues('agent-1', options, onSetConfig),
+      { initialProps: { options: OPTIONS } }
+    )
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(1))
+
+    // The refusal's own read fails: the value waits in the queue.
+    mocks.read.mockImplementationOnce(async () => ({
+      success: false,
+      error: 'read failed',
+      code: 'STORE_READ_FAILED'
+    }))
+    await act(async () => {
+      await result.current.trySet('b', 'y').catch(() => undefined)
+    })
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2))
+
+    // The panel's effect read fails too: it must not flush the queue.
+    mocks.read.mockImplementationOnce(async () => ({
+      success: false,
+      error: 'read failed',
+      code: 'STORE_READ_FAILED'
+    }))
+    rerender({ options: [...OPTIONS] })
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(3))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mocks.write).not.toHaveBeenCalled()
+
+    // The next successful read merges it.
+    rerender({ options: [...OPTIONS] })
+    await waitFor(() => expect(stored).toEqual({ b: ['y'] }))
+    expect(mocks.write).toHaveBeenCalledTimes(1)
+  })
+
+  it('catches a throwing effect read instead of leaving an unhandled rejection', async () => {
+    mocks.read.mockImplementationOnce(async () => {
+      throw new Error('read threw')
+    })
+    const { result } = renderHook(() => useRejectedOptionValues('agent-1', OPTIONS, rejectSet()))
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // The hook still works: a later refusal is saved.
+    await act(async () => {
+      await result.current.trySet('b', 'y').catch(() => undefined)
+    })
+    await waitFor(() => expect(stored).toEqual({ b: ['y'] }))
+  })
 })

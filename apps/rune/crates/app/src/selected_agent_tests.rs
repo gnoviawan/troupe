@@ -51,6 +51,20 @@ fn a_project_launcher_selects_its_agent_once_the_project_has_a_folder() {
     assert_eq!(selected(&s), Some("cfg-b"), "with a folder, the launcher's agent is selected");
 }
 
+/// #2770: the poll selects the launcher's shown agent, and the app's selection follows a new
+/// pick on the next pass (React's effect reruns only when its deps change).
+#[test]
+fn the_launchers_selected_agent_follows_a_new_pick() {
+    let mut s = folderless_alpha();
+    s.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
+    set_alpha_folder(&mut s, Some("/w/alpha"));
+    s.launcher_warm();
+    assert_eq!(selected(&s), Some("cfg-b"), "the saved pick is selected");
+    s.composer.picked = Some("cfg-a".into());
+    s.launcher_warm();
+    assert_eq!(selected(&s), Some("cfg-a"), "a new pick is selected on the next warm");
+}
+
 /// The selector's setup saves the agent list optimistically. Done before the host's
 /// `acp/agents` reply, that must not count as the list's first read, or the reply would not
 /// select the saved agent.

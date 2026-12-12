@@ -554,7 +554,6 @@ impl State {
         let (cwd, worktree, new_base) = match self.start_target(session) {
             Target::Stay => {
                 self.worktrees.start_picks.remove(session);
-                self.remember_switched_agent(session);
                 return StartSend::Normal(send);
             }
             Target::Blocked(why) => {
@@ -615,7 +614,6 @@ impl State {
             }
         }
         self.troupe_connect.launch_source_project_id = Some(project.clone());
-        self.remember_switched_agent(session);
         let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
@@ -691,6 +689,15 @@ impl State {
             // An older host refuses the unknown `onlyIfEmpty` field; it gets the plain delete.
             Err(e) if e.code == "unsupported" => self.acp_step(model::acp::Event::DeleteHistorySession(old.to_owned())),
             Err(e) => log::warn!("[chat-start] could not discard the empty chat: {}: {}", e.code, e.message),
+        }
+    }
+
+    /// An empty chat that armed another agent remembers it at the pick (`replaceEmptyChat`,
+    /// `rememberNewChatAgent`), as React does: the next launcher starts on it even before this
+    /// chat sends. Another chat, or one that already started, leaves the new-chat agent alone.
+    pub(crate) fn remember_armed_agent(&mut self, session: &str) {
+        if ui::chat::timeline_empty(&self.chat.acp, session) {
+            self.remember_switched_agent(session);
         }
     }
 

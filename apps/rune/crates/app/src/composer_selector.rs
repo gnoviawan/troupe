@@ -21,7 +21,7 @@ use ui::composer::selector::{NavKey, SelectorAct};
 
 use crate::State;
 use crate::composer::Host;
-use crate::composer_selector_view::{model_config_id, tab_in};
+use crate::composer_selector_view::{SelectorCtx, model_config_id, tab_in};
 use crate::sync::{Pending, stored_value};
 
 /// The selector's app-wide state: favorites, saved model lists, the host's agent catalog.
@@ -46,6 +46,9 @@ pub struct SelectorUi {
     pub launcher_picks: BTreeMap<Host, (String, Value)>,
     /// The agent whose saved picks a launcher was seeded from (`AgentLauncher`'s restore).
     pub(crate) launcher_restored: BTreeMap<Host, String>,
+    /// The agent each launcher last selected: `launcher_warm` selects again only when the
+    /// shown agent changes, the timing of React's `warm` effect (its deps change).
+    pub(crate) launcher_selected: BTreeMap<Host, String>,
     /// A model pick a cancel-then-switch arms with, by session.
     pub(crate) arm_picks: BTreeMap<String, SwitchModelPick>,
     /// The setup screen's `acp/agents` write on the wire.
@@ -188,11 +191,21 @@ impl State {
             else {
                 continue;
             };
-            self.launcher_selects(&host, &config_id);
+            // React selects from the effect's deps (`activeConfigId`): the poll selects only
+            // when the launcher's shown agent changed, not on every pass.
+            if self.composer.selector.launcher_selected.get(&host) != Some(&config_id) {
+                self.launcher_selects(&host, &config_id);
+            }
             if project == crate::new_chat::QUICK {
                 self.quick_launcher_restore(&host, &config_id);
             }
-            let cwd = self.selector_ctx(&host).cwd;
+            let ctx = self.selector_ctx(&host);
+            // React warms only a `ready` entry (`selectedEntry.status === 'ready'`): an agent
+            // that still needs installing or setting up is selected, never started silently.
+            if !launcher_agent_ready(&ctx, &config_id) {
+                continue;
+            }
+            let cwd = ctx.cwd;
             let status = self.chat.acp.prepare_status(&config_id, &cwd);
             if cwd.is_empty() || status.preparing || status.prepared || status.error.is_some() {
                 continue;
@@ -646,6 +659,7 @@ impl State {
                 let session = session.clone();
                 log::info!("[composer] a chat arms an agent switch with a model");
                 self.acp_step(Event::ArmAgentSwitch(session.clone(), config_id.clone(), 0));
+                self.remember_armed_agent(&session);
                 self.arm_model_pick(&session, &config_id, pick);
             }
             Host::Launcher(_) => {
@@ -926,7 +940,8 @@ impl State {
     }
 
     /// A new link: reads sent before it (or lost with the old one) never answer, so they are
-    /// asked again, and toggles waiting on the favorites read get it.
+    /// asked again, toggles waiting on the favorites read get it, and a refusal whose save never
+    /// reached the store is written again.
     pub(crate) fn selector_reconnected(&mut self) {
         let ui = &mut self.composer.selector;
         ui.favorites_asked = false;
@@ -936,6 +951,9 @@ impl State {
         }
         if !ui.favorites_loaded && !ui.fav_queued.is_empty() {
             self.read_favorites();
+        }
+        for config_id in self.composer.selector.rejected.queued() {
+            self.read_rejected(&config_id, crate::composer_selector_rejected::RejectedCall::Read);
         }
     }
 
@@ -1085,6 +1103,22 @@ impl State {
             }
         }
     }
+}
+
+/// React's `selectedEntry.status === 'ready'` with `warmSavedSelection`: a launcher warms only
+/// an agent the panel's tabs group as ready, so a legacy saved id finds its entry and an agent
+/// that still needs installing or setting up is left alone.
+fn launcher_agent_ready(ctx: &SelectorCtx, config_id: &str) -> bool {
+    let tabs = sel::all_agent_tabs(&sel::AgentTabSource {
+        current_config_id: Some(config_id),
+        armed_config_id: None,
+        view_config_id: None,
+        entries: &ctx.entries,
+        agent_configs: &ctx.configs,
+    });
+    tabs.iter()
+        .find(|tab| sel::agent_tab_selected(tab, Some(config_id)))
+        .is_some_and(|tab| sel::agent_group(tab, &ctx.configs, Some(config_id)) == sel::AgentGroup::Ready)
 }
 
 /// A search result row, in list order.
