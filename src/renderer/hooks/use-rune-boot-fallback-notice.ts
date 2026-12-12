@@ -24,10 +24,6 @@ export function useRuneBootFallbackNotice(): void {
     })
     const url = new URL(window.location.href)
     url.searchParams.delete(RUNE_BOOT_FALLBACK_PARAM)
-    window.history.replaceState(
-      window.history.state,
-      '',
-      `${url.pathname}${url.search}${url.hash}`
-    )
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
 }
