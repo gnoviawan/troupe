@@ -31,7 +31,8 @@ import { runScenario, type ScenarioDef } from './runner/scenario-harness.ts'
 import { formatRunsReport, loadRunSet } from './runs-report.ts'
 import { projectSwitchScenario } from './scenarios/project-switch.ts'
 import { ptyFloodScenario } from './scenarios/pty-flood.ts'
-import { soakScenario } from './scenarios/soak.ts'
+import { parseRuneSoakArgs, runRuneSoak } from './scenarios/rune-soak.ts'
+import { parseDurationMinutes, soakScenario } from './scenarios/soak.ts'
 import { streamStormScenario } from './scenarios/stream-storm.ts'
 import { type PerfRunResult, summarize } from './types.ts'
 import { webkitStartup } from './webkit-startup.ts'
@@ -50,6 +51,15 @@ Commands:
                   --terminals 3 --lines-per-sec 200 --resize-every 200 --with-agent-stream
   soak            Long-duration stream-storm with periodic switches (>15 min;
                   requires --yes). --minutes 30 --switch-every-sec 120
+                  Rune desktop form (V2):
+                    soak --client rune-desktop --rune-archive <dir> --duration 3h --yes
+                    soak --client rune-desktop --rune-bin <path> --duration 10m
+                  It runs the archive's troupe-rune (or --rune-bin / TROUPE_RUNE_BIN)
+                  against the fake agents and the live driver, drives a light
+                  repeating chat + terminal workload, samples troupe-rune and
+                  troupe-server RSS every minute, and passes when the end RSS is
+                  within 10% of the hour-1 baseline (half the run for shots under
+                  two hours), with no crash and no handoff fallback.
   compare         Two clients interleaved N runs → medians, p95, rank-sum p:
                   --clients chromium:a,chromium:b --scenarios launch --runs 3
                   Or two existing result dirs → per-metric deltas + verdicts:
@@ -269,13 +279,33 @@ async function main(): Promise<number> {
     case 'pty-flood':
       return await runScenarioExit(ptyFloodScenario, rest)
     case 'soak': {
+      // The Rune form (`--client rune-desktop`, `--rune-archive`, `--rune-bin`)
+      // soaks the archive's troupe-rune; the default stays the classic desktop
+      // stream-storm soak.
+      const client = flagValue(rest, '--client')
+      const rune =
+        client === 'rune-desktop' ||
+        client === 'rune' ||
+        rest.includes('--rune-archive') ||
+        rest.includes('--rune-bin')
       // Ask-first: the soak is long. Require explicit consent.
-      const minutes = minutesOf(rest)
+      const minutes = rune ? runeSoakMinutes(rest) : minutesOf(rest)
       if (minutes >= 15 && !rest.includes('--yes')) {
         console.error(
-          `soak for ${minutes} minutes is a long run. Re-run with --yes to confirm, or pass --minutes <n> for a shorter smoke.`
+          `soak for ${minutes} minutes is a long run. Re-run with --yes to confirm, or pass ${
+            rune ? '--duration 10m' : '--minutes <n>'
+          } for a shorter smoke.`
         )
         return 1
+      }
+      if (rune) {
+        try {
+          const outcome = await runRuneSoak(parseRuneSoakArgs(rest))
+          return outcome.pass ? 0 : 1
+        } catch (err) {
+          console.error(String(err))
+          return 1
+        }
       }
       return await runScenarioExit(soakScenario, rest)
     }
@@ -305,6 +335,20 @@ function minutesOf(argv: string[]): number {
     if (Number.isFinite(n)) return n
   }
   return 30
+}
+
+/** The Rune soak defaults to 3 h; `--duration`/`--minutes` move it. */
+function runeSoakMinutes(argv: string[]): number {
+  for (const flag of ['--duration', '--minutes']) {
+    const idx = argv.indexOf(flag)
+    if (idx >= 0) return parseDurationMinutes(argv[idx + 1], 180)
+  }
+  return 180
+}
+
+function flagValue(argv: string[], name: string): string | undefined {
+  const idx = argv.indexOf(name)
+  return idx >= 0 ? argv[idx + 1] : undefined
 }
 
 async function runScenarioExit(scenario: ScenarioDef, argv: string[]): Promise<number> {
