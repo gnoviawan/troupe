@@ -8,7 +8,8 @@
 //! answers 404 and every `/` request gets the React client.
 //!
 //! The choice of client is per device, kept in the `troupe_ui` cookie. With
-//! no cookie `/` redirects to `/rune/`. `/?ui=react` keeps this device on the
+//! no cookie `/` redirects to `/rune/` (keeping the other query pairs) when
+//! the bundle has an `index.html`. `/?ui=react` keeps this device on the
 //! React client for a year, `/?ui=react&fallback=1` only for this browser
 //! session (the boot-failure path), and `/?ui=rune` switches back to Rune.
 //! The cookie only picks which static client loads; it never takes part in
@@ -134,6 +135,13 @@ impl Source {
             Self::Embedded(read) => read(path),
         }
     }
+
+    /// Whether this source has an `index.html`, so `/` has a page to hand off
+    /// to. A directory without one (a typo'd, empty or half-written bundle)
+    /// keeps the default on React instead of sending every device to a 404.
+    fn ready(&self) -> bool {
+        self.read("index.html").is_some()
+    }
 }
 
 /// Put the Rune routes in front of `router`, so the React SPA fallback never
@@ -159,7 +167,7 @@ async fn entry(State(source): State<Option<Source>>, request: Request, next: Nex
             return not_found();
         };
         let Some(raw) = path.strip_prefix(MOUNT) else {
-            return redirect_to_mount();
+            return redirect_to_mount(request.uri().query());
         };
         let Some(file) = decode_bundle_path(raw) else {
             return not_found();
@@ -178,7 +186,7 @@ async fn entry(State(source): State<Option<Source>>, request: Request, next: Nex
             Some(Ui::React) => {
                 let fallback = fallback_param(query);
                 if fallback {
-                    tracing::warn!(
+                    tracing::debug!(
                         target: "termul::web::rune",
                         "Rune web client could not start in a browser; keeping the classic \
                          client for this session"
@@ -196,7 +204,7 @@ async fn entry(State(source): State<Option<Source>>, request: Request, next: Nex
                 return response;
             }
             Some(Ui::Rune) if source.is_some() => {
-                let mut response = redirect_to_mount();
+                let mut response = redirect_to_mount(query);
                 response.headers_mut().append(
                     header::SET_COOKIE,
                     HeaderValue::from_static(SET_RUNE_COOKIE),
@@ -204,8 +212,12 @@ async fn entry(State(source): State<Option<Source>>, request: Request, next: Nex
                 return response;
             }
             // `?ui=rune` with the client off falls through to React below.
-            _ if source.is_some() && !cookie_picks_react(request.headers()) => {
-                return redirect_to_mount();
+            // A configured bundle without index.html has nothing to hand off
+            // to, so the default stays on React too.
+            _ if source.as_ref().is_some_and(Source::ready)
+                && !cookie_picks_react(request.headers()) =>
+            {
+                return redirect_to_mount(query);
             }
             _ => {}
         }
@@ -217,9 +229,15 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "404 Not Found").into_response()
 }
 
-/// A redirect that depends on the cookie, so no cache may keep it.
-fn redirect_to_mount() -> Response {
-    let mut response = Redirect::temporary(MOUNT).into_response();
+/// A redirect to the Rune mount that keeps the request's other query pairs —
+/// a push deep link's `host`/`chat` must survive the handoff — minus the
+/// client markers. It depends on the cookie, so no cache may keep it.
+fn redirect_to_mount(query: Option<&str>) -> Response {
+    let location = match query_without_client_markers(query) {
+        Some(rest) => format!("{MOUNT}?{rest}"),
+        None => MOUNT.to_string(),
+    };
+    let mut response = Redirect::temporary(&location).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -252,6 +270,17 @@ fn fallback_param(query: Option<&str>) -> bool {
     query
         .map(|query| query.split('&').any(|pair| pair == "fallback=1"))
         .unwrap_or(false)
+}
+
+/// The query string without the `ui=` and `fallback=` pairs, still in its
+/// original order and encoding, or `None` when nothing else is left.
+fn query_without_client_markers(query: Option<&str>) -> Option<String> {
+    let rest: Vec<&str> = query?
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| !pair.starts_with("ui=") && !pair.starts_with("fallback="))
+        .collect();
+    (!rest.is_empty()).then(|| rest.join("&"))
 }
 
 /// Whether a `Cookie` header carries `troupe_ui=react`.

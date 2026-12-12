@@ -503,6 +503,50 @@ async fn ui_react_fallback_sets_a_session_cookie_and_serves_react() {
 }
 
 #[tokio::test]
+async fn a_bundle_without_index_html_keeps_the_root_on_react() {
+    let f = fixture();
+    let dir = f.root.path().join("rune-no-index");
+    std::fs::create_dir_all(&dir).expect("rune dir");
+    std::fs::write(dir.join("app.js"), "export default 1").expect("rune js");
+    let broken = || layer(react_router(&f.react), RuneClient::Dir(dir.clone()));
+    // A typo'd, empty or half-written bundle directory must not send every
+    // cookieless device to a 404.
+    for uri in ["/", "/?host=h1&chat=c1"] {
+        let reply = get(broken(), uri).await;
+        assert_react(&reply, uri);
+        assert_eq!(reply.set_cookie, None, "{uri}");
+    }
+    // The explicit switch still goes where it was asked to go.
+    let reply = get(broken(), "/?ui=rune").await;
+    assert_redirects_to_mount(&reply, "explicit ?ui=rune");
+    // The bundle's own files still serve.
+    let reply = get(broken(), "/rune/app.js").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, b"export default 1");
+}
+
+#[tokio::test]
+async fn the_handoff_keeps_the_other_query_pairs() {
+    let f = fixture();
+    for (uri, location) in [
+        ("/?host=h1&chat=c1", "/rune/?host=h1&chat=c1"),
+        ("/?ui=rune&host=h1&chat=c1", "/rune/?host=h1&chat=c1"),
+        ("/?host=h1&ui=rune&chat=c1", "/rune/?host=h1&chat=c1"),
+        ("/?host=h1&chat=c1&ui=rune", "/rune/?host=h1&chat=c1"),
+        ("/?host=h1&ui=rune", "/rune/?host=h1"),
+        ("/?ui=rune&fallback=1&host=h1", "/rune/?host=h1"),
+        ("/?ui=rune", "/rune/"),
+        ("/?fallback=1", "/rune/"),
+        ("/rune?host=h1&chat=c1", "/rune/?host=h1&chat=c1"),
+    ] {
+        let reply = get(app(&f.react, Some(&f.rune)), uri).await;
+        assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{uri}");
+        assert_eq!(reply.location.as_deref(), Some(location), "{uri}");
+        assert_eq!(reply.cache_control.as_deref(), Some("no-store"), "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn the_cookie_only_steers_the_root() {
     let f = fixture();
     for uri in ["/index.html", "/projects/rune", "/assets/missing.js"] {

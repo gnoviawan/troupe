@@ -1440,6 +1440,58 @@ function installAltGrTextBridge(doc, KeyboardEventCtor) {
 }
 // END altGrTextBridge
 
+// BEGIN bootFallback
+// The server serves the classic React client at `/?ui=react&fallback=1` with a
+// session-only choice, so one bad Rune start does not stick this browser to
+// React. The watchdog covers a wasm that throws and a page that never paints
+// its first frame (a hang, not a crash). A hidden tab produces no frames, so
+// the timer re-arms there instead of firing.
+const RUNE_BOOT_FALLBACK_URL = '/?ui=react&fallback=1';
+
+function bootFallback(options) {
+    const {
+        start,
+        navigate,
+        timeoutMs = 15000,
+        setTimer = setTimeout,
+        clearTimer = clearTimeout,
+        raf = (callback) => requestAnimationFrame(callback),
+        isHidden = () => document.visibilityState === 'hidden',
+    } = options;
+    let state = 'booting';
+    let timer;
+    const fail = () => {
+        if (state !== 'booting') return;
+        state = 'failed';
+        clearTimer(timer);
+        navigate(RUNE_BOOT_FALLBACK_URL);
+    };
+    const arm = () => {
+        timer = setTimer(() => {
+            if (state !== 'booting') return;
+            if (isHidden()) {
+                arm();
+                return;
+            }
+            fail();
+        }, timeoutMs);
+    };
+    const paint = () => {
+        if (state !== 'booting') return;
+        raf(() => {
+            if (state !== 'booting') return;
+            raf(() => {
+                if (state !== 'booting') return;
+                state = 'booted';
+                clearTimer(timer);
+            });
+        });
+    };
+    arm();
+    Promise.resolve().then(start).then(paint).catch(fail);
+}
+// END bootFallback
+
 try {
     try {
         await installSavedHostsBridge();
@@ -1466,16 +1518,18 @@ try {
     } catch (error) {
         console.warn('troupe: AltGr text bridge is unavailable', error);
     }
-    await startPage({
-        init,
-        wasm: () => fetch(new URL('./app_bg.wasm', import.meta.url)),
-        gpu: globalThis.navigator?.gpu,
-        global: globalThis,
+    bootFallback({
+        start: () => startPage({
+            init,
+            wasm: () => fetch(new URL('./app_bg.wasm', import.meta.url)),
+            gpu: globalThis.navigator?.gpu,
+            global: globalThis,
+        }).then(() => document.querySelector('#status')?.remove()),
+        navigate: (url) => globalThis.location.replace(url),
     });
-    document.querySelector('#status').remove();
 } catch (error) {
-    document.querySelector('#status').textContent = String(error);
     console.error(error);
+    globalThis.location.replace(RUNE_BOOT_FALLBACK_URL);
 }
 </script>
 </html>

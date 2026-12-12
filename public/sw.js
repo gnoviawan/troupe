@@ -27,8 +27,13 @@
  *
  * - The Rune web client (/rune, /rune/*) is cached under its own `/rune/`
  *   shell entry and `/rune/*` static assets (JS/WASM) so Rune boots offline
- *   without ever falling back to the React `/` shell. `?ui=` client switch
- *   navigations always bypass the worker so the server sets `troupe_ui`.
+ *   without ever falling back to the classic React shell. `?ui=` client
+ *   switch navigations always bypass the worker so the server sets
+ *   `troupe_ui`. The server serves Rune at `/` by default, so `/` is a
+ *   redirect: the precached `/` entry is the followed (redirected) Rune
+ *   page, and the offline fallback sends the browser to `/rune/` instead of
+ *   serving that redirected response, which browsers refuse for a
+ *   navigation.
  *
  * Keys are normalized to the URL pathname (query strings ignored) so
  * ?foo=bar variants share one entry. Cache writes are waitUntil'd so the
@@ -42,7 +47,7 @@
  * stored entry is capped at MAX_ASSET_ENTRY_BYTES by Content-Length and the
  * set is trimmed to the newest MAX_ASSET_ENTRIES after every put.
  */
-const CACHE_NAME = 'termul-pwa-v4'
+const CACHE_NAME = 'termul-pwa-v5'
 
 /** Upper bound on cached /assets/* entries kept across deploys. */
 const MAX_ASSET_ENTRIES = 150
@@ -151,6 +156,24 @@ async function matchCached(cache, keys) {
     } catch {
       // match failed — try the next fallback key.
     }
+  }
+  return null
+}
+
+/**
+ * Navigation fallback: a navigation response must not carry the `redirected`
+ * flag (the browser refuses it), and `/` is now a server redirect to
+ * `/rune/`. When the cached `/` entry is that followed redirect — or only
+ * `/rune/` is cached — send the browser to `/rune/` instead of returning a
+ * response it would reject with an error page.
+ */
+async function cachedNavigation(cache, keys) {
+  const hit = await matchCached(cache, keys)
+  if (hit && !hit.redirected) {
+    return hit
+  }
+  if (hit || (await matchCached(cache, ['/rune/']))) {
+    return Response.redirect('/rune/', 302)
   }
   return null
 }
@@ -341,7 +364,7 @@ async function networkFirst(request, event) {
     // for navigations rather than the proxy's error page. 4xx (401/404) is
     // a REAL response and passes through untouched.
     if (request.mode === 'navigate' && response.status >= 500 && cache) {
-      const shell = await matchCached(cache, [cacheKey, '/'])
+      const shell = await cachedNavigation(cache, [cacheKey, '/'])
       if (shell) {
         return shell
       }
@@ -349,13 +372,19 @@ async function networkFirst(request, event) {
     return response
   } catch {
     if (cache) {
-      // A navigation anywhere falls back to the cached root shell — the
+      // A navigation anywhere falls back to the cached Rune shell — the
       // hash router resolves the route client-side once the shell boots.
       // Non-navigations (manifest, icons, …) only ever get their own entry.
-      const keys = request.mode === 'navigate' ? [cacheKey, '/'] : [cacheKey]
-      const hit = await matchCached(cache, keys)
-      if (hit) {
-        return hit
+      if (request.mode === 'navigate') {
+        const shell = await cachedNavigation(cache, [cacheKey, '/'])
+        if (shell) {
+          return shell
+        }
+      } else {
+        const hit = await matchCached(cache, [cacheKey])
+        if (hit) {
+          return hit
+        }
       }
     }
     return Response.error()
@@ -518,8 +547,9 @@ self.addEventListener('message', (event) => {
 })
 
 /**
- * Build a same-origin relative deep link strictly from validated ids. The
- * Rune client lives under `/rune/`; React (the default) under `/`.
+ * Build a same-origin relative deep link strictly from validated ids. Rune is
+ * the default client at `/` (the server hands `/` to `/rune/` unless the
+ * device chose React); React lives at `/` after `?ui=react`.
  */
 function buildPushDeepLink(hostId, chatId, client = 'react') {
   const base = client === 'rune' ? '/rune/' : '/'

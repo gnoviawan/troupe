@@ -130,6 +130,34 @@ describe('public/sw.js isolates the Rune client from the React shell', () => {
     expect(await (await worker.navigate('/rune/?host=h1&chat=c1'))?.text()).toBe('RUNE_SHELL')
   })
 
+  it('sends an offline / navigation to /rune/ when the cached shell is a followed redirect', async () => {
+    const worker = loadWorker({ runeAvailable: true })
+    await worker.fire('install')
+    // The server answers `/` with 307 /rune/ now; cache.add('/') stores the
+    // followed response, flagged `redirected`. Browsers refuse a redirected
+    // response for a navigation, so the worker must send the browser on.
+    // The harness clones cached responses; keep the flag on the clone source.
+    const redirected: { redirected: boolean; clone: () => unknown } = {
+      redirected: true,
+      clone: () => redirected
+    }
+    worker.store.set(`${ORIGIN}/`, redirected as unknown as Response)
+    worker.goOffline()
+    const response = await worker.navigate('/')
+    expect(response?.status).toBe(302)
+    expect(response?.headers.get('location')).toBe('/rune/')
+  })
+
+  it('sends an offline / navigation to /rune/ when only the Rune shell is cached', async () => {
+    const worker = loadWorker({ runeAvailable: true })
+    await worker.fire('install')
+    worker.store.delete(`${ORIGIN}/`)
+    worker.goOffline()
+    const response = await worker.navigate('/')
+    expect(response?.status).toBe(302)
+    expect(response?.headers.get('location')).toBe('/rune/')
+  })
+
   it('does not intercept ?ui= switch navigations', async () => {
     const worker = loadWorker()
     await worker.fire('install')
