@@ -443,11 +443,26 @@ impl DeviceAuth {
     /// The credential payload for one pinned challenge. `alternate` refuses to
     /// fall back to the shared bearer token: that token must never leave for
     /// another route.
+    ///
+    /// A relay pairing code (#2840 H3) never leaves through this entry point:
+    /// only [`Self::relay_route_payload_factory`], whose challenge arrives inside
+    /// the E2EE channel pinned to the host key, may send it. A plain socket's
+    /// challenge is self-asserted, so a forged one could collect the code.
     pub fn payload(
         &self,
         challenge: &AuthChallenge,
         token: Option<&str>,
         alternate: bool,
+    ) -> Result<Value, DeviceAuthError> {
+        self.payload_for(challenge, token, alternate, false)
+    }
+
+    fn payload_for(
+        &self,
+        challenge: &AuthChallenge,
+        token: Option<&str>,
+        alternate: bool,
+        relay_route: bool,
     ) -> Result<Value, DeviceAuthError> {
         if challenge.version != 2 {
             return Err(DeviceAuthError::CryptoUnavailable);
@@ -467,10 +482,22 @@ impl DeviceAuth {
                 return Err(DeviceAuthError::HostKeyChanged);
             }
         }
+        // #2844 review: the relay pairing code rides only the relay route's factory.
+        let relay_code_here = relay_route && self.has_relay_pairing_for(&challenge.host_id);
+        let relay_code_elsewhere = self.inner.relay_pairing.load(std::sync::atomic::Ordering::Relaxed)
+            && pairing.is_some()
+            && !relay_route;
+        if relay_code_elsewhere
+            && self
+                .record(&challenge.host_id)
+                .is_none_or(|record| record.credential.is_none())
+        {
+            return Err(DeviceAuthError::CredentialRequired);
+        }
         let mut record = match self.record(&challenge.host_id) {
             Some(record) => record,
             None => {
-                if alternate && connect_grant.is_none() && !self.has_relay_pairing_for(&challenge.host_id) {
+                if alternate && connect_grant.is_none() && !relay_code_here {
                     return Err(DeviceAuthError::CredentialRequired);
                 }
                 let mut record = self.generate_key()?;
@@ -683,16 +710,37 @@ impl DeviceAuth {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 
-    /// A route payload factory for this host. It never captures the shared token.
+    /// A route payload factory for this host. It never captures the shared token
+    /// and never sends a relay pairing code (see [`Self::relay_route_payload_factory`]).
     pub fn route_payload_factory(
         &self,
         client_instance_id: String,
         install_device_id: String,
     ) -> impl Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync + 'static {
+        self.payload_factory(client_instance_id, install_device_id, false)
+    }
+
+    /// The payload factory for a race of Troupe Connect relay routes alone: the only
+    /// caller that may send a relay pairing code, because each challenge it answers
+    /// arrived inside an E2EE channel pinned to the host key (#2840 H3).
+    pub fn relay_route_payload_factory(
+        &self,
+        client_instance_id: String,
+        install_device_id: String,
+    ) -> impl Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync + 'static {
+        self.payload_factory(client_instance_id, install_device_id, true)
+    }
+
+    fn payload_factory(
+        &self,
+        client_instance_id: String,
+        install_device_id: String,
+        relay_route: bool,
+    ) -> impl Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync + 'static {
         let auth = self.clone();
         move |challenge| {
             let mut payload = auth
-                .payload(challenge, None, true)
+                .payload_for(challenge, None, true, relay_route)
                 .map_err(|error| format!("route device authentication unavailable: {error:?}"))?;
             payload["protocolVersion"] = Value::from(troupe_protocol::version::WS_PROTOCOL_VERSION);
             payload["clientInstanceId"] = Value::from(client_instance_id.clone());

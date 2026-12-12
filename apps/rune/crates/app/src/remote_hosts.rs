@@ -933,16 +933,20 @@ impl State {
         } else {
             host.routes.clone()
         };
+        // #2844 review: only a relay-routes-only race may send the relay pairing code.
+        let (instance_id, install_id) = (config.client_instance_id.clone(), config.device_id.clone());
+        let authenticate_payload: client::route_probe::AuthenticatePayload = if relay_pairing_only {
+            std::sync::Arc::new(device.relay_route_payload_factory(instance_id, install_id))
+        } else {
+            std::sync::Arc::new(device.route_payload_factory(instance_id, install_id))
+        };
         Some(client::raced_ws::RouteRaceConfig {
             host_id: host.id.clone(),
             public_spki: host.public_spki.clone(),
             routes,
             page_protocol: page_protocol(),
             last_successful_url: model::remote::last_successful_route_url(&host, self.remote_epoch.current()),
-            authenticate_payload: std::sync::Arc::new(device.route_payload_factory(
-                config.client_instance_id.clone(),
-                config.device_id.clone(),
-            )),
+            authenticate_payload,
         })
     }
 }

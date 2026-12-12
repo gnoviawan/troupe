@@ -39,3 +39,46 @@ fn a_direct_link_has_no_relay_fields() {
     let pairing = crate::device::pairing_from_fragment(frag).unwrap().unwrap();
     assert_eq!(from_fragment(frag, &pairing), None);
 }
+
+fn relay_challenge() -> troupe_protocol::ws::AuthChallenge {
+    troupe_protocol::ws::AuthChallenge {
+        version: 2,
+        host_id: "host-id".into(),
+        public_spki: SPKI.into(),
+        nonce: "nonce".into(),
+        expires_at: u64::MAX,
+        carrier: "ws".into(),
+    }
+}
+
+fn relay_device() -> crate::device::DeviceAuth {
+    let frag = fragment("XNJS-wzokyQ2-vjM0QQJgQ");
+    let pairing = crate::device::pairing_from_fragment(&frag)
+        .unwrap()
+        .unwrap();
+    crate::device::DeviceAuth::with_relay_pairing(
+        std::sync::Arc::new(crate::device::MemoryDeviceStore::default()),
+        pairing,
+    )
+}
+
+/// #2844 review: a plain socket's challenge is self-asserted, so the relay pairing
+/// code must not answer it, even with the right host key echoed back.
+#[test]
+fn a_relay_pairing_code_is_never_sent_outside_the_relay_route_factory() {
+    let device = relay_device();
+    assert!(matches!(
+        device.payload(&relay_challenge(), None, false),
+        Err(crate::device::DeviceAuthError::CredentialRequired)
+    ));
+    assert!(matches!(
+        device.payload(&relay_challenge(), Some("shared-token"), true),
+        Err(crate::device::DeviceAuthError::CredentialRequired)
+    ));
+    let general = device.route_payload_factory("tab".into(), "install".into());
+    assert!(general(&relay_challenge()).is_err());
+
+    let relay = device.relay_route_payload_factory("tab".into(), "install".into());
+    let payload = relay(&relay_challenge()).expect("the relay route may redeem the code");
+    assert_eq!(payload["pairingCode"], "code");
+}
