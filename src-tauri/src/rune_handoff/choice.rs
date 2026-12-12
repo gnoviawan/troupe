@@ -138,7 +138,7 @@ pub fn effective(choice: &UiChoice, shell: &Shell, installs: &[String]) -> Effec
         return Effective::Classic;
     }
     let failed = |v: &str| choice.failed_version.as_deref() == Some(v);
-    if installs.iter().any(|v| *v == shell.version) {
+    if installs.contains(&shell.version) {
         return if failed(&shell.version) {
             Effective::ClassicAfterFailure
         } else {
@@ -164,7 +164,7 @@ pub fn wants_archive(shell: &Shell, installs: &[String], offered: &str) -> bool 
         return true;
     }
     shell.newest_fallback
-        && !installs.iter().any(|v| *v == shell.version)
+        && !installs.contains(&shell.version)
         && installs
             .first()
             .is_none_or(|newest| crate::server_update::is_newer(offered, newest))
