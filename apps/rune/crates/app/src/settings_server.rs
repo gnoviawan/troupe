@@ -329,6 +329,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     let host = crate::settings_pages::select(
         s,
         t,
+        phone,
         layer,
         ("server-host", "Where can Troupe be reached?"),
         &[setup::HOSTS[0].1, setup::HOSTS[1].1],
@@ -351,6 +352,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     let channels = crate::settings_pages::select(
         s,
         t,
+        phone,
         layer,
         ("server-channel", "Updates"),
         &[setup::CHANNELS[0].1, setup::CHANNELS[1].1, setup::CHANNELS[2].1],

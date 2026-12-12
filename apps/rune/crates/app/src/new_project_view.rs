@@ -158,7 +158,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
     let labels: Vec<&str> = templates.iter().map(|tpl| tpl.name.as_str()).collect();
     let template = &templates[chosen];
     let full = |e: El| if phone { e.w_full().h(44.0) } else { e.w_full() };
-    let select = full(crate::settings_pages::select(s, t, pops, ("new-project-template", "Project Template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
+    let select = full(crate::settings_pages::select(s, t, phone, pops, ("new-project-template", "Project Template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
     let small = |label: String| text(label).font(sans(12.0, 400.0, 16.5)).color(c.muted_foreground).wrap().w_full();
     let mut template_block = col().key("template").w_full().child(caption(t, "Project Template")).child(select).child(small(template.description.clone()).key("template-description").mt(4.0));
     if let Some(vars) = template.env_vars.as_ref().filter(|v| !v.is_empty()) {
@@ -203,7 +203,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
             } else {
                 (shells.iter().map(|sh| if sh.display_name.is_empty() { sh.name.as_str() } else { sh.display_name.as_str() }).collect(), shells.iter().position(|sh| sh.name == current))
             };
-            let select = crate::settings_pages::select(s, t, pops, ("new-project-shell", "Default Terminal"), &labels, chosen, |s, i| {
+            let select = crate::settings_pages::select(s, t, phone, pops, ("new-project-shell", "Default Terminal"), &labels, chosen, |s, i| {
                 if let Some(shell) = s.shells().get(i) {
                     s.new_project.shell = Some(shell.name.clone());
                 }
