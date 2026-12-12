@@ -231,7 +231,16 @@ impl Toasts {
         cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
     ) -> El {
         let c = &t.colors;
-        let mut region = col().key("toaster").role("region").label("Notifications").w(356.0).gap(14.0);
+        // The app's poll holds the clocks while `toaster` is hovered (sonner's mouseenter and
+        // mouseleave). A pointer that leaves onto plain background draws no frame by itself,
+        // so the region asks for a poll as it enters and leaves.
+        let mut region = col()
+            .key("toaster")
+            .role("region")
+            .label("Notifications")
+            .w(356.0)
+            .gap(14.0)
+            .on_hover_change_any(|_, tx| tx.request_poll());
         for toast in self.visible() {
             let glyph = match toast.kind {
                 ToastKind::Message => None,
