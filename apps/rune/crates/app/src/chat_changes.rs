@@ -444,7 +444,7 @@ impl State {
     /// `session`'s chat, else the pane that does. A thread window shows its chat on its own
     /// route, so the workspace behind it (the opener's layout) must not move.
     pub(crate) fn focus_chat_pane_in(&mut self, pane: Option<&str>, session: &str) {
-        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+        if matches!(&self.route, crate::Route::ThreadWindow(_)) {
             return;
         }
         let holds = |leaf: &model::workspace::Leaf| {
