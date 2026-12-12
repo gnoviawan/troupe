@@ -332,3 +332,151 @@ fn watchdog_close_picks_revoked_reconnect_or_none_for_a_signed_socket() {
         Some((4001, crate::web::auth::principal::DEVICE_REVOKED_CODE)),
     );
 }
+
+fn connect_viewer(id: &str, code: Option<&str>) -> Device {
+    Device {
+        origin: DeviceOrigin::Connect,
+        ..device(id, Access::ViewOnly, Approval::Approved, code)
+    }
+}
+
+#[test]
+fn change_request_shows_in_the_public_projection_only_for_approved_view_only_rows() {
+    let open = connect_viewer("open", Some("482913"));
+    assert!(open.changes_requested());
+    assert!(open.awaits_owner());
+    assert!(public_device(&open).changes_requested);
+
+    let full = Device { access: Access::FullControl, ..connect_viewer("full", Some("482913")) };
+    assert!(!full.changes_requested());
+    let revoked = Device { revoked: true, ..connect_viewer("revoked", Some("482913")) };
+    assert!(!revoked.changes_requested());
+    let settled = connect_viewer("settled", None);
+    assert!(!settled.changes_requested());
+    assert!(!public_device(&settled).changes_requested);
+    let pending = device("pending", Access::ViewOnly, Approval::Pending, Some("123456"));
+    assert!(!pending.changes_requested());
+    assert!(pending.awaits_owner());
+}
+
+#[test]
+fn approving_a_change_request_needs_its_code_and_grants_full_control() {
+    let (dir, auth) = auth_with(vec![connect_viewer("phone", Some("482913"))]);
+    assert_eq!(
+        approve_device(&auth, "phone", "000000", Access::FullControl),
+        Err(ManagementError {
+            code: DEVICE_APPROVAL_CODE_INVALID_CODE,
+            message: DEVICE_APPROVAL_CODE_INVALID_MESSAGE,
+        })
+    );
+    let approved = approve_device(&auth, "phone", "482913", Access::FullControl).unwrap();
+    assert_eq!(approved.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    assert!(!approved.changes_requested);
+    let memory = assert_memory_matches_disk(&auth, &dir, "phone");
+    assert_eq!(memory.approval, Approval::Approved);
+    assert!(memory.approval_code_hash.is_none());
+    // The request is settled: a second approval has nothing to approve.
+    assert_eq!(
+        approve_device(&auth, "phone", "482913", Access::FullControl).map(|_| ()),
+        Err(ManagementError { code: DEVICE_NOT_PENDING_CODE, message: DEVICE_NOT_PENDING_MESSAGE })
+    );
+}
+
+#[test]
+fn operator_approval_of_a_change_request_defaults_to_full_control() {
+    let (dir, auth) = auth_with(vec![connect_viewer("laptop", Some("482913"))]);
+    let approved = approve_device_as_operator(&auth, "laptop", None).unwrap();
+    assert_eq!(approved.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    let memory = assert_memory_matches_disk(&auth, &dir, "laptop");
+    assert!(memory.approval_code_hash.is_none());
+}
+
+#[test]
+fn denying_a_change_request_keeps_the_device_view_only_and_usable() {
+    let (dir, auth) = auth_with(vec![connect_viewer("tablet", Some("482913"))]);
+    reject_device(&auth, "tablet").unwrap();
+    let memory = assert_memory_matches_disk(&auth, &dir, "tablet");
+    assert_eq!(memory.approval, Approval::Approved);
+    assert_eq!(memory.access, Access::ViewOnly);
+    assert!(!memory.revoked);
+    assert!(memory.approval_code_hash.is_none());
+    assert!(matches!(auth.live_state("tablet"), crate::web::auth::principal::LiveDeviceState::Approved));
+    // With nothing left to deny, a second reject is refused like any approved device.
+    assert_eq!(
+        reject_device(&auth, "tablet"),
+        Err(ManagementError { code: DEVICE_NOT_PENDING_CODE, message: DEVICE_NOT_PENDING_MESSAGE })
+    );
+}
+
+#[test]
+fn a_view_only_connect_device_can_ask_again_with_a_fresh_code() {
+    use crate::web::host_policy::RemotePolicy;
+    let (dir, auth) = auth_with(vec![
+        connect_viewer("asker", None),
+        device("paired-viewer", Access::ViewOnly, Approval::Approved, None),
+        Device { access: Access::FullControl, ..connect_viewer("already-full", None) },
+    ]);
+    let (public, code) = request_device_changes(&auth, "asker", RemotePolicy::Unrestricted).unwrap();
+    assert!(public.changes_requested);
+    assert_eq!(code.len(), 6);
+    assert!(code.bytes().all(|b| b.is_ascii_digit()));
+    let memory = assert_memory_matches_disk(&auth, &dir, "asker");
+    assert_eq!(memory.approval_code_hash.as_deref(), Some(approval_code_hash(&code).as_str()));
+
+    // Asking again replaces the code; only the newest one approves.
+    let (_, renewed) = request_device_changes(&auth, "asker", RemotePolicy::Unrestricted).unwrap();
+    assert_eq!(
+        assert_memory_matches_disk(&auth, &dir, "asker").approval_code_hash.as_deref(),
+        Some(approval_code_hash(&renewed).as_str())
+    );
+
+    let not_allowed = Err(ManagementError {
+        code: DEVICE_CHANGES_NOT_ALLOWED_CODE,
+        message: DEVICE_CHANGES_NOT_ALLOWED_MESSAGE,
+    });
+    assert_eq!(request_device_changes(&auth, "paired-viewer", RemotePolicy::Unrestricted).map(|_| ()), not_allowed);
+    assert_eq!(request_device_changes(&auth, "already-full", RemotePolicy::Unrestricted).map(|_| ()), not_allowed);
+    assert_eq!(
+        request_device_changes(&auth, "asker", RemotePolicy::ViewOnly).map(|_| ()).unwrap_err().code,
+        REMOTE_POLICY_VIEW_ONLY_CODE
+    );
+    assert_eq!(
+        request_device_changes(&auth, "missing", RemotePolicy::Unrestricted).map(|_| ()).unwrap_err().code,
+        DEVICE_NOT_FOUND_CODE
+    );
+}
+
+#[test]
+fn change_requests_share_the_pending_device_limit() {
+    use crate::web::auth::pairing::MAX_PENDING_DEVICES;
+    use crate::web::host_policy::RemotePolicy;
+    let mut devices: Vec<Device> = (0..MAX_PENDING_DEVICES)
+        .map(|i| {
+            if i % 2 == 0 {
+                connect_viewer(&format!("open-{i}"), Some("111111"))
+            } else {
+                device(&format!("pending-{i}"), Access::ViewOnly, Approval::Pending, Some("222222"))
+            }
+        })
+        .collect();
+    devices.push(connect_viewer("late", None));
+    let (_dir, auth) = auth_with(devices);
+    assert_eq!(
+        request_device_changes(&auth, "late", RemotePolicy::Unrestricted).map(|_| ()),
+        Err(ManagementError { code: DEVICE_PENDING_LIMIT_CODE, message: DEVICE_PENDING_LIMIT_MESSAGE })
+    );
+    // A device that already holds a slot may renew its own code.
+    assert!(request_device_changes(&auth, "open-0", RemotePolicy::Unrestricted).is_ok());
+}
+
+#[test]
+fn an_access_change_settles_an_open_change_request() {
+    let (dir, auth) = auth_with(vec![connect_viewer("switched", Some("482913"))]);
+    set_device_access_with_policy(&auth, "switched", Access::FullControl, crate::web::host_policy::RemotePolicy::Unrestricted)
+        .unwrap();
+    set_device_access_with_policy(&auth, "switched", Access::ViewOnly, crate::web::host_policy::RemotePolicy::Unrestricted)
+        .unwrap();
+    let memory = assert_memory_matches_disk(&auth, &dir, "switched");
+    assert!(memory.approval_code_hash.is_none());
+    assert!(!memory.changes_requested());
+}

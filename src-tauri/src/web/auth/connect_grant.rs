@@ -772,16 +772,17 @@ impl RemoteAuth {
                     && now.saturating_sub(cached.issued_at_ms) <= CONNECT_RETRY_TTL_MS;
                 let cred_matches = cached.device_id == existing_row.id
                     && cached.credential_hash == existing_row.credential_hash;
-                let code_matches = match existing_row.approval {
-                    Approval::Pending => {
-                        cached.approval_code.is_some()
-                            && existing_row.approval_code_hash == cached.approval_code_hash
-                    }
-                    Approval::Approved => true,
-                    Approval::Rejected => false,
+                // A pending enrollment and an open request to make changes
+                // both carry a code the retry must replay unchanged.
+                let open_code = existing_row.awaits_owner();
+                let code_matches = if open_code {
+                    cached.approval_code.is_some()
+                        && existing_row.approval_code_hash == cached.approval_code_hash
+                } else {
+                    matches!(existing_row.approval, Approval::Approved)
                 };
                 if fresh && cred_matches && code_matches {
-                    let approval_code = if matches!(existing_row.approval, Approval::Pending) {
+                    let approval_code = if open_code {
                         cached.approval_code
                     } else {
                         None
@@ -800,7 +801,7 @@ impl RemoteAuth {
             let existing = &mut next.devices[index];
             existing.last_seen = now;
             existing.credential_hash = cred_hash.clone();
-            let approval_code = if matches!(existing.approval, Approval::Pending) {
+            let approval_code = if existing.awaits_owner() {
                 let code = random_approval_code()?;
                 existing.approval_code_hash = Some(approval_code_hash(&code));
                 Some(code)
@@ -829,24 +830,31 @@ impl RemoteAuth {
             });
         }
 
-        if registry.require_approval
-            && registry
-                .devices
-                .iter()
-                .filter(|d| matches!(d.approval, Approval::Pending))
-                .count()
-                >= MAX_PENDING_DEVICES
-        {
+        let waiting = registry.devices.iter().filter(|d| d.awaits_owner()).count();
+        if registry.require_approval && waiting >= MAX_PENDING_DEVICES {
             return Err(PairingError::PendingLimit);
         }
         let credential = Credential::generate().map_err(|_| PairingError::Unavailable)?;
         let cred_hash = credential.hash();
-        let (approval, approval_code, code_hash) = if registry.require_approval {
+        // A host that requires approval keeps the pending flow. Otherwise the
+        // linked owner's device opens view-only at once; when the host lets
+        // devices make changes it also carries a request to make changes,
+        // approved on this computer with the code the device shows. With every
+        // approval slot taken the device still opens view-only and can ask
+        // later with `devices.request_changes`.
+        let (approval, access, approval_code, code_hash) = if registry.require_approval {
             let code = random_approval_code()?;
             let hash = approval_code_hash(&code);
-            (Approval::Pending, Some(code), Some(hash))
+            (Approval::Pending, access, Some(code), Some(hash))
+        } else if matches!(access, Access::FullControl) && waiting < MAX_PENDING_DEVICES {
+            let code = random_approval_code()?;
+            let hash = approval_code_hash(&code);
+            (Approval::Approved, Access::ViewOnly, Some(code), Some(hash))
         } else {
-            (Approval::Approved, None, None)
+            if matches!(access, Access::FullControl) {
+                log::warn!("Troupe Connect device opens view-only without a request: approval slots are full");
+            }
+            (Approval::Approved, Access::ViewOnly, None, None)
         };
         let device = Device {
             id: uuid::Uuid::new_v4().to_string(),
@@ -878,7 +886,12 @@ impl RemoteAuth {
                 issued_at_ms: now,
             },
         );
-        log::info!("Troupe Connect account device enrolled");
+        log::info!(
+            "Troupe Connect account device enrolled (approval={:?}, access={:?}, changesRequested={})",
+            device.approval,
+            device.access,
+            device.changes_requested()
+        );
         Ok(ConnectEnrollment {
             device,
             credential: cred_plain,

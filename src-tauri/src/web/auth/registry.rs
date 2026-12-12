@@ -27,6 +27,10 @@ pub struct Device {
     pub id: String, pub name: String, pub platform: String,
     pub first_seen: u64, pub last_seen: u64, pub access: Access, pub approval: Approval,
     pub public_spki: String, pub credential_hash: String, pub revoked: bool,
+    /// Hash of the six-digit comparison code. On a `Pending` device it is the
+    /// enrollment approval code. On an `Approved` view-only device it is an
+    /// open "wants to make changes" request (see [`Device::changes_requested`]);
+    /// approving or declining that request clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_code_hash: Option<String>,
     #[serde(default)]
@@ -37,6 +41,22 @@ pub struct Device {
     /// device's own legacy partition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_device_id: Option<String>,
+}
+impl Device {
+    /// An approved, view-only, non-revoked device whose request to make
+    /// changes waits for the owner's approval.
+    pub fn changes_requested(&self) -> bool {
+        !self.revoked
+            && matches!(self.approval, Approval::Approved)
+            && matches!(self.access, Access::ViewOnly)
+            && self.approval_code_hash.is_some()
+    }
+
+    /// Whether this row holds one of the shared approval slots: a device
+    /// waiting for enrollment approval or for approval to make changes.
+    pub fn awaits_owner(&self) -> bool {
+        matches!(self.approval, Approval::Pending) || self.changes_requested()
+    }
 }
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Device([REDACTED])") }
@@ -64,6 +84,8 @@ pub struct PublicDevice {
     pub id: String, pub name: String, pub platform: String, pub first_seen: u64,
     pub last_seen: u64, pub access: Access, pub approval: Approval, pub revoked: bool,
     pub origin: DeviceOrigin, pub compat: bool, pub requires_token_rotation: bool,
+    #[serde(default)]
+    pub changes_requested: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,7 +197,20 @@ impl DeviceRegistry {
     /// Change the access of an already-registered device. Approval state,
     /// revocation and credentials are untouched; callers check those first.
     pub fn set_access(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
-        self.change(dir, |s| { s.device(id)?.access = access; Ok(()) })
+        // Any access change settles an open request to make changes.
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.access = access;
+            if matches!(d.approval, Approval::Approved) {
+                d.approval_code_hash = None;
+            }
+            Ok(())
+        })
+    }
+    /// Open (`Some(hash)`) or close (`None`) an approved device's request to
+    /// make changes. Approval state and access are untouched.
+    pub fn set_change_request(&mut self, dir: &Path, id: &str, code_hash: Option<String>) -> Result<()> {
+        self.change(dir, |s| { s.device(id)?.approval_code_hash = code_hash; Ok(()) })
     }
     pub fn reject(&mut self, dir: &Path, id: &str) -> Result<()> {
         self.change(dir, |s| {
@@ -192,7 +227,7 @@ impl DeviceRegistry {
     pub fn list_public(&self) -> Vec<PublicDevice> {
         self.devices.iter().map(|d| {
             let compat = matches!(d.origin, DeviceOrigin::Compat);
-            PublicDevice { id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), first_seen: d.first_seen, last_seen: d.last_seen, access: d.access.clone(), approval: d.approval.clone(), revoked: d.revoked, origin: d.origin, compat, requires_token_rotation: compat }
+            PublicDevice { id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), first_seen: d.first_seen, last_seen: d.last_seen, access: d.access.clone(), approval: d.approval.clone(), revoked: d.revoked, origin: d.origin, compat, requires_token_rotation: compat, changes_requested: d.changes_requested() }
         }).collect()
     }
 }

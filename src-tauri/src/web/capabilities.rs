@@ -427,6 +427,9 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.approve"
         | "devices.reject"
         | "devices.set_access"
+        // A view-only device asks for itself; the handler checks it is an
+        // approved Troupe Connect device.
+        | "devices.request_changes"
         | "connect.status"
         // A workspace HTTP request replayed through the router, whose auth
         // gate applies the same write admission as over HTTP

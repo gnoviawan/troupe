@@ -53,6 +53,10 @@ wire_enum! {
         DevicesReject = "devices.reject",
         // Change an approved device's access (view-only <-> full-control).
         DevicesSetAccess = "devices.set_access",
+        // An approved view-only Troupe Connect device asks to make changes and
+        // gets a fresh six-digit code to show; the owner approves it with
+        // `devices.approve`.
+        DevicesRequestChanges = "devices.request_changes",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",

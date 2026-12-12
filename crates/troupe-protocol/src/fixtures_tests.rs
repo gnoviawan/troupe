@@ -115,6 +115,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
             WsRequestType::DevicesReject => drop(round_trip::<DevicesRejectPayload>(&label, body)),
             WsRequestType::DevicesSetAccess => drop(round_trip::<DevicesSetAccessPayload>(&label, body)),
+            WsRequestType::DevicesRequestChanges => {
+                drop(round_trip::<DevicesRequestChangesPayload>(&label, body));
+            }
             WsRequestType::HttpInvoke => drop(round_trip::<HttpInvokeRequest>(&label, body)),
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
@@ -142,6 +145,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "devices.approve" => drop(round_trip::<DevicePublic>(label, body)),
         "devices.reject" => drop(round_trip::<DevicesRejectReply>(label, body)),
         "devices.set_access" => drop(round_trip::<DevicePublic>(label, body)),
+        "devices.request_changes" => drop(round_trip::<DevicesRequestChangesReply>(label, body)),
         "subscribe" | "open_persisted_session" => {
             drop(round_trip::<SessionSubscribeReply>(label, body));
         }
@@ -513,6 +517,7 @@ fn device_authenticate_reply_debug_redacts_enrollment_secrets() {
         protocol_version: Some(2),
         credential: Some("device-credential-secret".to_string()),
         approval_code: Some("approval-comparison-secret".to_string()),
+        changes_requested: false,
     };
     let rendered = format!("{reply:?}");
     assert!(!rendered.contains("device-credential-secret"), "{rendered}");

@@ -1519,5 +1519,13 @@
       "deviceId": "device-pending",
       "rejected": true
     }
+  },
+  "devices.request_changes": {
+    "id": "req-devices-request-changes",
+    "ok": true,
+    "payload": {
+      "deviceId": "device-connect-viewer",
+      "approvalCode": "482913"
+    }
   }
 }
