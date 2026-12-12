@@ -1,6 +1,6 @@
 import type { DeviceAccess, PairingCreateReply } from '@shared/types/generated/protocol'
 import type { RemoteStatus } from '@shared/types/ipc.types'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AcpTransportError } from '@/lib/acp-transport/types'
@@ -353,6 +353,23 @@ describe('RemoteAccessPopover', () => {
     const fullControl = screen.getByRole('switch', { name: FULL_CONTROL_LABEL })
     expect(fullControl).toBeDisabled()
     expect(fullControl.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('caps the popover to the available viewport height and scrolls its content', async () => {
+    vi.mocked(useRemoteStatus).mockReturnValue(STOPPED)
+    renderPopover()
+    const toggle = await openPopover()
+    const panel = toggle.closest('[role="dialog"]')
+    expect(panel).not.toBeNull()
+    // Layout (clipping, scrolling) is not computed under jsdom, so this pins the
+    // contract: the scroll container is the popover panel itself, and it holds
+    // the panel content rather than a detached copy.
+    expect(panel).toHaveClass(
+      'max-h-[var(--radix-popover-content-available-height)]',
+      'overflow-y-auto'
+    )
+    expect(panel as HTMLElement).toContainElement(toggle)
+    expect(within(panel as HTMLElement).getByText('Remote Agent Access')).toBeInTheDocument()
   })
 
   it('warns that a view-only link lets the holder watch, not control', async () => {

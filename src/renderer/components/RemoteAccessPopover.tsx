@@ -91,7 +91,11 @@ export function RemoteAccessPopover(): React.JSX.Element {
           badge={isRunning ? <span className="sr-only">Remote access enabled</span> : undefined}
         />
       </PopoverTrigger>
-      <PopoverContent side="left" align="end" className="w-72 p-4">
+      <PopoverContent
+        side="left"
+        align="end"
+        className="w-72 p-4 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+      >
         <div className="space-y-3">
           <div>
             <h4 className="font-medium text-sm text-foreground">Remote Agent Access</h4>
