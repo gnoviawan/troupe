@@ -379,6 +379,40 @@ fn a_focused_project_row_shows_its_chats_toggle_and_actions() {
     assert_eq!(plus.opacity, 1.0, "and its New chat action");
 }
 
+/// Shift+Tab from a chat row lands on the row above's "More actions" and stays there: the
+/// focus reveals the row's actions without moving the button, so focus is not handed back to
+/// the row.
+#[test]
+fn shift_tab_from_the_next_row_lands_on_and_stays_on_more_actions() {
+    let mut rt = with_chats(2);
+    rt.update_if(|_s, tx| {
+        tx.focus("rail-chat-chat-1", true);
+        true
+    });
+    rt.frame(0.1);
+    rt.settle_all();
+    rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+    for _ in 0..6 {
+        rt.frame(0.05);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let focused_more = |rt: &Runtime<State>| -> bool {
+        let elements = rt.elements();
+        let row = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
+            .expect("the chat row above");
+        elements.iter().any(|e| e.focused && e.key.as_deref() == Some("more") && e.path.starts_with(&row.path))
+    };
+    assert!(focused_more(&rt), "Shift+Tab lands on the row above's More actions");
+    assert_eq!(rt.state.rail.focused_chat.as_deref(), Some("chat-0"), "and reveals that row's actions");
+    for _ in 0..10 {
+        rt.frame(0.05);
+    }
+    assert!(focused_more(&rt), "focus stays on More actions once the row reveals it");
+}
+
 /// `RailChatIcon` is an `AgentGlyph`: an agent with no icon wears the lucide `Bot`, not a
 /// letter tile ("C", "A" or "?"), as React's `AgentGlyph` does.
 #[test]
@@ -389,11 +423,16 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
         .iter()
         .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
         .expect("the chat row");
-    let letters: Vec<String> = elements
-        .iter()
-        .filter(|e| e.path.starts_with(&row.path) && e.path != row.path)
-        .filter_map(|e| e.text.clone())
-        .filter(|t| t.chars().count() == 1)
-        .collect();
+    let under_row: Vec<_> = elements.iter().filter(|e| e.path.starts_with(&row.path) && e.path != row.path).collect();
+    let letters: Vec<String> = under_row.iter().filter_map(|e| e.text.clone()).filter(|t| t.chars().count() == 1).collect();
     assert!(letters.is_empty(), "no letter badge in the chat row: {letters:?}");
+    let title = under_row.iter().find(|e| e.key.as_deref() == Some("rail-chat-title")).expect("the title");
+    // The 12 px `Bot` sits in the 14 px glyph box left of the title (`RailChatIcon`).
+    let glyphs: Vec<[f32; 4]> = under_row
+        .iter()
+        .filter(|e| e.role == "icon" && !e.exiting && e.rect[0] + e.rect[2] <= title.rect[0])
+        .map(|e| e.rect)
+        .collect();
+    assert_eq!(glyphs.len(), 1, "one glyph left of the title: {glyphs:?}");
+    assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
 }

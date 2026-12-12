@@ -357,36 +357,60 @@ fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_s
     assert!(compact_opt[3] <= 33.0, "default compact option stays single-line (<=32px): {compact_opt:?}");
 }
 
-/// A menu row keeps its whole label. React's `MenuItem` has no `truncate`: a row that does
-/// not fit grows the menu (a menu with a fixed width overflows) instead of reading "New
-/// termi…" with no way to see the full words. The menu's own rows set its width when it has
-/// only a minimum.
-fn long_label_view(_s: &(), _cx: &mut Cx<()>) -> El {
+const LONG_LABEL: &str = "Attach the selected files to this chat";
+
+/// A menu with one long-labelled row, `width` wide or sized to its rows.
+fn long_label_view(width: &Option<f32>, _cx: &mut Cx<Option<f32>>) -> El {
     let t = theme::tokens("termul", true);
     let mut layer = Vec::new();
     let opener = Button::new("New tab").build(t).key("opener");
-    let menu = Menu::new("long-label")
-        .width(160.0)
-        .item(MenuItem::new("Attach the selected files to this chat").shortcut("Ctrl+Shift+Alt+T"))
-        .open(true)
-        .build(t, &mut layer, opener);
-    root(col().padding(20.0).child(menu), layer)
+    let mut menu = Menu::new("long-label").item(MenuItem::new(LONG_LABEL).shortcut("Ctrl+Shift+Alt+T")).open(true);
+    if let Some(w) = *width {
+        menu = menu.width(w);
+    }
+    root(col().padding(20.0).child(menu.build(t, &mut layer, opener)), layer)
 }
 
-#[test]
-fn a_menu_row_keeps_its_whole_label_instead_of_ellipsising_it() {
-    let mut rt = Runtime::new((), long_label_view, (800.0, 600.0), Env::new(true, 1.0));
+/// The menu's rect, its row label's element and its shortcut's rect.
+fn long_label_menu(width: Option<f32>) -> ([f32; 4], rune::ElementInfo, [f32; 4]) {
+    let mut rt = Runtime::new(width, long_label_view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
     rt.frame(0.0);
     let elements = rt.elements();
-    let item = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("long-label-item0"))
-        .expect("the row");
-    let label = elements
-        .iter()
-        .find(|e| e.path.starts_with(&item.path) && e.path != item.path && e.text.as_deref() == Some("Attach the selected files to this chat"))
-        .expect("the label");
+    let find = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
+    let menu = elements.iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
+    let item = find("long-label-item0");
+    let in_row = |words: &str| {
+        elements
+            .iter()
+            .find(|e| e.path.starts_with(&item.path) && e.path != item.path && e.text.as_deref() == Some(words))
+            .unwrap_or_else(|| panic!("no \"{words}\" in the row"))
+            .clone()
+    };
+    (menu, in_row(LONG_LABEL), in_row("Ctrl+Shift+Alt+T").rect)
+}
+
+/// A menu that sizes to its rows grows to hold a row's whole label beside its shortcut, as
+/// React's `min-w-8` menu does, instead of reading "Attach the sel…".
+#[test]
+fn a_menu_sized_to_its_rows_keeps_a_rows_whole_label() {
+    let (menu, label, shortcut) = long_label_menu(None);
     let natural = label.text_size.expect("the label is laid out")[0];
-    assert!(natural > 160.0, "the label is wider than the menu: {natural}");
+    assert!(!label.text_cut, "the label is not cut");
     assert!(label.rect[2] >= natural - 0.5, "the whole label is drawn: {} >= {natural}", label.rect[2]);
+    assert!(label.rect[0] + label.rect[2] <= shortcut[0], "the label ends before its shortcut: {:?} {shortcut:?}", label.rect);
+    assert!(shortcut[0] + shortcut[2] <= menu[0] + menu[2], "the shortcut ends inside the menu: {shortcut:?} in {menu:?}");
+}
+
+/// A menu given a fixed width (the composer's 240 px worktree and branch menus, the rail's
+/// 192 px "Move to group") cuts a row's long label with "…" inside its edge, and never paints
+/// it past the menu.
+#[test]
+fn a_fixed_width_menu_cuts_a_long_label_inside_its_edge() {
+    let (menu, label, shortcut) = long_label_menu(Some(160.0));
+    assert_eq!(menu[2], 160.0, "the menu keeps its width: {menu:?}");
+    assert!(label.text_cut, "the long label is cut with an ellipsis");
+    assert!(label.rect[0] + label.rect[2] <= shortcut[0], "the label ends before its shortcut: {:?} {shortcut:?}", label.rect);
+    assert!(shortcut[0] + shortcut[2] <= menu[0] + menu[2], "the shortcut ends inside the menu: {shortcut:?} in {menu:?}");
 }
