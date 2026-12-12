@@ -67,9 +67,10 @@ fn src_open() -> State {
     s.sync_explorer();
     assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/alpha"));
     s.explorer.step(Tree::Listed { dir: "/w/alpha".into(), result: Ok(vec![dir("/w/alpha/src")]) });
-    s.explorer.step(Tree::Press("/w/alpha/src".into()));
-    // These tests have no host to answer the folder's read; answer it so it stays open.
-    s.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![]) });
+    // These tests have no host to answer a read, so open the folder the way a successful read
+    // leaves it.
+    s.explorer.tree.open.insert("/w/alpha/src".into());
+    s.explorer.tree.listings.insert("/w/alpha/src".into(), Listing::Ready(vec![]));
     s.sync_explorer();
     s.persist_workspace();
     s
