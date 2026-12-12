@@ -780,7 +780,7 @@ test('New project modal: back, Cancel and Esc each close it and give its entry b
   page
 }) => {
   const { base } = await bootMobileShell(page)
-  const modal = page.getByRole('heading', { name: 'Create New Project' })
+  const modal = page.getByRole('heading', { name: 'Create new project' })
 
   // Entry: the project sheet's "Add project" row (a swap in one tap), system back.
   await openNewProjectModal(page)
@@ -810,7 +810,7 @@ test('the directory picker over New project: back closes the picker first, then 
   page
 }) => {
   const { base } = await bootMobileShell(page)
-  const modal = page.getByRole('heading', { name: 'Create New Project' })
+  const modal = page.getByRole('heading', { name: 'Create new project' })
   const picker = page.getByRole('heading', { name: 'Select Project Folder' })
 
   await openNewProjectModal(page)
@@ -1011,7 +1011,7 @@ test.describe('desktop shell', () => {
     await expectInertOverlay(
       page,
       () => openRailNewProjectModal(page),
-      page.getByRole('heading', { name: 'Create New Project' })
+      page.getByRole('heading', { name: 'Create new project' })
     )
     await expectInertOverlay(
       page,

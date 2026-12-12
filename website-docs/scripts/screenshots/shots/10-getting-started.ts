@@ -65,8 +65,8 @@ async function openNewProjectDialog(page: Page): Promise<Locator> {
   await page.getByRole('menuitem', { name: 'New project' }).click()
   const dialog = page
     .locator('div')
-    .filter({ has: page.getByText('Create New Project', { exact: true }) })
-  await page.getByText('Create New Project', { exact: true }).waitFor()
+    .filter({ has: page.getByText('Create new project', { exact: true }) })
+  await page.getByText('Create new project', { exact: true }).waitFor()
   return dialog.last()
 }
 
@@ -147,7 +147,7 @@ export const shots: Shot[] = [
       await page.getByPlaceholder('No directory selected').fill(`${DEMO_WORKSPACE_ROOT}/storefront`)
       await page.getByText('Advanced options').click()
       await page.waitForTimeout(400)
-      return panelWithHeading(page, 'Create New Project')
+      return panelWithHeading(page, 'Create new project')
     }
   },
   {

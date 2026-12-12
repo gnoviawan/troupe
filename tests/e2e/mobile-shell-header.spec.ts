@@ -587,7 +587,7 @@ test('project sheet returns focus on Escape and hardware back, and Add project o
   await subtitle(page).tap()
   await sheet.getByRole('button', { name: 'Add project' }).tap()
   await expect(sheet).toBeHidden()
-  await expect(page.getByText('Create New Project')).toBeVisible()
+  await expect(page.getByText('Create new project')).toBeVisible()
 })
 
 test('a project pick switches client-side, closes the sheet onto the subtitle and sends no switch_project frame', async ({

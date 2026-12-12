@@ -505,7 +505,7 @@ test('Esc over the directory picker closes only the picker, a second Esc closes 
   page
 }) => {
   const { base } = await bootMobileShell(page)
-  const modal = page.getByRole('heading', { name: 'Create New Project' })
+  const modal = page.getByRole('heading', { name: 'Create new project' })
   const picker = page.getByRole('heading', { name: 'Select Project Folder' })
 
   await openNewProjectModal(page)
@@ -531,7 +531,7 @@ test('Esc right after the project sheet hands off to New project still closes it
   page
 }) => {
   const { base } = await bootMobileShell(page)
-  const modal = page.getByRole('heading', { name: 'Create New Project' })
+  const modal = page.getByRole('heading', { name: 'Create new project' })
 
   await openNewProjectModal(page)
   await expect(modal).toBeVisible()
@@ -626,7 +626,7 @@ test.describe('the viewport crosses to the desktop shell', () => {
     const logs = collectOverlayLogs(page)
     const errors = collectPageErrors(page)
     const { base } = await bootMobileShell(page)
-    const modal = page.getByRole('heading', { name: 'Create New Project' })
+    const modal = page.getByRole('heading', { name: 'Create new project' })
     const picker = page.getByRole('heading', { name: 'Select Project Folder' })
 
     await openNewProjectModal(page)
@@ -708,7 +708,7 @@ test.describe('the viewport crosses to the desktop shell', () => {
       }
     })
     const { base } = await bootMobileShell(page)
-    const modal = page.getByRole('heading', { name: 'Create New Project' })
+    const modal = page.getByRole('heading', { name: 'Create new project' })
     const picker = page.getByRole('heading', { name: 'Select Project Folder' })
 
     await openNewProjectModal(page)
@@ -817,7 +817,7 @@ test.describe('desktop shell', () => {
   }) => {
     await openFreshDesktopWorkspace(page)
     const before = await historyPosition(page)
-    const modal = page.getByRole('heading', { name: 'Create New Project' })
+    const modal = page.getByRole('heading', { name: 'Create new project' })
     const picker = page.getByRole('heading', { name: 'Select Project Folder' })
 
     await openRailNewProjectModal(page)

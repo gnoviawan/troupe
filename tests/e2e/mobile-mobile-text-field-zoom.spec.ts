@@ -372,7 +372,7 @@ for (const phone of PHONES) {
       // Create branch: the branch menu's first row.
       await touch(page.getByRole('button', { name: 'main', exact: true }))
       await touch(page.getByRole('menuitem', { name: 'Create new branch...' }))
-      const branchDialog = page.getByRole('dialog', { name: 'Create New Branch' })
+      const branchDialog = page.getByRole('dialog', { name: 'Create new branch' })
       await expect(branchDialog).toBeVisible()
       await expectSafeFocus(
         branchDialog.getByPlaceholder('e.g. feature/new-login'),
