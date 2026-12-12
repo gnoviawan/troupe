@@ -4,17 +4,19 @@
 //! `{client?, runeVersion?, failedStarts, failedVersion?, remoteDefault?}`, holds the choice.
 //! Startup reads it before Tauri builds anything, and one pure function, [`effective`], decides
 //! the start: an explicit `client` wins, else the cached `remoteDefault` kill switch, else the
-//! build's default (Rune on builds with the `rune-web` feature). Rune runs only from an install
-//! whose version equals this app's version, under `<data dir>/rune/<version>/` (on nightly the
-//! newest install stands in when that version has none). Then it starts `troupe-rune` (with this
+//! build's default (Rune on builds with the `rune-web` feature). On stable, Rune runs only from
+//! the install under `<data dir>/rune/<version>/` whose version equals this app's; on nightly
+//! the newest install that has not failed runs, so Rune's own update to a newer version takes
+//! the next start. Once Rune runs, older installs go. Then it starts `troupe-rune` (with this
 //! exe in `TROUPE_CLASSIC_EXE`, so Rune can switch back) and exits without a window. Rune and
 //! its `troupe-server` take the data-dir lock this app would hold, so the two never run at once.
 //! With no matching install this app opens and fetches it in the background, writing no choice.
 //!
 //! A Rune start that ends within [`FAST_EXIT`] with a failure counts in `failedStarts`; two in
-//! a row set `failedVersion` to that version and this app opens with a toast. The next version
-//! is tried again by itself. After each failed start the handoff waits for the data dir's lock
-//! to be free, since a crashed Rune's `troupe-server` holds it until it notices and stops.
+//! a row set `failedVersion` to that version; on nightly the next older install is tried, else
+//! this app opens with a toast. The next version is tried again by itself. After each failed
+//! start the handoff waits for the data dir's lock to be free, since a crashed Rune's
+//! `troupe-server` holds it until it notices and stops.
 //! `--classic`, or Shift held on start (macOS, Windows), opens this app and leaves the choice
 //! alone. Every step reads the file and writes it whole, so a repeat is harmless.
 
@@ -190,6 +192,7 @@ pub fn hand_off(
 ) -> Outcome {
     let mut choice = read_choice(data_dir);
     let root = rune_root(data_dir);
+    let mut fallback = None;
     loop {
         let installs = install::installed_versions(&root);
         let version = match effective(&choice, shell, &installs) {
@@ -198,7 +201,7 @@ pub fn hand_off(
                 log_line(data_dir, &format!("opening the classic app: {other:?}"));
                 return Outcome::OpenReact {
                     effective: other,
-                    fallback: None,
+                    fallback,
                 };
             }
         };
@@ -234,9 +237,13 @@ pub fn hand_off(
                 if promoted {
                     choice.rune_version = Some(version.clone());
                     choice.failed_starts = 0;
-                    choice.failed_version = None;
+                    // A newer failed install stays on disk, so its mark stays with it.
+                    choice.failed_version = choice
+                        .failed_version
+                        .take()
+                        .filter(|failed| crate::server_update::is_newer(failed, &version));
                     let _ = write_choice(data_dir, &choice);
-                    install::remove_other_versions(&root, &version);
+                    install::remove_older_versions(&root, &version);
                 }
                 return Outcome::HandedOff { version };
             }
@@ -268,27 +275,20 @@ pub fn hand_off(
                         ),
                     );
                 }
-                let previous = choice.rune_version.clone();
-                if version != shell.version
-                    && previous.as_deref() != Some(version.as_str())
-                    && installs.len() > 1
-                {
-                    // A nightly stand-in that is new and fails at start goes; the version
-                    // before it stays. The exact match stays: the next start needs it.
-                    let _ = fs::remove_dir_all(root.join(&version));
-                }
                 if choice.failed_starts >= MAX_FAILED_STARTS {
-                    log_line(
-                        data_dir,
-                        &format!("Rune {version} marked failed; opening the classic app"),
-                    );
+                    log_line(data_dir, &format!("Rune {version} marked failed"));
                     choice.failed_version = Some(version);
                     choice.failed_starts = 0;
                     let _ = write_choice(data_dir, &choice);
-                    return Outcome::OpenReact {
-                        effective: Effective::ClassicAfterFailure,
-                        fallback: Some(Fallback::Failed),
-                    };
+                    // On nightly an older install may still run. Only one more version per
+                    // start, so two broken installs cannot loop.
+                    if fallback.replace(Fallback::Failed).is_some() {
+                        return Outcome::OpenReact {
+                            effective: Effective::ClassicAfterFailure,
+                            fallback,
+                        };
+                    }
+                    continue;
                 }
                 let _ = write_choice(data_dir, &choice);
             }
@@ -387,6 +387,7 @@ pub fn at_startup(identifier: &str, pubkey: Option<&str>) -> Startup {
                 &data_dir,
                 "classic app requested on start; the choice stays",
             );
+            *STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Effective::Classic);
             return Startup::OpenReact;
         }
         // No thread before Tauri's startup is done with the environment: the fetch starts when
@@ -665,17 +666,24 @@ fn quit_and_relaunch(app: &tauri::AppHandle, why: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes `client: rune` when the next start would run Rune with it, and returns that version.
+/// Nothing is written otherwise, so "Use Rune" never restarts into the classic app.
+pub fn switch_to_rune(data_dir: &Path, shell: &Shell) -> Result<String, String> {
+    let mut choice = read_choice(data_dir);
+    choose_rune(&mut choice);
+    let installs = install::installed_versions(&rune_root(data_dir));
+    let Effective::Rune(version) = effective(&choice, shell, &installs) else {
+        return Err("Rune is not installed yet".into());
+    };
+    write_choice(data_dir, &choice).map_err(|e| format!("cannot save the choice: {e}"))?;
+    Ok(version)
+}
+
 /// Sets `client: rune`, then quits and starts again, which hands off to Rune.
 #[tauri::command]
 pub fn rune_handoff_switch(app: tauri::AppHandle) -> Result<(), String> {
-    let data_dir = data_dir()?;
-    if install::installed_versions(&rune_root(&data_dir)).is_empty() {
-        return Err("Rune is not installed yet".into());
-    }
-    let mut choice = read_choice(&data_dir);
-    choose_rune(&mut choice);
-    write_choice(&data_dir, &choice).map_err(|e| format!("cannot save the choice: {e}"))?;
-    quit_and_relaunch(&app, "switching to Rune")
+    let version = switch_to_rune(&data_dir()?, &Shell::current())?;
+    quit_and_relaunch(&app, &format!("switching to Rune {version}"))
 }
 
 /// "Restart into Rune" once a first-start fetch finished: quits and starts again without

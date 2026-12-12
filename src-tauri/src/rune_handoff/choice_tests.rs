@@ -181,14 +181,27 @@ fn effective_runs_only_the_shells_version_on_stable() {
         effective(&none, &shell("0.8.0"), &v(&["0.9.0", "0.8.0"])),
         Effective::Rune("0.8.0".into())
     );
+    assert_eq!(
+        effective(&none, &shell("9.9.1"), &v(&["9.9.2", "9.9.1"])),
+        Effective::Rune("9.9.1".into())
+    );
 }
 
 #[test]
-fn effective_on_nightly_prefers_the_exact_install_then_the_newest() {
+fn effective_on_nightly_runs_the_newest_install_that_has_not_failed() {
     let none = UiChoice::default();
+    // Rune's own update installed 9.9.2 beside the shell's 9.9.1: the update runs.
     assert_eq!(
-        effective(&none, &nightly("0.7.173"), &v(&["0.7.174", "0.7.173"])),
-        Effective::Rune("0.7.173".into())
+        effective(&none, &nightly("9.9.1"), &v(&["9.9.2", "9.9.1"])),
+        Effective::Rune("9.9.2".into())
+    );
+    let failed = UiChoice {
+        failed_version: Some("9.9.2".into()),
+        ..UiChoice::default()
+    };
+    assert_eq!(
+        effective(&failed, &nightly("9.9.1"), &v(&["9.9.2", "9.9.1"])),
+        Effective::Rune("9.9.1".into())
     );
     assert_eq!(
         effective(&none, &nightly("0.7.173"), &v(&["0.7.174", "0.7.172"])),
@@ -267,7 +280,12 @@ fn the_effective_start_serializes_for_the_status() {
 
 #[test]
 fn nightly_versions_have_a_patch() {
-    for yes in ["0.7.172", "0.8.1", "1.2.3-nightly.20261203.1.gabc"] {
+    for yes in [
+        "0.7.172",
+        "0.8.1",
+        "1.2.3-nightly.20261203.1.gabc",
+        "0.8.0-nightly.20261212.1.gabc1234",
+    ] {
         assert!(is_nightly(yes), "{yes}");
     }
     for no in ["0.8.0", "1.0.0", "0.8.0-rc.1", "garbage", ""] {
@@ -276,13 +294,14 @@ fn nightly_versions_have_a_patch() {
 }
 
 #[test]
-fn the_background_fetch_wants_the_exact_version() {
+fn the_background_fetch_wants_the_exact_version_on_stable_and_the_newest_on_nightly() {
     // Stable: only the shell's own version.
     assert!(wants_archive(&shell("0.8.0"), &[], "0.8.0"));
     assert!(!wants_archive(&shell("0.8.0"), &[], "0.7.172"));
     assert!(!wants_archive(&shell("0.8.0"), &[], "0.9.0"));
     assert!(!wants_archive(&shell("0.8.0"), &v(&["0.8.0"]), "0.8.0"));
-    // Nightly: the exact one, or a newer stand-in while the exact one is missing.
+    assert!(!wants_archive(&shell("0.8.0"), &v(&["0.8.0"]), "0.9.0"));
+    // Nightly: anything newer than the newest install.
     assert!(wants_archive(
         &nightly("0.7.173"),
         &v(&["0.7.172"]),
@@ -299,10 +318,16 @@ fn the_background_fetch_wants_the_exact_version() {
         &v(&["0.7.175"]),
         "0.7.174"
     ));
-    // With the exact one installed, a newer one is not fetched (the start would not run it).
-    assert!(!wants_archive(
+    // With the exact one installed, a newer one is still fetched: the next start runs it.
+    assert!(wants_archive(
         &nightly("0.7.173"),
         &v(&["0.7.173"]),
         "0.7.174"
+    ));
+    // The shell's own version is not fetched below a newer install.
+    assert!(!wants_archive(
+        &nightly("0.7.173"),
+        &v(&["0.7.174"]),
+        "0.7.173"
     ));
 }

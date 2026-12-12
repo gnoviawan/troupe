@@ -67,9 +67,10 @@ fn known_client<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Client>
 pub struct Shell {
     /// The client a device with no explicit choice and no remote default gets.
     pub default: Client,
-    /// This app's version; Rune runs only from the install of the same version.
+    /// This app's version; on stable, Rune runs only from the install of the same version.
     pub version: String,
-    /// Nightly (and local test) builds: the newest install runs when no exact match exists.
+    /// Nightly (and local test) builds: the newest install that has not failed runs, so Rune's
+    /// own update to a newer version takes the next start.
     pub newest_fallback: bool,
     /// Whether a Rune build exists for this computer (`platform_key()`).
     pub supported: bool,
@@ -96,13 +97,17 @@ pub fn build_default() -> Client {
     }
 }
 
-/// Stable versions are `X.Y.0` (hotfixes ship as the next minor); nightly ones `X.Y.N`, N > 0.
+/// Stable versions are `X.Y.0` (hotfixes ship as the next minor); nightly ones `X.Y.N`, N > 0,
+/// or `X.Y.0-nightly.<date>.<run>.g<sha>` for a nightly built right after a stable tag.
 pub fn is_nightly(version: &str) -> bool {
-    let core = version.split(['-', '+']).next().unwrap_or_default();
-    core.split('.')
-        .nth(2)
-        .and_then(|patch| patch.parse::<u64>().ok())
-        .is_some_and(|patch| patch != 0)
+    let version = version.split('+').next().unwrap_or_default();
+    let (core, pre) = version.split_once('-').unwrap_or((version, ""));
+    pre.starts_with("nightly")
+        || core
+            .split('.')
+            .nth(2)
+            .and_then(|patch| patch.parse::<u64>().ok())
+            .is_some_and(|patch| patch != 0)
 }
 
 /// `TROUPE_RUNE_HANDOFF=1`: a local build that offers Rune.
@@ -125,7 +130,8 @@ pub enum Effective {
 }
 
 /// The one resolver for a start. `installs` is newest first, as [`install::installed_versions`]
-/// returns them.
+/// returns them. Stable runs only the install of its own version; nightly runs the newest
+/// install that has not failed.
 pub fn effective(choice: &UiChoice, shell: &Shell, installs: &[String]) -> Effective {
     if !shell.supported {
         return Effective::Classic;
@@ -137,37 +143,34 @@ pub fn effective(choice: &UiChoice, shell: &Shell, installs: &[String]) -> Effec
     if wanted == Client::React {
         return Effective::Classic;
     }
-    let failed = |v: &str| choice.failed_version.as_deref() == Some(v);
-    if installs.contains(&shell.version) {
-        return if failed(&shell.version) {
-            Effective::ClassicAfterFailure
-        } else {
-            Effective::Rune(shell.version.clone())
-        };
+    let candidates: Vec<&String> = installs
+        .iter()
+        .filter(|v| shell.newest_fallback || **v == shell.version)
+        .collect();
+    if candidates.is_empty() {
+        return Effective::ClassicFetchingRune(shell.version.clone());
     }
-    if shell.newest_fallback && !installs.is_empty() {
-        return match installs.iter().find(|v| !failed(v)) {
-            Some(v) => Effective::Rune(v.clone()),
-            None => Effective::ClassicAfterFailure,
-        };
+    match candidates
+        .into_iter()
+        .find(|v| choice.failed_version.as_ref() != Some(*v))
+    {
+        Some(v) => Effective::Rune(v.clone()),
+        None => Effective::ClassicAfterFailure,
     }
-    Effective::ClassicFetchingRune(shell.version.clone())
 }
 
-/// Whether the background fetch installs the manifest's `offered` version: the exact match for
-/// this app, or (on nightly, with no exact install) one newer than the newest install.
+/// Whether the background fetch installs the manifest's `offered` version: on stable the exact
+/// match for this app, on nightly any version newer than the newest install.
 pub fn wants_archive(shell: &Shell, installs: &[String], offered: &str) -> bool {
     if installs.iter().any(|v| v == offered) {
         return false;
     }
-    if offered == shell.version {
-        return true;
+    if !shell.newest_fallback {
+        return offered == shell.version;
     }
-    shell.newest_fallback
-        && !installs.contains(&shell.version)
-        && installs
-            .first()
-            .is_none_or(|newest| crate::server_update::is_newer(offered, newest))
+    installs
+        .first()
+        .is_none_or(|newest| crate::server_update::is_newer(offered, newest))
 }
 
 pub fn choice_path(data_dir: &Path) -> PathBuf {

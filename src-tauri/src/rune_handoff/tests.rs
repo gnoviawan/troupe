@@ -366,21 +366,24 @@ fn a_missing_install_opens_classic_to_fetch_it_and_keeps_the_choice() {
     assert!(!choice_path(fresh.path()).exists());
 }
 
+fn handed_off(version: &str) -> Outcome {
+    Outcome::HandedOff {
+        version: version.into(),
+    }
+}
+
 #[test]
-fn a_newer_install_runs_first_and_replaces_the_old_once_it_starts() {
+fn on_nightly_runes_own_update_runs_next_and_replaces_the_shells_install() {
     let dir = tempfile::tempdir().unwrap();
     let root = rune_root(dir.path());
     install_good(&root, "9.9.1").unwrap();
+    // Rune's updater in Classic mode installed 9.9.2 and restarted the 9.9.1 shell.
     install_good(&root, "9.9.2").unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
     let (mut spawner, spawned) = script(&[None]);
-    // A nightly shell whose own version has no install: the newest stands in.
-    let outcome = hand_off(dir.path(), &nightly("9.9.0"), &mut spawner, Duration::ZERO);
     assert_eq!(
-        outcome,
-        Outcome::HandedOff {
-            version: "9.9.2".into()
-        }
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        handed_off("9.9.2")
     );
     assert!(spawned.borrow()[0].starts_with(root.join("9.9.2")));
     assert_eq!(
@@ -391,22 +394,129 @@ fn a_newer_install_runs_first_and_replaces_the_old_once_it_starts() {
 }
 
 #[test]
-fn a_newer_install_that_fails_goes_and_the_old_one_runs() {
+fn on_stable_the_exact_install_runs_and_a_newer_one_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    for version in ["9.9.0", "9.9.1", "9.9.2"] {
+        install_good(&root, version).unwrap();
+    }
+    let (mut spawner, spawned) = script(&[None]);
+    assert_eq!(
+        hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO),
+        handed_off("9.9.1")
+    );
+    assert!(spawned.borrow()[0].starts_with(root.join("9.9.1")));
+    assert_eq!(
+        install::installed_versions(&root),
+        vec!["9.9.2".to_owned(), "9.9.1".to_owned()]
+    );
+}
+
+#[test]
+fn a_newer_install_that_fails_twice_is_skipped_and_the_older_one_runs() {
     let dir = tempfile::tempdir().unwrap();
     let root = rune_root(dir.path());
     install_good(&root, "9.9.1").unwrap();
     install_good(&root, "9.9.2").unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
-    let (mut spawner, spawned) = script(&[Some(false), None]);
-    let outcome = hand_off(dir.path(), &nightly("9.9.0"), &mut spawner, Duration::ZERO);
+    let (mut spawner, spawned) = script(&[Some(false), Some(false), None]);
     assert_eq!(
-        outcome,
-        Outcome::HandedOff {
-            version: "9.9.1".into()
-        }
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        handed_off("9.9.1")
     );
-    assert!(spawned.borrow()[1].starts_with(root.join("9.9.1")));
-    assert_eq!(install::installed_versions(&root), vec!["9.9.1".to_owned()]);
+    let started: Vec<_> = spawned
+        .borrow()
+        .iter()
+        .map(|exe| exe.starts_with(root.join("9.9.2")))
+        .collect();
+    assert_eq!(started, [true, true, false]);
+    // The failed newer install and its mark stay, so it is neither run nor fetched again.
+    assert_eq!(
+        install::installed_versions(&root),
+        vec!["9.9.2".to_owned(), "9.9.1".to_owned()]
+    );
+    assert_eq!(
+        read_choice(dir.path()).failed_version.as_deref(),
+        Some("9.9.2")
+    );
+    assert!(!wants_archive(
+        &nightly("9.9.1"),
+        &install::installed_versions(&root),
+        "9.9.2"
+    ));
+    let (mut spawner, spawned) = script(&[None]);
+    assert_eq!(
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        handed_off("9.9.1")
+    );
+    assert!(spawned.borrow()[0].starts_with(root.join("9.9.1")));
+}
+
+#[test]
+fn two_failing_installs_open_classic_after_one_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    install_good(&root, "9.9.2").unwrap();
+    let (mut spawner, spawned) = script(&[Some(false); 4]);
+    assert_eq!(
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
+    );
+    assert_eq!(spawned.borrow().len(), 4);
+    assert_eq!(
+        read_choice(dir.path()).failed_version.as_deref(),
+        Some("9.9.1")
+    );
+}
+
+#[test]
+fn use_rune_after_a_nightly_failure_starts_the_newest_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    let (mut spawner, _) = script(&[Some(false), Some(false)]);
+    assert_eq!(
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
+    );
+    // "Use Rune" installs the latest version, then writes the choice.
+    install_good(&root, "9.9.2").unwrap();
+    assert_eq!(
+        switch_to_rune(dir.path(), &nightly("9.9.1")),
+        Ok("9.9.2".to_owned())
+    );
+    let choice = read_choice(dir.path());
+    assert_eq!(
+        (choice.client, choice.failed_version),
+        (Some(Client::Rune), None)
+    );
+    let (mut spawner, spawned) = script(&[None]);
+    assert_eq!(
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        handed_off("9.9.2")
+    );
+    assert!(spawned.borrow()[0].starts_with(root.join("9.9.2")));
+    assert_eq!(install::installed_versions(&root), vec!["9.9.2".to_owned()]);
+}
+
+#[test]
+fn use_rune_writes_nothing_when_the_start_would_open_classic() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    // A stable shell with only another version installed.
+    install_good(&root, "9.9.2").unwrap();
+    assert_eq!(
+        switch_to_rune(dir.path(), &shell("9.9.1")),
+        Err("Rune is not installed yet".to_owned())
+    );
+    assert!(!choice_path(dir.path()).exists());
+    install_good(&root, "9.9.1").unwrap();
+    assert_eq!(
+        switch_to_rune(dir.path(), &shell("9.9.1")),
+        Ok("9.9.1".to_owned())
+    );
+    assert_eq!(read_choice(dir.path()).client, Some(Client::Rune));
 }
 
 #[test]

@@ -163,7 +163,7 @@ fn installs_a_signed_archive_once_and_lists_newest_first() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("rune");
     let (bytes, sig, ext) = archive_fixture();
-    for v in ["9.9.1", "9.10.0"] {
+    for v in ["9.9.1", "9.10.0", "9.11.0"] {
         let asset = asset_for(v, bytes, sig, ext);
         assert_eq!(
             archive::install(&root, v, &asset, bytes, &key()).unwrap(),
@@ -177,14 +177,16 @@ fn installs_a_signed_archive_once_and_lists_newest_first() {
     );
     assert_eq!(
         archive::installed_versions(&root),
-        vec!["9.10.0".to_owned(), "9.9.1".to_owned()]
+        vec!["9.11.0".to_owned(), "9.10.0".to_owned(), "9.9.1".to_owned()]
     );
-    archive::remove_other_versions(&root, "9.10.0");
+    fs::create_dir(root.join(".staging-leftover")).unwrap();
+    // The kept version and the newer one (an update waiting for the next start) stay.
+    archive::remove_older_versions(&root, "9.10.0");
     assert_eq!(
         archive::installed_versions(&root),
-        vec!["9.10.0".to_owned()]
+        vec!["9.11.0".to_owned(), "9.10.0".to_owned()]
     );
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
 }
 
 #[cfg(unix)]

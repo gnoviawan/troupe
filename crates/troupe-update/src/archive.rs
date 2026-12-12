@@ -315,12 +315,14 @@ pub fn installed_versions(root: &Path) -> Vec<String> {
     versions
 }
 
-/// Removes every install under `root` but `keep`, and leftover staging folders. Best effort: a
-/// file still in use stays for a later start.
-pub fn remove_other_versions(root: &Path, keep: &str) {
+/// Removes every install under `root` older than `keep`, and leftover staging folders. `keep`
+/// and anything newer stay: a newer one may be an update waiting for the next start. Best
+/// effort: a file still in use stays for a later start.
+pub fn remove_older_versions(root: &Path, keep: &str) {
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let stale = (is_version(&name) && name != keep) || name.starts_with(".staging-");
+        let stale = (is_version(&name) && crate::version::is_newer(keep, &name))
+            || name.starts_with(".staging-");
         if stale && entry.path().is_dir() {
             let _ = fs::remove_dir_all(entry.path());
         }

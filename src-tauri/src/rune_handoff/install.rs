@@ -16,7 +16,7 @@ use minisign_verify::PublicKey;
 use crate::server_update::{resolve_public_key, validate_binary_url};
 
 pub use troupe_update::archive::{
-    install, installed_versions, is_installed, platform_key, remove_other_versions, rune_exe_name,
+    install, installed_versions, is_installed, platform_key, remove_older_versions, rune_exe_name,
     Asset, Installed, Manifest, MANIFEST_URL, MAX_ARCHIVE_BYTES,
 };
 #[cfg(test)]
