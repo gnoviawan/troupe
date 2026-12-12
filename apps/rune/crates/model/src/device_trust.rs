@@ -36,7 +36,6 @@ pub mod copy {
     pub const FULL_CONTROL_LABEL: &str = "Full control";
     pub const VIEW_ONLY_LABEL: &str = "View only";
     pub const THIS_DEVICE_BADGE: &str = "This device";
-    pub const CHANGE_ACCESS_TITLE: &str = "Change access";
     pub const CHANGE_TO_FULL_CONTROL: &str = "Change to Full control";
     pub const CHANGE_TO_VIEW_ONLY: &str = "Change to View only";
     pub const SELF_VIEW_ONLY_CONFIRM_TITLE: &str = "Change this device to View only?";

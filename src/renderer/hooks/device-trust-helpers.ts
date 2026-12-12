@@ -25,7 +25,6 @@ export const DEVICE_TRUST_COPY = {
   fullControlLabel: 'Full control',
   viewOnlyLabel: 'View only',
   thisDeviceBadge: 'This device',
-  changeAccessTitle: 'Change access',
   changeToFullControl: 'Change to Full control',
   changeToViewOnly: 'Change to View only',
   selfViewOnlyConfirmTitle: 'Change this device to View only?',
