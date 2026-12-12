@@ -196,3 +196,24 @@ fn the_close_slot_names_saving_reloading_and_the_saved_check() {
     assert!(e.expire_saved_flash());
     assert_eq!(e.editor_slot(PATH), EditorSlot::Idle);
 }
+
+/// AltGr text (`@` on a German layout, `ą` on a Polish one) reaches the web editor as an input
+/// method commit, and the Ctrl+Alt chord a browser on Windows reports for AltGr runs no command.
+#[test]
+fn altgr_text_types_and_its_ctrl_alt_chord_runs_no_command() {
+    let mut e = loaded("ab", None, 1.0);
+    e.focused = Some(PATH.into());
+    assert_eq!(e.key(PATH, &key(Key::End, Mods::default())), Outcome::Handled);
+    let altgr = Mods { cmd: true, ctrl: true, alt: true, ..Mods::default() };
+    for c in ['a', 'z', 's', 'x', 'q'] {
+        assert_eq!(e.key(PATH, &key(Key::Command(c), altgr)), Outcome::Ignored, "AltGr+{c}");
+    }
+    assert!(e.effects.is_empty(), "AltGr+S saved nothing: {:?}", e.effects);
+    assert!(e.ime(&Ime::Commit("@".into())));
+    assert!(e.ime(&Ime::Commit("ą".into())));
+    assert_eq!(text(&e), "ab@ą");
+    // Undo still runs on plain Ctrl+Z and Select all on Ctrl+A.
+    assert_eq!(e.key(PATH, &ctrl('a')), Outcome::Handled);
+    assert_eq!(e.key(PATH, &key(Key::Text("!".into()), Mods::default())), Outcome::Handled);
+    assert_eq!(text(&e), "!");
+}

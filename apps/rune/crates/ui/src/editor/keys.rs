@@ -164,8 +164,13 @@ fn moving(motion: Motion, extend: bool) -> Command {
     Command::Move { motion, extend }
 }
 
-/// The letter of a Mod chord (`Key::Command`, or a typed letter with Ctrl held).
+/// The letter of a Mod chord (`Key::Command`, or a typed letter with Ctrl held). None with Alt
+/// held too: CodeMirror binds no Mod-Alt letter, and a browser on Windows reports AltGr as
+/// Ctrl+Alt, so AltGr+A (`ą` on a Polish layout) must not select all (#2785).
 fn command_char(key: &KeyEvent) -> Option<char> {
+    if key.mods.alt {
+        return None;
+    }
     match &key.key {
         Key::Command(c) => Some(c.to_ascii_lowercase()),
         Key::Text(t) if key.mods.cmd || key.mods.ctrl => t.chars().next().map(|c| c.to_ascii_lowercase()),
