@@ -48,6 +48,11 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
         .and_then(Value::as_array)
         .map(|a| a.iter().filter(|v| v.is_string()).cloned().collect())
         .unwrap_or_default();
+    let env: Value = outcome
+        .and_then(|o| o.get("env"))
+        .filter(|e| e.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     Some(json!({
         "id": install.config_id,
         "configId": install.config_id,
@@ -55,7 +60,7 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
         "templateId": install.agent_id,
         "command": command,
         "args": args,
-        "env": {},
+        "env": env,
         "allowTerminal": false,
     }))
 }

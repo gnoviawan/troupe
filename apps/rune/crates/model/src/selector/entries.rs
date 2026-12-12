@@ -204,6 +204,16 @@ pub fn resolve_catalog_entries(
     entries
 }
 
+fn env_map(v: Option<&Value>) -> BTreeMap<String, String> {
+    v.and_then(Value::as_object)
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfig> {
     let reg_id = registry_config_id(id);
     if let Some(installed) = agent.get("installed").filter(|v| v.is_object())
@@ -225,7 +235,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: command.to_owned(),
             args,
-            env: BTreeMap::new(),
+            env: env_map(installed.get("env")),
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
@@ -245,7 +255,7 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: "npx".to_owned(),
             args,
-            env: BTreeMap::new(),
+            env: env_map(npx.get("env")),
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
@@ -265,11 +275,41 @@ fn derive_host_config(id: &str, name: &str, agent: &Value) -> Option<StoredConfi
             template_id: Some(id.to_owned()),
             command: "uvx".to_owned(),
             args,
-            env: BTreeMap::new(),
+            env: env_map(uvx.get("env")),
             allow_terminal: false,
             icon: None,
             raw: Value::Null,
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derive_host_config_preserves_env() {
+        let npx_agent = serde_json::json!({
+            "distribution": { "npx": { "package": "pkg-a", "env": { "FOO": "1" } } }
+        });
+        assert_eq!(
+            derive_host_config("npx-agent", "Npx", &npx_agent).map(|c| c.env),
+            Some(BTreeMap::from([("FOO".to_owned(), "1".to_owned())]))
+        );
+        let uvx_agent = serde_json::json!({
+            "distribution": { "uvx": { "package": "pkg-b", "env": { "BAR": "2" } } }
+        });
+        assert_eq!(
+            derive_host_config("uvx-agent", "Uvx", &uvx_agent).map(|c| c.env),
+            Some(BTreeMap::from([("BAR".to_owned(), "2".to_owned())]))
+        );
+        let installed_agent = serde_json::json!({
+            "installed": { "command": "inst-cmd", "args": [], "env": { "BAZ": "3" } }
+        });
+        assert_eq!(
+            derive_host_config("inst-agent", "Inst", &installed_agent).map(|c| c.env),
+            Some(BTreeMap::from([("BAZ".to_owned(), "3".to_owned())]))
+        );
+    }
 }
