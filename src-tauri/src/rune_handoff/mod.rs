@@ -1,7 +1,7 @@
 //! Hands this desktop app off to the Rune desktop app (`troupe-rune`) and back, per device.
 //!
 //! One file, `<data dir>/ui-choice.json` =
-//! `{client?, runeVersion?, failedStarts, failedVersion?, remoteDefault?}`, holds the choice.
+//! `{client?, runeVersion?, failedStarts, remoteDefault?}`, holds the choice.
 //! Startup reads it before Tauri builds anything, and one pure function, [`effective`], decides
 //! the start: an explicit `client` wins, else the cached `remoteDefault` kill switch, else the
 //! build's default (Rune on builds with the `rune-web` feature). On stable, Rune runs only from
@@ -13,8 +13,10 @@
 //! With no matching install this app opens and fetches it in the background, writing no choice.
 //!
 //! A Rune start that ends within [`FAST_EXIT`] with a failure counts in `failedStarts`; two in
-//! a row set `failedVersion` to that version; on nightly the next older install is tried, else
-//! this app opens with a toast. The next version is tried again by itself. After each failed
+//! a row mark that install failed (a `.failed` file in its folder), and only the newest failed
+//! install is kept. A marked install is skipped and not fetched again: on nightly the next
+//! older install is tried, else this app opens with a toast. A new version is tried by itself,
+//! and "Use Rune" clears the marks. After each failed
 //! start the handoff waits for the data dir's lock to be free, since a crashed Rune's
 //! `troupe-server` holds it until it notices and stops.
 //! `--classic`, or Shift held on start (macOS, Windows), opens this app and leaves the choice
@@ -194,7 +196,7 @@ pub fn hand_off(
     let root = rune_root(data_dir);
     let mut fallback = None;
     loop {
-        let installs = install::installed_versions(&root);
+        let installs = install::installs(&root);
         let version = match effective(&choice, shell, &installs) {
             Effective::Rune(version) => version,
             other => {
@@ -237,11 +239,6 @@ pub fn hand_off(
                 if promoted {
                     choice.rune_version = Some(version.clone());
                     choice.failed_starts = 0;
-                    // A newer failed install stays on disk, so its mark stays with it.
-                    choice.failed_version = choice
-                        .failed_version
-                        .take()
-                        .filter(|failed| crate::server_update::is_newer(failed, &version));
                     let _ = write_choice(data_dir, &choice);
                     install::remove_older_versions(&root, &version);
                 }
@@ -276,18 +273,23 @@ pub fn hand_off(
                     );
                 }
                 if choice.failed_starts >= MAX_FAILED_STARTS {
-                    log_line(data_dir, &format!("Rune {version} marked failed"));
-                    choice.failed_version = Some(version);
                     choice.failed_starts = 0;
                     let _ = write_choice(data_dir, &choice);
-                    // On nightly an older install may still run. Only one more version per
-                    // start, so two broken installs cannot loop.
-                    if fallback.replace(Fallback::Failed).is_some() {
+                    fallback = Some(Fallback::Failed);
+                    // The mark takes this install out of `effective`, so each pass tries an
+                    // older one (nightly) until none is left. Without it the loop would rerun
+                    // this one.
+                    if let Err(e) = install::mark_failed(&root, &version) {
+                        log_line(
+                            data_dir,
+                            &format!("cannot mark Rune {version} failed: {}", e.kind()),
+                        );
                         return Outcome::OpenReact {
                             effective: Effective::ClassicAfterFailure,
                             fallback,
                         };
                     }
+                    log_line(data_dir, &format!("Rune {version} marked failed"));
                     continue;
                 }
                 let _ = write_choice(data_dir, &choice);
@@ -377,7 +379,7 @@ pub fn at_startup(identifier: &str, pubkey: Option<&str>) -> Startup {
         wait_for_unlock(&data_dir, WAIT_UNLOCK);
     }
     let shell = Shell::current();
-    let installs = install::installed_versions(&rune_root(&data_dir));
+    let installs = install::installs(&rune_root(&data_dir));
     let first = effective(&read_choice(&data_dir), &shell, &installs);
     *STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()) = Some(first.clone());
     match first {
@@ -488,7 +490,7 @@ fn update_in_background(data_dir: &Path, shell: &Shell) -> bool {
     let result = runtime.block_on(async {
         let platform = install::platform_key().ok_or_else(|| anyhow::anyhow!("no platform"))?;
         let manifest = install::fetch_manifest(&source).await?;
-        let installs = install::installed_versions(&root);
+        let installs = install::installs(&root);
         if !wants_archive(shell, &installs, &manifest.version) {
             return Ok(None);
         }
@@ -580,7 +582,7 @@ pub fn rune_handoff_status() -> Result<HandoffStatus, String> {
     let data_dir = data_dir()?;
     let choice = read_choice(&data_dir);
     let shell = Shell::current();
-    let installs = install::installed_versions(&rune_root(&data_dir));
+    let installs = install::installs(&rune_root(&data_dir));
     Ok(HandoffStatus {
         available: available(),
         client: choice
@@ -589,7 +591,7 @@ pub fn rune_handoff_status() -> Result<HandoffStatus, String> {
             .unwrap_or(shell.default),
         explicit: choice.client.is_some(),
         effective: effective(&choice, &shell, &installs),
-        installed_version: installs.into_iter().next(),
+        installed_version: installs.into_iter().next().map(|i| i.version),
         started_as: STARTED_AS.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         fetch: fetch_state(),
     })
@@ -647,14 +649,6 @@ pub async fn rune_handoff_install() -> Result<String, String> {
     Ok(version)
 }
 
-/// The choice "Use Rune on this computer" writes: `client: rune`, and a failed version is
-/// tried again.
-pub fn choose_rune(choice: &mut UiChoice) {
-    choice.client = Some(Client::Rune);
-    choice.failed_starts = 0;
-    choice.failed_version = None;
-}
-
 /// Quits through the normal exit cleanup and starts again, which hands off to Rune.
 fn quit_and_relaunch(app: &tauri::AppHandle, why: &str) -> Result<(), String> {
     if crate::exit_cleanup_in_progress() {
@@ -666,16 +660,23 @@ fn quit_and_relaunch(app: &tauri::AppHandle, why: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes `client: rune` when the next start would run Rune with it, and returns that version.
-/// Nothing is written otherwise, so "Use Rune" never restarts into the classic app.
+/// "Use Rune on this computer": writes `client: rune` and clears every failure mark, so a
+/// failed install is tried again, when the next start would then run Rune. Returns that
+/// version. Nothing changes otherwise, so "Use Rune" never restarts into the classic app.
 pub fn switch_to_rune(data_dir: &Path, shell: &Shell) -> Result<String, String> {
     let mut choice = read_choice(data_dir);
-    choose_rune(&mut choice);
-    let installs = install::installed_versions(&rune_root(data_dir));
-    let Effective::Rune(version) = effective(&choice, shell, &installs) else {
+    choice.client = Some(Client::Rune);
+    choice.failed_starts = 0;
+    let root = rune_root(data_dir);
+    let retried: Vec<Install> = install::installs(&root)
+        .into_iter()
+        .map(|i| Install { failed: false, ..i })
+        .collect();
+    let Effective::Rune(version) = effective(&choice, shell, &retried) else {
         return Err("Rune is not installed yet".into());
     };
     write_choice(data_dir, &choice).map_err(|e| format!("cannot save the choice: {e}"))?;
+    install::clear_failed(&root);
     Ok(version)
 }
 
@@ -691,7 +692,7 @@ pub fn rune_handoff_switch(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn rune_handoff_restart(app: tauri::AppHandle) -> Result<(), String> {
     let data_dir = data_dir()?;
-    let installs = install::installed_versions(&rune_root(&data_dir));
+    let installs = install::installs(&rune_root(&data_dir));
     match effective(&read_choice(&data_dir), &Shell::current(), &installs) {
         Effective::Rune(_) => quit_and_relaunch(&app, "restarting into Rune"),
         _ => Err("Rune is not ready yet".into()),

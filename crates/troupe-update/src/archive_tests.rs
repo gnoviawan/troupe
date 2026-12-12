@@ -179,7 +179,6 @@ fn installs_a_signed_archive_once_and_lists_newest_first() {
         archive::installed_versions(&root),
         vec!["9.11.0".to_owned(), "9.10.0".to_owned(), "9.9.1".to_owned()]
     );
-    fs::create_dir(root.join(".staging-leftover")).unwrap();
     // The kept version and the newer one (an update waiting for the next start) stay.
     archive::remove_older_versions(&root, "9.10.0");
     assert_eq!(

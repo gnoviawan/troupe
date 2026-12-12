@@ -210,6 +210,20 @@ fn choose_rune(data_dir: &Path, version: Option<&str>) {
     .unwrap();
 }
 
+fn ok_install(version: &str) -> Install {
+    Install {
+        version: version.into(),
+        failed: false,
+    }
+}
+
+fn failed_install(version: &str) -> Install {
+    Install {
+        version: version.into(),
+        failed: true,
+    }
+}
+
 fn open_react(effective: Effective, fallback: Option<Fallback>) -> Outcome {
     Outcome::OpenReact {
         effective,
@@ -232,10 +246,9 @@ fn two_fast_exits_mark_the_version_failed_and_keep_the_choice() {
     assert_eq!(spawned.borrow().len(), 2);
     let choice = read_choice(dir.path());
     assert_eq!(choice.client, Some(Client::Rune));
-    assert_eq!(choice.failed_version.as_deref(), Some("9.9.1"));
     assert_eq!(choice.failed_starts, 0);
-    // The install stays, for a later try.
-    assert!(install::is_installed(&root, "9.9.1"));
+    // The install stays, marked, for a later try.
+    assert_eq!(install::installs(&root), [failed_install("9.9.1")]);
     // The next start opens the classic app without starting Rune, and without the toast.
     let (mut spawner, spawned) = script(&[]);
     assert_eq!(
@@ -243,7 +256,7 @@ fn two_fast_exits_mark_the_version_failed_and_keep_the_choice() {
         open_react(Effective::ClassicAfterFailure, None)
     );
     assert!(spawned.borrow().is_empty());
-    // The next version runs by itself and clears the mark.
+    // The next version runs by itself, and the failed older one goes.
     install_good(&root, "9.9.2").unwrap();
     let (mut spawner, spawned) = script(&[None]);
     assert_eq!(
@@ -253,9 +266,11 @@ fn two_fast_exits_mark_the_version_failed_and_keep_the_choice() {
         }
     );
     assert!(spawned.borrow()[0].starts_with(root.join("9.9.2")));
-    let choice = read_choice(dir.path());
-    assert_eq!(choice.failed_version, None);
-    assert_eq!(choice.rune_version.as_deref(), Some("9.9.2"));
+    assert_eq!(install::installs(&root), [ok_install("9.9.2")]);
+    assert_eq!(
+        read_choice(dir.path()).rune_version.as_deref(),
+        Some("9.9.2")
+    );
 }
 
 #[test]
@@ -430,18 +445,14 @@ fn a_newer_install_that_fails_twice_is_skipped_and_the_older_one_runs() {
         .map(|exe| exe.starts_with(root.join("9.9.2")))
         .collect();
     assert_eq!(started, [true, true, false]);
-    // The failed newer install and its mark stay, so it is neither run nor fetched again.
+    // The failed newer install stays marked, so it is neither run nor fetched again.
     assert_eq!(
-        install::installed_versions(&root),
-        vec!["9.9.2".to_owned(), "9.9.1".to_owned()]
-    );
-    assert_eq!(
-        read_choice(dir.path()).failed_version.as_deref(),
-        Some("9.9.2")
+        install::installs(&root),
+        [failed_install("9.9.2"), ok_install("9.9.1")]
     );
     assert!(!wants_archive(
         &nightly("9.9.1"),
-        &install::installed_versions(&root),
+        &install::installs(&root),
         "9.9.2"
     ));
     let (mut spawner, spawned) = script(&[None]);
@@ -452,22 +463,67 @@ fn a_newer_install_that_fails_twice_is_skipped_and_the_older_one_runs() {
     assert!(spawned.borrow()[0].starts_with(root.join("9.9.1")));
 }
 
+/// The versions of the scripted starts, in order.
+fn started_versions(spawned: &RefCell<Vec<PathBuf>>, root: &Path) -> Vec<String> {
+    spawned
+        .borrow()
+        .iter()
+        .map(|exe| {
+            let dir = exe.strip_prefix(root).unwrap();
+            dir.components()
+                .next()
+                .unwrap()
+                .as_os_str()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
 #[test]
-fn two_failing_installs_open_classic_after_one_round() {
+fn a_computer_where_every_build_fails_stays_classic_until_a_new_one() {
     let dir = tempfile::tempdir().unwrap();
     let root = rune_root(dir.path());
     install_good(&root, "9.9.1").unwrap();
     install_good(&root, "9.9.2").unwrap();
+    // First start: each install fails twice, then classic with the toast.
     let (mut spawner, spawned) = script(&[Some(false); 4]);
     assert_eq!(
         hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
         open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
     );
-    assert_eq!(spawned.borrow().len(), 4);
     assert_eq!(
-        read_choice(dir.path()).failed_version.as_deref(),
-        Some("9.9.1")
+        started_versions(&spawned, &root),
+        ["9.9.2", "9.9.2", "9.9.1", "9.9.1"]
     );
+    // Only the newest failed install stays, so the fetch does not download it again.
+    assert_eq!(install::installs(&root), [failed_install("9.9.2")]);
+    assert!(!wants_archive(
+        &nightly("9.9.1"),
+        &install::installs(&root),
+        "9.9.2"
+    ));
+    // Second start: no Rune launch, classic, no toast.
+    let (mut spawner, spawned) = script(&[]);
+    assert_eq!(
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        open_react(Effective::ClassicAfterFailure, None)
+    );
+    assert!(spawned.borrow().is_empty());
+    // A newly fetched 9.9.3 is tried on the next start.
+    assert!(wants_archive(
+        &nightly("9.9.1"),
+        &install::installs(&root),
+        "9.9.3"
+    ));
+    install_good(&root, "9.9.3").unwrap();
+    let (mut spawner, spawned) = script(&[None]);
+    assert_eq!(
+        hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
+        handed_off("9.9.3")
+    );
+    assert_eq!(started_versions(&spawned, &root), ["9.9.3"]);
+    assert_eq!(install::installs(&root), [ok_install("9.9.3")]);
 }
 
 #[test]
@@ -480,16 +536,16 @@ fn use_rune_after_a_nightly_failure_starts_the_newest_install() {
         hand_off(dir.path(), &nightly("9.9.1"), &mut spawner, Duration::ZERO),
         open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
     );
-    // "Use Rune" installs the latest version, then writes the choice.
+    // "Use Rune" installs the latest version, then writes the choice and clears the marks.
     install_good(&root, "9.9.2").unwrap();
     assert_eq!(
         switch_to_rune(dir.path(), &nightly("9.9.1")),
         Ok("9.9.2".to_owned())
     );
-    let choice = read_choice(dir.path());
+    assert_eq!(read_choice(dir.path()).client, Some(Client::Rune));
     assert_eq!(
-        (choice.client, choice.failed_version),
-        (Some(Client::Rune), None)
+        install::installs(&root),
+        [ok_install("9.9.2"), ok_install("9.9.1")]
     );
     let (mut spawner, spawned) = script(&[None]);
     assert_eq!(
@@ -497,26 +553,64 @@ fn use_rune_after_a_nightly_failure_starts_the_newest_install() {
         handed_off("9.9.2")
     );
     assert!(spawned.borrow()[0].starts_with(root.join("9.9.2")));
-    assert_eq!(install::installed_versions(&root), vec!["9.9.2".to_owned()]);
+    assert_eq!(install::installs(&root), [ok_install("9.9.2")]);
+}
+
+#[test]
+fn use_rune_retries_a_failed_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    install::mark_failed(&root, "9.9.1").unwrap();
+    assert_eq!(
+        switch_to_rune(dir.path(), &shell("9.9.1")),
+        Ok("9.9.1".to_owned())
+    );
+    assert_eq!(install::installs(&root), [ok_install("9.9.1")]);
 }
 
 #[test]
 fn use_rune_writes_nothing_when_the_start_would_open_classic() {
     let dir = tempfile::tempdir().unwrap();
     let root = rune_root(dir.path());
-    // A stable shell with only another version installed.
+    // A stable shell with only another, failed version installed.
     install_good(&root, "9.9.2").unwrap();
+    install::mark_failed(&root, "9.9.2").unwrap();
     assert_eq!(
         switch_to_rune(dir.path(), &shell("9.9.1")),
         Err("Rune is not installed yet".to_owned())
     );
     assert!(!choice_path(dir.path()).exists());
+    assert_eq!(install::installs(&root), [failed_install("9.9.2")]);
     install_good(&root, "9.9.1").unwrap();
     assert_eq!(
         switch_to_rune(dir.path(), &shell("9.9.1")),
         Ok("9.9.1".to_owned())
     );
     assert_eq!(read_choice(dir.path()).client, Some(Client::Rune));
+}
+
+#[test]
+fn the_cleanup_after_a_start_leaves_a_fresh_staging_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    install_good(&root, "9.9.2").unwrap();
+    // The startup update thread may still be unpacking into this one.
+    let fresh = root.join(".staging-9.9.3-1-1");
+    fs::create_dir(&fresh).unwrap();
+    fs::write(fresh.join("troupe-rune"), b"half").unwrap();
+    let old = root.join(".staging-9.9.0-1-1");
+    fs::create_dir(&old).unwrap();
+    let an_hour_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let aged = fs::File::open(&old).and_then(|f| f.set_modified(an_hour_ago));
+    install::remove_older_versions(&root, "9.9.2");
+    assert!(fresh.is_dir());
+    assert_eq!(install::installs(&root), [ok_install("9.9.2")]);
+    // Windows cannot open a folder as a file to age it; elsewhere the old folder goes.
+    if aged.is_ok() {
+        assert!(!old.exists());
+    }
 }
 
 #[test]

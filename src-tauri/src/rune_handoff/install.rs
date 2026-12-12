@@ -25,6 +25,39 @@ pub use troupe_update::archive::is_version;
 #[cfg(all(test, unix))]
 pub use troupe_update::archive::unpack;
 
+use super::Install;
+
+/// The file in `<root>/<version>/` that marks an install whose Rune failed twice at start.
+const FAILED_MARKER: &str = ".failed";
+
+/// The finished installs under `root`, newest first, with their failure marks.
+pub fn installs(root: &Path) -> Vec<Install> {
+    installed_versions(root)
+        .into_iter()
+        .map(|version| Install {
+            failed: root.join(&version).join(FAILED_MARKER).is_file(),
+            version,
+        })
+        .collect()
+}
+
+/// Marks `version` failed, then removes every failed install but the newest. That one stays so
+/// the background fetch does not download it again; older ones are never offered again.
+pub fn mark_failed(root: &Path, version: &str) -> std::io::Result<()> {
+    fs::write(root.join(version).join(FAILED_MARKER), b"")?;
+    for old in installs(root).into_iter().filter(|i| i.failed).skip(1) {
+        let _ = fs::remove_dir_all(root.join(old.version));
+    }
+    Ok(())
+}
+
+/// Clears every failure mark, so each install is tried again.
+pub fn clear_failed(root: &Path) {
+    for version in installed_versions(root) {
+        let _ = fs::remove_file(root.join(version).join(FAILED_MARKER));
+    }
+}
+
 /// The updater's minisign key from `tauri.conf.json` (`plugins.updater.pubkey`), set once at
 /// startup. Debug builds take `TROUPE_RUNE_PUBKEY` over it, for local test archives.
 static PUBKEY: OnceLock<String> = OnceLock::new();

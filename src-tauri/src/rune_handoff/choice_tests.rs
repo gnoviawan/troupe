@@ -14,7 +14,6 @@ fn the_choice_round_trips_and_defaults_to_no_choice() {
         client: Some(Client::Rune),
         rune_version: Some("9.9.1".into()),
         failed_starts: 1,
-        failed_version: Some("9.9.0".into()),
         remote_default: Some(Client::React),
     };
     write_choice(dir.path(), &choice).unwrap();
@@ -25,7 +24,6 @@ fn the_choice_round_trips_and_defaults_to_no_choice() {
             "client": "rune",
             "runeVersion": "9.9.1",
             "failedStarts": 1,
-            "failedVersion": "9.9.0",
             "remoteDefault": "react",
         })
     );
@@ -79,8 +77,22 @@ pub(super) fn nightly(version: &str) -> Shell {
     }
 }
 
-fn v(list: &[&str]) -> Vec<String> {
-    list.iter().map(|s| (*s).to_owned()).collect()
+/// Installs of these versions, newest first, none failed.
+fn v(list: &[&str]) -> Vec<Install> {
+    list.iter()
+        .map(|s| Install {
+            version: (*s).to_owned(),
+            failed: false,
+        })
+        .collect()
+}
+
+/// `installs` with `version` marked failed.
+fn failed(mut installs: Vec<Install>, version: &str) -> Vec<Install> {
+    for i in &mut installs {
+        i.failed |= i.version == version;
+    }
+    installs
 }
 
 #[test]
@@ -195,12 +207,12 @@ fn effective_on_nightly_runs_the_newest_install_that_has_not_failed() {
         effective(&none, &nightly("9.9.1"), &v(&["9.9.2", "9.9.1"])),
         Effective::Rune("9.9.2".into())
     );
-    let failed = UiChoice {
-        failed_version: Some("9.9.2".into()),
-        ..UiChoice::default()
-    };
     assert_eq!(
-        effective(&failed, &nightly("9.9.1"), &v(&["9.9.2", "9.9.1"])),
+        effective(
+            &none,
+            &nightly("9.9.1"),
+            &failed(v(&["9.9.2", "9.9.1"]), "9.9.2")
+        ),
         Effective::Rune("9.9.1".into())
     );
     assert_eq!(
@@ -211,50 +223,33 @@ fn effective_on_nightly_runs_the_newest_install_that_has_not_failed() {
         effective(&none, &nightly("0.7.173"), &[]),
         Effective::ClassicFetchingRune("0.7.173".into())
     );
-    // The newest stand-in skips a failed version.
-    let failed = UiChoice {
-        failed_version: Some("0.7.174".into()),
-        ..UiChoice::default()
-    };
     assert_eq!(
-        effective(&failed, &nightly("0.7.173"), &v(&["0.7.174", "0.7.172"])),
-        Effective::Rune("0.7.172".into())
-    );
-    assert_eq!(
-        effective(&failed, &nightly("0.7.173"), &v(&["0.7.174"])),
+        effective(
+            &none,
+            &nightly("0.7.173"),
+            &failed(v(&["0.7.174"]), "0.7.174")
+        ),
         Effective::ClassicAfterFailure
     );
 }
 
 #[test]
-fn a_failed_version_stays_classic_until_a_new_version() {
-    let failed = UiChoice {
+fn a_failed_install_stays_classic_until_a_new_version() {
+    let rune = UiChoice {
         client: Some(Client::Rune),
-        failed_version: Some("0.8.0".into()),
         ..UiChoice::default()
     };
     assert_eq!(
-        effective(&failed, &shell("0.8.0"), &v(&["0.8.0"])),
+        effective(&rune, &shell("0.8.0"), &failed(v(&["0.8.0"]), "0.8.0")),
         Effective::ClassicAfterFailure
     );
     assert_eq!(
-        effective(&failed, &shell("0.9.0"), &v(&["0.9.0", "0.8.0"])),
+        effective(
+            &rune,
+            &shell("0.9.0"),
+            &failed(v(&["0.9.0", "0.8.0"]), "0.8.0")
+        ),
         Effective::Rune("0.9.0".into())
-    );
-    // "Use Rune on this computer" tries the failed version again.
-    let mut chosen = failed.clone();
-    chosen.failed_starts = 1;
-    choose_rune(&mut chosen);
-    assert_eq!(
-        chosen,
-        UiChoice {
-            client: Some(Client::Rune),
-            ..UiChoice::default()
-        }
-    );
-    assert_eq!(
-        effective(&chosen, &shell("0.8.0"), &v(&["0.8.0"])),
-        Effective::Rune("0.8.0".into())
     );
 }
 
@@ -329,5 +324,14 @@ fn the_background_fetch_wants_the_exact_version_on_stable_and_the_newest_on_nigh
         &nightly("0.7.173"),
         &v(&["0.7.174"]),
         "0.7.173"
+    ));
+    // A failed install counts as installed: not fetched again, while a newer one is.
+    let broken = failed(v(&["0.7.174"]), "0.7.174");
+    assert!(!wants_archive(&nightly("0.7.173"), &broken, "0.7.174"));
+    assert!(wants_archive(&nightly("0.7.173"), &broken, "0.7.175"));
+    assert!(!wants_archive(
+        &shell("0.8.0"),
+        &failed(v(&["0.8.0"]), "0.8.0"),
+        "0.8.0"
     ));
 }

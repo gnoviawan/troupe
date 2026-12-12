@@ -30,9 +30,6 @@ pub struct UiChoice {
     pub rune_version: Option<String>,
     #[serde(default)]
     pub failed_starts: u32,
-    /// The Rune version that failed twice at start; a different version is tried again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failed_version: Option<String>,
     /// The cached kill switch from the release's Rune manifest.
     #[serde(
         default,
@@ -115,6 +112,15 @@ pub(super) fn local_handoff() -> bool {
     crate::brand_env::value("RUNE_HANDOFF").is_some_and(|v| v.trim() == "1")
 }
 
+/// A finished install under `<data dir>/rune/`, as a start sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Install {
+    pub version: String,
+    /// Rune from this install failed twice at start (its `.failed` marker); it is skipped
+    /// until "Use Rune" clears the mark.
+    pub failed: bool,
+}
+
 /// How a start goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", content = "version", rename_all = "camelCase")]
@@ -125,14 +131,14 @@ pub enum Effective {
     Classic,
     /// Rune is wanted and this version is not installed: open classic, fetch it.
     ClassicFetchingRune(String),
-    /// The matching install failed twice at start: classic until a new version.
+    /// Every install this start may run failed twice at start: classic until a new version.
     ClassicAfterFailure,
 }
 
-/// The one resolver for a start. `installs` is newest first, as [`install::installed_versions`]
-/// returns them. Stable runs only the install of its own version; nightly runs the newest
-/// install that has not failed.
-pub fn effective(choice: &UiChoice, shell: &Shell, installs: &[String]) -> Effective {
+/// The one resolver for a start. `installs` is newest first, as [`install::installs`] returns
+/// them. Stable runs only the install of its own version; nightly runs the newest install that
+/// has not failed.
+pub fn effective(choice: &UiChoice, shell: &Shell, installs: &[Install]) -> Effective {
     if !shell.supported {
         return Effective::Classic;
     }
@@ -143,26 +149,24 @@ pub fn effective(choice: &UiChoice, shell: &Shell, installs: &[String]) -> Effec
     if wanted == Client::React {
         return Effective::Classic;
     }
-    let candidates: Vec<&String> = installs
+    let candidates: Vec<&Install> = installs
         .iter()
-        .filter(|v| shell.newest_fallback || **v == shell.version)
+        .filter(|i| shell.newest_fallback || i.version == shell.version)
         .collect();
     if candidates.is_empty() {
         return Effective::ClassicFetchingRune(shell.version.clone());
     }
-    match candidates
-        .into_iter()
-        .find(|v| choice.failed_version.as_ref() != Some(*v))
-    {
-        Some(v) => Effective::Rune(v.clone()),
+    match candidates.into_iter().find(|i| !i.failed) {
+        Some(i) => Effective::Rune(i.version.clone()),
         None => Effective::ClassicAfterFailure,
     }
 }
 
 /// Whether the background fetch installs the manifest's `offered` version: on stable the exact
-/// match for this app, on nightly any version newer than the newest install.
-pub fn wants_archive(shell: &Shell, installs: &[String], offered: &str) -> bool {
-    if installs.iter().any(|v| v == offered) {
+/// match for this app, on nightly any version newer than the newest install. A failed install
+/// counts as installed, so it is not fetched again.
+pub fn wants_archive(shell: &Shell, installs: &[Install], offered: &str) -> bool {
+    if installs.iter().any(|i| i.version == offered) {
         return false;
     }
     if !shell.newest_fallback {
@@ -170,7 +174,7 @@ pub fn wants_archive(shell: &Shell, installs: &[String], offered: &str) -> bool 
     }
     installs
         .first()
-        .is_none_or(|newest| crate::server_update::is_newer(offered, newest))
+        .is_none_or(|newest| crate::server_update::is_newer(offered, &newest.version))
 }
 
 pub fn choice_path(data_dir: &Path) -> PathBuf {
