@@ -43,7 +43,8 @@ fn a_moved_view_is_kept_until_it_is_back_at_rest() {
     assert!(rt.state.chat.diagram_views.is_empty(), "Reset lets it go");
     rt.state.diagram_act("md-m1-seg0-1", Action::Grab);
     rt.state.diagram_act("md-m1-seg0-1", Action::Release);
-    assert!(rt.state.chat.diagram_views.is_empty(), "a press that never moved keeps nothing");
+    // As in Streamdown, a press counts as a touch even when the hand never moves.
+    assert!(rt.state.chat.diagram_views.get("md-m1-seg0-1").is_some(), "a press keeps the view");
     settle(&mut rt);
 }
 
