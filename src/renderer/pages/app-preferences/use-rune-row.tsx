@@ -3,11 +3,11 @@ import { toast } from 'sonner'
 import { rowId } from '@/components/settings/row-id'
 import { SettingsRow } from '@/components/settings/SettingsRow'
 import { Button } from '@/components/ui/button'
+import { confirmRuneSwitch } from '@/lib/confirm-rune-switch'
 import { invoke } from '@/lib/tauri-core'
-import { confirm } from '@/lib/tauri-dialog'
 import { isTauriContext } from '@/lib/tauri-runtime'
-import { hasActiveTerminalSessions } from '@/lib/tauri-safe-update'
-import { useChatActivityStore } from '@/stores/chat-activity-store'
+
+export { runeSwitchPrompt } from '@/lib/confirm-rune-switch'
 
 /** How a start goes, as `effective` serializes it (src-tauri/src/rune_handoff/choice.rs). */
 export type RuneEffective =
@@ -44,24 +44,6 @@ export function installingLabel(progress: InstallProgress | null): string {
   return `Installing Rune… ${percent}%`
 }
 
-/** Whether a chat turn is streaming on this host. Quitting ends it. */
-function hasStreamingChats(): boolean {
-  return Object.values(useChatActivityStore.getState().sessions).some((record) => record.busy)
-}
-
-/** The confirm text, which names what quitting closes, as the updater's does. */
-export function runeSwitchPrompt(terminals: boolean, streams: boolean): string {
-  const running =
-    terminals && streams
-      ? ' Your running terminal sessions close and the chats that are working stop.'
-      : terminals
-        ? ' Your running terminal sessions close.'
-        : streams
-          ? ' The chats that are working stop.'
-          : ''
-  return `Troupe downloads Rune if needed, closes, and opens Rune with the same projects and chats.${running} Continue?`
-}
-
 /**
  * The desktop handoff's status, or `null` on the web, before the answer,
  * and when the command fails.
@@ -86,8 +68,8 @@ export function useRuneHandoffStatus(): RuneHandoffStatus | null {
 }
 
 /**
- * "Use Rune on this computer": installs the signed Rune desktop app from the
- * nightly release and hands off to it. The choice is this computer's alone;
+ * "Use Rune on this computer": installs the signed Rune desktop app from this
+ * app's release and hands off to it. The choice is this computer's alone;
  * Rune's Settings, About switches back.
  */
 export function UseRuneRow({ status }: { status: RuneHandoffStatus }): React.JSX.Element {
@@ -110,15 +92,7 @@ export function UseRuneRow({ status }: { status: RuneHandoffStatus }): React.JSX
   }, [busy])
 
   const switchToRune = async (): Promise<void> => {
-    const confirmed = await confirm(
-      runeSwitchPrompt(hasActiveTerminalSessions(), hasStreamingChats()),
-      {
-        title: 'Use Rune on this computer',
-        kind: 'warning',
-        okLabel: 'Switch to Rune',
-        cancelLabel: 'Not now'
-      }
-    )
+    const confirmed = await confirmRuneSwitch()
     if (!confirmed) return
     setBusy(true)
     try {

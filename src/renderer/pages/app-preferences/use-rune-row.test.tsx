@@ -20,6 +20,7 @@ vi.mock('@/stores/chat-activity-store', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: toastError } }))
 
+import { confirmRuneSwitch, hasRunningWork } from '@/lib/confirm-rune-switch'
 import { ExperimentalSection } from './experimental-section'
 import { installingLabel, runeSwitchPrompt } from './use-rune-row'
 
@@ -125,6 +126,45 @@ describe('runeSwitchPrompt', () => {
     expect(runeSwitchPrompt(true, false)).toContain('terminal sessions close')
     expect(runeSwitchPrompt(false, true)).toContain('chats that are working stop')
     expect(runeSwitchPrompt(true, true)).toContain('terminal sessions close and the chats')
+  })
+})
+
+describe('confirmRuneSwitch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    state.terminals = false
+    state.sessions = {}
+  })
+
+  it('warns about running terminals and chats with the caller’s labels', async () => {
+    state.terminals = true
+    state.sessions = { 'session-1': { busy: true } }
+    confirm.mockResolvedValue(true)
+
+    await expect(
+      confirmRuneSwitch({ title: 'Restart into Rune', okLabel: 'Restart into Rune' })
+    ).resolves.toBe(true)
+
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining('terminal sessions close and the chats that are working stop'),
+      {
+        title: 'Restart into Rune',
+        kind: 'warning',
+        okLabel: 'Restart into Rune',
+        cancelLabel: 'Not now'
+      }
+    )
+  })
+
+  it('reports running work only while a terminal or streaming chat is live', () => {
+    expect(hasRunningWork()).toBe(false)
+    state.terminals = true
+    expect(hasRunningWork()).toBe(true)
+    state.terminals = false
+    state.sessions = { 'session-1': { busy: true } }
+    expect(hasRunningWork()).toBe(true)
+    state.sessions = { 'session-1': { busy: false } }
+    expect(hasRunningWork()).toBe(false)
   })
 })
 

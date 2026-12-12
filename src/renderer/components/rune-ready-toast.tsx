@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
+import { confirmRuneSwitch, hasRunningWork } from '@/lib/confirm-rune-switch'
 import { invoke } from '@/lib/tauri-core'
 import { isTauriContext } from '@/lib/tauri-runtime'
 import type { RuneHandoffStatus } from '@/pages/app-preferences/use-rune-row'
@@ -18,6 +19,34 @@ export const RUNE_READY_TOAST_ID = 'rune-ready'
 
 /** How often the notice asks the handoff how the first-start fetch is going. */
 export const RUNE_READY_POLL_MS = 750
+
+/**
+ * How many status calls in a row may fail before the notice gives up instead
+ * of polling an unreachable host forever.
+ */
+export const RUNE_READY_MAX_STATUS_ERRORS = 10
+
+/**
+ * Set once Later is pressed, so a webview reload does not show "Rune is ready"
+ * again in the same session. A new window clears it with the session.
+ */
+export const RUNE_READY_LATER_KEY = 'troupe.rune-ready.later'
+
+function laterWasPressed(): boolean {
+  try {
+    return sessionStorage.getItem(RUNE_READY_LATER_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function rememberLater(): void {
+  try {
+    sessionStorage.setItem(RUNE_READY_LATER_KEY, '1')
+  } catch {
+    // Storage can be unavailable; the next reload may show the toast again.
+  }
+}
 
 /**
  * The progress toast's description: the download's percent once its size is
@@ -75,17 +104,21 @@ export function showRuneReadyToast(onRestart: () => void): void {
     },
     cancel: {
       label: 'Later',
-      onClick: () => toast.dismiss(RUNE_READY_TOAST_ID)
+      onClick: () => {
+        rememberLater()
+        toast.dismiss(RUNE_READY_TOAST_ID)
+      }
     }
   })
 }
 
-/** Whether this classic start is the one that fetches Rune for the first time. */
+/**
+ * Whether this classic start is the one that fetches Rune for the first time.
+ * Only how the window actually started counts: a `--classic` start can still
+ * resolve to `classicFetchingRune` for the next start without fetching now.
+ */
 function isFirstStartFetch(status: RuneHandoffStatus): boolean {
-  return (
-    status.startedAs?.kind === 'classicFetchingRune' ||
-    status.effective?.kind === 'classicFetchingRune'
-  )
+  return status.startedAs?.kind === 'classicFetchingRune'
 }
 
 /**
@@ -100,19 +133,27 @@ export function useRuneReadyToast(): void {
     if (!isTauriContext()) return
     let live = true
     let finished = false
+    let statusErrors = 0
     let timer: ReturnType<typeof setTimeout> | null = null
 
-    const restart = (): void => {
-      // Through a resolved promise: a mocked invoke may return no promise.
-      Promise.resolve()
-        .then(() => invoke('rune_handoff_restart'))
-        .catch((error) => {
-          finished = true
-          toast.dismiss(RUNE_READY_TOAST_ID)
-          toast.error('Could not restart into Rune', {
-            description: error instanceof Error ? error.message : String(error)
-          })
+    const restart = async (): Promise<void> => {
+      // Every other quit-to-restart path warns before it closes running work.
+      if (hasRunningWork()) {
+        const confirmed = await confirmRuneSwitch({
+          title: 'Restart into Rune',
+          okLabel: 'Restart into Rune'
         })
+        if (!confirmed) return
+      }
+      try {
+        await invoke('rune_handoff_restart')
+      } catch (error) {
+        finished = true
+        toast.dismiss(RUNE_READY_TOAST_ID)
+        toast.error('Could not restart into Rune', {
+          description: error instanceof Error ? error.message : String(error)
+        })
+      }
     }
 
     const schedule = (): void => {
@@ -126,18 +167,30 @@ export function useRuneReadyToast(): void {
       try {
         const status = await invoke<RuneHandoffStatus>('rune_handoff_status')
         if (!live || finished || !status) return
+        statusErrors = 0
         // A Rune start, or classic by choice, has nothing to fetch: stay quiet.
         if (!isFirstStartFetch(status)) return
         if (status.effective.kind === 'rune') {
           finished = true
+          // A reload after Later stays quiet until the next session.
+          if (laterWasPressed()) {
+            toast.dismiss(RUNE_READY_TOAST_ID)
+            return
+          }
           showRuneReadyToast(restart)
           return
         }
-        // Nothing was fetched (the channel offered another version) or the fetch failed:
-        // take the spinner down instead of leaving it up forever.
-        if (status.fetch === 'failed' || status.fetch === 'done') {
+        // Nothing was fetched (`none`: a --classic start, for example), the
+        // fetch failed, or it finished: take the spinner down instead of
+        // leaving it up forever.
+        if (status.fetch === 'none' || status.fetch === 'done' || status.fetch === 'failed') {
           finished = true
           toast.dismiss(RUNE_READY_TOAST_ID)
+          if (status.fetch === 'failed') {
+            toast.error('Could not get Rune ready. Troupe tries again next start.', {
+              id: RUNE_READY_TOAST_ID
+            })
+          }
           return
         }
         const progress = await invoke<InstallProgress>('rune_handoff_progress')
@@ -145,6 +198,13 @@ export function useRuneReadyToast(): void {
         showRuneProgressToast(progress ?? null)
       } catch {
         // Best effort: a failed status leaves the classic app fully usable.
+        statusErrors += 1
+        if (statusErrors >= RUNE_READY_MAX_STATUS_ERRORS) {
+          finished = true
+          // An already-shown spinner must not outlive the polling that updates it.
+          toast.dismiss(RUNE_READY_TOAST_ID)
+          return
+        }
       }
       schedule()
     }

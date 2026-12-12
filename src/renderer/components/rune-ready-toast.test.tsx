@@ -1,20 +1,26 @@
 import { act, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { invoke, loading, success, error, dismiss, runtime } = vi.hoisted(() => ({
-  invoke: vi.fn(),
-  loading: vi.fn(),
-  success: vi.fn(),
-  error: vi.fn(),
-  dismiss: vi.fn(),
-  runtime: { tauri: true }
-}))
+const { invoke, loading, success, error, dismiss, runtime, confirmRuneSwitch, hasRunningWork } =
+  vi.hoisted(() => ({
+    invoke: vi.fn(),
+    loading: vi.fn(),
+    success: vi.fn(),
+    error: vi.fn(),
+    dismiss: vi.fn(),
+    runtime: { tauri: true },
+    confirmRuneSwitch: vi.fn(),
+    hasRunningWork: vi.fn()
+  }))
 
 vi.mock('@/lib/tauri-core', () => ({ invoke }))
 vi.mock('@/lib/tauri-runtime', () => ({ isTauriContext: () => runtime.tauri }))
+vi.mock('@/lib/confirm-rune-switch', () => ({ confirmRuneSwitch, hasRunningWork }))
 vi.mock('sonner', () => ({ toast: { loading, success, error, dismiss } }))
 
 import {
+  RUNE_READY_LATER_KEY,
+  RUNE_READY_MAX_STATUS_ERRORS,
   RUNE_READY_POLL_MS,
   RUNE_READY_TOAST_ID,
   runeProgressDescription,
@@ -62,10 +68,38 @@ async function settle(ms = 50): Promise<void> {
   })
 }
 
+/** The status sequence the first poll shows, then Rune ready. */
+function fetchingThenReady(): void {
+  let statusCalls = 0
+  invoke.mockImplementation(async (command: string) => {
+    if (command === 'rune_handoff_status') {
+      statusCalls += 1
+      return statusCalls === 1 ? status() : status({ effective: RUNE, fetch: 'done' })
+    }
+    if (command === 'rune_handoff_progress') return { received: 0, total: 0 }
+    return undefined
+  })
+}
+
+/** Render, wait for the ready toast, and return its action/cancel handlers. */
+async function readyToast() {
+  render(<Probe />)
+  await waitFor(() => expect(success).toHaveBeenCalledWith('Rune is ready', expect.anything()), {
+    timeout: RUNE_READY_POLL_MS * 4
+  })
+  return success.mock.calls[0][1] as {
+    action: { onClick: () => void }
+    cancel: { onClick: () => void }
+  }
+}
+
 describe('useRuneReadyToast', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     runtime.tauri = true
+    sessionStorage.clear()
+    hasRunningWork.mockReturnValue(false)
+    confirmRuneSwitch.mockResolvedValue(true)
   })
 
   it('shows the download, then Rune is ready, and never restarts by itself', async () => {
@@ -110,29 +144,126 @@ describe('useRuneReadyToast', () => {
     expect(invoke).not.toHaveBeenCalledWith('rune_handoff_restart')
   }, 5000)
 
-  it('restarts into Rune when Restart into Rune is clicked', async () => {
+  it('stays quiet when a --classic start resolves to classicFetchingRune with no fetch', async () => {
     let statusCalls = 0
     invoke.mockImplementation(async (command: string) => {
       if (command === 'rune_handoff_status') {
         statusCalls += 1
-        return statusCalls === 1 ? status() : status({ effective: RUNE, fetch: 'done' })
+        return status({ startedAs: CLASSIC, effective: FETCHING, fetch: 'none' })
       }
-      if (command === 'rune_handoff_progress') return { received: 0, total: 0 }
       return undefined
     })
 
     render(<Probe />)
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_status'))
+    // Well past several poll intervals: the spinner must not reappear.
+    await settle(RUNE_READY_POLL_MS * 3)
 
-    await waitFor(() => expect(success).toHaveBeenCalledWith('Rune is ready', expect.anything()), {
-      timeout: RUNE_READY_POLL_MS * 4
+    expect(statusCalls).toBe(1)
+    expect(loading).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+  }, 5000)
+
+  it('reports a failed first-start fetch once and stops', async () => {
+    invoke.mockResolvedValue(status({ startedAs: FETCHING, effective: FETCHING, fetch: 'failed' }))
+
+    render(<Probe />)
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        'Could not get Rune ready. Troupe tries again next start.',
+        expect.anything()
+      )
+    )
+    await settle(RUNE_READY_POLL_MS * 2)
+
+    expect(error).toHaveBeenCalledTimes(1)
+    expect(loading).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
+  }, 5000)
+
+  it('stops polling after ten consecutive status errors', async () => {
+    vi.useFakeTimers()
+    let statusCalls = 0
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'rune_handoff_status') {
+        statusCalls += 1
+        throw new Error('ipc down')
+      }
+      return undefined
     })
-    const options = success.mock.calls[0][1] as { action: { onClick: () => void } }
-    act(() => options.action.onClick())
+
+    try {
+      render(<Probe />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUNE_READY_POLL_MS * 12)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(statusCalls).toBe(RUNE_READY_MAX_STATUS_ERRORS)
+    expect(dismiss).toHaveBeenCalledWith(RUNE_READY_TOAST_ID)
+    expect(loading).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
+  })
+
+  it('warns before restarting when terminals or chats are running', async () => {
+    fetchingThenReady()
+    hasRunningWork.mockReturnValue(true)
+
+    const options = await readyToast()
+    act(() => {
+      options.action.onClick()
+    })
+
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_restart'))
+    expect(confirmRuneSwitch).toHaveBeenCalledWith({
+      title: 'Restart into Rune',
+      okLabel: 'Restart into Rune'
+    })
+  }, 5000)
+
+  it('does not restart when the running-work confirm is declined', async () => {
+    fetchingThenReady()
+    hasRunningWork.mockReturnValue(true)
+    confirmRuneSwitch.mockResolvedValue(false)
+
+    const options = await readyToast()
+    act(() => {
+      options.action.onClick()
+    })
+    await waitFor(() => expect(confirmRuneSwitch).toHaveBeenCalled())
+    await settle()
+
+    expect(invoke).not.toHaveBeenCalledWith('rune_handoff_restart')
+  }, 5000)
+
+  it('restarts without a confirm when no work is running', async () => {
+    fetchingThenReady()
+    hasRunningWork.mockReturnValue(false)
+
+    const options = await readyToast()
+    act(() => {
+      options.action.onClick()
+    })
+
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_restart'))
+    expect(confirmRuneSwitch).not.toHaveBeenCalled()
+  }, 5000)
+
+  it('restarts into Rune when Restart into Rune is clicked', async () => {
+    fetchingThenReady()
+
+    const options = await readyToast()
+    act(() => {
+      options.action.onClick()
+    })
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('rune_handoff_restart'))
   }, 5000)
 
-  it('keeps working when Later is clicked and never calls restart', async () => {
+  it('reports a restart that failed after the click', async () => {
     let statusCalls = 0
     invoke.mockImplementation(async (command: string) => {
       if (command === 'rune_handoff_status') {
@@ -140,19 +271,52 @@ describe('useRuneReadyToast', () => {
         return statusCalls === 1 ? status() : status({ effective: RUNE, fetch: 'done' })
       }
       if (command === 'rune_handoff_progress') return { received: 0, total: 0 }
+      if (command === 'rune_handoff_restart') throw new Error('relaunch refused')
       return undefined
     })
 
-    render(<Probe />)
-
-    await waitFor(() => expect(success).toHaveBeenCalledWith('Rune is ready', expect.anything()), {
-      timeout: RUNE_READY_POLL_MS * 4
+    const options = await readyToast()
+    act(() => {
+      options.action.onClick()
     })
-    const options = success.mock.calls[0][1] as { cancel: { onClick: () => void } }
-    act(() => options.cancel.onClick())
 
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith('Could not restart into Rune', {
+        description: 'relaunch refused'
+      })
+    )
+    expect(dismiss).toHaveBeenCalledWith(RUNE_READY_TOAST_ID)
+  }, 5000)
+
+  it('keeps working when Later is clicked and never calls restart', async () => {
+    fetchingThenReady()
+
+    const options = await readyToast()
+    act(() => {
+      options.cancel.onClick()
+    })
+
+    expect(sessionStorage.getItem(RUNE_READY_LATER_KEY)).toBe('1')
     expect(dismiss).toHaveBeenCalledWith(RUNE_READY_TOAST_ID)
     expect(invoke).not.toHaveBeenCalledWith('rune_handoff_restart')
+  }, 5000)
+
+  it('does not show Rune is ready again after a reload once Later was pressed', async () => {
+    fetchingThenReady()
+
+    const first = await readyToast()
+    act(() => {
+      first.cancel.onClick()
+    })
+    success.mockClear()
+
+    // A webview reload mounts the hook again in the same session.
+    invoke.mockImplementation(async () => status({ effective: RUNE, fetch: 'done' }))
+    render(<Probe />)
+    await settle(RUNE_READY_POLL_MS * 2)
+
+    expect(success).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
   }, 5000)
 
   it('stays quiet on a start that is already Rune', async () => {
