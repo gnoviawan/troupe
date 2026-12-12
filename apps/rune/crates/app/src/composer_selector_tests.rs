@@ -740,13 +740,17 @@ fn the_pickers_agent_tabs_and_chip_draw_each_agents_logo_not_a_generic_robot() {
     let claude = projection.all_tabs.iter().find(|t| t.config_id == "acp-registry:claude-acp").expect("the Claude tab");
     let data = ui::composer::selector::tab_icon_data(claude);
     assert!(s.agent_icons.resolve(data.input()).svg.is_some_and(|svg| svg.contains("<svg")), "Claude's logo resolves");
+    // The composer chip is an `AgentGlyph` too: it resolves the same logo, and with no SVG it
+    // draws `Bot`, never a letter tile.
+    let chip = crate::agent_icons::shown_data(&s, &host).expect("the chip's agent");
+    assert!(s.agent_icons.resolve(chip.input()).svg.is_some_and(|svg| svg.contains("<svg")), "the chip resolves the launcher's agent logo");
 
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.05);
     let elements = rt.elements();
-    // With no image cache in tests the resolver paints its letter while the SVG decodes; the
-    // placeholder robot drew no letter at all.
+    // With no image cache in tests the resolver paints its fallback while the SVG decodes:
+    // the picker's tabs keep their letter placeholder, the `AgentGlyph` chip its `Bot`.
     let letter_under = |key: &str| -> Option<String> {
         let parent = elements.iter().find(|e| e.key.as_deref() == Some(key))?;
         elements
@@ -757,7 +761,7 @@ fn the_pickers_agent_tabs_and_chip_draw_each_agents_logo_not_a_generic_robot() {
     let key = host.key();
     assert_eq!(letter_under(&format!("{key}-tab-acp-registry:claude-acp")).as_deref(), Some("C"), "the Claude tab");
     assert_eq!(letter_under(&format!("{key}-tab-agent-1")).as_deref(), Some("A"), "a custom agent falls back to its letter");
-    assert_eq!(letter_under(&format!("{key}-agent")).as_deref(), Some("C"), "the chip shows the launcher's agent");
+    assert_eq!(letter_under(&format!("{key}-agent")), None, "the chip wears Bot, not a letter tile, when its logo is not drawn");
 }
 
 #[test]

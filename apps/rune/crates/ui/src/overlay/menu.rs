@@ -158,7 +158,11 @@ impl MenuItem {
         } else if let Some(glyph) = self.icon {
             e = e.child(icon(glyph, 14.0).key("icon").mr(8.0).color(ink).a11y_hidden());
         }
-        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).truncate().shrink().grow(1.0));
+        // The label is content-sized, not a zero-basis grow item, so a menu sized to its rows
+        // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
+        // spacer after it pushes a shortcut to the row's end (`ml-auto`).
+        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).shrink().truncate());
+        e = e.child(el().key("label-space").grow(1.0));
         if let Some(on) = self.switch {
             let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).build(t).focusable(false);
             e = e.checked(on).child(row().key("switch").pl(16.0).a11y_hidden().child(mark));

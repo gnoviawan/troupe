@@ -94,6 +94,11 @@ pub struct RailUi {
     pub hovered_chat: Option<String>,
     /// The project row under the pointer: its chevron and row actions show.
     pub hovered_project: Option<String>,
+    /// The chat row whose row or action has keyboard focus: it shows its row actions too, as
+    /// React's `group-focus-within` does.
+    pub focused_chat: Option<String>,
+    /// The project row whose row or action has keyboard focus: its chevron and row actions show.
+    pub focused_project: Option<String>,
     /// The chat lists opened past their first rows ("Show N more"), by list key.
     pub shown_all: std::collections::BTreeSet<String>,
     /// The Archived section is open (`showArchived` in `ProjectSidebar`).

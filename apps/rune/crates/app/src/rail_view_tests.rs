@@ -319,3 +319,132 @@ fn a_folded_row_keeps_the_conversations_started_by() {
     let row = project_row(&rt, "chat-1");
     assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
 }
+
+/// Keyboard focus on a row reveals what the pointer reveals, as React's
+/// `group-focus-within` does: the "More actions" button and the pop-out replace the trail.
+#[test]
+fn a_focused_chat_row_shows_its_more_actions() {
+    let mut rt = with_chats(2);
+    rt.update_if(|_s, tx| {
+        tx.focus("rail-chat-chat-1", true);
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.1);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(rt.state.rail.focused_chat.as_deref(), Some("chat-1"));
+    let elements = rt.elements();
+    let row = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-1") && !e.exiting)
+        .expect("the chat row");
+    let more = elements
+        .iter()
+        .find(|e| e.path.starts_with(&row.path) && e.key.as_deref() == Some("more") && !e.exiting)
+        .expect("the More actions button");
+    let glyph_opacity = |more: &rune::ElementInfo| {
+        elements.iter().find(|e| e.path.starts_with(&more.path) && e.role == "icon" && !e.exiting).expect("the More glyph").opacity
+    };
+    assert_eq!(glyph_opacity(more), 1.0, "the focused row shows its More actions button");
+    assert!(more.focusable, "the More actions button is in the Tab order like React's button");
+    let other = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
+        .expect("the other chat row");
+    let hidden = elements
+        .iter()
+        .find(|e| e.path.starts_with(&other.path) && e.key.as_deref() == Some("more") && !e.exiting)
+        .expect("the other row's More actions button");
+    assert_eq!(glyph_opacity(hidden), 0.0, "a row with neither hover nor focus hides its More actions");
+}
+
+/// The project row's chevron and "More actions"/settings show with keyboard focus too, and
+/// the row keeps its "New chat" action.
+#[test]
+fn a_focused_project_row_shows_its_chats_toggle_and_actions() {
+    let mut rt = with_chats(2);
+    rt.update_if(|_s, tx| {
+        tx.focus("project-item-p-a", true);
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.1);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(rt.state.rail.focused_project.as_deref(), Some("p-a"));
+    let elements = rt.elements();
+    let toggle = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("project-chats-toggle-p-a") && !e.exiting)
+        .expect("the chats toggle");
+    assert_eq!(toggle.opacity, 1.0, "the focused row shows its chats toggle");
+    let more = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("project-more-p-a") && !e.exiting)
+        .expect("the project's More actions button");
+    assert_eq!(more.opacity, 1.0, "the focused row shows its More actions button");
+    let plus = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-new-chat-in-p-a") && !e.exiting)
+        .expect("the project's New chat action");
+    assert_eq!(plus.opacity, 1.0, "and its New chat action");
+}
+
+/// Shift+Tab from a chat row lands on the row above's "More actions" and stays there: the
+/// focus reveals the row's actions without moving the button, so focus is not handed back to
+/// the row.
+#[test]
+fn shift_tab_from_the_next_row_lands_on_and_stays_on_more_actions() {
+    let mut rt = with_chats(2);
+    rt.update_if(|_s, tx| {
+        tx.focus("rail-chat-chat-1", true);
+        true
+    });
+    rt.frame(0.1);
+    rt.settle_all();
+    rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
+    for _ in 0..6 {
+        rt.frame(0.05);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let focused_more = |rt: &Runtime<State>| -> bool {
+        let elements = rt.elements();
+        let row = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
+            .expect("the chat row above");
+        elements.iter().any(|e| e.focused && e.key.as_deref() == Some("more") && e.path.starts_with(&row.path))
+    };
+    assert!(focused_more(&rt), "Shift+Tab lands on the row above's More actions");
+    assert_eq!(rt.state.rail.focused_chat.as_deref(), Some("chat-0"), "and reveals that row's actions");
+    for _ in 0..10 {
+        rt.frame(0.05);
+    }
+    assert!(focused_more(&rt), "focus stays on More actions once the row reveals it");
+}
+
+/// `RailChatIcon` is an `AgentGlyph`: an agent with no icon wears the lucide `Bot`, not a
+/// letter tile ("C", "A" or "?"), as React's `AgentGlyph` does.
+#[test]
+fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
+    let rt = with_chats(2);
+    let elements = rt.elements();
+    let row = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
+        .expect("the chat row");
+    let under_row: Vec<_> = elements.iter().filter(|e| e.path.starts_with(&row.path) && e.path != row.path).collect();
+    let letters: Vec<String> = under_row.iter().filter_map(|e| e.text.clone()).filter(|t| t.chars().count() == 1).collect();
+    assert!(letters.is_empty(), "no letter badge in the chat row: {letters:?}");
+    let title = under_row.iter().find(|e| e.key.as_deref() == Some("rail-chat-title")).expect("the title");
+    // The 12 px `Bot` sits in the 14 px glyph box left of the title (`RailChatIcon`).
+    let glyphs: Vec<[f32; 4]> = under_row
+        .iter()
+        .filter(|e| e.role == "icon" && !e.exiting && e.rect[0] + e.rect[2] <= title.rect[0])
+        .map(|e| e.rect)
+        .collect();
+    assert_eq!(glyphs.len(), 1, "one glyph left of the title: {glyphs:?}");
+    assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
+}

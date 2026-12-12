@@ -116,7 +116,9 @@ pub enum Foot {
 /// `ROW_TRIGGER_CLASS`: a 24 px ghost select trigger (12 px icon, medium label, chevron).
 fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(String, bool)>, aria: &str, phone: bool) -> El {
     let c = &t.colors;
-    let (h, size, glyph) = if phone { (40.0, 14.0, 16.0) } else { (24.0, 12.0, 12.0) };
+    // `ROW_TRIGGER_CLASS` on the desktop (12/16, medium); `PHONE_CONTEXT_ROW_CLASS` on the
+    // phone: 40 px with `text-sm` (15/24 under React's phone text floor) and regular weight.
+    let (h, size, line, weight, glyph) = if phone { (40.0, 15.0, 24.0, 400.0, 16.0) } else { (24.0, 12.0, 16.0, 500.0, 12.0) };
     let mut words = String::new();
     let mut spans = Vec::new();
     for (part, muted) in label {
@@ -141,7 +143,7 @@ fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(Strin
         .child(icon(lead, glyph).color(c.secondary_foreground))
         .child(
             text(words)
-                .font(sans(size, if phone { 400.0 } else { 500.0 }, size + 4.0))
+                .font(sans(size, weight, line))
                 .color(c.secondary_foreground)
                 .spans(spans)
                 .single_line()
@@ -153,7 +155,7 @@ fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(Strin
 
 fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, phone: bool) -> El {
     let c = &t.colors;
-    let (h, size, glyph) = if phone { (40.0, 14.0, 16.0) } else { (24.0, 12.0, 12.0) };
+    let (h, size, line, glyph) = if phone { (40.0, 15.0, 24.0, 16.0) } else { (24.0, 12.0, 16.0, 12.0) };
     row()
         .key(key)
         .h(h)
@@ -162,7 +164,7 @@ fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, ph
         .items_center()
         .min_w(0.0)
         .child(icon(lead, glyph).color(c.muted_foreground))
-        .child(text(label.to_owned()).font(sans(size, 400.0, size + 400.0 * 0.0 + 4.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text(label.to_owned()).font(sans(size, 400.0, line)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 fn named(name: &str) -> &'static rune::Icon {

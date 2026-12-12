@@ -49,9 +49,10 @@ pub struct SwitchView {
 fn visual(t: &Tokens, icons: Option<&AgentIcons>, data: Option<&AgentIconData>, size: f32) -> El {
     let empty = AgentIconData::default();
     let data = data.unwrap_or(&empty);
+    // `AgentGlyph`: the lucide `Bot` when the agent has no icon, never a letter tile.
     match icons {
-        Some(icons) => icons.view(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark),
-        None => AgentIcons::default().view(t, data.input(), size, 1.0, t.colors.foreground.alpha(0.8), t.dark),
+        Some(icons) => icons.view_or_bot(t, data.input(), size, 2.0, t.colors.foreground.alpha(0.8), t.dark),
+        None => AgentIcons::default().view_or_bot(t, data.input(), size, 1.0, t.colors.foreground.alpha(0.8), t.dark),
     }
 }
 
@@ -71,18 +72,26 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
         .role("button")
         .label(label.to_owned())
         .hover(c.foreground.alpha(0.06));
-    if phone_sheet(spec) {
-        // `MobileModelPill`: a 36px chip, 14/20 text, a 44px hit area.
-        let switch = hooks.switch.clone();
-        return chip
+    // A phone composer's chip is `MobileModelPill` whatever it opens (a chat's sheet, or the
+    // launcher's agent menu): a 36 px chip with a 44 px hit area and `text-sm`, which React's
+    // phone text floor makes 15/24 regular. The desktop chip keeps 12/16.
+    if spec.place == Place::Phone {
+        chip = chip
             .h(44.0)
             .my(-4.0)
             .pl(4.0)
             .pr(6.0)
             .radius(10.0)
             .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 14.0))
-            .child(text(label.to_owned()).font(sans(14.0, 400.0, 20.0)).color(ink).single_line().truncate().min_w(0.0))
-            .on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
+            .child(text(label.to_owned()).font(sans(15.0, 400.0, 24.0)).color(ink).single_line().truncate().min_w(0.0));
+        if phone_sheet(spec) {
+            let switch = hooks.switch.clone();
+            return chip.on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
+        }
+        // A launcher has no switch yet, so its menu opens as on the desktop, on the phone pill.
+        return chip
+            .child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground))
+            .on_press(move |s: &mut S| agent(s, true));
     }
     chip = chip
         .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 12.0))

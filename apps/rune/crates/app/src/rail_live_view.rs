@@ -78,11 +78,13 @@ pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: r
     let agents = s.row_agents(chat);
     if agents.len() < 2 {
         let data = crate::agent_icons::chat_data(s, &chat.session_id);
-        return row().size(14.0, 14.0).shrink().center().child(crate::agent_icons::view(s, t, &data, size));
+        // `RailChatIcon` is an `AgentGlyph`: lucide `Bot` when the agent has no icon, never a
+        // letter tile.
+        return row().size(14.0, 14.0).shrink().center().child(crate::agent_icons::glyph(s, t, &data, size));
     }
     shell::agent_stack(t, agents.len(), collapsed, if phone { 15.0 } else { 12.0 }, cutout, |i, px| {
         let data = crate::agent_icons::agent_ref_data(s, &agents[i], None);
-        crate::agent_icons::view(s, t, &data, px)
+        crate::agent_icons::glyph(s, t, &data, px)
     })
 }
 
