@@ -262,6 +262,10 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
 /// The toasts, above every overlay. Like React's `<Toaster />`, which `App.tsx` mounts outside
 /// the setup gate and the router, they draw over the first-run screens too.
 fn toaster(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    // THIS device's "View only for now" line sits under the toasts.
+    if let Some(banner) = crate::device_trust_changes_view::this_device_changes_banner(s, t) {
+        layer.push(banner);
+    }
     layer.push(toaster_el(s, t));
 }
 

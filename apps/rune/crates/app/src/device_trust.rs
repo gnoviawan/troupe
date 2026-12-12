@@ -43,6 +43,8 @@ pub(crate) enum DeviceTrustCall {
     Reject(String),
     Revoke(String),
     SetAccess(String),
+    /// THIS device's `devices.request_changes`.
+    RequestChanges,
 }
 
 /// UI and model state for device trust in the Rune app.
@@ -65,6 +67,8 @@ pub struct DeviceTrustUi {
     pub access_confirm_target: Option<DevicePublic>,
     /// Full-screen gate for THIS device when pending approval or rejected.
     pub gate: ThisDeviceGate,
+    /// THIS device's request to make changes (a view-only Troupe Connect device).
+    pub this_changes: model::device_changes::ThisDeviceChanges,
     /// What [`State::device_trust_reconcile`] last resolved, so it acts on transitions.
     pub(crate) resolved: Option<DeviceTrustResolved>,
     /// What device trust resolved to when the server last refused `pairing.create` with
@@ -665,6 +669,7 @@ impl State {
                 }
             },
             DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
+            DeviceTrustCall::RequestChanges => self.device_changes_replied(result),
             DeviceTrustCall::Revoke(id) => match decode_devices_revoke_reply(result) {
                 Ok(_) => {
                     log::info!("[device-trust] devices.revoke succeeded");
@@ -696,6 +701,7 @@ impl State {
             self.device_trust.list.current_device_access = Some(device.access);
         }
         self.device_trust.gate.clear_on_authenticated();
+        self.device_changes_authenticated(reply);
     }
 
     /// Enter the full-screen "Waiting for approval" gate with the optional short code.

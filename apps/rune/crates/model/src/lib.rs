@@ -24,6 +24,7 @@ pub mod composer;
 pub mod comu_control;
 pub mod connect;
 pub mod consent_arm;
+pub mod device_changes;
 pub mod device_trust;
 pub mod editor;
 pub mod explorer;

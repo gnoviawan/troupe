@@ -155,6 +155,10 @@ mod controls;
 mod controls_tests;
 mod device_trust;
 mod device_trust_access;
+mod device_trust_changes;
+#[cfg(test)]
+mod device_trust_changes_tests;
+mod device_trust_changes_view;
 mod device_trust_gate_view;
 #[cfg(test)]
 mod device_trust_tests;

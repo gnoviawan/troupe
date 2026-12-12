@@ -24,6 +24,7 @@ fn sample_device(
         origin: DeviceOrigin::Paired,
         compat: false,
         requires_token_rotation: false,
+        changes_requested: false,
     }
 }
 

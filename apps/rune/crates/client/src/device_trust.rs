@@ -1,12 +1,13 @@
 //! Typed `/ws` request builders and reply/event decoders for device trust
 //! administration (`pairing.create`, `devices.list`, `devices.approve`,
-//! `devices.reject`, `devices.revoke`, `devices.set_access`, and `device.*` live events).
+//! `devices.reject`, `devices.revoke`, `devices.set_access`, `devices.request_changes`, and `device.*` live events).
 
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DevicePairedEvent, DevicePublic, DeviceRevokedEvent,
     DevicesApprovePayload, DevicesListPayload, DevicesListReply, DevicesRejectPayload,
-    DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply, DevicesSetAccessPayload,
+    DevicesRejectReply, DevicesRequestChangesPayload, DevicesRequestChangesReply,
+    DevicesRevokePayload, DevicesRevokeReply, DevicesSetAccessPayload,
     PairingCreatePayload,
     PairingCreateReply, WsError, WsEvent, WsEventType, WsRequestType,
 };
@@ -108,6 +109,28 @@ pub fn devices_set_access_command(
         payload,
         ledgered: false,
     }
+}
+
+/// Build a typed `devices.request_changes` `/ws` command: THIS approved
+/// view-only Troupe Connect device asks to make changes. Never ledgered: the
+/// reply carries the comparison code.
+#[must_use]
+pub fn devices_request_changes_command(call: CallId) -> Command {
+    let payload = serde_json::to_value(DevicesRequestChangesPayload {}).unwrap_or_else(|_| json!({}));
+    Command::Call {
+        call,
+        kind: WsRequestType::DevicesRequestChanges,
+        payload,
+        ledgered: false,
+    }
+}
+
+/// Decode a `devices.request_changes` reply: the fresh six-digit code.
+pub fn decode_devices_request_changes_reply(
+    result: Result<Option<Value>, WsError>,
+) -> Result<DevicesRequestChangesReply, WsError> {
+    let raw = result?.ok_or_else(|| bad_reply("devices.request_changes", "missing payload"))?;
+    serde_json::from_value(raw).map_err(|e| bad_reply("devices.request_changes", e))
 }
 
 fn bad_reply(what: &str, detail: impl std::fmt::Display) -> WsError {
