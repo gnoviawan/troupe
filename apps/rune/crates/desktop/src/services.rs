@@ -295,7 +295,10 @@ pub fn defer_tray(handle: AppHandle<State>) {
 /// From `on_ready`: makes the deferred tray the first time, and nothing after that or when
 /// none was deferred (headless, Linux, Windows).
 pub fn tray_on_ready() {
-    let made = DEFERRED_TRAY.with(|t| t.borrow_mut().fire(tray));
+    let made = DEFERRED_TRAY.with(|t| {
+        let mut t = t.borrow_mut();
+        t.fire(tray) && t.made.is_some()
+    });
     if made {
         log::info!("[tray] made after launch");
     }
