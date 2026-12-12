@@ -223,7 +223,8 @@ fn a_picker_answer_follows_the_chat_that_replaced_it() {
     s.picker_answered(&old, Ok(Some(path)), true, &mut tx);
     assert_eq!(staged(&s, &new).len(), 1, "the file lands in the chat that replaced it");
     assert!(s.draft(&old).is_some_and(|d| d.attachments.is_empty()), "the closed chat's draft takes nothing");
-    assert_eq!(tx.focused().as_deref(), Some("composer-chat-chat-2-field"), "focus follows the replacement");
+    assert!(s.draft(&new).is_some_and(|d| d.quiet_focus), "focus follows the replacement");
+    assert!(!s.draft(&old).is_some_and(|d| d.quiet_focus), "the closed chat's draft is not asked to focus");
 }
 
 #[test]

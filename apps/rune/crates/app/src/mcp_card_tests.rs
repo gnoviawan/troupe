@@ -190,9 +190,10 @@ fn posted(rt: &Runtime<State>, path: &str) -> Vec<Value> {
     rt.state.mcp_ui.posted.iter().filter(|(p, _)| p == path).map(|(_, b)| b.clone()).collect()
 }
 
-/// The install's own result: installed, OAuth, naming the server this client has not listed yet.
-fn installed_card() -> Value {
-    request(json!({ "result": { "outcome": "installed", "name": "weather", "serverId": "srv-1", "oauth": true } }))
+/// The install's own outcome: installed, OAuth, naming the server this client has not listed
+/// yet (the host raises this as `McpInstallResolved` after the request).
+fn installed_outcome() -> Value {
+    json!({ "requestId": "inst-1", "outcome": "installed", "name": "weather", "serverId": "srv-1", "oauth": true })
 }
 
 fn installed_server() -> Value {
@@ -206,7 +207,8 @@ fn registry_answer(list: Value) -> Value {
 #[test]
 fn a_sign_in_rereads_the_registry_after_the_read_in_flight_then_connects() {
     let mut rt = chat();
-    deliver(&mut rt, WsEventType::McpInstallRequest, installed_card());
+    deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({})));
+    deliver(&mut rt, WsEventType::McpInstallResolved, installed_outcome());
     // The installed server is not listed yet and another read is already in flight.
     rt.update_if(|s, _| {
         s.chat.acp.mcp_servers.clear();
@@ -246,7 +248,8 @@ fn a_sign_in_rereads_the_registry_after_the_read_in_flight_then_connects() {
 #[test]
 fn a_sign_in_that_still_finds_no_server_says_so_after_the_reread() {
     let mut rt = chat();
-    deliver(&mut rt, WsEventType::McpInstallRequest, installed_card());
+    deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({})));
+    deliver(&mut rt, WsEventType::McpInstallResolved, installed_outcome());
     rt.update_if(|s, _| {
         s.chat.acp.mcp_servers.clear();
         s.chat.acp.mcp_servers_loaded = true;
