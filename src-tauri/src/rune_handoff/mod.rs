@@ -560,6 +560,20 @@ pub fn rune_handoff_take_notice() -> Option<HandoffNotice> {
         })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallProgress {
+    pub received: u64,
+    pub total: u64,
+}
+
+/// The running install's download: bytes so far and the archive's size (0 when unknown).
+#[tauri::command]
+pub fn rune_handoff_progress() -> InstallProgress {
+    let (received, total) = install::progress();
+    InstallProgress { received, total }
+}
+
 /// Downloads, verifies and unpacks the nightly Rune archive. Returns its version.
 #[tauri::command]
 pub async fn rune_handoff_install() -> Result<String, String> {

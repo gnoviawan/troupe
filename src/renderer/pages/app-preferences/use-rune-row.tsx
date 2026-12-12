@@ -16,6 +16,19 @@ export interface RuneHandoffStatus {
   installedVersion: string | null
 }
 
+/** `rune_handoff_progress`: the install's download so far; `total` is 0 when unknown. */
+interface InstallProgress {
+  received: number
+  total: number
+}
+
+/** The button's text while it installs: the download's percent once its size is known. */
+export function installingLabel(progress: InstallProgress | null): string {
+  if (!progress || progress.total <= 0) return 'Installing Rune…'
+  const percent = Math.min(100, Math.floor((progress.received / progress.total) * 100))
+  return `Installing Rune… ${percent}%`
+}
+
 /** Whether a chat turn is streaming on this host. Quitting ends it. */
 function hasStreamingChats(): boolean {
   return Object.values(useChatActivityStore.getState().sessions).some((record) => record.busy)
@@ -64,6 +77,22 @@ export function useRuneHandoffStatus(): RuneHandoffStatus | null {
  */
 export function UseRuneRow({ status }: { status: RuneHandoffStatus }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<InstallProgress | null>(null)
+
+  // The archive is over 100 MB: show how far the download is, so a slow one does not look stuck.
+  useEffect(() => {
+    if (!busy) return
+    setProgress(null)
+    const timer = setInterval(() => {
+      Promise.resolve()
+        .then(() => invoke<InstallProgress>('rune_handoff_progress'))
+        .then((next) => {
+          if (next) setProgress(next)
+        })
+        .catch(() => {})
+    }, 500)
+    return () => clearInterval(timer)
+  }, [busy])
 
   const switchToRune = async (): Promise<void> => {
     const confirmed = await confirm(
@@ -106,7 +135,7 @@ export function UseRuneRow({ status }: { status: RuneHandoffStatus }): React.JSX
         disabled={busy}
         onClick={() => void switchToRune()}
       >
-        {busy ? 'Installing Rune…' : 'Use Rune'}
+        {busy ? installingLabel(progress) : 'Use Rune'}
       </Button>
     </SettingsRow>
   )

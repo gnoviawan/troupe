@@ -412,3 +412,69 @@ fn the_release_source_refuses_archives_off_the_project() {
         .block_on(install::fetch_archive(&install::Source::Release, &asset))
         .is_err());
 }
+
+/// Serves one HTTP response of `body` on loopback, one byte every `gap`, pausing `stall` after
+/// `stall_at` bytes. Returns the URL.
+fn drip(body: &'static [u8], gap: Duration, stall_at: usize, stall: Duration) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/rune.tar.gz", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = conn.read(&mut request);
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = conn.write_all(head.as_bytes());
+        for (i, byte) in body.iter().enumerate() {
+            if i == stall_at {
+                std::thread::sleep(stall);
+            }
+            if conn.write_all(&[*byte]).and_then(|_| conn.flush()).is_err() {
+                return;
+            }
+            std::thread::sleep(gap);
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_slow_download_that_keeps_arriving_finishes_and_reports_progress() {
+    // #2731: 20 bytes over about a second, with a 300 ms stall limit, finishes; a limit on the
+    // whole download would have cut it off.
+    let body: &[u8] = b"rune archive bytes!!";
+    let url = drip(body, Duration::from_millis(50), usize::MAX, Duration::ZERO);
+    let mut seen = Vec::new();
+    let got = install::get_with(
+        &install::client(Duration::from_millis(300)),
+        &url,
+        1024,
+        |got, len| seen.push((got, len)),
+    )
+    .await
+    .expect("a steady download finishes");
+    assert_eq!(got, body);
+    assert_eq!(seen.last(), Some(&(20, 20)));
+}
+
+#[tokio::test]
+async fn a_download_that_stops_arriving_is_cut_off() {
+    let url = drip(
+        b"rune archive bytes!!",
+        Duration::ZERO,
+        5,
+        Duration::from_secs(2),
+    );
+    let err = install::get_with(
+        &install::client(Duration::from_millis(300)),
+        &url,
+        1024,
+        |_, _| {},
+    )
+    .await
+    .expect_err("a stalled download fails");
+    assert!(format!("{err:#}").contains("cut off"), "{err:#}");
+}
