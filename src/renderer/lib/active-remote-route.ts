@@ -317,7 +317,4 @@ export function __resetActiveRemoteRouteForTesting(): void {
   relayPlaintextHttpAtMs = 0
   cachedDeviceSession = null
   relayProbeBackoff.clear()
-  // A reset is a route change: listeners clear their per-route caches (the store socket's
-  // relay verdict) as they would when the route is cleared.
-  notifyListeners()
 }

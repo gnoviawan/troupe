@@ -63,6 +63,11 @@ subscribeActiveRemoteRoute(() => {
   relayVerdict = null
 })
 
+/** Test seam: drop the cached per-(host, base) relay verdict between tests. */
+export function __resetStoreCarrierVerdictForTesting(): void {
+  relayVerdict = null
+}
+
 /** How many times one dispatch restarts its carrier choice after a route change. */
 const MAX_CARRIER_SELECTIONS = 3
 
