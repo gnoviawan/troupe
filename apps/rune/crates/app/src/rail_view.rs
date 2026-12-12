@@ -698,14 +698,18 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
         .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
     let facts = crate::rail_live_view::chat_facts(s, chat);
+    // One keyed parent in both states, so revealing the actions keeps the focused "More
+    // actions" button's path and focus stays on it.
+    let actions = row().key("rail-chat-actions").gap(4.0).items_center();
     let trailing = if hovered {
-        let mut actions = row().key("rail-chat-actions").gap(4.0).items_center();
-        if let Some(popout) = crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
-            actions = actions.child(popout);
+        match crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
+            Some(popout) => actions.child(popout),
+            None => actions,
         }
-        actions.child(more)
+        .child(more)
     } else {
-        el().child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
+        actions
+            .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
             .child(more.absolute(0.0, -2.0))
     };
     // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
