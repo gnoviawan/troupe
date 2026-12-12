@@ -1,6 +1,7 @@
-//! The handoff's four cases (a bad signature keeps the old install, two fast exits flip the
-//! choice to react, a repeated install is a no-op, a missing install falls back to react),
-//! plus the unpacker's refusals and the choice file's round trip.
+//! The handoff's cases (a bad signature keeps the old install, two fast exits mark the version
+//! failed, a repeated install is a no-op, a missing install opens classic to fetch it), the
+//! `effective()` resolver's rules, plus the unpacker's refusals and the choice file's round
+//! trip.
 //!
 //! The fixtures are signed with a throwaway key (`fixtures/test.key.pub`); its secret key is
 //! not kept. `good.tar.gz` holds Unix names and `good.zip` Windows names, so each OS installs
@@ -15,6 +16,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+use super::choice_tests::{nightly, shell};
 use super::install::{self, Asset, Installed};
 use super::*;
 
@@ -162,28 +164,6 @@ fn versions_are_plain_semver() {
     }
 }
 
-#[test]
-fn the_choice_round_trips_and_defaults_to_react() {
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(read_choice(dir.path()), UiChoice::default());
-    let choice = UiChoice {
-        client: Client::Rune,
-        rune_version: Some("9.9.1".into()),
-        failed_starts: 1,
-    };
-    write_choice(dir.path(), &choice).unwrap();
-    let text = fs::read_to_string(choice_path(dir.path())).unwrap();
-    assert!(text.contains("\"client\": \"rune\""), "{text}");
-    assert!(text.contains("\"runeVersion\": \"9.9.1\""), "{text}");
-    assert!(text.contains("\"failedStarts\": 1"), "{text}");
-    assert_eq!(read_choice(dir.path()), choice);
-    // A file from a newer build with an unknown client reads as React.
-    fs::write(choice_path(dir.path()), r#"{"client":"gpui","extra":true}"#).unwrap();
-    assert_eq!(read_choice(dir.path()).client, Client::React);
-    fs::write(choice_path(dir.path()), "not json").unwrap();
-    assert_eq!(read_choice(dir.path()), UiChoice::default());
-}
-
 /// A spawner that plays back scripted starts: `Some(false)` ends at once with a failure,
 /// `None` keeps running past the watch.
 struct Script {
@@ -222,33 +202,91 @@ fn choose_rune(data_dir: &Path, version: Option<&str>) {
     write_choice(
         data_dir,
         &UiChoice {
-            client: Client::Rune,
+            client: Some(Client::Rune),
             rune_version: version.map(str::to_owned),
-            failed_starts: 0,
+            ..UiChoice::default()
         },
     )
     .unwrap();
 }
 
+fn open_react(effective: Effective, fallback: Option<Fallback>) -> Outcome {
+    Outcome::OpenReact {
+        effective,
+        fallback,
+    }
+}
+
 #[test]
-fn two_fast_exits_flip_the_choice_to_react() {
+fn two_fast_exits_mark_the_version_failed_and_keep_the_choice() {
     let dir = tempfile::tempdir().unwrap();
-    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
     let (mut spawner, spawned) = script(&[Some(false), Some(false)]);
-    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
-    assert_eq!(outcome, Outcome::OpenReact(Some(Fallback::Failed)));
+    let outcome = hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
+    );
     assert_eq!(spawned.borrow().len(), 2);
     let choice = read_choice(dir.path());
-    assert_eq!(choice.client, Client::React);
+    assert_eq!(choice.client, Some(Client::Rune));
+    assert_eq!(choice.failed_version.as_deref(), Some("9.9.1"));
     assert_eq!(choice.failed_starts, 0);
     // The install stays, for a later try.
-    assert!(install::is_installed(&rune_root(dir.path()), "9.9.1"));
-    // The next start opens React without starting Rune.
+    assert!(install::is_installed(&root, "9.9.1"));
+    // The next start opens the classic app without starting Rune, and without the toast.
     let (mut spawner, spawned) = script(&[]);
     assert_eq!(
-        hand_off(dir.path(), &mut spawner, Duration::ZERO),
-        Outcome::OpenReact(None)
+        hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO),
+        open_react(Effective::ClassicAfterFailure, None)
+    );
+    assert!(spawned.borrow().is_empty());
+    // The next version runs by itself and clears the mark.
+    install_good(&root, "9.9.2").unwrap();
+    let (mut spawner, spawned) = script(&[None]);
+    assert_eq!(
+        hand_off(dir.path(), &shell("9.9.2"), &mut spawner, Duration::ZERO),
+        Outcome::HandedOff {
+            version: "9.9.2".into()
+        }
+    );
+    assert!(spawned.borrow()[0].starts_with(root.join("9.9.2")));
+    let choice = read_choice(dir.path());
+    assert_eq!(choice.failed_version, None);
+    assert_eq!(choice.rune_version.as_deref(), Some("9.9.2"));
+}
+
+#[test]
+fn a_default_user_hands_off_and_the_file_gets_no_client() {
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    let (mut spawner, _) = script(&[None]);
+    assert_eq!(
+        hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO),
+        Outcome::HandedOff {
+            version: "9.9.1".into()
+        }
+    );
+    let choice = read_choice(dir.path());
+    assert_eq!(choice.client, None);
+    assert_eq!(choice.rune_version.as_deref(), Some("9.9.1"));
+}
+
+#[test]
+fn an_explicit_react_choice_from_0_7_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    fs::write(
+        choice_path(dir.path()),
+        r#"{"client":"react","runeVersion":"9.9.1","failedStarts":0}"#,
+    )
+    .unwrap();
+    let (mut spawner, spawned) = script(&[]);
+    assert_eq!(
+        hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO),
+        open_react(Effective::Classic, None)
     );
     assert!(spawned.borrow().is_empty());
 }
@@ -259,7 +297,7 @@ fn one_fast_exit_retries_and_a_run_clears_the_count() {
     install_good(&rune_root(dir.path()), "9.9.1").unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
     let (mut spawner, spawned) = script(&[Some(false), None]);
-    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    let outcome = hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO);
     assert_eq!(
         outcome,
         Outcome::HandedOff {
@@ -268,7 +306,10 @@ fn one_fast_exit_retries_and_a_run_clears_the_count() {
     );
     assert_eq!(spawned.borrow().len(), 2);
     let choice = read_choice(dir.path());
-    assert_eq!((choice.client, choice.failed_starts), (Client::Rune, 0));
+    assert_eq!(
+        (choice.client, choice.failed_starts),
+        (Some(Client::Rune), 0)
+    );
 }
 
 #[test]
@@ -287,8 +328,11 @@ fn a_failed_start_waits_for_the_crashed_runes_server_to_release_the_data_dir() {
     });
     let started = std::time::Instant::now();
     let (mut spawner, _) = script(&[Some(false), Some(false)]);
-    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
-    assert_eq!(outcome, Outcome::OpenReact(Some(Fallback::Failed)));
+    let outcome = hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
+    );
     assert!(started.elapsed() >= hold, "{:?}", started.elapsed());
     released.join().unwrap();
     // The fallback can take the lock now.
@@ -300,14 +344,26 @@ fn a_failed_start_waits_for_the_crashed_runes_server_to_release_the_data_dir() {
 }
 
 #[test]
-fn a_missing_install_falls_back_to_react() {
+fn a_missing_install_opens_classic_to_fetch_it_and_keeps_the_choice() {
     let dir = tempfile::tempdir().unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
+    let before = fs::read(choice_path(dir.path())).unwrap();
     let (mut spawner, spawned) = script(&[]);
-    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
-    assert_eq!(outcome, Outcome::OpenReact(Some(Fallback::Missing)));
+    let outcome = hand_off(dir.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO);
+    assert_eq!(
+        outcome,
+        open_react(Effective::ClassicFetchingRune("9.9.1".into()), None)
+    );
     assert!(spawned.borrow().is_empty());
-    assert_eq!(read_choice(dir.path()).client, Client::React);
+    assert_eq!(fs::read(choice_path(dir.path())).unwrap(), before);
+    // A default user with no file gets no file.
+    let fresh = tempfile::tempdir().unwrap();
+    let (mut spawner, _) = script(&[]);
+    assert_eq!(
+        hand_off(fresh.path(), &shell("9.9.1"), &mut spawner, Duration::ZERO),
+        open_react(Effective::ClassicFetchingRune("9.9.1".into()), None)
+    );
+    assert!(!choice_path(fresh.path()).exists());
 }
 
 #[test]
@@ -318,7 +374,8 @@ fn a_newer_install_runs_first_and_replaces_the_old_once_it_starts() {
     install_good(&root, "9.9.2").unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
     let (mut spawner, spawned) = script(&[None]);
-    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    // A nightly shell whose own version has no install: the newest stands in.
+    let outcome = hand_off(dir.path(), &nightly("9.9.0"), &mut spawner, Duration::ZERO);
     assert_eq!(
         outcome,
         Outcome::HandedOff {
@@ -341,7 +398,7 @@ fn a_newer_install_that_fails_goes_and_the_old_one_runs() {
     install_good(&root, "9.9.2").unwrap();
     choose_rune(dir.path(), Some("9.9.1"));
     let (mut spawner, spawned) = script(&[Some(false), None]);
-    let outcome = hand_off(dir.path(), &mut spawner, Duration::ZERO);
+    let outcome = hand_off(dir.path(), &nightly("9.9.0"), &mut spawner, Duration::ZERO);
     assert_eq!(
         outcome,
         Outcome::HandedOff {
@@ -353,13 +410,32 @@ fn a_newer_install_that_fails_goes_and_the_old_one_runs() {
 }
 
 #[test]
-fn a_react_choice_starts_nothing() {
+fn an_exact_install_that_fails_stays_beside_an_older_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = rune_root(dir.path());
+    install_good(&root, "9.9.1").unwrap();
+    install_good(&root, "9.9.2").unwrap();
+    choose_rune(dir.path(), Some("9.9.1"));
+    let (mut spawner, _) = script(&[Some(false), Some(false)]);
+    assert_eq!(
+        hand_off(dir.path(), &shell("9.9.2"), &mut spawner, Duration::ZERO),
+        open_react(Effective::ClassicAfterFailure, Some(Fallback::Failed))
+    );
+    assert!(install::is_installed(&root, "9.9.2"));
+}
+
+#[test]
+fn a_build_without_rune_by_default_starts_nothing_for_a_default_user() {
     let dir = tempfile::tempdir().unwrap();
     install_good(&rune_root(dir.path()), "9.9.1").unwrap();
+    let classic_build = Shell {
+        default: Client::React,
+        ..shell("9.9.1")
+    };
     let (mut spawner, spawned) = script(&[]);
     assert_eq!(
-        hand_off(dir.path(), &mut spawner, Duration::ZERO),
-        Outcome::OpenReact(None)
+        hand_off(dir.path(), &classic_build, &mut spawner, Duration::ZERO),
+        open_react(Effective::Classic, None)
     );
     assert!(spawned.borrow().is_empty());
 }
