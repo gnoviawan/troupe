@@ -246,6 +246,52 @@ fn a_sign_in_rereads_the_registry_after_the_read_in_flight_then_connects() {
 }
 
 #[test]
+fn two_sign_ins_waiting_on_one_read_settle_once_each() {
+    let mut rt = chat();
+    deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({})));
+    deliver(&mut rt, WsEventType::McpInstallResolved, installed_outcome());
+    deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({ "requestId": "inst-2" })));
+    deliver(
+        &mut rt,
+        WsEventType::McpInstallResolved,
+        json!({ "requestId": "inst-2", "outcome": "installed", "name": "weather2", "serverId": "srv-2", "oauth": true }),
+    );
+    rt.update_if(|s, _| {
+        s.chat.acp.mcp_servers.clear();
+        s.chat.acp.mcp_servers_loaded = true;
+        s.chat.acp.mcp_read_pending = false;
+        true
+    });
+    tap(&mut rt, "mcp-install-sign-in-inst-1");
+    tap(&mut rt, "mcp-install-sign-in-inst-2");
+    // The first card's read answers empty: the re-read the second card queued runs after it and
+    // lists the first card's server only.
+    let first = *registry_reads(&rt.state).last().expect("the first card reads");
+    rt.update_if(move |s, _| {
+        s.apply(Output::Reply { call: first, result: Ok(Some(registry_answer(json!([])))) });
+        true
+    });
+    rt.frame(0.2);
+    let second = *registry_reads(&rt.state).last().expect("the re-read");
+    rt.update_if(move |s, _| {
+        s.apply(Output::Reply { call: second, result: Ok(Some(registry_answer(json!([installed_server()])))) });
+        true
+    });
+    rt.frame(0.2);
+    // Connecting the first card steps the model and re-enters the card sync: the second card
+    // must not be settled a second time by the outer pass.
+    assert_eq!(posted(&rt, "/mcp-servers/oauth/start").len(), 1, "the listed server connects once");
+    let not_found = rt
+        .state
+        .toasts
+        .visible()
+        .iter()
+        .filter(|t| t.title == "Could not find the installed server yet. Open Settings to connect.")
+        .count();
+    assert_eq!(not_found, 1, "the card the list left out says so once");
+}
+
+#[test]
 fn a_sign_in_that_still_finds_no_server_says_so_after_the_reread() {
     let mut rt = chat();
     deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({})));

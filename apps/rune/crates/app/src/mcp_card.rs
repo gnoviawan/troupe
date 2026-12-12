@@ -123,10 +123,14 @@ impl State {
                 .filter(|(_, card)| card.sign_in_after_read)
                 .map(|(id, _)| id.clone())
                 .collect();
-            for id in waiting {
-                if let Some(card) = self.chat.mcp_cards.get_mut(&id) {
+            // Every flag goes before the first settlement: settling one connects, which steps
+            // the model and re-enters this sync, and the rest must not be settled twice.
+            for id in &waiting {
+                if let Some(card) = self.chat.mcp_cards.get_mut(id) {
                     card.sign_in_after_read = false;
                 }
+            }
+            for id in waiting {
                 self.mcp_card_sign_in_settled(&id);
             }
         }
@@ -178,6 +182,11 @@ impl State {
             // finishes the sign-in once the list answers.
             self.acp_step(Event::LoadMcpServers(Vec::new()));
             return;
+        }
+        // A list that picked the server up while the read was out settles this press here; the
+        // re-read must not connect a second time (or after a cancelled OAuth).
+        if let Some(card) = self.chat.mcp_cards.get_mut(request_id) {
+            card.sign_in_after_read = false;
         }
         self.mcp_card_connect(&install, &server_id);
     }

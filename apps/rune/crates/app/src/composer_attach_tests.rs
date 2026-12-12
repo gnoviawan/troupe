@@ -199,6 +199,19 @@ fn a_picker_answer_for_a_closed_chat_never_recreates_its_draft() {
 }
 
 #[test]
+fn a_picker_answer_for_a_closed_chat_with_a_retained_draft_is_dropped() {
+    let dir = Scratch::new("closed-kept");
+    let (mut s, host) = chat(true, true);
+    // An ordinary chat's draft stays in memory when its tab closes; the pick must not use it.
+    s.draft_mut(&host).edit.insert("kept");
+    let path = dir.file("main.rs", b"fn main() {}");
+    let mut tx = rune::Tx::default();
+    s.picker_answered(&host, Ok(Some(path)), true, &mut tx);
+    assert!(s.draft(&host).is_some_and(|d| d.attachments.is_empty()), "the retained draft takes nothing");
+    assert!(!s.draft(&host).is_some_and(|d| d.quiet_focus), "and is not asked to focus");
+}
+
+#[test]
 fn a_picker_answer_reaches_a_shown_composer_with_no_draft_yet() {
     let dir = Scratch::new("fresh-pick");
     let (mut s, host) = chat(true, true);
@@ -215,7 +228,9 @@ fn a_picker_answer_follows_the_chat_that_replaced_it() {
     s.install_new_chat("chat-2", "agent-1");
     let new = Host::Chat("chat-2".into());
     s.composer.replaced.insert("chat-1".into(), "chat-2".into());
-    // The replacement's composer is mounted; the closed chat's stale entry must not take it.
+    // The replacement's composer is mounted on screen; the closed chat's stale entry must not
+    // take it.
+    s.composer.attach.shown.borrow_mut().push(new.clone());
     s.draft_mut(&new);
     s.draft_mut(&old).edit.insert("stale");
     let path = dir.file("main.rs", b"fn main() {}");

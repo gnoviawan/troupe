@@ -397,13 +397,14 @@ impl State {
 
     /// The desktop picker's answer. A chat that closed while the native dialog was up has no
     /// composer any more: follow a chat that started again in its place (`live_host`) and drop
-    /// the answer when nothing is mounted to take it, so a late pick never recreates an empty
-    /// draft entry. An untouched composer that is still on screen (the phone sheet's Files
-    /// tile) has no draft yet, and its pick stages into a fresh one.
+    /// the answer when that composer is no longer mounted, so a late pick never recreates an
+    /// empty draft entry or focuses a chat that is gone. A composer that is still mounted (a
+    /// parked project's chat, or the phone sheet's Files tile at an untouched composer, which
+    /// has no draft yet) takes the pick.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn picker_answered(&mut self, host: &Host, answer: rune::FileDialogResult, refocus: bool, tx: &mut Tx) {
         let host = &self.live_host(host);
-        if self.draft(host).is_none() && !self.composer_shown(host) {
+        if !self.composer_mounted(host) {
             log::info!("[composer] attach: the picker answered for a composer that closed; dropped");
             return;
         }
@@ -418,6 +419,16 @@ impl State {
         // The picker owned focus while it was up: put it back in the prompt.
         if refocus {
             self.refocus_field_quietly(host, tx);
+        }
+    }
+
+    /// Whether `host`'s composer is still mounted: a chat tab open anywhere (the tree on screen,
+    /// a parked project's tree or the thread window), or a composer drawn in the last frame.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn composer_mounted(&self, host: &Host) -> bool {
+        match host {
+            Host::Chat(session) => self.chats_open_anywhere().contains(session) || self.composer_shown(host),
+            Host::Launcher(_) => self.composer_shown(host),
         }
     }
 
