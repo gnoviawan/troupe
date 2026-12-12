@@ -153,7 +153,7 @@ export interface SoakVerdict {
   baseline?: RssPoint
   end?: RssPoint
   /** End minus baseline, as a percentage of the baseline; negative means it shrank. */
-  growthPct?: number
+  changePct?: number
   samples: number
 }
 
@@ -260,7 +260,7 @@ export function soakVerdict(input: SoakVerdictInput): SoakVerdict {
 
   let baseline: RssPoint | undefined
   let end: RssPoint | undefined
-  let growthPct: number | undefined
+  let changePct: number | undefined
   if (samples.length < 2) {
     reasons.push(`fewer than two RSS samples (${samples.length})`)
   } else {
@@ -280,10 +280,10 @@ export function soakVerdict(input: SoakVerdictInput): SoakVerdict {
     if (baselineBytes <= 0) {
       reasons.push('the baseline RSS is zero')
     } else {
-      growthPct = Math.round(((endBytes - baselineBytes) / baselineBytes) * 1000) / 10
-      if (growthPct > thresholdPct) {
+      changePct = Math.round(((endBytes - baselineBytes) / baselineBytes) * 1000) / 10
+      if (Math.abs(changePct) > thresholdPct) {
         reasons.push(
-          `RSS grew ${growthPct}% from the ${formatMinutes(baseline.minute)} baseline (limit ${thresholdPct}%)`
+          `RSS changed ${changePct}% from the ${formatMinutes(baseline.minute)} baseline (limit ±${thresholdPct}%)`
         )
       }
     }
@@ -296,7 +296,7 @@ export function soakVerdict(input: SoakVerdictInput): SoakVerdict {
     baselineMinuteRequested: wanted,
     baseline,
     end,
-    growthPct,
+    changePct,
     samples: samples.length
   }
 }
@@ -365,7 +365,7 @@ export function formatSoakReport(input: SoakReportInput): string {
       `| baseline | ${verdict.baseline.minute} | ${mib(verdict.baseline.appBytes)} | ${mib(verdict.baseline.serverBytes)} | ${mib(baseBytes)} |`,
       `| end | ${verdict.end.minute} | ${mib(verdict.end.appBytes)} | ${mib(verdict.end.serverBytes)} | ${mib(endBytes)} |`,
       '',
-      `Growth: ${verdict.growthPct ?? 'n/a'}% (limit ${verdict.thresholdPct}%, baseline asked at ${formatMinutes(verdict.baselineMinuteRequested)}).`,
+      `RSS change: ${verdict.changePct ?? 'n/a'}% (limit ±${verdict.thresholdPct}%, baseline asked at ${formatMinutes(verdict.baselineMinuteRequested)}).`,
       ''
     )
   }

@@ -120,20 +120,25 @@ describe('soakVerdict', () => {
     expect(verdict.pass).toBe(true)
     expect(verdict.baseline?.minute).toBe(60)
     expect(verdict.end?.minute).toBe(180)
-    expect(verdict.growthPct).toBe(0)
+    expect(verdict.changePct).toBe(0)
   })
 
   it('passes growth under 10% and fails growth over it', () => {
     expect(soakVerdict({ samples: steady(9.9), durationMinutes: 180, workload }).pass).toBe(true)
     const over = soakVerdict({ samples: steady(10.1), durationMinutes: 180, workload })
     expect(over.pass).toBe(false)
-    expect(over.reasons.join(' ')).toContain('RSS grew 10.1%')
+    expect(over.reasons.join(' ')).toContain('RSS changed 10.1%')
   })
 
-  it('passes a run whose RSS shrank', () => {
-    const verdict = soakVerdict({ samples: steady(-20), durationMinutes: 180, workload })
-    expect(verdict.pass).toBe(true)
-    expect(verdict.growthPct).toBe(-20)
+  it('treats a run whose RSS shrank far from the baseline as unstable too', () => {
+    const stable = soakVerdict({ samples: steady(-3), durationMinutes: 180, workload })
+    expect(stable.pass).toBe(true)
+    expect(stable.changePct).toBe(-3)
+
+    const shrunk = soakVerdict({ samples: steady(-20), durationMinutes: 180, workload })
+    expect(shrunk.pass).toBe(false)
+    expect(shrunk.changePct).toBe(-20)
+    expect(shrunk.reasons.join(' ')).toContain('RSS changed -20%')
   })
 
   it('uses half the run as the baseline for a short shot', () => {
@@ -266,7 +271,7 @@ describe('formatSoakReport', () => {
       notes: []
     })
     expect(report).toContain('verdict: **PASS**')
-    expect(report).toContain('Growth: 3%')
+    expect(report).toContain('RSS change: 3%')
     expect(report).toContain('| 180 |')
     expect(report).toContain('not applicable (troupe-rune launched directly)')
   })
