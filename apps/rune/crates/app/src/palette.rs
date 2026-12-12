@@ -97,7 +97,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     chat.shortcut = s.shortcut_label("newTerminal");
     out.push(chat);
     out.push(command("new-quick-chat", Workspace, "New quick chat", "Start a chat that has no project", &["agent", "ai", "chat", "quick", "scratch", "no project", "new"]));
-    out.push(command("launch-agent", Workspace, "Launch Agent", "Open a CLI agent's TUI in the active pane", &["agent", "ai", "claude", "codex", "gemini", "cursor", "opencode", "cli"]));
+    out.push(command("launch-agent", Workspace, "Launch agent", "Open a CLI agent's TUI in the active pane", &["agent", "ai", "claude", "codex", "gemini", "cursor", "opencode", "cli"]));
     out.push(command("save-snapshot", Workspace, "Save Workspace Snapshot", "Capture the current workspace layout", &["snapshot", "checkpoint", "layout", "save"]));
     if !phone {
         out.push(command("open-canvas", Workspace, "Open Canvas", "Open the project's .figcraft design document as a canvas tab", &["canvas", "figcraft", "design", "drawing", "vector"]));
@@ -139,7 +139,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
     if !phone {
         out.push(command("open-shortcut-menu", Tools, "Open shortcut menu", "View and edit common keyboard shortcuts", &["keyboard", "shortcuts", "hotkeys", "keys"]));
     }
-    out.push(command("report-bug", Tools, "Report a Bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
+    out.push(command("report-bug", Tools, "Report a bug", "File a GitHub issue with diagnostics and screenshots", &["bug", "report", "issue", "github", "feedback", "diagnostics"]));
     out.extend(crate::palette_launch::ssh_rows(s));
     if crate::client_switch::OFFERED {
         let (id, label) = (crate::client_switch::PALETTE_ID, crate::client_switch::LABEL);
@@ -235,8 +235,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
 fn glyph(id: &str) -> &'static rune::Icon {
     let name = match id {
         "new-project" => "FolderPlus",
-        "new-chat" | "new-quick-chat" => "MessageSquare",
-        "launch-agent" => "Terminal",
+        "new-chat" | "new-quick-chat" | "launch-agent" => "Bot",
         "save-snapshot" => "Save",
         "open-canvas" => "Canvas",
         "new-browser-tab" => "Globe",
@@ -258,12 +257,11 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     let c = &t.colors;
     let pinned = s.palette.lists.pinned_command_ids.contains(&r.id);
     let project = r.id.strip_prefix("project-").and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
-    let agent_command = matches!(r.id.as_str(), "new-chat" | "new-quick-chat" | "launch-agent");
-    let first_agent = agent_command.then(|| s.composer.agents.first()).flatten();
-    let badge = match (project, first_agent) {
-        (Some(p), _) => crate::project_icons::view(s, t, p, 16.0),
-        (None, Some(agent)) => crate::agent_icons::glyph(s, t, &crate::agent_icons::config_data(agent), 16.0),
-        (None, None) => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
+    // The three agent commands wear the plain Bot glyph, as React's `CommandPalette` does, not
+    // the first agent's own icon.
+    let badge = match project {
+        Some(p) => crate::project_icons::view(s, t, p, 16.0),
+        None => icon(glyph(&r.id), 16.0).color(if lit { c.foreground } else { c.muted_foreground }),
     };
     if matches!(heading, Heading::Chats | Heading::QuickChats) {
         return chat_item(s, t, r, index, lit);

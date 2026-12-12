@@ -233,6 +233,7 @@ mod host;
 mod host_motion;
 mod host_fetch;
 mod host_plaintext;
+mod host_socket_http;
 mod html_preview_host;
 #[cfg(test)]
 mod host_tests;

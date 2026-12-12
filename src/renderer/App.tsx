@@ -39,6 +39,7 @@ import { useProjectGitBranch } from './hooks/use-project-git-branch'
 import { useProjectIcon } from './hooks/use-project-icon'
 import { useRemoteProjects } from './hooks/use-remote-projects'
 import { useRenameNotice } from './hooks/use-rename-notice'
+import { useRuneBootFallbackNotice } from './hooks/use-rune-boot-fallback-notice'
 import { useSSHSessionEvents } from './hooks/use-ssh-session-events'
 import { useTerminalDetachedOutput } from './hooks/use-terminal-detached-output'
 import { useTerminalExitNotification } from './hooks/use-terminal-exit-notification'
@@ -190,6 +191,9 @@ function AppEffects(): null {
   useUpdateCheck()
   useUpdateToast()
   useRenameNotice()
+  // A Rune web client that could not boot sent this browser back to React.
+  // The server made that choice session-only; this reports it once.
+  useRuneBootFallbackNotice()
   useRuneFallbackNotice()
   useVisibilityState()
   useTerminalExitNotification()

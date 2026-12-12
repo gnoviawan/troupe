@@ -392,8 +392,8 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     render(<NewProjectModal isOpen onClose={vi.fn()} onCreateProject={vi.fn()} />)
     expect(screen.getByText('Advanced options')).toBeInTheDocument()
     // Collapsed by default: controls live inside the closed Collapsible.
-    expect(screen.queryByText('Project Template')).not.toBeInTheDocument()
-    expect(screen.queryByText('Default Terminal')).not.toBeInTheDocument()
+    expect(screen.queryByText('Project template')).not.toBeInTheDocument()
+    expect(screen.queryByText('Default terminal')).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Initialize Git repository/i)).not.toBeInTheDocument()
   })
 
@@ -423,10 +423,10 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
       fireEvent.click(screen.getByText('Advanced options'))
     })
     await waitFor(() => {
-      expect(screen.getByText('Project Template')).toBeInTheDocument()
+      expect(screen.getByText('Project template')).toBeInTheDocument()
     })
     expect(screen.getByText('Color')).toBeInTheDocument()
-    expect(screen.getByText('Default Terminal')).toBeInTheDocument()
+    expect(screen.getByText('Default terminal')).toBeInTheDocument()
     expect(screen.getAllByRole('combobox').length).toBe(2)
   })
 
@@ -467,7 +467,7 @@ describe('NewProjectModal (web-mode · auto-name + advanced options)', () => {
     // Select the Node template so scaffoldProject emits real files (/fs/write).
     const selects = screen.getAllByRole('combobox') as unknown as HTMLSelectElement[]
     const templateSelect = selects.find((s) => s.value === 'empty')
-    expect(templateSelect, 'Project Template select must default to empty').toBeTruthy()
+    expect(templateSelect, 'Project template select must default to empty').toBeTruthy()
     await act(async () => {
       fireEvent.change(templateSelect!, { target: { value: 'node' } })
     })

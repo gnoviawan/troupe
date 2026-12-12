@@ -1,10 +1,11 @@
 use client::link::Status;
 use model::settings::project::Shell;
 use model::workspace::Tab;
-use rune::PointerPress;
+use rune::{PointerPress, Runtime};
 
 use crate::tests::{loaded, present, runtime_at, tap};
 use crate::tool_strip::{self, ShellRows};
+use crate::State;
 
 fn shell(name: &str, path: &str) -> Shell {
     Shell {
@@ -77,8 +78,8 @@ fn the_web_strip_shows_the_lamp_and_hides_the_browser_button() {
     assert_eq!(lamp.role, "button");
 }
 
-#[test]
-fn the_notes_buttons_show_the_open_chats_note_count_and_its_cards_name_the_author() {
+/// A runtime on alpha with its chat open and two notes on it.
+fn notes_on_a_chat() -> Runtime<State> {
     use model::notes::{NoteColor, NoteKind, ThreadNote};
     use serde_json::Value;
     let mut s = crate::tests::showing_alpha();
@@ -117,22 +118,42 @@ fn the_notes_buttons_show_the_open_chats_note_count_and_its_cards_name_the_autho
         );
     });
     rt.frame(0.05);
+    rt
+}
+
+/// The words inside the strip's Notes button, its count badge included.
+fn notes_badge(rt: &Runtime<State>) -> Vec<String> {
     let elements = rt.elements();
-    let button = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("tool-strip-notes") && !e.exiting)
-        .expect("the strip's Notes button");
-    let badge: Vec<&str> = elements
+    let Some(button) = elements.iter().find(|e| e.key.as_deref() == Some("tool-strip-notes") && !e.exiting) else {
+        return Vec::new();
+    };
+    elements
         .iter()
         .filter(|e| e.path.starts_with(&button.path) && !e.exiting)
-        .filter_map(|e| e.text.as_deref())
-        .collect();
-    assert_eq!(badge, ["2"], "the strip's Notes button counts the shown chat's notes");
+        .filter_map(|e| e.text.clone())
+        .collect()
+}
+
+#[test]
+fn the_notes_buttons_show_the_open_chats_note_count_and_its_cards_name_the_author() {
+    let mut rt = notes_on_a_chat();
+    assert_eq!(notes_badge(&rt), ["2"], "the strip's Notes button counts the shown chat's notes");
     tap(&mut rt, "tool-strip-notes");
     assert!(present(&rt, "notes-panel-count"), "the panel header counts them too");
     let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
     assert!(words.iter().any(|w| w == "You"), "the card names its author: {words:?}");
     assert!(words.iter().any(|w| w == "now"), "and its age: {words:?}");
+}
+
+/// React's `ShellToolStrip` draws no count badge while the SSH workspace is open
+/// (`id === 'changes' && changedCount > 0 && !sshOpen`).
+#[test]
+fn an_ssh_workspace_hides_the_strip_badges() {
+    let mut rt = notes_on_a_chat();
+    assert_eq!(notes_badge(&rt), ["2"]);
+    rt.update(|s, _| s.ssh.model.workspace_open = true);
+    rt.frame(0.05);
+    assert!(notes_badge(&rt).is_empty(), "no badge while an SSH workspace is open");
 }
 
 #[test]

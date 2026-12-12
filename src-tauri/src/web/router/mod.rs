@@ -61,6 +61,7 @@ use super::assets;
 mod desktop_local;
 mod gate;
 pub(crate) mod host_routes;
+pub(crate) mod http_bridge;
 pub(crate) mod server_config;
 
 pub use desktop_local::DesktopLocalParts;

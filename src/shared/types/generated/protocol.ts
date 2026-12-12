@@ -529,6 +529,31 @@ export type HistoryMode = 'server' | 'live_only'
 
 export const HistoryModeValues = ['server', 'live_only'] as const
 
+/** The `http.invoke` reply payload: the route's own response. */
+export type HttpInvokeReply = {
+  /** The body, standard base64 (empty for no body). */
+  bodyB64: string
+  /** Lower-case header names from [`HTTP_INVOKE_RESPONSE_HEADERS`]. */
+  headers: {
+    [key: string]: string
+  }
+  status: number
+}
+
+/** The `http.invoke` request payload. */
+export type HttpInvokeRequest = {
+  /** The body, standard base64. Absent or empty: no body. */
+  bodyB64?: string
+  /** Lower-case header names; only [`HTTP_INVOKE_REQUEST_HEADERS`] are used. */
+  headers?: {
+    [key: string]: string
+  }
+  /** `GET`, `HEAD`, `POST`, `PUT` or `DELETE`. */
+  method: string
+  /** Path and query, e.g. `/fs/read?path=%2Ftmp%2Fa.txt`. */
+  path: string
+}
+
 /** MCP transports the agent accepts. */
 export type McpCapabilities = {
   acp?: boolean
@@ -1707,6 +1732,7 @@ export type WsRequestType =
   | 'connect.settings'
   | 'connect.github_repos'
   | 'projects.ensure_repo'
+  | 'http.invoke'
 
 export const WsRequestTypeValues = [
   'send_prompt',
@@ -1855,7 +1881,8 @@ export const WsRequestTypeValues = [
   'connect.unlink',
   'connect.settings',
   'connect.github_repos',
-  'projects.ensure_repo'
+  'projects.ensure_repo',
+  'http.invoke'
 ] as const
 
 /** Any frame the host writes on `/ws`. */

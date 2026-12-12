@@ -13,14 +13,19 @@ pub mod swap;
 pub mod version;
 
 pub use archive::{
-    archive_name, archive_names, install, installed_versions, is_installed, is_version,
-    platform_key, remove_older_versions, rune_exe_name, rune_manifest_url, unpack, verify, Asset,
-    Channel, Installed, Manifest, INSTALLED_MARKER, MAX_ARCHIVE_BYTES,
+    archive_name, archive_names, install, install_file, installed_versions, is_installed,
+    is_version, platform_key, remove_older_versions, rune_exe_name, rune_manifest_url, unpack,
+    unpack_file, verify, verify_file, Asset, Channel, Installed, Manifest, INSTALLED_MARKER,
+    MAX_ARCHIVE_BYTES,
 };
 pub use origin::validate_binary_url;
 pub use signature::{resolve_public_key, verify_signature};
 pub use swap::{atomic_swap, replace_file, restore_previous, rollback, Swapped};
 pub use version::{compare_versions, is_newer, normalize_version};
+
+#[cfg(all(test, feature = "fetch"))]
+#[path = "fetch_tests.rs"]
+mod fetch_tests;
 
 #[cfg(test)]
 #[path = "archive_tests.rs"]

@@ -324,6 +324,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("connect.settings", CommandClass::idempotent()),
     ("connect.github_repos", CommandClass::read()),
     ("projects.ensure_repo", CommandClass::command(Replay::Payload)),
+    // Not ledgered on the socket: a replayed write carries its own
+    // `X-Command-Id`, which the HTTP command ledger serves inside the router.
+    ("http.invoke", CommandClass::read()),
 ];
 
 /// The class of a `/ws` request type; `None` for a type the host does not

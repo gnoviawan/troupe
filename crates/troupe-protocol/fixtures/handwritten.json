@@ -1866,5 +1866,39 @@
         "cloned": false
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "http.invoke",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/http_bridge.rs",
+    "frame": {
+      "id": "http-invoke-req",
+      "type": "http.invoke",
+      "payload": {
+        "method": "GET",
+        "path": "/fs/read?path=%2Fhome%2Fuser%2Fproject%2FREADME.md",
+        "headers": {
+          "accept": "application/json"
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "http.invoke",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/http_bridge.rs",
+    "frame": {
+      "id": "http-invoke-req",
+      "ok": true,
+      "payload": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "bodyB64": "eyJzdWNjZXNzIjp0cnVlLCJkYXRhIjoiIyBSRUFETUUifQ=="
+      }
+    }
   }
 ]

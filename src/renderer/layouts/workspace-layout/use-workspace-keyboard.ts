@@ -71,7 +71,11 @@ export function useWorkspaceKeyboard({
           : action === 'zoomOut'
             ? Math.max(uiZoomLevel - UI_ZOOM_STEP, UI_ZOOM_MIN)
             : UI_ZOOM_DEFAULT
-      if (next !== uiZoomLevel) updateAppSetting('uiZoomLevel', next)
+      // Snap away the binary noise of repeated 0.1 steps (1.1 - 0.1 is
+      // 1.0000000000000002), so a displayed 100% compares equal to Reset's
+      // `resetValue` in SettingsStepper and Reset goes inert.
+      const snapped = Math.round(next * 100) / 100
+      if (snapped !== uiZoomLevel) updateAppSetting('uiZoomLevel', snapped)
     },
     [uiZoomLevel, updateAppSetting]
   )

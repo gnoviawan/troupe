@@ -368,7 +368,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   'connect.unlink': ['idempotent', null],
   'connect.settings': ['idempotent', null],
   'connect.github_repos': ['read', null],
-  'projects.ensure_repo': ['command', 'payload']
+  'projects.ensure_repo': ['command', 'payload'],
+  'http.invoke': ['read', null]
 }
 
 /** A well-formed `commandId`: 1-128 characters of `[A-Za-z0-9_-]`. */

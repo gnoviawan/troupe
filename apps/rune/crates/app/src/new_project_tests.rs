@@ -296,3 +296,13 @@ fn the_browser_platform_names_windows_as_navigator_platform_does() {
     assert!(!crate::new_project::is_windows_platform("Linux x86_64"));
     assert_eq!(crate::new_project::client_windows(), cfg!(windows), "the desktop build uses its own OS");
 }
+
+/// #2788 item 1b: the advanced options use the same sentence case as React's NewProjectModal.
+#[test]
+fn the_advanced_options_captions_are_sentence_case() {
+    let mut rt = opened((1280.0, 800.0));
+    tap(&mut rt, "advanced");
+    let labels: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    assert!(labels.iter().any(|t| t == "Project template"), "{labels:?}");
+    assert!(labels.iter().any(|t| t == "Default terminal"), "{labels:?}");
+}

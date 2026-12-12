@@ -115,6 +115,7 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
             WsRequestType::DevicesReject => drop(round_trip::<DevicesRejectPayload>(&label, body)),
             WsRequestType::DevicesSetAccess => drop(round_trip::<DevicesSetAccessPayload>(&label, body)),
+            WsRequestType::HttpInvoke => drop(round_trip::<HttpInvokeRequest>(&label, body)),
             WsRequestType::SshSessionRespondHostKey => {
                 drop(round_trip::<SshHostKeyAnswer>(&label, body));
             }
@@ -157,6 +158,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "watch" => drop(round_trip::<WsWatchReply>(label, body)),
         "mark_chat_read" => drop(round_trip::<ChatReadMarkReply>(label, body)),
         "canvas_mount" => drop(round_trip::<WsCanvasMountReply>(label, body)),
+        "http.invoke" => drop(round_trip::<HttpInvokeReply>(label, body)),
         _ => {}
     }
 }

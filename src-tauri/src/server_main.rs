@@ -1257,17 +1257,19 @@ OPTIONS:
                                   private networks.
     --browser-host-no-sandbox     Run Chromium without its sandbox, which it
                                   needs when the server runs as root.
-    --experimental-rune-client    Serve the Rune web client preview at /rune/
-                                  even when TROUPE_EXPERIMENTAL_RUNE_CLIENT is
+    --experimental-rune-client    Serve the Rune web client preview at / even
+                                  when TROUPE_EXPERIMENTAL_RUNE_CLIENT is
                                   false. The client is on whenever a bundle
                                   exists (--rune-web-dir, or the one a release
-                                  build embeds); /?ui=rune then switches this
-                                  device to it and /?ui=react switches back.
+                                  build embeds): / hands off to /rune/ by
+                                  default, /?ui=react keeps this device on the
+                                  classic client, and /?ui=rune switches back.
                                   [env: TROUPE_EXPERIMENTAL_RUNE_CLIENT=true|1,
                                   false|0 turns the client off]
     --rune-web-dir <DIR>          The built Rune web bundle (index.html, *.js,
-                                  *_bg.wasm, fonts) to serve at /rune/, in
-                                  place of an embedded one.
+                                  *_bg.wasm, fonts) to serve at /rune/ and as
+                                  the default at /, in place of an embedded
+                                  one.
                                   [env: TROUPE_RUNE_WEB_DIR]
 
   Desktop app:

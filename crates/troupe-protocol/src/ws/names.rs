@@ -339,6 +339,10 @@ wire_enum! {
         ConnectSettings = "connect.settings",
         ConnectGithubRepos = "connect.github_repos",
         ProjectsEnsureRepo = "projects.ensure_repo",
+        // One workspace HTTP request (files, git, worktrees, projects,
+        // search) carried inside the socket, for an end-to-end encrypted
+        // Troupe Connect relay that refuses plaintext HTTP.
+        HttpInvoke = "http.invoke",
     }
 }
 

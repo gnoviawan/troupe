@@ -56,7 +56,7 @@ describe('Escape observations from real probe records', () => {
       ])
     ).toEqual([
       [16, 1, 'Color theme picker', 'closed', null, 1, 'input'],
-      [79, 5, 'Shortcut Menu', 'open', null, 2, 'div'],
+      [79, 5, 'Shortcut menu', 'open', null, 2, 'div'],
       [91, 6, 'Agent launcher', 'open', null, 1, 'body'],
       [330, 17, null, 'unrecorded', 'no-dialog', 0, null]
     ])
@@ -68,16 +68,16 @@ describe('Escape observations from real probe records', () => {
       removed: [['recorder Record Show or hide side panel shortcut'], []]
     })
     expect(formatEscapeSummary(observations)).toBe(
-      'escape: (no dialog) 0 closed/0 open/1 unrecorded; Agent launcher 0 closed/1 open/0 unrecorded; Color theme picker 1 closed/0 open/0 unrecorded; Shortcut Menu 0 closed/1 open/0 unrecorded'
+      'escape: (no dialog) 0 closed/0 open/1 unrecorded; Agent launcher 0 closed/1 open/0 unrecorded; Color theme picker 1 closed/0 open/0 unrecorded; Shortcut menu 0 closed/1 open/0 unrecorded'
     )
   })
 
-  test('Rune: the Shortcut Menu closes, Preferences with canvas focus stays open', () => {
+  test('Rune: the Shortcut menu closes, Preferences with canvas focus stays open', () => {
     const { observations, records } = convertTraceJsonl(fixtureText(RUNE), RUNE)
     expect(
       observations.map((o) => [o.index, o.dialog, o.outcome, o.presses, o.focusTag, o.elapsedMs])
     ).toEqual([
-      [6, 'Shortcut Menu', 'closed', 1, 'canvas', [38]],
+      [6, 'Shortcut menu', 'closed', 1, 'canvas', [38]],
       [101, 'Preferences', 'open', 1, 'canvas', [2009]]
     ])
     // Escape outcomes are observations: the run has no Escape violation.
@@ -98,15 +98,15 @@ describe('Escape observations from real probe records', () => {
     )
     // A dialog opened over it.
     expect(
-      escapeProbeOutcome(withAfter({ stack: ['Shortcut Menu', 'Discard changes?'], count: 2 }), 0)
+      escapeProbeOutcome(withAfter({ stack: ['Shortcut menu', 'Discard changes?'], count: 2 }), 0)
         .outcome
     ).toBe('open')
     // A lower dialog closed and the target stayed.
     const stacked = structuredClone(closed)
-    Object.assign(stacked, { stack: ['Preferences', 'Shortcut Menu'], count: 2 })
+    Object.assign(stacked, { stack: ['Preferences', 'Shortcut menu'], count: 2 })
     Object.assign(stacked.presses[0]!.before, { stack: stacked.stack, count: 2 })
     expect(
-      escapeProbeOutcome(withAfter({ stack: ['Shortcut Menu'], count: 1 }, stacked), 0)
+      escapeProbeOutcome(withAfter({ stack: ['Shortcut menu'], count: 1 }, stacked), 0)
     ).toEqual({
       outcome: 'open',
       reason: null
@@ -146,7 +146,7 @@ describe('Escape observations from real probe records', () => {
     const text = [at(78), at(79), at(90), stale].map((row) => JSON.stringify(row)).join('\n')
     const { observations, records } = convertTraceJsonl(text)
     expect(observations.map((o) => [o.index, o.seq, o.dialog, o.outcome, o.reason])).toEqual([
-      [79, 5, 'Shortcut Menu', 'open', null],
+      [79, 5, 'Shortcut menu', 'open', null],
       [91, null, 'Agent launcher', 'unrecorded', 'stale']
     ])
     expect(records.at(-1)!.escapeProbe).toBe(undefined)
@@ -262,7 +262,7 @@ describe('runEscapeProbe presses again only when a layer was visibly removed', (
 
   test('a recorder that stops recording is a layer; a swapped dialog is open after one press', async () => {
     const recorder = page(
-      '<div role="dialog" aria-label="Shortcut Menu"><button data-recording="true" aria-label="Record Zoom out shortcut">Press keys…</button></div>',
+      '<div role="dialog" aria-label="Shortcut menu"><button data-recording="true" aria-label="Record Zoom out shortcut">Press keys…</button></div>',
       (doc) => {
         const button = doc.querySelector('button')!
         if (button.getAttribute('data-recording') === 'true')

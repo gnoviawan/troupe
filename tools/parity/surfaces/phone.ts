@@ -248,7 +248,7 @@ const JOURNEYS: Surface[] = [
     'Snapshot modals on the phone',
     [
       step('a-list', [], see(SNAPSHOT_NAME, 'Restore')),
-      step('b-modal', [click(txt('New'))], see('Create Snapshot'))
+      step('b-modal', [click(txt('New'))], see('Create snapshot'))
     ],
     { start: { hash: '#/snapshots', ready: SNAPSHOT_NAME }, prepare: seedSnapshot }
   ),

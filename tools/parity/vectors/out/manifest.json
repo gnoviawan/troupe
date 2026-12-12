@@ -165,7 +165,7 @@
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
         "src/renderer/lib/web-server-api.ts": "e5ecfd03efa89ed4a6ea5208350a15c4413fbdeb",
-        "src/renderer/lib/ipc/http.ts": "1bacaa67ad8c55be84d7c6f90c2743304f97f982"
+        "src/renderer/lib/ipc/http.ts": "3b1218d90b762b7c2e3602974d5f53bd1a53dbd9"
       },
       "vectors": [
         "reads",
@@ -196,7 +196,7 @@
     "settings-routes": {
       "sources": {
         "src/renderer/lib/acp-transport/ws-transport.ts": "dd7c307d8c9a2bf86d4d0167135ed055ecf5c46b",
-        "src/renderer/lib/ipc/http.ts": "1bacaa67ad8c55be84d7c6f90c2743304f97f982"
+        "src/renderer/lib/ipc/http.ts": "3b1218d90b762b7c2e3602974d5f53bd1a53dbd9"
       },
       "vectors": [
         "idle_window"
@@ -206,7 +206,7 @@
       "sources": {
         "src/renderer/stores/recent-commands-store.ts": "8cb3a560de957bd4eab9ed77aa764fdbefc3c49f",
         "src/renderer/stores/pinned-commands-store.ts": "ee65cf14413418dd352e14a4f39a6fc8baf4f763",
-        "src/renderer/components/CommandPalette.tsx": "3f35425800eec5f8ea5fb8f72e3988d7e0cd9b1d",
+        "src/renderer/components/CommandPalette.tsx": "57a86e293ab7e47d77ae2503055053147a26fa0c",
         "src/renderer/components/CommandPaletteChats.tsx": "eeaa880ed8adb4b900e539e3ac002c68ef1deb85",
         "src/renderer/components/CommandPaletteQuickChats.tsx": "ec72d6b31d2162d9a558068bc85b361c874cd80e",
         "src/renderer/components/shell/chat-cards.ts": "8b689bf01b05b6b7bd6e8014f78d4cd402137532"
@@ -373,7 +373,7 @@
     "automation-routes": {
       "sources": {
         "src/renderer/lib/automation-api.ts": "3eabd5fbed55e434697c4f559fa6b7439bb431bb",
-        "src/renderer/lib/ipc/http.ts": "1bacaa67ad8c55be84d7c6f90c2743304f97f982"
+        "src/renderer/lib/ipc/http.ts": "3b1218d90b762b7c2e3602974d5f53bd1a53dbd9"
       },
       "vectors": [
         "every route the Rune client calls"
