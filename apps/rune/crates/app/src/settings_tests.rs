@@ -486,12 +486,17 @@ fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_sa
         .expect("the Reset button still draws");
     assert!(!reset.focusable, "back at 100%, Reset is inert again");
 
-    let auto_save = rt
+    let trigger = rt
         .elements()
         .into_iter()
-        .find(|e| e.text.as_deref() == Some("After 1 second"))
-        .expect("the Auto save select shows its value");
-    assert_eq!(auto_save.text_style.expect("text style").size, 12.0);
+        .find(|e| e.key.as_deref() == Some("select-editor-auto-save-trigger"))
+        .expect("the Auto save select trigger is drawn");
+    let value = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&trigger.path) && e.text.is_some())
+        .expect("the select trigger shows its value");
+    assert_eq!(value.text_style.expect("text style").size, 12.0);
 
     let t = theme::tokens("termul", true);
     let ring = rt
