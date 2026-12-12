@@ -113,6 +113,40 @@ fn replaces_a_destination_tab_and_renames_every_pane_holding_the_source() {
 }
 
 #[test]
+fn drops_a_destination_tab_in_every_pane_holding_it() {
+    let mut state = two_pane_state(
+        vec![
+            leaf(
+                "pane-a",
+                vec![editor("/p/a.ts"), editor("/p/c.ts")],
+                "edit-/p/a.ts",
+            ),
+            leaf(
+                "pane-b",
+                vec![editor("/p/a.ts"), editor("/p/c.ts")],
+                "edit-/p/c.ts",
+            ),
+        ],
+        "pane-b",
+    );
+
+    step(
+        &mut state,
+        Event::RenameEditorTab(String::from("/p/a.ts"), String::from("/p/c.ts")),
+        &mut NoIds,
+    );
+
+    let panes = leaves(&state.tree.root);
+    assert_eq!(panes.len(), 2);
+    // Each pane held a.ts and c.ts: one c.ts per pane, never two.
+    assert_eq!(panes[0].tabs, vec![editor("/p/c.ts")]);
+    assert_eq!(panes[0].active_tab_id.as_deref(), Some("edit-/p/c.ts"));
+    assert_eq!(panes[1].tabs, vec![editor("/p/c.ts")]);
+    assert_eq!(panes[1].active_tab_id.as_deref(), Some("edit-/p/c.ts"));
+    assert_eq!(state.tree.active_pane_id, "pane-b");
+}
+
+#[test]
 fn ignores_a_path_with_no_open_tab() {
     let mut state = two_pane_state(
         vec![

@@ -2,8 +2,8 @@
 
 use super::pane::{add_tab_to_pane, close_tab, split_pane};
 use super::tree::{
-    activate_tab, close_tab_in_workspace, find_leaf, leaves, pane_of_tab, resolve_active_pane_id,
-    update_leaf,
+    activate_tab, close_tab_in_workspace, find_leaf, leaves, neighbour_after_removal, pane_of_tab,
+    resolve_active_pane_id, update_leaf,
 };
 use super::{Direction, GithubItem, Leaf, Position, SplitOptions, State, Tab, ids};
 use crate::{Effect, Ids, Level};
@@ -448,11 +448,14 @@ pub fn rename_editor_tab(state: &mut State, from: &str, to: &str, ids_source: &m
     }
     let mut root = state.tree.root.clone();
     for pane_id in pane_ids {
-        root = update_leaf(&root, &pane_id, &mut |leaf| Leaf {
-            id: leaf.id.clone(),
-            tabs: leaf
+        root = update_leaf(&root, &pane_id, &mut |leaf| {
+            // The destination can be open in more than one pane too; drop it in
+            // every pane before renaming so the pane never holds two copies.
+            let dropped_at = leaf.tabs.iter().position(|tab| tab.id() == to_id);
+            let tabs: Vec<Tab> = leaf
                 .tabs
                 .iter()
+                .filter(|tab| tab.id() != to_id)
                 .map(|tab| match tab {
                     Tab::Editor { id, .. } if *id == from_id => Tab::Editor {
                         id: to_id.clone(),
@@ -460,12 +463,20 @@ pub fn rename_editor_tab(state: &mut State, from: &str, to: &str, ids_source: &m
                     },
                     other => other.clone(),
                 })
-                .collect(),
-            active_tab_id: if leaf.active_tab_id.as_deref() == Some(from_id.as_str()) {
-                Some(to_id.clone())
-            } else {
-                leaf.active_tab_id.clone()
-            },
+                .collect();
+            let active_tab_id = match leaf.active_tab_id.as_deref() {
+                Some(active) if active == to_id => dropped_at.map_or_else(
+                    || leaf.active_tab_id.clone(),
+                    |index| neighbour_after_removal(&tabs, index),
+                ),
+                Some(active) if active == from_id.as_str() => Some(to_id.clone()),
+                _ => leaf.active_tab_id.clone(),
+            };
+            Leaf {
+                id: leaf.id.clone(),
+                tabs,
+                active_tab_id,
+            }
         });
     }
     state.tree.root = root;

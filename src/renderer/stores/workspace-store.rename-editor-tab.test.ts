@@ -107,6 +107,33 @@ describe('workspace-store renameEditorTab', () => {
     expect(paneB?.activeTabId ?? null).toBe('edit-/p/c.ts')
   })
 
+  it('drops the destination in every pane holding it, keeping focus', () => {
+    useWorkspaceStore.setState({
+      root: {
+        type: 'split',
+        id: 'split-1',
+        direction: 'horizontal',
+        sizes: [50, 50],
+        children: [
+          leaf('pane-a', ['/p/a.ts', '/p/c.ts'], '/p/a.ts'),
+          leaf('pane-b', ['/p/a.ts', '/p/c.ts'], '/p/c.ts')
+        ]
+      },
+      activePaneId: 'pane-b',
+      fullscreenPaneId: null
+    })
+
+    useWorkspaceStore.getState().renameEditorTab('/p/a.ts', '/p/c.ts')
+
+    const [paneA, paneB] = leaves()
+    // Both panes held a.ts and c.ts: each must end with one c.ts, not two.
+    expect(paneA.tabs).toEqual([editorTab('/p/c.ts')])
+    expect(paneA.activeTabId).toBe('edit-/p/c.ts')
+    expect(paneB.tabs).toEqual([editorTab('/p/c.ts')])
+    expect(paneB.activeTabId).toBe('edit-/p/c.ts')
+    expect(useWorkspaceStore.getState().activePaneId).toBe('pane-b')
+  })
+
   it('ignores a path with no open tab', () => {
     const before = useWorkspaceStore.getState().root
 
