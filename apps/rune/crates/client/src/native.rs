@@ -306,6 +306,25 @@ fn pump(
     }
 }
 
+/// The one HTTP agent for every native request: its connection pool is what keeps a keep-alive
+/// socket for the next call, so a git-panel refresh chain reuses the connection React's
+/// `fetch` does instead of paying a fresh TCP/TLS handshake per request. Timeouts are set per
+/// request (they do not affect pool sharing).
+pub fn http_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::Rustls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
+}
+
 /// Send one HTTP request to an absolute `url` with custom headers and return `(status, body)`.
 pub fn http_send_raw(
     url: &str,
@@ -313,17 +332,8 @@ pub fn http_send_raw(
     headers: &[(String, String)],
     body: Option<&str>,
 ) -> Result<(u16, Vec<u8>), String> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build()
-        .into();
     let network = |e: ureq::Error| e.to_string();
+    let agent = http_agent();
     let mut response = match method {
         Method::Get | Method::Delete => {
             let mut builder = if method == Method::Get {
@@ -331,7 +341,11 @@ pub fn http_send_raw(
             } else {
                 agent.delete(url)
             };
-            builder = builder.header("Accept", "application/json");
+            builder = builder
+                .config()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build()
+                .header("Accept", "application/json");
             for (name, value) in headers {
                 builder = builder.header(name, value);
             }
@@ -343,7 +357,11 @@ pub fn http_send_raw(
             } else {
                 agent.put(url)
             };
-            builder = builder.header("Accept", "application/json");
+            builder = builder
+                .config()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build()
+                .header("Accept", "application/json");
             for (name, value) in headers {
                 builder = builder.header(name, value);
             }
@@ -369,25 +387,17 @@ pub fn http_send_with(
     request: &HttpRequest,
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_millis(request.budget_ms())))
-        .build()
-        .into();
+    let agent = http_agent();
+    let budget = Some(Duration::from_millis(request.budget_ms()));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let bearer = config.token.as_ref().map(|t| format!("Bearer {t}"));
     let network = |e: ureq::Error| HttpError::Network(e.to_string());
     let mut response = match request.method {
         Method::Get | Method::Delete => {
             let mut builder = if request.method == Method::Get {
-                agent.get(&url)
+                agent.get(&url).config().timeout_global(budget).build()
             } else {
-                agent.delete(&url)
+                agent.delete(&url).config().timeout_global(budget).build()
             };
             if let Some(bearer) = &bearer {
                 builder = builder.header("Authorization", bearer);
@@ -412,9 +422,9 @@ pub fn http_send_with(
         }
         Method::Post | Method::Put => {
             let mut builder = if request.method == Method::Post {
-                agent.post(&url)
+                agent.post(&url).config().timeout_global(budget).build()
             } else {
-                agent.put(&url)
+                agent.put(&url).config().timeout_global(budget).build()
             };
             if let Some(bearer) = &bearer {
                 builder = builder.header("Authorization", bearer);
@@ -472,19 +482,14 @@ pub fn http_send_ndjson_with(
 
     use crate::http::{NdjsonLines, is_ndjson, stream_result};
 
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .timeout_global(Some(STREAM_BUDGET))
-        .build()
-        .into();
+    let agent = http_agent();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let network = |e: ureq::Error| HttpError::Network(e.to_string());
-    let mut builder = agent.post(&url);
+    let mut builder = agent
+        .post(&url)
+        .config()
+        .timeout_global(Some(STREAM_BUDGET))
+        .build();
     if let Some(token) = &config.token {
         builder = builder.header("Authorization", &format!("Bearer {token}"));
     }
@@ -562,19 +567,14 @@ pub fn http_get_bytes_with(
     path: &str,
     extra: &[(String, String)],
 ) -> Result<Vec<u8>, HttpError> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(if path == "/health" { 10 } else { 120 })))
-        .build()
-        .into();
+    let agent = http_agent();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let network = |e: ureq::Error| HttpError::Network(e.to_string());
-    let mut builder = agent.get(&url);
+    let mut builder = agent
+        .get(&url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(if path == "/health" { 10 } else { 120 })))
+        .build();
     if let Some(token) = &config.token {
         builder = builder.header("Authorization", &format!("Bearer {token}"));
     }
@@ -606,20 +606,17 @@ pub fn http_get_https(url: &str, max_bytes: u64) -> Result<Vec<u8>, HttpError> {
     if !url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
         return Err(HttpError::Network("only https resources load".into()));
     }
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::Rustls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .http_status_as_error(false)
+    let agent = http_agent();
+    let network = |e: ureq::Error| HttpError::Network(e.to_string());
+    // Redirects too: an https image never lands from a plain http hop.
+    let mut response = agent
+        .get(url)
+        .config()
         .timeout_global(Some(Duration::from_secs(60)))
-        // Redirects too: an https image never lands from a plain http hop.
         .https_only(true)
         .build()
-        .into();
-    let network = |e: ureq::Error| HttpError::Network(e.to_string());
-    let mut response = agent.get(url).call().map_err(network)?;
+        .call()
+        .map_err(network)?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(HttpError::Network(format!("HTTP {status}")));

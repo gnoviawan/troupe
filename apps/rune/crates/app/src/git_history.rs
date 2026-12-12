@@ -217,6 +217,7 @@ impl State {
     /// Each frame: the HEAD summary of the shown working copy, the log of open history
     /// tabs, and the patches of open commit diff tabs.
     pub(crate) fn history_tick(&mut self) {
+        self.prune_history_filters();
         if self.status != client::link::Status::Live {
             return;
         }
@@ -325,6 +326,29 @@ impl State {
     pub fn history_filters(&self, cwd: &str) -> &Filters {
         static NONE: std::sync::OnceLock<Filters> = std::sync::OnceLock::new();
         self.history.filters.get(cwd).unwrap_or_else(|| NONE.get_or_init(Filters::default))
+    }
+
+    /// Drops a working copy's History filters once its last History tab closes. React keeps the
+    /// filter, the author pick and the details toggle in `GitHistoryView`, so a remount starts
+    /// with the pane open; `detail_hidden` must not outlive the tab that set it.
+    fn prune_history_filters(&mut self) {
+        let Some(root) = self.workspace.record().map(|_| self.workspace.root().clone()) else {
+            self.history.filters.clear();
+            return;
+        };
+        let open: HashSet<&str> = model::workspace::leaves(&root)
+            .into_iter()
+            .flat_map(|l| l.tabs.iter())
+            .filter_map(|tab| match tab {
+                Tab::GitHistory { cwd, .. } => Some(cwd.as_str()),
+                _ => None,
+            })
+            .collect();
+        let before = self.history.filters.len();
+        self.history.filters.retain(|cwd, _| open.contains(cwd.as_str()));
+        if self.history.filters.len() != before {
+            log::debug!("[git-history] dropped the filters of closed History tabs");
+        }
     }
 
     /// `GitHistoryView`'s filter: the commits that match the query and the author.
@@ -453,7 +477,13 @@ pub fn relative_time(iso: &str, now_ms: f64) -> String {
 /// The detail pane's `Date` row: React's `formatFullDate(date) · formatRelativeTime(date)`
 /// (`Dec 10, 2026, 02:16 PM · 16m`). An unparseable date stays as it came.
 pub fn commit_date(iso: &str, now_ms: f64) -> String {
-    let full = parse_iso(iso).map_or_else(|| iso.to_owned(), crate::ids::long_datetime);
+    commit_date_with(iso, now_ms, crate::ids::long_datetime)
+}
+
+/// [`commit_date`] with `full` printing the commit's own time (`formatFullDate`), so a test
+/// pins the date it expects instead of asking the function under test.
+pub fn commit_date_with(iso: &str, now_ms: f64, full: impl FnOnce(f64) -> String) -> String {
+    let full = parse_iso(iso).map_or_else(|| iso.to_owned(), full);
     let relative = relative_time(iso, now_ms);
     if relative.is_empty() { full } else { format!("{full} · {relative}") }
 }

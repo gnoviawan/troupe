@@ -160,7 +160,44 @@ fn an_empty_log_and_a_failed_log_use_reacts_empty_copy() {
 fn a_commit_date_is_the_full_local_time_and_its_age() {
     let now = parse_iso("2026-11-25T12:00:00Z").unwrap();
     let iso = "2026-11-25T10:00:00Z";
-    let full = crate::ids::long_datetime(parse_iso(iso).unwrap());
-    assert_eq!(commit_date(iso, now), format!("{full} · 2h"));
-    assert_eq!(commit_date("not a date", now), "not a date", "an unreadable date stays as it came");
+    // The full date is pinned here rather than asked of the formatter under test; a fixed
+    // local time keeps the expected string the same on every machine.
+    assert_eq!(
+        commit_date_with(iso, now, |_| "Nov 25, 2026, 10:00 AM".to_owned()),
+        "Nov 25, 2026, 10:00 AM · 2h"
+    );
+    assert_eq!(commit_date_with("not a date", now, |_| unreachable!("no date to print")), "not a date", "an unreadable date stays as it came");
+}
+
+#[test]
+fn closing_the_last_history_tab_drops_its_filters() {
+    let mut s = connected();
+    s.apply(read_reply(2, Value::Null));
+    s.apply(read_reply(3, Value::Null));
+    s.apply(projects_frame());
+    for call in 4..=10 {
+        s.apply(read_reply(call, Value::Null));
+    }
+    s.workspace.step(model::workspace::Event::AddGitHistoryTab("/w/alpha".into(), None));
+    s.history_tick();
+    s.history.filters.entry("/w/alpha".into()).or_default().detail_hidden = true;
+    s.history_tick();
+    assert!(s.history.filters.contains_key("/w/alpha"), "the open tab keeps its details closed");
+
+    let root = s.workspace.root().clone();
+    let leaf = model::workspace::leaves(&root)
+        .into_iter()
+        .find(|l| l.tabs.iter().any(|t| matches!(t, model::workspace::Tab::GitHistory { cwd, .. } if cwd == "/w/alpha")))
+        .expect("the history tab's pane");
+    let tab = leaf
+        .tabs
+        .iter()
+        .find_map(|t| match t {
+            model::workspace::Tab::GitHistory { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .expect("the history tab");
+    s.workspace.step(model::workspace::Event::CloseTab(leaf.id.clone(), tab));
+    s.history_tick();
+    assert!(!s.history.filters.contains_key("/w/alpha"), "detail_hidden does not outlive its tab");
 }

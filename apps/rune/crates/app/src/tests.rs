@@ -485,3 +485,26 @@ pub(crate) fn with_history(s: &mut State, session: &str) {
     let message = serde_json::from_value(message).expect("a message");
     s.chat.acp.messages.entry(session.to_owned()).or_default().push(message);
 }
+
+/// sonner pauses a toast's timer while the pointer rests on the stack: the poll reads the
+/// stack's hover state (`toaster`) and holds the clock until the pointer leaves.
+#[test]
+fn a_hovered_toast_stack_holds_its_timers() {
+    use ui::overlay::ToastKind;
+
+    let mut s = loaded();
+    s.toasts.push(0.0, ToastKind::Message, "Saved to Notes", None);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    let card = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("toast1") && !e.exiting)
+        .expect("the toast card");
+    rt.pointer_move(card.rect[0] + 4.0, card.rect[1] + 4.0);
+    rt.frame(0.016);
+    rt.frame(5.0);
+    assert!(rt.state.toasts.contains(1), "a toast does not leave under the pointer");
+    rt.pointer_move(4.0, 4.0);
+    rt.frame(5.0);
+    assert!(!rt.state.toasts.contains(1), "leaving the stack starts its clock again");
+}

@@ -281,6 +281,24 @@ fn the_toolbar_toggle_hides_and_shows_the_details() {
     assert!(present(&rt, "git-commit-detail"), "the pane comes back");
 }
 
+/// React's `PANEL_ICON_BUTTON_CLASS` plus `text-foreground` while open: the same quiet 28 px
+/// button in both states, no fill where Rune used to add a 3% one.
+#[test]
+fn the_details_toggle_is_a_plain_panel_icon_button_in_both_states() {
+    let (mut rt, _) = history();
+    tap(&mut rt, &row_key(A));
+    let fill = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("git-history-details") && !e.exiting)
+            .map(|e| e.fill)
+            .expect("the details toggle")
+    };
+    assert_eq!(fill(&rt), rune::Color::TRANSPARENT, "no fill while the pane shows");
+    tap(&mut rt, "git-history-details");
+    assert_eq!(fill(&rt), rune::Color::TRANSPARENT, "no fill while the pane is closed");
+}
+
 #[test]
 fn a_click_keeps_the_details_hidden_after_escape() {
     use crate::tests::present;

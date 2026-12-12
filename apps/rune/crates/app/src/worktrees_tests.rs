@@ -18,6 +18,16 @@ fn git_project(s: &mut State, id: &str, worktrees: Option<Vec<Worktree>>) {
     ));
 }
 
+fn git_project_with_symlinks(s: &mut State, id: &str, dirs: &[&str]) {
+    s.projects_step(ProjectEvent::UpdateProject(
+        id.into(),
+        ProjectUpdates {
+            client: ClientFields { is_git_repo: Some(true), symlink_dirs: Some(dirs.iter().map(|d| (*d).to_owned()).collect()), ..ClientFields::default() },
+            ..ProjectUpdates::default()
+        },
+    ));
+}
+
 fn desktop() -> Runtime<State> {
     let mut s = loaded();
     git_project(&mut s, "p-a", None);
@@ -347,5 +357,38 @@ fn the_active_projects_worktrees_are_relisted_on_switch_and_every_minute() {
         .map(|w| w.branch)
         .collect();
     assert_eq!(branches, ["feat/made-elsewhere"]);
+}
+
+/// `useWorktreeReconciler`'s `ensureSymlinks`: a reconcile list also puts the project's
+/// `symlinkDirs` into each worktree, so one made with `git worktree add` gets them within the
+/// minute. Best-effort: a failed ensure only logs.
+#[test]
+fn a_reconcile_list_links_the_projects_symlink_dirs_into_its_worktrees() {
+    let mut s = loaded();
+    git_project_with_symlinks(&mut s, "p-a", &["node_modules", ".venv"]);
+    s.worktrees.sent.clear();
+    assert_eq!(s.worktree_reconcile_tick(10.0), Some(70.0));
+    let request = s.worktrees.list_reads["p-a"];
+    let tag = WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request };
+    s.worktree_replied(
+        tag,
+        Ok(json!([
+            {"name": "alpha", "branch": "main", "path": "/w/alpha"},
+            {"name": "made elsewhere", "branch": "feat/made-elsewhere", "path": "/w/alpha/.termul/worktrees/made-elsewhere"}
+        ])),
+    );
+    let links: Vec<Value> = s.worktrees.sent.iter().filter(|r| r.path == "/worktree/create-symlinks").filter_map(|r| r.body.clone()).collect();
+    assert_eq!(
+        links,
+        [json!({
+            "projectPath": "/w/alpha",
+            "worktreePath": "/w/alpha/.termul/worktrees/made-elsewhere",
+            "symlinkDirs": ["node_modules", ".venv"]
+        })],
+        "the project root is not a worktree and gets no links"
+    );
+
+    s.worktree_replied(WorktreeFetch::ReconcilerSymlinks, Err(HttpError::Network("down".into())));
+    assert!(s.toasts.visible().is_empty(), "a best-effort symlink failure does not toast");
 }
 

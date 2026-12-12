@@ -46,7 +46,7 @@ pub use label::label;
 pub use marker::{Marker, MarkerVariant};
 pub use marquee_text::marquee_text;
 pub use message::{Message, MessageAlign};
-pub use panel_styles::{Segmented, panel_field, panel_header, panel_icon_button, pressed_toggle, quiet_icon_button};
+pub use panel_styles::{Segmented, panel_field, panel_header, panel_icon_button, panel_icon_toggle, pressed_toggle, quiet_icon_button};
 pub use resizable::{ResizableDirection, resizable_handle};
 pub use scroll_area::scroll_area;
 pub use separator::{Orientation, separator};
