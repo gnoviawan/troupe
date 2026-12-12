@@ -73,6 +73,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "devices.approve" => handle_devices_approve(id, &req.payload, env).await,
         "devices.reject" => handle_devices_reject(id, &req.payload, env).await,
         "devices.set_access" => handle_devices_set_access(id, &req.payload, env).await,
+        "devices.request_changes" => handle_devices_request_changes(id, &req.payload, env).await,
         "connect.status" => handle_connect_status(id, env).await,
         "connect.link" => handle_connect_link(id, &req.payload, env).await,
         "connect.unlink" => handle_connect_unlink(id, env).await,

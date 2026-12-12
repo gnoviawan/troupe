@@ -891,5 +891,10 @@
     "payload": {
       "deviceId": "device-pending"
     }
+  },
+  "devices.request_changes": {
+    "id": "req-devices-request-changes",
+    "type": "devices.request_changes",
+    "payload": {}
   }
 }

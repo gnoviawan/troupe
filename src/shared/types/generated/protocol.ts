@@ -339,9 +339,20 @@ export type DeviceAuthenticatePayload = {
 }
 
 export type DeviceAuthenticateReply = {
-  /** The six-digit human comparison code when enrollment is pending approval. */
+  /**
+   * The six-digit human comparison code when enrollment is pending approval,
+   * or, with `changes_requested`, when an approved view-only device waits for
+   * the owner to let it make changes.
+   */
   approvalCode?: string
   capabilities: DeviceAuthCapabilities
+  /**
+   * This device is approved view-only and its request to make changes is
+   * waiting for the owner. The reply that created or renewed the request
+   * carries its code in `approval_code`; a later sign-in gets a fresh code
+   * from `devices.request_changes`.
+   */
+  changesRequested?: boolean
   /**
    * The device credential, present only in the enrollment reply after a
    * pairing-code redemption (including its same-key lost-reply recovery).
@@ -378,6 +389,13 @@ export type DevicePairedEvent = {
 export type DevicePublic = {
   access: DeviceAccess
   approval: DeviceApproval
+  /**
+   * An approved view-only device that signed in through Troupe Connect and
+   * asks to make changes. The owner approves it with `devices.approve` and
+   * the six-digit code shown on the device, or declines it with
+   * `devices.reject`, which keeps the device view-only.
+   */
+  changesRequested?: boolean
   compat?: boolean
   firstSeen: number
   id: string
@@ -419,6 +437,23 @@ export type DevicesRejectPayload = {
 export type DevicesRejectReply = {
   deviceId: string
   rejected: true
+}
+
+/**
+ * `devices.request_changes` request payload: no fields. An approved view-only
+ * device that signed in through Troupe Connect asks the owner to let it make
+ * changes.
+ */
+export type DevicesRequestChangesPayload = Record<string, never>
+
+/**
+ * `devices.request_changes` reply payload. `approval_code` is the six-digit
+ * human comparison code the device shows; it replaces any earlier code for
+ * the same request and is not an authentication secret.
+ */
+export type DevicesRequestChangesReply = {
+  approvalCode: string
+  deviceId: string
 }
 
 /** `devices.revoke` request payload. */
@@ -1618,6 +1653,7 @@ export type WsRequestType =
   | 'devices.approve'
   | 'devices.reject'
   | 'devices.set_access'
+  | 'devices.request_changes'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1768,6 +1804,7 @@ export const WsRequestTypeValues = [
   'devices.approve',
   'devices.reject',
   'devices.set_access',
+  'devices.request_changes',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',
