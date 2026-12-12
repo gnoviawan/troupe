@@ -443,7 +443,7 @@ impl State {
         let mut badges = BTreeMap::new();
         let mut not_set_up = BTreeSet::new();
         for tab in &projection.all_tabs {
-            if let Some(badge) = sel::badge_of(tab, &ctx.configs, ctx.current.as_deref(), None, &BTreeSet::new()) {
+            if let Some(badge) = sel::badge_of(tab, &ctx.configs, ctx.current.as_deref(), self.composer.selector.installing.as_ref().map(|i| i.config_id.as_str()), &BTreeSet::new()) {
                 badges.insert(tab.config_id.clone(), badge.to_owned());
             }
             if sel::agent_group(tab, &ctx.configs, ctx.current.as_deref()) == AgentGroup::Setup {

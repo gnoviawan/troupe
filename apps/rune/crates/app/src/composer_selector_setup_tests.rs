@@ -57,7 +57,6 @@ fn install_sends_the_host_install_and_shows_installing() {
     let (mut s, host) = with_install_required();
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
-    s.selector_act(&host, SelectorAct::SelectTab(AGY.into()), &mut tx);
     s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
 
     let installs = install_calls(&s);
@@ -65,13 +64,9 @@ fn install_sends_the_host_install_and_shows_installing() {
     assert_eq!(installs[0].1, json!({ "agentId": "agy-test" }));
     assert_eq!(s.composer.selector.installing.as_ref().map(|i| i.config_id.as_str()), Some(AGY));
 
-    // The panel shows the tab as installing.
-    let ctx = s.selector_ctx(&host);
-    let projection = s.selector_projection(&host, &ctx, false);
-    match projection.view {
-        model::selector::PanelView::Install { installing, .. } => assert!(installing, "the install view shows Installing…"),
-        other => panic!("the tab shows its install view, got {other:?}"),
-    }
+    // The agent's tab reads "Installing…" while it runs.
+    let spec = s.selector_spec(&host, ui::composer::view::Place::Start).expect("the selector draws");
+    assert_eq!(spec.badges.get(AGY).map(String::as_str), Some("Installing…"));
 
     // A second press while it runs sends nothing more.
     s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
