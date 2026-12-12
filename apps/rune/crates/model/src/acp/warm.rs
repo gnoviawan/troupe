@@ -299,6 +299,7 @@ impl State {
             fx.push(Effect::Toast {
                 level: "error".into(),
                 message: js::string_of(classified.get("detail")),
+                detail: None,
             });
         }
         self.prepare_chat_errors
@@ -427,6 +428,7 @@ impl State {
         fx.push(Effect::Toast {
             level: "error".into(),
             message: "Chat history will not be saved for this session".into(),
+            detail: None,
         });
         self.book.ephemeral_sessions.insert(session_id.to_owned());
     }

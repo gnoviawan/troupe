@@ -391,6 +391,7 @@ impl State {
             fx.push(Effect::Toast {
                 level: "warning".into(),
                 message: "Could not save the switch marker".into(),
+                detail: None,
             });
             fx.push(Effect::warn(
                 FAILURE,

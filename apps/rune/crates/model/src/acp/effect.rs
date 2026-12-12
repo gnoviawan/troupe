@@ -220,7 +220,13 @@ pub enum Effect {
     /// Save the remembered auth method per config.
     PersistAuthMethods { methods: BTreeMap<String, String> },
     /// Show a toast; `level` is `error`, `warning` or `success`.
-    Toast { level: String, message: String },
+    Toast {
+        level: String,
+        message: String,
+        /// The line under the message (`toast`'s `description`), when the toast has one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
     /// Ask the browser policy views to re-read: a hint may have been lost.
     RequestBrowserPolicyResync,
     /// Hand a `browser_policy_changed` hint to the policy views.

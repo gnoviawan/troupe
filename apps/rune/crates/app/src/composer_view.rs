@@ -161,11 +161,13 @@ fn morph_id(project_id: &str) -> String {
 /// is `Phone` in the phone workspace, so `+` opens the Add to chat sheet.
 pub fn chat_dock(s: &State, t: &'static Tokens, session_id: &str, place: Place) -> El {
     let host = Host::Chat(session_id.to_owned());
+    // React's `CHAT_GUTTER_X`: 12 points below the 400-point pane breakpoint, 20 at or above it.
+    let gutter = if place == Place::Phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
     col()
         .key(format!("composer-dock-{session_id}"))
         .w_full()
         .items_center()
-        .px(if place == Place::Phone { 16.0 } else { 20.0 })
+        .px(gutter)
         .pt(12.0)
         .pb(24.0)
         .child(

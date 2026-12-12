@@ -235,6 +235,7 @@ impl State {
                     fx.push(Effect::Toast {
                         level: "warning".into(),
                         message: MCP_SKIPPED.into(),
+                        detail: Some(format!("{} require HTTP or SSE support from this agent.", skipped.join(", "))),
                     });
                 }
                 servers

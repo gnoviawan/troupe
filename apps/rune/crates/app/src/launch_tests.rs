@@ -104,8 +104,8 @@ fn spawned_taking_http(http: bool) -> Value {
     json!({ "agentId": "agent-9", "capabilities": { "mcpCapabilities": { "http": http } } })
 }
 
-fn toasts(s: &State) -> Vec<(String, Option<String>)> {
-    s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect()
+fn toasts(s: &State) -> Vec<(ui::overlay::ToastKind, String, Option<String>)> {
+    s.toasts.visible().iter().map(|t| (t.kind, t.title.clone(), t.description.clone())).collect()
 }
 
 #[test]
@@ -115,7 +115,11 @@ fn a_launched_chat_warns_when_its_agent_cannot_take_an_http_server() {
     assert_eq!(create_payload(&s)["mcpServers"], github(), "Context7 stays behind");
     assert_eq!(
         toasts(&s),
-        vec![("Some MCP servers were skipped".to_owned(), Some("Context7 require HTTP or SSE support from this agent.".to_owned()))]
+        vec![(
+            ui::overlay::ToastKind::Warning,
+            "Some MCP servers were skipped".to_owned(),
+            Some("Context7 require HTTP or SSE support from this agent.".to_owned())
+        )]
     );
 }
 
@@ -125,7 +129,40 @@ fn a_quick_chat_warns_when_its_agent_cannot_take_an_http_server() {
     launch_replying(&mut s, QUICK, spawned_taking_http(false));
     assert_eq!(
         toasts(&s),
-        vec![("Some MCP servers were skipped".to_owned(), Some("Context7 require HTTP or SSE support from this agent.".to_owned()))]
+        vec![(
+            ui::overlay::ToastKind::Warning,
+            "Some MCP servers were skipped".to_owned(),
+            Some("Context7 require HTTP or SSE support from this agent.".to_owned())
+        )]
+    );
+}
+
+/// The warm prepare's `createSession` is the other path that picks the registry's servers: its
+/// toast carries React's description too (`session.ts`'s `toast.warning(... description)`).
+#[test]
+fn a_warm_prepare_names_the_skipped_servers_in_the_toast_description() {
+    let mut s = ready_with_http();
+    s.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
+    s.launcher_warm();
+    let call = s
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::SpawnAgent, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("the launcher's agent starts");
+    s.apply(Output::Reply { call, result: Ok(Some(json!({ "agentId": "agent-9", "capabilities": {} }))) });
+    assert_eq!(
+        toasts(&s),
+        vec![(
+            ui::overlay::ToastKind::Warning,
+            "Some MCP servers were skipped".to_owned(),
+            Some("Context7 require HTTP or SSE support from this agent.".to_owned())
+        )],
+        "the warm prepare says which servers it left behind"
     );
 }
 
@@ -135,7 +172,7 @@ fn a_launched_chat_whose_agent_takes_every_server_warns_of_none() {
     launch_replying(&mut s, "p-a", spawned_taking_http(true));
     let names: Vec<Value> = create_payload(&s)["mcpServers"].as_array().expect("servers").iter().map(|server| server["name"].clone()).collect();
     assert_eq!(names, vec![json!("GitHub"), json!("Context7")]);
-    assert_eq!(toasts(&s), Vec::<(String, Option<String>)>::new());
+    assert_eq!(toasts(&s), Vec::<(ui::overlay::ToastKind, String, Option<String>)>::new());
 }
 
 #[test]

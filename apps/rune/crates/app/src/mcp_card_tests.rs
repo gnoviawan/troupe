@@ -1,4 +1,5 @@
 use client::ws::{Command, Output};
+use model::settings::mcp::KEY;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{SessionSubscribeReply, WsError, WsEvent, WsEventType, WsRequestType};
@@ -172,4 +173,97 @@ fn a_request_raised_while_away_shows_on_resubscribe() {
     rt.frame(0.2);
     assert!(present(&rt, "mcp-install-card-inst-1"));
     assert!(!rt.state.chat.acp.pending_mcp_installs.contains_key("other"), "another chat's request stays out");
+}
+
+fn registry_reads(s: &State) -> Vec<u64> {
+    s.sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == KEY => Some(*call),
+            _ => None,
+        })
+        .collect()
+}
+
+fn posted(rt: &Runtime<State>, path: &str) -> Vec<Value> {
+    rt.state.mcp_ui.posted.iter().filter(|(p, _)| p == path).map(|(_, b)| b.clone()).collect()
+}
+
+/// The install's own result: installed, OAuth, naming the server this client has not listed yet.
+fn installed_card() -> Value {
+    request(json!({ "result": { "outcome": "installed", "name": "weather", "serverId": "srv-1", "oauth": true } }))
+}
+
+fn installed_server() -> Value {
+    json!({ "id": "srv-1", "type": "http", "name": "weather", "url": "https://weather.example.test/mcp", "headers": [], "enabled": true })
+}
+
+fn registry_answer(list: Value) -> Value {
+    json!({ "value": { "_version": 1, "data": list }, "revision": 2 })
+}
+
+#[test]
+fn a_sign_in_rereads_the_registry_after_the_read_in_flight_then_connects() {
+    let mut rt = chat();
+    deliver(&mut rt, WsEventType::McpInstallRequest, installed_card());
+    // The installed server is not listed yet and another read is already in flight.
+    rt.update_if(|s, _| {
+        s.chat.acp.mcp_servers.clear();
+        s.chat.acp.mcp_servers_loaded = true;
+        s.chat.acp.mcp_read_pending = true;
+        true
+    });
+    let reads = registry_reads(&rt.state).len();
+    tap(&mut rt, "mcp-install-sign-in-inst-1");
+    assert_eq!(registry_reads(&rt.state).len(), reads, "the ask waits for the read in flight");
+    assert!(posted(&rt, "/mcp-servers/oauth/start").is_empty(), "nothing connects yet");
+    assert!(rt.state.toasts.visible().is_empty(), "and no 'not found' toast while the re-read runs");
+
+    // The read in flight answers without the server: the re-read it held runs now.
+    rt.update_if(|s, _| {
+        s.mcp_loaded(model::acp::Effect::LoadMcpServers { reload: false }, Ok(Some(registry_answer(json!([])))));
+        true
+    });
+    rt.frame(0.2);
+    assert_eq!(registry_reads(&rt.state).len(), reads + 1, "the re-read runs after the read in flight");
+    assert!(posted(&rt, "/mcp-servers/oauth/start").is_empty(), "the sign-in waits for the re-read");
+
+    // The re-read lists the server: the card connects.
+    let call = *registry_reads(&rt.state).last().expect("the re-read");
+    rt.update_if(move |s, _| {
+        s.apply(Output::Reply { call, result: Ok(Some(registry_answer(json!([installed_server()])))) });
+        true
+    });
+    rt.frame(0.2);
+    assert_eq!(
+        posted(&rt, "/mcp-servers/oauth/start"),
+        vec![json!({ "projectId": "p-a", "serverUrl": "https://weather.example.test/mcp" })],
+        "the sign-in connects once the registry lists the installed server"
+    );
+}
+
+#[test]
+fn a_sign_in_that_still_finds_no_server_says_so_after_the_reread() {
+    let mut rt = chat();
+    deliver(&mut rt, WsEventType::McpInstallRequest, installed_card());
+    rt.update_if(|s, _| {
+        s.chat.acp.mcp_servers.clear();
+        s.chat.acp.mcp_servers_loaded = true;
+        s.chat.acp.mcp_read_pending = false;
+        true
+    });
+    tap(&mut rt, "mcp-install-sign-in-inst-1");
+    let call = *registry_reads(&rt.state).last().expect("the card reads the registry");
+    rt.update_if(move |s, _| {
+        s.apply(Output::Reply { call, result: Ok(Some(registry_answer(json!([])))) });
+        true
+    });
+    rt.frame(0.2);
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(
+        toasts.contains(&"Could not find the installed server yet. Open Settings to connect.".to_owned()),
+        "{toasts:?}"
+    );
+    assert!(posted(&rt, "/mcp-servers/oauth/start").is_empty(), "nothing connects");
 }

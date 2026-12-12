@@ -184,6 +184,49 @@ fn removing_a_picked_file_never_deletes_it() {
 }
 
 #[test]
+fn a_picker_answer_for_a_closed_chat_never_recreates_its_draft() {
+    let dir = Scratch::new("closed-pick");
+    let (mut s, host) = chat(true, true);
+    // The native dialog held focus while the chat closed: its mounted draft is gone.
+    s.draft_mut(&host).edit.insert("draft");
+    s.composer.drafts.remove(&host);
+    let path = dir.file("main.rs", b"fn main() {}");
+    let mut tx = rune::Tx::default();
+    s.picker_answered(&host, Ok(Some(path)), true, &mut tx);
+    assert!(s.draft(&host).is_none(), "a late pick does not recreate the draft");
+    assert!(!s.composer.drafts.contains_key(&host), "no stale entry is inserted");
+    assert_eq!(tx.focused(), None, "and nothing takes focus");
+}
+
+#[test]
+fn a_picker_answer_reaches_a_shown_composer_with_no_draft_yet() {
+    let dir = Scratch::new("fresh-pick");
+    let (mut s, host) = chat(true, true);
+    s.composer.attach.shown.borrow_mut().push(host.clone());
+    let path = dir.file("main.rs", b"fn main() {}");
+    s.picker_answered(&host, Ok(Some(path)), false, &mut rune::Tx::default());
+    assert_eq!(staged(&s, &host).len(), 1, "an untouched composer on screen takes the pick");
+}
+
+#[test]
+fn a_picker_answer_follows_the_chat_that_replaced_it() {
+    let dir = Scratch::new("replaced-pick");
+    let (mut s, old) = chat(true, true);
+    s.install_new_chat("chat-2", "agent-1");
+    let new = Host::Chat("chat-2".into());
+    s.composer.replaced.insert("chat-1".into(), "chat-2".into());
+    // The replacement's composer is mounted; the closed chat's stale entry must not take it.
+    s.draft_mut(&new);
+    s.draft_mut(&old).edit.insert("stale");
+    let path = dir.file("main.rs", b"fn main() {}");
+    let mut tx = rune::Tx::default();
+    s.picker_answered(&old, Ok(Some(path)), true, &mut tx);
+    assert_eq!(staged(&s, &new).len(), 1, "the file lands in the chat that replaced it");
+    assert!(s.draft(&old).is_some_and(|d| d.attachments.is_empty()), "the closed chat's draft takes nothing");
+    assert_eq!(tx.focused().as_deref(), Some("composer-chat-chat-2-field"), "focus follows the replacement");
+}
+
+#[test]
 fn files_read_by_bytes_follow_add_files_and_toast_each_refusal_once() {
     let (mut s, host) = chat(true, true);
     let file = |name: &str, mime: Option<&str>, size: usize| ReadFile { name: name.into(), mime: mime.map(str::to_owned), size, bytes: vec![b'a'; size.min(16)] };
