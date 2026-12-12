@@ -14,6 +14,7 @@ use theme::Tokens;
 use ui::type_::sans;
 
 use crate::State;
+use crate::keys::Dispatch;
 use crate::sync::{Pending, Shared};
 
 pub const KEY: &str = "command-palette";
@@ -323,7 +324,9 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
                 s.palette.set_lit(index);
             }
         })
-        .on_press(move |s: &mut State| s.run_command(&run_id));
+        .on_press(move |s: &mut State| {
+            s.run_command(&run_id);
+        });
     if lit {
         e = e.fill(c.foreground.alpha(0.06));
     }
@@ -365,7 +368,9 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
                 s.palette.set_lit(index);
             }
         })
-        .on_press(move |s: &mut State| s.run_command(&run_id));
+        .on_press(move |s: &mut State| {
+            s.run_command(&run_id);
+        });
     if lit {
         e = e.fill(c.foreground.alpha(0.06));
     }
@@ -516,12 +521,12 @@ impl State {
     }
 
     /// `executeCommand`: remember it, close the palette, then run it.
-    pub(crate) fn run_command(&mut self, id: &str) {
+    pub(crate) fn run_command(&mut self, id: &str) -> Dispatch {
         if let Some(chat) = id.strip_prefix(CHAT).or_else(|| id.strip_prefix(QUICK_CHAT)) {
             log::info!("[palette] open chat {chat}");
             self.close(KEY);
             self.open_chat(chat);
-            return;
+            return Dispatch::Handled;
         }
         log::info!("[palette] run {id}");
         self.palette.lists.step(Event::AddRecentCommand(id.to_owned()));
@@ -534,7 +539,7 @@ impl State {
             // The page is leaving. Closing the palette pops its history entry, and that
             // traversal would cancel the navigation.
             self.switch_to_classic();
-            return;
+            return Dispatch::Handled;
         }
         self.close(KEY);
         let later = |s: &mut State, what: &str| s.toast_later(what);
@@ -559,9 +564,11 @@ impl State {
                 } else if !self.run_launch_command(id) {
                     let label = rows(self, self.palette.phone).into_iter().find(|r| r.id == id).map(|r| r.label);
                     later(self, &label.unwrap_or_else(|| id.to_owned()));
+                    return Dispatch::Unhandled;
                 }
             }
         }
+        Dispatch::Handled
     }
 
     /// The pin on a row: toggles it in the shared pinned list.

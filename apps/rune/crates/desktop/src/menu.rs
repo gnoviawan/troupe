@@ -50,12 +50,20 @@ fn run(action: Action, s: &mut State, tx: &mut Tx) {
     log::info!("[menu] {action:?}");
     match action {
         Action::Reload => troupe_app::reload(s),
-        Action::ActualSize => s.fire("zoomReset", tx),
-        Action::ZoomIn => s.fire("zoomIn", tx),
-        Action::ZoomOut => s.fire("zoomOut", tx),
+        Action::ActualSize => {
+            s.fire("zoomReset", tx);
+        }
+        Action::ZoomIn => {
+            s.fire("zoomIn", tx);
+        }
+        Action::ZoomOut => {
+            s.fire("zoomOut", tx);
+        }
         Action::ToggleFullScreen => tx.toggle_full_screen(),
         Action::Maximize => tx.toggle_maximized(),
-        Action::CloseTab => s.fire("closeTab", tx),
+        Action::CloseTab => {
+            s.fire("closeTab", tx);
+        }
         Action::CheckForUpdates => s.updater_check(true),
         Action::RevealLogs => services::reveal_logs(s),
         Action::ExportLog => services::export_log(tx),
