@@ -17,7 +17,9 @@ fn view(_: &S, _: &mut rune::Cx<S>) -> rune::El {
 
 #[test]
 fn an_unchecked_task_box_draws_its_border_and_a_code_fence_keeps_its_syntax_colours() {
-    let rt = Runtime::new(S, view, (760.0, 600.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(S, view, (760.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
     let t = theme::tokens("termul", true);
     let elements = rt.elements();
     let boxes: Vec<&rune::ElementInfo> = elements.iter().filter(|e| e.role == "checkbox").collect();
