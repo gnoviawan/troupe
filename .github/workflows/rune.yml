@@ -1179,3 +1179,22 @@ jobs:
             spctl.txt
           if-no-files-found: warn
           retention-days: 7
+
+      # A macOS abort leaves its stack in a crash report; ReportCrash may write it a few
+      # seconds after the process dies.
+      - name: Collect crash reports (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          sleep 10
+          mkdir -p crash-reports
+          cp ~/Library/Logs/DiagnosticReports/troupe-rune*.ips crash-reports/ 2>/dev/null || true
+          ls -l crash-reports
+
+      - name: Upload crash reports (macOS)
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-smoke-crash-${{ matrix.target }}
+          path: crash-reports/
+          if-no-files-found: ignore
+          retention-days: 7

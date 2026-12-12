@@ -255,8 +255,57 @@ fn icon() -> TrayIcon {
     TrayIcon::rgba(SIZE, SIZE, pixels)
 }
 
+/// A value made once from a handle given earlier: `arm` keeps the handle, the first `fire`
+/// after it makes the value, and every other `fire` does nothing.
+pub(crate) struct Deferred<H, T> {
+    pending: Option<H>,
+    made: Option<T>,
+}
+
+impl<H, T> Deferred<H, T> {
+    pub(crate) const fn new() -> Self {
+        Self { pending: None, made: None }
+    }
+
+    pub(crate) fn arm(&mut self, handle: H) {
+        self.pending = Some(handle);
+    }
+
+    /// Makes the value from the armed handle; false when unarmed or already fired.
+    pub(crate) fn fire(&mut self, make: impl FnOnce(H) -> Option<T>) -> bool {
+        let Some(handle) = self.pending.take() else { return false };
+        self.made = make(handle);
+        true
+    }
+}
+
+thread_local! {
+    /// The macOS tray, made on the main thread once AppKit has launched (`tray_on_ready`).
+    static DEFERRED_TRAY: std::cell::RefCell<Deferred<AppHandle<State>, Tray>> =
+        const { std::cell::RefCell::new(Deferred::new()) };
+}
+
+/// Makes the tray at the first ready window instead of now. A macOS status item made before
+/// NSApplication launches aborts the app on macOS 15 (`CGSConnectionByID`), so it waits for
+/// `on_ready`, which runs on the main thread after launch. Call from the main thread.
+pub fn defer_tray(handle: AppHandle<State>) {
+    DEFERRED_TRAY.with(|t| t.borrow_mut().arm(handle));
+}
+
+/// From `on_ready`: makes the deferred tray the first time, and nothing after that or when
+/// none was deferred (headless, Linux, Windows).
+pub fn tray_on_ready() {
+    let made = DEFERRED_TRAY.with(|t| {
+        let mut t = t.borrow_mut();
+        t.fire(tray) && t.made.is_some()
+    });
+    if made {
+        log::info!("[tray] made after launch");
+    }
+}
+
 /// The tray: a click or Show brings the window back, Quit ends the app and its server. None
-/// where the platform has no tray (macOS).
+/// when the platform refuses one (no tray host on Linux, for one).
 pub fn tray(handle: AppHandle<State>) -> Option<Tray> {
     let spec = TraySpec::new("troupe-rune", "Troupe", icon()).tooltip("Troupe").menu(vec![
         TrayItem::action("tray-show", "Show Troupe"),
@@ -277,6 +326,10 @@ pub fn tray(handle: AppHandle<State>) -> Option<Tray> {
     });
     tray.inspect_err(|e| log::warn!("[tray] none: {e}")).ok()
 }
+
+#[cfg(test)]
+#[path = "services_tray_tests.rs"]
+mod tray_tests;
 
 #[cfg(test)]
 mod notify_tests {

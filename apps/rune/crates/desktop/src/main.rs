@@ -99,7 +99,15 @@ fn main() {
     log::info!("[startup] server {:?} at {}", started.mode, launcher::redact_url(&started.config.base_url));
     let app = build(Launch { config: Some(started.config), route, hash, search: String::new(), device_security: Default::default() }, started.control.as_ref(), &paths);
     offer_last_crash(&app, &paths.log_dir, &log_file, startup.rotated);
-    let _tray = services::tray(app.handle());
+    // Linux and Windows run the tray on its own thread, so it can exist before the event loop.
+    // A macOS status item made before NSApplication launches aborts the app on macOS 15, so
+    // there the first ready window makes it (`services::tray_on_ready`).
+    let _tray = if cfg!(target_os = "macos") {
+        services::defer_tray(app.handle());
+        None
+    } else {
+        services::tray(app.handle())
+    };
     *CONTROL.lock().unwrap_or_else(|e| e.into_inner()) = started.control;
     // Rune ends the process right after the quit hooks, so the server stops in its last step.
     rune::fast_exit(stop_server);
@@ -166,6 +174,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
             w.show();
             w.focus();
             log::info!("[window] first frame ready; shown");
+            services::tray_on_ready();
         })
         .on_close(|_, _| window::save())
         .on_quit(|_, _| window::save())
