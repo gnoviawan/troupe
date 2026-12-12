@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::State;
 use crate::git::*;
-use crate::tests::{connected, projects_frame, read_reply};
+use crate::tests::{connected, projects_frame, read_reply, runtime_with};
 
 /// A live state on project alpha (`/w/alpha`), with the first refresh's calls answered.
 pub(crate) fn on_alpha() -> State {
@@ -828,4 +828,24 @@ fn a_branch_switch_in_a_worktree_relists_its_projects_worktrees() {
     s.git_switch_branch("/w/alpha".into(), "main".into());
     answer_all(&mut s, |p| if p == "/git/status" { json!([]) } else { host(p) });
     assert!(s.worktrees.sent.iter().all(|r| r.path != "/worktree/list"), "{:?}", s.worktrees.sent);
+}
+
+/// #2788 item 1c: React's branch-switch confirmation and stash dialog use sentence case.
+#[test]
+fn the_branch_switch_and_stash_dialogs_are_sentence_case() {
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.git_switch_branch("/w/alpha".into(), "main".into());
+    let rt = runtime_with(s, (1280.0, 800.0));
+    let says = |rt: &Runtime<State>, words: &str| {
+        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)) || e.label.as_deref() == Some(words))
+    };
+    assert!(says(&rt, "Uncommitted changes"), "the dialog title");
+    assert!(says(&rt, "Bring changes"), "the button and the note");
+
+    let mut s = on_alpha();
+    answer_all(&mut s, host);
+    s.overlays.open(STASH_DIALOG);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(says(&rt, "Stash changes"), "the stash dialog title");
 }

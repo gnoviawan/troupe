@@ -170,6 +170,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::GithubAccessibleRepo>(g);
     add::<ws::GithubReposReply>(g);
     add::<ws::ConnectLinkStatus>(g);
+    add::<ws::HttpInvokeRequest>(g);
+    add::<ws::HttpInvokeReply>(g);
     add::<terminal::WebTerminalRequestType>(g);
     add::<terminal::WebTerminalErrorCode>(g);
     add::<terminal::WebTerminalRequest>(g);

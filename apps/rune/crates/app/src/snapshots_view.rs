@@ -77,7 +77,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
             .fill(c.card)
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
             .child(title)
-            .child(camera_button(t, "Create New Snapshot", false))
+            .child(camera_button(t, "Create new snapshot", false))
     };
     let mut cards = col().key("snapshot-list").w_full().max_w(1024.0).gap(if phone { 12.0 } else { 16.0 });
     if list.is_empty() {
@@ -124,7 +124,7 @@ fn empty(t: &Tokens, phone: bool) -> El {
                 .color(c.muted_foreground)
                 .mb(16.0),
         )
-        .child(camera_button(t, "Create First Snapshot", phone))
+        .child(camera_button(t, "Create first snapshot", phone))
 }
 
 /// The terminal-ish thumbnail (`SnapshotThumbnail`): four bars whose colours follow the tag.
@@ -407,7 +407,7 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .single_line()
         .align_y(rune::Align::Center)
         .key("snapshot-name")
-        .label("Snapshot Name")
+        .label("Snapshot name")
         .placeholder("Pre-deployment state".to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
@@ -447,9 +447,9 @@ fn create(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .build(t)
         .key("create")
         .on_press(|s: &mut State| s.create_snapshot());
-    let modal = Modal::new(CREATE, "Create Snapshot")
+    let modal = Modal::new(CREATE, "Create snapshot")
         .width(480.0)
-        .child(col().w_full().child(caption(t, "Snapshot Name")).child(name))
+        .child(col().w_full().child(caption(t, "Snapshot name")).child(name))
         .child(col().w_full().child(caption(t, "Description (optional)")).child(description));
     footer(modal, phone, cancel, confirm)
         .open(true)

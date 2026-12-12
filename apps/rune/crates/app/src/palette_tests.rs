@@ -3,7 +3,7 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
-use super::{KEY, rows};
+use super::{KEY, glyph, rows};
 use crate::State;
 use crate::tests::{present, read_reply, runtime_at, tap};
 
@@ -325,4 +325,18 @@ fn the_phone_palette_searches_quick_chats_but_not_project_chats() {
     let shown = ids_shown(&rt);
     assert_eq!(shown.first().map(String::as_str), Some("Quick chats/quick-chat:q-1"), "{shown:?}");
     assert!(!shown.iter().any(|id| id.starts_with("Chats/")));
+}
+
+/// #2788 items 1a and 11: React's palette says "Report a bug" and "Launch agent", and its three
+/// agent commands wear the plain `Bot` glyph rather than the first agent's own icon.
+#[test]
+fn the_palette_agent_commands_use_sentence_case_and_the_bot_glyph() {
+    let rt = desktop();
+    let rows = rows(&rt.state, false);
+    let label = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.label.as_str());
+    assert_eq!(label("report-bug"), Some("Report a bug"));
+    assert_eq!(label("launch-agent"), Some("Launch agent"));
+    for id in ["new-chat", "new-quick-chat", "launch-agent"] {
+        assert_eq!(glyph(id).name, "Bot", "{id} wears the plain Bot glyph, as React's CommandPalette does");
+    }
 }

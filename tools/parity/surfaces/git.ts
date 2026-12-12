@@ -84,7 +84,7 @@ export const GIT: Surface[] = [
       step(
         'd-dialog',
         [click(label('feature/login', 'menuitem'))],
-        see('Uncommitted Changes', 'Bring Changes:')
+        see('Uncommitted changes', 'Bring changes:')
       )
     ]
   },
@@ -137,7 +137,7 @@ export const GIT: Surface[] = [
       step(
         'd-dialog',
         [click(label('Stash changes', 'menuitem'))],
-        see('Stash Changes', 'WIP on current branch...')
+        see('Stash changes', 'WIP on current branch...')
       )
     ]
   },

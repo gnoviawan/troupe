@@ -69,6 +69,8 @@ const ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS = 210_000
  * ensure of the same repository, plus checkout verification and registration.
  */
 const ENSURE_REPO_TIMEOUT_MS = 240_000
+/** Host `http.invoke` bound is 190 s (the 180 s git/worktree route deadline + margin). */
+const HTTP_INVOKE_TIMEOUT_MS = 200_000
 
 const FIXED_REQUEST_TIMEOUTS_MS: Partial<Record<WsRequestType, number>> = {
   install_acp_agent: INSTALL_TIMEOUT_MS,
@@ -81,6 +83,7 @@ const FIXED_REQUEST_TIMEOUTS_MS: Partial<Record<WsRequestType, number>> = {
   start_antigravity_account_login: AGENT_SPAWN_TIMEOUT_MS,
   check_antigravity_usage: ANTIGRAVITY_USAGE_CHECK_TIMEOUT_MS,
   'projects.ensure_repo': ENSURE_REPO_TIMEOUT_MS,
+  'http.invoke': HTTP_INVOKE_TIMEOUT_MS,
   authenticate: HANDSHAKE_TIMEOUT_MS
 }
 

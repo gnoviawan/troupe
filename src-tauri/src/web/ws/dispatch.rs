@@ -79,6 +79,13 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "connect.settings" => handle_connect_settings(id, &req.payload, env).await,
         "connect.github_repos" => handle_connect_github_repos(id, env).await,
         "projects.ensure_repo" => handle_ensure_github_repo(id, &req.payload, env).await,
+        // Served by the read loop (`relay::conn`), which knows the peer; a
+        // request reaching here came another way and has none.
+        "http.invoke" => WsReply::err_with_code(
+            id,
+            crate::web::router::http_bridge::UNAVAILABLE_CODE,
+            "http.invoke is served only on a /ws connection",
+        ),
         "subscribe" => handle_subscribe(id, &req.payload, relay, out_tx, subscribed_clients).await,
         "list_persisted_sessions" => {
             handle_list_persisted_sessions(id, relay, history_mode).await

@@ -222,7 +222,7 @@ export function CommandPalette({
               id: 'launch-agent',
               category: 'workspace' as const,
               icon: <Bot aria-hidden="true" size={16} />,
-              label: 'Launch Agent',
+              label: 'Launch agent',
               description: "Open a CLI agent's TUI in the active pane",
               keywords: ['agent', 'ai', 'claude', 'codex', 'gemini', 'cursor', 'opencode', 'cli'],
               execute: onLaunchAgent
@@ -370,7 +370,7 @@ export function CommandPalette({
               id: 'report-bug',
               category: 'tools' as const,
               icon: <Bug aria-hidden="true" size={16} />,
-              label: 'Report a Bug',
+              label: 'Report a bug',
               description: 'File a GitHub issue with diagnostics and screenshots',
               keywords: ['bug', 'report', 'issue', 'github', 'feedback', 'diagnostics'],
               execute: onReportBug

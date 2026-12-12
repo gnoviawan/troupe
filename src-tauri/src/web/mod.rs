@@ -417,14 +417,14 @@ pub async fn serve(
     }
 }
 
-/// Startup record of the experimental Rune web client setting.
+/// Startup record of the Rune web client setting.
 fn log_rune_web_client(client: &assets::rune::RuneClient) {
     let dir = match client {
         assets::rune::RuneClient::Off => return,
         assets::rune::RuneClient::Embedded => {
             info!(
                 target: "termul::web::rune",
-                "experimental Rune web client served at {} from the embedded bundle",
+                "Rune web client served at {} (and at / by default) from the embedded bundle",
                 assets::rune::MOUNT
             );
             return;
@@ -434,14 +434,15 @@ fn log_rune_web_client(client: &assets::rune::RuneClient) {
     if dir.join("index.html").is_file() {
         info!(
             target: "termul::web::rune",
-            "experimental Rune web client served at {} from {}",
+            "Rune web client served at {} (and at / by default) from {}",
             assets::rune::MOUNT,
             dir.display()
         );
     } else {
         warn!(
             target: "termul::web::rune",
-            "experimental Rune web client is on but {} has no index.html; {} will answer 404",
+            "Rune web client is on but {} has no index.html; {} will answer 404 and / stays on \
+             the classic client",
             dir.display(),
             assets::rune::MOUNT
         );
@@ -595,6 +596,7 @@ pub async fn serve_router(
     // Every change of a project's terminal set reaches its `terminals` watchers.
     crate::web::watch::attach_terminal_set_observer(&pty, &ws_relay);
     let socket_shutdown = connections.shutdown.clone();
+    let http_bridge = connections.clone();
     log_rune_web_client(&cfg.rune_client);
     let app = router::router(
         Arc::clone(&acp),
@@ -623,6 +625,8 @@ pub async fn serve_router(
         socket_shutdown.stop_token(),
         stream_cutoff::end_streams_on_stop,
     ));
+    // `http.invoke` replays workspace requests through this same router.
+    http_bridge.install_http_bridge(app.clone());
 
     // Stale device partitions are swept daily while this host serves; the
     // task stops with it (the desktop shared-live host starts and stops).
@@ -656,6 +660,7 @@ pub async fn serve_router(
         push_dispatcher.stop().await;
         // Also reached when the server errored rather than being stopped.
         socket_shutdown.begin();
+        http_bridge.clear_http_bridge();
         let stragglers = socket_shutdown.drain(SOCKET_DRAIN_BOUND).await;
         if stragglers > 0 {
             error!("ACP web server stopped with {stragglers} socket task(s) still running");

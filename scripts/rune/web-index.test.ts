@@ -255,6 +255,134 @@ describe('Rune web startup ordering', () => {
   })
 })
 
+describe('Rune web boot failure fallback', () => {
+  const { bootFallback, RUNE_BOOT_FALLBACK_URL } = new Function(
+    `${block('bootFallback')}\nreturn { bootFallback, RUNE_BOOT_FALLBACK_URL }`
+  )() as {
+    bootFallback: (options: {
+      start: () => Promise<unknown>
+      navigate: (url: string) => void
+      timeoutMs?: number
+      setTimer?: (callback: () => void, ms: number) => unknown
+      clearTimer?: (timer: unknown) => void
+      raf?: (callback: () => void) => void
+      isHidden?: () => boolean
+    }) => void
+    RUNE_BOOT_FALLBACK_URL: string
+  }
+  const FALLBACK_URL = '/?ui=react&fallback=1'
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  test('the fallback is the session-only React choice', () => {
+    expect(RUNE_BOOT_FALLBACK_URL).toBe(FALLBACK_URL)
+  })
+
+  test('a wasm that throws sends the browser to the classic client', async () => {
+    const visited: string[] = []
+    bootFallback({
+      start: () => Promise.reject(new Error('wasm init failed')),
+      navigate: (url) => visited.push(url)
+    })
+    await settle()
+    expect(visited).toEqual([FALLBACK_URL])
+  })
+
+  test('a slow wasm download does not start the first-frame watchdog', async () => {
+    const visited: string[] = []
+    const timers: Array<{ callback: () => void; ms: number }> = []
+    let finishDownload: () => void = () => {}
+    bootFallback({
+      start: () =>
+        new Promise<void>((resolve) => {
+          finishDownload = resolve
+        }),
+      navigate: (url) => visited.push(url),
+      setTimer: (callback, ms) => {
+        timers.push({ callback, ms })
+        return timers.length
+      },
+      clearTimer: () => {},
+      raf: () => {},
+      isHidden: () => false
+    })
+    await settle()
+    expect(timers).toEqual([])
+    finishDownload()
+    await settle()
+    expect(timers.map((timer) => timer.ms)).toEqual([15000])
+    expect(visited).toEqual([])
+  })
+
+  test('no first frame within 15 s sends the browser to the classic client', async () => {
+    const visited: string[] = []
+    const timers: Array<{ callback: () => void; ms: number }> = []
+    bootFallback({
+      start: () => Promise.resolve(),
+      navigate: (url) => visited.push(url),
+      setTimer: (callback, ms) => {
+        timers.push({ callback, ms })
+        return timers.length
+      },
+      clearTimer: () => {},
+      raf: () => {}, // never paints
+      isHidden: () => false
+    })
+    await settle()
+    expect(timers).toHaveLength(1)
+    expect(timers[0]!.ms).toBe(15000)
+    expect(visited).toEqual([])
+    timers[0]!.callback()
+    expect(visited).toEqual([FALLBACK_URL])
+  })
+
+  test('a frame after start clears the watchdog', async () => {
+    const visited: string[] = []
+    const frames: Array<() => void> = []
+    let cleared = 0
+    bootFallback({
+      start: () => Promise.resolve(),
+      navigate: (url) => visited.push(url),
+      setTimer: () => 1,
+      clearTimer: () => {
+        cleared += 1
+      },
+      raf: (callback) => frames.push(callback),
+      isHidden: () => false
+    })
+    await settle()
+    expect(frames).toHaveLength(1)
+    frames.shift()!() // the first frame schedules the second
+    expect(frames).toHaveLength(1)
+    frames.shift()!()
+    expect(cleared).toBe(1)
+    expect(visited).toEqual([])
+  })
+
+  test('a hidden tab re-arms the watchdog instead of falling back', async () => {
+    const visited: string[] = []
+    const timers: Array<() => void> = []
+    let hidden = true
+    bootFallback({
+      start: () => Promise.resolve(),
+      navigate: (url) => visited.push(url),
+      setTimer: (callback) => {
+        timers.push(callback)
+        return timers.length
+      },
+      clearTimer: () => {},
+      raf: () => {},
+      isHidden: () => hidden
+    })
+    await settle()
+    timers.shift()!() // hidden: re-arm
+    expect(visited).toEqual([])
+    expect(timers).toHaveLength(1)
+    hidden = false
+    timers.shift()!() // visible with no frame: fall back
+    expect(visited).toEqual([FALLBACK_URL])
+  })
+})
+
 /** Minimal in-memory IndexedDB fake supporting `troupe-remote-v1` v3 stores and fault injection. */
 function makeFakeIndexedDb(
   options: { failWrite?: Error; quotaOnce?: boolean; existingVersion?: number } = {}

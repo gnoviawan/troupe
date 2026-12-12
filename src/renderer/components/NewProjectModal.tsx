@@ -105,7 +105,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
 
   // Platform-specific fallback shell
   const fallbackShell = navigator.platform.startsWith('Win') ? 'powershell' : 'bash'
-  // Fetch available shells on mount (feeds the Advanced Default Terminal select).
+  // Fetch available shells on mount (feeds the Advanced Default terminal select).
   useEffect(() => {
     const fetchShells = async () => {
       try {
@@ -549,7 +549,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
                 <CollapsibleContent className="space-y-4 pt-3">
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      Project Template
+                      Project template
                     </label>
                     <div className="relative">
                       <select
@@ -623,7 +623,7 @@ export function NewProjectModal({ isOpen, onClose, onCreateProject }: NewProject
 
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      Default Terminal
+                      Default terminal
                     </label>
                     {shellsLoading ? (
                       <Skeleton className="w-full h-9 rounded" />

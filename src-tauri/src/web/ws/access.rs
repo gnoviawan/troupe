@@ -43,6 +43,12 @@ impl ConnectionAccess {
         }
     }
 
+    /// The connection's effective peer and whether its upgrade carried a
+    /// proxy header: what an `http.invoke` replay presents to the router.
+    pub(super) fn bridge_peer(&self) -> (std::net::SocketAddr, bool) {
+        (self.policy.peer, self.policy.proxied)
+    }
+
     pub(super) fn carrier(&self) -> Carrier {
         self.policy.carrier
     }

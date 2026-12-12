@@ -412,4 +412,16 @@ fn the_custom_agent_dialog_labels_its_json_field_and_keeps_its_footnote_inside()
         note.rect
     );
     assert!(note.rect[3] > 20.0, "it wraps onto more than one line: {:?}", note.rect);
+    // React's `<ClipboardPaste className="mr-1 inline-block" />` sits on the hint's first line,
+    // not centred against the wrapped block.
+    let icon = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("note-icon"))
+        .expect("the paste glyph");
+    assert!(
+        icon.rect[1] + icon.rect[3] <= note.rect[1] + 16.0,
+        "the paste glyph sits at the start of the first line (glyph {:?}, hint {:?})",
+        icon.rect,
+        note.rect
+    );
 }

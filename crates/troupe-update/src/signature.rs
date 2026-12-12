@@ -1,10 +1,14 @@
 //! Minisign verification with the updater key: the key and signature texts are the base64
 //! wrapped `minisign.pub` / `.sig` files `tauri signer` writes.
 
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
 use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use minisign_verify::{PublicKey, Signature};
+use minisign_verify::{Error as MinisignError, PublicKey, Signature};
 
 /// Parse the base64-wrapped minisign pubkey text into a verifiable `PublicKey`.
 /// `outer_b64` decodes to the `minisign.pub` file text (untrusted comment line
@@ -50,4 +54,38 @@ pub fn verify_signature(binary: &[u8], signature_text: &str, public_key: &Public
     public_key
         .verify(binary, &signature, true)
         .map_err(|e| anyhow!("signature verification failed: {e}"))
+}
+
+/// Verify a minisign signature over the file at `path`, for an archive too large to keep in
+/// memory. A prehashed signature is checked by hashing the file as it streams; a legacy
+/// signature has to be checked against the whole file, so only then is it read into memory.
+pub fn verify_signature_file(
+    path: &Path,
+    signature_text: &str,
+    public_key: &PublicKey,
+) -> Result<()> {
+    let signature = decode_signature(signature_text)?;
+    match public_key.verify_stream(&signature) {
+        Ok(mut verifier) => {
+            let mut file = File::open(path).context("cannot read the archive")?;
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let n = file.read(&mut buf).context("cannot read the archive")?;
+                if n == 0 {
+                    break;
+                }
+                verifier.update(&buf[..n]);
+            }
+            verifier
+                .finalize()
+                .map_err(|e| anyhow!("signature verification failed: {e}"))
+        }
+        Err(MinisignError::UnsupportedLegacyMode) => {
+            let bytes = std::fs::read(path).context("cannot read the archive")?;
+            public_key
+                .verify(&bytes, &signature, true)
+                .map_err(|e| anyhow!("signature verification failed: {e}"))
+        }
+        Err(e) => Err(anyhow!("signature verification failed: {e}")),
+    }
 }

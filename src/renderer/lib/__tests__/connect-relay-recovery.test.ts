@@ -20,6 +20,9 @@ vi.mock('../device-credential', async (importOriginal) => ({
   signDeviceChallenge: vi.fn(async () => 'signature')
 }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
+// A transport without a socket call: these cover the plaintext gate alone
+// (`connect-e2ee-socket-http.test.ts` covers workspace HTTP over the socket).
+vi.mock('../acp-transport', () => ({ getAcpTransport: () => ({}) }))
 vi.mock('@/lib/web-auth-gate', () => ({
   flagDeviceAuthenticated: vi.fn(),
   flagDeviceWaiting: vi.fn(),

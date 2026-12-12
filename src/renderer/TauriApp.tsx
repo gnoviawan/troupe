@@ -55,6 +55,7 @@ import { useProjectIcon } from './hooks/use-project-icon'
 import { useProjectRegistry } from './hooks/use-project-registry'
 import { useRemoteProjects } from './hooks/use-remote-projects'
 import { useRenameNotice } from './hooks/use-rename-notice'
+import { useRuneBootFallbackNotice } from './hooks/use-rune-boot-fallback-notice'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useSSHSessionEvents } from './hooks/use-ssh-session-events'
@@ -116,6 +117,7 @@ function AppEffects(): null {
   // Desktop classic window only: the first start after install/upgrade fetches
   // Rune in the background and offers "Restart into Rune" once it is ready.
   useRuneReadyToast()
+  useRuneBootFallbackNotice()
   useVisibilityState()
   useTerminalExitNotification()
   useTerminalIdleNotification()

@@ -117,8 +117,12 @@ async fn get_with_cookie(app: Router, uri: &str, cookie: &str) -> Reply {
 }
 
 fn assert_redirects_to_mount(reply: &Reply, what: &str) {
+    assert_redirects_to(reply, "/rune/", what);
+}
+
+fn assert_redirects_to(reply: &Reply, location: &str, what: &str) {
     assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{what}");
-    assert_eq!(reply.location.as_deref(), Some("/rune/"), "{what}");
+    assert_eq!(reply.location.as_deref(), Some(location), "{what}");
     assert_eq!(reply.cache_control.as_deref(), Some("no-store"), "{what}");
 }
 
@@ -324,17 +328,29 @@ fn the_off_switch_wins_over_every_bundle() {
 }
 
 #[tokio::test]
-async fn off_switch_serves_404_and_react_to_a_cookie_holder() {
+async fn off_switch_serves_404_and_react_everywhere() {
     let f = fixture();
     let off = resolve_with(true, Some(f.rune.clone()), true);
     let off_app = || layer(react_router(&f.react), off.clone());
     let reply = get(off_app(), "/rune/").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
-    let reply = get_with_cookie(off_app(), "/", "troupe_ui=rune").await;
-    assert_react(&reply, "cookie holder with the client off");
+    // Off means React is the only client, whatever the cookie says.
+    for cookie in [None, Some("troupe_ui=rune"), Some("troupe_ui=react")] {
+        let reply = match cookie {
+            Some(cookie) => get_with_cookie(off_app(), "/", cookie).await,
+            None => get(off_app(), "/").await,
+        };
+        assert_react(&reply, cookie.unwrap_or("no cookie"));
+        assert_eq!(reply.set_cookie, None, "{cookie:?}");
+    }
     let reply = get(off_app(), "/?ui=rune").await;
     assert_react(&reply, "?ui=rune with the client off");
     assert_eq!(reply.set_cookie, None);
+    // The explicit React choice is still remembered, so it holds if the
+    // client comes back.
+    let reply = get(off_app(), "/?ui=react").await;
+    assert_react(&reply, "?ui=react with the client off");
+    assert!(reply.set_cookie.is_some());
 }
 
 /// Without the `rune-web` feature nothing is embedded: a server with no
@@ -348,6 +364,8 @@ async fn without_the_feature_rune_is_404_and_ui_rune_serves_react() {
     let f = fixture();
     let reply = get(layer(react_router(&f.react), client.clone()), "/rune/").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let reply = get(layer(react_router(&f.react), client.clone()), "/").await;
+    assert_react(&reply, "no cookie without the feature");
     let reply = get(layer(react_router(&f.react), client.clone()), "/?ui=rune").await;
     assert_react(&reply, "?ui=rune without the feature");
     let reply = get_with_cookie(layer(react_router(&f.react), client), "/", "troupe_ui=rune").await;
@@ -382,9 +400,13 @@ async fn with_the_feature_the_embedded_bundle_is_served_without_a_dir() {
 #[tokio::test]
 async fn ui_rune_sets_the_cookie_and_redirects_to_the_mount() {
     let f = fixture();
-    for uri in ["/?ui=rune", "/?ui=rune&debug=1", "/?debug=1&ui=rune"] {
+    for (uri, location) in [
+        ("/?ui=rune", "/rune/"),
+        ("/?ui=rune&debug=1", "/rune/?debug=1"),
+        ("/?debug=1&ui=rune", "/rune/?debug=1"),
+    ] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
-        assert_redirects_to_mount(&reply, uri);
+        assert_redirects_to(&reply, location, uri);
         let cookie = reply.set_cookie.expect("Set-Cookie");
         assert!(cookie.starts_with("troupe_ui=rune;"), "{cookie}");
         assert!(cookie.contains("Max-Age=31536000"), "{cookie}");
@@ -394,7 +416,7 @@ async fn ui_rune_sets_the_cookie_and_redirects_to_the_mount() {
 }
 
 #[tokio::test]
-async fn root_with_the_cookie_redirects_to_the_mount() {
+async fn the_rune_cookie_redirects_to_the_mount() {
     let f = fixture();
     for cookie in [
         "troupe_ui=rune",
@@ -414,34 +436,127 @@ async fn root_with_the_cookie_redirects_to_the_mount() {
 }
 
 #[tokio::test]
-async fn root_without_the_cookie_stays_react() {
+async fn root_without_the_cookie_hands_off_to_rune() {
     let f = fixture();
-    let reply = get(app(&f.react, Some(&f.rune)), "/").await;
-    assert_react(&reply, "no cookie");
-    assert_eq!(reply.set_cookie, None);
+    // Rune is the default: only a cookie that explicitly names React keeps
+    // this device on the classic client.
+    // The handoff keeps every pair except the `ui=`/`fallback=` markers.
+    for (uri, location) in [
+        ("/", "/rune/"),
+        ("/?debug=1", "/rune/?debug=1"),
+        ("/?ui=", "/rune/"),
+        ("/?ui=runes", "/rune/"),
+        ("/?ui=RUNE", "/rune/"),
+        ("/?xui=rune", "/rune/?xui=rune"),
+        ("/?fallback=1", "/rune/"),
+    ] {
+        let reply = get(app(&f.react, Some(&f.rune)), uri).await;
+        assert_redirects_to(&reply, location, uri);
+        assert_eq!(reply.set_cookie, None, "{uri}");
+    }
+    let head = Request::head("/").body(Body::empty()).expect("request");
+    let reply = send(app(&f.react, Some(&f.rune)), head).await;
+    assert_redirects_to_mount(&reply, "HEAD /");
+}
+
+#[tokio::test]
+async fn the_react_cookie_serves_react() {
+    let f = fixture();
     for cookie in [
         "troupe_ui=react",
-        "troupe_ui=",
-        "xtroupe_ui=rune",
-        "troupe_ui=runes",
+        "a=b; troupe_ui=react",
+        "troupe_ui=react;theme=dark",
     ] {
         let reply = get_with_cookie(app(&f.react, Some(&f.rune)), "/", cookie).await;
         assert_react(&reply, cookie);
+        assert_eq!(reply.set_cookie, None, "{cookie}");
     }
 }
 
 #[tokio::test]
-async fn ui_react_clears_the_cookie_and_serves_react() {
+async fn ui_react_sets_the_cookie_for_a_year_and_serves_react() {
     let f = fixture();
-    let reply = get_with_cookie(app(&f.react, Some(&f.rune)), "/?ui=react", "troupe_ui=rune").await;
-    assert_react(&reply, "?ui=react");
-    let cookie = reply.set_cookie.expect("Set-Cookie");
-    assert!(cookie.starts_with("troupe_ui=;"), "{cookie}");
-    assert!(cookie.contains("Max-Age=0"), "{cookie}");
-    // With the client off the clear still goes out, so a stale choice ends.
-    let reply = get_with_cookie(app(&f.react, None), "/?ui=react", "troupe_ui=rune").await;
-    assert_react(&reply, "?ui=react off");
-    assert!(reply.set_cookie.is_some());
+    for uri in ["/?ui=react", "/?ui=react&debug=1", "/?debug=1&ui=react"] {
+        let reply = get_with_cookie(app(&f.react, Some(&f.rune)), uri, "troupe_ui=rune").await;
+        assert_react(&reply, uri);
+        let cookie = reply.set_cookie.expect("Set-Cookie");
+        assert!(cookie.starts_with("troupe_ui=react;"), "{cookie}");
+        assert!(cookie.contains("Max-Age=31536000"), "{cookie}");
+        assert!(cookie.contains("SameSite=Lax"), "{cookie}");
+        assert!(cookie.contains("Path=/"), "{cookie}");
+    }
+}
+
+#[tokio::test]
+async fn ui_react_fallback_sets_a_session_cookie_and_serves_react() {
+    let f = fixture();
+    for uri in ["/?ui=react&fallback=1", "/?fallback=1&ui=react"] {
+        let reply = get_with_cookie(app(&f.react, Some(&f.rune)), uri, "troupe_ui=rune").await;
+        assert_react(&reply, uri);
+        let cookie = reply.set_cookie.expect("Set-Cookie");
+        assert!(cookie.starts_with("troupe_ui=react;"), "{cookie}");
+        // A session cookie carries neither Max-Age nor Expires.
+        assert!(!cookie.contains("Max-Age"), "{cookie}");
+        assert!(!cookie.contains("Expires"), "{cookie}");
+        assert!(cookie.contains("SameSite=Lax"), "{cookie}");
+        assert!(cookie.contains("Path=/"), "{cookie}");
+    }
+    // Only `fallback=1` is the boot-failure marker; any other value keeps the
+    // year-long opt-out.
+    for uri in ["/?ui=react&fallback=0", "/?ui=react&fallback"] {
+        let reply = get(app(&f.react, Some(&f.rune)), uri).await;
+        assert_react(&reply, uri);
+        let cookie = reply.set_cookie.expect("Set-Cookie");
+        assert!(cookie.contains("Max-Age=31536000"), "{cookie}");
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_without_index_html_keeps_the_root_on_react() {
+    let f = fixture();
+    let dir = f.root.path().join("rune-no-index");
+    std::fs::create_dir_all(&dir).expect("rune dir");
+    std::fs::write(dir.join("app.js"), "export default 1").expect("rune js");
+    let broken = || layer(react_router(&f.react), RuneClient::Dir(dir.clone()));
+    // A typo'd, empty or half-written bundle directory must not send every
+    // cookieless device to a 404.
+    for uri in ["/", "/?host=h1&chat=c1"] {
+        let reply = get(broken(), uri).await;
+        assert_react(&reply, uri);
+        assert_eq!(reply.set_cookie, None, "{uri}");
+    }
+    // The explicit switch still goes where it was asked to go.
+    let reply = get(broken(), "/?ui=rune").await;
+    assert_redirects_to_mount(&reply, "explicit ?ui=rune");
+    // The bundle's own files still serve.
+    let reply = get(broken(), "/rune/app.js").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, b"export default 1");
+    // An `index.html` that is not a file is no page to hand off to either.
+    std::fs::create_dir_all(dir.join("index.html")).expect("index.html dir");
+    let reply = get(broken(), "/").await;
+    assert_react(&reply, "index.html is a directory");
+}
+
+#[tokio::test]
+async fn the_handoff_keeps_the_other_query_pairs() {
+    let f = fixture();
+    for (uri, location) in [
+        ("/?host=h1&chat=c1", "/rune/?host=h1&chat=c1"),
+        ("/?ui=rune&host=h1&chat=c1", "/rune/?host=h1&chat=c1"),
+        ("/?host=h1&ui=rune&chat=c1", "/rune/?host=h1&chat=c1"),
+        ("/?host=h1&chat=c1&ui=rune", "/rune/?host=h1&chat=c1"),
+        ("/?host=h1&ui=rune", "/rune/?host=h1"),
+        ("/?ui=rune&fallback=1&host=h1", "/rune/?host=h1"),
+        ("/?ui=rune", "/rune/"),
+        ("/?fallback=1", "/rune/"),
+        ("/rune?host=h1&chat=c1", "/rune/?host=h1&chat=c1"),
+    ] {
+        let reply = get(app(&f.react, Some(&f.rune)), uri).await;
+        assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{uri}");
+        assert_eq!(reply.location.as_deref(), Some(location), "{uri}");
+        assert_eq!(reply.cache_control.as_deref(), Some("no-store"), "{uri}");
+    }
 }
 
 #[tokio::test]
@@ -454,9 +569,14 @@ async fn the_cookie_only_steers_the_root() {
 }
 
 #[tokio::test]
-async fn other_paths_and_queries_stay_on_react_when_on() {
+async fn other_paths_stay_on_react_when_on() {
     let f = fixture();
-    for uri in ["/", "/?ui=runes", "/?xui=rune", "/runes", "/projects/rune"] {
+    for uri in [
+        "/index.html",
+        "/runes",
+        "/projects/rune",
+        "/assets/missing.js",
+    ] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
         assert_react(&reply, uri);
     }

@@ -837,14 +837,14 @@ test('Create Snapshot modal on the Snapshots page: back and Cancel close it with
   page
 }) => {
   const { base } = await bootMobileShell(page)
-  const modal = page.getByRole('heading', { name: 'Create Snapshot' })
+  const modal = page.getByRole('heading', { name: 'Create snapshot' })
 
   await openDrawer(page)
   await page.getByRole('button', { name: 'Snapshots', exact: true }).tap()
   await expect(page.getByRole('heading', { level: 1, name: 'Workspace Snapshots' })).toBeVisible()
   await expectHistory(page, { index: base.index + 2, hash: '#/snapshots', sentinelDepth: 0 })
 
-  await page.getByRole('button', { name: 'Create First Snapshot' }).tap()
+  await page.getByRole('button', { name: 'Create first snapshot' }).tap()
   await expect(modal).toBeVisible()
   await expectHistory(page, { index: base.index + 3, hash: '#/snapshots', sentinelDepth: 1 })
   await pressSystemBack(page)
@@ -853,7 +853,7 @@ test('Create Snapshot modal on the Snapshots page: back and Cancel close it with
   await expect(page.getByRole('heading', { level: 1, name: 'Workspace Snapshots' })).toBeVisible()
   await expectHistory(page, { index: base.index + 2, hash: '#/snapshots', sentinelDepth: 0 })
 
-  await page.getByRole('button', { name: 'Create First Snapshot' }).tap()
+  await page.getByRole('button', { name: 'Create first snapshot' }).tap()
   await expect(modal).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).tap()
   await expect(modal).toBeHidden()

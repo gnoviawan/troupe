@@ -359,8 +359,8 @@ fn edit_body(s: &State, t: &'static Tokens) -> El {
         .key("note")
         .w_full()
         .gap(4.0)
-        .items_center()
-        .child(rune::icon(paste, 12.0).color(t.colors.muted_foreground).a11y_hidden())
+        .items_start()
+        .child(rune::icon(paste, 12.0).key("note-icon").color(t.colors.muted_foreground).a11y_hidden())
         .child(
             text("Saved agents appear in the ACP launcher and reattach to their session on restart. Use Copy JSON on a saved agent to share it.")
                 .font(sans(11.0, 400.0, 15.0))

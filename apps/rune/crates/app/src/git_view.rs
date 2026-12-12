@@ -585,13 +585,13 @@ fn switch_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .build(t)
         .key("git-switch-stash")
         .on_press(|s: &mut State| s.git_execute_switch(true));
-    let bring = Button::new("Bring Changes").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("git-switch-bring").on_press(|s: &mut State| s.git_execute_switch(false));
-    Dialog::new(SWITCH_BRANCH, "Uncommitted Changes")
+    let bring = Button::new("Bring changes").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("git-switch-bring").on_press(|s: &mut State| s.git_execute_switch(false));
+    Dialog::new(SWITCH_BRANCH, "Uncommitted changes")
         .width(425.0)
         .child(note(&format!(
             "You have uncommitted changes on your current branch. How would you like to handle them before switching to {name}?"
         )))
-        .child(note("\u{2022} Bring Changes: Keep your changes and carry them over to the new branch."))
+        .child(note("\u{2022} Bring changes: Keep your changes and carry them over to the new branch."))
         .child(note("\u{2022} Stash & Switch: Stash your changes on this branch, switch, and try to re-apply them on the new branch."))
         .footer(cancel)
         .footer(bring)
@@ -625,7 +625,7 @@ fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-stash-cancel").on_press(|s: &mut State| s.close(STASH_DIALOG));
     // Off while a message generates, as the stash save itself is.
     let save = Button::new("Stash").size(ButtonSize::Sm).disabled(s.git.generating).build(t).key("git-stash-save").on_press(|s: &mut State| s.git_stash_save());
-    Dialog::new(STASH_DIALOG, "Stash Changes")
+    Dialog::new(STASH_DIALOG, "Stash changes")
         .width(425.0)
         .child(col().w_full().gap(4.0).child(caption(t, "Message (optional)")).child(message))
         .child(untracked)
