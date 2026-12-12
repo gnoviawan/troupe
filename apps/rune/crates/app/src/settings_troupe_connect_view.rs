@@ -13,7 +13,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::settings_troupe_connect::{
-    ADVANCED_DISCLOSURE, FULL_CONTROL_DESCRIPTION, FULL_CONTROL_KEY, FULL_CONTROL_LABEL,
+    ADVANCED_DISCLOSURE, FULL_CONTROL_DESCRIPTION, FULL_CONTROL_HOST_ONLY, FULL_CONTROL_KEY, FULL_CONTROL_LABEL,
     VIEW_ONLY_NOTICE_BODY, VIEW_ONLY_NOTICE_TITLE,
 };
 
@@ -349,9 +349,18 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             let unrestricted = policy == model::device_trust::RemotePolicy::Unrestricted;
             let writes = s.troupe_connect.notice_host_writes;
             let admin = s.remote_policy_message();
-            let description = if admin.is_empty() { FULL_CONTROL_DESCRIPTION } else { admin };
+            // Only this desktop (or a Rune web tab with its host-local credential) may change it.
+            let changeable = s.full_control_changeable();
+            let description = if !admin.is_empty() {
+                admin
+            } else if !changeable {
+                FULL_CONTROL_HOST_ONLY
+            } else {
+                FULL_CONTROL_DESCRIPTION
+            };
             let checked = unrestricted && writes == Some(true);
-            let disabled = !unrestricted || writes.is_none() || s.troupe_connect.full_control_saving;
+            let disabled =
+                !changeable || !unrestricted || writes.is_none() || s.troupe_connect.full_control_saving;
             computer_rows.push(switch_row_with(
                 t,
                 FULL_CONTROL_KEY,

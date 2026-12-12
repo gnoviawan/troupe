@@ -435,7 +435,7 @@ describe('TroupeConnectSettings', () => {
         expect(toggle).toBeDisabled()
         expect(
           screen.getByText(
-            'Change this from Troupe on the host computer. This browser cannot change host settings.'
+            'Change this from Troupe on the host computer. Only Troupe running there can change it.'
           )
         ).toBeTruthy()
         fireEvent.click(toggle)

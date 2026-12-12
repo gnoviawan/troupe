@@ -35,6 +35,10 @@ pub(crate) const FULL_CONTROL_KEY: &str = "troupe-connect-allow-full-control";
 pub(crate) const FULL_CONTROL_LABEL: &str = "Allow full control";
 pub(crate) const FULL_CONTROL_DESCRIPTION: &str =
     "Let devices on Troupe Connect and remote access prompt agents, run commands, and edit files. Off: view only.";
+/// Why the switch is disabled when the active host is not this desktop, or this
+/// Rune web tab has no host-local credential (React `HOST_REMOTE_WRITES_HOST_ONLY`).
+pub(crate) const FULL_CONTROL_HOST_ONLY: &str =
+    "Change this from Troupe on the host computer. Only Troupe running there can change it.";
 /// Host route that changes "Allow full control" while the server runs.
 pub(crate) const HOST_REMOTE_WRITES_PATH: &str = "/server/remote-writes";
 
@@ -237,7 +241,23 @@ impl State {
     /// The "Allow full control" switch: ask the host to change its remote-writes setting live
     /// (`POST /server/remote-writes`, host-local only). Refused here while the administrator
     /// policy is not unrestricted or a change is already out.
+    /// Whether this client can change "Allow full control": the active host is
+    /// this desktop's own server, or this Rune web tab holds its host-local
+    /// credential. The host refuses `/server/remote-writes` without it.
+    pub(crate) fn full_control_changeable(&self) -> bool {
+        self.first_run
+            .config
+            .as_ref()
+            .and_then(|config| config.host_local.as_ref())
+            .and_then(client::HostLocalCredential::read)
+            .is_some()
+    }
+
     pub(crate) fn troupe_connect_set_full_control(&mut self, allow: bool) {
+        if !self.full_control_changeable() {
+            log::info!("[troupe-connect] Allow full control not changed: the active host is not this desktop");
+            return;
+        }
         if self.device_trust_policy() != model::device_trust::RemotePolicy::Unrestricted
             || self.troupe_connect.full_control_saving
         {

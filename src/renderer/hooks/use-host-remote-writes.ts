@@ -76,7 +76,7 @@ export function useHostRemoteWrites(enabled: boolean): boolean | null {
 
 /** Why this browser cannot change "Allow full control" (no host-local credential). */
 export const HOST_REMOTE_WRITES_HOST_ONLY =
-  'Change this from Troupe on the host computer. This browser cannot change host settings.'
+  'Change this from Troupe on the host computer. Only Troupe running there can change it.'
 
 export interface HostRemoteWritesControl {
   saving: boolean

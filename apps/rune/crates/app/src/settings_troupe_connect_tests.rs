@@ -1571,9 +1571,33 @@ fn assert_held_requests_refused_as_e2ee_only(
 
 const VIEW_ONLY_NOTICE: &str = "troupe-connect-view-only-notice";
 
+/// The active host's connection config: this desktop's own server holds the
+/// host-local credential; another computer (or a Rune web tab without it) does not.
+fn host_config(host_local: bool) -> client::Config {
+    client::Config {
+        base_url: "http://127.0.0.1:1".into(),
+        token: None,
+        device_id: "d".into(),
+        client_instance_id: "i".into(),
+        seed: 0,
+        host_local: host_local.then(|| client::HostLocalCredential::new(|| Some("host-proof".into()))),
+        device: None,
+    }
+}
+
 fn connect_page(policy: &str, linked: bool, host_writes: Option<bool>) -> rune::Runtime<crate::State> {
+    connect_page_on(policy, linked, host_writes, true)
+}
+
+fn connect_page_on(
+    policy: &str,
+    linked: bool,
+    host_writes: Option<bool>,
+    this_desktop: bool,
+) -> rune::Runtime<crate::State> {
     let mut s = loaded();
     s.first_run.remote_policy = Some(policy.into());
+    s.first_run.config = Some(host_config(this_desktop));
     let mut rt = runtime_with(s, (1280.0, 1400.0));
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "page-troupe-connect");
@@ -1708,6 +1732,24 @@ fn allow_full_control_is_locked_with_the_admin_text_under_a_view_only_policy() {
     assert!(view_only_shows(&rt, "Limited to view-only by your administrator"));
     tap(&mut rt, FULL_CONTROL_SWITCH);
     assert!(full_control_requests(&rt).is_empty());
+}
+
+#[test]
+fn allow_full_control_is_disabled_with_a_reason_unless_the_active_host_is_this_desktop() {
+    // Another computer is active (or Rune web has no host-local credential):
+    // the host would refuse the change, so the switch says why and sends nothing.
+    let mut rt = connect_page_on("unrestricted", true, Some(false), false);
+    assert!(view_only_shows(&rt, "Change this from Troupe on the host computer. Only Troupe running there can change it."));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    assert!(full_control_requests(&rt).is_empty());
+    rt.state.troupe_connect_set_full_control(true);
+    assert!(full_control_requests(&rt).is_empty(), "the action is refused too, not only the switch");
+
+    // This desktop's own server: the switch works and keeps its description.
+    let mut rt = connect_page_on("unrestricted", true, Some(false), true);
+    assert!(!view_only_shows(&rt, "Only Troupe running there can change it."));
+    tap(&mut rt, FULL_CONTROL_SWITCH);
+    assert_eq!(full_control_requests(&rt), vec![json!({ "allowWrites": true })]);
 }
 
 #[test]
