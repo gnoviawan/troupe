@@ -1456,7 +1456,7 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
   test('calls the platform fetch unbound, as Cloudflare Workers require (Illegal invocation)', async () => {
     const strictFetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
       if (this !== undefined && this !== globalThis) {
-        throw new TypeError("Illegal invocation: function called with incorrect `this` reference.")
+        throw new TypeError('Illegal invocation: function called with incorrect `this` reference.')
       }
       const url = String(input)
       const method = init?.method ?? 'GET'
@@ -1482,7 +1482,11 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
       fetchImpl: strictFetch
     })
 
-    const alloc = await provider.provision({ githubUserId: 7, hostId: 'host-strict', originPort: 8080 })
+    const alloc = await provider.provision({
+      githubUserId: 7,
+      hostId: 'host-strict',
+      originPort: 8080
+    })
 
     expect(alloc?.tunnelId).toBe('tun_ok')
     expect(alloc?.hostname.endsWith('.usetroupe.dev')).toBe(true)
