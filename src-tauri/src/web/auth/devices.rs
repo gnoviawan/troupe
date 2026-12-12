@@ -226,6 +226,27 @@ pub(crate) fn set_device_access(
     set_device_access_with_policy(auth, device_id, access, crate::web::host_policy::current())
 }
 
+/// [`set_device_access`], then wake the device's live signed sockets (all but
+/// `except`, the requesting connection on a self-change) through the same
+/// cancellation tokens revocation uses, so they close with 1012
+/// `DEVICE_ACCESS_CHANGED` at once instead of on the next watchdog tick. The
+/// excluded connection and any socket missed here still converge through the
+/// one-second live-state watchdog. An unchanged access wakes nothing.
+pub(crate) fn set_device_access_and_wake(
+    auth: &RemoteAuth,
+    device_id: &str,
+    access: Access,
+    except: Option<&str>,
+) -> Result<DevicePublic, ManagementError> {
+    let before = auth.device(device_id).map(|device| device.access);
+    let changed = before.as_ref() != Some(&access);
+    let device = set_device_access(auth, device_id, access)?;
+    if changed {
+        auth.cancel_device_sockets_except(device_id, except);
+    }
+    Ok(device)
+}
+
 pub(crate) fn set_device_access_with_policy(
     auth: &RemoteAuth,
     device_id: &str,
@@ -296,6 +317,36 @@ pub(crate) fn device_access_changed(
             && matches!(device.approval, Approval::Approved)
             && &device.access != authenticated_access
     })
+}
+
+/// Whether a signed socket's principal now holds a stale access, the
+/// [`device_access_changed`] check for an optional principal and service.
+pub(crate) fn principal_access_changed(
+    auth: Option<&RemoteAuth>,
+    principal: Option<&DevicePrincipal>,
+) -> bool {
+    principal
+        .and_then(DevicePrincipal::signed_device)
+        .zip(auth)
+        .is_some_and(|((device_id, access, approval), auth)| {
+            device_access_changed(auth, device_id, access, approval)
+        })
+}
+
+/// The close frame for a signed socket woken by its device cancellation
+/// token. An access change wakes the token too, so a socket whose device is
+/// still approved with a different access reconnects with 1012
+/// `DEVICE_ACCESS_CHANGED`; every other wake (revocation) keeps the 4001
+/// revoked close.
+pub(crate) fn device_wake_close(
+    auth: Option<&RemoteAuth>,
+    principal: Option<&DevicePrincipal>,
+) -> (u16, &'static str) {
+    if principal_access_changed(auth, principal) {
+        (DEVICE_ACCESS_CHANGED_CLOSE_CODE, DEVICE_ACCESS_CHANGED_REASON)
+    } else {
+        (4001, super::principal::DEVICE_REVOKED_CODE)
+    }
 }
 
 pub(crate) fn reject_device(

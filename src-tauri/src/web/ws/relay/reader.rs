@@ -51,9 +51,12 @@ pub(super) async fn run_reader<St>(
                     conn.device_cancellation.cancelled().await;
                 }
             } => {
+                // Revocation and an access change both wake this token; the
+                // live registry decides between 4001 revoked and 1012 reconnect.
+                let (code, reason) = crate::web::auth::devices::device_wake_close(conn.remote_auth.as_deref(), conn.principal.as_ref());
                 let close = Outbound::Close(axum::extract::ws::CloseFrame {
-                    code: 4001,
-                    reason: crate::web::auth::principal::DEVICE_REVOKED_CODE.into(),
+                    code,
+                    reason: reason.into(),
                 });
                 let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
                 if queued != Ok(EnqueueOutcome::Enqueued) {
@@ -80,10 +83,7 @@ pub(super) async fn run_reader<St>(
                     device_close_queued = true;
                     continue;
                 }
-                let access_changed = conn.principal.as_ref()
-                    .and_then(|principal| principal.signed_device())
-                    .zip(conn.remote_auth.as_ref())
-                    .is_some_and(|((device_id, access, approval), auth)| crate::web::auth::devices::device_access_changed(auth, device_id, access, approval));
+                let access_changed = crate::web::auth::devices::principal_access_changed(conn.remote_auth.as_deref(), conn.principal.as_ref());
                 if access_changed {
                     log::info!("Signed /ws socket closing so the device reconnects with its changed access");
                     let close = Outbound::Close(axum::extract::ws::CloseFrame {

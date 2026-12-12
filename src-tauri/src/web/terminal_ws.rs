@@ -151,6 +151,18 @@ async fn close_revoked_terminal(
     close_device_terminal(tx, force_close, 4001, DEVICE_REVOKED_CODE).await;
 }
 
+/// Close a terminal socket woken by its device cancellation token (or the
+/// in-request watchdog): 1012 when the device's access changed, otherwise the
+/// 4001 revoked close.
+async fn close_woken_terminal(
+    tx: &mpsc::Sender<Message>,
+    force_close: &CancellationToken,
+    ctx: &ConnectionContext,
+) {
+    let (code, reason) = crate::web::auth::devices::device_wake_close(ctx.remote_auth.as_deref(), ctx.principal.as_ref());
+    close_device_terminal(tx, force_close, code, reason).await;
+}
+
 async fn close_device_terminal(
     tx: &mpsc::Sender<Message>,
     force_close: &CancellationToken,
@@ -300,7 +312,7 @@ where
                     std::future::pending::<()>().await;
                 }
             } => {
-                close_revoked_terminal(&tx, &force_close).await;
+                close_woken_terminal(&tx, &force_close, &session.ctx).await;
                 break;
             }
             _ = device_state_watch.tick() => {
@@ -312,10 +324,7 @@ where
                     close_revoked_terminal(&tx, &force_close).await;
                     break;
                 }
-                let access_changed = session.ctx.principal.as_ref()
-                    .and_then(|principal| principal.signed_device())
-                    .zip(session.ctx.remote_auth.as_ref())
-                    .is_some_and(|((device_id, access, approval), auth)| crate::web::auth::devices::device_access_changed(auth, device_id, access, approval));
+                let access_changed = crate::web::auth::devices::principal_access_changed(session.ctx.remote_auth.as_deref(), session.ctx.principal.as_ref());
                 if access_changed {
                     info!("[terminal-ws] signed socket closing so the device reconnects with its changed access");
                     close_device_terminal(&tx, &force_close, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON).await;
@@ -378,7 +387,7 @@ where
             }
         };
         let Some(result) = outcome else {
-            close_revoked_terminal(&tx, &force_close).await;
+            close_woken_terminal(&tx, &force_close, &session.ctx).await;
             break;
         };
         if result.is_none() {
