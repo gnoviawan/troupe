@@ -29,6 +29,22 @@ The server binary comes from `TROUPE_SERVER_BIN`, or from `--server-bin`, or fro
 - `status.ts` decides each surface's status. A surface is `ported` only when no step differs perceptually. Any difference, however small, reads `needs-review`, and only a person's verdict in `reviews.ts` turns it into `ported`, `partial` or `broken`. A review records the largest difference it saw (`acceptsPx`) and stops applying when a later run differs by more.
 - `weights.ts` holds the area weights and the two scores. An unreviewed difference (`needs-review`) scores 0, so a run alone never raises the score. `report.ts` renders the report.
 
+## Store vectors
+
+The Rune model replays the React stores from the recorded vectors, so a store edit that changes behaviour fails a check instead of drifting silently: `parity-vectors.yml` ("Store vectors are current") re-records from `src/renderer` and fails when `vectors/out/` no longer matches, and the Rune workflow replays the same files.
+
+- `vectors/out/` holds one JSON file per recorded store plus `manifest.json`, which hashes each store's sources. Editing a recorded store, a fixture or a pinned module turns the check red even when the state machine itself is unchanged.
+- Re-record after changing a recorded store, and again after merging `dev`:
+
+  ```sh
+  RECORD_VECTORS=1 bun run test tools/parity/vectors
+  ```
+
+  Commit `vectors/out/` together with the store change. Never hand-edit the JSON.
+- A store joins by implementing `StoreRecorder` and listing its scenarios in `record.test.ts`. A store that is not listed is not replayed yet, so add it when the same behaviour is ported to `apps/rune/crates/model`.
+- A recorder's sources must match one of the workflow paths in `parity-vectors.yml` and `rune.yml`; `record.test.ts` fails when a source sits outside them.
+- Each step stores the action and its arguments, the ids the store drew from `crypto.randomUUID()`, the effects it made outside itself, and the state after the action (`vectors/record.ts`). Keep the scenario deterministic; captured ids replay, ambient wall-clock reads do not.
+
 ## Add a client
 
 Implement `ClientLauncher` from `drivers/driver.ts` and add the client to `CLIENTS` in `types.ts` and to the `launchers` table in `run.ts`. A client that cannot find targets itself sets `resolvesTargets: false`, and then acts at the points the other client recorded. After a click, a driver moves the pointer to `PARK_POINT`, so that a delayed hover look does not change the frame.
