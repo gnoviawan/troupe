@@ -236,20 +236,23 @@ The desktop app talks to the host through Tauri IPC, not these HTTP or WebSocket
 
 ## Rune web client preview
 
-The Rune web client is a wasm build of the new UI. It is experimental. React stays the default client on every device.
+The Rune web client is a wasm build of the new UI. It is a preview in 0.8.0, and it is the client that `/` hands off to whenever a bundle exists.
 
-The desktop app and the standalone `troupe-server` embed the Rune bundle in nightly builds and in stable builds from 0.7.0, so they serve it at `/rune/` without any setting. The `troupe-server` packed in the Rune archives does not embed it. On that server the client is off unless the operator builds the bundle and names its directory:
+The desktop app and the standalone `troupe-server` embed the Rune bundle in nightly builds and in stable builds from 0.7.0, so they serve it at `/rune/` without any setting. From 0.8.0, the `troupe-server` packed in the Rune archives embeds it too, so Rune on a desktop can serve phones the Rune client. An operator can also build the bundle and name its directory:
 
 ```bash
 troupe-server --rune-web-dir /path/to/rune-web
 ```
 
-`TROUPE_RUNE_WEB_DIR` does the same. A named directory takes priority over an embedded bundle. To turn the client off on a server that embeds the bundle, set `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` (or `0`). `--experimental-rune-client` overrides that. The server logs a startup warning when a bundle directory is set but `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns the client off, and when `--experimental-rune-client` is on with no embedded bundle and no directory. It does not check that the named directory exists, so a wrong path leaves the client on while `/rune/` answers `404`. Check the path yourself. While the client is off, `/rune/` answers `404`, `/?ui=rune` loads the React client, and `/health` reports `runeClient: false`.
+`TROUPE_RUNE_WEB_DIR` does the same. A named directory takes priority over an embedded bundle. To turn the client off on a server that embeds the bundle, set `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` (or `0`). `--experimental-rune-client` overrides that. The server logs a startup warning when a bundle directory is set but `TROUPE_EXPERIMENTAL_RUNE_CLIENT=false` turns the client off, and when `--experimental-rune-client` is on with no embedded bundle and no directory. It does not check that the named directory exists. When the directory has no `index.html`, `/` keeps serving the React client and only `/rune/` answers `404`, so check the path yourself. While the client is off, `/rune/` answers `404`, every `/` request gets the React client, and `/health` reports `runeClient: false`.
 
 When the client is on, each device picks its own client:
 
-- In the React client, **Settings** > **Experimental** has **Try the Rune client**. It opens `/?ui=rune`, which sets the `troupe_ui` cookie and redirects to `/rune/`. While the cookie is set, `/` redirects that device to `/rune/`.
-- In Rune, **Settings** > **Experimental** and **Settings** > **About** have **Switch back to the classic client**, and so does the command palette. It opens `/?ui=react`, which clears the cookie and loads React.
+- With no cookie, `/` redirects to `/rune/` when the bundle has an `index.html`.
+- `/?ui=react` keeps this device on the React client for a year, and sets the `troupe_ui` cookie. `/?ui=rune` switches it back to Rune. `/?ui=react&fallback=1` keeps React for this browser session only; the Rune page uses it when it cannot start.
+- In Rune, **Settings** > **About** has **Switch back**, which opens `/?ui=react`. In the React client, **Settings** > **Experimental** has **Try the Rune client**, which opens `/?ui=rune`.
+
+<!-- Depends on W1 (unmerged when this was written): the year-long `?ui=react` cookie and the session-only `fallback=1` cookie replace today's clear-the-cookie behaviour, and `/` serves Rune with no cookie. The Rune page's boot-failure redirect that sets `fallback=1` ships in the same change. -->
 
 The choice lives only in that browser's cookie, not in synced settings, so other devices keep their own client. The cookie only picks which client loads. The auth token check is the same for both. The desktop remote-access host and the onboarded server use the same rules, so phones on remote access can reach `/rune/` when the build embeds the bundle.
 
