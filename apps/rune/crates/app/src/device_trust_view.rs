@@ -687,6 +687,7 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
                 retry,
             )));
         } else {
+            content.extend(crate::device_trust_changes_view::change_requests_card(s, t));
             let sorted = list.sorted_devices();
             if sorted.is_empty() {
                 content.push(empty_state(

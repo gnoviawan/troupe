@@ -203,3 +203,34 @@ fn set_access_command_and_reply_round_trip() {
     .unwrap_err();
     assert_eq!(refused.code, "REMOTE_POLICY_VIEW_ONLY");
 }
+
+#[test]
+fn request_changes_command_and_reply_round_trip() {
+    assert_eq!(
+        devices_request_changes_command(7),
+        Command::Call {
+            call: 7,
+            kind: WsRequestType::DevicesRequestChanges,
+            payload: json!({}),
+            ledgered: false,
+        }
+    );
+    let reply = decode_devices_request_changes_reply(Ok(Some(json!({
+        "deviceId": "dev-c",
+        "approvalCode": "482913"
+    }))))
+    .unwrap();
+    assert_eq!(reply.device_id, "dev-c");
+    assert_eq!(reply.approval_code, "482913");
+    let refused = decode_devices_request_changes_reply(Err(WsError {
+        code: "PAIRING_PENDING_LIMIT".into(),
+        message: "too many devices are waiting for approval".into(),
+        details: None,
+    }))
+    .unwrap_err();
+    assert_eq!(refused.code, "PAIRING_PENDING_LIMIT");
+    assert_eq!(
+        decode_devices_request_changes_reply(Ok(None)).unwrap_err().code,
+        "bad_reply"
+    );
+}
