@@ -8,12 +8,15 @@ use client::http::{HttpError, HttpRequest, Method};
 use model::acp::{Event, PrepareOptions, PrepareRequest};
 use model::selector::{self as sel, PrepareError, SaveState, SetupPhase};
 use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
+use ui::overlay::ToastKind;
 
 use crate::State;
 use crate::composer::{Draft, Host};
+use crate::composer_selector::SelectorCall;
 use crate::composer_selector_view::tab_in;
-use crate::sync::Shared;
+use crate::sync::{Pending, Shared};
 
 /// An authenticate the picker started on a config's live agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +24,40 @@ pub(crate) struct SelectorSignIn {
     pub agent_id: String,
     pub config_id: String,
     pub method_id: String,
+}
+
+/// An install the picker started, settled by `selector_installed`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SelectorInstall {
+    pub host: Host,
+    pub config_id: String,
+    pub agent_id: String,
+    pub name: String,
+}
+
+/// `installedBinaryConfig`: the launch config for an installed agent from the host's
+/// `{ command, args }`, or `None` when the reply carries no command.
+pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value>) -> Option<Value> {
+    let command = outcome?
+        .get("command")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|c| !c.is_empty())?;
+    let args: Vec<Value> = outcome
+        .and_then(|o| o.get("args"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|v| v.is_string()).cloned().collect())
+        .unwrap_or_default();
+    Some(json!({
+        "id": install.config_id,
+        "configId": install.config_id,
+        "name": install.name,
+        "templateId": install.agent_id,
+        "command": command,
+        "args": args,
+        "env": {},
+        "allowTerminal": false,
+    }))
 }
 
 /// The config list a setup save replaced, kept to roll back when the write fails.
@@ -39,23 +76,21 @@ impl State {
     }
 
     /// `start`: save the tab's config (`saveAgentConfig`: optimistic, rolled back on failure).
+    /// A tab with no config yet whose agent the host can install installs it first, so
+    /// "Set up" is never a dead button.
     pub(crate) fn selector_setup_start(&mut self, host: &Host) {
         let Some(tab) = self.setup_tab(host) else {
             return;
         };
-        if self.composer.selector.setup_save.is_some()
-            || self
-                .draft(host)
-                .is_some_and(|d| d.selector.setup_save == SaveState::Saving)
-        {
-            return;
-        }
         let Some(config) = tab
             .entry
             .as_ref()
             .and_then(|e| e.config.as_ref())
             .or(tab.config.as_ref())
         else {
+            if tab.entry.as_ref().is_some_and(|e| e.installable) {
+                self.selector_install(host, &tab.config_id);
+            }
             return;
         };
         let value = if config.raw.is_object() {
@@ -63,14 +98,26 @@ impl State {
         } else {
             serde_json::to_value(config).unwrap_or(Value::Null)
         };
-        if !value.is_object() {
+        let config_id = config.id.clone();
+        self.selector_save_config(host, config_id, value);
+    }
+
+    /// Saves one agent config into `acp/agents` (append or replace by id); once the write
+    /// lands the agent starts in the composer's folder to read its models.
+    fn selector_save_config(&mut self, host: &Host, config_id: String, value: Value) {
+        if !value.is_object()
+            || self.composer.selector.setup_save.is_some()
+            || self
+                .draft(host)
+                .is_some_and(|d| d.selector.setup_save == SaveState::Saving)
+        {
             return;
         }
         let previous: Vec<Value> = self.composer.agents.iter().map(|a| a.raw.clone()).collect();
         let mut next = previous.clone();
         match next
             .iter_mut()
-            .find(|c| c.get("id").and_then(Value::as_str) == Some(config.id.as_str()))
+            .find(|c| c.get("id").and_then(Value::as_str) == Some(config_id.as_str()))
         {
             Some(slot) => *slot = value,
             None => next.push(value),
@@ -79,13 +126,93 @@ impl State {
         self.draft_mut(host).selector.setup_save = SaveState::Saving;
         self.composer.selector.setup_save = Some(SetupSave {
             host: host.clone(),
-            config_id: config.id.clone(),
+            config_id,
             previous,
         });
         self.agents_edited(Some(Value::Array(next.clone())));
         self.write_shared(Shared::AcpAgents, Value::Array(next));
         if self.composer.selector.setup_save.is_some() && !self.shared_read(Shared::AcpAgents) {
             self.selector_agents_saved(Err("The agent list was not read yet.".to_owned()));
+        }
+    }
+
+    /// `install` (`useAgentSwitch`): the host installs the tab's agent (`install_acp_agent`,
+    /// the agent id only); one install runs at a time and the tab shows "Installing…".
+    pub(crate) fn selector_install(&mut self, host: &Host, config_id: &str) {
+        if self.composer.selector.installing.is_some() {
+            return;
+        }
+        let ctx = self.selector_ctx(host);
+        let projection = self.selector_projection(host, &ctx, false);
+        let Some(entry) = tab_in(&projection, config_id)
+            .and_then(|tab| tab.entry)
+            .filter(|e| e.installable)
+        else {
+            log::info!("[composer] the picked agent cannot be installed from the selector");
+            return;
+        };
+        log::info!("[composer] installing an agent from the selector");
+        self.composer.selector.installing = Some(SelectorInstall {
+            host: host.clone(),
+            config_id: config_id.to_owned(),
+            agent_id: entry.id.clone(),
+            name: entry.agent_name.clone(),
+        });
+        self.command(
+            WsRequestType::InstallAcpAgent,
+            json!({ "agentId": entry.id }),
+            Pending::Selector(SelectorCall::Install(config_id.to_owned())),
+        );
+    }
+
+    /// The picker's install answered (`installSupportedAgent`): the launch config from the
+    /// host's `{ command, args }` is saved and the agent starts to read its models; the
+    /// catalog reads again so the tab turns ready. A failure toasts and saves nothing.
+    pub(crate) fn selector_installed(
+        &mut self,
+        config_id: &str,
+        result: Result<Option<Value>, WsError>,
+    ) {
+        if self
+            .composer
+            .selector
+            .installing
+            .as_ref()
+            .is_none_or(|i| i.config_id != config_id)
+        {
+            return;
+        }
+        let Some(install) = self.composer.selector.installing.take() else {
+            return;
+        };
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                log::warn!("[composer] installing an agent from the selector failed");
+                let message = format!("Failed to install {}: {}", install.name, error.message);
+                self.toast_error(&message, "");
+                return;
+            }
+        };
+        let Some(config) = installed_config(&install, outcome.as_ref()) else {
+            log::warn!("[composer] the agent install did not return a command to run");
+            let message = format!(
+                "Failed to install {}: the install did not return a command to run.",
+                install.name
+            );
+            self.toast_error(&message, "");
+            return;
+        };
+        log::info!("[composer] an agent installed from the selector");
+        self.toasts.push(
+            self.now,
+            ToastKind::Success,
+            format!("{} installed", install.name),
+            None,
+        );
+        self.refresh_acp_catalog();
+        if self.composer.drafts.contains_key(&install.host) {
+            self.selector_save_config(&install.host, install.config_id.clone(), config);
         }
     }
 
@@ -498,3 +625,7 @@ impl State {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "composer_selector_setup_tests.rs"]
+mod tests;

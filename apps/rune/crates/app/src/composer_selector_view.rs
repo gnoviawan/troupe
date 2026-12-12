@@ -371,7 +371,7 @@ impl State {
                 current_config_id: ctx.current.as_deref(),
                 armed_config_id: ctx.armed.as_deref(),
                 blocked: self.selector_blocked(host),
-                installing_config_id: None,
+                installing_config_id: self.composer.selector.installing.as_ref().map(|i| i.config_id.as_str()),
                 entries: &ctx.entries,
                 agent_configs: &ctx.configs,
                 model_option: model_option.as_ref(),
