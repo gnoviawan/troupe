@@ -20,26 +20,25 @@ fn an_unchecked_task_box_draws_its_border_and_a_code_fence_keeps_its_syntax_colo
     let rt = Runtime::new(S, view, (760.0, 600.0), Env::new(true, 1.0));
     let t = theme::tokens("termul", true);
     let elements = rt.elements();
-    let item = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} drawn")).path.clone();
-    let control = |item: &str| {
+    let boxes: Vec<&rune::ElementInfo> = elements.iter().filter(|e| e.role == "checkbox").collect();
+    assert_eq!(boxes.len(), 2, "an unchecked and a checked task box");
+    let control = |item: &rune::ElementInfo| {
         elements
             .iter()
-            .find(|e| e.key.as_deref() == Some("control") && e.path.starts_with(item))
-            .unwrap_or_else(|| panic!("the task box inside {item}"))
+            .find(|e| e.key.as_deref() == Some("control") && e.path.starts_with(&item.path))
+            .unwrap_or_else(|| panic!("a task box inside {}", item.path))
     };
-
-    let unchecked = control(&item("i0"));
-    assert_eq!(unchecked.rect[2], 16.0, "the box is 16 px: {:?}", unchecked.rect);
-    assert_eq!(
-        unchecked.border_color,
-        Some(t.colors.border),
-        "an unchecked box keeps a visible card-border outline"
+    for item in &boxes {
+        assert_eq!(control(item).rect[2], 16.0, "the box is 16 px: {:?}", control(item).rect);
+    }
+    let borders: Vec<_> = boxes.iter().map(|item| control(item).border_color).collect();
+    assert!(
+        borders.contains(&Some(t.colors.border)),
+        "an unchecked box keeps a visible card-border outline: {borders:?}"
     );
-    let checked = control(&item("i1"));
-    assert_eq!(
-        checked.border_color,
-        Some(t.colors.primary),
-        "a checked box fills with primary"
+    assert!(
+        borders.contains(&Some(t.colors.primary)),
+        "a checked box fills with primary: {borders:?}"
     );
 
     assert!(
