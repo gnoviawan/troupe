@@ -157,9 +157,10 @@ async fn close_revoked_terminal(
 async fn close_woken_terminal(
     tx: &mpsc::Sender<Message>,
     force_close: &CancellationToken,
-    ctx: &ConnectionContext,
+    remote_auth: Option<&RemoteAuth>,
+    principal: Option<&DevicePrincipal>,
 ) {
-    let (code, reason) = crate::web::auth::devices::device_wake_close(ctx.remote_auth.as_deref(), ctx.principal.as_ref());
+    let (code, reason) = crate::web::auth::devices::device_wake_close(remote_auth, principal);
     close_device_terminal(tx, force_close, code, reason).await;
 }
 
@@ -312,7 +313,7 @@ where
                     std::future::pending::<()>().await;
                 }
             } => {
-                close_woken_terminal(&tx, &force_close, &session.ctx).await;
+                close_woken_terminal(&tx, &force_close, session.ctx.remote_auth.as_deref(), session.ctx.principal.as_ref()).await;
                 break;
             }
             _ = device_state_watch.tick() => {
@@ -365,6 +366,8 @@ where
             .device_cancellation
             .as_ref()
             .map(|(token, _)| token.clone());
+        // Owned copies for the close after `serve`, which borrows the context.
+        let wake_identity = (session.ctx.remote_auth.clone(), session.ctx.principal.clone());
         let serve = command_editor::serve_request(request, &state, &tx, &mut session.ctx, &stop);
         tokio::pin!(serve);
         let outcome = loop {
@@ -387,7 +390,7 @@ where
             }
         };
         let Some(result) = outcome else {
-            close_woken_terminal(&tx, &force_close, &session.ctx).await;
+            close_woken_terminal(&tx, &force_close, wake_identity.0.as_deref(), wake_identity.1.as_ref()).await;
             break;
         };
         if result.is_none() {
