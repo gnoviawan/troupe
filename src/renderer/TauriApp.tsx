@@ -12,6 +12,7 @@ import { useClaudeLimitActions } from '@/components/chat/claude-account/limit-ac
 import { useCodexLimitActions } from '@/components/chat/codex-account/limit-actions'
 import { useCodexLimitProbe } from '@/components/chat/codex-account/limit-probe'
 import { ComuConsentCardHost } from '@/components/comu/ComuConsentCardHost'
+import { DeviceChangesBanner } from '@/components/DeviceChangesBanner'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
@@ -238,6 +239,7 @@ export default function TauriApp(): React.JSX.Element {
           <GlobalContextMenu>
             <ErrorBoundary context="App Root">
               <AppEffects />
+              <DeviceChangesBanner />
               <Toaster />
               <ExternalLinkConfirmHost />
               {/* Headless ACP auth: global host for the browser-open paste-back
