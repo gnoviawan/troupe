@@ -158,7 +158,7 @@ export function RemoteAccessPopover(): React.JSX.Element {
       <PopoverContent
         side="left"
         align="end"
-        className="w-80 p-3"
+        className="w-80 p-3 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
         data-testid="remote-access-popover"
         data-state-name={state}
       >
