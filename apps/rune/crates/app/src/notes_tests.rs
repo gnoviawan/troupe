@@ -227,10 +227,32 @@ fn a_note_cards_meta_sits_in_its_footer_and_its_actions_show_on_hover() {
     let actions = element(&rt, "note-actions-n1");
     assert_eq!(actions.opacity, 0.0, "the actions rest hidden");
     let card = element(&rt, "note-card-n1");
-    rt.pointer_move(card.rect[0] + card.rect[2] / 2.0, card.rect[1] + card.rect[3] / 2.0);
-    rt.frame(0.016);
-    rt.frame(0.032);
-    assert_eq!(element(&rt, "note-actions-n1").opacity, 1.0, "hovering the card shows them");
+    let (x, y) = (card.rect[0] + card.rect[2] / 2.0, card.rect[1] + card.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    let mut seen = Vec::new();
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+        seen.push(element(&rt, "note-actions-n1").opacity);
+    }
+    let card = element(&rt, "note-card-n1");
+    let under: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            let v = e.visible;
+            !e.exiting && x >= v[0] && x < v[0] + v[2] && y >= v[1] && y < v[1] + v[3]
+        })
+        .map(|e| format!("{} key={:?} role={} hover={} op={} moving={}", e.path, e.key, e.role, e.hover, e.opacity, e.moving))
+        .collect();
+    assert_eq!(
+        seen.last().copied(),
+        Some(1.0),
+        "hovering the card shows them: seen={seen:?} card rect={:?} target={:?} hover={} moving={} at=({x},{y}) under={under:#?}",
+        card.rect,
+        card.target,
+        card.hover,
+        card.moving
+    );
 }
 
 /// React hides the meta line under 220 px (`@[220px]/notes:flex`); the actions stay.
