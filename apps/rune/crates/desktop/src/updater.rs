@@ -1,14 +1,21 @@
-//! Rune's own updater (Settings, About and Help > Check for Updates). It reads the channel's
-//! `rune-nightly.json`, and an archive newer than this build is downloaded, checked against the
-//! manifest's size and sha256 and the updater key's minisign signature (`troupe-update`), and
-//! only then unpacked. Nothing is installed from an archive that fails a check.
+//! Rune's own updater (Settings, About and Help > Check for Updates). An archive newer than
+//! this build is downloaded, checked against its manifest's size and sha256 and the updater
+//! key's minisign signature (`troupe-update`), and only then unpacked. Nothing is installed
+//! from an archive that fails a check.
 //!
-//! Opened by the classic app (`TROUPE_CLASSIC_EXE`), the update installs into
-//! `<data dir>/rune/<version>/` as the classic handoff does, and Install and restart quits and
-//! starts the classic exe, whose handoff opens the newest install. Standalone, the update
-//! unpacks into a staging folder beside the exe, and Install and restart swaps each file in
-//! with a `.old` kept (renaming the running exe first, which Windows allows), then starts the
-//! new exe once this one has quit.
+//! Opened by the classic app (`TROUPE_CLASSIC_EXE`, Classic mode), Rune follows the shell, as
+//! Rune's version must equal the shell's. The channel is the shell's (`updater.updateChannel`
+//! in `updater-preferences.json`), and the check reads the shell's own feed (`latest.json` on
+//! Stable, `nightly.json` on Nightly) for the version V' the shell installs. Download fetches
+//! the Rune archive of V' (`rune_manifest_url`) into `<data dir>/rune/<V'>/`, and Install and
+//! restart quits and starts the classic exe with `TROUPE_APPLY_UPDATE=1`: the shell installs
+//! V' and starts again, and its handoff opens `rune/<V'>`. A classic app a package manager
+//! installed (the AUR) is told the version and offered no download.
+//!
+//! Standalone, the check reads the channel's `rune-nightly.json` or `rune-stable.json`, the
+//! update unpacks into a staging folder beside the exe, and Install and restart swaps each file
+//! in with a `.old` kept (renaming the running exe first, which Windows allows), then starts
+//! the new exe once this one has quit.
 //!
 //! Logs and the card's error lines never carry URLs or paths (`redact`).
 
@@ -18,18 +25,26 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use model::updater::{Phase, Step};
+use model::updater::{Channel, Phase, Step};
 use rune::{AppHandle, Tx};
-use troupe_app::{State, UpdaterHooks};
+use troupe_app::{ShellHooks, State, UpdaterHooks};
 use troupe_update::{Asset, Installed, Swapped};
 
 use crate::switch_back::{Classic, Pending};
+
+#[path = "updater_shell.rs"]
+mod shell;
+pub use shell::*;
 
 /// The updater key (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`); a test keeps the
 /// two equal.
 pub const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZFNDdGQUQ5NTc4M0Q5OTIKUldTUzJZTlgyZnBIYmdObmg3dFc0QS9PN3F5N2Y5dUNoTy94dWcvTmNxam10Y25tS240dm0ySnYK";
 /// Set on the exe an update starts: wait for the quitting one to let go of its instance.
 pub const UPDATE_WAIT_ENV: &str = "TROUPE_RUNE_UPDATE_WAIT";
+/// Set on the classic exe Install and restart starts in Classic mode: the shell installs its
+/// update, then starts again (`src-tauri/src/rune_handoff/apply_update.rs`).
+pub const APPLY_UPDATE_ENV: &str = "TROUPE_APPLY_UPDATE";
+pub const RUNE_MANIFEST_ENV: &str = "TROUPE_RUNE_MANIFEST_URL";
 /// The first check's delay after the window opens.
 const START_CHECK_DELAY: Duration = Duration::from_secs(8);
 /// The classic app's `BASE_CHECK_INTERVAL_MS`: 12 hours, plus up to 2 hours (`CHECK_STAGGER_MS`).
@@ -58,8 +73,14 @@ pub enum Source {
 }
 
 impl Source {
+    /// Rune's manifest at `channel_url`, unless `TROUPE_RUNE_MANIFEST_URL` names another.
     pub fn pick(channel_url: &str, env: impl Fn(&str) -> Option<String>) -> Source {
-        match env("TROUPE_RUNE_MANIFEST_URL").map(|v| v.trim().to_owned()) {
+        Source::pick_with(RUNE_MANIFEST_ENV, channel_url, env)
+    }
+
+    /// The manifest at `channel_url`, unless the variable `var` names another.
+    pub fn pick_with(var: &str, channel_url: &str, env: impl Fn(&str) -> Option<String>) -> Source {
+        match env(var).map(|v| v.trim().to_owned()) {
             Some(v) if v.starts_with("https://") || v.starts_with("http://") => Source::Url(v),
             Some(v) if !v.is_empty() => Source::File(PathBuf::from(v.strip_prefix("file://").unwrap_or(&v))),
             _ => Source::Release(channel_url.to_owned()),
@@ -75,16 +96,19 @@ enum Ready {
     Standalone { staging: PathBuf },
 }
 
-/// What starts once the app has quit.
+/// What starts once the app has quit: the classic app, which applies its own update first,
+/// or the swapped standalone exe.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Relaunch {
     Classic(Pending),
     Rune(PathBuf),
 }
 
+/// What a check found. `asset` is `None` in Classic mode until the download reads the Rune
+/// manifest of `version` from `source`.
 struct Found {
     version: String,
-    asset: Asset,
+    asset: Option<Asset>,
     source: Source,
 }
 
@@ -147,11 +171,20 @@ pub fn install(data_dir: &Path, classic: Option<Classic>) {
         return;
     }
     let Some(mode) = mode_for(data_dir, classic, std::env::current_exe().ok()) else { return };
-    if let Mode::Standalone { exe } = &mode {
-        remove_leftovers(exe);
-    }
+    let shell = match &mode {
+        Mode::Standalone { exe } => {
+            remove_leftovers(exe);
+            None
+        }
+        Mode::Classic { classic, .. } => {
+            shell::follow(data_dir);
+            let managed = cfg!(target_os = "linux") && package_managed(classic, Path::new(shell::PACMAN_DB));
+            log::info!("[updater] following the classic app's updater{}", if managed { "; a package manager updates it" } else { "" });
+            Some(ShellHooks { channel: shell::shell_channel, set_channel: shell::set_shell_channel, managed })
+        }
+    };
     let _ = MODE.set(mode);
-    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now, abandon });
+    troupe_app::set_updater(UpdaterHooks { version: current_version, check, download, install: install_now, abandon, shell });
 }
 
 /// How long to wait before the next automatic check. `jitter_ms` is any value; the wait is
@@ -321,24 +354,43 @@ pub fn compare(manifest: &troupe_update::Manifest, platform: &str, current: &str
     Ok(troupe_update::is_newer(&manifest.version, current).then(|| asset.clone()))
 }
 
-fn check(manifest_url: &'static str) {
-    let started = epoch();
-    std::thread::spawn(move || {
-        let source = Source::pick(manifest_url, |name| std::env::var(name).ok());
-        let result = (|| {
-            let platform = troupe_update::platform_key().ok_or_else(|| anyhow::anyhow!("no Rune build for this computer"))?;
+/// What a check on `channel` finds in `mode`: the newer version, its archive when known, and
+/// where its Rune manifest is.
+fn find(mode: &Mode, channel: Channel) -> anyhow::Result<Option<Found>> {
+    let env = |name: &str| std::env::var(name).ok();
+    let platform = troupe_update::platform_key().ok_or_else(|| anyhow::anyhow!("no Rune build for this computer"))?;
+    let current = current_version();
+    match mode {
+        Mode::Classic { .. } => {
+            let feed = channel.shell_manifest().ok_or_else(|| anyhow::anyhow!("update checks are off"))?;
+            let feed = shell::read_feed(&Source::pick_with(SHELL_MANIFEST_ENV, feed, env))?;
+            // The shell installs its feed's version only when newer than its own.
+            let shell_current = shell::shell_version(env, &current);
+            Ok(shell_offer(&feed, &shell_current)?.map(|version| Found { source: rune_source(channel, &version, env), version, asset: None }))
+        }
+        Mode::Standalone { .. } => {
+            let url = channel.manifest().ok_or_else(|| anyhow::anyhow!("update checks are off"))?;
+            let source = Source::pick(url, env);
             let manifest = read_manifest(&source)?;
-            let current = current_version();
-            Ok::<_, anyhow::Error>(compare(&manifest, platform, &current)?.map(|asset| (manifest.version, asset)))
-        })();
+            Ok(compare(&manifest, platform, &current)?.map(|asset| Found { version: manifest.version, asset: Some(asset), source }))
+        }
+    }
+}
+
+fn check(channel: Channel) {
+    let started = epoch();
+    let Some(mode) = MODE.get().cloned() else { return };
+    std::thread::spawn(move || {
+        let result = find(&mode, channel);
         if !still_current(started) {
             log::info!("[updater] check dropped; the channel changed");
             return;
         }
         match result {
-            Ok(Some((version, asset))) => {
-                log::info!("[updater] Rune {version} is available");
-                *lock(&FOUND) = Some(Found { version: version.clone(), asset, source });
+            Ok(Some(found)) => {
+                let version = found.version.clone();
+                log::info!("[updater] {version} is available");
+                *lock(&FOUND) = Some(found);
                 report(Phase::Available { version });
             }
             Ok(None) => {
@@ -366,18 +418,28 @@ fn download() {
     let dir = download_dir(&mode);
     std::thread::spawn(move || {
         let mut last = 0u8;
-        let archive = read_archive(&found.source, &found.asset, &dir, |got, total| {
-            let p = model::updater::percent(got, total);
-            if p != last {
-                last = p;
-                post(move |s| s.updater_progress(p));
-            }
+        // Classic mode learns the archive of the shell's version only now.
+        let asset = match &found.asset {
+            Some(asset) => Ok(asset.clone()),
+            None => troupe_update::platform_key()
+                .ok_or_else(|| anyhow::anyhow!("no Rune build for this computer"))
+                .and_then(|platform| asset_for_version(&read_manifest(&found.source)?, platform, &found.version)),
+        };
+        let archive = asset.and_then(|asset| {
+            let archive = read_archive(&found.source, &asset, &dir, |got, total| {
+                let p = model::updater::percent(got, total);
+                if p != last {
+                    last = p;
+                    post(move |s| s.updater_progress(p));
+                }
+            })?;
+            Ok((asset, archive))
         });
         if !still_current(started) {
             log::info!("[updater] download dropped; the channel changed");
             return;
         }
-        let result = archive.and_then(|archive| place(&mode, &found.version, &found.asset, archive.path(), &public_key()?));
+        let result = archive.and_then(|(asset, archive)| place(&mode, &found.version, &asset, archive.path(), &public_key()?));
         match result {
             Ok(ready) => {
                 if !keep_ready(started, ready) {
@@ -512,8 +574,8 @@ pub fn swap_in(exe: &Path, staging: &Path) -> anyhow::Result<()> {
 fn install_now(s: &mut State, tx: &mut Tx) {
     let (Some(mode), Some(ready)) = (MODE.get(), lock(&READY).clone()) else { return };
     let relaunch = match (mode, ready) {
-        // The classic exe (or its AppImage) the switch back would start; its handoff opens the
-        // newest install.
+        // The classic exe (or its AppImage) the switch back would start, told to apply the shell
+        // update first; its handoff then opens the install of the shell's new version.
         (Mode::Classic { classic, .. }, Ready::Classic { .. }) => classic
             .target()
             .map(|exe| Relaunch::Classic(Pending { exe, stale: classic.stale.clone() }))
@@ -539,7 +601,7 @@ fn install_now(s: &mut State, tx: &mut Tx) {
 pub fn launch_pending() {
     let Some(relaunch) = lock(&PENDING).take() else { return };
     let result = match &relaunch {
-        Relaunch::Classic(pending) => crate::switch_back::launch(pending),
+        Relaunch::Classic(pending) => crate::switch_back::launch_with(pending, &[(APPLY_UPDATE_ENV, "1")]),
         Relaunch::Rune(exe) => Command::new(exe)
             .env(UPDATE_WAIT_ENV, "1")
             .stdin(Stdio::null())

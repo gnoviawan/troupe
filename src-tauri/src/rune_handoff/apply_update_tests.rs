@@ -303,3 +303,23 @@ fn the_log_lines_name_the_versions() {
         "relaunching at 0.8.0"
     );
 }
+
+#[test]
+fn the_rune_start_carries_this_apps_version_for_the_update_check() {
+    use super::{OsSpawner, CLASSIC_EXE_ENV, CLASSIC_VERSION_ENV};
+    let spawner = OsSpawner {
+        classic_exe: Some("/opt/Troupe/troupe".into()),
+    };
+    let command = spawner.command(std::path::Path::new("/data/rune/0.8.5/troupe-rune"));
+    let envs: Vec<_> = command.get_envs().collect();
+    assert!(envs.contains(&(
+        OsStr::new("TROUPE_CLASSIC_VERSION"),
+        Some(OsStr::new(env!("CARGO_PKG_VERSION")))
+    )));
+    assert!(envs.contains(&(
+        OsStr::new("TROUPE_CLASSIC_EXE"),
+        Some(OsStr::new("/opt/Troupe/troupe"))
+    )));
+    assert_eq!(CLASSIC_VERSION_ENV, "TROUPE_CLASSIC_VERSION");
+    assert_eq!(CLASSIC_EXE_ENV, "TROUPE_CLASSIC_EXE");
+}

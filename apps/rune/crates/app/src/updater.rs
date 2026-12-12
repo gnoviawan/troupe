@@ -1,6 +1,11 @@
 //! The desktop updater in the app: the hooks `troupe-rune` sets (check, download, install), the
 //! flow's steps on `State`, and the answers the desktop's worker posts back. The web client
-//! sets no hooks, so it shows no Updates group (its server-channel row is separate).
+//! sets no hooks, so it shows no Updates group (its server-channel row is separate), and its
+//! Check for Updates says the server brings updates.
+//!
+//! In Classic mode (the classic app opened Rune) the desktop also sets [`ShellHooks`]: the
+//! channel is the shell's, picking Stable or Nightly writes the shell's setting, and a
+//! package-managed classic app is offered no download.
 
 use std::sync::OnceLock;
 
@@ -11,20 +16,34 @@ use ui::overlay::ToastKind;
 
 use crate::State;
 
+/// The classic app's updater, which Rune follows in Classic mode.
+#[derive(Clone, Copy)]
+pub struct ShellHooks {
+    /// The shell's channel (`updater.updateChannel`), Stable or Nightly.
+    pub channel: fn() -> Channel,
+    /// Writes the shell's channel; false when it could not be saved.
+    pub set_channel: fn(Channel) -> bool,
+    /// A package manager installed the classic app (the AUR): it updates the app, so no
+    /// download or Install and restart is offered.
+    pub managed: bool,
+}
+
 /// What `troupe-rune` does for each step. `check` and `download` start work off the UI thread
 /// and post the answer through `State::updater_report`.
 #[derive(Clone, Copy)]
 pub struct UpdaterHooks {
     /// This build's version, as the card shows it.
     pub version: fn() -> String,
-    /// Reads the manifest at the URL and compares it with this build.
-    pub check: fn(manifest: &'static str),
+    /// Reads the channel's feed and compares it with this build.
+    pub check: fn(channel: Channel),
     /// Downloads, verifies and unpacks the version the last check found.
     pub download: fn(),
     /// Switches to the downloaded version: quits and starts it.
     pub install: fn(&mut State, &mut Tx),
     /// Drops a download from the channel the user just left, so it cannot be installed.
     pub abandon: fn(),
+    /// Set in Classic mode.
+    pub shell: Option<ShellHooks>,
 }
 
 static HOOKS: OnceLock<UpdaterHooks> = OnceLock::new();
@@ -44,14 +63,35 @@ pub fn hooks() -> Option<UpdaterHooks> {
     HOOKS.get().copied()
 }
 
+fn shell() -> Option<ShellHooks> {
+    hooks().and_then(|h| h.shell)
+}
+
 impl State {
-    /// The stored channel (`rune.updateChannel`).
+    /// The channel in use: `rune.updateChannel` standalone; in Classic mode the shell's, unless
+    /// `rune.updateChannel` is Off.
     pub fn update_channel(&self) -> Channel {
-        Channel::from_setting(self.settings.get(updater::CHANNEL_KEY))
+        let own = Channel::from_setting(self.settings.get(updater::CHANNEL_KEY));
+        Channel::effective(own, shell().map(|s| (s.channel)()))
+    }
+
+    /// A package manager updates the classic app that opened Rune.
+    pub fn updates_managed(&self) -> bool {
+        shell().is_some_and(|s| s.managed)
     }
 
     pub fn set_update_channel(&mut self, channel: Channel) {
-        if !channel.selectable() || channel == self.update_channel() {
+        if channel == self.update_channel() {
+            return;
+        }
+        // Classic mode: Stable and Nightly are the shell's setting, so the next shell update
+        // reads the same channel.
+        if let Some(shell) = shell()
+            && channel != Channel::Off
+            && !(shell.set_channel)(channel)
+        {
+            log::warn!("[updater] could not save the shell's channel");
+            self.toasts.push(self.now, ToastKind::Error, "Could not change the release channel", Some("Troupe could not save the setting. Try again."));
             return;
         }
         self.set_setting(updater::CHANNEL_KEY, json!(channel.value()));
@@ -105,32 +145,36 @@ impl State {
 
     /// Check for updates (the card's button, Help > Check for Updates, the start). Off skips it.
     pub fn updater_check(&mut self, from_menu: bool) {
-        let Some(manifest) = self.update_channel().manifest() else {
+        let Some(hooks) = hooks() else {
+            if from_menu {
+                self.toasts.push(self.now, ToastKind::Info, updater::WEB_UPDATES, None);
+            }
+            return;
+        };
+        let channel = self.update_channel();
+        if channel == Channel::Off {
             log::info!("[updater] checks are off; skipped");
             if from_menu {
                 self.toasts.push(self.now, ToastKind::Info, "Update checks are off", Some("Pick a release channel in Settings, About."));
             }
             return;
-        };
-        let Some(hooks) = hooks() else {
-            if from_menu {
-                self.toast_later("Check for Updates");
-            }
-            return;
-        };
+        }
         if self.updater_busy() || matches!(self.updater.phase, Phase::Ready { .. }) {
             return;
         }
         log::info!("[updater] check started");
         self.updater.phase = Phase::Checking;
         self.updater.from_menu = from_menu;
-        (hooks.check)(manifest);
+        (hooks.check)(channel);
     }
 
     pub fn updater_download(&mut self) {
         let (Some(hooks), Phase::Available { version }) = (hooks(), &self.updater.phase) else {
             return;
         };
+        if self.updates_managed() {
+            return;
+        }
         self.updater.phase = Phase::Downloading { version: version.clone(), percent: 0 };
         (hooks.download)();
     }
@@ -177,7 +221,7 @@ impl State {
         }
         if check_ended
             && (self.updater.from_menu || matches!(phase, Phase::Available { .. }))
-            && let Some((title, detail)) = updater::menu_answer(&phase)
+            && let Some((title, detail)) = updater::menu_answer(&phase, self.update_channel(), self.updates_managed())
         {
             let kind = match phase {
                 Phase::Failed { .. } => ToastKind::Error,

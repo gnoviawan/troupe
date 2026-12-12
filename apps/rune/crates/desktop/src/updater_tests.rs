@@ -1,6 +1,6 @@
 //! The desktop updater's pieces: the key matches the classic app's, the manifest source and
 //! install mode, the newer-version check, a signature failure stages nothing, and the
-//! standalone swap keeps `.old` files.
+//! standalone swap keeps `.old` files. Classic mode follows the shell's channel and feed.
 
 use std::fs;
 use std::path::PathBuf;
@@ -307,13 +307,13 @@ fn abandon_removes_a_standalone_staging_folder_and_leaves_a_users_folder() {
 fn found(version: &str) -> Found {
     Found {
         version: version.to_owned(),
-        asset: Asset {
+        asset: Some(Asset {
             file: format!("{version}.tar.gz"),
             url: "https://example.invalid/archive".to_owned(),
             sha256: "ab".to_owned(),
             size: 1,
             signature: String::new(),
-        },
+        }),
         source: Source::Release("https://example.invalid/manifest".to_owned()),
     }
 }
@@ -351,4 +351,121 @@ fn a_download_that_lands_after_the_channel_change_is_removed() {
         assert!(!root.path().join("9.9.1").exists());
         assert!(lock(&READY).is_none());
     });
+}
+
+#[test]
+fn classic_mode_offers_the_version_in_the_shells_feed() {
+    let feed = br#"{"version":"v0.8.1","notes":"","platforms":{"linux-x86_64":{"url":"x","signature":"y"}}}"#;
+    assert_eq!(shell_offer(feed, "0.8.0").unwrap(), Some("0.8.1".to_owned()));
+    assert_eq!(shell_offer(feed, "0.8.1").unwrap(), None);
+    assert_eq!(shell_offer(feed, "0.8.5").unwrap(), None);
+    assert_eq!(shell_offer(br#"{"version":"0.8.7"}"#, "0.8.6").unwrap(), Some("0.8.7".to_owned()));
+    assert_eq!(shell_offer(b"<html>", "0.8.0").unwrap_err().to_string(), "the update feed is not a manifest");
+    assert_eq!(shell_offer(br#"{"version":"latest"}"#, "0.8.0").unwrap_err().to_string(), "the update feed names no version");
+}
+
+#[test]
+fn classic_mode_downloads_the_rune_archive_of_the_shells_version() {
+    assert_eq!(
+        rune_source(Channel::Stable, "0.8.1", |_| None),
+        Source::Release("https://github.com/gnoviawan/troupe/releases/download/v0.8.1/rune-stable.json".to_owned())
+    );
+    assert_eq!(
+        rune_source(Channel::Nightly, "0.8.12", |_| None),
+        Source::Release("https://github.com/gnoviawan/troupe/releases/download/nightly/rune-nightly.json".to_owned())
+    );
+    assert_eq!(
+        rune_source(Channel::Stable, "0.8.1", |name| (name == "TROUPE_RUNE_MANIFEST_URL").then(|| "file:///tmp/rune-stable.json".to_owned())),
+        Source::File("/tmp/rune-stable.json".into())
+    );
+    // The shell's feed has its own override.
+    assert_eq!(
+        Source::pick_with(SHELL_MANIFEST_ENV, "https://example.test/latest.json", |name| (name == "TROUPE_SHELL_MANIFEST_URL").then(|| "/tmp/latest.json".to_owned())),
+        Source::File("/tmp/latest.json".into())
+    );
+}
+
+#[test]
+fn a_rune_manifest_of_another_version_has_no_archive_for_the_shells() {
+    let (bytes, sig, ext) = good();
+    let platform = troupe_update::platform_key().unwrap_or("linux-x64");
+    let asset = asset_for("0.8.2", &bytes, &sig, ext);
+    let manifest: troupe_update::Manifest = serde_json::from_value(serde_json::json!({
+        "schema": 1, "version": "0.8.2",
+        "platforms": { platform: { "file": asset.file, "url": asset.url, "sha256": asset.sha256, "size": asset.size, "signature": asset.signature } },
+    }))
+    .unwrap();
+    assert_eq!(asset_for_version(&manifest, platform, "0.8.2").unwrap().file, format!("troupe-rune-0.8.2-{platform}.{ext}"));
+    assert_eq!(asset_for_version(&manifest, platform, "0.8.1").unwrap_err().to_string(), "the Rune build of version 0.8.1 is not published yet");
+}
+
+#[test]
+fn the_shells_channel_is_read_and_written_in_its_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(read_shell_channel(dir.path()), Channel::Stable, "no file is stable");
+    let prefs = dir.path().join("updater-preferences.json");
+    fs::write(&prefs, r#"{"updater.updateChannel":"nightly","updater.autoCheck":false}"#).unwrap();
+    assert_eq!(read_shell_channel(dir.path()), Channel::Nightly);
+    write_shell_channel(dir.path(), Channel::Stable).unwrap();
+    assert_eq!(read_shell_channel(dir.path()), Channel::Stable);
+    let kept: serde_json::Value = serde_json::from_slice(&fs::read(&prefs).unwrap()).unwrap();
+    assert_eq!(kept, serde_json::json!({ "updater.updateChannel": "stable", "updater.autoCheck": false }));
+    assert!(write_shell_channel(dir.path(), Channel::Off).is_err());
+    assert_eq!(read_shell_channel(dir.path()), Channel::Stable);
+    fs::write(&prefs, "not json").unwrap();
+    assert_eq!(read_shell_channel(dir.path()), Channel::Stable);
+}
+
+#[test]
+fn install_and_restart_asks_the_classic_app_to_apply_its_update() {
+    use std::ffi::OsStr;
+    let pending = Pending { exe: "/opt/Troupe/troupe".into(), stale: vec![] };
+    let command = crate::switch_back::launch_command(&pending, &[(APPLY_UPDATE_ENV, "1")]);
+    let envs: Vec<_> = command.get_envs().collect();
+    // The variable `src-tauri/src/rune_handoff/apply_update.rs` reads.
+    assert!(envs.contains(&(OsStr::new("TROUPE_APPLY_UPDATE"), Some(OsStr::new("1")))));
+    assert!(envs.contains(&(OsStr::new("TROUPE_RUNE_HANDOFF_WAIT"), Some(OsStr::new("1")))));
+    assert!(envs.contains(&(OsStr::new("TROUPE_CLASSIC_EXE"), None)));
+    assert!(envs.contains(&(OsStr::new("TROUPE_CLASSIC_VERSION"), None)));
+    assert_eq!(command.get_program(), OsStr::new("/opt/Troupe/troupe"));
+    // A plain switch back asks for no update.
+    let plain = crate::switch_back::launch_command(&pending, &[]);
+    assert!(!plain.get_envs().any(|(name, _)| name == OsStr::new("TROUPE_APPLY_UPDATE")));
+}
+
+#[test]
+fn classic_mode_compares_the_feed_against_the_shells_version() {
+    let shell = |v: &'static str| move |name: &str| (name == "TROUPE_CLASSIC_VERSION").then(|| v.to_owned());
+    let feed = |v: &str| format!(r#"{{"version":"{v}"}}"#).into_bytes();
+    // Rune 0.8.3 started by a 0.8.5 shell: the shell is up to date on a 0.8.5 feed.
+    let current = shell_version(shell("0.8.5"), "0.8.3");
+    assert_eq!(current, "0.8.5");
+    assert_eq!(shell_offer(&feed("0.8.5"), &current).unwrap(), None);
+    assert_eq!(shell_offer(&feed("0.8.6"), &current).unwrap(), Some("0.8.6".to_owned()));
+    // Rune 0.8.6 (a background fetch) started by a 0.8.5 shell still offers the shell 0.8.6.
+    assert_eq!(shell_offer(&feed("0.8.6"), &shell_version(shell("v0.8.5"), "0.8.6")).unwrap(), Some("0.8.6".to_owned()));
+    // An older shell sets nothing: Rune's own version.
+    assert_eq!(shell_version(|_| None, "0.8.3"), "0.8.3");
+    assert_eq!(shell_offer(&feed("0.8.5"), &shell_version(|_| None, "0.8.3")).unwrap(), Some("0.8.5".to_owned()));
+    // A value that is not a version: Rune's own.
+    assert_eq!(shell_version(shell("latest"), "0.8.3"), "0.8.3");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_aur_install_of_the_classic_app_is_package_managed() {
+    use crate::switch_back::Classic;
+    let db = tempfile::tempdir().unwrap();
+    let package = db.path().join("termul-manager-0.8.0-1");
+    fs::create_dir(&package).unwrap();
+    fs::write(package.join("files"), "%FILES%\nusr/\nusr/bin/\nusr/bin/troupe\n").unwrap();
+    let other = db.path().join("zlib-1.3-1");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("files"), "%FILES%\nusr/bin/other\n").unwrap();
+    let classic = |exe: &str, image: Option<&str>| Classic { exe: exe.into(), image: image.map(PathBuf::from), in_mount: false, stale: vec![] };
+    assert!(package_managed(&classic("/usr/bin/troupe", None), db.path()));
+    assert!(!package_managed(&classic("/usr/bin/other", None), db.path()), "owned by a package that is not Troupe");
+    assert!(!package_managed(&classic("/opt/Troupe/troupe", None), db.path()));
+    assert!(!package_managed(&classic("/usr/bin/troupe", Some("/home/u/Troupe.AppImage")), db.path()), "an AppImage updates itself");
+    assert!(!package_managed(&classic("/usr/bin/troupe", None), &db.path().join("missing")), "not Arch");
 }

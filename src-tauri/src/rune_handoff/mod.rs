@@ -62,6 +62,9 @@ pub const FAST_EXIT: Duration = Duration::from_secs(10);
 pub const MAX_FAILED_STARTS: u32 = 2;
 /// The env var Rune reads to switch back.
 pub const CLASSIC_EXE_ENV: &str = "TROUPE_CLASSIC_EXE";
+/// This app's version, set on every Rune start: Rune in Classic mode compares the shell's feed
+/// against it, as the update start (`apply_update`) does, not against its own version.
+pub const CLASSIC_VERSION_ENV: &str = "TROUPE_CLASSIC_VERSION";
 /// Set on a start that follows a quit (this app's switch to Rune, or Rune's switch back): wait
 /// for the quitting host to let go of the data dir first.
 const WAIT_UNLOCK_ENV: &str = "TROUPE_RUNE_HANDOFF_WAIT";
@@ -162,8 +165,9 @@ pub struct OsSpawner {
     pub classic_exe: Option<PathBuf>,
 }
 
-impl Spawner for OsSpawner {
-    fn spawn(&mut self, exe: &Path) -> std::io::Result<Box<dyn Running>> {
+impl OsSpawner {
+    /// The start of `exe`: its folder, this app's exe and version, detached stdio.
+    pub fn command(&self, exe: &Path) -> Command {
         let mut command = Command::new(exe);
         if let Some(dir) = exe.parent() {
             command.current_dir(dir);
@@ -172,11 +176,18 @@ impl Spawner for OsSpawner {
             command.env(CLASSIC_EXE_ENV, classic);
         }
         command
+            .env(CLASSIC_VERSION_ENV, env!("CARGO_PKG_VERSION"))
             .env_remove(WAIT_UNLOCK_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        Ok(Box::new(OsChild(command.spawn()?)))
+        command
+    }
+}
+
+impl Spawner for OsSpawner {
+    fn spawn(&mut self, exe: &Path) -> std::io::Result<Box<dyn Running>> {
+        Ok(Box::new(OsChild(self.command(exe).spawn()?)))
     }
 }
 
