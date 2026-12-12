@@ -42,7 +42,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let log_file = logs::init(&paths.log_dir);
+    let startup = logs::init(&paths.log_dir);
+    let log_file = startup.file.clone();
     services::set_log_file(log_file.clone());
     troupe_app::set_build_version(env!("CARGO_PKG_VERSION"));
     whats_new::install(&paths.data_dir);
@@ -97,12 +98,28 @@ fn main() {
     };
     log::info!("[startup] server {:?} at {}", started.mode, launcher::redact_url(&started.config.base_url));
     let app = build(Launch { config: Some(started.config), route, hash, search: String::new(), device_security: Default::default() }, started.control.as_ref(), &paths);
+    offer_last_crash(&app, &paths.log_dir, &log_file, startup.rotated);
     let _tray = services::tray(app.handle());
     *CONTROL.lock().unwrap_or_else(|e| e.into_inner()) = started.control;
     // Rune ends the process right after the quit hooks, so the server stops in its last step.
     rune::fast_exit(stop_server);
     app.run();
     stop_server();
+}
+
+/// Hands the crash the previous run left to the shell, which opens its prompt on the next frame
+/// with the crash file and the end of the application log. The file is consumed as it is read,
+/// so dismissing the prompt, quitting, a re-crash or a prompt that panics can never offer the
+/// same crash twice. Nothing is sent: the prompt only offers to open the report dialog.
+fn offer_last_crash(app: &rune::App<State>, log_dir: &std::path::Path, log_file: &std::path::Path, rotated: bool) {
+    let Some(summary) = logs::read_crash(log_dir) else {
+        return;
+    };
+    // Show once. The shell never renames the file: holding the text is all it does.
+    logs::clear_crash(&logs::crash_file(log_dir));
+    log::info!("[startup] a crash from the previous run is waiting; the shell offers a report");
+    let log = logs::tail(&logs::attached_log(log_file, rotated), logs::ATTACH_MAX_BYTES).map(|tail| tail.text);
+    app.handle().update(move |s, _| s.offer_crash(summary, log));
 }
 
 /// The window's, taskbar's and Dock's icon. On Windows it is the exe's icon resource, which

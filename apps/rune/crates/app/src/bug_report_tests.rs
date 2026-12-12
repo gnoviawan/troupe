@@ -2,7 +2,7 @@ use client::http::HttpError;
 use serde_json::json;
 
 use crate::State;
-use crate::bug_report::{Collect, KEY, Step};
+use crate::bug_report::{CRASH_KEY, Collect, KEY, Shot, Step};
 use crate::tests::{present, runtime_with};
 
 fn context() -> serde_json::Value {
@@ -121,6 +121,256 @@ fn a_late_collect_of_an_earlier_open_is_dropped() {
     s.open_bug_report();
     s.bug_report_fetched(Step::Collect(1), Ok(context()));
     assert_eq!(s.bug.collect, Collect::Collecting);
+}
+
+#[test]
+fn the_crash_prompt_opens_the_prefilled_report_with_both_attachments() {
+    let summary = "Troupe closed unexpectedly\n\nVersion: 0.8.0\nMessage:\nboom\n\nBacktrace:\n   0: frame\n";
+    let mut s = State::default();
+    s.offer_crash(summary.into(), Some("2026 log line\n".into()));
+    assert!(s.overlays.is_open(CRASH_KEY));
+    assert!(s.bug.sent.is_empty(), "opening the prompt sends nothing");
+
+    s.report_crash();
+    assert!(!s.overlays.is_open(CRASH_KEY));
+    assert!(s.overlays.is_open(KEY));
+    assert_eq!(s.bug.title.text, "Troupe closed unexpectedly");
+    assert_eq!(s.bug.sent.len(), 1);
+    assert_eq!(s.bug.sent[0].0, Step::Collect(1));
+    assert!(
+        s.bug.sent.iter().all(|(step, _)| matches!(step, Step::Collect(_))),
+        "nothing is submitted without the user"
+    );
+
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let body = s.bug_markdown().expect("the preview");
+    assert!(body.contains("### Crash report"));
+    assert!(body.contains("Version: 0.8.0"));
+    assert!(body.contains("   0: frame"));
+    assert!(body.contains("### Application log"));
+    assert!(body.contains("2026 log line"));
+}
+
+/// The crash file and the Rune log never pass through the host's diagnostics collector, so
+/// they take the host's own masks (`redact_line` + `scrub_home`) before they reach the report:
+/// both sections, `password=`, `Bearer` and `$HOME` alike.
+#[test]
+fn the_crash_section_and_the_log_section_take_the_hosts_masks() {
+    let summary = concat!(
+        "Troupe closed unexpectedly\n",
+        "password=summary-pass\n",
+        "auth: Bearer abcdef0123456789\n",
+        "cd $HOME/projects/troupe\n",
+    );
+    let log = concat!(
+        "password=log-pass\n",
+        "auth: Bearer zyxwvutsrq9876543210\n",
+        "cd $HOME/app\n",
+    );
+    let mut s = State::default();
+    s.offer_crash(summary.into(), Some(log.into()));
+    s.report_crash();
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let body = s.bug_markdown().expect("the preview");
+    let (crash_section, log_section) = body
+        .split_once("### Application log")
+        .expect("both sections are in the report");
+    for (section, password, token) in [
+        (crash_section, "summary-pass", "abcdef0123456789"),
+        (log_section, "log-pass", "zyxwvutsrq9876543210"),
+    ] {
+        for secret in [password, token, "$HOME"] {
+            assert!(!section.contains(secret), "the report kept {secret}:\n{section}");
+        }
+        assert!(section.contains("password=[redacted]"), "{section}");
+        assert!(section.contains("Bearer [redacted]"), "{section}");
+    }
+    assert!(crash_section.contains("~/projects/troupe"), "{crash_section}");
+    assert!(log_section.contains("~/app"), "{log_section}");
+}
+
+/// A crash file and a log tail are each bounded on their own; their sum plus the report's
+/// markdown still has to stay under GitHub's 65,536-character issue-body limit, and the
+/// preview, the submit and the clipboard fallback all use this one body.
+#[test]
+fn a_huge_crash_and_log_stay_under_githubs_issue_body_limit() {
+    let summary = format!("Troupe closed unexpectedly\nMessage:\n{}", "s".repeat(80_000));
+    let log = format!("{}the last line\n", "x".repeat(80_000));
+    let mut s = State::default();
+    s.offer_crash(summary, Some(log));
+    s.report_crash();
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let body = s.bug_markdown().expect("the preview");
+    assert!(
+        body.chars().count() <= 65_536,
+        "the body is {} characters",
+        body.chars().count()
+    );
+    assert!(body.contains("Troupe closed unexpectedly"), "the crash keeps its head");
+    assert!(body.contains("the last line"), "the log keeps its end");
+}
+
+/// A host diagnostics tail at the host's 64 KiB bound, with a recognisable newest line.
+fn full_host_tail() -> String {
+    let mut tail = String::new();
+    let mut i = 0;
+    while tail.len() < 64 * 1024 {
+        tail.push_str(&format!("host line {i}\n"));
+        i += 1;
+    }
+    tail.push_str("host tail last line\n");
+    tail
+}
+
+/// Every fenced block closes and every `<details>` has its `</details>`.
+fn assert_balanced(body: &str) {
+    let fences = body.lines().filter(|line| line.starts_with("```")).count();
+    assert_eq!(fences % 2, 0, "an unclosed fence:\n{body}");
+    assert_eq!(
+        body.matches("<details>").count(),
+        body.matches("</details>").count(),
+        "an unclosed <details>:\n{body}"
+    );
+}
+
+/// The host's own log tail is up to [`LOG_TAIL_BYTES`] (64 KiB), and the report's markdown
+/// includes it in full. With a crash attached that alone exhausted the issue-body room, so the
+/// old cut landed inside the host-log fence: the crash and Rune-log sections were lost and the
+/// fence and `<details>` left open. Every section now gets a budget, so a full host tail and a
+/// large crash and Rune log still keep the crash's first line, the screenshots note, and every
+/// closed fence.
+#[test]
+fn a_full_host_tail_keeps_the_crash_the_screenshots_note_and_closed_fences() {
+    let host_tail = full_host_tail();
+    assert!(host_tail.chars().count() >= 64 * 1024, "a full host tail");
+
+    let summary = format!("crash-first-line-marker\nMessage:\n{}\n", "c".repeat(80_000));
+    let mut log = String::new();
+    for i in 0..6000 {
+        log.push_str(&format!("rune line {i}\n"));
+    }
+    log.push_str("rune tail last line\n");
+
+    let mut s = State::default();
+    s.offer_crash(summary, Some(log));
+    s.report_crash();
+    s.bug.shots.push(Shot { name: "shot.png".into(), png: Vec::new() });
+    s.bug_report_fetched(
+        Step::Collect(1),
+        Ok(json!({
+            "appVersion": "0.8.0", "os": "linux", "arch": "x86_64", "channel": "release",
+            "runId": "r", "collectedAt": "now", "logAvailable": true, "logTruncated": true,
+            "logTail": host_tail,
+        })),
+    );
+    let body = s.bug_markdown().expect("the preview");
+    assert!(
+        body.chars().count() <= 65_536,
+        "the body is {} characters",
+        body.chars().count()
+    );
+    let crash_section = body
+        .split_once("### Crash report")
+        .expect("the crash section survives a full host tail")
+        .1;
+    assert!(
+        crash_section.contains("crash-first-line-marker"),
+        "the crash section keeps its first line:\n{crash_section}"
+    );
+    assert!(
+        body.contains("1 screenshot was captured"),
+        "the screenshots note is never cut:\n{body}"
+    );
+    assert!(body.contains("host tail last line"), "the host log keeps its newest line");
+    assert!(body.contains("rune tail last line"), "the Rune log keeps its newest line");
+    assert_balanced(&body);
+}
+
+/// A report without a crash but with a full host tail also stays within GitHub's limit: the
+/// screenshots note comes after the log block, so an end cut used to drop it and leave the
+/// fence open.
+#[test]
+fn a_normal_report_with_a_full_host_tail_keeps_the_screenshots_note() {
+    let host_tail = full_host_tail();
+
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug.shots.push(Shot { name: "shot.png".into(), png: Vec::new() });
+    s.bug_report_fetched(
+        Step::Collect(1),
+        Ok(json!({
+            "appVersion": "0.8.0", "os": "linux", "arch": "x86_64", "channel": "release",
+            "runId": "r", "collectedAt": "now", "logAvailable": true, "logTruncated": true,
+            "logTail": host_tail,
+        })),
+    );
+    let body = s.bug_markdown().expect("the preview");
+    assert!(
+        body.chars().count() <= 65_536,
+        "the body is {} characters",
+        body.chars().count()
+    );
+    assert!(
+        body.contains("1 screenshot was captured"),
+        "the screenshots note is never cut:\n{body}"
+    );
+    assert!(body.contains("host tail last line"), "the host log keeps its newest line");
+    assert_balanced(&body);
+}
+
+#[test]
+fn dismissing_the_crash_prompt_drops_the_attachment() {
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), None);
+    s.dismiss_crash();
+    assert!(!s.overlays.is_open(CRASH_KEY));
+    assert!(s.bug.crash.is_none());
+    assert!(s.bug.sent.is_empty());
+}
+
+#[test]
+fn cancelling_the_prefilled_report_drops_the_crash_attachment() {
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()));
+    s.report_crash();
+    s.close_bug_report();
+    assert!(!s.overlays.is_open(KEY));
+    assert!(s.bug.crash.is_none(), "a later manual report does not inherit the crash");
+}
+
+#[test]
+fn the_crash_prompt_shows_a_report_button_without_sending() {
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n\nMessage:\nboom\n".into(), None);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crash-report"), "the Report a bug button");
+    assert!(present(&rt, "crash-dismiss"));
+    assert!(rt.state.bug.sent.is_empty());
+}
+
+#[test]
+fn escaping_the_crash_prompt_drops_the_attachment() {
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), None);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crash-summary"), "the prompt is up");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    assert!(!rt.state.overlays.is_open(CRASH_KEY));
+    assert!(rt.state.bug.crash.is_none(), "no stale attachment");
+}
+
+#[test]
+fn escaping_the_prefilled_report_drops_the_crash_attachment() {
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()));
+    s.report_crash();
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "bug-title"), "the report is up");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    assert!(!rt.state.overlays.is_open(KEY));
+    assert!(rt.state.bug.crash.is_none(), "a later report does not inherit the crash");
 }
 
 /// `ReportBugDialog.tsx:233-238`: the success toast carries "Open issue", which opens the
