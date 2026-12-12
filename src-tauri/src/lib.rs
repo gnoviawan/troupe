@@ -1269,12 +1269,20 @@ pub fn run() {
         .get("updater")
         .and_then(|updater| updater.get("pubkey"))
         .and_then(|key| key.as_str());
-    if let rune_handoff::Startup::Exit =
-        rune_handoff::at_startup(&context.config().identifier, updater_pubkey)
-    {
-        // The logger never starts on this path.
-        macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
-        return;
+    match rune_handoff::at_startup(&context.config().identifier, updater_pubkey) {
+        rune_handoff::Startup::Exit => {
+            // The logger never starts on this path.
+            macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+            return;
+        }
+        // Rune's "Install and restart": update this app with no window, then start again
+        // (at the new version, or at this one on a failure).
+        rune_handoff::Startup::ApplyUpdate { data_dir } => {
+            macos_bundle_name::record_without_logger(&bundle_rename, &app_identifier);
+            rune_handoff::apply_update::run(context, data_dir);
+            return;
+        }
+        rune_handoff::Startup::OpenReact => {}
     }
     // Before any webview exists: the engines read these at creation.
     let engine_scrub = host_perimeter::scrub_engine_debug_env();
