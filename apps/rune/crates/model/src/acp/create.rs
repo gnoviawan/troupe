@@ -232,10 +232,15 @@ impl State {
             None => {
                 let (servers, skipped) = self.registry_mcp_servers(&agent_id);
                 if !skipped.is_empty() {
+                    // The warm prepare is the user-visible createSession this entry serves; a
+                    // launch shows this toast itself with the names. React's createSession gives
+                    // the skipped names as the toast's description, and so does the prepare.
+                    let detail = matches!(by, CreateCaller::Prepare(_))
+                        .then(|| format!("{} require HTTP or SSE support from this agent.", skipped.join(", ")));
                     fx.push(Effect::Toast {
                         level: "warning".into(),
                         message: MCP_SKIPPED.into(),
-                        detail: Some(format!("{} require HTTP or SSE support from this agent.", skipped.join(", "))),
+                        detail,
                     });
                 }
                 servers
