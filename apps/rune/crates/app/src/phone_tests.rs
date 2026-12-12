@@ -61,11 +61,11 @@ fn release_past_min_80_pt_or_20_percent_closes_the_drawer() {
 
     let mut narrow = DrawerSwipe::default();
     narrow.step(Phase::Down, 0.0, 0.0, [0.0, 0.0], 300.0, false);
-    swipe_to(&mut narrow, -59.0);
+    narrow.step(Phase::Move, -59.0, 0.0, [0.0, 0.0], 300.0, false);
     assert_eq!(narrow.step(Phase::Up, -59.0, 0.0, [0.0, 0.0], 300.0, false), DrawerSwipeRelease::Settle, "300 pt wide draws the line at 60");
     let mut narrow_far = DrawerSwipe::default();
     narrow_far.step(Phase::Down, 0.0, 0.0, [0.0, 0.0], 300.0, false);
-    swipe_to(&mut narrow_far, -61.0);
+    narrow_far.step(Phase::Move, -61.0, 0.0, [0.0, 0.0], 300.0, false);
     assert_eq!(narrow_far.step(Phase::Up, -61.0, 0.0, [0.0, 0.0], 300.0, false), DrawerSwipeRelease::Close);
 }
 
