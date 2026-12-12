@@ -67,8 +67,11 @@ export class CloudflareApiTunnelProvider implements TunnelProvider {
     }
   ) {}
 
-  private get fetcher(): typeof fetch {
-    return this.cfg.fetchImpl ?? fetch
+  // Workers throws "Illegal invocation" when the platform fetch runs with a
+  // `this` other than the global, so it is never called as a method here.
+  private fetcher(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const fetchImpl = this.cfg.fetchImpl ?? fetch
+    return fetchImpl(input, init)
   }
 
   private headers(): Record<string, string> {

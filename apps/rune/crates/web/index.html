@@ -1377,6 +1377,69 @@ function installPushBridge(global = globalThis) {
 }
 // END pushBridge
 
+// AltGr text (`@` on a German layout's Q, `ą` on a Polish A, `{` `[` `\` `€`). A browser on
+// Windows reports AltGr as Ctrl+Alt, and Rune's page bridge sends a printable key with Ctrl held
+// as a shortcut: AltGr+A selected all in the code editor and AltGr+Q sent a control byte to the
+// terminal (#2785). This listener runs before Rune's own (capture, on the document) and lets the
+// layout's character type instead: on Rune's hidden text area the browser inserts it and Rune's
+// `input` listener commits it as text; on the canvas (the terminal) the key is sent again without
+// Ctrl and Alt, so it arrives as typed text. A Ctrl+Alt chord on a letter (Ctrl+Alt+T, Ctrl+Shift+
+// Alt+N on any layout) stays a chord, unless the AltGraph flag marks a non-ASCII letter (`ą`).
+// BEGIN altGrTextBridge
+const US_KEY_CHARS = {
+    Minus: '-_', Equal: '=+', BracketLeft: '[{', BracketRight: ']}', Backslash: '\\|',
+    IntlBackslash: '\\|', Semicolon: ';:', Quote: '\'"', Backquote: '`~', Comma: ',<',
+    Period: '.>', Slash: '/?', Space: ' ',
+};
+
+/** The characters `code` types on a US layout, unshifted and shifted; '' when unknown. */
+function usKeyChars(code) {
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase() + code.slice(3);
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5) + ')!@#$%^&*('[Number(code.slice(5))];
+    if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
+    return US_KEY_CHARS[code] ?? '';
+}
+
+/** The character an AltGr key press types, or '' when it is not one (then it stays a chord). */
+function altGrText(event) {
+    if (event.isComposing || event.keyCode === 229 || event.metaKey || !event.ctrlKey || !event.altKey) return '';
+    const key = event.key;
+    if (typeof key !== 'string' || Array.from(key).length !== 1) return '';
+    const point = key.codePointAt(0);
+    if (point < 0x20 || (point >= 0x7f && point <= 0x9f)) return '';
+    if (event.getModifierState?.('AltGraph')) return /^[A-Za-z]$/.test(key) ? '' : key;
+    // No AltGraph flag: a letter is the chord's own key on the layout (Ctrl+Alt+T types `е` on
+    // Russian and a moved `t` on Dvorak), which Rune maps back to the US key. Other text the US
+    // key does not type is the layout's AltGr character.
+    if (/\p{L}/u.test(key)) return '';
+    const us = usKeyChars(event.code ?? '');
+    return us && !us.includes(key) ? key : '';
+}
+
+function installAltGrTextBridge(doc, KeyboardEventCtor) {
+    const onKeyDown = (event) => {
+        const text = altGrText(event);
+        if (!text) return;
+        const target = event.target;
+        // Rune's hidden text area is a direct child of the body (its a11y mirror's are not).
+        if (target?.tagName === 'TEXTAREA' && target.parentNode === doc.body) {
+            event.stopImmediatePropagation();
+            return;
+        }
+        if (target?.tagName === 'CANVAS') {
+            event.stopImmediatePropagation();
+            event.preventDefault();
+            target.dispatchEvent(new KeyboardEventCtor('keydown', {
+                key: event.key, code: event.code, location: event.location, repeat: event.repeat,
+                shiftKey: event.shiftKey, bubbles: true, cancelable: true, composed: true,
+            }));
+        }
+    };
+    doc.addEventListener('keydown', onKeyDown, true);
+    return () => doc.removeEventListener('keydown', onKeyDown, true);
+}
+// END altGrTextBridge
+
 try {
     try {
         await installSavedHostsBridge();
@@ -1397,6 +1460,11 @@ try {
         installPushBridge(globalThis);
     } catch (error) {
         console.warn('troupe: web push bridge is unavailable', error);
+    }
+    try {
+        installAltGrTextBridge(document, globalThis.KeyboardEvent);
+    } catch (error) {
+        console.warn('troupe: AltGr text bridge is unavailable', error);
     }
     await startPage({
         init,

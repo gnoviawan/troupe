@@ -177,14 +177,27 @@ fn a_git_write_holds_the_discard_and_says_while() {
 }
 
 #[test]
-fn a_write_that_starts_under_the_confirm_holds_its_discard() {
+fn a_write_that_starts_under_the_confirm_disables_it_without_a_tooltip() {
     let mut rt = runtime(S { open: true, files: 2, phase: Phase::Confirm, git_busy: true, ..S::default() });
-    assert_eq!(help_of(&rt, "Discard 2 files").as_deref(), Some("Wait for the Git write to finish"));
+    assert_eq!(help_of(&rt, "Discard 2 files"), None, "React's confirm carries no tooltip (issue #2751)");
     press(&mut rt, "Discard 2 files");
     assert_eq!(rt.state.discarded, 0, "no discard while a git write runs");
     assert_eq!(rt.state.phase, Phase::Confirm, "the confirm waits for the write");
-    press(&mut rt, "Cancel");
-    assert_eq!(rt.state.phase, Phase::Idle, "Cancel still backs out");
+    rt.update_if(|s, _| {
+        s.git_busy = false;
+        true
+    });
+    settle(&mut rt);
+    press(&mut rt, "Discard 2 files");
+    assert_eq!(rt.state.discarded, 1, "the write settles and the confirm discards");
+}
+
+#[test]
+fn a_turn_that_starts_under_the_confirm_disables_it_without_a_tooltip() {
+    let mut rt = runtime(S { open: true, files: 2, phase: Phase::Confirm, turn_active: true, ..S::default() });
+    assert_eq!(help_of(&rt, "Discard 2 files"), None, "Rune adds no tooltip the React confirm lacks");
+    press(&mut rt, "Discard 2 files");
+    assert_eq!(rt.state.discarded, 0, "no discard while the turn runs");
 }
 
 #[test]

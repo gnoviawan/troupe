@@ -11,11 +11,14 @@ use ui::markdown::{DIAGRAM_ZOOM, DiagramHooks, Hooks, ZoomedDiagram};
 
 use crate::State;
 
-/// The transcript's diagram hooks; `session` is the chat a full-window view belongs to.
-pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
+/// The transcript's diagram hooks; `session` is the chat a full-window view belongs to, and
+/// `pane` the pane the view is drawn in (View fullscreen makes it the active one, so the next
+/// tick does not close the view as another pane's chat).
+pub(crate) fn hooks(s: &State, session: Option<&str>, pane: Option<&str>) -> DiagramHooks<State> {
     // Only diagrams the reader moved keep a view, so this copy stays small.
     let views = s.chat.diagram_views.clone();
     let session = session.map(str::to_owned);
+    let pane = pane.map(str::to_owned);
     DiagramHooks {
         view: Rc::new(move |key: &str| views.get(key).copied().unwrap_or_default()),
         act: Rc::new(|s: &mut State, key: &str, action: Action, _tx: &mut rune::Tx| s.diagram_act(key, action)),
@@ -23,6 +26,9 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> DiagramHooks<State> {
             s.chat.zoomed_diagram = Some(zoomed);
             s.chat.diagram_session = session.clone();
             s.overlays.open(DIAGRAM_ZOOM);
+            if let Some(session) = session.as_deref() {
+                s.focus_chat_pane_in(pane.as_deref(), session);
+            }
         }),
         viewport: Rc::new(|s: &mut State, size: [f32; 2]| s.diagram_viewport(size)),
     }
@@ -56,7 +62,7 @@ pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(zoomed) = s.chat.zoomed_diagram.as_ref().filter(|_| s.overlays.is_open(DIAGRAM_ZOOM)) else { return };
     let session = s.chat.diagram_session.clone();
     let hooks = Hooks::<State> {
-        diagrams: Some(hooks(s, s.chat.diagram_session.as_deref())),
+        diagrams: Some(hooks(s, s.chat.diagram_session.as_deref(), None)),
         on_download: Some(Rc::new(State::download_markdown_text)),
         on_mermaid_download_menu: Some(Rc::new(move |s: &mut State, menu| {
             if s.chat.mermaid_download.as_ref().is_some_and(|open| open.diagram.key == menu.key) {

@@ -50,6 +50,8 @@ pub struct SelectorUi {
     pub(crate) arm_picks: BTreeMap<String, SwitchModelPick>,
     /// The setup screen's `acp/agents` write on the wire.
     pub(crate) setup_save: Option<crate::composer_selector_setup::SetupSave>,
+    /// The host install the picker started (`useAgentSwitch.install`); one at a time.
+    pub(crate) installing: Option<crate::composer_selector_setup::SelectorInstall>,
     /// The sign-ins running from the selector, by their live agent as the account
     /// dialogs key theirs (`accounts_agent_auth_settled`); sign-ins to two agents run
     /// side by side and each settles its own.
@@ -73,6 +75,8 @@ pub(crate) enum SelectorCall {
     ReadFavorites,
     WriteFavorites,
     ReadCatalog(String),
+    /// The picker's `install_acp_agent`, by config.
+    Install(String),
 }
 
 /// One composer's panel state (kept in its draft).
@@ -361,11 +365,7 @@ impl State {
             SelectorAct::OpenSheet => self.open_model_sheet(host),
             SelectorAct::SetupStart => self.selector_setup_start(host),
             SelectorAct::SetupRetry => self.selector_setup_retry(host),
-            SelectorAct::Install(config_id) => {
-                self.clear_setup_keys(host);
-                self.draft_mut(host).selector.open_setup(config_id);
-                self.selector_setup_start(host);
-            }
+            SelectorAct::Install(config_id) => self.selector_install(host, &config_id),
             SelectorAct::StatusSignIn => {
                 if let Some(config_id) = self.selector_ctx(host).effective().map(str::to_owned) {
                     self.clear_setup_keys(host);
@@ -1066,6 +1066,7 @@ impl State {
                 }
                 self.flush_favorites();
             }
+            SelectorCall::Install(config_id) => self.selector_installed(&config_id, result),
             SelectorCall::ReadCatalog(config_id) => {
                 match result {
                     Ok(reply) => self

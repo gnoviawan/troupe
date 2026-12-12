@@ -1453,6 +1453,45 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
     expect(((await wrongOwnerRes.json()) as { code: string }).code).toBe('REPO_TOKEN_DENIED')
   })
 
+  test('calls the platform fetch unbound, as Cloudflare Workers require (Illegal invocation)', async () => {
+    const strictFetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError('Illegal invocation: function called with incorrect `this` reference.')
+      }
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (method === 'POST' && url.endsWith('/cfd_tunnel')) {
+        return Promise.resolve(Response.json({ success: true, result: { id: 'tun_ok' } }))
+      }
+      if (method === 'PUT' && url.endsWith('/configurations')) {
+        return Promise.resolve(Response.json({ success: true }))
+      }
+      if (method === 'POST' && url.endsWith('/dns_records')) {
+        return Promise.resolve(Response.json({ success: true, result: { id: 'dns_ok' } }))
+      }
+      if (method === 'GET' && url.endsWith('/token')) {
+        return Promise.resolve(Response.json({ success: true, result: 'cf_tunnel_token' }))
+      }
+      return Promise.resolve(new Response('unexpected', { status: 500 }))
+    } as unknown as typeof fetch
+    const provider = new CloudflareApiTunnelProvider({
+      apiToken: 'cf_test',
+      accountId: 'acc_1',
+      zoneId: 'zone_1',
+      tunnelDomain: 'usetroupe.dev',
+      fetchImpl: strictFetch
+    })
+
+    const alloc = await provider.provision({
+      githubUserId: 7,
+      hostId: 'host-strict',
+      originPort: 8080
+    })
+
+    expect(alloc?.tunnelId).toBe('tun_ok')
+    expect(alloc?.hostname.endsWith('.usetroupe.dev')).toBe(true)
+  })
+
   test('validates CloudflareApiTunnelProvider stages with rollback + orphan tracking, deprovision error handling, parseDevReposJson, redactCliArgs, and worker/schema guards', async () => {
     // 1. Stage failure after tunnel creation triggers rollback deprovision; if rollback also fails, onOrphanedTunnel fires
     const calls: Array<{ method: string; url: string }> = []

@@ -19,6 +19,8 @@ name: Rune
 # bundle tarball. It
 # publishes nothing; nightly.yml's publish-rune job uploads them. A dispatch
 # with `smoke` also runs each archive on its own runner and uploads a frame.
+# `require_notarized` fails the macOS build when the Apple secrets are missing
+# (and is what turns on the smoke's Gatekeeper check); stable releases set it.
 
 on:
   pull_request:
@@ -200,6 +202,10 @@ on:
         description: With archives, the version to stamp (default 0.0.0-dispatch.<run number>).
         type: string
         default: ''
+      require_notarized:
+        description: With archives, fail when the Apple signing secrets are missing instead of shipping ad-hoc signed macOS binaries.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       archives:
@@ -211,6 +217,11 @@ on:
       version:
         type: string
         default: ''
+      # Stable releases set this so a missing Apple secret fails the release
+      # instead of shipping macOS binaries Gatekeeper blocks.
+      require_notarized:
+        type: boolean
+        default: false
       # The commit to build; the caller's commit when empty.
       commit_sha:
         type: string
@@ -642,12 +653,16 @@ jobs:
 
   # One job per target: troupe-rune and troupe-server build side by side (the
   # desktop build runs in the background while the server's web bundle is
-  # prepared and built), then pack, sign and upload. macOS x64 cross-compiles
+  # downloaded and built), then pack, sign and upload. macOS x64 cross-compiles
   # on the arm runner, so the Rune archives take two macOS runners: the Tauri
   # build and cargo-test hold three of the five a nightly gets.
+  #
+  # The archive's troupe-server embeds the troupe-web bundle archive-web builds
+  # (`rune-web`), so a Rune desktop host serves Rune to phones instead of
+  # falling back to React; it waits for archive-web to hand that bundle over.
   archive:
     name: Rune archive (${{ matrix.target }})
-    needs: archive-version
+    needs: [archive-version, archive-web]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -745,8 +760,8 @@ jobs:
               echo $? > "$RUNNER_TEMP/desktop-build.exit"
             fi ) > "$RUNNER_TEMP/desktop-build.log" 2>&1 &
 
-      # troupe-server embeds dist-web/, the figcraft bundle and the MCP catalog,
-      # as nightly.yml's standalone-server job builds it.
+      # troupe-server embeds dist-web/, the figcraft bundle, the Rune web bundle
+      # and the MCP catalog, as nightly.yml's standalone-server job builds it.
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -779,13 +794,25 @@ jobs:
           bun scripts/canvas/fetch-figcraft-bundle.mjs
           test -s dist-web/index.html && test -s canvas/bundle/index.html
 
+      # The `rune-web` feature embeds this folder (see src-tauri/build.rs): the
+      # same troupe-web bundle archive-web packs into the web archive.
+      - name: Download the Rune web bundle (apps/rune/target/web-troupe)
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: rune-archive-web-bundle
+          path: apps/rune/target/web-troupe
+
+      - name: Assert the Rune web bundle exists
+        shell: bash
+        run: test -s apps/rune/target/web-troupe/index.html && test -s apps/rune/target/web-troupe/app_bg.wasm
+
       - name: Build troupe-server (release)
         working-directory: src-tauri
         shell: bash
         # The signing pubkey lets the server's opt-in self-update verify downloads.
         env:
           TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
-        run: cargo build --release --bin troupe-server --features standalone-server --target "$RUST_TARGET"
+        run: cargo build --release --bin troupe-server --features standalone-server,rune-web --target "$RUST_TARGET"
 
       - name: Wait for the troupe-rune build
         shell: bash
@@ -819,6 +846,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         env:
+          REQUIRE_NOTARIZED: ${{ inputs.require_notarized }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -834,6 +862,10 @@ jobs:
             echo "apple_ok=true" >> "$GITHUB_OUTPUT"
           else
             printf 'Apple signing secrets missing (%s); the Rune binaries stay ad-hoc signed and Gatekeeper blocks them.\n' "${missing[*]}" >&2
+            if [[ "${REQUIRE_NOTARIZED:-false}" == "true" ]]; then
+              echo "require_notarized is set: failing instead of shipping ad-hoc signed binaries." >&2
+              exit 1
+            fi
             echo "apple_ok=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -962,6 +994,15 @@ jobs:
       - name: Build the troupe-web bundle
         run: bash scripts/rune/web-bundle.sh web-bundle
 
+      # The desktop archive's troupe-server embeds this same folder (rune-web).
+      - name: Upload the Rune web bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: rune-archive-web-bundle
+          path: web-bundle/
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -995,7 +1036,7 @@ jobs:
   archive-smoke:
     name: Rune archive smoke (${{ matrix.target }})
     if: ${{ inputs.smoke }}
-    needs: archive
+    needs: [archive-version, archive]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -1040,8 +1081,10 @@ jobs:
           Expand-Archive -Path (Get-Item archive/troupe-rune-*.zip).FullName -DestinationPath app
           Get-ChildItem app
 
+      # Ad-hoc signed binaries fail spctl, so this only runs when the caller
+      # required notarization (stable releases).
       - name: Gatekeeper assessment (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && inputs.require_notarized
         run: |
           for bin in app/troupe-rune app/troupe-server; do
             codesign -dvv "$bin" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier|Runtime Version|flags='
@@ -1054,23 +1097,26 @@ jobs:
         if: runner.os == 'Linux'
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.archive-version.outputs.version }}
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
-            bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
+            bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png" "$VERSION"
 
       - name: Run the app (macOS)
         if: runner.os == 'macOS'
         env:
           TARGET: ${{ matrix.target }}
-        run: bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png"
+          VERSION: ${{ needs.archive-version.outputs.version }}
+        run: bash scripts/rune/smoke-archive.sh app "rune-smoke-$TARGET.png" "$VERSION"
 
       - name: Run the app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
-        run: ./scripts/rune/smoke-archive.ps1 -Dir app -Png "rune-smoke-$env:TARGET.png"
+          VERSION: ${{ needs.archive-version.outputs.version }}
+        run: ./scripts/rune/smoke-archive.ps1 -Dir app -Png "rune-smoke-$env:TARGET.png" -Version $env:VERSION
 
       - name: Upload the frame
         if: always()

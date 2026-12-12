@@ -106,6 +106,18 @@ fn keys_encode_as_xterm_sends_them() {
     }
 }
 
+/// The Rune web page re-sends an AltGr key without Ctrl and Alt (a browser on Windows reports
+/// AltGr as Ctrl+Alt), so the terminal types the layout's character instead of a control byte.
+#[test]
+fn altgr_text_from_the_web_page_types_as_itself() {
+    for t in ["@", "{", "[", "\\", "€", "ą"] {
+        let e = key(Key::Text(t.into()), false, false, false);
+        assert_eq!(keys::encode(&e, false).as_deref(), Some(t.as_bytes()), "{t}");
+    }
+    // A real Ctrl+Alt chord still sends Escape and the control byte, as xterm does.
+    assert_eq!(keys::encode(&key(Key::Command('a'), true, true, false), false).as_deref(), Some(&b"\x1b\x01"[..]));
+}
+
 #[test]
 fn box_drawing_and_blocks_are_shapes_and_text_is_not() {
     use super::glyphs::{custom, draw};
