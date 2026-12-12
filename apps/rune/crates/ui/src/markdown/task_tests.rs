@@ -1,10 +1,11 @@
 //! GFM task boxes and code-fence colours in the chat's Markdown (#2525 item 14): the boxes
-//! draw from the chat card's tokens instead of rune-kit's neutral palette, and a highlighted
-//! fence keeps its syntax colours.
+//! draw from the chat card's tokens instead of rune-kit's neutral palette, and the built-in
+//! lexers actually colour a fence.
 
 use rune::{Env, Runtime};
+use rune_kit::syntax::{Paint, Syntax};
 
-use super::{Hooks, prose};
+use super::{Hooks, highlighter, prose};
 
 struct S;
 
@@ -16,7 +17,7 @@ fn view(_: &S, _: &mut rune::Cx<S>) -> rune::El {
 }
 
 #[test]
-fn an_unchecked_task_box_draws_its_border_and_a_code_fence_keeps_its_syntax_colours() {
+fn an_unchecked_task_box_draws_its_border() {
     let mut rt = Runtime::new(S, view, (760.0, 600.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
@@ -43,11 +44,15 @@ fn an_unchecked_task_box_draws_its_border_and_a_code_fence_keeps_its_syntax_colo
         "a checked box fills with primary: {borders:?}"
     );
 
+}
+
+/// `ui` takes rune-kit with `default-features = false`: without the `syntax` feature the
+/// built-in highlighter returns no ranges and every fence draws plain text (#2525 item 14).
+#[test]
+fn the_builtin_highlighter_colours_a_bash_fence() {
+    let highlights = highlighter().highlight(Some("bash"), "echo \"hello\"");
     assert!(
-        elements.iter().any(|e| {
-            e.text.as_deref().is_some_and(|text| text.contains("hello"))
-                && e.text_color == Some(t.syntax.string)
-        }),
-        "the bash fence's string keeps its syntax colour"
+        highlights.iter().any(|(_, paint)| matches!(paint, Paint::Kind(Syntax::String))),
+        "the quoted argument is a string token: {highlights:?}"
     );
 }
