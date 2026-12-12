@@ -320,7 +320,7 @@ impl Listeners {
         warn!(
             target: "termul::web::listeners",
             port = addr.port(),
-            remote_writes = parts.allow_remote_writes,
+            remote_writes = crate::web::remote_writes::effective(parts.allow_remote_writes),
             "LAN listener on: every device on the network that holds the remote token can connect"
         );
         Ok(Lan {
