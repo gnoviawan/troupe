@@ -178,6 +178,8 @@ impl State {
             .filter(|h| matches!(h, Host::Launcher(_)))
             .cloned()
             .collect();
+        // A launcher that left the screen is selected again from scratch when it returns.
+        self.composer.selector.launcher_selected.retain(|host, _| shown.contains(host));
         for host in shown {
             let Host::Launcher(project) = &host else {
                 continue;
@@ -200,8 +202,9 @@ impl State {
                 self.quick_launcher_restore(&host, &config_id);
             }
             let ctx = self.selector_ctx(&host);
-            // React warms only a `ready` entry (`selectedEntry.status === 'ready'`): an agent
-            // that still needs installing or setting up is selected, never started silently.
+            // React warms only a `ready` entry (`selectedEntry.status === 'ready'`). The
+            // selection above is not gated: the shown agent stays selected; only the silent
+            // start is skipped.
             if !launcher_agent_ready(&ctx, &config_id) {
                 continue;
             }

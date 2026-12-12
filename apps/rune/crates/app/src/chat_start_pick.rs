@@ -694,20 +694,32 @@ impl State {
 
     /// An empty chat that armed another agent remembers it at the pick (`replaceEmptyChat`,
     /// `rememberNewChatAgent`), as React does: the next launcher starts on it even before this
-    /// chat sends. Another chat, or one that already started, leaves the new-chat agent alone.
+    /// chat sends. The armed target is written even before the composer's agent list loads: the
+    /// model accepted the arm, so it is a real pick. A started chat leaves the new-chat agent
+    /// alone.
     pub(crate) fn remember_armed_agent(&mut self, session: &str) {
-        if ui::chat::timeline_empty(&self.chat.acp, session) {
-            self.remember_switched_agent(session);
+        if !ui::chat::timeline_empty(&self.chat.acp, session) {
+            return;
+        }
+        let Some(armed) = self.armed_config(session) else { return };
+        if self.chat_config_id(session).as_deref() != Some(armed.as_str()) {
+            self.remember_new_chat_agent(&armed);
         }
     }
 
-    /// An empty chat sent on another agent, started again or switched in place, moves to it
-    /// (`replaceEmptyChat`): new chats start on it.
-    fn remember_switched_agent(&mut self, session: &str) {
-        let Some(config_id) = self.restart_config_id(session) else { return };
-        if self.chat_config_id(session).as_deref() != Some(config_id.as_str()) {
-            self.remember_new_chat_agent(&config_id);
+    /// An empty chat that gives its armed switch up (the chat's own agent picked again,
+    /// Cancel, or a model of the chat's agent) returns to that agent, and React remembers it
+    /// then too (`replaceEmptyChat(configId)`): the next launcher starts on the agent this chat
+    /// will actually run. Nothing is written when the new-chat agent already is that agent.
+    pub(crate) fn remember_cancelled_switch(&mut self, session: &str) {
+        if !ui::chat::timeline_empty(&self.chat.acp, session) {
+            return;
         }
+        let Some(config_id) = self.chat_config_id(session) else { return };
+        if self.composer.picked.as_deref() == Some(config_id.as_str()) {
+            return;
+        }
+        self.remember_new_chat_agent(&config_id);
     }
 
     /// The agent the restart starts: an armed switch's target when that agent is listed,

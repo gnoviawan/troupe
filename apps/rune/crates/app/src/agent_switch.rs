@@ -79,7 +79,8 @@ impl State {
                     self.drop_pending_arm(&session);
                     if armed.is_some() {
                         log::info!("[composer] chat {session} keeps its agent");
-                        self.acp_step(Event::CancelAgentSwitch(session));
+                        self.acp_step(Event::CancelAgentSwitch(session.clone()));
+                        self.remember_cancelled_switch(&session);
                     }
                     return self.close_agent_menu(host, tx);
                 }
@@ -92,9 +93,13 @@ impl State {
                 self.arm_switch(&session, &config);
             }
             SwitchAct::Cancel => {
+                let armed = self.armed_config(&session);
                 log::info!("[composer] chat {session} cancels its agent switch");
                 self.drop_pending_arm(&session);
-                self.acp_step(Event::CancelAgentSwitch(session));
+                self.acp_step(Event::CancelAgentSwitch(session.clone()));
+                if armed.is_some() {
+                    self.remember_cancelled_switch(&session);
+                }
             }
             SwitchAct::Wait => {
                 self.drop_pending_arm(&session);
