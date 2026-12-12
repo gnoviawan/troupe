@@ -1216,7 +1216,7 @@ fn archive_host_for_log_extracts_host_only() {
     assert_eq!(archive_host_for_log("not-a-url"), "not-a-url");
 }
 
-// ---- restart keeps a valid hand-registered binary, drops a missing one (#2775) ----
+// ---- restart keeps a hand-registered binary and the readable records (#2775) ----
 
 async fn reopen(root: &Path) -> Arc<AcpInstallService> {
     let catalog = crate::acp::AcpCatalogService::open(root.join("catalog"))
@@ -1258,50 +1258,6 @@ async fn reopen_keeps_a_hand_registered_binary_that_exists() {
     assert_eq!(installed[0].agent_id, "antigravity-acp");
     assert_eq!(installed[0].version, "1.5.2");
     assert!(binary.exists(), "the binary is never deleted");
-    let _ = fs::remove_dir_all(root);
-}
-
-#[tokio::test]
-async fn reopen_drops_only_records_whose_binary_is_gone() {
-    let root = temp_dir("missing-binary");
-    let installs = root.join("installs");
-    let present_dir = installs.join("present-agent");
-    fs::create_dir_all(&present_dir).unwrap();
-    let present = present_dir.join("acp");
-    fs::write(&present, b"binary").unwrap();
-    let gone = installs.join("gone-agent").join("acp");
-    let record = |id: &str, command: &Path| {
-        json!({
-            "agentId": id,
-            "version": "1.0.0",
-            "platformTarget": "linux-x86_64",
-            "sha256": "",
-            "command": command.to_string_lossy(),
-            "args": [],
-            "installedAt": 1,
-        })
-    };
-    let manifest = json!({
-        "schemaVersion": 1,
-        "agents": {
-            "present-agent": record("present-agent", &present),
-            "gone-agent": record("gone-agent", &gone),
-        }
-    });
-    let manifest_path = installs.join(INSTALLED_MANIFEST_FILENAME);
-    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-
-    let service = reopen(&root).await;
-    let ids: Vec<String> = service
-        .installed_agents()
-        .into_iter()
-        .map(|a| a.agent_id)
-        .collect();
-    assert_eq!(ids, vec!["present-agent".to_string()]);
-    let on_disk: InstalledManifestFile =
-        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
-    assert_eq!(on_disk.agents.len(), 1, "the dead record is dropped on disk too");
-    assert!(present.exists(), "a binary that exists is kept");
     let _ = fs::remove_dir_all(root);
 }
 

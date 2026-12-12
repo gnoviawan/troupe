@@ -490,16 +490,7 @@ impl AcpInstallService {
         }
         let manifest = match Self::load_manifest_blocking(&root.join(INSTALLED_MANIFEST_FILENAME))
         {
-            Ok(mut manifest) => {
-                if drop_missing_binaries(&mut manifest) > 0 {
-                    if let Err(error) = Self::persist_manifest_blocking(&root, &manifest) {
-                        log::warn!(
-                            "[acp-install] manifest persist after dropping missing binaries failed: {error}"
-                        );
-                    }
-                }
-                manifest
-            }
+            Ok(manifest) => manifest,
             // AD-18: a manifest written by a NEWER host is never replaced by a
             // fresh one — refuse to open, file untouched (typed
             // `NewerSchema` inside the `io::Error`; see `NewerSchema::from_io`).
@@ -1238,27 +1229,6 @@ fn salvage_manifest(bytes: &[u8]) -> Option<InstalledManifestFile> {
         }
     }
     Some(kept)
-}
-
-/// Drops the records whose absolute `command` no longer exists on disk, so the
-/// catalog reports the agent as needing an install again instead of `ready`
-/// with a dead path. Only manifest records are dropped: no file or folder is
-/// ever deleted here, and a record whose binary exists is always kept.
-/// Returns how many records were dropped.
-fn drop_missing_binaries(manifest: &mut InstalledManifestFile) -> usize {
-    let before = manifest.agents.len();
-    manifest.agents.retain(|agent_id, record| {
-        let command = Path::new(&record.command);
-        let keep = !command.is_absolute() || command.exists();
-        if !keep {
-            log::warn!(
-                "[acp-install] the installed binary is gone; the agent needs an install again agent={}",
-                sanitize_agent_id_log(agent_id)
-            );
-        }
-        keep
-    });
-    before - manifest.agents.len()
 }
 
 /// The platform-arch key for the catalog's binary map lookup. Mirrors
