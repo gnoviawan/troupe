@@ -505,6 +505,8 @@ fn a_hovered_toast_stack_holds_its_timers() {
     rt.frame(5.0);
     assert!(rt.state.toasts.contains(1), "a toast does not leave under the pointer");
     rt.pointer_move(4.0, 4.0);
+    rt.frame(0.016);
+    // The ~3.97 s it had left when the pointer entered run out after the release frame.
     rt.frame(5.0);
     assert!(!rt.state.toasts.contains(1), "leaving the stack starts its clock again");
 }
