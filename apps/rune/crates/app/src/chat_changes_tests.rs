@@ -388,10 +388,13 @@ fn discard_all_marks_a_git_write_until_it_settles() {
     rt.state.status = client::link::Status::Live;
     rt.state.chat_changes_tick();
     rt.state.git.unsent.clear();
+    // A write on the chat's own repository holds it.
     rt.state.git.mutating = true;
+    rt.state.git.busy_roots.insert(model::workspace::normalize_path("/work"));
     rt.state.discard_chat_changes(CHAT);
     assert!(rt.state.git.unsent.is_empty(), "no discard while another write runs");
     rt.state.git.mutating = false;
+    rt.state.git.busy_roots.clear();
     rt.state.discard_chat_changes(CHAT);
     assert!(rt.state.git.mutating, "the discard marks a write as running");
     rt.state.chat.acp.tool_calls.get_mut(CHAT).unwrap().push(tool("t3", "c.rs"));
@@ -422,6 +425,7 @@ fn a_git_write_holds_the_chats_discard_all_with_a_reason() {
     assert!(present(&rt, &all), "the panel offers Discard all");
     rt.update_if(|s, _| {
         s.git.mutating = true;
+        s.git.busy_roots.insert(model::workspace::normalize_path("/work"));
         true
     });
     rt.frame(0.016);
@@ -436,10 +440,39 @@ fn a_git_write_holds_the_chats_discard_all_with_a_reason() {
     assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Idle, "the click opens no confirm");
     rt.update_if(|s, _| {
         s.git.mutating = false;
+        s.git.busy_roots.clear();
         true
     });
     rt.frame(0.016);
     rt.frame(0.016);
     tap(&mut rt, &all);
     assert_eq!(rt.state.chat.changes.phase(CHAT), ui::chat::changes::Phase::Confirm, "the write settles and the ask opens");
+}
+
+/// A write in another project's folder is another repository's business: Rune's "Wait for the
+/// Git write to finish" reason must not appear for this chat (#2751).
+#[test]
+fn a_git_write_in_another_repo_leaves_the_chats_discard_alone() {
+    let mut rt = changed_chat();
+    tap(&mut rt, &format!("{KEY}-segment"));
+    let all = format!("{KEY}-discard-all");
+    rt.update_if(|s, _| {
+        s.git.mutating = true;
+        s.git.busy_roots.insert(model::workspace::normalize_path("/elsewhere"));
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let button = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(all.as_str()) && !e.exiting)
+        .expect("the discard button");
+    assert_eq!(button.help, None, "no Rune-only reason for another repository's write");
+    tap(&mut rt, &all);
+    assert_eq!(
+        rt.state.chat.changes.phase(CHAT),
+        ui::chat::changes::Phase::Confirm,
+        "the ask opens although another repository is writing"
+    );
 }

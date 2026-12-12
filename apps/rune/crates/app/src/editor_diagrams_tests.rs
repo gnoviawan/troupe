@@ -18,7 +18,8 @@ fn a_moved_document_diagram_view_is_kept_until_it_is_back_at_rest() {
     assert!(s.editors.diagram_views.is_empty(), "Reset lets it go");
     s.editor_diagram_act(KEY, Action::Grab);
     s.editor_diagram_act(KEY, Action::Release);
-    assert!(s.editors.diagram_views.is_empty(), "a press that never moved keeps nothing");
+    // As in Streamdown, a press counts as a touch even when the hand never moves.
+    assert!(s.editors.diagram_views.get(KEY).is_some(), "a press keeps the view");
 }
 
 #[test]

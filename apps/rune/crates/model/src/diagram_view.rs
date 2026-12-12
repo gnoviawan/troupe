@@ -107,7 +107,12 @@ impl PanZoom {
                 self.pan = [0.0, 0.0];
                 self.touched = false;
             }
-            Action::Grab => self.grab = Some(self.pan),
+            Action::Grab => {
+                self.grab = Some(self.pan);
+                // A press is a touch even if the hand never moves: the view stops following
+                // a new fit, as Streamdown's `onPointerDown` marks it touched.
+                self.touched = true;
+            }
             Action::Drag { dx, dy } => {
                 if let Some([x, y]) = self.grab
                     && dx.is_finite()
@@ -128,10 +133,8 @@ impl PanZoom {
         if delta < 0.0 && !self.can_zoom_out() {
             return;
         }
-        // Two decimals, so ten steps land on whole numbers (0.1 has no exact f32), rounded
-        // before the clamp so a fit like 0.056 stays reachable.
-        let next = ((self.zoom + delta) * 100.0).round() / 100.0;
-        self.zoom = next.clamp(self.min_zoom(), MAX_ZOOM);
+        // The step is the reader's, unrounded: only the bounds apply.
+        self.zoom = (self.zoom + delta).clamp(self.min_zoom(), MAX_ZOOM);
         self.touched = true;
     }
 }

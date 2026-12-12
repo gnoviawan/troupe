@@ -196,3 +196,26 @@ fn the_close_slot_names_saving_reloading_and_the_saved_check() {
     assert!(e.expire_saved_flash());
     assert_eq!(e.editor_slot(PATH), EditorSlot::Idle);
 }
+
+/// AltGr text (`@` on a German layout, `ą` on a Polish one) reaches the web editor as an input
+/// method commit (the page's `altGrTextBridge` keeps its Ctrl+Alt keydown from Rune), and Mod-Alt
+/// chords keep CodeMirror's bindings: Mod-Alt-g is go to line, Mod-Alt-f replace on macOS, and
+/// the window's Ctrl+Alt+B and Ctrl+Shift+Alt+N pass through.
+#[test]
+fn altgr_text_types_and_mod_alt_chords_keep_their_bindings() {
+    let mut e = loaded("ab", None, 1.0);
+    e.focused = Some(PATH.into());
+    assert_eq!(e.key(PATH, &key(Key::End, Mods::default())), Outcome::Handled);
+    assert!(e.ime(&Ime::Commit("@".into())));
+    assert!(e.ime(&Ime::Commit("ą".into())));
+    assert_eq!(text(&e), "ab@ą");
+
+    let mod_alt = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), alt: true, ..Mods::default() };
+    assert_eq!(e.key(PATH, &key(Key::Command('g'), mod_alt)), Outcome::Focus(super::Field::GoTo));
+    assert_eq!(e.key(PATH, &key(Key::Escape, Mods::default())), Outcome::Handled);
+    let find = if cfg!(target_os = "macos") { super::Field::Replace } else { super::Field::Query };
+    assert_eq!(e.key(PATH, &key(Key::Command('f'), mod_alt)), Outcome::Focus(find));
+    assert_eq!(e.key(PATH, &key(Key::Command('b'), mod_alt)), Outcome::Ignored);
+    assert_eq!(e.key(PATH, &key(Key::Command('n'), Mods { shift: true, ..mod_alt })), Outcome::Ignored);
+    assert_eq!(text(&e), "ab@ą");
+}

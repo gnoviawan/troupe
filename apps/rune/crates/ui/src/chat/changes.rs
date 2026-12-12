@@ -337,8 +337,10 @@ pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<
         let cancel = actions.phase.clone();
         let discard = actions.discard.clone();
         let confirm_label = if running { "Discarding…".to_owned() } else { format!("Discard {}", changed_files::plural(count, "file")) };
-        // A confirm left open while a write starts keeps its button off, with the reason, until
-        // the write settles: the git driver refuses a discard it cannot start.
+        // A confirm left open while a write starts keeps its button off until the write
+        // settles: the git driver refuses a discard it cannot start. React disables it with no
+        // tooltip here (`ChangesPanel.tsx`), so a turn starting under the confirm says nothing
+        // (issue #2751).
         let hold = if running { None } else { held(spec.turn_active, spec.git_busy) };
         let mut go = Button::new(confirm_label)
             .variant(ButtonVariant::Destructive)
@@ -346,9 +348,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<
             .disabled(running || hold.is_some())
             .build(t)
             .key(format!("{}-discard-confirm", spec.key));
-        if let Some(why) = hold {
-            go = go.help(why);
-        } else if !running {
+        if hold.is_none() && !running {
             go = go.on_press(move |s: &mut S| discard(s));
         }
         let mut back = Button::new("Cancel").variant(ButtonVariant::Secondary).size(ButtonSize::Xs).disabled(running).build(t).key(format!("{}-discard-cancel", spec.key));
