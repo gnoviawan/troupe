@@ -9,11 +9,26 @@ import { isTauriContext } from '@/lib/tauri-runtime'
 import { hasActiveTerminalSessions } from '@/lib/tauri-safe-update'
 import { useChatActivityStore } from '@/stores/chat-activity-store'
 
+/** How a start goes, as `effective` serializes it (src-tauri/src/rune_handoff/choice.rs). */
+export type RuneEffective =
+  | { kind: 'rune'; version: string }
+  | { kind: 'classic' }
+  | { kind: 'classicFetchingRune'; version: string }
+  | { kind: 'classicAfterFailure' }
+
 /** `rune_handoff_status` (src-tauri/src/rune_handoff). */
 export interface RuneHandoffStatus {
   available: boolean
   client: 'react' | 'rune'
+  /** Whether `client` is the user's own choice rather than the default. */
+  explicit: boolean
   installedVersion: string | null
+  /** How a start would go now (a finished fetch turns `classicFetchingRune` into `rune`). */
+  effective: RuneEffective
+  /** How this start went, captured before the window opened. */
+  startedAs: RuneEffective | null
+  /** The background fetch: `none`, `pending`, `running`, `done` or `failed`. */
+  fetch: 'none' | 'pending' | 'running' | 'done' | 'failed'
 }
 
 /** `rune_handoff_progress`: the install's download so far; `total` is 0 when unknown. */
@@ -125,7 +140,7 @@ export function UseRuneRow({ status }: { status: RuneHandoffStatus }): React.JSX
       description={
         status.client === 'rune'
           ? 'This computer is set to open Rune; this window was opened as the classic app. Switch again to open Rune now.'
-          : 'Opens the Rune desktop app, the native client in preview, instead of this app on this computer. Rune updates from nightly builds. Rune’s Settings, About switches back.'
+          : 'Opens the Rune desktop app, the native client in preview, instead of this app on this computer. Rune updates with this app. Rune’s Settings, About switches back.'
       }
     >
       <Button

@@ -49,6 +49,15 @@ describe('Settings → Experimental on desktop', () => {
     expect(screen.queryByText('Nothing to try yet')).toBeNull()
   })
 
+  it('says Rune updates with this app, not from nightly builds', async () => {
+    invoke.mockResolvedValueOnce(status(true))
+    render(<ExperimentalSection />)
+    expect(await screen.findByText(/Rune updates with this app/)).toBeTruthy()
+    expect(screen.queryByText(/nightly builds/)).toBeNull()
+    // The preview wording stays.
+    expect(screen.getByText(/native client in preview/)).toBeTruthy()
+  })
+
   it('confirms, installs, then switches', async () => {
     invoke.mockImplementation(async (command: string) => {
       if (command === 'rune_handoff_status') return status(true)
