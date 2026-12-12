@@ -8,10 +8,16 @@ const mocks = vi.hoisted(() => ({
   signOutFromConnect: vi.fn(),
   deleteConnectFleetHost: vi.fn(),
   fetchActiveHostGithubRepos: vi.fn(),
-  fetchHostConnectStatus: vi.fn()
+  fetchHostConnectStatus: vi.fn(),
+  startDesktopGithubSignInPoll: vi.fn(),
+  openUrlWithSystemBrowser: vi.fn(),
+  logFrontendError: vi.fn(async () => {})
 }))
 
-vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(async () => {}) }))
+vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.logFrontendError }))
+vi.mock('@/lib/tauri-opener-api', () => ({
+  openerApi: { openUrlWithSystemBrowser: mocks.openUrlWithSystemBrowser }
+}))
 vi.mock('@/lib/saved-hosts', () => ({
   savedHostsStore: () => ({ upsertHost: vi.fn(async () => {}) })
 }))
@@ -22,7 +28,8 @@ vi.mock('./client', async (importOriginal) => ({
   fetchConnectMeta: mocks.fetchConnectMeta,
   signInWithTokenOrDev: mocks.signInWithTokenOrDev,
   signOutFromConnect: mocks.signOutFromConnect,
-  deleteConnectFleetHost: mocks.deleteConnectFleetHost
+  deleteConnectFleetHost: mocks.deleteConnectFleetHost,
+  startDesktopGithubSignInPoll: mocks.startDesktopGithubSignInPoll
 }))
 vi.mock('./host-calls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./host-calls')>()),
@@ -173,5 +180,43 @@ describe('troupe connect store', () => {
     )
     logout.resolve()
     await signingOut
+  })
+
+  it('logs a failed system-browser sign-in without secrets', async () => {
+    mocks.startDesktopGithubSignInPoll.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    await expect(useTroupeConnectStore.getState().signInViaSystemBrowser()).resolves.toBe(false)
+
+    expect(useTroupeConnectStore.getState().error).toBe('Failed to fetch')
+    expect(mocks.openUrlWithSystemBrowser).not.toHaveBeenCalled()
+    expect(mocks.logFrontendError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'warn',
+        source: 'troupe-connect.signIn',
+        message: expect.stringContaining('Failed to fetch')
+      })
+    )
+  })
+
+  it('logs when the system browser does not open, without the sign-in URL', async () => {
+    mocks.startDesktopGithubSignInPoll.mockResolvedValueOnce({
+      pollId: 'p1',
+      pollSecret: 'poll-secret-value',
+      startUrl: 'https://connect.example.test/v1/auth/github/start?poll_ticket=ticket-value',
+      expiresAtMs: 1
+    })
+    mocks.openUrlWithSystemBrowser.mockResolvedValueOnce({
+      success: false,
+      error:
+        'failed to open https://connect.example.test/v1/auth/github/start?poll_ticket=ticket-value'
+    })
+
+    await expect(useTroupeConnectStore.getState().signInViaSystemBrowser()).resolves.toBe(false)
+
+    expect(mocks.logFrontendError).toHaveBeenCalledTimes(1)
+    const logged = JSON.stringify(mocks.logFrontendError.mock.calls[0])
+    expect(logged).toContain('troupe-connect.signIn')
+    expect(logged).not.toContain('poll-secret-value')
+    expect(logged).not.toContain('ticket-value')
   })
 })

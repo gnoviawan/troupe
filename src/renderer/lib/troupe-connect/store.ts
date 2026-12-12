@@ -13,6 +13,7 @@
 import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
 import { create } from 'zustand'
 import type { ContentBlock } from '@/lib/acp-api'
+import { logFrontendError } from '@/lib/log-api'
 import { savedHostsStore } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
 import {
@@ -172,6 +173,32 @@ async function syncFleetIntoSavedHosts(hosts: readonly FleetHostRecord[]): Promi
       // Ignore pinned key mismatch on stale entries; surfaced at connect time.
     }
   }
+}
+
+/**
+ * Record a failed GitHub sign-in in `termul.log` (#2806). Only the Connect
+ * origin, the error name, code, HTTP status and message are logged, never the
+ * poll secret, start ticket or a token.
+ */
+function logSignInFailure(connectUrl: string, stage: string, err: unknown): void {
+  const code = (err as { code?: unknown } | null)?.code
+  const status = (err as { status?: unknown } | null)?.status
+  const name = err instanceof Error ? err.name : typeof err
+  // A URL in the message (an opener error quoting the start URL) keeps its
+  // origin and path only: its query carries the one-time start ticket.
+  const message = (err instanceof Error ? err.message : String(err))
+    .replace(/(https?:\/\/[^\s?#]*)[?#]\S*/g, '$1')
+    .slice(0, 300)
+  const parts = [
+    name,
+    typeof code === 'string' ? code : null,
+    typeof status === 'number' ? `HTTP ${status}` : null
+  ].filter(Boolean)
+  void logFrontendError({
+    level: 'warn',
+    source: 'troupe-connect.signIn',
+    message: `Troupe Connect GitHub sign-in via ${normalizeConnectServerUrl(connectUrl)} failed at ${stage} (${parts.join(', ')}): ${message}`
+  })
 }
 
 function extractErrorState(err: unknown): {
@@ -414,6 +441,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       if (gen !== authGeneration) return false
       const opened = await openerApi.openUrlWithSystemBrowser(startUrl)
       if (!opened.success) {
+        logSignInFailure(connectUrl, 'open browser', new Error(opened.error || 'opener failed'))
         if (gen === authGeneration) {
           set({ loading: false, error: opened.error })
         }
@@ -428,6 +456,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       await get().refresh()
       return ownsSession(gen, session)
     } catch (err) {
+      logSignInFailure(connectUrl, 'sign-in', err)
       if (gen === authGeneration) {
         set({ loading: false, ...extractErrorState(err) })
       }
