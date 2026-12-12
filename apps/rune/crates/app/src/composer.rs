@@ -41,16 +41,29 @@ impl Host {
     }
 }
 
-/// The chat dock's horizontal gutters (20 points each, above React's 400-point breakpoint).
-/// React measures the pane (`useComposerToolbarMode` on the composer root, gutters included);
-/// Rune's composer is laid out inside the gutters, so its width is the pane's minus these.
+/// The chat dock's horizontal gutters (20 points each, at or above React's 400-point pane
+/// breakpoint). React measures the pane (`useComposerToolbarMode` on the composer root, gutters
+/// included); Rune's composer is laid out inside the gutters, so its width is the pane's minus
+/// these. Below the breakpoint React's `CHAT_GUTTER_X` tightens to `px-3` (12 points each).
 const CHAT_DOCK_GUTTERS: f32 = 40.0;
+const CHAT_DOCK_GUTTERS_NARROW: f32 = 24.0;
 
-/// The width whose narrow side React's breakpoint reads: the pane for a chat, the card for the
-/// launcher (React measures `composerCardRef` there).
-fn composer_outer(host: &Host, width: f32) -> f32 {
+/// The chat dock's horizontal gutters for a pane: React's `CHAT_GUTTER_X`, which is 12 points
+/// below its 400-point breakpoint and 20 at or above it.
+pub(crate) fn chat_gutter(narrow: bool) -> f32 {
+    if narrow {
+        CHAT_DOCK_GUTTERS_NARROW / 2.0
+    } else {
+        CHAT_DOCK_GUTTERS / 2.0
+    }
+}
+
+/// The width whose narrow side React's breakpoint reads: the pane for a chat (the composer's
+/// width plus the gutters its frame laid it out with), the card for the launcher (React measures
+/// `composerCardRef` there).
+fn composer_outer(host: &Host, width: f32, narrow: bool) -> f32 {
     match host {
-        Host::Chat(_) => width + CHAT_DOCK_GUTTERS,
+        Host::Chat(_) => width + if narrow { CHAT_DOCK_GUTTERS_NARROW } else { CHAT_DOCK_GUTTERS },
         Host::Launcher(_) => width,
     }
 }
@@ -254,7 +267,8 @@ pub struct ComposerUi {
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
     /// The focus the fold last saw (`composer_fold_tick`).
     pub(crate) fold_focus: Option<String>,
-    /// Each composer's laid-out width from the last frame, for React's narrow layout.
+    /// Each composer's pane width (its laid-out width plus the gutters in effect) from the last
+    /// frame, for React's narrow layout.
     pub(crate) widths: BTreeMap<Host, f32>,
     /// The drafts saved in this device's store (`composer_drafts`).
     pub(crate) saved: crate::composer_drafts::SavedDrafts,
@@ -272,17 +286,18 @@ impl State {
     }
 
     /// A composer's width after layout; true when it crossed React's narrow breakpoint (the
-    /// view rebuilds), false when only a wide or narrow width moved within its side.
+    /// view rebuilds), false when only a wide or narrow width moved within its side. The pane
+    /// it is judged on adds the gutters the frame laid out with: the last frame's narrow side.
     pub(crate) fn composer_measured(&mut self, host: &Host, width: f32) -> bool {
-        let narrow = |w: f32| w > 0.0 && composer_outer(host, w) < ui::composer::view::NARROW_PX;
-        let was = self.composer.widths.get(host).copied();
-        self.composer.widths.insert(host.clone(), width);
-        was.map(narrow) != Some(narrow(width))
+        let was = self.composer_narrow(host);
+        let pane = composer_outer(host, width, was);
+        self.composer.widths.insert(host.clone(), pane);
+        was != (pane > 0.0 && pane < ui::composer::view::NARROW_PX)
     }
 
-    /// The composer's last measured width is below React's narrow breakpoint.
+    /// The composer's last measured pane width is below React's narrow breakpoint.
     pub(crate) fn composer_narrow(&self, host: &Host) -> bool {
-        self.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && composer_outer(host, w) < ui::composer::view::NARROW_PX)
+        self.composer.widths.get(host).copied().is_some_and(|w| w > 0.0 && w < ui::composer::view::NARROW_PX)
     }
 
     /// The folder the composer's skills and mentions read: a chat's own working folder

@@ -391,21 +391,51 @@ impl State {
                 options = options.filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"]);
             }
             let host = host.clone();
-            tx.open_file(options, move |s: &mut State, answer, tx| {
-                match answer {
-                    Ok(Some(path)) => s.attach_paths(&host, &[path]),
-                    Ok(None) => log::info!("[composer] attach: picker cancelled"),
-                    Err(e) => {
-                        log::warn!("[composer] attach: the file picker failed: {e}");
-                        s.toast_error(attach::PICKER_FAILED, "");
-                    }
-                }
-                // The picker owned focus while it was up: put it back in the prompt.
-                if refocus {
-                    s.refocus_field_quietly(&host, tx);
-                }
-            });
+            tx.open_file(options, move |s: &mut State, answer, tx| s.picker_answered(&host, answer, refocus, tx));
         }
+    }
+
+    /// The desktop picker's answer. A chat that closed while the native dialog was up has no
+    /// composer any more: follow a chat that started again in its place (`live_host`) and drop
+    /// the answer when that composer is no longer mounted, so a late pick never recreates an
+    /// empty draft entry or focuses a chat that is gone. A composer that is still mounted (a
+    /// parked project's chat, or the phone sheet's Files tile at an untouched composer, which
+    /// has no draft yet) takes the pick.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn picker_answered(&mut self, host: &Host, answer: rune::FileDialogResult, refocus: bool, tx: &mut Tx) {
+        let host = &self.live_host(host);
+        if !self.composer_mounted(host) {
+            log::info!("[composer] attach: the picker answered for a composer that closed; dropped");
+            return;
+        }
+        match answer {
+            Ok(Some(path)) => self.attach_paths(host, &[path]),
+            Ok(None) => log::info!("[composer] attach: picker cancelled"),
+            Err(e) => {
+                log::warn!("[composer] attach: the file picker failed: {e}");
+                self.toast_error(attach::PICKER_FAILED, "");
+            }
+        }
+        // The picker owned focus while it was up: put it back in the prompt.
+        if refocus {
+            self.refocus_field_quietly(host, tx);
+        }
+    }
+
+    /// Whether `host`'s composer is still mounted: a chat tab open anywhere (the tree on screen,
+    /// a parked project's tree or the thread window), or a composer drawn in the last frame.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn composer_mounted(&self, host: &Host) -> bool {
+        match host {
+            Host::Chat(session) => self.chats_open_anywhere().contains(session) || self.composer_shown(host),
+            Host::Launcher(_) => self.composer_shown(host),
+        }
+    }
+
+    /// Whether `host`'s composer was drawn in the last frame.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn composer_shown(&self, host: &Host) -> bool {
+        self.composer.attach.shown.borrow().iter().any(|shown| shown == host)
     }
 
     /// What a web picker opened for `host` answers with: the files it read fill it, and a

@@ -160,7 +160,7 @@ impl State {
     /// tab and the transcript stay, and the last prompt is not sent again.
     pub(crate) fn reload_chat(&mut self, session_id: String, env: &Env<'_>, fx: &mut Vec<Effect>) {
         if let Some(blocked) = self.reload_blocked_reason(&session_id) {
-            return fx.push(Effect::Toast { level: "error".into(), message: blocked.to_owned() });
+            return fx.push(Effect::Toast { level: "error".into(), message: blocked.to_owned(), detail: None });
         }
         let agent_id = self.sessions[&session_id].agent_id.clone();
         let siblings = self.live_sibling_count(&session_id, &agent_id);
@@ -175,7 +175,7 @@ impl State {
             return;
         }
         let Some(session) = self.sessions.get(&session_id) else {
-            return fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into() });
+            return fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
         };
         let agent_id = session.agent_id.clone();
         // A turn error retired the agent, but the process still runs and owns the chat.
@@ -237,7 +237,7 @@ impl State {
         if let (Kind::Reload, Some(message)) = (run.kind, failure) {
             self.book.restarts.runs.remove(&session_id);
             fx.push(Effect::warn(SOURCE, format!("Reload of a chat failed: {message}")));
-            return fx.push(Effect::Toast { level: "error".into(), message });
+            return fx.push(Effect::Toast { level: "error".into(), message, detail: None });
         }
         self.reopen_restarted(session_id, fx);
     }
@@ -306,7 +306,7 @@ impl State {
                 },
                 Kind::Retry => {
                     if error.is_some() {
-                        fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into() });
+                        fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
                     }
                     let blocks = self
                         .messages
@@ -322,6 +322,7 @@ impl State {
                             None if has_pill_tokens(&display) => fx.push(Effect::Toast {
                                 level: "error".into(),
                                 message: "Could not retry. Try again.".into(),
+                                detail: None,
                             }),
                             None => self.resend_last_prompt(&session_id, display.clone(), display, env, fx),
                         }

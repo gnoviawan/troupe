@@ -453,6 +453,7 @@ impl State {
                         fx.push(Effect::Toast {
                             level: "error".into(),
                             message: format!("Failed to send queued message: {message}"),
+                            detail: None,
                         });
                     }
                     Caller::QueueFlush => {}

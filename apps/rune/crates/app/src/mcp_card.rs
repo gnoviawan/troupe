@@ -26,6 +26,9 @@ pub struct CardForm {
     pub edits: BTreeMap<String, TextEdit>,
     pub errors: BTreeMap<String, String>,
     pub choice_open: Option<String>,
+    /// Sign in was pressed before the registry listed the installed server: a re-read is
+    /// running and the sign-in finishes when it answers.
+    sign_in_after_read: bool,
     /// The launch the host planned and the plain answers it was planned from: Install shows
     /// only while the answers still match what was reviewed.
     baseline: Option<(String, String)>,
@@ -110,6 +113,27 @@ impl State {
                 Some(_) => {}
             }
         }
+        // A Sign in that found the installed server missing asked for a registry re-read. Once
+        // the read (or the re-read queued behind the one in flight) answers, finish the sign-in.
+        if !self.chat.acp.mcp_read_pending {
+            let waiting: Vec<String> = self
+                .chat
+                .mcp_cards
+                .iter()
+                .filter(|(_, card)| card.sign_in_after_read)
+                .map(|(id, _)| id.clone())
+                .collect();
+            // Every flag goes before the first settlement: settling one connects, which steps
+            // the model and re-enters this sync, and the rest must not be settled twice.
+            for id in &waiting {
+                if let Some(card) = self.chat.mcp_cards.get_mut(id) {
+                    card.sign_in_after_read = false;
+                }
+            }
+            for id in waiting {
+                self.mcp_card_sign_in_settled(&id);
+            }
+        }
     }
 
     /// `send`: required blanks say so; otherwise the decision goes with the answers it needs.
@@ -142,22 +166,52 @@ impl State {
     }
 
     /// `signIn`: connect the installed server; one the registry does not list yet is asked
-    /// for again first.
+    /// for again first, as React awaits `loadMcpServers`.
     pub(crate) fn mcp_card_sign_in(&mut self, request_id: &str) {
-        let Some(install) = self.chat.acp.pending_mcp_installs.get(request_id) else { return };
+        let Some(install) = self.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
         let Some(server_id) = install.pointer("/result/serverId").and_then(Value::as_str).map(str::to_owned) else { return };
         if self.mcp_flag(&self.chat.acp.mcp_oauth_connecting, &server_id) {
             return;
         }
-        let session = install.get("sessionId").and_then(Value::as_str).unwrap_or_default();
-        let project = self.chat.acp.session_project_id(session).map(str::to_owned).unwrap_or_else(|| self.mcp_project());
         if !self.chat.acp.mcp_servers.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(server_id.as_str())) {
-            log::warn!("[chat.McpInstallCard] mcp install sign-in aborted: installed server not yet in registry");
+            log::warn!("[chat.McpInstallCard] mcp install sign-in waits for the registry to list the installed server");
+            if let Some(card) = self.chat.mcp_cards.get_mut(request_id) {
+                card.sign_in_after_read = true;
+            }
+            // A read in flight leaves this to run after it (`mcp_reread`), and the card's sync
+            // finishes the sign-in once the list answers.
             self.acp_step(Event::LoadMcpServers(Vec::new()));
-            self.toasts.push(self.now, ui::overlay::ToastKind::Error, "Could not find the installed server yet. Open Settings to connect.", None);
             return;
         }
-        self.acp_step(Event::ConnectMcpOAuth(project, server_id));
+        // A list that picked the server up while the read was out settles this press here; the
+        // re-read must not connect a second time (or after a cancelled OAuth).
+        if let Some(card) = self.chat.mcp_cards.get_mut(request_id) {
+            card.sign_in_after_read = false;
+        }
+        self.mcp_card_connect(&install, &server_id);
+    }
+
+    /// `connect(targetProjectId, serverId)` for the card's installed server.
+    fn mcp_card_connect(&mut self, install: &Value, server_id: &str) {
+        let session = install.get("sessionId").and_then(Value::as_str).unwrap_or_default();
+        let project = self.chat.acp.session_project_id(session).map(str::to_owned).unwrap_or_else(|| self.mcp_project());
+        self.acp_step(Event::ConnectMcpOAuth(project, server_id.to_owned()));
+    }
+
+    /// The re-read a Sign in asked for has answered: connect when the registry lists the server
+    /// now, else say so with React's wording.
+    fn mcp_card_sign_in_settled(&mut self, request_id: &str) {
+        let Some(install) = self.chat.acp.pending_mcp_installs.get(request_id).cloned() else { return };
+        let Some(server_id) = install.pointer("/result/serverId").and_then(Value::as_str).map(str::to_owned) else { return };
+        if self.mcp_flag(&self.chat.acp.mcp_oauth_connecting, &server_id) {
+            return;
+        }
+        if self.chat.acp.mcp_servers.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(server_id.as_str())) {
+            self.mcp_card_connect(&install, &server_id);
+            return;
+        }
+        log::warn!("[chat.McpInstallCard] mcp install sign-in aborted: installed server not yet in registry");
+        self.toasts.push(self.now, ui::overlay::ToastKind::Error, "Could not find the installed server yet. Open Settings to connect.", None);
     }
 
     fn mcp_card(&mut self, request_id: &str) -> &mut CardForm {

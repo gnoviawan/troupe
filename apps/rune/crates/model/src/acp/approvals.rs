@@ -493,6 +493,7 @@ impl State {
         fx.push(Effect::Toast {
             level: "error".into(),
             message: message.into(),
+            detail: None,
         });
         if let Some(result) = result {
             fx.push(Effect::warn(

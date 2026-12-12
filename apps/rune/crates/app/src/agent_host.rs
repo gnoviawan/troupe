@@ -136,13 +136,13 @@ impl State {
                 self.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), None));
                 return None;
             }
-            Effect::Toast { level, message } => {
+            Effect::Toast { level, message, detail } => {
                 let kind = match level.as_str() {
                     "error" => ui::overlay::ToastKind::Error,
                     "success" => ui::overlay::ToastKind::Success,
                     _ => ui::overlay::ToastKind::Warning,
                 };
-                self.toasts.push(self.now, kind, message, None);
+                self.toasts.push(self.now, kind, message, detail.as_deref());
                 return None;
             }
             Effect::ActionResolved { value, .. } => {

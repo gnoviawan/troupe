@@ -346,6 +346,7 @@ impl State {
             fx.push(Effect::Toast {
                 level: "error".into(),
                 message: "Selected model is not available in this session".into(),
+                detail: None,
             });
         }
     }

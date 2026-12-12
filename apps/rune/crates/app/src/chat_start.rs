@@ -110,11 +110,14 @@ pub(crate) fn glow(t: &'static Tokens, session_id: &str) -> El {
 /// stage's own child, so it exits in place when the first send swaps the transcript in.
 pub(crate) fn start_screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
     let greeting = exits(col().key(format!("chat-start-{session_id}")).w_full().child(hero(s, t, session_id)));
-    let frame = stage_frame(session_id).items_center().px(20.0);
+    let host = Host::Chat(session_id.to_owned());
+    // React's `CHAT_GUTTER_X` wraps the empty chat's composer too: 12 points below the
+    // 400-point pane breakpoint, 20 at or above it (the phone keeps its 20-point hero gutter).
+    let gutter = if phone { 20.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
+    let frame = stage_frame(session_id).items_center().px(gutter);
     if phone {
         return frame.justify_center().pb(28.0).child(greeting);
     }
-    let host = Host::Chat(session_id.to_owned());
     frame
         .child(el().key(format!("chat-start-top-{session_id}")).grow(1.0).min_h(0.0))
         .child(greeting.mb(24.0))

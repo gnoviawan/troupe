@@ -923,6 +923,65 @@ fn a_quick_chat_pick_in_a_folderless_project_outlives_the_saved_pick_read() {
     assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the saved pick read keeps the quick chat's pick");
 }
 
+/// React's `CHAT_GUTTER_X` is `px-3` below the 400-point pane breakpoint and `px-5` at or above
+/// it. Rune lays the composer out inside those gutters, so the measured width is the pane's
+/// minus them, and the pane width is what the breakpoint reads.
+#[test]
+fn a_narrow_pane_tightens_the_chat_gutter_to_reacts_12_points() {
+    assert_eq!(crate::composer::chat_gutter(false), 20.0);
+    assert_eq!(crate::composer::chat_gutter(true), 12.0);
+
+    let (mut s, host) = chat();
+    // A 520-point pane, laid out with the 20-point gutters: 480 points of composer.
+    assert!(!s.composer_measured(&host, 480.0), "the first measure is wide");
+    assert_eq!(s.composer.widths.get(&host), Some(&520.0), "the pane, gutters included");
+    assert!(!s.composer_narrow(&host));
+    // Narrowed to a 392-point pane while still laid out with the wide gutters: 352 inside.
+    assert!(s.composer_measured(&host, 352.0), "crossing React's breakpoint rebuilds");
+    assert_eq!(s.composer.widths.get(&host), Some(&392.0));
+    assert!(s.composer_narrow(&host));
+    // Its 12-point gutters keep it narrow: 368 points inside is still a 392-point pane.
+    assert!(!s.composer_measured(&host, 368.0), "a narrow pane stays narrow");
+    assert!(s.composer_narrow(&host));
+}
+
+/// The drawn dock uses that gutter: on a narrow pane it insets 12 points each side instead of
+/// 20, so the composer starts 8 points further left and runs 16 points wider.
+#[test]
+fn the_chat_dock_draws_reacts_12_point_gutter_on_a_narrow_pane() {
+    let wide = tray_rect(520.0);
+    let narrow = tray_rect(380.0);
+    assert_eq!(narrow[0], wide[0] - 8.0, "the left gutter drops to 12 points: {narrow:?} vs {wide:?}");
+    assert_eq!(narrow[2], wide[2] + 16.0, "and the composer gains 8 points on each side");
+}
+
+/// The chat composer tray's presented `[x, y, width, height]` for a pane measured `pane` points
+/// wide, in an 800-point window (a desktop shell whose chat pane is under React's 400-point
+/// neighbour, `COLUMN_MAX_W`).
+fn tray_rect(pane: f32) -> [f32; 4] {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+    let mut rt = rune::Runtime::new(s, crate::view, (800.0, 800.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update_if(|s, _| {
+        s.install_new_chat("chat-1", "agent-1");
+        // A docked composer, not the empty chat's start block.
+        crate::tests::with_history(s, "chat-1");
+        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        true
+    });
+    rt.frame(0.05);
+    rt.frame(0.5);
+    rt.update_if(|s, _| {
+        s.composer.widths.insert(Host::Chat("chat-1".into()), pane);
+        true
+    });
+    rt.frame(0.6);
+    let (rect, _) = rt.presented("composer-chat-chat-1-tray").expect("the chat's composer tray");
+    rect
+}
+
 /// React's phone text floor lifts `text-sm` to 15/24 on a phone, and
 /// `PHONE_CONTEXT_ROW_CLASS` makes the workspace strip regular weight: the launcher's agent
 /// chip and its "Current checkout" read exactly that, not the desktop's 12/16 medium.

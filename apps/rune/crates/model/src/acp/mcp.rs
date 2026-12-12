@@ -160,6 +160,9 @@ pub(crate) struct McpBook {
     pub(super) reprobe_after: BTreeSet<String>,
     /// Names of the flows this step aborted, whose cancel is still to log.
     pub(super) aborted: Vec<String>,
+    /// `loadMcpServers` was asked while a read was in flight: the re-read runs when that read
+    /// answers. React awaits its reload; dropping the ask left a fresh install missing.
+    pub(super) reread: bool,
 }
 
 pub(super) fn id_of(server: &Object) -> &str {
@@ -213,6 +216,9 @@ impl State {
     /// `loadMcpServers`.
     pub(crate) fn load_mcp_servers(&mut self, fx: &mut Vec<Effect>) {
         if self.mcp_read_pending {
+            // The read will replace the list this one would have read anyway: keep the ask and
+            // run it after that answer, as React's `await loadMcpServers()` does.
+            self.book.mcp.reread = true;
             return;
         }
         self.mcp_read_pending = true;
@@ -341,6 +347,7 @@ impl State {
                 fx.push(Effect::Toast {
                     level: "error".into(),
                     message: "Could not load MCP servers. Try reopening Settings.".into(),
+                    detail: None,
                 });
             }
             Err(_) => {}
@@ -348,6 +355,11 @@ impl State {
         if reload {
             self.book.mcp.reloading = false;
             self.run_mcp_writes(env, fx);
+        }
+        // A read asked for while this one was in flight runs now, on its answer.
+        if std::mem::take(&mut self.book.mcp.reread) {
+            self.mcp_read_pending = true;
+            fx.push(Effect::LoadMcpServers { reload: false });
         }
     }
 

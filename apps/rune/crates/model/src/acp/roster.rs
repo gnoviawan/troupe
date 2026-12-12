@@ -163,6 +163,7 @@ impl State {
                 fx.push(Effect::Toast {
                     level: "error".into(),
                     message,
+                    detail: None,
                 });
             }
             Some("agent_disconnected") => {
