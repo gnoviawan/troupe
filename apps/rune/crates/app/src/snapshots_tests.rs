@@ -255,8 +255,9 @@ fn the_snapshots_page_and_create_dialog_are_sentence_case() {
         rt.elements().iter().any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words))
     };
     assert!(says(&rt, "Create new snapshot"), "the header button");
-    rt.state.open_create_snapshot();
+    rt.update(|s, _| s.open_create_snapshot());
     rt.frame(0.016);
+    rt.frame(0.05);
     assert!(says(&rt, "Create snapshot"), "the dialog title");
     assert!(says(&rt, "Snapshot name"), "the name field's label");
 }
