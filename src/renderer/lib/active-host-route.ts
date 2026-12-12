@@ -5,6 +5,7 @@ import {
   setActiveHostBaseUrl
 } from './active-host-base'
 import { getActiveHostId } from './host-context'
+import { ensureRelayPairingHost } from './relay-pairing'
 import { lastSuccessfulRouteUrl, planRouteRace } from './route-racer'
 import { normalizeRouteUrl, type SavedHost, savedHostsStore } from './saved-hosts'
 import { isTauriContext } from './tauri-context'
@@ -21,6 +22,7 @@ export async function resolveSelectedSavedHost(): Promise<SavedHost | null> {
   if (isTauriContext()) return null
   const activeId = getActiveHostId()
   if (activeId !== 'local') {
+    await ensureRelayPairingHost(activeId)
     return savedHostsStore().getHost(activeId)
   }
   if (typeof window === 'undefined') return null
@@ -42,6 +44,7 @@ export async function resolveActiveHostBaseUrl(epoch?: number): Promise<string |
   if (activeId === 'local') return null
   const cached = getActiveHostBaseUrl()
   if (cached) return cached
+  await ensureRelayPairingHost(activeId)
   const host = await savedHostsStore().getHost(activeId)
   if (!host) return null
   const pageProtocol = typeof window === 'undefined' ? undefined : window.location.protocol

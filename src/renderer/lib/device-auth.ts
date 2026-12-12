@@ -5,6 +5,7 @@ import {
   type DeviceCredential,
   deviceSecurityState,
   generateDeviceKey,
+  hostFingerprint,
   signDeviceChallenge
 } from './device-credential'
 import {
@@ -186,7 +187,9 @@ export class DeviceAuth {
         this.record ??= loaded
         return this.record
       }
-      if (alternate && !canMintConnectGrant) throw new Error('Device credential required')
+      if (alternate && !canMintConnectGrant && !this.hasRelayPairingFor(challenge.hostId)) {
+        throw new Error('Device credential required')
+      }
       const generated = await generateDeviceKey()
       generated.hostPublicSpki = challenge.publicSpki
       if (!this.record) {
@@ -269,6 +272,15 @@ export class DeviceAuth {
     return this.hasCredential
   }
 
+  /**
+   * Whether an unspent relay pairing link (#2840 H3) targets `hostId`. Its
+   * code authenticates the raced relay route, like a Connect grant does for
+   * signed-in devices. Direct (LAN/tunnel) links keep the page-origin socket.
+   */
+  hasRelayPairingFor(hostId: string): boolean {
+    return this.pairing?.hostId === hostId && !!this.pairing.spki && !!this.pairing.relay
+  }
+
   get hasCredential(): boolean {
     return !!this.record?.credential
   }
@@ -317,17 +329,6 @@ export class DeviceAuth {
     if (changed) await this.persist(this.hostId, this.record)
     else await this.flushUnsaved()
   }
-}
-
-async function hostFingerprint(spki: string): Promise<string> {
-  const der = Uint8Array.from(atob(spki.replaceAll('-', '+').replaceAll('_', '/')), (c) =>
-    c.charCodeAt(0)
-  )
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', der)).slice(0, 16)
-  return btoa(String.fromCharCode(...digest))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '')
 }
 
 export async function pollDeviceApproval(

@@ -145,6 +145,12 @@ export async function startConnectServer(input: {
             if (!host || !relayHub.isHostConnected(hostId, host.publicSpki)) {
               return new Response('Host relay tunnel offline', { status: 503 })
             }
+            if (relayHub.room(hostId).clientAdmission() !== 'ok') {
+              return new Response('Too many relay connections to this host; try again shortly', {
+                status: 429,
+                headers: { 'Retry-After': '30' }
+              })
+            }
             const upgraded = srv.upgrade(request, {
               data: {
                 role: 'client',

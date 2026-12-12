@@ -2833,13 +2833,22 @@ export class WsAcpTransport implements AcpTransport {
     // endpoint's self-asserted challenge cannot prove control of the pinned
     // host key. Until the credential unit injects signing, stay on the
     // configured origin socket rather than entering a race that cannot win.
-    if (
-      savedHost &&
-      !this.authenticateRoutePayload &&
-      ((await this.deviceAuth.restore(savedHost.id)) || hasConnectSession())
-    ) {
-      this.authenticateRoutePayload = ({ challenge }) =>
-        this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+    if (savedHost && !this.authenticateRoutePayload) {
+      const enrolledOrSignedIn =
+        (await this.deviceAuth.restore(savedHost.id)) || hasConnectSession()
+      // #2840 H3: a relay pairing link races its relay route with the code.
+      // The code only rides the E2EE relay, whose handshake proves the pinned
+      // host key; a direct route's self-asserted challenge cannot.
+      const relayPairingOnly =
+        !enrolledOrSignedIn && this.deviceAuth.hasRelayPairingFor(savedHost.id)
+      if (enrolledOrSignedIn || relayPairingOnly) {
+        this.authenticateRoutePayload = ({ route, challenge }) => {
+          if (relayPairingOnly && !this.deviceAuth.hasCredential && route.kind !== 'relay') {
+            throw new Error('A pairing code is only sent over the encrypted relay')
+          }
+          return this.deviceAuth.payload(challenge as DeviceChallenge, null, true)
+        }
+      }
     }
     this.deviceChallenge = null
     this.deviceChallengeFailure = null

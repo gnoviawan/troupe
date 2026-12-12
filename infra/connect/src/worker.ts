@@ -282,6 +282,16 @@ export class RelayHostRoom {
       if (!isHost && !this.inner.isHostConnected(expectedSpki)) {
         return new Response('Host relay tunnel offline', { status: 503 })
       }
+      if (!isHost) {
+        const admission = this.inner.clientAdmission()
+        if (admission !== 'ok') {
+          console.warn(`relay client refused for host ${this.inner.hostId}: ${admission}`)
+          return new Response('Too many relay connections to this host; try again shortly', {
+            status: 429,
+            headers: { 'Retry-After': '30' }
+          })
+        }
+      }
 
       const WebSocketPairCtor = (
         globalThis as unknown as {

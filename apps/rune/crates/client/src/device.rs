@@ -201,6 +201,9 @@ pub enum DeviceAuthError {
 struct Inner {
     store: Arc<dyn DeviceCredentialStore>,
     pairing: Mutex<Option<Pairing>>,
+    /// The pairing came from a Troupe Connect relay link (#2840 H3): its code may
+    /// authenticate the raced relay route, whose E2EE handshake proves the host key.
+    relay_pairing: std::sync::atomic::AtomicBool,
     /// Troupe Connect enrollment grants by host, with when each expires (ms since epoch).
     connect_grants: Mutex<BTreeMap<String, (String, Option<u64>)>>,
     records: Mutex<BTreeMap<String, DeviceKeyRecord>>,
@@ -247,6 +250,7 @@ impl DeviceAuth {
             inner: Arc::new(Inner {
                 store,
                 pairing: Mutex::new(None),
+                relay_pairing: std::sync::atomic::AtomicBool::new(false),
                 connect_grants: Mutex::new(BTreeMap::new()),
                 records: Mutex::new(BTreeMap::new()),
                 unsaved: Mutex::new(BTreeSet::new()),
@@ -260,6 +264,29 @@ impl DeviceAuth {
         *auth.inner.pairing.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some(pairing);
         auth
+    }
+
+    /// [`Self::with_pairing`] for a Troupe Connect relay pairing link (#2840 H3).
+    #[must_use]
+    pub fn with_relay_pairing(store: Arc<dyn DeviceCredentialStore>, pairing: Pairing) -> Self {
+        let auth = Self::with_pairing(store, pairing);
+        auth.inner
+            .relay_pairing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        auth
+    }
+
+    /// True while an unspent relay pairing link targets `host_id`.
+    #[must_use]
+    pub fn has_relay_pairing_for(&self, host_id: &str) -> bool {
+        self.inner.relay_pairing.load(std::sync::atomic::Ordering::Relaxed)
+            && self
+                .inner
+                .pairing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .is_some_and(|pairing| pairing.host_id == host_id)
     }
 
     /// Stashes or clears a short-lived Troupe Connect account enrollment grant for `host_id`.
@@ -316,10 +343,11 @@ impl DeviceAuth {
         self.live_connect_grant(host_id, now_ms).is_some()
     }
 
-    /// True when this device holds an enrolled credential or a fresh Troupe Connect grant for `host_id`.
+    /// True when this device holds an enrolled credential, a fresh Troupe Connect grant or a
+    /// relay pairing link for `host_id`.
     #[must_use]
     pub fn can_authenticate_route(&self, host_id: &str) -> bool {
-        self.restore(host_id) || self.has_connect_grant(host_id)
+        self.restore(host_id) || self.has_connect_grant(host_id) || self.has_relay_pairing_for(host_id)
     }
 
     /// Ensures a persisted P-256 `DeviceKeyRecord` exists for `host_id` so the
@@ -442,7 +470,7 @@ impl DeviceAuth {
         let mut record = match self.record(&challenge.host_id) {
             Some(record) => record,
             None => {
-                if alternate && connect_grant.is_none() {
+                if alternate && connect_grant.is_none() && !self.has_relay_pairing_for(&challenge.host_id) {
                     return Err(DeviceAuthError::CredentialRequired);
                 }
                 let mut record = self.generate_key()?;
@@ -877,6 +905,10 @@ fn percent_decode(value: &str) -> Result<String, String> {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "device_native_file.rs"]
 pub mod native_file;
+
+/// The extra fragment fields of a Troupe Connect relay pairing link (#2840 H3).
+#[path = "device_relay_link.rs"]
+pub mod relay_link;
 
 /// Wall-clock milliseconds since the epoch, for grant expiry.
 fn now_ms() -> u64 {

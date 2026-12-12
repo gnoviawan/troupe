@@ -1,6 +1,12 @@
 import { webcrypto } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { deviceTranscript, generateDeviceKey, signDeviceChallenge } from './device-credential'
+import {
+  consumePairingFragment,
+  deviceTranscript,
+  generateDeviceKey,
+  hostFingerprint,
+  signDeviceChallenge
+} from './device-credential'
 
 vi.stubGlobal('crypto', webcrypto)
 const challenge = {
@@ -47,5 +53,36 @@ describe('device signatures', () => {
         new TextEncoder().encode(await deviceTranscript(challenge, 'credential', record.publicSpki))
       )
     ).toBe(true)
+  })
+})
+
+describe('pairing fragments', () => {
+  const SPKI =
+    'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q'
+
+  it('matches the Rust pairing_url fingerprint vector', async () => {
+    expect(await hostFingerprint(SPKI)).toBe('XNJS-wzokyQ2-vjM0QQJgQ')
+  })
+
+  it('reads the relay key and Connect origin from a relay link (#2840 H3)', () => {
+    const replaceState = vi.fn()
+    vi.stubGlobal('history', { replaceState })
+    vi.stubGlobal('location', {
+      hash: `#pair=code&host=host-id&key=XNJS-wzokyQ2-vjM0QQJgQ&spki=${SPKI}&relay=https%3A%2F%2Fconnect.usetroupe.dev`,
+      pathname: '/c/host-id/',
+      search: ''
+    })
+    expect(consumePairingFragment()).toEqual({
+      code: 'code',
+      hostId: 'host-id',
+      fingerprint: 'XNJS-wzokyQ2-vjM0QQJgQ',
+      spki: SPKI,
+      relay: 'https://connect.usetroupe.dev'
+    })
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/c/host-id/')
+
+    vi.stubGlobal('location', { hash: '#pair=code&host=host-id&key=k', pathname: '/', search: '' })
+    expect(consumePairingFragment()).toEqual({ code: 'code', hostId: 'host-id', fingerprint: 'k' })
+    vi.stubGlobal('location', undefined)
   })
 })

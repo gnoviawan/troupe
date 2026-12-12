@@ -27,6 +27,20 @@ export type HostControlFrame =
       bodyB64: string
     }
 
+/**
+ * Per-host admission limits for client channels (`/ws`, `/terminal/ws`).
+ *
+ * The edge cannot tell a pairing device from an attacker: both open an
+ * unauthenticated channel, and the host gates it (E2EE handshake, then device
+ * credential, Connect grant or single-use pairing code). These limits keep a
+ * flood of such channels from exhausting one host's relay room.
+ */
+export const RELAY_CLIENT_MAX_OPEN_CHANNELS = 64
+export const RELAY_CLIENT_OPEN_WINDOW_MS = 60_000
+export const RELAY_CLIENT_MAX_OPENS_PER_WINDOW = 120
+
+export type RelayClientAdmission = 'ok' | 'too_many_channels' | 'rate_limited'
+
 interface PendingHttp {
   resolve: (res: Response) => void
   timer: ReturnType<typeof setTimeout>
@@ -58,6 +72,8 @@ export class HostRelayRoom {
   private hostPublicSpki: string | null = null
   private readonly channels = new Map<string, RelaySocketLike>()
   private readonly pendingHttp = new Map<string, PendingHttp>()
+  /** Start times of client channel opens admitted in the current window. */
+  private clientOpenTimes: number[] = []
   /** Optional wire tap used only in E2EE verification tests to prove zero plaintext crosses the relay. */
   public onWireTap?: (rawFrame: string) => void
 
@@ -198,15 +214,41 @@ export class HostRelayRoom {
     }
   }
 
+  /**
+   * Whether one more client channel may open now. Read-only: the open is only
+   * counted once `attachClient` admits it.
+   */
+  clientAdmission(nowMs: number = Date.now()): RelayClientAdmission {
+    this.pruneClientOpens(nowMs)
+    if (this.channels.size >= RELAY_CLIENT_MAX_OPEN_CHANNELS) return 'too_many_channels'
+    if (this.clientOpenTimes.length >= RELAY_CLIENT_MAX_OPENS_PER_WINDOW) return 'rate_limited'
+    return 'ok'
+  }
+
+  private pruneClientOpens(nowMs: number): void {
+    const cutoff = nowMs - RELAY_CLIENT_OPEN_WINDOW_MS
+    if (this.clientOpenTimes.length > 0 && this.clientOpenTimes[0]! <= cutoff) {
+      this.clientOpenTimes = this.clientOpenTimes.filter((t) => t > cutoff)
+    }
+  }
+
   attachClient(
     ws: RelaySocketLike,
     target: '/ws' | '/terminal/ws',
-    expectedPublicSpki?: string
+    expectedPublicSpki?: string,
+    nowMs: number = Date.now()
   ): string | null {
     if (!this.isHostConnected(expectedPublicSpki)) {
       ws.close(1013, 'host offline')
       return null
     }
+    const admission = this.clientAdmission(nowMs)
+    if (admission !== 'ok') {
+      console.warn(`relay client refused for host ${this.hostId}: ${admission}`)
+      ws.close(1013, admission === 'rate_limited' ? 'rate limited' : 'too many channels')
+      return null
+    }
+    this.clientOpenTimes.push(nowMs)
     const channelId = randomToken(12)
     this.channels.set(channelId, ws)
     this.sendToHost({ type: 'ws_open', channelId, target })
