@@ -214,6 +214,16 @@ impl State {
         log::info!("[ReportBugDialog] crash report opened");
     }
 
+    /// A generic close (Escape, Back, the stack popping under a dialog) removes an overlay
+    /// without its own close handler. Once neither the prompt nor the report is open, the
+    /// crash file is renamed and the attachment dropped, so a later report never inherits it.
+    fn forget_closed_crash(&mut self) {
+        if self.bug.crash.is_some() && !self.overlays.is_open(CRASH_KEY) && !self.overlays.is_open(KEY) {
+            self.clear_crash_file();
+            self.bug.crash = None;
+        }
+    }
+
     /// Renames the crash file once, keeping the in-memory attachment for the open report.
     fn clear_crash_file(&mut self) {
         if let Some(crash) = &mut self.bug.crash
@@ -540,6 +550,7 @@ impl State {
     /// Runs a waiting fallback: the report onto the clipboard, the prefilled issue in the
     /// browser, and the toast that says so. The dialog stays open.
     pub(crate) fn bug_report_tick(&mut self, tx: &mut Tx) {
+        self.forget_closed_crash();
         if self.bug.pick_shot {
             self.bug.pick_shot = false;
             self.pick_bug_shot(tx);

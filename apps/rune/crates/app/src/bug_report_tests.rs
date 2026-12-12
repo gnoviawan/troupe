@@ -203,6 +203,39 @@ fn the_crash_prompt_shows_a_report_button_without_sending() {
     assert!(rt.state.bug.sent.is_empty());
 }
 
+#[test]
+fn escaping_the_crash_prompt_clears_the_file_and_the_attachment() {
+    let file = crash_file("escape");
+    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), None, Some(file.clone()));
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crash-summary"), "the prompt is up");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    assert!(!rt.state.overlays.is_open(CRASH_KEY));
+    assert!(rt.state.bug.crash.is_none(), "no stale attachment");
+    assert!(!file.exists(), "the crash file shows once");
+    assert!(file.with_file_name("last-crash.txt.shown").exists());
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn escaping_the_prefilled_report_drops_the_crash_attachment() {
+    let file = crash_file("escape-report");
+    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()), Some(file.clone()));
+    s.report_crash();
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "bug-title"), "the report is up");
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    rt.frame(0.3);
+    assert!(!rt.state.overlays.is_open(KEY));
+    assert!(rt.state.bug.crash.is_none(), "a later report does not inherit the crash");
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
 /// `ReportBugDialog.tsx:233-238`: the success toast carries "Open issue", which opens the
 /// filed issue in the browser.
 #[test]
