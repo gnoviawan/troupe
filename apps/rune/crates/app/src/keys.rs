@@ -34,6 +34,15 @@ const QUICK: [&str; 10] = [
     "zoomReset",
 ];
 
+/// What a key or palette dispatch did: reached an action, or fell through to the placeholder
+/// toast. The handler-coverage test in `handlers_tests.rs` reads it, and L2 units remove every
+/// `Unhandled` id from its allowlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    Handled,
+    Unhandled,
+}
+
 #[derive(Default)]
 pub struct KeysUi {
     /// The shortcut whose row is recording the next chord.
@@ -224,14 +233,14 @@ impl State {
     }
 
     /// Runs one shortcut's action. Actions whose screens port in later units say so.
-    pub fn fire(&mut self, id: &str, tx: &mut Tx) {
+    pub fn fire(&mut self, id: &str, tx: &mut Tx) -> Dispatch {
         use model::shell_layout::Event as Layout;
         let Some(known) = shortcuts::defaults(self.shortcuts.platform)
             .0
             .into_iter()
             .find(|(slot, _)| slot == id)
         else {
-            return;
+            return Dispatch::Unhandled;
         };
         let label = known.1.label;
         log::info!("[keys] shortcut {id}");
@@ -239,7 +248,7 @@ impl State {
             self.keys.fired.push(fixed);
         }
         if self.ssh_workspace_shortcut(id) {
-            return;
+            return Dispatch::Handled;
         }
         match id {
             "sidebarToggle" => {
@@ -284,8 +293,10 @@ impl State {
             _ => {
                 let _ = tx;
                 self.toast_later(&label);
+                return Dispatch::Unhandled;
             }
         }
+        Dispatch::Handled
     }
 
     pub(crate) fn set_zoom(&mut self, zoom: ui::Zoom) {

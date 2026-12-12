@@ -226,6 +226,8 @@ mod github_logic;
 #[cfg(test)]
 mod github_tests;
 mod github_view;
+#[cfg(test)]
+mod handlers_tests;
 mod history_host;
 #[cfg(test)]
 mod history_host_tests;
