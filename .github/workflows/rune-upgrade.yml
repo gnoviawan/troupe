@@ -54,7 +54,7 @@ jobs:
       - name: Install runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-x11-0 xvfb imagemagick libfuse2 jq dbus-x11
+          sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-x11-0 xvfb imagemagick libfuse2 jq dbus-x11 libegl1 libgl1 libgles2 libgbm1
 
       - name: Download the baseline
         env:
@@ -70,7 +70,7 @@ jobs:
       - name: Download the candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.candidate_run_id || vars.TEMP_V1_RUN_ID_PLACEHOLDER || '48981091744' }}
+          RUN_ID: ${{ inputs.candidate_run_id || vars.TEMP_V1_RUN_ID_PLACEHOLDER || '49001466631' }}
           TAG: ${{ inputs.candidate_tag || 'nightly' }}
         run: |
           set -euo pipefail
