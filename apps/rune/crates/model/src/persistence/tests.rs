@@ -105,3 +105,16 @@ fn no_record_is_a_fresh_single_leaf() {
         })
     );
 }
+
+#[test]
+fn a_project_at_the_filesystem_root_keeps_its_saved_folders() {
+    let dirs = ["/tmp", "/", "/home/me/src"].map(String::from);
+    assert_eq!(filter_expanded_dirs(&dirs, Some("/")), dirs, "every absolute folder is under /");
+    let windows = ["C:/src", "C:/"].map(String::from);
+    assert_eq!(filter_expanded_dirs(&windows, Some(r"C:\")), windows, "C:\\ is its own prefix");
+    assert_eq!(
+        filter_expanded_dirs(&["/p/src".to_owned(), "/elsewhere".to_owned()], Some("/p")),
+        ["/p/src".to_owned()],
+        "a normal root still drops folders outside it"
+    );
+}

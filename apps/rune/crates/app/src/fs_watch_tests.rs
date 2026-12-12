@@ -126,9 +126,9 @@ fn a_change_in_an_open_folder_relists_that_folder_after_300ms_and_git_after_1s()
     assert!(
         matches!(
             s.explorer.tree.listings.get("/w/alpha/src"),
-            Some(Listing::Failed(_))
+            Some(Listing::Ready(entries)) if entries.len() == 1
         ),
-        "the open folder lists again"
+        "the open folder re-lists; the read fails and keeps the entries it had"
     );
     assert!(
         matches!(
@@ -270,7 +270,7 @@ fn our_own_save_and_a_just_written_text_file_do_not_reload() {
 }
 
 #[test]
-fn the_first_state_does_not_refresh_and_a_later_one_does() {
+fn a_later_state_lists_the_open_folders_again_without_closing_them() {
     let mut s = State::default();
     activate(&mut s, "p-a", "/w/alpha");
     s.sync_fs_watch();
@@ -291,14 +291,17 @@ fn the_first_state_does_not_refresh_and_a_later_one_does() {
     s.apply(state());
     s.now = 5.3;
     s.sync_fs_watch();
+    // The re-list's read fails (no host answers), and a refresh that fails keeps the folder
+    // open on the entries it had, as React's `refreshDirectory` does.
     assert!(matches!(
         s.explorer.tree.listings.get("/w/alpha"),
-        Some(Listing::Failed(_))
+        Some(Listing::Ready(entries)) if entries.len() == 2
     ));
     assert!(matches!(
         s.explorer.tree.listings.get("/w/alpha/src"),
-        Some(Listing::Failed(_))
+        Some(Listing::Ready(entries)) if entries.len() == 1
     ));
+    assert!(s.explorer.tree.open.contains("/w/alpha/src"), "the folder stays open");
 }
 
 #[test]
@@ -401,11 +404,11 @@ fn a_backslash_path_matches_the_open_folder_and_the_editor() {
     s.sync_fs_watch();
     assert!(matches!(
         s.explorer.tree.listings.get("/w/alpha/src"),
-        Some(Listing::Failed(_))
+        Some(Listing::Ready(entries)) if entries.len() == 1
     ));
     assert!(
-        matches!(s.explorer.tree.listings.get("/w/alpha"), Some(Listing::Failed(_))),
-        "a.rs sits in the root"
+        matches!(s.explorer.tree.listings.get("/w/alpha"), Some(Listing::Ready(entries)) if entries.len() == 2),
+        "a.rs sits in the root: both re-list, and a failed read keeps what they had"
     );
 }
 
@@ -696,4 +699,27 @@ fn a_changed_canvas_with_unsaved_edits_keeps_them_and_asks() {
     assert!(s.canvases.session("p-a").unwrap().conflict.is_some(), "the conflict bar shows");
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert_eq!(titles, ["design.figcraft changed on disk"]);
+}
+
+#[test]
+fn a_watcher_event_that_arrives_before_the_saves_reply_does_not_mark_it_ours_again() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.now = 10.0;
+    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    s.editors.save("/w/alpha/a.rs");
+    s.run_editor_effects();
+
+    s.now = 10.5;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    s.editor_fetched(
+        crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
+        Ok(serde_json::Value::Null),
+    );
+
+    s.now = 11.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs"], "a real change after the reply is not swallowed");
 }

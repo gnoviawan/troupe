@@ -287,12 +287,17 @@ impl State {
                         Some(project) if project != self.workspace.store.active_project_id => {
                             log::info!("[explorer] a rename answered after its project was left; its parked files follow");
                             self.workspace.rename_parked(&project, |path| under(path, &from).map(|rest| format!("{to}{rest}")));
+                            // Project roots may overlap, so a file the project on screen has open
+                            // under the same folder moved too.
+                            self.follow_rename(&from, &to);
                         }
                         _ => self.follow_rename(&from, &to),
                     }
                 }
                 Effect::Deleted { path: gone } => {
                     self.editor_images_forget(&gone);
+                    // A save another project's rename holds for this path must not write it back.
+                    self.drop_deleted_saves(&gone);
                     for path in self.open_editor_paths() {
                         if under(&path, &gone).is_some() {
                             self.workspace.close_deleted(&path);

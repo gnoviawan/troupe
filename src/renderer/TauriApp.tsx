@@ -15,6 +15,7 @@ import { ComuConsentCardHost } from '@/components/comu/ComuConsentCardHost'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
 import { GlobalContextMenu } from '@/components/GlobalContextMenu'
+import { useRuneReadyToast } from '@/components/rune-ready-toast'
 import { McpOAuthPasteDialogHost } from '@/components/settings/McpOAuthPasteDialog'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -113,6 +114,9 @@ function AppEffects(): null {
   useUpdateCheck()
   useUpdateToast()
   useRenameNotice()
+  // Desktop classic window only: the first start after install/upgrade fetches
+  // Rune in the background and offers "Restart into Rune" once it is ready.
+  useRuneReadyToast()
   useRuneBootFallbackNotice()
   useVisibilityState()
   useTerminalExitNotification()

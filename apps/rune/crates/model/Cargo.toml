@@ -13,9 +13,14 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 # The Connect another device QR code: the module grid only, no image encoder.
 qrcode = { version = "0.14", default-features = false }
 sha2 = "0.10"
+# The host's redaction patterns, for the crash file and app log the shell attaches.
+regex-lite = "0.1"
 troupe-editor = { path = "../editor" }
 # The canvas layout only; the model links no UI.
 troupe-flow = { path = "../flow", default-features = false }
+# Word counting takes `\p{L}\p{N}`, React's general categories, not `is_alphanumeric`'s
+# Other_Alphabetic marks. Already in the graph through the text stack.
+unicode-general-category = "1"
 unicode-normalization = "0.1"
 url = "2"
 troupe-protocol = { path = "../../../../crates/troupe-protocol" }

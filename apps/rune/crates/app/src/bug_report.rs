@@ -4,6 +4,12 @@
 //! and a prefilled `issues/new` page opens. Boundary logs carry kinds and counts only: never
 //! the title, the body or the diagnostics. Screenshots stay on this device. Draft with AI
 //! uses the model's one-shot run and never logs the draft.
+//!
+//! It also holds the crash prompt: when the desktop's panic hook left a `last-crash.txt`, the
+//! desktop consumes it and the shell opens "Troupe closed unexpectedly", whose Report a bug
+//! button opens this dialog with the crash file and the application log attached. Both are
+//! redacted with the host's own rules (`model::bug_report::redact`) before they reach the
+//! report, and nothing is sent without the user.
 
 use ui::overlay::FieldMenu as _;
 use std::path::Path;
@@ -22,6 +28,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use crate::State;
 
 pub const KEY: &str = "report-bug";
+/// The prompt a crash from the previous run opens.
+pub const CRASH_KEY: &str = "crash-report";
 
 /// One-shot request ids for Draft with AI, apart from the commit generator's.
 const DRAFT_BASE: u64 = 0x4252_0000_0000;
@@ -31,6 +39,17 @@ const DRAFT_BASE: u64 = 0x4252_0000_0000;
 pub struct Shot {
     pub name: String,
     pub png: Vec<u8>,
+}
+
+/// The crash the previous run left, read by the desktop at launch. It is redacted and consumed
+/// (renamed to `.shown` by the desktop's `logs::clear_crash`) before it reaches the shell, so
+/// the prompt shows once and holding the text is all this state does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Crash {
+    /// `last-crash.txt`, redacted: what closed, the version, the OS, the message and the backtrace.
+    pub summary: String,
+    /// The tail of the Rune application log, redacted, when it could be read.
+    pub log: Option<String>,
 }
 
 /// What a `/log/*` reply answers.
@@ -77,9 +96,95 @@ pub struct BugReportUi {
     pick_shot: bool,
     /// The next tick copies this screenshot.
     copy_shot: Option<usize>,
+    /// The previous run's crash while its prompt or attached report is open.
+    pub crash: Option<Crash>,
     /// Every request sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(Step, HttpRequest)>,
+}
+
+/// The end of the application log attached to a crash report.
+const LOG_ATTACHMENT_LABEL: &str = "troupe-rune.log tail (the end of the run that closed)";
+
+/// GitHub's issue-body limit, in characters (`body is too long (maximum is 65536 characters)`).
+/// The preview, the submit and the clipboard fallback all use this one bounded body.
+const ISSUE_BODY_MAX: usize = 65_536;
+
+/// How the room left after the user's text and the screenshots note is split: the crash summary
+/// keeps its head, where the message is, and the two log tails share the rest.
+const CRASH_SUMMARY_SHARE: usize = 3;
+
+/// A `<details>` block whose fence nothing in `text` can close, as the report's own log tail
+/// does.
+fn details(summary: &str, text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("<details>\n<summary>{summary}</summary>\n\n{fence}text\n{text}\n{fence}\n\n</details>\n")
+}
+
+/// `text`'s head, at most `max` characters: a long crash file keeps its start, where the
+/// message is.
+fn head(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let end = text.char_indices().nth(max).map_or(text.len(), |(i, _)| i);
+    format!("{}…[truncated]", &text[..end])
+}
+
+/// `text`'s end, at most `max` characters, starting on a line boundary: a log tail keeps the
+/// newest lines.
+fn tail_text(text: &str, max: usize) -> String {
+    let chars = text.chars().count();
+    if chars <= max {
+        return text.to_owned();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut start = text.char_indices().nth(chars - max).map_or(text.len(), |(i, _)| i);
+    // Do not start mid-line: skip the partial first line when the cut did not land on one.
+    if start > 0
+        && !text[..start].ends_with('\n')
+        && let Some(nl) = text[start..].find('\n')
+    {
+        start += nl + 1;
+    }
+    format!("[truncated]…{}", &text[start..])
+}
+
+/// Cut `body` to [`ISSUE_BODY_MAX`] on a character boundary: the last stop for a report whose
+/// own markdown is over GitHub's limit.
+fn fit_issue_body(mut body: String) -> String {
+    if body.chars().count() <= ISSUE_BODY_MAX {
+        return body;
+    }
+    let cut = body.char_indices().nth(ISSUE_BODY_MAX).map_or(body.len(), |(i, _)| i);
+    body.truncate(cut);
+    body
+}
+
+/// The crash report sections: the crash file's head, then the application log's tail. Each takes
+/// the budget [`State::bug_body`] gives it, so the whole body stays under GitHub's issue-body
+/// limit without a cut landing inside a fence.
+fn crash_sections(crash: &Crash, summary_budget: usize, log_budget: usize) -> String {
+    let summary = head(&crash.summary, summary_budget);
+    let log = crash
+        .log
+        .as_deref()
+        .filter(|log| !log.is_empty())
+        .map(|log| tail_text(log, log_budget));
+    let mut out = String::from("\n### Crash report\n\n");
+    out.push_str(&details("last-crash.txt (the run that closed unexpectedly)", &summary));
+    out.push_str("\n### Application log\n\n");
+    match log {
+        Some(log) => out.push_str(&details(LOG_ATTACHMENT_LABEL, &log)),
+        None => out.push_str("_The application log (troupe-rune.log) was unavailable._\n"),
+    }
+    out
 }
 
 fn log_boundary(message: &str) {
@@ -119,6 +224,122 @@ impl State {
         self.bug_send(Step::Collect(opened), request);
         if let Some(request) = abandon {
             self.acp_step(AcpEvent::AbandonOneShot(request));
+        }
+    }
+
+    /// Offers the crash the desktop read at launch, redacted with the host's own rules so the
+    /// crash file and the application log never carry a secret or the user's home path into the
+    /// report. The prompt opens now and sends nothing: its Report a bug button only opens the
+    /// report dialog.
+    pub fn offer_crash(&mut self, summary: String, log: Option<String>) {
+        let summary = bug_report::redact::redact_text(&summary);
+        if summary.trim().is_empty() {
+            return;
+        }
+        log::info!(
+            "[ReportBugDialog] crash offered (summary {} chars, log {})",
+            summary.chars().count(),
+            if log.is_some() { "attached" } else { "none" }
+        );
+        let log = log.map(|log| bug_report::redact::redact_text(&log));
+        self.bug.crash = Some(Crash { summary, log });
+        self.overlays.open(CRASH_KEY);
+    }
+
+    /// Not now: closes the crash prompt and drops the attachment. The desktop consumed the crash
+    /// file before offering it, so there is nothing to rename here.
+    pub(crate) fn dismiss_crash(&mut self) {
+        self.bug.crash = None;
+        self.close(CRASH_KEY);
+        log::info!("[ReportBugDialog] crash prompt dismissed");
+    }
+
+    /// Report a bug: opens the report dialog prefilled, with the crash and the application log
+    /// attached to the markdown the user previews and submits.
+    pub(crate) fn report_crash(&mut self) {
+        self.close(CRASH_KEY);
+        self.open_bug_report();
+        self.bug.title = TextEdit::new("Troupe closed unexpectedly");
+        self.bug.description = TextEdit::new("");
+        log::info!("[ReportBugDialog] crash report opened");
+    }
+
+    /// A generic close (Escape, Back, the stack popping under a dialog) removes an overlay
+    /// without its own close handler. Once neither the prompt nor the report is open, the
+    /// attachment is dropped, so a later report never inherits it. The crash file itself was
+    /// consumed when the desktop read it, so nothing here touches the disk.
+    fn forget_closed_crash(&mut self) {
+        if self.bug.crash.is_some() && !self.overlays.is_open(CRASH_KEY) && !self.overlays.is_open(KEY) {
+            self.bug.crash = None;
+        }
+    }
+
+    /// The report markdown: the model's report, plus the crash and app log when attached. Each
+    /// section gets a fixed budget in priority order: the user's text and the screenshots note
+    /// are never cut, the crash keeps its head, and the two log tails share what is left, each
+    /// keeping its newest lines. The body therefore never needs a cut inside a fence and every
+    /// fence and `<details>` stays closed.
+    fn bug_body(&self) -> String {
+        let context = self.bug_context();
+        let title = &self.bug.title.text;
+        let description = &self.bug.description.text;
+        let shots = self.bug.shots.len();
+        let crash = self.bug.crash.as_ref();
+
+        // What the body costs with empty tails: the user's text, the environment, the log and
+        // crash blocks' own markdown, and the screenshots note. None of it may be cut.
+        let mut empty = context.clone();
+        empty.log_tail = String::new();
+        let fixed = bug_report::markdown(&empty, title, description, shots).chars().count()
+            + crash.map_or(0, |crash| crash_sections(crash, 0, 0).chars().count());
+        let room = ISSUE_BODY_MAX.saturating_sub(fixed);
+
+        let mut summary_budget = room / CRASH_SUMMARY_SHARE;
+        let summary_cost =
+            crash.map_or(0, |crash| head(&crash.summary, summary_budget).chars().count());
+        let logs_room = room.saturating_sub(summary_cost);
+
+        // The host log tail and the Rune log tail share the rest. With neither, there is
+        // nothing left to attach.
+        let has_host = context.log_available && !context.log_tail.is_empty();
+        let has_rune = crash
+            .and_then(|crash| crash.log.as_deref())
+            .is_some_and(|log| !log.is_empty());
+        let shares = has_host as usize + has_rune as usize;
+        let each = logs_room / shares.max(1);
+        let (mut host_budget, mut rune_budget) = (0, 0);
+        if has_host && has_rune {
+            (host_budget, rune_budget) = (each, logs_room - each);
+        } else if has_host {
+            host_budget = logs_room;
+        } else if has_rune {
+            rune_budget = logs_room;
+        }
+
+        loop {
+            let mut bounded = context.clone();
+            if has_host {
+                bounded.log_tail = tail_text(&context.log_tail, host_budget);
+            }
+            let mut body = bug_report::markdown(&bounded, title, description, shots);
+            if let Some(crash) = crash {
+                body.push_str(&crash_sections(crash, summary_budget, rune_budget));
+            }
+            let over = body.chars().count().saturating_sub(ISSUE_BODY_MAX);
+            if over == 0 {
+                return body;
+            }
+            // A dynamic fence grows with backticks in the kept text and a tail prefix costs a
+            // few characters, so shrink the section with the most room and rebuild.
+            if rune_budget >= host_budget && rune_budget > 0 {
+                rune_budget = rune_budget.saturating_sub(over);
+            } else if host_budget > 0 {
+                host_budget = host_budget.saturating_sub(over);
+            } else if summary_budget > 0 {
+                summary_budget = summary_budget.saturating_sub(over);
+            } else {
+                return fit_issue_body(body);
+            }
         }
     }
 
@@ -253,6 +474,7 @@ impl State {
         if let Some(request) = self.bug.draft_request.take() {
             self.acp_step(AcpEvent::AbandonOneShot(request));
         }
+        self.bug.crash = None;
         self.close(KEY);
     }
 
@@ -332,14 +554,7 @@ impl State {
 
     /// The preview: none while the collect runs.
     pub(crate) fn bug_markdown(&self) -> Option<String> {
-        (self.bug.collect != Collect::Collecting).then(|| {
-            bug_report::markdown(
-                &self.bug_context(),
-                &self.bug.title.text,
-                &self.bug.description.text,
-                self.bug.shots.len(),
-            )
-        })
+        (self.bug.collect != Collect::Collecting).then(|| self.bug_body())
     }
 
     pub(crate) fn bug_report_fetched(&mut self, step: Step, result: Result<Value, HttpError>) {
@@ -375,12 +590,7 @@ impl State {
         }
         self.bug.submitting = true;
         self.bug.field_error = None;
-        let body = bug_report::markdown(
-            &self.bug_context(),
-            &self.bug.title.text,
-            &self.bug.description.text,
-            self.bug.shots.len(),
-        );
+        let body = self.bug_body();
         let request = HttpRequest {
             method: Method::Post,
             path: "/log/report-bug".into(),
@@ -393,12 +603,7 @@ impl State {
     fn bug_submitted(&mut self, result: Result<Value, HttpError>) {
         self.bug.submitting = false;
         let title = model::js_trim(&self.bug.title.text).to_owned();
-        let body = bug_report::markdown(
-            &self.bug_context(),
-            &self.bug.title.text,
-            &self.bug.description.text,
-            self.bug.shots.len(),
-        );
+        let body = self.bug_body();
         let outcome = match result {
             Ok(data) => serde_json::from_value::<Outcome>(data).ok(),
             Err(e) => {
@@ -423,6 +628,7 @@ impl State {
                 );
                 self.toasts.action(id, "Open issue");
                 self.bug.issue_toasts.insert(id, issue_url);
+                self.bug.crash = None;
                 self.close(KEY);
                 return;
             }
@@ -440,6 +646,7 @@ impl State {
     /// Runs a waiting fallback: the report onto the clipboard, the prefilled issue in the
     /// browser, and the toast that says so. The dialog stays open.
     pub(crate) fn bug_report_tick(&mut self, tx: &mut Tx) {
+        self.forget_closed_crash();
         if self.bug.pick_shot {
             self.bug.pick_shot = false;
             self.pick_bug_shot(tx);
@@ -582,7 +789,63 @@ fn caption(t: &Tokens, words: &str) -> El {
         .color(t.colors.foreground)
 }
 
+/// Most characters of the crash file the prompt previews; the full text goes in the report.
+const CRASH_PREVIEW_CHARS: usize = 4000;
+
+/// The crash prompt: what closed unexpectedly, with the report action. A prompt never sends
+/// anything; only the report dialog's Submit does, after the user sees its preview.
+fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let (true, Some(crash)) = (s.overlays.is_open(CRASH_KEY), &s.bug.crash) else {
+        return;
+    };
+    let c = &t.colors;
+    let preview = if crash.summary.chars().count() > CRASH_PREVIEW_CHARS {
+        format!("{}…", crash.summary.chars().take(CRASH_PREVIEW_CHARS).collect::<String>())
+    } else {
+        crash.summary.clone()
+    };
+    let dismiss = Button::new("Not now")
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .build(t)
+        .key("crash-dismiss")
+        .on_press(|s: &mut State| s.dismiss_crash());
+    let report = Button::new("Report a bug")
+        .size(ButtonSize::Sm)
+        .build(t)
+        .key("crash-report")
+        .on_press(|s: &mut State| s.report_crash());
+    Dialog::new(CRASH_KEY, "Troupe closed unexpectedly")
+        .title_icon(icon(glyph("Bug"), 16.0).key("crash-title-icon").color(c.muted_foreground).a11y_hidden())
+        .description("Troupe Rune closed unexpectedly on the last start. A report attaches the crash details and the application log; nothing is sent until you submit it.")
+        .width(560.0)
+        .child(
+            col()
+                .key("crash-summary")
+                .w_full()
+                .h(180.0)
+                .padding(10.0)
+                .radius(6.0)
+                .fill(c.secondary.alpha(0.3))
+                .border(1.0, c.border)
+                .child(
+                    text(preview)
+                        .font(mono(11.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap()
+                        .w_full(),
+                )
+                .scroll(rune::ScrollSpec { stick_bottom: false }),
+        )
+        .footer(dismiss)
+        .footer(report)
+        .open(true)
+        .on_close(|s: &mut State| s.dismiss_crash())
+        .build(t, layer);
+}
+
 pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    crash_prompt(s, t, layer);
     if !s.overlays.is_open(KEY) {
         return;
     }
