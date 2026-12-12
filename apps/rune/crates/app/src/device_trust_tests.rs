@@ -13,7 +13,7 @@ use crate::device_trust::REVOKE_CONFIRM;
 use crate::first_run::Gate;
 use crate::tests::{loaded, present, runtime_with, tap};
 
-fn settle(rt: &mut Runtime<State>) {
+pub(crate) fn settle(rt: &mut Runtime<State>) {
     for _ in 0..40 {
         rt.frame(0.016);
     }
@@ -35,7 +35,7 @@ fn device_tick(rt: &mut Runtime<State>, now: f64) -> (bool, Option<f64>) {
     out
 }
 
-fn shows(rt: &Runtime<State>, literal: &str) -> bool {
+pub(crate) fn shows(rt: &Runtime<State>, literal: &str) -> bool {
     rt.elements()
         .into_iter()
         .filter(|e| !e.exiting)
@@ -67,7 +67,7 @@ fn host_config() -> client::Config {
     }
 }
 
-fn desktop_about() -> Runtime<State> {
+pub(crate) fn desktop_about() -> Runtime<State> {
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(1_700_000_000_000);
     s.first_run.remote_policy = Some("unrestricted".into());
@@ -76,7 +76,7 @@ fn desktop_about() -> Runtime<State> {
     open_about_runtime(s)
 }
 
-fn last_call_of(rt: &Runtime<State>, kind: WsRequestType) -> Option<(u64, Value)> {
+pub(crate) fn last_call_of(rt: &Runtime<State>, kind: WsRequestType) -> Option<(u64, Value)> {
     rt.state.sync.sent.iter().rev().find_map(|cmd| match cmd {
         Command::Call {
             call,
@@ -88,7 +88,7 @@ fn last_call_of(rt: &Runtime<State>, kind: WsRequestType) -> Option<(u64, Value)
     })
 }
 
-fn calls_of(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
+pub(crate) fn calls_of(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
     rt.state
         .sync
         .sent
@@ -105,7 +105,7 @@ fn calls_of(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
         .collect()
 }
 
-fn reply_ok(rt: &mut Runtime<State>, call: u64, payload: Value) {
+pub(crate) fn reply_ok(rt: &mut Runtime<State>, call: u64, payload: Value) {
     rt.update_if(move |s, _| {
         s.apply(Output::Reply {
             call,
@@ -116,7 +116,7 @@ fn reply_ok(rt: &mut Runtime<State>, call: u64, payload: Value) {
     settle(rt);
 }
 
-fn reply_err(rt: &mut Runtime<State>, call: u64, code: &str, message: &str) {
+pub(crate) fn reply_err(rt: &mut Runtime<State>, call: u64, code: &str, message: &str) {
     let code = code.to_owned();
     let message = message.to_owned();
     rt.update_if(move |s, _| {
@@ -748,6 +748,7 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
         origin: troupe_protocol::ws::DeviceOrigin::Paired,
         compat: false,
         requires_token_rotation: false,
+        changes_requested: false,
     };
     rt.update_if(move |s, _| {
         s.device_trust.list.pending_approval_codes.insert("dev-p".into(), "123456".into());

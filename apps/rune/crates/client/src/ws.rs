@@ -86,6 +86,11 @@ pub struct AuthenticatedReply {
     pub host: Option<AuthHost>,
     pub device: Option<AuthDevice>,
     pub routes: Option<Vec<Route>>,
+    /// This approved view-only device asks to make changes and waits for the
+    /// owner (a Troupe Connect sign-in on a host that lets devices make changes).
+    pub changes_requested: bool,
+    /// The six-digit code for that request when this reply created or renewed it.
+    pub changes_code: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -161,6 +166,8 @@ struct AuthenticatedReplyWire {
     host: Option<AuthHost>,
     device: Option<AuthDevice>,
     routes: Option<Vec<Route>>,
+    changes_requested: Option<bool>,
+    approval_code: Option<String>,
 }
 
 impl From<AuthenticatedReplyWire> for AuthenticatedReply {
@@ -172,6 +179,10 @@ impl From<AuthenticatedReplyWire> for AuthenticatedReply {
             host: reply.host,
             device: reply.device,
             routes: reply.routes,
+            changes_requested: reply.changes_requested.unwrap_or(false),
+            changes_code: reply
+                .approval_code
+                .filter(|code| !code.is_empty() && reply.changes_requested == Some(true)),
         }
     }
 }
