@@ -95,7 +95,24 @@ fn an_answered_install_saves_the_launch_config_and_toasts() {
     assert_eq!(agy["command"], "/data/acp-registry-binaries/agy-test/agy");
     assert_eq!(agy["args"], json!(["--acp"]));
     assert_eq!(agy["name"], "Agy Test");
-    assert!(s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"));
+    assert!(
+        !s.toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Agy Test installed"),
+        "no success toast before the save lands"
+    );
+
+    s.apply(Output::Reply {
+        call: writes.last().unwrap().0,
+        result: Ok(Some(json!({ "revision": 4 }))),
+    });
+    assert!(
+        s.toasts
+            .visible()
+            .iter()
+            .any(|t| t.title == "Agy Test installed")
+    );
 }
 
 #[test]
