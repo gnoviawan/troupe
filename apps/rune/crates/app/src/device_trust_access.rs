@@ -1,12 +1,13 @@
 //! Change an approved device's access from Paired devices (`devices.set_access`):
 //! View only <-> Full control. Raising a device to full control is refused under an
 //! administrator view-only policy, matching the host. Lowering THIS device to view-only
-//! asks for confirmation first, like revoking it does.
+//! asks for confirmation first, like revoking it does. Legacy compatibility devices are not
+//! offered the change: their legacy sockets bypass the host's registry-backed access guard.
 //!
 //! Boundary logs record the action and outcome only — never credentials.
 
 use client::device_trust::{decode_devices_set_access_reply, devices_set_access_command};
-use model::device_trust::{access_change_blocked, toggled_device_access};
+use model::device_trust::{access_change_blocked, is_compat_device, toggled_device_access};
 use serde_json::Value;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic, WsError};
 
@@ -20,6 +21,10 @@ impl State {
     /// The row's change-access action: toggles the device's access, but stages a
     /// confirmation first when THIS device would lower itself to view-only.
     pub(crate) fn request_device_access_change(&mut self, device: DevicePublic) {
+        // Legacy token clients bypass the host's access guard; the host refuses them too.
+        if is_compat_device(&device) {
+            return;
+        }
         let next = toggled_device_access(device.access);
         let is_current = self.device_trust.list.current_device_id.as_deref() == Some(device.id.as_str());
         if !(is_current && next == DeviceAccess::ViewOnly) {
@@ -88,6 +93,8 @@ impl State {
         match decode_devices_set_access_reply(result) {
             Ok(device) => {
                 log::info!("[device-trust] devices.set_access succeeded (access={:?})", device.access);
+                // Flip the row's label and target now; the list refresh below reconciles.
+                self.device_trust.list.apply_device_update(device);
                 self.device_trust.list.apply_action_ok(id);
                 if self.device_trust.access_confirm_target.as_ref().is_some_and(|target| target.id == id) {
                     self.dismiss_device_access_confirm();

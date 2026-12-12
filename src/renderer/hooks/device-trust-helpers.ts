@@ -29,6 +29,8 @@ export const DEVICE_TRUST_COPY = {
   changeToViewOnly: 'Change to View only',
   selfViewOnlyConfirmTitle: 'Change this device to View only?',
   selfViewOnlyConfirmLabel: 'Change this device to View only',
+  compatAccessLocked:
+    'Legacy token clients keep their access. Pair this device again to change it.',
   statePending: 'Pending approval',
   stateApproved: 'Approved',
   stateRevoked: 'Revoked',
@@ -95,6 +97,9 @@ export function classifyDeviceTrustError(
   if (code === 'REMOTE_POLICY_VIEW_ONLY') {
     return { kind: 'not-allowed', message: DEVICE_TRUST_COPY.adminViewOnly, code }
   }
+  if (code === 'DEVICE_ACCESS_COMPAT_UNSUPPORTED') {
+    return { kind: 'not-allowed', message: DEVICE_TRUST_COPY.compatAccessLocked, code }
+  }
   if (code === 'PAIRING_UNAVAILABLE') {
     return { kind: 'unavailable', message: DEVICE_TRUST_COPY.pairingUnavailable, code }
   }
@@ -138,6 +143,15 @@ export function formatDeviceAccess(access: DeviceAccess): string {
 /** The access a "Change access" action switches an approved device to. */
 export function toggledDeviceAccess(access: DeviceAccess): DeviceAccess {
   return access === 'full-control' ? 'view-only' : 'full-control'
+}
+
+/**
+ * Whether `device` is a legacy compatibility (token) client. Its legacy
+ * sockets bypass the host's registry-backed access guard, so the host refuses
+ * access changes for it and the device list does not offer them.
+ */
+export function isCompatDevice(device: Pick<DevicePublic, 'compat' | 'origin'>): boolean {
+  return device.compat === true || device.origin === 'compat'
 }
 
 /** Label of the "Change access" action for a device that currently has `access`. */

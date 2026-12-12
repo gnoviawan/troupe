@@ -10,7 +10,7 @@ use model::device_trust::{
     DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, access_change_blocked,
     copy, device_display_state, format_change_access_action, format_device_access,
     format_device_last_seen_with, format_device_state, format_pairing_countdown,
-    self_view_only_confirm_message,
+    is_compat_device, self_view_only_confirm_message,
 };
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -492,7 +492,18 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
 
     // Administrator view-only policy blocks raising a device to full control.
     let access_blocked = access_change_blocked(device.access, s.device_trust_policy());
-    if state == DeviceDisplayState::Approved && access_blocked {
+    // Legacy token clients bypass the host's access guard, so the host refuses them.
+    let compat_locked = is_compat_device(device);
+    if state == DeviceDisplayState::Approved && compat_locked {
+        details = details.child(
+            text(copy::COMPAT_ACCESS_LOCKED)
+                .key(format!("device-access-compat-{}", device.id))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
+    if state == DeviceDisplayState::Approved && access_blocked && !compat_locked {
         details = details.child(
             text(copy::ADMIN_VIEW_ONLY)
                 .key(format!("device-access-admin-{}", device.id))
@@ -544,7 +555,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
                 Button::new(format_change_access_action(device.access))
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Xs)
-                    .disabled(is_busy || access_blocked)
+                    .disabled(is_busy || access_blocked || compat_locked)
                     .build(t)
                     .key(format!("device-access-{}", device.id))
                     .on_press(move |s: &mut State| s.request_device_access_change(access_target.clone())),

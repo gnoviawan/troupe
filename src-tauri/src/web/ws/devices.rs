@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approve_device, ensure_manager, list_devices, reject_device, revoke_device, set_device_access_and_wake,
+    approve_device, emit_device_access_changed, ensure_manager, list_devices, reject_device, revoke_device, set_device_access_and_wake,
     ManagementError,
 };
 use crate::web::auth::principal::RemoteAuth;
@@ -197,7 +197,10 @@ pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: 
     let self_change = principal.device_id() == payload.device_id;
     let except = self_change.then(|| env.connection_id.to_string());
     match set_device_access_and_wake(&auth, &payload.device_id, wire_access(payload.access), except.as_deref()) {
-        Ok(device) => ok_with_payload(id, &device),
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
+            ok_with_payload(id, &device)
+        }
         Err(error) => refusal(id, error),
     }
 }

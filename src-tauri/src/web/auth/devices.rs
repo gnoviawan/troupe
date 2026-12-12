@@ -19,6 +19,12 @@ pub const DEVICE_NOT_PENDING_CODE: &str = "DEVICE_NOT_PENDING";
 pub const DEVICE_NOT_PENDING_MESSAGE: &str = "device is not waiting for approval";
 pub const DEVICE_NOT_APPROVED_CODE: &str = "DEVICE_NOT_APPROVED";
 pub const DEVICE_NOT_APPROVED_MESSAGE: &str = "only an approved device can change access";
+/// Refusal for an access change on a legacy compatibility device: its legacy
+/// sockets bypass the registry-backed request guard and access watchdog, so a
+/// stored change would not reach them. Rotate it to a signed device first.
+pub const DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE: &str = "DEVICE_ACCESS_COMPAT_UNSUPPORTED";
+pub const DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE: &str =
+    "legacy compatibility devices cannot change access; pair the device again to manage its access";
 /// Refusal for a full-control change while administrator policy caps remote
 /// access at view-only. The message is the policy's own admin text.
 pub const REMOTE_POLICY_VIEW_ONLY_CODE: &str = "REMOTE_POLICY_VIEW_ONLY";
@@ -280,6 +286,13 @@ pub(crate) fn set_device_access_with_policy(
     if !matches!(current.approval, Approval::Approved) {
         return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
     }
+    if matches!(current.origin, DeviceOrigin::Compat) {
+        log::warn!("Remote device access change refused for a legacy compatibility device");
+        return Err(error(
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE,
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE,
+        ));
+    }
     if current.access != access {
         registry.set_access(auth.dir(), device_id, access).map_err(|_| unavailable)?;
     }
@@ -292,6 +305,21 @@ pub(crate) fn set_device_access_with_policy(
     drop(registry);
     log::info!("Remote device access changed to {:?}", public.access);
     Ok(public)
+}
+
+/// Tell every open device-management screen that an approved device's access
+/// changed. It reuses the secret-free `device.approved` event (device id and
+/// its current access), which the React and Rune device lists already refresh
+/// on, so no new event type is needed.
+pub(crate) fn emit_device_access_changed(auth: &RemoteAuth, device: &DevicePublic) {
+    auth.emit_device_management_event(
+        "device.approved",
+        serde_json::to_value(troupe_protocol::ws::DeviceApprovedEvent {
+            device_id: device.id.clone(),
+            access: device.access,
+        })
+        .expect("device approved event serializes"),
+    );
 }
 
 /// Close code for a signed socket whose device access changed: 1012 (service
@@ -317,6 +345,28 @@ pub(crate) fn device_access_changed(
             && matches!(device.approval, Approval::Approved)
             && &device.access != authenticated_access
     })
+}
+
+/// The live-state watchdog verdict for a signed socket that authenticated as
+/// `device_id` with `authenticated_access` and `authenticated_approval`: the
+/// 4001 revoked close when it may no longer stay, the 1012
+/// `DEVICE_ACCESS_CHANGED` reconnect close when only its access changed, and
+/// `None` while it may keep running. Every watchdog tick of a signed
+/// `/terminal/ws` socket uses this one check, including the tick that runs
+/// while a request is pending, so neither close waits for a blocked send.
+pub(crate) fn device_watch_close(
+    auth: &RemoteAuth,
+    device_id: &str,
+    authenticated_access: &Access,
+    authenticated_approval: &Approval,
+) -> Option<(u16, &'static str)> {
+    if super::principal::device_socket_must_close(auth.live_state(device_id), authenticated_approval) {
+        return Some((4001, super::principal::DEVICE_REVOKED_CODE));
+    }
+    if device_access_changed(auth, device_id, authenticated_access, authenticated_approval) {
+        return Some((DEVICE_ACCESS_CHANGED_CLOSE_CODE, DEVICE_ACCESS_CHANGED_REASON));
+    }
+    None
 }
 
 /// Whether a signed socket's principal now holds a stale access, the

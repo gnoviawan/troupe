@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Monitor, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useServerAdmitsRemoteWrites } from '@/hooks/use-server-admits-remote-writes'
+import { useHostRemoteWrites } from '@/hooks/use-host-remote-writes'
 import { useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import { getActiveHostId, switchHost } from '@/lib/host-context'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -57,14 +57,14 @@ export function TroupeConnectSettings(): React.JSX.Element {
   const [tokenDraft, setTokenDraft] = useState('')
   const [devLoginDraft, setDevLoginDraft] = useState('gnoviawan')
   const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({})
-  // Same write sources as Paired devices: the desktop host's remote status
-  // ("Allow full control"), or the connected server's capability on web.
+  // The host's own "Allow full control" setting: the desktop remote status, or
+  // the host's `/server/tunnel/status` on web. Never this browser's write
+  // admission, which a localhost owner always has. Unresolved hides the notice.
   const isDesktop = isTauriContext()
   const remoteStatus = useRemoteStatus()
   const serverPolicy = useServerRemotePolicy()
-  const serverAdmitsWrites = useServerAdmitsRemoteWrites()
   const remotePolicy = isDesktop ? (remoteStatus?.remotePolicy ?? 'unresolved') : serverPolicy
-  const remoteWritesAllowed = isDesktop ? Boolean(remoteStatus?.allowWrites) : serverAdmitsWrites
+  const hostRemoteWrites = useHostRemoteWrites(visible && Boolean(hostStatus?.linked))
 
   useEffect(() => {
     if (visible) {
@@ -300,7 +300,7 @@ export function TroupeConnectSettings(): React.JSX.Element {
               }}
             />
           </SettingsCard>
-          {showConnectViewOnlyNotice(isLinked, remotePolicy, remoteWritesAllowed) && (
+          {showConnectViewOnlyNotice(isLinked, remotePolicy, hostRemoteWrites) && (
             <SettingsNotice tone="warning" data-testid="troupe-connect-view-only-notice">
               <div className="flex flex-col gap-1">
                 <span className="font-medium text-foreground">

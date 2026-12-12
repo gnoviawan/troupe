@@ -17,7 +17,7 @@ use serde_json::Value;
 use troupe_protocol::ws::{DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent};
 
 use crate::web::auth::devices::{
-    approve_device_as_operator, list_devices, reject_device, revoke_device, set_device_access_and_wake,
+    approve_device_as_operator, emit_device_access_changed, list_devices, reject_device, revoke_device, set_device_access_and_wake,
     ManagementError,
 };
 use crate::web::auth::principal::RemoteAuth;
@@ -236,7 +236,10 @@ pub(crate) async fn control_devices_access(
         Err(response) => return *response,
     };
     match set_device_access_and_wake(&auth, &body.device_id, registry_access(body.access), None) {
-        Ok(device) => Json(ipc_ok(device)).into_response(),
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
+            Json(ipc_ok(device)).into_response()
+        }
         Err(error) => management_refusal(error),
     }
 }

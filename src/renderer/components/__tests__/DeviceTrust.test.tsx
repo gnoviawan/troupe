@@ -792,6 +792,50 @@ describe('Device trust UI (d8)', () => {
       )
     })
 
+    it('does not offer an access change for an approved legacy compatibility device', async () => {
+      const compatDevice: DevicePublic = {
+        ...APPROVED_TABLET,
+        id: 'dev-compat-1',
+        name: 'Legacy Browser',
+        access: 'full-control',
+        origin: 'compat',
+        compat: true,
+        requiresTokenRotation: true
+      }
+      const transport = makeFakeTransport([compatDevice, APPROVED_TABLET])
+      render(<DevicesSection transport={transport} />)
+
+      const compatRow = await screen.findByTestId(`device-row-${compatDevice.id}`)
+      const change = within(compatRow).getByRole('button', { name: 'Change to View only' })
+      expect(change).toBeDisabled()
+      expect(
+        within(compatRow).getByText(
+          'Legacy token clients keep their access. Pair this device again to change it.'
+        )
+      ).toBeInTheDocument()
+      fireEvent.click(change)
+      expect(transport.setDeviceAccess).not.toHaveBeenCalled()
+      // Revoke stays available, and signed devices keep their access action.
+      expect(within(compatRow).getByRole('button', { name: 'Revoke' })).toBeEnabled()
+      const tabletRow = screen.getByTestId(`device-row-${APPROVED_TABLET.id}`)
+      expect(
+        within(tabletRow).getByRole('button', { name: 'Change to Full control' })
+      ).toBeEnabled()
+    })
+
+    it('shows the legacy-device text when the host refuses a compat access change', async () => {
+      const transport = makeFakeTransport([APPROVED_TABLET])
+      transport.setDeviceAccess.mockRejectedValueOnce(
+        new AcpTransportError('DEVICE_ACCESS_COMPAT_UNSUPPORTED', 'legacy device')
+      )
+      render(<DevicesSection transport={transport} />)
+      const tabletRow = await screen.findByTestId(`device-row-${APPROVED_TABLET.id}`)
+      fireEvent.click(within(tabletRow).getByRole('button', { name: 'Change to Full control' }))
+      expect(await within(tabletRow).findByRole('alert')).toHaveTextContent(
+        'Legacy token clients keep their access. Pair this device again to change it.'
+      )
+    })
+
     it('shows visible error copy when approve, reject, or revoke fails', async () => {
       recordPendingApprovalCode(PENDING_PHONE.id, '482910')
       const transport = makeFakeTransport([PENDING_PHONE, APPROVED_TABLET], APPROVED_LAPTOP.id)

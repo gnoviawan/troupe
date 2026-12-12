@@ -1650,6 +1650,9 @@ async fn devices_set_access_upgrades_a_view_only_device_and_reconnects_its_socke
     assert_eq!(changed["payload"]["access"], "full-control");
     assert_eq!(changed["payload"]["approval"], "approved");
     assert!(changed["payload"].get("credentialHash").is_none());
+    // Every open device-management screen hears the change so its list refreshes.
+    let event = admin.wait_event("device.approved").await;
+    assert_eq!(event["payload"], json!({"deviceId":"access-viewer","access":"full-control"}));
 
     // The viewer's socket closes with a reconnect code, not the revoked one.
     viewer.read_for(Duration::from_millis(1_100)).await;

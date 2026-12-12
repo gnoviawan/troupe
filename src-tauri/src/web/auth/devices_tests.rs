@@ -290,3 +290,45 @@ fn access_change_marks_live_approved_sockets_for_reconnect_only() {
     assert!(!device_access_changed(&auth, "device-missing", &Access::FullControl, &Approval::Approved));
     assert_ne!(DEVICE_ACCESS_CHANGED_CLOSE_CODE, 4001);
 }
+
+#[test]
+fn set_access_refuses_compat_devices_without_touching_the_registry() {
+    use crate::web::host_policy::RemotePolicy;
+    let mut compat = device("device-compat", Access::FullControl, Approval::Approved, None);
+    compat.origin = DeviceOrigin::Compat;
+    let (dir, auth) = auth_with(vec![compat]);
+    let refused =
+        set_device_access_with_policy(&auth, "device-compat", Access::ViewOnly, RemotePolicy::Unrestricted).unwrap_err();
+    assert_eq!(refused.code, DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE);
+    assert_eq!(refused.message, DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE);
+    assert_eq!(assert_memory_matches_disk(&auth, &dir, "device-compat").access, Access::FullControl);
+    // The wake wrapper refuses too, so no live socket is woken.
+    let refused = set_device_access_and_wake(&auth, "device-compat", Access::ViewOnly, None).unwrap_err();
+    assert_eq!(refused.code, DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE);
+    assert_eq!(auth.device("device-compat").unwrap().access, Access::FullControl);
+}
+
+#[test]
+fn watchdog_close_picks_revoked_reconnect_or_none_for_a_signed_socket() {
+    use crate::web::host_policy::RemotePolicy;
+    let (_dir, auth) = auth_with(vec![
+        device("device-watched", Access::FullControl, Approval::Approved, None),
+        device("device-gone", Access::FullControl, Approval::Approved, None),
+    ]);
+    // Unchanged access and approval: the socket keeps running.
+    assert_eq!(device_watch_close(&auth, "device-watched", &Access::FullControl, &Approval::Approved), None);
+    // An access change alone asks for the 1012 reconnect close, which the
+    // pending-request watchdog tick must send too, not only the idle tick.
+    set_device_access_with_policy(&auth, "device-watched", Access::ViewOnly, RemotePolicy::Unrestricted).unwrap();
+    assert_eq!(
+        device_watch_close(&auth, "device-watched", &Access::FullControl, &Approval::Approved),
+        Some((DEVICE_ACCESS_CHANGED_CLOSE_CODE, DEVICE_ACCESS_CHANGED_REASON)),
+    );
+    assert_eq!(device_watch_close(&auth, "device-watched", &Access::ViewOnly, &Approval::Approved), None);
+    // Revocation wins over an access difference and keeps the 4001 close.
+    auth.revoke("device-gone").unwrap();
+    assert_eq!(
+        device_watch_close(&auth, "device-gone", &Access::ViewOnly, &Approval::Approved),
+        Some((4001, crate::web::auth::principal::DEVICE_REVOKED_CODE)),
+    );
+}

@@ -31,6 +31,7 @@ export {
   formatDeviceState,
   formatPairingCountdown,
   formatSelfViewOnlyConfirmMessage,
+  isCompatDevice,
   sortDevices,
   toggledDeviceAccess
 } from './device-trust-helpers'

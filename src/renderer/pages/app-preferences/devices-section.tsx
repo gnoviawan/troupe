@@ -25,6 +25,7 @@ import {
   formatDeviceLastSeen,
   formatDeviceState,
   formatSelfViewOnlyConfirmMessage,
+  isCompatDevice,
   toggledDeviceAccess,
   useDeviceList
 } from '@/hooks/use-device-trust'
@@ -268,6 +269,9 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                   // Administrator view-only policy blocks raising a device to full control.
                   const accessChangeBlocked =
                     nextAccess === 'full-control' && effectivePolicy === 'view-only'
+                  // Legacy token clients bypass the host's access guard, so the
+                  // host refuses access changes for them.
+                  const compatAccessLocked = isCompatDevice(device)
 
                   return (
                     <li
@@ -332,7 +336,13 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                           </div>
                         ) : null}
 
-                        {state === 'approved' && accessChangeBlocked ? (
+                        {state === 'approved' && compatAccessLocked ? (
+                          <p className="text-xs leading-4 text-muted-foreground">
+                            {DEVICE_TRUST_COPY.compatAccessLocked}
+                          </p>
+                        ) : null}
+
+                        {state === 'approved' && accessChangeBlocked && !compatAccessLocked ? (
                           <p className="text-xs leading-4 text-muted-foreground">
                             {DEVICE_TRUST_COPY.adminViewOnly}
                           </p>
@@ -373,7 +383,7 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                             type="button"
                             size="xs"
                             variant="secondary"
-                            disabled={isBusy || accessChangeBlocked}
+                            disabled={isBusy || accessChangeBlocked || compatAccessLocked}
                             onClick={() => handleAccessChange(device)}
                           >
                             {formatChangeAccessAction(device.access)}

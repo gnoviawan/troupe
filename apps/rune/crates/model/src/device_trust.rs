@@ -40,6 +40,8 @@ pub mod copy {
     pub const CHANGE_TO_VIEW_ONLY: &str = "Change to View only";
     pub const SELF_VIEW_ONLY_CONFIRM_TITLE: &str = "Change this device to View only?";
     pub const SELF_VIEW_ONLY_CONFIRM_LABEL: &str = "Change this device to View only";
+    pub const COMPAT_ACCESS_LOCKED: &str =
+        "Legacy token clients keep their access. Pair this device again to change it.";
     pub const STATE_PENDING: &str = "Pending approval";
     pub const STATE_APPROVED: &str = "Approved";
     pub const STATE_REVOKED: &str = "Revoked";
@@ -148,6 +150,10 @@ pub fn classify_error(code: Option<&str>, scope: ErrorScope) -> ClassifiedError 
             kind: DeviceTrustErrorKind::NotAllowed,
             message: copy::ADMIN_VIEW_ONLY,
         },
+        Some("DEVICE_ACCESS_COMPAT_UNSUPPORTED") => ClassifiedError {
+            kind: DeviceTrustErrorKind::NotAllowed,
+            message: copy::COMPAT_ACCESS_LOCKED,
+        },
         Some("PAIRING_UNAVAILABLE") => ClassifiedError {
             kind: DeviceTrustErrorKind::Unavailable,
             message: copy::PAIRING_UNAVAILABLE,
@@ -239,6 +245,14 @@ pub const fn format_change_access_action(access: DeviceAccess) -> &'static str {
         DeviceAccess::FullControl => copy::CHANGE_TO_VIEW_ONLY,
         DeviceAccess::ViewOnly => copy::CHANGE_TO_FULL_CONTROL,
     }
+}
+
+/// Whether `device` is a legacy compatibility (token) client (React `isCompatDevice`). Its
+/// legacy sockets bypass the host's registry-backed access guard, so the host refuses access
+/// changes for it and Paired devices does not offer them.
+#[must_use]
+pub fn is_compat_device(device: &DevicePublic) -> bool {
+    device.compat || device.origin == troupe_protocol::ws::DeviceOrigin::Compat
 }
 
 /// Whether administrator policy blocks changing a device with `access`: raising a
@@ -666,6 +680,14 @@ impl DeviceListModel {
     pub fn begin_action(&mut self, device_id: &str) {
         self.busy_device_ids.insert(device_id.to_owned());
         self.action_error = None;
+    }
+
+    /// Put a device the host returned (a `devices.set_access` reply) into its row at once, so
+    /// the row's access label and change-access target flip before the list refresh lands.
+    pub fn apply_device_update(&mut self, device: DevicePublic) {
+        if let Some(row) = self.devices.iter_mut().find(|row| row.id == device.id) {
+            *row = device;
+        }
     }
 
     pub fn apply_action_ok(&mut self, device_id: &str) {

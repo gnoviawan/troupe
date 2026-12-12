@@ -52,4 +52,26 @@ fn tunnel_status_read_strips_a_share_token_fragment() {
     assert_eq!(read.tunnel.as_deref(), Some("https://troupe.example.com"));
     assert!(!serde_json::to_string(&read).unwrap().contains("secret"));
     assert!(read.tunnel_running);
+    assert!(!read.remote_writes);
+}
+
+#[test]
+fn tunnel_status_read_reports_the_host_remote_writes_setting() {
+    let status = crate::web::listeners_api::ListenersStatus {
+        tunnel_mode: None,
+        tunnel_config_error: None,
+        lan: None,
+        tunnel: None,
+        tunnel_running: false,
+        connect_tunnel: crate::remote::tunnel_config::ConnectTunnelChoice {
+            available: false,
+            hostname: None,
+            unavailable_reason: Some(
+                crate::remote::tunnel_config::ConnectTunnelUnavailable::NotLinked,
+            ),
+        },
+        remote_writes: true,
+    };
+    let read = serde_json::to_value(tunnel_status_read(status)).unwrap();
+    assert_eq!(read["remoteWrites"], serde_json::json!(true));
 }
