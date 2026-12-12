@@ -457,7 +457,7 @@ pub use model::notify as notifications;
 pub use notify::{Notifier, set_notifier};
 pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
-pub use updater::{UpdaterHooks, set_updater, updater_available};
+pub use updater::{ShellHooks, UpdaterHooks, set_updater, updater_available};
 pub use view::view;
 
 /// What the window shows.

@@ -50,12 +50,25 @@ fn an_automatic_check_stays_off_when_the_switch_is_off_during_a_channel_change()
 }
 
 #[test]
-fn stable_cannot_be_picked_yet() {
+fn stable_can_be_picked() {
     let mut s = State::default();
     s.set_update_channel(Channel::Stable);
-    assert_eq!(s.update_channel(), Channel::Nightly);
+    assert_eq!(s.update_channel(), Channel::Stable);
+    assert_eq!(s.settings.get(model::updater::CHANNEL_KEY), &json!("stable"));
     s.set_update_channel(Channel::Off);
     assert_eq!(s.update_channel(), Channel::Off);
+}
+
+#[test]
+fn check_for_updates_on_the_web_says_the_server_brings_updates() {
+    // The web client sets no updater hooks.
+    let mut s = State::default();
+    let before = s.toasts.visible().len();
+    s.updater_check(true);
+    assert_eq!(s.updater.phase, Phase::Idle);
+    let toasts = s.toasts.visible();
+    assert_eq!(toasts.len(), before + 1);
+    assert_eq!(toasts.last().unwrap().title, "Updates come with your Troupe server");
 }
 
 #[test]

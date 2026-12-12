@@ -1,8 +1,8 @@
 //! Settings, About on the desktop (`settings_about`): the version card (`VersionCard`: "Troupe vX", the status
 //! line, one action and the band under it) and the Updates group (`UpdatesGroup`: the release
-//! channel, with Stable shown disabled until Stable Rune builds exist, and the Nightly notice).
+//! channel and the Nightly notice).
 
-use model::updater::{self, Action, CHANNELS, Card, Dot, STABLE_HINT};
+use model::updater::{self, Action, CHANNELS, Card, Dot};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
 use ui::settings::{Tone, card, described, segmented, setting, switch_row, toned_notice};
@@ -18,7 +18,7 @@ pub fn card_model(s: &State) -> Card {
         .updater
         .last_checked
         .map(|at| model::automations::format::format_date_time(at, crate::ids::now_ms(), crate::automations_view::offset_min()));
-    updater::card(&s.updater, s.update_channel(), checked.as_deref())
+    updater::card(&s.updater, s.update_channel(), checked.as_deref(), s.updates_managed())
 }
 
 fn action_button(t: &'static Tokens, b: &updater::Button) -> El {
@@ -138,13 +138,12 @@ pub fn updates_group(s: &State, t: &'static Tokens) -> El {
     let options: Vec<(&str, Option<usize>)> = CHANNELS.iter().map(|r| (r.label, None)).collect();
     let control = segmented(t, "release-channel", "Release channel", &options, chosen, false, move |i, e| {
         let row = CHANNELS[i];
-        if !row.channel.selectable() || busy {
-            return e.disabled(true).opacity(0.5).label(if row.channel.selectable() { row.label.to_owned() } else { format!("{} ({STABLE_HINT})", row.label) });
+        if busy {
+            return e.disabled(true).opacity(0.5).label(row.label.to_owned());
         }
         e.on_press(move |s: &mut State| s.set_update_channel(row.channel))
     });
-    let description = format!("{} {STABLE_HINT}.", current.row().description);
-    let channel_row = setting(t, "release-channel-row", "Release channel", &description, Some(control));
+    let channel_row = setting(t, "release-channel-row", "Release channel", current.row().description, Some(control));
     let mut content = vec![card(t, "updates-card", vec![channel_row, automatic_switch(s, t)])];
     if current == updater::Channel::Nightly {
         content.push(toned_notice(t, "nightly-notice", Tone::Warning, updater::NIGHTLY_NOTICE));
