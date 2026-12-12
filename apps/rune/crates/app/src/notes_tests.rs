@@ -169,3 +169,79 @@ fn a_refused_save_is_not_reported_written_so_select_mode_stays() {
     assert!(rt.state.chat.selection.held.is_some(), "a refused write keeps the selection");
     assert!(rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut still counts as handled");
 }
+
+/// The notes panel open on one note, its side panel `width` wide.
+fn notes_panel(width: f64) -> Runtime<State> {
+    use model::notes::{NoteColor, NoteKind, ThreadNote};
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.layout.status = model::shell_layout::Status::Ready;
+    s.layout.record.side_panel_width = width;
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.update(|s, _| {
+        s.install_new_chat(CHAT, "agent-1");
+        s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+        s.chat.notes.by_chat.insert(
+            CHAT.into(),
+            vec![ThreadNote {
+                id: "n1".into(),
+                chat_id: CHAT.into(),
+                kind: NoteKind::Freeform,
+                color: NoteColor::Amber,
+                comment: "remember this".into(),
+                source_author: Some("You".into()),
+                created_at: crate::ids::now_ms(),
+                ..ThreadNote::default()
+            }],
+        );
+    });
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "tool-strip-notes");
+    rt
+}
+
+fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+}
+
+/// React's `NoteCard`: the meta line lives in the card's footer and the actions are hover-gated
+/// (`opacity-0 … group-hover/card:opacity-100`).
+#[test]
+fn a_note_cards_meta_sits_in_its_footer_and_its_actions_show_on_hover() {
+    let mut rt = notes_panel(340.0);
+    let footer = element(&rt, "note-footer-n1");
+    rt.elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&footer.path) && e.text.as_deref() == Some("You"))
+        .expect("the note's author sits in the footer");
+    let body = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("remember this"))
+        .expect("the note's text");
+    assert!(footer.rect[1] > body.rect[1], "the footer comes after the note's text");
+    let actions = element(&rt, "note-actions-n1");
+    assert_eq!(actions.opacity, 0.0, "the actions rest hidden");
+    let card = element(&rt, "note-card-n1");
+    rt.pointer_move(card.rect[0] + card.rect[2] / 2.0, card.rect[1] + card.rect[3] / 2.0);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    assert_eq!(element(&rt, "note-actions-n1").opacity, 1.0, "hovering the card shows them");
+}
+
+/// React hides the meta line under 220 px (`@[220px]/notes:flex`); the actions stay.
+#[test]
+fn a_narrow_notes_panel_hides_the_meta_and_keeps_the_actions() {
+    let rt = notes_panel(219.0);
+    let card = element(&rt, "note-card-n1");
+    let meta = rt.elements().into_iter().any(|e| {
+        e.path.starts_with(&card.path) && matches!(e.text.as_deref(), Some("You" | "now"))
+    });
+    assert!(!meta, "the meta line hides on a narrow panel");
+    assert!(crate::tests::present(&rt, "note-footer-n1"));
+    assert!(crate::tests::present(&rt, "note-actions-n1"), "the actions stay");
+}

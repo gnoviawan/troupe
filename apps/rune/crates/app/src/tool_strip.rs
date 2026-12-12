@@ -35,8 +35,12 @@ fn toggle_view(s: &mut State, tab: Tab) {
 }
 
 /// The Changes button's count of changed files (`ToolStrip`'s git badge), and the Notes
-/// button's count of the shown chat's notes (`ShellToolStrip`'s Notes badge).
+/// button's count of the shown chat's notes (`ShellToolStrip`'s Notes badge). React draws no
+/// badge while the SSH workspace is open: its views are off.
 fn views_badge(s: &State, tab: Tab) -> Option<u64> {
+    if s.ssh.model.workspace_open {
+        return None;
+    }
     match tab {
         Tab::Changes => {
             let cwd = s.git_cwd()?;

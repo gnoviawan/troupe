@@ -30,7 +30,7 @@ fn source_of(s: &State, chat: &str, note: &ThreadNote) -> notes::NoteSource {
     notes::resolve_source(note, messages, s.chat.acp.history_complete(chat))
 }
 
-fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone: bool) -> El {
+fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone: bool, wide: bool) -> El {
     let c = &t.colors;
     let ink = color(t, note);
     let editing = s.chat.notes.editing.as_deref() == Some(&note.id);
@@ -39,7 +39,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     let can_jump = matches!(source, notes::NoteSource::Live { .. }) || (matches!(source, notes::NoteSource::Unloaded) && note.source_message_id.is_some());
     let title = notes::note_title(note);
     let id = note.id.clone();
-    // The card's meta line (`NoteCard`'s footer): the author, a middle dot, then the relative
+    // The card's footer meta (`NoteCard`'s footer): the author, a middle dot, then the relative
     // time. The kind lives in the card's accessible label.
     let relative = model::remote_cache::format_relative_time_ms(note.created_at.max(0.0) as u64, crate::ids::now_ms() as u64);
     let mut meta = row().items_center().gap(4.0).min_w(0.0).grow(1.0).help(notes::note_kind_label(note));
@@ -49,38 +49,48 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .child(text("·").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).a11y_hidden());
     }
     meta = meta.child(text(relative).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line());
-    let mut head = row()
-        .w_full()
-        .min_h(if phone { 36.0 } else { 28.0 })
-        .gap(6.0)
-        .items_center()
-        .child(el().size(8.0, 8.0).radius(4.0).fill(ink).a11y_hidden())
-        .child(meta);
-    let (mention_chat, mention_id) = (chat.to_owned(), id.clone());
-    head = head.child(
-        IconActionButton::new(&i::AT_SIGN, "Mention in the composer")
-            .size(IconActionSize::Sm)
-            .build(t)
-            .on_press(move |s: &mut State, tx: &mut rune::Tx| s.mention_note(&mention_chat, &mention_id, tx)),
-    );
+    // The card's actions: hidden until the card is hovered or holds focus, and always shown on a
+    // touch screen (`NoteCard`'s `opacity-0 … pointer-coarse:opacity-100`). Editing hides them.
+    let mut actions = row().key(format!("note-actions-{id}")).gap(if phone { 12.0 } else { 2.0 }).items_center();
+    if !phone {
+        actions = actions.group_opacity(0.0, 1.0);
+    }
     if !editing {
+        let (mention_chat, mention_id) = (chat.to_owned(), id.clone());
+        actions = actions.child(
+            IconActionButton::new(&i::AT_SIGN, "Mention in the composer")
+                .size(IconActionSize::Sm)
+                .build(t)
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| s.mention_note(&mention_chat, &mention_id, tx)),
+        );
         let edit_id = id.clone();
-        head = head.child(
+        actions = actions.child(
             IconActionButton::new(&i::EDIT, "Edit note")
                 .size(IconActionSize::Sm)
                 .build(t)
                 .on_press(move |s: &mut State| s.note_start_edit(&edit_id)),
         );
+        let (delete_chat, delete_id) = (chat.to_owned(), id.clone());
+        actions = actions.child(
+            IconActionButton::new(&i::TRASH2, "Delete note")
+                .size(IconActionSize::Sm)
+                .build(t)
+                .on_press(move |s: &mut State| s.note_delete(&delete_chat, &delete_id)),
+        );
     }
-    let (delete_chat, delete_id) = (chat.to_owned(), id.clone());
-    head = head.child(
-        IconActionButton::new(&i::TRASH2, "Delete note")
-            .size(IconActionSize::Sm)
-            .build(t)
-            .on_press(move |s: &mut State| s.note_delete(&delete_chat, &delete_id)),
-    );
+    // Its own line under the note, as React's `<footer>`; the meta hides on a narrow panel
+    // (`@[220px]/notes:flex`) while the actions stay.
+    let mut footer = row()
+        .key(format!("note-footer-{id}"))
+        .w_full()
+        .min_h(if phone { 36.0 } else { 24.0 })
+        .gap(6.0)
+        .items_center()
+        .child(el().size(8.0, 8.0).radius(4.0).fill(ink).a11y_hidden());
+    footer = if wide { footer.child(meta) } else { footer.child(el().grow(1.0)) };
+    footer = footer.child(actions);
 
-    let mut body = col().w_full().gap(8.0).child(head);
+    let mut body = col().w_full().gap(8.0);
     if note.kind == NoteKind::Excerpt {
         let excerpt = note.excerpt.clone().unwrap_or_default();
         let mut well = col()
@@ -166,14 +176,19 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         );
     }
 
-    col()
+    let mut card = col()
         .key(format!("note-card-{id}"))
         .w_full()
+        .gap(8.0)
         .padding(10.0)
         .radius(10.0)
         .fill(c.card)
-        .border(1.0, c.border)
-        .child(body)
+        .border(1.0, c.border);
+    // The hover group its actions read (`group-hover/card`).
+    if !phone {
+        card = card.hover_group();
+    }
+    card.child(body).child(footer)
 }
 
 fn quick_add(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> El {
@@ -253,6 +268,9 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
         );
     }
     let notes = s.notes_of(chat);
+    // React's notes container query (`@[220px]/notes`): the meta line hides on a narrow side
+    // panel. The phone sheet is always wide enough.
+    let wide = phone || s.width(crate::Edge::SidePanel) >= 220.0;
     let mut list = col()
         .key(format!("notes-list-{chat}"))
         .w_full()
@@ -286,7 +304,7 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
             if slot == Some(n) {
                 list = list.child(drop_line(t, n));
             }
-            list = list.child(note_card(s, t, chat, note, phone));
+            list = list.child(note_card(s, t, chat, note, phone, wide));
         }
         if slot == Some(notes.len()) {
             list = list.child(drop_line(t, notes.len()));

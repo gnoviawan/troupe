@@ -107,14 +107,58 @@ fn a_profiles_model_chip_shows_its_thinking_level_and_saves_a_new_one() {
         .into_iter()
         .find(|e| e.key.as_deref() == Some("model-chip"))
         .expect("the model chip");
-    assert_eq!(chip.label.as_deref(), Some("Model for claude: Opus 5.5. Thinking Medium"));
+    assert_eq!(chip.label.as_deref(), Some("Model for claude: Opus 5.5. Medium"));
     let words: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-    assert!(words.iter().any(|w| w == "Opus 5.5 · Medium"), "the chip shows the effort: {words:?}");
+    assert!(words.iter().any(|w| w == "Opus 5.5"), "the model is its own span: {words:?}");
+    assert!(words.iter().any(|w| w == "Medium"), "and the effort its own, with no dot: {words:?}");
+    assert!(!words.iter().any(|w| w == "Opus 5.5 · Medium"), "no dot between them: {words:?}");
 
-    edit(&mut rt, |s| s.subagents_pick_option("claude", "thought_level", "high"));
+    // The menu's Thinking track picks a level, as React's Effort track does.
+    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
+    tap(&mut rt, "subagent-option-claude-thought_level-high");
     let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the pick saves");
     assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "thought_level": "high" }));
     assert_eq!(set.1["upsertProfiles"][0]["profile"]["model"], json!("opus"), "the model stays");
+}
+
+/// React's `ProfileRow` hands the agent's whole option list to the composer picker
+/// (`genericOptions={[...picker.modelConfig, ...picker.genericOptions]}`), so a profile can set
+/// Context and the agent's other session options, not only Thinking and Fast mode.
+#[test]
+fn a_profiles_menu_offers_the_agents_other_options_and_saves_them() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.chat.acp.agent_options_cache.insert(
+            "claude-acp".into(),
+            json!({
+                "configOptions": [
+                    { "id": "context", "name": "Context", "category": "model_config", "type": "select", "currentValue": "200k",
+                      "options": [ { "value": "200k", "name": "200K" }, { "value": "1m", "name": "1M" } ] },
+                    { "id": "web_search", "name": "Web search", "category": "other", "type": "boolean", "currentValue": false }
+                ]
+            }),
+        );
+        s.subagents_model_menu("claude", true);
+    });
+    assert!(present(&rt, "subagent-option-claude-context"), "the Context track shows, as React's footer row does");
+    assert!(
+        rt.elements().iter().any(|e| e.label.as_deref() == Some("Web search")),
+        "an on/off option is a switch row"
+    );
+    tap(&mut rt, "subagent-option-claude-context-1m");
+    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the pick saves");
+    assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "context": "1m" }));
+    reply(&mut rt, set.0, Ok(rules_applied(&set.1)));
+
+    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
+    let toggle = keyed(&rt, "Web search");
+    tap(&mut rt, &toggle);
+    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the toggle saves");
+    assert_eq!(
+        set.1["upsertProfiles"][0]["profile"]["configOptions"],
+        json!({ "context": "1m", "web_search": "true" }),
+        "the saved Context value is kept"
+    );
 }
 
 #[test]
