@@ -140,6 +140,7 @@ fn fleet_syncs_into_saved_hosts_and_orders_tunnel_ahead_of_relay() {
         },
         &mut saved,
         1_000,
+        None,
     );
 
     let host = saved.get("host-studio", 1_000).expect("saved host");
@@ -251,4 +252,46 @@ fn an_issuer_change_bumps_the_sign_in_generation() {
     assert_eq!(model.sign_in_generation, start, "same issuer keeps the generation");
     model.set_connect_url("https://self.example.com");
     assert_eq!(model.sign_in_generation, start + 1);
+}
+
+fn fleet_host(host_id: &str) -> FleetHostRecord {
+    FleetHostRecord {
+        host_id: host_id.into(),
+        display_name: host_id.into(),
+        public_spki: format!("{host_id}-spki"),
+        e2ee_only: true,
+        online: true,
+        relay_connected: true,
+        last_seen_at_ms: 1_000,
+        managed_hostname: None,
+        routes: vec![],
+        repos: vec![],
+    }
+}
+
+/// #2840: a desktop never saves its own Connect record as a remote host.
+#[test]
+fn fleet_sync_skips_this_desktop_computer() {
+    let model = TroupeConnectModel {
+        fleet_hosts: vec![fleet_host("this-pc"), fleet_host("other")],
+        ..TroupeConnectModel::default()
+    };
+    let mut saved = SavedHosts::default();
+    model.sync_fleet_into_saved_hosts(&mut saved, 1_000, Some("this-pc"));
+    assert!(saved.get("this-pc", 1_000).is_none());
+    assert!(saved.get("other", 1_000).is_some());
+
+    let mut browser = SavedHosts::default();
+    model.sync_fleet_into_saved_hosts(&mut browser, 1_000, None);
+    assert!(browser.get("this-pc", 1_000).is_some());
+}
+
+/// #2840: "This computer" uses the same words as "Your computers" for the encrypted relay.
+#[test]
+fn this_computer_status_matches_the_fleet_vocabulary() {
+    assert_eq!(this_computer_status_label(true, true, true), "Online · Encrypted relay");
+    assert_eq!(this_computer_status_label(true, true, true), human_fleet_status(&fleet_host("h"), false));
+    assert_eq!(this_computer_status_label(true, true, false), "Online · Cloud");
+    assert_eq!(this_computer_status_label(true, false, true), "Linked · Connecting");
+    assert_eq!(this_computer_status_label(false, false, false), "Not linked");
 }

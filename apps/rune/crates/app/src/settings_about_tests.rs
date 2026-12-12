@@ -138,20 +138,26 @@ fn pairing_creates(rt: &Runtime<State>) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn web_about_loads_the_server_settings_and_draws_the_connect_qr() {
+fn web_about_loads_the_server_settings_and_links_to_remote_access() {
     let mut rt = about((1280.0, 800.0), true);
     assert_eq!(last_sent(&rt), Some((AboutFetch::ServerConfig, Method::Get, "/server/config".into())));
     assert!(present(&rt, "server-config-loading"));
     assert!(present(&rt, "server-restart-notice"));
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
     assert_eq!(rt.state.about.load, Load::Ready);
-    for key in ["server-host-row", "server-port-row", "server-remote-writes-row", "server-channel-row", "server-save", "server-qr", "device-trust-access-row"] {
+    for key in ["server-host-row", "server-port-row", "server-who-can-connect", "server-channel-row", "server-save"] {
         assert!(present(&rt, key), "{key}");
     }
     assert!(shows(&rt, "Nightly"), "the release channel");
-    assert_eq!(pairing_creates(&rt).len(), 1, "the card mints a single-use pairing code");
-    assert!(rt.state.about.share.is_none(), "no reusable share link");
-    assert!(!shows(&rt, "This server is bound to localhost only"), "the loopback share sentence stays off this card");
+    // #2840 spec section 8: the writes switch, the QR card and the devices left About.
+    assert!(shows(&rt, "Devices and access are in Remote access."));
+    for gone in ["server-remote-writes-row", "server-qr", "server-qr-card", "paired-devices", "tunnel-address"] {
+        assert!(!present(&rt, gone), "{gone} left About");
+    }
+    assert!(pairing_creates(&rt).is_empty(), "About mints no pairing code");
+    tap(&mut rt, "server-who-can-connect-link");
+    settle(&mut rt);
+    assert_eq!(rt.state.settings_page().id, crate::settings_remote_access::PAGE);
 }
 
 fn token_web_about_with_policy(writes: Writes, policy: Option<&str>) -> Runtime<State> {
@@ -169,8 +175,11 @@ fn token_web_about_with_policy(writes: Writes, policy: Option<&str>) -> Runtime<
         device: None,
     });
     let mut rt = runtime_with(s, (1280.0, 800.0));
+    // Pairing lives in Remote access > Add a device > Pair without GitHub (#2840).
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        s.open_settings(Some(crate::settings_remote_access::PAGE));
+        s.remote_access_open_sheet();
+        s.remote_access_choose(crate::settings_remote_access::AddChoice::Pair);
         true
     });
     settle(&mut rt);
@@ -187,12 +196,11 @@ fn assert_connect(rt: &Runtime<State>) {
     assert!(rt.state.about.share.is_none(), "no reusable #token= share link is built");
     assert!(rt.state.about.qr.is_none(), "no token-link QR bitmap is built");
     assert!(!pairing_creates(rt).is_empty(), "the card pairs through pairing.create");
-    for key in ["server-qr", "server-qr-card", "device-trust-access-row"] {
+    for key in ["remote-access-pair-panel", "device-trust-access-row"] {
         assert!(present(rt, key), "{key}");
     }
-    assert!(shows(rt, "Connect another device"));
+    assert!(shows(rt, "Pair without GitHub"));
     assert!(!shows(rt, "stored-test-token"), "the token is never visible text");
-    assert!(present(rt, "server-card"), "the client keeps the server form");
 }
 
 #[test]
@@ -224,11 +232,11 @@ fn off_policy_shows_the_disabled_connect_panel() {
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("0.0.0.0")));
     assert!(rt.state.about.share.is_none());
     assert!(pairing_creates(&rt).is_empty(), "no pairing.create under an off policy");
-    for key in ["server-qr-card", "device-trust-pairing-policy-off", "device-trust-pairing-copy"] {
+    for key in ["remote-access-pair-panel", "device-trust-pairing-policy-off", "device-trust-pairing-copy", "device-trust-policy-off"] {
         assert!(present(&rt, key), "{key}");
     }
     assert!(shows(&rt, "Turned off by your administrator"));
-    assert!(present(&rt, "server-card"), "the client keeps the server form");
+    assert!(shows(&rt, "Your administrator turned off remote access."));
 }
 
 #[test]
@@ -240,7 +248,6 @@ fn unresolved_policy_defers_pairing_in_the_connect_card() {
     assert!(present(&rt, "device-trust-pairing-unresolved"));
     assert!(!shows(&rt, "Turned off by your administrator"));
     assert!(!shows(&rt, "This server is bound to localhost only"));
-    assert!(present(&rt, "server-card"), "the client keeps the server form");
 }
 
 fn admitted_about_with_connect_link() -> Runtime<State> {
@@ -294,22 +301,32 @@ fn a_failed_config_reload_clears_the_connect_link_and_qr() {
 #[test]
 fn a_second_about_open_while_server_settings_load_sends_no_second_load() {
     let mut rt = about((1280.0, 800.0), true);
-    assert_eq!(rt.state.about.sent.len(), 3);
+    // About reads only the server config now; the tunnel polls on Remote access (#2840).
+    assert_eq!(rt.state.about.sent.len(), 1);
     assert_eq!(rt.state.about.load, Load::Loading);
     rt.update_if(|s, _| {
         s.about_opened();
         true
     });
-    assert_eq!(rt.state.about.sent.len(), 3, "the load already in flight is not replaced");
+    assert_eq!(rt.state.about.sent.len(), 1, "the load already in flight is not replaced");
     assert_eq!(rt.state.about.load, Load::Loading);
 }
 
 #[test]
-fn a_loopback_server_still_pairs_from_the_connect_card() {
+fn a_loopback_server_still_pairs_from_the_add_a_device_sheet() {
     let mut rt = about((390.0, 844.0), true);
     reply(&mut rt, AboutFetch::ServerConfig, Ok(config("127.0.0.1")));
+    assert!(!present(&rt, "server-who-can-connect"), "the access link row shows only off loopback");
+    assert!(pairing_creates(&rt).is_empty(), "About mints no pairing code");
+    rt.update_if(|s, _| {
+        s.open_settings(Some(crate::settings_remote_access::PAGE));
+        s.remote_access_open_sheet();
+        s.remote_access_choose(crate::settings_remote_access::AddChoice::Pair);
+        true
+    });
+    settle(&mut rt);
+    reply(&mut rt, AboutFetch::ServerConfig, Ok(config("127.0.0.1")));
     assert!(!present(&rt, "server-qr-unavailable"), "pairing.create picks the address, not the page");
-    assert!(!present(&rt, "server-remote-writes-row"), "remote writes are asked only off loopback");
     assert_eq!(pairing_creates(&rt).len(), 1);
     assert!(rt.state.about.qr.is_none());
 }

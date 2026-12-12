@@ -31,7 +31,7 @@ fn joined_words(rt: &rune::Runtime<crate::State>) -> String {
         .join("\n")
 }
 
-fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
+pub(crate) fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
     ConnectLinkStatus {
         linked: false,
         connect_url: connect_url.into(),
@@ -79,7 +79,7 @@ pub(crate) fn sample_repo(full_name: &str) -> ConnectRemoteRepo {
 fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
     let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
     tap(&mut rt, "rail-settings");
-    tap(&mut rt, "page-troupe-connect");
+    tap(&mut rt, "page-remote-access");
 
     assert_eq!(rt.state.troupe_connect.sent.len(), 4);
     assert_eq!(rt.state.troupe_connect.sent[0].0, ConnectFetch::HostStatus);
@@ -95,32 +95,35 @@ fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
             .sent_control
             .iter()
             .any(|c| matches!(c.ask, ConnectControlAsk::Meta { .. })),
-        "opening Troupe Connect also queries control-plane /v1/meta directly"
+        "opening Remote access also queries control-plane /v1/meta directly"
     );
 
     rt.state.troupe_connect.model.host_status =
         Some(sample_host_status("https://connect.usetroupe.dev"));
     redraw(&mut rt);
 
+    // #2840: Settings > Remote access replaced Troupe Connect; End-to-end encrypted only left
+    // Advanced for How devices connect.
     let initial = joined_words(&rt);
-    assert!(initial.contains("Sign in to Troupe Connect"));
     assert!(initial.contains("Sign in with GitHub"));
-    assert!(present(&rt, "troupe-connect-signin"));
-    assert!(!initial.contains("End-to-end encrypted relay only"));
+    assert!(initial.contains("Free for up to 3 computers. Phones and browsers don't count."));
+    assert!(present(&rt, "remote-access-sign-in"));
+    assert!(present(&rt, "remote-access-e2ee-only"));
+    assert!(!initial.contains("Downloaded repositories folder"), "Advanced starts collapsed");
 
-    tap(&mut rt, "troupe-connect-advanced-toggle");
+    tap(&mut rt, "remote-access-advanced-head");
     redraw(&mut rt);
     let expanded = joined_words(&rt);
-    assert!(expanded.contains("End-to-end encrypted relay only"));
     assert!(expanded.contains("Downloaded repositories folder"));
-    assert!(present(&rt, "setting-troupe-connect-e2ee-only"));
+    assert!(expanded.contains("Troupe Connect server"));
+    assert!(present(&rt, "remote-access-workspace-folder"));
 }
 
 #[test]
 fn rune_troupe_connect_settings_renders_fleet_pending_code_and_quota_notice() {
     let mut rt = runtime_with(loaded(), (1280.0, 1400.0));
     tap(&mut rt, "rail-settings");
-    tap(&mut rt, "page-troupe-connect");
+    tap(&mut rt, "page-remote-access");
 
     rt.state.troupe_connect.model.session = Some(sample_session());
     rt.state.troupe_connect.model.entitlement = Some(ConnectEntitlement {
@@ -163,9 +166,11 @@ fn rune_troupe_connect_settings_renders_fleet_pending_code_and_quota_notice() {
     let rendered = joined_words(&rt);
     assert!(rendered.contains("Free · 3 of 3 computers"));
     assert!(rendered.contains("@gnoviawan"));
-    assert!(rendered.contains("Online · Encrypted relay"));
-    assert!(rendered.contains("Office Mac Mini"));
-    assert!(rendered.contains("Computer limit reached (3 of 3)"));
+    // One status word, never the route (#2840 spec 5.2); the lock marks end-to-end only.
+    assert!(!rendered.contains("Online · Encrypted relay"));
+    assert!(rendered.contains("Online"));
+    assert!(rendered.contains("Office Mac Mini wants to join your account"));
+    assert!(rendered.contains("You've linked 3 of 3 computers. Disconnect one under Your computers, or upgrade to Pro."));
 }
 
 #[test]
@@ -241,12 +246,12 @@ fn approve_and_disconnect_dispatch_real_control_plane_calls_and_only_mutate_on_o
         .insert("req_1".into(), TextEdit::new("482910"));
 
     tap(&mut rt, "rail-settings");
-    tap(&mut rt, "page-troupe-connect");
+    tap(&mut rt, "page-remote-access");
     rt.state.troupe_connect.sent_control.clear();
     redraw(&mut rt);
 
     // 1. Approve dispatches POST /v1/host-requests/req_1/approve and keeps row until Ok.
-    tap(&mut rt, "approve-btn-req_1");
+    tap(&mut rt, "remote-access-join-approve-req_1");
     assert_eq!(rt.state.troupe_connect.model.pending_requests.len(), 1);
     let approve_req = rt
         .state
@@ -290,7 +295,8 @@ fn approve_and_disconnect_dispatch_real_control_plane_calls_and_only_mutate_on_o
     // 2. Disconnect dispatches DELETE /v1/hosts/host-vps and clears composer_target_host_id on Ok.
     rt.state.troupe_connect.sent_control.clear();
     redraw(&mut rt);
-    tap(&mut rt, "fleet-disconnect-host-vps");
+    tap(&mut rt, "remote-access-computer-more-host-vps");
+    tap(&mut rt, "remote-access-computer-menu-host-vps-item0");
     assert_eq!(rt.state.troupe_connect.model.fleet_hosts.len(), 1);
     let del_req = rt
         .state
@@ -1564,98 +1570,4 @@ fn assert_held_requests_refused_as_e2ee_only(
         "the held host-status request is refused as E2EE_ONLY, got {fetched:?}"
     );
     assert!(refused(&crate::host::Fetch::Shells), "the held /shells request is refused too, got {fetched:?}");
-}
-
-// Settings > Troupe Connect warns when Connect devices can only view (React
-// `TroupeConnectSettings` view-only notice).
-
-const VIEW_ONLY_NOTICE: &str = "troupe-connect-view-only-notice";
-
-fn connect_page(policy: &str, linked: bool, host_writes: Option<bool>) -> rune::Runtime<crate::State> {
-    let mut s = loaded();
-    s.first_run.remote_policy = Some(policy.into());
-    let mut rt = runtime_with(s, (1280.0, 1400.0));
-    tap(&mut rt, "rail-settings");
-    tap(&mut rt, "page-troupe-connect");
-    rt.state.troupe_connect.notice_host_writes = host_writes;
-    let mut status = sample_host_status("https://connect.usetroupe.dev");
-    status.linked = linked;
-    status.relay_connected = linked;
-    rt.state.troupe_connect.model.host_status = Some(status);
-    rt.update_if(|_, _| true);
-    rt.frame(0.016);
-    rt.frame(1.0);
-    rt
-}
-
-fn view_only_shows(rt: &rune::Runtime<crate::State>, literal: &str) -> bool {
-    rt.elements().into_iter().filter_map(|e| e.text).any(|t| t.contains(literal))
-}
-
-#[test]
-fn linked_host_without_remote_writes_warns_connect_devices_can_only_view() {
-    let rt = connect_page("unrestricted", true, Some(false));
-    assert!(present(&rt, VIEW_ONLY_NOTICE));
-    assert!(view_only_shows(&rt, "Devices on Troupe Connect can only view"));
-    assert!(view_only_shows(&rt, "Turn on Allow full control in Remote access to let them make changes."));
-}
-
-#[test]
-fn view_only_notice_hides_when_unlinked_writes_allowed_unresolved_or_policy_restricts() {
-    assert!(!present(&connect_page("unrestricted", false, Some(false)), VIEW_ONLY_NOTICE), "not linked");
-    assert!(!present(&connect_page("unrestricted", true, Some(true)), VIEW_ONLY_NOTICE), "writes allowed");
-    assert!(!present(&connect_page("unrestricted", true, None), VIEW_ONLY_NOTICE), "host writes unresolved");
-    assert!(!present(&connect_page("view-only", true, Some(false)), VIEW_ONLY_NOTICE), "view-only policy");
-    assert!(!present(&connect_page("off", true, Some(false)), VIEW_ONLY_NOTICE), "off policy");
-}
-
-#[test]
-fn view_only_notice_uses_the_host_setting_not_this_clients_write_admission() {
-    // A localhost owner is admitted to write even while the host's remote writes are off.
-    let mut rt = connect_page("unrestricted", true, Some(false));
-    rt.state.first_run.writes = model::setup::Writes::Admitted;
-    rt.state.about.host_allows_writes = true;
-    rt.update_if(|_, _| true);
-    rt.frame(1.0);
-    assert!(present(&rt, VIEW_ONLY_NOTICE));
-}
-
-#[test]
-fn opening_troupe_connect_loads_the_notice_inputs_without_visiting_about() {
-    // A fresh launch: no policy read yet, and About never opened.
-    let mut s = loaded();
-    s.first_run.remote_policy = None;
-    let mut rt = runtime_with(s, (1280.0, 1400.0));
-    tap(&mut rt, "rail-settings");
-    tap(&mut rt, "page-troupe-connect");
-    let sent: Vec<_> = rt.state.troupe_connect.sent.iter().map(|(tag, req)| (tag.clone(), req.path.clone())).collect();
-    assert!(sent.contains(&(ConnectFetch::NoticePolicy, "/health".to_string())), "{sent:?}");
-    assert!(sent.contains(&(ConnectFetch::NoticeHostWrites, "/server/tunnel/status".to_string())), "{sent:?}");
-    let mut status = sample_host_status("https://connect.usetroupe.dev");
-    status.linked = true;
-    status.relay_connected = true;
-    rt.state.troupe_connect.model.host_status = Some(status);
-    // Hidden while the inputs are unresolved.
-    rt.update_if(|_, _| true);
-    rt.frame(1.0);
-    assert!(!present(&rt, VIEW_ONLY_NOTICE));
-
-    rt.state.troupe_connect_fetched(ConnectFetch::NoticePolicy, Ok(json!({"remotePolicy": "unrestricted"})));
-    rt.update_if(|_, _| true);
-    rt.frame(1.0);
-    assert!(!present(&rt, VIEW_ONLY_NOTICE), "host writes still unresolved");
-
-    rt.state.troupe_connect_fetched(ConnectFetch::NoticeHostWrites, Ok(json!({"remoteWrites": false})));
-    rt.update_if(|_, _| true);
-    rt.frame(1.0);
-    assert!(present(&rt, VIEW_ONLY_NOTICE));
-
-    // An unreadable host setting hides it again.
-    rt.state.troupe_connect_fetched(
-        ConnectFetch::NoticeHostWrites,
-        Err(client::http::HttpError::Network("offline".into())),
-    );
-    rt.update_if(|_, _| true);
-    rt.frame(1.0);
-    assert!(!present(&rt, VIEW_ONLY_NOTICE));
 }

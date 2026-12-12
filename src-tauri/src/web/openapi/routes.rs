@@ -623,6 +623,10 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::post("/server/tunnel/share", Tag::ServerAdmin, "Read the privileged tunnel share URL")
         .ipc::<crate::web::listeners_api::ListenersStatus>()
         .describe("Standalone only. Returns the auxiliary listener share URL including its bearer fragment. Requires direct loopback host-local proof and unrestricted administrator policy, exactly like tunnel administration."),
+    ApiRoute::post("/server/remote-writes", Tag::ServerAdmin, "Change the host-wide Allow full control setting")
+        .json::<crate::web::router::server_config::RemoteWritesBody>()
+        .ipc::<crate::web::router::server_config::TunnelStatusRead>()
+        .describe("Standalone only. Sets whether remote and Troupe Connect devices may make changes, live and saved for the next start. Requires the host-local credential from a direct loopback connection, like tunnel administration; administrator policy can refuse the change. Answers the non-secret tunnel status with the new `remoteWrites`."),
     ApiRoute::post("/server/tunnel/status", Tag::ServerAdmin, "Read the public tunnel state")
         .ipc::<crate::web::router::server_config::TunnelStatusRead>()
         .describe("Standalone only. Returns the selected mode, the bare public URL without any bearer-token fragment, and whether the tunnel is running. Any read-authorized client may poll it."),

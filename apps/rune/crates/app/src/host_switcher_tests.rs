@@ -166,6 +166,23 @@ fn desktop_shows_this_computer_first_above_saved_hosts() {
     assert_eq!(names, vec!["This computer", "Home Studio", "Cloud Box"]);
 }
 
+/// #2840: this PC's own Connect record saved as a remote host is not listed a second time.
+#[test]
+fn desktop_lists_this_computer_once_even_when_saved_as_a_remote_host() {
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
+    status.host_id = "host-alpha".into();
+    s.troupe_connect.model.host_status = Some(status);
+    let (visible, archived) = s.host_switcher_display_hosts();
+    let ids: Vec<&str> = visible.iter().chain(archived.iter()).map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, vec![LOCAL_HOST_ID, "host-beta"]);
+
+    // A browser has no "This computer" row, so it keeps every saved host.
+    s.host_switcher.is_desktop = false;
+    let (visible, _) = s.host_switcher_display_hosts();
+    assert!(visible.iter().any(|h| h.id == "host-alpha"));
+}
+
 #[test]
 fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
     let (mut s, _store) = seeded_state(false, "host-alpha");

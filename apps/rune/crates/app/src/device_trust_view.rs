@@ -1,25 +1,19 @@
-//! Views for device trust: pairing QR/code panel, Paired devices settings section
-//! with approval/rejection/revocation, revoke confirmation dialog, and the
-//! full-screen Waiting for approval / Rejected gates.
+//! Views for device trust: the pairing QR/code panel (Remote access > Add a device > Pair
+//! without GitHub), and the remove and self-downgrade confirmation dialogs. The device rows
+//! are `settings_remote_access_devices_view`'s.
 //!
 //! Follows the Troupe design system: semantic tokens only, no coloured left bars,
 //! neutral selection and badges, and 1:1 copy parity with the React client.
 
-use ui::overlay::FieldMenu as _;
 use model::device_trust::{
-    DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, access_change_blocked,
-    copy, device_display_state, format_change_access_action, format_device_access,
-    format_device_last_seen_with, format_device_state, format_pairing_countdown,
-    is_compat_device, self_view_only_confirm_message,
+    DeviceTrustErrorKind, PairingStatus, RemotePolicy, copy, format_pairing_countdown,
+    self_view_only_confirm_message,
 };
-use rune::{El, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Tx, col, el, icon, row, text};
 use theme::Tokens;
-use troupe_protocol::ws::{DeviceAccess, DevicePublic};
+use troupe_protocol::ws::DeviceAccess;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::settings::{
-    StatusTone, Tone, card, described, empty_state, segmented, status_word, toned_notice,
-    toned_notice_with,
-};
+use ui::settings::{Tone, segmented, toned_notice};
 use ui::type_::{mono, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
@@ -31,15 +25,6 @@ const QR_SIDE: f32 = 160.0;
 
 fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&theme::icons::X)
-}
-
-fn status_tone(state: DeviceDisplayState) -> StatusTone {
-    match state {
-        DeviceDisplayState::Pending => StatusTone::Warning,
-        DeviceDisplayState::Approved => StatusTone::Success,
-        DeviceDisplayState::Revoked => StatusTone::Danger,
-        DeviceDisplayState::Rejected => StatusTone::Muted,
-    }
 }
 
 /// Notice rendered instead of pairing when the browser lacks a secure context
@@ -358,398 +343,18 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
     )
 }
 
-fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64) -> El {
-    let c = &t.colors;
-    let state = device_display_state(device);
-    let is_current = s
-        .device_trust
-        .list
-        .current_device_id
-        .as_deref()
-        .is_some_and(|cur| cur == device.id);
-    let is_busy = s.device_trust.list.is_busy(&device.id);
-    let live_code = s.device_trust.list.pending_approval_codes.get(&device.id);
-    let effective_code = s.effective_approval_code(&device.id);
-    let row_error = s
-        .device_trust
-        .list
-        .action_error
-        .as_ref()
-        .and_then(|(id, msg)| (id == &device.id).then_some(*msg));
-
-    let mut heading = row()
-        .gap(8.0)
-        .items_center()
-        .child(
-            text(device.name.clone())
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.foreground)
-                .single_line()
-                .truncate(),
-        );
-    if is_current {
-        heading = heading.child(
-            row()
-                .key(format!("device-this-{}", device.id))
-                .px(6.0)
-                .py(2.0)
-                .radius(6.0)
-                .fill(c.foreground.alpha(0.08))
-                .child(
-                    text(copy::THIS_DEVICE_BADGE)
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(c.foreground)
-                        .single_line(),
-                ),
-        );
-    }
-    heading = heading.child(status_word(
-        t,
-        &format!("device-state-{}", device.id),
-        status_tone(state),
-        format_device_state(state),
-        false,
-    ));
-
-    let meta = format!(
-        "{} · {} · Last seen {}",
-        device.platform,
-        format_device_access(device.access),
-        format_device_last_seen_with(device.last_seen, now_ms, |ms| {
-            crate::ids::short_date_with_year(ms as f64)
-        })
-    );
-    let mut details = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(4.0)
-        .child(heading)
-        .child(
-            text(meta)
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .wrap(),
-        );
-
-    if device.compat || device.requires_token_rotation {
-        details = details.child(
-            text(copy::LEGACY_COMPAT_WARNING)
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.warning)
-                .wrap(),
-        );
-    }
-
-    if state == DeviceDisplayState::Pending {
-        let code_control = if let Some(code) = live_code {
-            row()
-                .key(format!("device-approval-code-{}", device.id))
-                .gap(6.0)
-                .px(8.0)
-                .py(4.0)
-                .radius(6.0)
-                .fill(c.background)
-                .border(1.0, c.border)
-                .items_center()
-                .child(
-                    text("Approval code")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground),
-                )
-                .child(
-                    text(code.clone())
-                        .font(mono(14.0, 600.0, 18.0))
-                        .color(c.foreground),
-                )
-        } else {
-            let empty_edit = rune::TextEdit::new("");
-            let edit = s
-                .device_trust
-                .manual_codes
-                .get(&device.id)
-                .unwrap_or(&empty_edit);
-            let dev_id = device.id.clone();
-            let dev_id_change = device.id.clone();
-            text_input(edit, mono(12.0, 400.0, 16.0))
-                .single_line()
-                .align_y(rune::Align::Center)
-                .key(format!("device-manual-code-{}", device.id))
-                .label(format!("Approval code for {}", device.name))
-                .placeholder("6-digit code".to_owned(), c.muted_foreground)
-                .color(c.foreground)
-                .w(128.0)
-                .h(28.0)
-                .px(8.0)
-                .radius(6.0)
-                .fill(c.background)
-                .border(1.0, c.input)
-                .disabled(is_busy)
-                .on_edit_menu(move |s: &mut State| s.manual_code_edit(&dev_id))
-                .on_input_change(move |s: &mut State, _| s.sanitize_manual_code(&dev_id_change))
-        };
-        details = details.child(row().pt(4.0).items_center().gap(8.0).child(code_control));
-    }
-
-    // Administrator view-only policy blocks raising a device to full control.
-    let access_blocked = access_change_blocked(device.access, s.device_trust_policy());
-    // Legacy token clients bypass the host's access guard, so the host refuses them.
-    let compat_locked = is_compat_device(device);
-    if state == DeviceDisplayState::Approved && compat_locked {
-        details = details.child(
-            text(copy::COMPAT_ACCESS_LOCKED)
-                .key(format!("device-access-compat-{}", device.id))
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .wrap(),
-        );
-    }
-    if state == DeviceDisplayState::Approved && access_blocked && !compat_locked {
-        details = details.child(
-            text(copy::ADMIN_VIEW_ONLY)
-                .key(format!("device-access-admin-{}", device.id))
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.muted_foreground)
-                .wrap(),
-        );
-    }
-
-    if let Some(err_msg) = row_error {
-        details = details.child(
-            text(err_msg)
-                .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
-                .color(c.destructive)
-                .wrap(),
-        );
-    }
-
-    let mut actions = row().gap(6.0).items_center();
-    if s.device_trust_policy().allows_device_trust() {
-        if state == DeviceDisplayState::Pending {
-            let approve_id = device.id.clone();
-            let approve_access = device.access;
-            let reject_id = device.id.clone();
-            actions = actions
-                .child(
-                    Button::new("Approve")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .disabled(is_busy || effective_code.len() != 6)
-                        .build(t)
-                        .key(format!("device-approve-{}", device.id))
-                        .on_press(move |s: &mut State| s.approve_device(&approve_id, approve_access)),
-                )
-                .child(
-                    Button::new("Reject")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Xs)
-                        .disabled(is_busy)
-                        .build(t)
-                        .key(format!("device-reject-{}", device.id))
-                        .on_press(move |s: &mut State| s.reject_device(&reject_id)),
-                );
-        } else if state == DeviceDisplayState::Approved {
-            let target = device.clone();
-            let access_target = device.clone();
-            actions = actions.child(
-                Button::new(format_change_access_action(device.access))
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .disabled(is_busy || access_blocked || compat_locked)
-                    .build(t)
-                    .key(format!("device-access-{}", device.id))
-                    .on_press(move |s: &mut State| s.request_device_access_change(access_target.clone())),
-            );
-            actions = actions.child(
-                Button::new("Revoke")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .ink(c.destructive)
-                    .disabled(is_busy)
-                    .build(t)
-                    .key(format!("device-revoke-{}", device.id))
-                    .on_press(move |s: &mut State| s.request_revoke_device(target.clone())),
-            );
-        }
-    }
-
-    row()
-        .key(format!("device-row-{}", device.id))
-        .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(16.0)
-        .items_center()
-        .child(details)
-        .child(actions)
-}
-
-/// Settings → About → Paired devices group.
-pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let c = &t.colors;
-    let policy = s.device_trust_policy();
-    let list = &s.device_trust.list;
-    let policy_unresolved = policy == RemotePolicy::Unresolved;
-    let policy_off =
-        policy == RemotePolicy::Off || list.error_kind == Some(DeviceTrustErrorKind::PolicyOff);
-
-    let mut actions = Vec::new();
-    if !policy_unresolved && !policy_off && s.device_trust_can_pair_from_section() {
-        actions.push(
-            Button::new(if s.device_trust.pairing_open {
-                "Hide pairing QR"
-            } else {
-                "Pair a device"
-            })
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Xs)
-            .icon(glyph("QrCode"))
-            .build(t)
-            .key("device-trust-pair-toggle")
-            .on_press(|s: &mut State| s.toggle_device_pairing()),
-        );
-    }
-    if !policy_unresolved && !policy_off && !list.loading {
-        actions.push(
-            Button::new(if list.refreshing { "Refreshing…" } else { "Refresh" })
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .icon(glyph("RefreshCw"))
-                .disabled(list.refreshing)
-                .build(t)
-                .key("device-trust-refresh")
-                .label("Refresh devices")
-                .on_press(|s: &mut State| s.refresh_devices()),
-        );
-    }
-
-    let mut content = Vec::new();
-    if policy_unresolved {
-        let spinner_row = row()
-            .key("device-trust-policy-unresolved")
-            .w_full()
-            .py(24.0)
-            .gap(8.0)
-            .center()
-            .child(Spinner::new().size(14.0).build(c.muted_foreground, false))
-            .child(
-                text(copy::CHECKING_REMOTE_POLICY)
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(c.muted_foreground),
-            );
-        content.push(card(t, "device-trust-policy-unresolved-card", vec![spinner_row]));
-    } else {
-        if s.device_trust.pairing_open && s.device_trust_can_pair_from_section() {
-            let panel = col()
-                .key("device-trust-pairing-body")
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .child(pairing_panel(s, t, phone));
-            content.push(card(t, "device-trust-pairing-card", vec![panel]));
-        }
-
-        if list.loading {
-            let spinner_row = row()
-                .key("device-trust-loading")
-                .w_full()
-                .py(24.0)
-                .gap(8.0)
-                .center()
-                .child(Spinner::new().size(14.0).build(c.muted_foreground, false))
-                .child(
-                    text("Loading paired devices")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground),
-                );
-            content.push(card(t, "device-trust-loading-card", vec![spinner_row]));
-        } else if policy_off {
-            content.push(toned_notice(
-                t,
-                "device-trust-policy-off",
-                Tone::Info,
-                copy::ADMIN_OFF,
-            ));
-        } else if let Some(err_msg) = list.error_message {
-            let retry = (list.error_kind != Some(DeviceTrustErrorKind::NotAllowed)).then(|| {
-                Button::new("Try again")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .build(t)
-                    .key("device-trust-retry")
-                    .on_press(|s: &mut State| s.refresh_devices())
-            });
-            content.push(col().key("device-trust-error").w_full().child(toned_notice_with(
-                t,
-                "device-trust-error-notice",
-                Tone::Danger,
-                err_msg,
-                retry,
-            )));
-        } else {
-            let sorted = list.sorted_devices();
-            if sorted.is_empty() {
-                content.push(empty_state(
-                    t,
-                    "device-trust-empty",
-                    "Smartphone",
-                    copy::EMPTY_TITLE,
-                    copy::EMPTY_DESCRIPTION,
-                    None,
-                ));
-            } else {
-                let now_ms = s.device_trust_now_ms();
-                let rows = sorted
-                    .iter()
-                    .map(|device| device_row(s, t, device, now_ms))
-                    .collect();
-                content.push(card(t, "device-trust-list-card", rows));
-            }
-        }
-    }
-
-    described(
-        t,
-        "paired-devices",
-        "Paired devices",
-        "Manage devices that can connect to this Troupe host.",
-        actions,
-        content,
-    )
-}
-
 /// Destructive confirmation dialog for revoking an approved device.
 pub(crate) fn revoke_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(target) = s.device_trust.revoke_target.as_ref() else {
         return;
     };
-    let is_current = s
-        .device_trust
-        .list
-        .current_device_id
-        .as_deref()
-        .is_some_and(|cur| cur == target.id);
-    let title = if is_current {
-        "Revoke this device?"
-    } else {
-        "Revoke device?"
+    // "Remove {device}? It will need to sign in or pair again." (#2840 spec, Devices).
+    let sentence = model::remote_access::fill("devices.remove.confirm", &[("device", &target.name)]);
+    let (title, message) = match sentence.split_once("? ") {
+        Some((question, rest)) => (format!("{question}?"), rest.to_owned()),
+        None => (sentence.clone(), String::new()),
     };
-    let message = if is_current {
-        format!(
-            "Warning: {} is this device. Revoking it will disconnect your session immediately and require pairing again from another trusted device.",
-            target.name
-        )
-    } else {
-        format!(
-            "{} will be disconnected and must pair again to reconnect.",
-            target.name
-        )
-    };
-    let confirm_label = if is_current {
-        "Revoke this device"
-    } else {
-        "Revoke"
-    };
+    let confirm_label = model::remote_access::copy("devices.menu.remove");
     let loading = s.device_trust.list.is_busy(&target.id);
     let dialog_error = s
         .device_trust

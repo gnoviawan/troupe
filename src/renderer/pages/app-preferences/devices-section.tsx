@@ -117,6 +117,13 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
       effectivePolicy === 'unrestricted' &&
       admitsWrites &&
       isApprovedFullControlDevice
+  // Under "End-to-end encrypted relay only" the tunnel stays off, so the host
+  // has no pairing route and `pairing.create` always fails (#2840). Connect
+  // devices enroll by signing in to Troupe Connect instead.
+  const relayOnlyBlocksPairing =
+    isDesktop &&
+    remoteStatus?.connectTunnel?.unavailableReason === 'e2ee-only' &&
+    !remoteStatus?.tunnelUrl
   const pairAllowWrites = isDesktop
     ? effectivePolicy === 'unrestricted' && Boolean(remoteStatus?.allowWrites)
     : effectivePolicy === 'unrestricted' && admitsWrites
@@ -179,6 +186,8 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
           type="button"
           size="xs"
           variant="secondary"
+          disabled={relayOnlyBlocksPairing}
+          aria-describedby={relayOnlyBlocksPairing ? 'device-trust-pair-relay-only' : undefined}
           onClick={() => setShowPairQr((open) => !open)}
         >
           <QrCode size={12} aria-hidden="true" />
@@ -212,7 +221,12 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
         actions={groupAction}
       >
         <div id={rowId('paired-devices')} className="scroll-mt-4 space-y-3">
-          {canPairFromSection && showPairQr ? (
+          {canPairFromSection && relayOnlyBlocksPairing ? (
+            <SettingsNotice tone="info" id="device-trust-pair-relay-only">
+              {DEVICE_TRUST_COPY.pairingRelayOnly}
+            </SettingsNotice>
+          ) : null}
+          {canPairFromSection && showPairQr && !relayOnlyBlocksPairing ? (
             <div className={cn('px-4 py-3', SETTINGS_CARD_CLASS)}>
               <ServerQrPanel
                 enabled={sectionVisible && showPairQr}

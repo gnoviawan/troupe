@@ -43,14 +43,44 @@ fn shows(rt: &Runtime<State>, literal: &str) -> bool {
         .any(|t| t.contains(literal))
 }
 
+/// Settings on Remote access, where the devices, pairing and the tunnel live since #2840.
 fn open_about_runtime(state: State) -> Runtime<State> {
     let mut rt = runtime_with(state, (1280.0, 2600.0));
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        s.open_settings(Some(crate::settings_remote_access::PAGE));
         true
     });
     settle(&mut rt);
     rt
+}
+
+/// Remote access's Add a device sheet on Pair without GitHub (the only pairing panel since
+/// #2840), or the sheet closed when that panel is showing (the old Pair a device toggle).
+fn pair_toggle(rt: &mut Runtime<State>) {
+    use crate::settings_remote_access::AddChoice;
+    rt.update_if(|s, _| {
+        if s.remote_access.sheet_open && s.remote_access.choice == Some(AddChoice::Pair) {
+            s.remote_access_close_sheet();
+        } else {
+            s.remote_access_open_sheet();
+            s.remote_access_choose(AddChoice::Pair);
+        }
+        true
+    });
+    settle(rt);
+}
+
+/// Settings reopened on Remote access with Pair without GitHub showing.
+fn reopen_pairing(s: &mut State) {
+    s.open_settings(Some(crate::settings_remote_access::PAGE));
+    s.remote_access_open_sheet();
+    s.remote_access_choose(crate::settings_remote_access::AddChoice::Pair);
+}
+
+/// An approved device's `…` menu, then Remove (the old Revoke button).
+fn remove(rt: &mut Runtime<State>, id: &str) {
+    tap(rt, &format!("remote-access-device-more-{id}"));
+    tap(rt, &format!("remote-access-device-menu-{id}-item0"));
 }
 
 /// The desktop host's own config: it carries the host-local credential the tunnel poll reads
@@ -73,6 +103,11 @@ fn desktop_about() -> Runtime<State> {
     s.first_run.remote_policy = Some("unrestricted".into());
     s.first_run.config = Some(host_config());
     s.about.host_allows_writes = true;
+    // A running web address gives Pair without GitHub its route; the host lets devices make
+    // changes ("Let my devices make changes" on).
+    s.about.tunnel.running = true;
+    s.about.tunnel.host_writes_read = true;
+    s.troupe_connect.notice_host_writes = Some(true);
     open_about_runtime(s)
 }
 
@@ -133,6 +168,40 @@ fn reply_err(rt: &mut Runtime<State>, call: u64, code: &str, message: &str) {
     settle(rt);
 }
 
+/// #2840: under End-to-end encrypted only the host has no pairing route, so Pair without
+/// GitHub is disabled with the reason and a Change link to the switch, instead of failing.
+#[test]
+fn pair_without_github_is_disabled_under_relay_only_with_a_change_link() {
+    let mut rt = desktop_about();
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(&mut rt, list_call, json!([]));
+    rt.update_if(|s, _| {
+        s.about.tunnel.relay_only = true;
+        s.about.tunnel.running = false;
+        true
+    });
+    settle(&mut rt);
+
+    pair_toggle(&mut rt);
+    assert!(present(&rt, "remote-access-pair-blocked-conflict"));
+    assert!(shows(&rt, "Needs a web address or same Wi-Fi. Devices signed in with GitHub don't need this."));
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty(), "no pairing.create under relay-only");
+    assert!(!rt.state.device_trust.pairing_open);
+    // Change closes the sheet and rings End-to-end encrypted only.
+    tap(&mut rt, "remote-access-pair-blocked-change");
+    assert!(!rt.state.remote_access.sheet_open);
+    assert!(rt.state.remote_access_pulsing(model::remote_access::anchor::E2EE_ONLY));
+
+    // Without End-to-end encrypted only, no running address points at Web address instead.
+    rt.update_if(|s, _| {
+        s.about.tunnel.relay_only = false;
+        true
+    });
+    pair_toggle(&mut rt);
+    assert!(shows(&rt, "Turn on a web address first."));
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
+}
+
 #[test]
 fn pairing_code_shows_qr_access_choice_countdown_and_regenerates_on_expiry() {
     let mut rt = desktop_about();
@@ -140,7 +209,7 @@ fn pairing_code_shows_qr_access_choice_countdown_and_regenerates_on_expiry() {
     reply_ok(&mut rt, list_call, json!([]));
 
     // Open inline pairing panel -> sends pairing.create with default Full control.
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     let (call1, payload1) =
         last_call_of(&rt, WsRequestType::PairingCreate).expect("pairing.create sent");
     assert_eq!(payload1, json!({ "access": "full-control" }));
@@ -235,7 +304,7 @@ fn administrator_off_policy_shows_exact_literal_and_blocks_pairing_and_list() {
     s.first_run.remote_policy = Some("off".into());
     let mut rt = open_about_runtime(s);
 
-    assert!(shows(&rt, "Turned off by your administrator"));
+    assert!(shows(&rt, "Your administrator turned off remote access."));
     assert!(calls_of(&rt, WsRequestType::DevicesList).is_empty());
     assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
     assert!(!present(&rt, "device-trust-pair-toggle"));
@@ -250,7 +319,7 @@ fn administrator_off_policy_shows_exact_literal_and_blocks_pairing_and_list() {
     settle(&mut rt);
     assert!(!present(&rt, "device-trust-pairing-body"));
     assert!(present(&rt, "device-trust-policy-off"));
-    assert!(shows(&rt, "Turned off by your administrator"));
+    assert!(shows(&rt, "Your administrator turned off remote access."));
     assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty());
 }
 
@@ -343,15 +412,14 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
         ]),
     );
 
-    // Verify rendered metadata, badges, and short code.
-    assert!(shows(&rt, "Alice's iPhone"));
+    // Verify rendered metadata, badges, and short code (#2840 spec, Devices rows A, B).
+    assert!(shows(&rt, "Alice's iPhone wants to make changes"));
     assert!(shows(&rt, "482913"));
-    assert!(shows(&rt, "Pending approval"));
+    assert!(shows(&rt, "Check that Alice's iPhone shows"));
     assert!(shows(&rt, "Work MacBook"));
     assert!(shows(&rt, "This device"));
-    assert!(shows(&rt, "Approved"));
-    assert!(shows(&rt, "macOS · Full control · Last seen 2m ago"));
-    assert!(shows(&rt, "Linux · View only · Last seen 3m ago"));
+    assert!(shows(&rt, "macOS · Paired with a code · Last seen 2m ago"));
+    assert!(shows(&rt, "Linux · Paired with a code · Last seen 3m ago"));
 
     // Approve sends devices.approve with exact deviceId, approvalCode, and access.
     tap(&mut rt, "device-approve-dev-pending");
@@ -391,15 +459,12 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
         json!({ "deviceId": "dev-reject-me", "rejected": true }),
     );
 
-    // Clicking Revoke on an approved row opens ConfirmDialog and does NOT send devices.revoke yet.
+    // Remove in an approved row's menu opens ConfirmDialog and does NOT send devices.revoke yet.
     assert!(calls_of(&rt, WsRequestType::DevicesRevoke).is_empty());
-    tap(&mut rt, "device-revoke-dev-other");
+    remove(&mut rt, "dev-other");
     assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
-    assert!(shows(&rt, "Revoke device?"));
-    assert!(shows(
-        &rt,
-        "Desk Linux will be disconnected and must pair again to reconnect."
-    ));
+    assert!(shows(&rt, "Remove Desk Linux?"));
+    assert!(shows(&rt, "It will need to sign in or pair again."));
     assert!(
         calls_of(&rt, WsRequestType::DevicesRevoke).is_empty(),
         "revoke must not send before confirmation"
@@ -411,7 +476,7 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
     assert!(calls_of(&rt, WsRequestType::DevicesRevoke).is_empty());
 
     // Confirming sends devices.revoke with exact deviceId.
-    tap(&mut rt, "device-revoke-dev-other");
+    remove(&mut rt, "dev-other");
     tap(&mut rt, "confirm");
     let (revoke_call, revoke_payload) =
         last_call_of(&rt, WsRequestType::DevicesRevoke).expect("devices.revoke sent");
@@ -423,13 +488,10 @@ fn approve_reject_and_revoke_send_exact_methods_and_revoke_requires_confirmation
     );
     assert!(!rt.state.overlays.is_open(REVOKE_CONFIRM));
 
-    // Self-revoke shows explicit self-disconnect warning copy.
-    tap(&mut rt, "device-revoke-dev-self");
-    assert!(shows(&rt, "Revoke this device?"));
-    assert!(shows(
-        &rt,
-        "Warning: Work MacBook is this device. Revoking it will disconnect your session immediately and require pairing again from another trusted device."
-    ));
+    // Removing this device asks the same way.
+    remove(&mut rt, "dev-self");
+    assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
+    assert!(shows(&rt, "Remove Work MacBook?"));
 }
 
 #[test]
@@ -442,11 +504,16 @@ fn empty_loading_and_error_states_render_exact_copy() {
     let (call1, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
     reply_ok(&mut rt, call1, json!([]));
     assert!(present(&rt, "device-trust-empty"));
-    assert!(shows(&rt, "No paired devices"));
-    assert!(shows(&rt, "Devices that scan a pairing QR code appear here."));
+    assert!(shows(&rt, "No devices yet"));
+    assert!(shows(&rt, "Sign in with GitHub on your phone at app.usetroupe.dev. It shows up here."));
+    assert!(!present(&rt, "device-trust-refresh"), "no Refresh button: the page refreshes itself (D13)");
 
     // Error state literal + Try again button.
-    tap(&mut rt, "device-trust-refresh");
+    rt.update_if(|s, _| {
+        s.refresh_devices();
+        true
+    });
+    settle(&mut rt);
     let (call2, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
     reply_err(&mut rt, call2, "INTERNAL", "boom");
     assert!(present(&rt, "device-trust-error"));
@@ -543,7 +610,7 @@ fn secure_context_required_shows_clear_message_instead_of_pairing() {
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
     reply_ok(&mut rt, list_call, json!([]));
 
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     assert!(present(&rt, "device-trust-secure-context"));
     assert!(shows(&rt, "Secure connection required for device pairing"));
     assert!(shows(
@@ -619,7 +686,7 @@ fn switching_pairing_access_clears_old_qr_and_blocks_copying_stale_link() {
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
     reply_ok(&mut rt, list_call, json!([]));
 
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     let (call1, _) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     let now_ms = 1_700_000_000_000_u64;
     reply_ok(
@@ -691,7 +758,7 @@ fn failed_revoke_keeps_confirm_dialog_open_and_shows_visible_error_copy() {
         ]),
     );
 
-    tap(&mut rt, "device-revoke-dev-other");
+    remove(&mut rt, "dev-other");
     assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
     assert!(!present(&rt, "device-revoke-dialog-error"));
 
@@ -751,7 +818,8 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
     };
     rt.update_if(move |s, _| {
         s.device_trust.list.pending_approval_codes.insert("dev-p".into(), "123456".into());
-        s.toggle_device_pairing();
+        s.remote_access_open_sheet();
+        s.remote_access_choose(crate::settings_remote_access::AddChoice::Pair);
         s.start_device_pairing();
         s.refresh_devices();
         s.approve_device("dev-p", DeviceAccess::FullControl);
@@ -788,7 +856,7 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
     });
     settle(&mut rt);
     assert!(!present(&rt, "device-trust-policy-unresolved"));
-    assert!(present(&rt, "device-trust-pair-toggle"));
+    assert!(present(&rt, "remote-access-add-device"));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesList).len(), 1);
 
     // If policy instead resolves to "off", it locks down to the admin-off notice.
@@ -805,7 +873,7 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
     });
     settle(&mut rt_off);
     assert!(present(&rt_off, "device-trust-policy-off"));
-    assert!(shows(&rt_off, "Turned off by your administrator"));
+    assert!(shows(&rt_off, "Your administrator turned off remote access."));
     assert!(calls_of(&rt_off, WsRequestType::DevicesList).is_empty());
 }
 
@@ -934,17 +1002,20 @@ fn web_about(standalone: bool, access: DeviceAccess) -> Runtime<State> {
 }
 
 #[test]
-fn web_client_pairs_from_paired_devices_only_off_a_standalone_server_as_a_full_control_device() {
-    let standalone = web_about(true, DeviceAccess::FullControl);
-    assert!(!present(&standalone, "device-trust-pair-toggle"));
+fn a_shared_live_web_client_pairs_only_as_a_full_control_device() {
+    // A standalone server's client waits for `/server/config`, as Connect another device did.
+    let mut standalone = web_about(true, DeviceAccess::FullControl);
+    pair_toggle(&mut standalone);
+    assert!(calls_of(&standalone, WsRequestType::PairingCreate).is_empty());
 
-    let view_only = web_about(false, DeviceAccess::ViewOnly);
-    assert!(!present(&view_only, "device-trust-pair-toggle"));
+    let mut view_only = web_about(false, DeviceAccess::ViewOnly);
+    pair_toggle(&mut view_only);
+    assert!(shows(&view_only, "This device isn't allowed to pair new devices."));
+    assert!(calls_of(&view_only, WsRequestType::PairingCreate).is_empty());
 
     let mut shared = web_about(false, DeviceAccess::FullControl);
-    assert!(present(&shared, "device-trust-pair-toggle"));
-    assert!(shows(&shared, "Pair a device"));
-    tap(&mut shared, "device-trust-pair-toggle");
+    assert!(present(&shared, "remote-access-add-device"));
+    pair_toggle(&mut shared);
     assert_eq!(calls_of(&shared, WsRequestType::PairingCreate).len(), 1);
 }
 
@@ -991,6 +1062,7 @@ fn desktop_full_control_follows_the_host_remote_writes_setting_not_loopback_admi
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(1_700_000_000_000);
     s.first_run.remote_policy = Some("unrestricted".into());
+    s.about.tunnel.running = true;
     let mut rt = open_about_runtime(s);
     assert!(!rt.state.about.host_allows_writes, "fails closed until the host setting is known");
 
@@ -998,7 +1070,7 @@ fn desktop_full_control_follows_the_host_remote_writes_setting_not_loopback_admi
     health(&mut rt, json!({ "status": "ok", "remotePolicy": "unrestricted", "allowRemoteWrites": true }));
     host_remote_writes(&mut rt, false);
     assert!(!rt.state.about.host_allows_writes);
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).expect("pairing.create sent");
     assert_eq!(payload, json!({ "access": "view-only" }));
     let before = calls_of(&rt, WsRequestType::PairingCreate).len();
@@ -1053,6 +1125,7 @@ fn standalone_server_config(allow_remote_writes: bool) -> Value {
 
 fn standalone_web_about(allow_remote_writes: bool) -> Runtime<State> {
     let mut rt = open_about_runtime(standalone_web_state());
+    pair_toggle(&mut rt);
     server_config(&mut rt, allow_remote_writes);
     rt
 }
@@ -1093,8 +1166,7 @@ fn web_connect_another_device_pairs_through_pairing_create_not_the_token_link() 
     let clipboard = rune::clipboard::memory();
     let mut rt = standalone_web_about(true);
     rt.use_clipboard(&clipboard);
-    assert!(shows(&rt, "Connect another device"));
-    assert!(!present(&rt, "device-trust-pair-toggle"), "Paired devices keeps no toggle on a standalone server");
+    assert!(shows(&rt, "Pair without GitHub"));
     assert!(rt.state.about.share.is_none(), "no reusable #token= share link is built");
     assert!(present(&rt, "device-trust-access-row"), "the card offers the access selector");
 
@@ -1244,7 +1316,7 @@ fn policy_off_then_view_only_then_unrestricted_reloads_the_list_and_mints_fresh_
     let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).unwrap();
     reply_ok(&mut rt, list_call, json!([device_row("dev-a")]));
     assert!(rt.state.device_trust.list.has_loaded);
-    assert!(present(&rt, "device-trust-refresh"), "Refresh is offered again");
+    assert!(present(&rt, "remote-access-add-device"), "Add a device is offered again");
     pairing_ready(&mut rt, "view-secret-2");
     assert!(present(&rt, "device-trust-pairing-qr"));
 
@@ -1293,11 +1365,11 @@ fn desktop_full_control_code() -> Runtime<State> {
     s.first_run.config = Some(host_config());
     let mut rt = open_about_runtime(s);
     tunnel_reply(&mut rt, AboutFetch::TunnelHealth, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" })));
-    tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelMode": { "mode": "quick" } })));
+    tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelRunning": true, "tunnelMode": { "mode": "quick" } })));
     assert!(rt.state.about.tunnel.share_pending, "the poll reads the host setting");
     tunnel_reply(&mut rt, AboutFetch::TunnelShare, Ok(json!({ "remoteWrites": true })));
     assert!(rt.state.about.host_allows_writes);
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "full-control" }));
     pairing_ready(&mut rt, "full-secret");
@@ -1350,7 +1422,7 @@ fn desktop_poll_whose_status_or_health_read_fails_downgrades_full_control() {
             tunnel_reply(&mut rt, AboutFetch::TunnelHealth, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" })));
             tunnel_reply(&mut rt, AboutFetch::TunnelStatus, result);
         } else {
-            tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelMode": { "mode": "quick" } })));
+            tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelRunning": true, "tunnelMode": { "mode": "quick" } })));
             tunnel_reply(&mut rt, AboutFetch::TunnelHealth, result);
         }
         assert!(!rt.state.about.tunnel.share_pending, "{why}: no share read ran");
@@ -1412,12 +1484,12 @@ fn late_server_config_after_settings_closed_mints_nothing_and_reopening_about_mi
     });
     settle(&mut rt);
     server_config(&mut rt, true);
-    assert!(!rt.state.device_trust.pairing_open, "a closed About opens no Connect another device card");
+    assert!(!rt.state.device_trust.pairing_open, "a closed Settings opens no pairing panel");
     assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty(), "a late /server/config mints no code");
 
     // Reopened: the card mints; its request fails; About opened again starts a fresh request.
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        reopen_pairing(s);
         true
     });
     settle(&mut rt);
@@ -1427,7 +1499,7 @@ fn late_server_config_after_settings_closed_mints_nothing_and_reopening_about_mi
     assert_eq!(rt.state.device_trust.pairing.status, model::device_trust::PairingStatus::Error);
     let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        reopen_pairing(s);
         true
     });
     settle(&mut rt);
@@ -1452,13 +1524,13 @@ fn reopening_about_waits_for_the_fresh_server_config_before_minting() {
 
     // Remote writes turned off elsewhere; About reopens with the cached config still saying on.
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        reopen_pairing(s);
         true
     });
     settle(&mut rt);
     assert!(rt.state.about.config.is_none(), "the cached config is dropped on remount");
     assert!(!rt.state.device_trust.pairing_open, "no card before the fresh config");
-    assert!(!shows(&rt, "Connect another device"));
+    assert!(!present(&rt, "device-trust-pairing-qr"));
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs, "nothing mints from the stale config");
     let config_requests = rt
         .state
@@ -1503,7 +1575,9 @@ fn leaving_about_for_another_settings_page_stops_the_expiry_remint_and_returning
 
     // Back to About: a fresh code once this visit's config arrives.
     rt.update_if(|s, _| {
-        s.pick_page(crate::settings_view::Window::App, "about");
+        s.pick_page(crate::settings_view::Window::App, crate::settings_remote_access::PAGE);
+        s.remote_access_open_sheet();
+        s.remote_access_choose(crate::settings_remote_access::AddChoice::Pair);
         true
     });
     settle(&mut rt);
@@ -1519,17 +1593,17 @@ fn hiding_and_reopening_the_pairing_panel_resets_the_access_choice_to_its_defaul
     tap(&mut rt, "device-trust-access-view-only");
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "view-only" }));
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     assert!(!rt.state.device_trust.pairing_open);
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "full-control" }), "a remounted panel starts at Full control");
     assert_eq!(rt.state.device_trust.pairing.requested_access, DeviceAccess::FullControl);
 
     // Not permitted Full control: the default narrows to View only.
     host_remote_writes(&mut rt, false);
-    tap(&mut rt, "device-trust-pair-toggle");
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
+    pair_toggle(&mut rt);
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "view-only" }));
 }
@@ -1662,13 +1736,9 @@ fn own_row_after_a_raced_reload_shows_this_device_and_the_self_revoke_dialog() {
     settle(&mut rt);
     assert!(shows(&rt, "This device"), "the browser's own row is badged after a raced reload");
 
-    tap(&mut rt, "device-revoke-dev-self");
+    remove(&mut rt, "dev-self");
     assert!(rt.state.overlays.is_open(REVOKE_CONFIRM));
-    assert!(shows(&rt, "Revoke this device?"));
-    assert!(shows(
-        &rt,
-        "Warning: This Browser is this device. Revoking it will disconnect your session immediately and require pairing again from another trusted device."
-    ));
+    assert!(shows(&rt, "Remove This Browser?"));
 }
 
 fn server_config_requests(rt: &Runtime<State>) -> usize {
@@ -1691,7 +1761,7 @@ fn reopening_about_with_the_previous_server_config_in_flight_requests_afresh_and
     });
     settle(&mut rt);
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        reopen_pairing(s);
         true
     });
     settle(&mut rt);
@@ -1752,11 +1822,11 @@ fn closing_settings_by_escape_back_or_overlay_close_stops_the_pairing_expiry_rem
     assert_closing_settings_stops_the_remint(|s| s.close(crate::settings_view::APP), "the generic overlay close");
 }
 
-/// #2562: the desktop Tunnel address card pairs through the shared device-trust panel
-/// (single-use `pairing.create`, access selector, host-writes gating), never the reusable
-/// `#token=` link, and is the only pairing panel while remote access runs.
+/// #2562, #2840: the desktop pairs through the shared device-trust panel in Add a device >
+/// Pair without GitHub (single-use `pairing.create`, access selector, host-writes gating),
+/// never the reusable `#token=` link, and only while a web address gives it a route.
 #[test]
-fn desktop_tunnel_card_pairs_through_pairing_create_not_the_token_link() {
+fn desktop_pair_without_github_pairs_through_pairing_create_not_the_token_link() {
     use crate::settings_server::AboutFetch;
     let clipboard = rune::clipboard::memory();
     let mut s = loaded();
@@ -1765,6 +1835,7 @@ fn desktop_tunnel_card_pairs_through_pairing_create_not_the_token_link() {
     s.first_run.config = Some(client::Config { token: Some("stored-test-token".into()), ..host_config() });
     let mut rt = open_about_runtime(s);
     rt.use_clipboard(&clipboard);
+    pair_toggle(&mut rt);
     let stable = json!({
         "tunnelRunning": true,
         "tunnelMode": { "mode": "external", "url": "https://stable.example.com" },
@@ -1783,9 +1854,8 @@ fn desktop_tunnel_card_pairs_through_pairing_create_not_the_token_link() {
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), 1, "one single-use code");
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "full-control" }), "the host permits Full control");
-    assert!(present(&rt, "tunnel-pairing"));
-    assert!(present(&rt, "device-trust-access-row"), "the card offers the access selector");
-    assert!(!present(&rt, "device-trust-pair-toggle"), "one pairing panel: Paired devices keeps no toggle");
+    assert!(present(&rt, "remote-access-pair-panel"));
+    assert!(present(&rt, "device-trust-access-row"), "the panel offers the access selector");
 
     pairing_ready(&mut rt, "tunnel-secret");
     assert!(present(&rt, "device-trust-pairing-qr"));
@@ -1805,11 +1875,11 @@ fn desktop_tunnel_card_pairs_through_pairing_create_not_the_token_link() {
     let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
     assert_eq!(payload, json!({ "access": "view-only" }));
 
-    // Remote access stops: the panel unmounts and mints nothing more.
+    // The address stops: the panel unmounts, says why, and mints nothing more.
     tunnel_reply(&mut rt, AboutFetch::TunnelStatus, Ok(json!({ "tunnelRunning": false, "tunnelMode": { "mode": "quick" } })));
     assert!(!rt.state.device_trust.pairing_open);
-    assert!(!present(&rt, "tunnel-pairing"));
-    assert!(present(&rt, "device-trust-pair-toggle"), "Paired devices offers pairing again");
+    assert!(!present(&rt, "remote-access-pair-panel"));
+    assert!(shows(&rt, "Turn on a web address first."));
     let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
     device_tick(&mut rt, 500.0);
     assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs);
@@ -1820,7 +1890,7 @@ fn desktop_tunnel_card_pairs_through_pairing_create_not_the_token_link() {
 #[test]
 fn a_policy_downgrade_unmounts_the_hidden_paired_devices_panel_and_stops_minting() {
     let mut rt = web_about(false, DeviceAccess::FullControl);
-    tap(&mut rt, "device-trust-pair-toggle");
+    pair_toggle(&mut rt);
     pairing_ready(&mut rt, "shared-secret");
     assert!(present(&rt, "device-trust-pairing-qr"));
     let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
@@ -1849,7 +1919,7 @@ fn selecting_about_again_keeps_a_ready_code_and_its_access_choice() {
     let configs = server_config_requests(&rt);
 
     rt.update_if(|s, _| {
-        s.pick_page(crate::settings_view::Window::App, "about");
+        s.pick_page(crate::settings_view::Window::App, crate::settings_remote_access::PAGE);
         true
     });
     settle(&mut rt);
@@ -1896,36 +1966,6 @@ fn the_countdown_expires_the_old_code_while_a_new_code_is_in_flight() {
     assert!(rt.state.device_trust.pairing.url.is_none(), "the superseded reply is dropped");
     pairing_ready(&mut rt, "fresh-secret");
     assert!(present(&rt, "device-trust-pairing-qr"));
-}
-
-/// Remote access starting moves pairing from Paired devices to the Tunnel address card, a
-/// newly mounted panel in React (`RemoteAccessPopover` mounts its own `ServerQrPanel`): it
-/// starts at the default access (Full control while the host permits writes) and mints its
-/// own code, never inheriting Paired devices' View only choice or code.
-#[test]
-fn the_tunnel_card_starts_at_the_default_access_with_its_own_code() {
-    use crate::settings_server::AboutFetch;
-    let mut rt = desktop_full_control_code();
-    tap(&mut rt, "device-trust-access-view-only");
-    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
-    assert_eq!(payload, json!({ "access": "view-only" }));
-    pairing_ready(&mut rt, "section-view-secret");
-    assert!(!rt.state.device_trust.pairing_from_card);
-    let pairs = calls_of(&rt, WsRequestType::PairingCreate).len();
-
-    tunnel_reply(
-        &mut rt,
-        AboutFetch::TunnelStatus,
-        Ok(json!({ "tunnelRunning": true, "tunnelMode": { "mode": "quick" }, "tunnel": "https://quick.example.com" })),
-    );
-    assert!(rt.state.device_trust.pairing_from_card, "the card owns pairing");
-    assert!(present(&rt, "tunnel-pairing"));
-    assert_eq!(calls_of(&rt, WsRequestType::PairingCreate).len(), pairs + 1, "the card mints its own code");
-    let (_, payload) = last_call_of(&rt, WsRequestType::PairingCreate).unwrap();
-    assert_eq!(payload, json!({ "access": "full-control" }), "the card starts at Full control");
-    assert_eq!(rt.state.device_trust.pairing.requested_access, DeviceAccess::FullControl);
-    assert!(rt.state.device_trust.pairing.url.is_none(), "Paired devices' code does not carry over");
-    assert!(!present(&rt, "device-trust-pairing-qr"));
 }
 
 /// Picking the access option already in effect keeps the code and its expiry (React only
@@ -1983,10 +2023,11 @@ fn change_access_sends_devices_set_access_both_ways_and_refreshes() {
             approved_device("dev-full", "Studio iPad", "full-control", now_ms),
         ]),
     );
-    assert!(shows(&rt, "Change to Full control"));
-    assert!(shows(&rt, "Change to View only"));
+    // #2840: View only | Make changes, the active segment neutral.
+    assert!(present(&rt, "device-access-dev-viewer-make-changes"));
+    assert!(shows(&rt, "Make changes"));
 
-    tap(&mut rt, "device-access-dev-viewer");
+    tap(&mut rt, "device-access-dev-viewer-make-changes");
     let (call, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     assert_eq!(payload, json!({ "deviceId": "dev-viewer", "access": "full-control" }));
@@ -1998,16 +2039,36 @@ fn change_access_sends_devices_set_access_both_ways_and_refreshes() {
     let row = rt.state.device_trust.list.devices.iter().find(|d| d.id == "dev-viewer").unwrap();
     assert_eq!(row.access, DeviceAccess::FullControl);
     assert!(!rt.state.device_trust.list.is_busy("dev-viewer"));
-    assert!(!shows(&rt, "Change to Full control"), "no row still offers Full control");
-    tap(&mut rt, "device-access-dev-viewer");
+    // The active segment now is Make changes: pressing View only lowers the device.
+    tap(&mut rt, "device-access-dev-viewer-view-only");
     let (_, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     assert_eq!(payload, json!({ "deviceId": "dev-viewer", "access": "view-only" }));
 
-    tap(&mut rt, "device-access-dev-full");
+    tap(&mut rt, "device-access-dev-full-view-only");
     let (_, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     assert_eq!(payload, json!({ "deviceId": "dev-full", "access": "view-only" }));
+}
+
+/// #2840: with "Let my devices make changes" off every device is view only, so the per-device
+/// controls are disabled under one caption, and the switch changes the host live.
+#[test]
+fn the_host_switch_off_disables_every_device_control_under_one_caption() {
+    let mut rt = desktop_about();
+    let now_ms = 1_700_000_000_000_u64;
+    rt.update_if(|s, _| {
+        s.troupe_connect.notice_host_writes = Some(false);
+        true
+    });
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(&mut rt, list_call, json!([approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms)]));
+    assert!(shows(&rt, "All devices are view only while this is off."));
+    tap(&mut rt, "device-access-dev-viewer-make-changes");
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty(), "disabled while the switch is off");
+    tap(&mut rt, "remote-access-device-writes-switch");
+    let sent = rt.state.troupe_connect.sent.last().map(|(_, r)| (r.path.clone(), r.body.clone()));
+    assert_eq!(sent, Some(("/server/remote-writes".into(), Some(json!({ "allowWrites": true })))));
 }
 
 #[test]
@@ -2023,10 +2084,10 @@ fn change_access_to_full_control_is_disabled_with_admin_text_under_view_only_pol
             approved_device("dev-full", "Studio iPad", "full-control", now_ms),
         ]),
     );
-    assert!(present(&rt, "device-access-admin-dev-viewer"));
-    assert!(!present(&rt, "device-access-admin-dev-full"));
-    assert!(shows(&rt, "Limited to view-only by your administrator"));
-    tap(&mut rt, "device-access-dev-viewer");
+    // #2840 spec section 4: under an administrator view-only policy the switch and every
+    // per-device control are disabled, with one caption and no Change link.
+    assert!(shows(&rt, "Set to view only by your administrator."));
+    tap(&mut rt, "device-access-dev-viewer-make-changes");
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
     // The state guard refuses too, whatever the view does.
     rt.update_if(|s, _| {
@@ -2035,12 +2096,8 @@ fn change_access_to_full_control_is_disabled_with_admin_text_under_view_only_pol
     });
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
 
-    // Lowering a full-control device stays available.
-    tap(&mut rt, "device-access-dev-full");
-    let (call, payload) =
-        last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
-    assert_eq!(payload, json!({ "deviceId": "dev-full", "access": "view-only" }));
-    reply_err(&mut rt, call, "REMOTE_POLICY_VIEW_ONLY", "Limited to view-only by your administrator");
+    tap(&mut rt, "device-access-dev-full-view-only");
+    assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty(), "the controls are disabled");
 }
 
 #[test]
@@ -2063,12 +2120,12 @@ fn change_this_device_to_view_only_asks_for_confirmation_first() {
     );
 
     // Another device's downgrade still sends at once.
-    tap(&mut rt, "device-access-dev-other");
+    tap(&mut rt, "device-access-dev-other-view-only");
     assert!(!rt.state.overlays.is_open(ACCESS_CONFIRM));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
 
     // This device's downgrade stages the confirmation and sends nothing.
-    tap(&mut rt, "device-access-dev-self");
+    tap(&mut rt, "device-access-dev-self-view-only");
     assert!(rt.state.overlays.is_open(ACCESS_CONFIRM));
     assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
     assert!(shows(&rt, "Change this device to View only?"));
@@ -2083,7 +2140,7 @@ fn change_this_device_to_view_only_asks_for_confirmation_first() {
     assert_eq!(calls_of(&rt, WsRequestType::DevicesSetAccess).len(), 1);
 
     // Confirm sends view-only and closes on success.
-    tap(&mut rt, "device-access-dev-self");
+    tap(&mut rt, "device-access-dev-self-view-only");
     tap(&mut rt, "confirm");
     let (call, payload) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
@@ -2107,10 +2164,18 @@ fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
         list_call,
         json!([compat, approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms)]),
     );
-    assert!(present(&rt, "device-access-compat-dev-compat"));
-    assert!(shows(&rt, "Legacy token clients keep their access. Pair this device again to change it."));
-    assert!(!present(&rt, "device-access-compat-dev-viewer"));
-    tap(&mut rt, "device-access-dev-compat");
+    // #2840: an old access link shows Pair again instead of a dead-end control.
+    assert!(shows(&rt, "iOS · Old access link · View only · Last seen 3m ago"));
+    assert!(present(&rt, "remote-access-pair-again-dev-compat"));
+    assert!(!present(&rt, "device-access-dev-compat-make-changes"));
+    assert!(!present(&rt, "remote-access-pair-again-dev-viewer"));
+    tap(&mut rt, "remote-access-pair-again-dev-compat");
+    assert!(rt.state.remote_access.sheet_open, "Pair again opens Add a device");
+    rt.update_if(|s, _| {
+        s.remote_access_close_sheet();
+        true
+    });
+    settle(&mut rt);
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
     // The state guard refuses too, whatever the view does.
     let device = rt.state.device_trust.list.devices.iter().find(|d| d.id == "dev-compat").unwrap().clone();
@@ -2121,9 +2186,9 @@ fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
 
     // Signed devices keep the action; a host refusal shows the legacy copy.
-    tap(&mut rt, "device-access-dev-viewer");
+    tap(&mut rt, "device-access-dev-viewer-make-changes");
     let (call, _) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     reply_err(&mut rt, call, "DEVICE_ACCESS_COMPAT_UNSUPPORTED", "legacy device");
-    assert!(shows(&rt, "Legacy token clients keep their access. Pair this device again to change it."));
+    assert!(shows(&rt, "Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it."));
 }

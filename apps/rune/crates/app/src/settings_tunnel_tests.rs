@@ -5,14 +5,12 @@ use crate::tests::loaded;
 fn quick_default_and_named_payload_preview() {
     let mut t = TunnelUi::default();
     assert_eq!(t.payload(), json!({"mode":"quick"}));
-    assert_eq!(t.warning(), "This address changes every time the tunnel restarts");
     t.mode = 1;
     t.id = TextEdit::new("tunnel-id");
     t.credentials = TextEdit::new("/host/credentials.json");
     t.hostname = TextEdit::new("troupe.example.com");
     assert_eq!(t.payload(), json!({"mode":"named","tunnelId":"tunnel-id","credentialsFile":"/host/credentials.json","hostname":"troupe.example.com"}));
     assert_eq!(t.preview().as_deref(), Some("https://troupe.example.com"));
-    assert_eq!(t.warning(), "This address stays the same across restarts");
 }
 
 #[test]
@@ -245,7 +243,7 @@ fn polling_is_serialized_and_stops_when_closed() {
 #[test]
 fn tunnel_tick_requests_runtime_deadline() {
     let mut s = loaded();
-    s.settings_ui.page = Some("about");
+    s.settings_ui.page = Some(crate::settings_remote_access::PAGE);
     s.overlays.open(crate::settings_view::APP);
     let mut wakes = Vec::new();
     s.tunnel_tick(|due| wakes.push(due));
@@ -254,9 +252,9 @@ fn tunnel_tick_requests_runtime_deadline() {
 }
 
 #[test]
-fn project_settings_after_about_requests_no_poll_or_wake() {
+fn project_settings_after_remote_access_requests_no_poll_or_wake() {
     let mut s = loaded();
-    s.settings_ui.page = Some("about");
+    s.settings_ui.page = Some(crate::settings_remote_access::PAGE);
     s.overlays.open(crate::settings_view::APP);
     s.close_settings();
     s.overlays.open(crate::project_settings::PROJECT);
@@ -270,12 +268,11 @@ fn linked_host_on_saved_quick_can_switch_to_the_connect_address() {
     let connect = json!({"available":true, "hostname":"0123456789abcdef.usetroupe.dev", "unavailableReason":null});
     s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":connect})));
     assert_eq!(s.about.tunnel.mode, 0);
-    assert_eq!(s.about.tunnel.options().last(), Some(&"Troupe Connect address (stable)"));
+    assert_eq!(s.about.tunnel.web_address_options()[1], ("connection.webAddress.connect", Some(MANAGED)));
     assert_eq!(s.about.tunnel.connect_unavailable, None);
     s.about.tunnel.mode = MANAGED;
     s.about.tunnel.dirty = true;
     assert_eq!(s.about.tunnel.preview().as_deref(), Some("https://0123456789abcdef.usetroupe.dev"));
-    assert_eq!(s.about.tunnel.warning(), "This address stays the same across restarts");
     s.save_tunnel();
     let (tag, request) = s.about.sent.last().unwrap();
     assert_eq!(*tag, AboutFetch::TunnelSave);
@@ -294,7 +291,7 @@ fn connect_address_is_hidden_with_the_reason_when_unavailable() {
         ("not-provisioned", Some("Troupe Connect has not assigned this host an address yet.")),
     ] {
         s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":{"available":false, "hostname":null, "unavailableReason":reason}})));
-        assert_eq!(s.about.tunnel.options().len(), 3, "{reason}");
+        assert_eq!(s.about.tunnel.web_address_options().len(), 4, "Off, Quick, Named, Own: {reason}");
         assert_eq!(s.about.tunnel.connect_unavailable, copy, "{reason}");
     }
 }
@@ -304,6 +301,47 @@ fn a_saved_connect_address_keeps_its_option_when_the_host_reports_no_hostname() 
     let mut s = host_admin();
     s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"managed"}})));
     assert_eq!(s.about.tunnel.mode, MANAGED);
-    assert_eq!(s.about.tunnel.options().len(), 4, "the selected option always exists");
+    assert_eq!(s.about.tunnel.web_address_options().len(), 5, "the selected option always exists");
     assert_eq!(s.about.tunnel.preview(), None);
+}
+
+/// #2840: Web address picks Off until an address runs; Off is not offered while one runs (no
+/// host route stops it), and saving a running address restarts only the address.
+#[test]
+fn web_address_select_offers_off_and_saves_while_running() {
+    let mut s = host_admin();
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "tunnelRunning": false})));
+    assert!(s.about.tunnel.web_address_off());
+    assert_eq!(s.about.tunnel.web_address_index(), 0);
+    assert_eq!(s.about.tunnel.web_address_options()[0], ("connection.webAddress.off", None));
+    // Pick Cloudflare named tunnel, then Off again.
+    let named = s.about.tunnel.web_address_options().iter().position(|(_, m)| *m == Some(1)).unwrap();
+    s.about.tunnel.pick_web_address(named);
+    assert!(s.about.tunnel.dirty && s.about.tunnel.mode == 1);
+    assert_eq!(s.about.tunnel.web_address_index(), named);
+    s.about.tunnel.pick_web_address(0);
+    assert!(s.about.tunnel.web_address_off());
+
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "tunnelRunning": true, "tunnel": "https://a.trycloudflare.com"})));
+    assert!(s.about.tunnel.running);
+    assert!(s.about.tunnel.web_address_options().iter().all(|(_, m)| m.is_some()), "no Off while an address runs");
+    assert_eq!(s.about.tunnel.web_address_options()[s.about.tunnel.web_address_index()].1, Some(0));
+    s.about.tunnel.mode = 2;
+    s.about.tunnel.url = TextEdit::new("https://troupe.example.com");
+    s.about.tunnel.dirty = true;
+    let before = s.about.sent.len();
+    s.save_tunnel();
+    assert_eq!(s.about.sent.len(), before + 1, "a running address saves (the host restarts it)");
+    assert_eq!(s.about.sent.last().unwrap().0, AboutFetch::TunnelSave);
+}
+
+#[test]
+fn end_to_end_encrypted_only_refuses_a_web_address_save() {
+    let mut s = host_admin();
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":{"available":false, "hostname":null, "unavailableReason":"e2ee-only"}})));
+    assert!(s.about.tunnel.relay_only);
+    s.about.tunnel.dirty = true;
+    let before = s.about.sent.len();
+    s.save_tunnel();
+    assert_eq!(s.about.sent.len(), before, "Off while End-to-end encrypted only is on");
 }

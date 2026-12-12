@@ -143,7 +143,7 @@ pub(crate) fn write_decision_with_policy(
     }
     if peer.ip().is_loopback() {
         WriteDecision::Allowed
-    } else if flags.allow_remote_writes {
+    } else if crate::web::remote_writes::effective(flags.allow_remote_writes) {
         WriteDecision::AdmittedByOptIn
     } else {
         WriteDecision::DeniedRemotePeer

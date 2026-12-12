@@ -23,6 +23,7 @@ impl State {
     pub(crate) fn request_device_access_change(&mut self, device: DevicePublic) {
         // Legacy token clients bypass the host's access guard; the host refuses them too.
         if is_compat_device(&device) {
+            log::info!("[device-trust] access change not sent: legacy compatibility device");
             return;
         }
         let next = toggled_device_access(device.access);
@@ -74,13 +75,18 @@ impl State {
     pub(crate) fn set_device_access(&mut self, device_id: &str, access: DeviceAccess) {
         let policy = self.device_trust_policy();
         if !policy.allows_device_trust() {
+            log::info!("[device-trust] devices.set_access not sent: remote policy {policy:?}");
             return;
         }
         if access == DeviceAccess::FullControl
             && access_change_blocked(DeviceAccess::ViewOnly, policy)
         {
+            log::info!("[device-trust] devices.set_access not sent: administrator view-only policy");
             return;
         }
+        // Boundary log on send (#2840): a click that reached the host is visible in the log
+        // even when no reply ever comes back.
+        log::info!("[device-trust] devices.set_access sent (access={access:?})");
         self.device_trust.list.begin_action(device_id);
         let id = device_id.to_owned();
         self.send_device_trust(DeviceTrustCall::SetAccess(id.clone()), move |call| {

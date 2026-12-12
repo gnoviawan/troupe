@@ -13,9 +13,11 @@
 import type { ConnectLinkStatus } from '@shared/types/generated/protocol'
 import { create } from 'zustand'
 import type { ContentBlock } from '@/lib/acp-api'
+import { getActiveHostId } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
 import { savedHostsStore } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
+import { isTauriContext } from '@/lib/tauri-runtime'
 import {
   approveHeadlessHostRequest,
   type ConnectApiError,
@@ -168,10 +170,26 @@ export interface TroupeConnectState {
   removeFleetHost: (hostId: string) => Promise<void>
 }
 
-async function syncFleetIntoSavedHosts(hosts: readonly FleetHostRecord[]): Promise<void> {
+/**
+ * The Connect computers to save as remote hosts. On desktop the host switcher
+ * already lists this computer as "This computer", so this host's own Connect
+ * record is never saved as a remote host: it would list this PC twice and
+ * route it to itself through the relay (#2840).
+ */
+export function fleetHostsToSave(
+  hosts: readonly FleetHostRecord[],
+  thisHostId: string | null
+): FleetHostRecord[] {
+  return thisHostId ? hosts.filter((h) => h.hostId !== thisHostId) : [...hosts]
+}
+
+async function syncFleetIntoSavedHosts(
+  hosts: readonly FleetHostRecord[],
+  thisHostId: string | null
+): Promise<void> {
   const store = savedHostsStore()
   const now = Date.now()
-  for (const h of hosts) {
+  for (const h of fleetHostsToSave(hosts, thisHostId)) {
     try {
       await store.upsertHost(
         {
@@ -397,7 +415,10 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
           user: fleet.user
         }
         savePersistedConnectSession(updatedSession)
-        await syncFleetIntoSavedHosts(fleet.hosts)
+        await syncFleetIntoSavedHosts(
+          fleet.hosts,
+          isTauriContext() && getActiveHostId() === 'local' ? (hostStatus?.hostId ?? null) : null
+        )
         if (isStale()) return
       } catch (err) {
         if (isStale()) return

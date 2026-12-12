@@ -1,0 +1,319 @@
+//! Settings → App → Remote access (#2840, spec N1; React `RemoteAccessSettings.tsx`): the
+//! page that replaced Troupe Connect and took Tunnel address, Pair a device and Paired devices
+//! out of About. This module holds the page's own state (the Add a device sheet, the conflict
+//! "Change" focus pulse, the 30 s refresh) and the actions its views call; the account, link,
+//! tunnel and device-trust logic stay in `settings_troupe_connect`, `settings_tunnel` and
+//! `device_trust`.
+//!
+//! Boundary logs record the action only, never tokens, codes or URLs with credentials.
+
+use model::remote_access::{self, StatusInput};
+use rune::Tx;
+
+use crate::State;
+
+pub const PAGE: &str = remote_access::PAGE;
+/// The Advanced disclosure (collapsed by default).
+pub const ADVANCED: &str = remote_access::anchor::ADVANCED;
+/// Overlay key of the Add a device sheet.
+pub const ADD_DEVICE: &str = "remote-access-add-device-sheet";
+/// The page reads its sources again this often while it is open (D13: no Refresh button).
+pub const REFRESH_SECS: f64 = 30.0;
+/// How long a "Change" link's neutral ring stays on the control it focused.
+pub const PULSE_SECS: f64 = 1.5;
+
+/// The Add a device sheet's two ways in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddChoice {
+    /// Sign in with GitHub on the device (recommended).
+    Github,
+    /// Pair without GitHub: the existing single-use pairing QR.
+    Pair,
+}
+
+#[derive(Default)]
+pub struct RemoteAccessUi {
+    /// The Add a device sheet is open; `Some(choice)` once a way in is picked.
+    pub sheet_open: bool,
+    pub choice: Option<AddChoice>,
+    /// The control a "Change" link focused and rings, until the given app clock time.
+    pub pulse: Option<(&'static str, f64)>,
+    /// A scroll and focus the next tick performs (`Change`, status card links).
+    pub(crate) focus: Option<&'static str>,
+    /// When the open page reads its sources again.
+    pub next_refresh: f64,
+    /// The device row whose `…` menu is open.
+    pub device_menu: Option<String>,
+    /// The computer row whose `…` menu is open.
+    pub computer_menu: Option<String>,
+    /// The sheet's Copy put the host link (`app.usetroupe.dev/c/{hostId}`) on the clipboard;
+    /// the button reads as copied until then.
+    pub copied_until: Option<f64>,
+    /// The Sign in with GitHub QR: the link it encodes and its pixels, built once per link.
+    pub github_qr: Option<(String, rune::Pixels)>,
+}
+
+impl State {
+    /// Settings is open on Remote access.
+    pub(crate) fn remote_access_open(&self) -> bool {
+        self.overlays.is_open(crate::settings_view::APP) && self.settings_ui.page == Some(PAGE)
+    }
+
+    /// The page opened (or the window opened on it): read the account and link state, the
+    /// tunnel, the server config the web pairing needs, and the device list.
+    pub(crate) fn remote_access_opened(&mut self) {
+        log::info!("[remote-access] page opened");
+        self.troupe_connect_opened();
+        self.load_tunnel();
+        self.server_config_opened();
+        self.device_trust_about_opened();
+        self.remote_access.next_refresh = self.now + REFRESH_SECS;
+    }
+
+    /// Settings moved off Remote access, or closed: the sheet and its pairing code go.
+    pub(crate) fn remote_access_left(&mut self) {
+        self.remote_access_close_sheet();
+        self.remote_access.pulse = None;
+        self.remote_access.focus = None;
+        self.remote_access.device_menu = None;
+        self.remote_access.computer_menu = None;
+        self.device_trust_left_about();
+    }
+
+    /// Each poll: the 30 s refresh while open, a pending scroll and focus, the pulse's end.
+    pub(crate) fn remote_access_tick(&mut self, now: f64, tx: &mut Tx) -> (bool, Option<f64>) {
+        let mut changed = false;
+        let mut next = Vec::new();
+        if let Some(key) = self.remote_access.focus.take() {
+            tx.scroll_into_view_in(crate::settings_search::PAGE_SCROLL, key);
+            tx.focus(key, false);
+            changed = true;
+        }
+        if let Some((_, until)) = self.remote_access.pulse {
+            if until <= now {
+                self.remote_access.pulse = None;
+                changed = true;
+            } else {
+                next.push(until);
+            }
+        }
+        if let Some(until) = self.remote_access.copied_until {
+            if until <= now {
+                self.remote_access.copied_until = None;
+                changed = true;
+            } else {
+                next.push(until);
+            }
+        }
+        if self.remote_access_open() {
+            if now >= self.remote_access.next_refresh {
+                self.remote_access_refresh();
+                changed = true;
+            }
+            next.push(self.remote_access.next_refresh);
+        }
+        (changed, next.into_iter().reduce(f64::min))
+    }
+
+    /// The 30 s refresh: account, link and fleet, and the device list (the tunnel polls on its
+    /// own 3 s clock while the page is open).
+    pub(crate) fn remote_access_refresh(&mut self) {
+        self.remote_access.next_refresh = self.now + REFRESH_SECS;
+        if self.troupe_connect.oauth_poll.is_none() {
+            self.troupe_connect_refresh();
+        }
+        let list = &self.device_trust.list;
+        if self.device_trust_resolved().list_allowed && !list.loading && !list.refreshing {
+            self.refresh_devices();
+        }
+    }
+
+    /// A "Change" link or a status card link: scroll to `key`, focus it, and ring it for 1.5 s.
+    pub(crate) fn remote_access_focus(&mut self, key: &'static str) {
+        log::info!("[remote-access] focus {key}");
+        if key == remote_access::anchor::SERVER_URL || key == remote_access::anchor::WORKSPACE_FOLDER {
+            if !self.settings_ui.open.contains(&ADVANCED) {
+                self.settings_ui.open.push(ADVANCED);
+            }
+        }
+        self.remote_access.pulse = Some((key, self.now + PULSE_SECS));
+        self.remote_access.focus = Some(key);
+    }
+
+    /// Whether `key` carries the "Change" ring now.
+    pub(crate) fn remote_access_pulsing(&self, key: &str) -> bool {
+        self.remote_access.pulse.is_some_and(|(k, until)| k == key && until > self.now)
+    }
+
+    /// The status card's "Set up remote access". The guided flow (N2) is not built yet, so
+    /// the card does its first step directly: sign in, then link this computer.
+    pub(crate) fn remote_access_set_up(&mut self) {
+        if self.troupe_connect.model.session.is_none() {
+            log::info!("[remote-access] set up: signing in");
+            self.troupe_connect_sign_in_oauth();
+        } else {
+            log::info!("[remote-access] set up: linking this computer");
+            self.troupe_connect_link();
+        }
+    }
+
+    /// Account's Cancel while the browser sign-in is out.
+    pub(crate) fn remote_access_cancel_sign_in(&mut self) {
+        log::info!("[remote-access] sign-in cancelled");
+        self.troupe_connect.oauth_poll = None;
+        self.troupe_connect.model.bump_sign_in_generation();
+        self.troupe_connect.model.loading = false;
+    }
+
+    /// Open the Add a device sheet, with no way in picked yet.
+    pub(crate) fn remote_access_open_sheet(&mut self) {
+        log::info!("[remote-access] add a device opened");
+        self.remote_access.sheet_open = true;
+        self.remote_access.choice = None;
+        self.overlays.open(ADD_DEVICE);
+    }
+
+    /// Pick a way in. Pairing mints its code through device trust, which owns the panel; a
+    /// blocked Pair choice shows its reason and mints once a route appears.
+    pub(crate) fn remote_access_choose(&mut self, choice: AddChoice) {
+        log::info!("[remote-access] add a device: {choice:?}");
+        if self.remote_access.choice == Some(AddChoice::Pair) && choice != AddChoice::Pair {
+            self.device_trust_unmount_pairing();
+        }
+        self.remote_access.choice = Some(choice);
+        if choice == AddChoice::Github
+            && let Some(url) = self.remote_access_host_link()
+            && self.remote_access.github_qr.as_ref().is_none_or(|(built, _)| *built != url)
+        {
+            self.remote_access.github_qr = crate::device_trust::build_qr_pixels(&url).map(|pixels| (url, pixels));
+        }
+        self.device_trust_reconcile();
+    }
+
+    /// The link a signed-in device opens to reach this computer (`app.usetroupe.dev/c/{hostId}`),
+    /// once this computer is linked.
+    pub(crate) fn remote_access_host_link(&self) -> Option<String> {
+        let status = self.troupe_connect.model.host_status.as_ref().filter(|s| s.linked)?;
+        Some(format!("https://{}", remote_access::fill("addDevice.github.link", &[("hostId", &status.host_id)])))
+    }
+
+    /// The sheet's Copy: the host link on the clipboard.
+    pub(crate) fn remote_access_copy_host_link(&mut self, tx: &mut Tx) {
+        let Some(url) = self.remote_access_host_link() else { return };
+        tx.copy(url);
+        self.remote_access.copied_until = Some(self.now + PULSE_SECS);
+        log::info!("[remote-access] copied the host link");
+    }
+
+    /// Close the sheet; a pairing code it held unmounts.
+    pub(crate) fn remote_access_close_sheet(&mut self) {
+        let had_pair = self.remote_access.choice == Some(AddChoice::Pair);
+        self.remote_access.sheet_open = false;
+        self.remote_access.choice = None;
+        self.close(ADD_DEVICE);
+        if had_pair {
+            self.device_trust_unmount_pairing();
+            self.device_trust_reconcile();
+        }
+    }
+
+    /// The sheet's Pair without GitHub is showing its pairing panel.
+    pub(crate) fn remote_access_pairing_shown(&self) -> bool {
+        self.remote_access.sheet_open
+            && self.remote_access.choice == Some(AddChoice::Pair)
+            && self.remote_access_pair_blocked().is_none()
+    }
+
+    /// Why Pair without GitHub cannot run now, and the control on this page that would fix it
+    /// (spec section 4): end-to-end encrypted only leaves no direct route, and a desktop without
+    /// a running web address has none. A web client off a standalone server pairs only as an
+    /// approved full-control device (React `canPairFromSection`), with no Change link. `None`
+    /// when pairing has a route.
+    pub(crate) fn remote_access_pair_blocked(&self) -> Option<(&'static str, Option<&'static str>)> {
+        if crate::settings_about::is_web(self) {
+            // A server whose `/server/config` this client reads (or is reading) pairs as the old
+            // Connect another device card did; a shared-live client needs full control.
+            let config = self.about.config.is_some() || matches!(self.about.load, crate::settings_server::Load::Loading);
+            if self.first_run.standalone_server || config || self.remote_access_web_device_may_pair() {
+                return None;
+            }
+            return Some((model::device_trust::copy::PAIRING_NOT_ALLOWED, None));
+        }
+        if self.about.tunnel.relay_only && !self.about.tunnel.running {
+            return Some((remote_access::copy("conflict.e2eePair"), Some(remote_access::anchor::E2EE_ONLY)));
+        }
+        if !self.about.tunnel.running {
+            return Some((remote_access::copy("conflict.noRoutePair"), Some(remote_access::anchor::WEB_ADDRESS)));
+        }
+        None
+    }
+
+    /// A shared-live web client is an approved, unrevoked full-control device.
+    pub(crate) fn remote_access_web_device_may_pair(&self) -> bool {
+        use troupe_protocol::ws::{DeviceAccess, DeviceApproval};
+        let list = &self.device_trust.list;
+        let current = list.current_device_id.as_deref().and_then(|id| list.devices.iter().find(|d| d.id == id));
+        // Full control is on offer here too (React `canPairFromSection`); read directly, as the
+        // resolved inputs depend on this check.
+        let unrestricted = self.device_trust_policy() == model::device_trust::RemotePolicy::Unrestricted;
+        let admitted = self.first_run.writes == model::setup::Writes::Admitted;
+        let full = match current {
+            Some(d) => d.approval == DeviceApproval::Approved && !d.revoked && d.access == DeviceAccess::FullControl,
+            None => list.current_device_access == Some(DeviceAccess::FullControl),
+        };
+        unrestricted && admitted && full
+    }
+
+    /// This computer's one name: the saved Connect name, else what the host reports.
+    pub(crate) fn remote_access_name(&self) -> String {
+        self.troupe_connect
+            .model
+            .host_status
+            .as_ref()
+            .map(|status| status.display_name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "this computer".to_owned())
+    }
+
+    /// The signed-in GitHub login, if any.
+    pub(crate) fn remote_access_login(&self) -> Option<String> {
+        let m = &self.troupe_connect.model;
+        m.session
+            .as_ref()
+            .and_then(|s| s.user.as_ref().map(|u| u.github_login.clone()))
+            .or_else(|| m.host_status.as_ref().and_then(|h| h.github_login.clone()))
+    }
+
+    /// The status card's state from what the page has read.
+    pub(crate) fn remote_access_card(&self) -> remote_access::Card {
+        let m = &self.troupe_connect.model;
+        let status = m.host_status.as_ref();
+        let tunnel = &self.about.tunnel;
+        let web_url = tunnel
+            .running
+            .then(|| tunnel.status.as_ref().and_then(|s| s["tunnel"].as_str().map(str::to_owned)))
+            .flatten();
+        remote_access::status_card(&remote_access::CardInput {
+            admin_off: self.device_trust_policy() == model::device_trust::RemotePolicy::Off,
+            signed_in: m.session.is_some(),
+            linked: status.is_some_and(|s| s.linked),
+            relay_connected: status.is_some_and(|s| s.relay_connected),
+            limit: m.quota_exceeded.as_ref().map(|q| (q.active_hosts, q.max_hosts)),
+            writes: self.troupe_connect.notice_host_writes == Some(true),
+            web_url,
+        })
+    }
+
+    /// A fleet computer's status word (spec 5.2), never the route.
+    pub(crate) fn remote_access_host_status(&self, host: &model::connect::FleetHostRecord) -> remote_access::Status {
+        let this_id = self.troupe_connect.model.host_status.as_ref().map(|h| h.host_id.as_str());
+        remote_access::remote_access_status(StatusInput {
+            is_this_computer: this_id == Some(host.host_id.as_str()),
+            admin_off: false,
+            linked: true,
+            online: host.online,
+            direct_route: host.managed_hostname.is_some(),
+            needs_you: false,
+        })
+    }
+}

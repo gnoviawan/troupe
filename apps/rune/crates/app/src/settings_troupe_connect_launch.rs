@@ -220,9 +220,12 @@ impl State {
 
     pub(crate) fn troupe_connect_switch_to_host(&mut self, host_id: &str) {
         let now_ms = crate::ids::now_ms() as u64;
-        self.troupe_connect
-            .model
-            .sync_fleet_into_saved_hosts(&mut self.remote_hosts, now_ms);
+        let this_host_id = self.this_desktop_host_id();
+        self.troupe_connect.model.sync_fleet_into_saved_hosts(
+            &mut self.remote_hosts,
+            now_ms,
+            this_host_id.as_deref(),
+        );
         // Fleet sync only upserts, so persisting each host covers native (whole file)
         // and web (per-host IndexedDB rows).
         for host in self.remote_hosts.hosts() {

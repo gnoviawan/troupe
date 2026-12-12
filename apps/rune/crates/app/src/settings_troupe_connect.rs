@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::connect::{
-    self, ConnectRemoteRepo, DEFAULT_CONNECT_URL, TroupeConnectModel, normalize_connect_url,
+    ConnectRemoteRepo, DEFAULT_CONNECT_URL, TroupeConnectModel, normalize_connect_url,
 };
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -19,16 +19,8 @@ use crate::settings_troupe_connect_api::{
 use crate::State;
 use crate::host::Fetch;
 
-pub use crate::settings_troupe_connect_view::page;
-
-pub const PAGE: &str = connect::PAGE;
-pub const ADVANCED_DISCLOSURE: &str = "troupe-connect-advanced";
-
-/// Warning shown while this linked host lets Connect devices only view (React
-/// `CONNECT_VIEW_ONLY_NOTICE`). The notice joins title and body, like the quota warning.
-pub(crate) const VIEW_ONLY_NOTICE_TITLE: &str = "Devices on Troupe Connect can only view";
-pub(crate) const VIEW_ONLY_NOTICE_BODY: &str =
-    "Turn on Allow full control in Remote access to let them make changes.";
+/// Host route that changes "Let my devices make changes" while the server runs (#2840 H1).
+pub(crate) const HOST_REMOTE_WRITES_PATH: &str = "/server/remote-writes";
 
 pub(crate) const CROSS_HOST_INTENT_TTL_S: f64 = 120.0;
 
@@ -55,6 +47,8 @@ pub enum ConnectFetch {
     NoticePolicy,
     /// `/server/tunnel/status` for the view-only notice's host remote-writes setting.
     NoticeHostWrites,
+    /// `POST /server/remote-writes`: "Let my devices make changes" (Remote access > Devices).
+    SetHostWrites,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +145,10 @@ pub struct TroupeConnectUi {
     /// The host's remote-writes setting (`/server/tunnel/status` `remoteWrites`) for the
     /// view-only notice; `None` until read or when unreadable, which hides the notice.
     pub notice_host_writes: Option<bool>,
+    /// "Let my devices make changes" is being changed on the host.
+    pub full_control_saving: bool,
+    /// The host refused or failed the last "Let my devices make changes" change.
+    pub full_control_error: Option<String>,
     pub(crate) remote_device_auth: Option<client::DeviceAuth>,
     pub(crate) orig_local_config: Option<client::Config>,
     pub(crate) orig_local_host_id: Option<String>,
@@ -193,6 +191,8 @@ impl Default for TroupeConnectUi {
             intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,
+            full_control_saving: false,
+            full_control_error: None,
             remote_device_auth: None,
             orig_local_config: None,
             orig_local_host_id: None,
@@ -206,16 +206,27 @@ impl Default for TroupeConnectUi {
 }
 
 impl State {
-    /// Whether Settings > Troupe Connect warns that Connect devices can only view: this host
-    /// is linked, the administrator policy is unrestricted (view-only and off show their own
-    /// admin text), and the host's remote-writes setting is known to be off. The setting is
-    /// the host's (`/server/tunnel/status` `remoteWrites`, React `useHostRemoteWrites`), never
-    /// this client's write admission, which a localhost owner always has. Unresolved hides it.
-    pub(crate) fn troupe_connect_view_only_notice(&self) -> bool {
-        let linked = self.troupe_connect.model.host_status.as_ref().is_some_and(|status| status.linked);
-        linked
-            && self.device_trust_policy() == model::device_trust::RemotePolicy::Unrestricted
-            && self.troupe_connect.notice_host_writes == Some(false)
+    /// Remote access's "Let my devices make changes": ask the host to change its remote-writes setting live
+    /// (`POST /server/remote-writes`, host-local only). Refused here while the administrator
+    /// policy is not unrestricted or a change is already out.
+    pub(crate) fn troupe_connect_set_full_control(&mut self, allow: bool) {
+        if self.device_trust_policy() != model::device_trust::RemotePolicy::Unrestricted
+            || self.troupe_connect.full_control_saving
+        {
+            return;
+        }
+        log::info!("[troupe-connect] changing Let my devices make changes (allow={allow})");
+        self.troupe_connect.full_control_saving = true;
+        self.troupe_connect.full_control_error = None;
+        self.troupe_connect_send(
+            ConnectFetch::SetHostWrites,
+            HttpRequest {
+                method: Method::Post,
+                path: HOST_REMOTE_WRITES_PATH.into(),
+                body: Some(json!({ "allowWrites": allow })),
+                command_id: None,
+            },
+        );
     }
 
     /// Load the view-only notice's inputs, the administrator policy and the host's
@@ -509,6 +520,27 @@ impl State {
                     log::warn!("[troupe-connect] host remote-writes setting unreadable");
                 }
                 self.troupe_connect.notice_host_writes = writes;
+            }
+            ConnectFetch::SetHostWrites => {
+                self.troupe_connect.full_control_saving = false;
+                match result {
+                    Ok(data) => {
+                        let writes = data["remoteWrites"].as_bool();
+                        log::info!("[troupe-connect] Let my devices make changes changed (allow={writes:?})");
+                        self.troupe_connect.notice_host_writes = writes;
+                        if let Some(writes) = writes {
+                            self.about.allow_writes = writes;
+                            self.device_trust_host_writes_updated(writes);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("[troupe-connect] changing Let my devices make changes failed");
+                        self.troupe_connect.full_control_error = Some(match error {
+                            HttpError::Refused { message, .. } => message,
+                            other => other.to_string(),
+                        });
+                    }
+                }
             }
             ConnectFetch::EnsureRepoLaunch { seq } => {
                 if seq != self.composer.launch_seq || self.composer.launching.is_none() {

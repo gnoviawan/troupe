@@ -34,7 +34,7 @@ vi.mock('@/lib/ipc/http', async () => {
   return {
     ...actual,
     postJson: (path: string, body: unknown, signal?: AbortSignal) =>
-      path === '/server/tunnel/status'
+      path === '/server/tunnel/status' || path === '/server/remote-writes'
         ? postJsonMock(path, body)
         : actual.postJson(path, body, signal)
   }
@@ -339,7 +339,7 @@ describe('TroupeConnectSettings', () => {
       expect(postJsonMock).toHaveBeenCalledWith('/server/tunnel/status', {})
       expect(screen.getByText('Devices on Troupe Connect can only view')).toBeTruthy()
       expect(
-        screen.getByText('Turn on Allow full control in Remote access to let them make changes.')
+        screen.getByText('Turn on Allow full control above to let them make changes.')
       ).toBeTruthy()
     })
 
@@ -386,6 +386,39 @@ describe('TroupeConnectSettings', () => {
       await waitFor(() => expect(postJsonMock).toHaveBeenCalledWith('/server/tunnel/status', {}))
       await new Promise((resolve) => setTimeout(resolve, 0))
       expect(notice()).toBeNull()
+    })
+
+    it('turns on Allow full control on the host from the switch beside the notice (#2840)', async () => {
+      postJsonMock.mockImplementation(async (path: string, body: unknown) => {
+        if (path === '/server/remote-writes') {
+          hostWritesRef.current = (body as { allowWrites: boolean }).allowWrites
+        }
+        return hostWritesRef.current === 'unreadable'
+          ? { success: false as const, error: 'unavailable', code: 'NETWORK_ERROR' }
+          : { success: true as const, data: { remoteWrites: hostWritesRef.current } }
+      })
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      render(<TroupeConnectSettings />)
+      await waitFor(() => expect(notice()).not.toBeNull())
+      const toggle = screen.getByRole('switch', { name: 'Allow full control' })
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+      fireEvent.click(toggle)
+      await waitFor(() =>
+        expect(postJsonMock).toHaveBeenCalledWith('/server/remote-writes', { allowWrites: true })
+      )
+      await waitFor(() => expect(notice()).toBeNull())
+      expect(
+        screen.getByRole('switch', { name: 'Allow full control' }).getAttribute('aria-checked')
+      ).toBe('true')
+    })
+
+    it('locks Allow full control with the administrator text under a view-only policy', async () => {
+      remotePolicyRef.current = 'view-only'
+      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+      render(<TroupeConnectSettings />)
+      const toggle = await screen.findByRole('switch', { name: 'Allow full control' })
+      expect(toggle).toBeDisabled()
+      expect(screen.getByText('Limited to view-only by your administrator')).toBeTruthy()
     })
 
     it('hides when the administrator policy forces view-only, off, or is unresolved', () => {
