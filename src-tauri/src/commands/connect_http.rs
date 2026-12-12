@@ -127,6 +127,7 @@ impl ConnectOriginPolicy {
         Self { linked_origin }
     }
 
+    #[cfg(test)]
     pub(crate) fn with_linked(origin: &str) -> Self {
         Self {
             linked_origin: validate_connect_url(origin).ok(),
