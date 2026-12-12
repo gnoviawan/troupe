@@ -110,10 +110,9 @@ const LOG_ATTACHMENT_LABEL: &str = "troupe-rune.log tail (the end of the run tha
 /// The preview, the submit and the clipboard fallback all use this one bounded body.
 const ISSUE_BODY_MAX: usize = 65_536;
 
-/// Room the crash sections' own markdown needs: the two `<details>` blocks, their labels and
-/// fence lines. The dynamic fence grows with the longest backtick run in each text, so this is
-/// a start and [`fit_issue_body`] is the hard stop.
-const CRASH_MARKDOWN_ROOM: usize = 1024;
+/// How the room left after the user's text and the screenshots note is split: the crash summary
+/// keeps its head, where the message is, and the two log tails share the rest.
+const CRASH_SUMMARY_SHARE: usize = 3;
 
 /// A `<details>` block whose fence nothing in `text` can close, as the report's own log tail
 /// does.
@@ -129,17 +128,31 @@ fn head(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
+    if max == 0 {
+        return String::new();
+    }
     let end = text.char_indices().nth(max).map_or(text.len(), |(i, _)| i);
     format!("{}…[truncated]", &text[..end])
 }
 
-/// `text`'s end, at most `max` characters: the log tail keeps the lines just before the close.
+/// `text`'s end, at most `max` characters, starting on a line boundary: a log tail keeps the
+/// newest lines.
 fn tail_text(text: &str, max: usize) -> String {
     let chars = text.chars().count();
     if chars <= max {
         return text.to_owned();
     }
-    let start = text.char_indices().nth(chars - max).map_or(text.len(), |(i, _)| i);
+    if max == 0 {
+        return String::new();
+    }
+    let mut start = text.char_indices().nth(chars - max).map_or(text.len(), |(i, _)| i);
+    // Do not start mid-line: skip the partial first line when the cut did not land on one.
+    if start > 0
+        && !text[..start].ends_with('\n')
+        && let Some(nl) = text[start..].find('\n')
+    {
+        start += nl + 1;
+    }
     format!("[truncated]…{}", &text[start..])
 }
 
@@ -154,19 +167,16 @@ fn fit_issue_body(mut body: String) -> String {
     body
 }
 
-/// The crash report sections: the crash file, then the application log, each cut so the whole
-/// body stays under GitHub's issue-body limit while the crash keeps its message and the log its
-/// newest lines.
-fn crash_sections(crash: &Crash, base_chars: usize) -> String {
-    let room = ISSUE_BODY_MAX
-        .saturating_sub(base_chars)
-        .saturating_sub(CRASH_MARKDOWN_ROOM);
-    let summary = head(&crash.summary, room / 3);
+/// The crash report sections: the crash file's head, then the application log's tail. Each takes
+/// the budget [`State::bug_body`] gives it, so the whole body stays under GitHub's issue-body
+/// limit without a cut landing inside a fence.
+fn crash_sections(crash: &Crash, summary_budget: usize, log_budget: usize) -> String {
+    let summary = head(&crash.summary, summary_budget);
     let log = crash
         .log
         .as_deref()
         .filter(|log| !log.is_empty())
-        .map(|log| tail_text(log, room - room / 3));
+        .map(|log| tail_text(log, log_budget));
     let mut out = String::from("\n### Crash report\n\n");
     out.push_str(&details("last-crash.txt (the run that closed unexpectedly)", &summary));
     out.push_str("\n### Application log\n\n");
@@ -264,19 +274,73 @@ impl State {
         }
     }
 
-    /// The report markdown: the model's report, plus the crash and app log when attached, cut
-    /// to GitHub's issue-body limit.
+    /// The report markdown: the model's report, plus the crash and app log when attached. Each
+    /// section gets a fixed budget in priority order: the user's text and the screenshots note
+    /// are never cut, the crash keeps its head, and the two log tails share what is left, each
+    /// keeping its newest lines. The body therefore never needs a cut inside a fence and every
+    /// fence and `<details>` stays closed.
     fn bug_body(&self) -> String {
-        let mut body = bug_report::markdown(
-            &self.bug_context(),
-            &self.bug.title.text,
-            &self.bug.description.text,
-            self.bug.shots.len(),
-        );
-        if let Some(crash) = &self.bug.crash {
-            body.push_str(&crash_sections(crash, body.chars().count()));
+        let context = self.bug_context();
+        let title = &self.bug.title.text;
+        let description = &self.bug.description.text;
+        let shots = self.bug.shots.len();
+        let crash = self.bug.crash.as_ref();
+
+        // What the body costs with empty tails: the user's text, the environment, the log and
+        // crash blocks' own markdown, and the screenshots note. None of it may be cut.
+        let mut empty = context.clone();
+        empty.log_tail = String::new();
+        let fixed = bug_report::markdown(&empty, title, description, shots).chars().count()
+            + crash.map_or(0, |crash| crash_sections(crash, 0, 0).chars().count());
+        let room = ISSUE_BODY_MAX.saturating_sub(fixed);
+
+        let mut summary_budget = room / CRASH_SUMMARY_SHARE;
+        let summary_cost =
+            crash.map_or(0, |crash| head(&crash.summary, summary_budget).chars().count());
+        let logs_room = room.saturating_sub(summary_cost);
+
+        // The host log tail and the Rune log tail share the rest. With neither, there is
+        // nothing left to attach.
+        let has_host = context.log_available && !context.log_tail.is_empty();
+        let has_rune = crash
+            .and_then(|crash| crash.log.as_deref())
+            .is_some_and(|log| !log.is_empty());
+        let shares = has_host as usize + has_rune as usize;
+        let each = logs_room / shares.max(1);
+        let (mut host_budget, mut rune_budget) = (0, 0);
+        if has_host && has_rune {
+            (host_budget, rune_budget) = (each, logs_room - each);
+        } else if has_host {
+            host_budget = logs_room;
+        } else if has_rune {
+            rune_budget = logs_room;
         }
-        fit_issue_body(body)
+
+        loop {
+            let mut bounded = context.clone();
+            if has_host {
+                bounded.log_tail = tail_text(&context.log_tail, host_budget);
+            }
+            let mut body = bug_report::markdown(&bounded, title, description, shots);
+            if let Some(crash) = crash {
+                body.push_str(&crash_sections(crash, summary_budget, rune_budget));
+            }
+            let over = body.chars().count().saturating_sub(ISSUE_BODY_MAX);
+            if over == 0 {
+                return body;
+            }
+            // A dynamic fence grows with backticks in the kept text and a tail prefix costs a
+            // few characters, so shrink the section with the most room and rebuild.
+            if rune_budget >= host_budget && rune_budget > 0 {
+                rune_budget = rune_budget.saturating_sub(over);
+            } else if host_budget > 0 {
+                host_budget = host_budget.saturating_sub(over);
+            } else if summary_budget > 0 {
+                summary_budget = summary_budget.saturating_sub(over);
+            } else {
+                return fit_issue_body(body);
+            }
+        }
     }
 
     /// A paste into the dialog. An image is staged. Text still goes into the field.

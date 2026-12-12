@@ -2,7 +2,7 @@ use client::http::HttpError;
 use serde_json::json;
 
 use crate::State;
-use crate::bug_report::{CRASH_KEY, Collect, KEY, Step};
+use crate::bug_report::{CRASH_KEY, Collect, KEY, Shot, Step};
 use crate::tests::{present, runtime_with};
 
 fn context() -> serde_json::Value {
@@ -208,6 +208,114 @@ fn a_huge_crash_and_log_stay_under_githubs_issue_body_limit() {
     );
     assert!(body.contains("Troupe closed unexpectedly"), "the crash keeps its head");
     assert!(body.contains("the last line"), "the log keeps its end");
+}
+
+/// A host diagnostics tail at the host's 64 KiB bound, with a recognisable newest line.
+fn full_host_tail() -> String {
+    let mut tail = String::new();
+    let mut i = 0;
+    while tail.len() < 64 * 1024 {
+        tail.push_str(&format!("host line {i}\n"));
+        i += 1;
+    }
+    tail.push_str("host tail last line\n");
+    tail
+}
+
+/// Every fenced block closes and every `<details>` has its `</details>`.
+fn assert_balanced(body: &str) {
+    let fences = body.lines().filter(|line| line.starts_with("```")).count();
+    assert_eq!(fences % 2, 0, "an unclosed fence:\n{body}");
+    assert_eq!(
+        body.matches("<details>").count(),
+        body.matches("</details>").count(),
+        "an unclosed <details>:\n{body}"
+    );
+}
+
+/// The host's own log tail is up to [`LOG_TAIL_BYTES`] (64 KiB), and the report's markdown
+/// includes it in full. With a crash attached that alone exhausted the issue-body room, so the
+/// old cut landed inside the host-log fence: the crash and Rune-log sections were lost and the
+/// fence and `<details>` left open. Every section now gets a budget, so a full host tail and a
+/// large crash and Rune log still keep the crash's first line, the screenshots note, and every
+/// closed fence.
+#[test]
+fn a_full_host_tail_keeps_the_crash_the_screenshots_note_and_closed_fences() {
+    let host_tail = full_host_tail();
+    assert!(host_tail.chars().count() >= 64 * 1024, "a full host tail");
+
+    let summary = format!("crash-first-line-marker\nMessage:\n{}\n", "c".repeat(80_000));
+    let mut log = String::new();
+    for i in 0..6000 {
+        log.push_str(&format!("rune line {i}\n"));
+    }
+    log.push_str("rune tail last line\n");
+
+    let mut s = State::default();
+    s.offer_crash(summary, Some(log));
+    s.report_crash();
+    s.bug.shots.push(Shot { name: "shot.png".into(), png: Vec::new() });
+    s.bug_report_fetched(
+        Step::Collect(1),
+        Ok(json!({
+            "appVersion": "0.8.0", "os": "linux", "arch": "x86_64", "channel": "release",
+            "runId": "r", "collectedAt": "now", "logAvailable": true, "logTruncated": true,
+            "logTail": host_tail,
+        })),
+    );
+    let body = s.bug_markdown().expect("the preview");
+    assert!(
+        body.chars().count() <= 65_536,
+        "the body is {} characters",
+        body.chars().count()
+    );
+    let crash_section = body
+        .split_once("### Crash report")
+        .expect("the crash section survives a full host tail")
+        .1;
+    assert!(
+        crash_section.contains("crash-first-line-marker"),
+        "the crash section keeps its first line:\n{crash_section}"
+    );
+    assert!(
+        body.contains("1 screenshot was captured"),
+        "the screenshots note is never cut:\n{body}"
+    );
+    assert!(body.contains("host tail last line"), "the host log keeps its newest line");
+    assert!(body.contains("rune tail last line"), "the Rune log keeps its newest line");
+    assert_balanced(&body);
+}
+
+/// A report without a crash but with a full host tail also stays within GitHub's limit: the
+/// screenshots note comes after the log block, so an end cut used to drop it and leave the
+/// fence open.
+#[test]
+fn a_normal_report_with_a_full_host_tail_keeps_the_screenshots_note() {
+    let host_tail = full_host_tail();
+
+    let mut s = State::default();
+    s.open_bug_report();
+    s.bug.shots.push(Shot { name: "shot.png".into(), png: Vec::new() });
+    s.bug_report_fetched(
+        Step::Collect(1),
+        Ok(json!({
+            "appVersion": "0.8.0", "os": "linux", "arch": "x86_64", "channel": "release",
+            "runId": "r", "collectedAt": "now", "logAvailable": true, "logTruncated": true,
+            "logTail": host_tail,
+        })),
+    );
+    let body = s.bug_markdown().expect("the preview");
+    assert!(
+        body.chars().count() <= 65_536,
+        "the body is {} characters",
+        body.chars().count()
+    );
+    assert!(
+        body.contains("1 screenshot was captured"),
+        "the screenshots note is never cut:\n{body}"
+    );
+    assert!(body.contains("host tail last line"), "the host log keeps its newest line");
+    assert_balanced(&body);
 }
 
 #[test]
