@@ -37,11 +37,10 @@ function serverSample(t: number, rss: number): ProcSample {
 }
 
 const steady = (endGrowth: number): RssPoint[] => {
-  const baseline = 100 * MB
   const samples: RssPoint[] = []
   for (let minute = 1; minute <= 180; minute++) {
-    const app = minute <= 60 ? baseline : baseline * (1 + endGrowth / 100)
-    samples.push({ minute, appBytes: app, serverBytes: 0 })
+    const scale = minute <= 60 ? 1 : 1 + endGrowth / 100
+    samples.push({ minute, appBytes: 100 * MB * scale, serverBytes: 50 * MB * scale })
   }
   return samples
 }
@@ -99,6 +98,17 @@ describe('mergeRssSamples', () => {
     expect(point.appBytes).toBe(0)
   })
 
+  it('reads a sample without the server role as a dead server, not as the agents left behind', () => {
+    const orphanedAgent: ProcSample = {
+      t: t0 + minute,
+      roles: { agent: { rss: 10 * MB, pss: 10 * MB, cpu: 0, count: 1 } },
+      total: { rss: 10 * MB, pss: 10 * MB, cpu: 0, count: 1 },
+      pids: {}
+    }
+    const [point] = mergeRssSamples([], [orphanedAgent], t0, minute)
+    expect(point.serverBytes).toBe(0)
+  })
+
   it('drops samples stamped before the start', () => {
     const points = mergeRssSamples(
       [appSample(t0 - 5_000, 100 * MB), appSample(t0 + minute, 101 * MB)],
@@ -145,7 +155,7 @@ describe('soakVerdict', () => {
     const samples: RssPoint[] = Array.from({ length: 10 }, (_, i) => ({
       minute: i + 1,
       appBytes: 100 * MB,
-      serverBytes: 0
+      serverBytes: 50 * MB
     }))
     const verdict = soakVerdict({ samples, durationMinutes: 10, workload })
     expect(verdict.pass).toBe(true)
@@ -182,14 +192,84 @@ describe('soakVerdict', () => {
     expect(failed.reasons.join(' ')).toContain('the soak failed')
   })
 
+  it('fails when troupe-server exited mid-run', () => {
+    const verdict = soakVerdict({
+      samples: steady(0),
+      durationMinutes: 180,
+      serverExit: 'with code 101',
+      workload
+    })
+    expect(verdict.pass).toBe(false)
+    expect(verdict.reasons).toContain('troupe-server exited with code 101')
+  })
+
+  it('fails a run whose server died even when the app alone stays inside the band', () => {
+    const t0 = 1_700_000_000_000
+    const appSamples: ProcSample[] = []
+    const serverSamples: ProcSample[] = []
+    for (let m = 1; m <= 180; m++) {
+      appSamples.push(appSample(t0 + m * 60_000, 1000 * MB))
+      serverSamples.push(
+        m < 100
+          ? serverSample(t0 + m * 60_000, 50 * MB)
+          : {
+              t: t0 + m * 60_000,
+              roles: {},
+              total: { rss: 0, pss: 0, cpu: 0, count: 0 },
+              pids: {}
+            }
+      )
+    }
+    const verdict = soakVerdict({
+      samples: mergeRssSamples(appSamples, serverSamples, t0, 60_000),
+      durationMinutes: 180,
+      workload
+    })
+    expect(verdict.pass).toBe(false)
+    expect(verdict.reasons).toContain('troupe-server is missing from the minute 100 sample')
+  })
+
+  it('fails when troupe-rune drops out of a sample after the baseline', () => {
+    const samples = steady(0).map((point) =>
+      point.minute === 120 ? { ...point, appBytes: 0 } : point
+    )
+    const verdict = soakVerdict({ samples, durationMinutes: 180, workload })
+    expect(verdict.pass).toBe(false)
+    expect(verdict.reasons).toEqual(['troupe-rune is missing from the minute 120 sample'])
+  })
+
+  it('fails when the chat stops streaming after the first turns, allowing one miss', () => {
+    const wedged = soakVerdict({
+      samples: steady(0),
+      durationMinutes: 180,
+      workload: { prompts: 90, streams: 1, terminal: true }
+    })
+    expect(wedged.pass).toBe(false)
+    expect(wedged.reasons).toEqual(['only 1 of 90 chat turns streamed (one miss allowed)'])
+
+    const oneMiss = soakVerdict({
+      samples: steady(0),
+      durationMinutes: 180,
+      workload: { prompts: 90, streams: 89, terminal: true }
+    })
+    expect(oneMiss.pass).toBe(true)
+
+    const twoMisses = soakVerdict({
+      samples: steady(0),
+      durationMinutes: 180,
+      workload: { prompts: 90, streams: 88, terminal: true }
+    })
+    expect(twoMisses.pass).toBe(false)
+  })
+
   it('fails when the workload never exercised the app', () => {
     const noStream = soakVerdict({
       samples: steady(0),
       durationMinutes: 180,
-      workload: { prompts: 2, streams: 0, terminal: true }
+      workload: { prompts: 1, streams: 0, terminal: true }
     })
     expect(noStream.pass).toBe(false)
-    expect(noStream.reasons.join(' ')).toContain('no chat turn streamed')
+    expect(noStream.reasons.join(' ')).toContain('only 0 of 1 chat turns streamed')
 
     const noTerminal = soakVerdict({
       samples: steady(0),
@@ -225,7 +305,7 @@ describe('soakVerdict', () => {
     const samples: RssPoint[] = [59, 60, 61].map((minute) => ({
       minute,
       appBytes: 100 * MB,
-      serverBytes: 0
+      serverBytes: 50 * MB
     }))
     const verdict = soakVerdict({ samples, durationMinutes: 180, workload })
     expect(verdict.pass).toBe(false)

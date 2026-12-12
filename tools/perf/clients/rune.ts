@@ -309,7 +309,14 @@ export async function launchRuneSoak(opts: RuneSoakLaunchOptions): Promise<RuneS
     // The child holds its own copy of the descriptor.
     closeSync(logFd)
   }
-  if (child.pid === undefined) throw new Error(`could not start ${opts.bin}`)
+  // A spawn failure (ENOENT, EACCES) arrives as an 'error' event on the next
+  // tick, and an unheard one would crash the runner before its cleanup.
+  const spawnError = new Promise<Error>((resolve) => child.once('error', resolve))
+  if (child.pid === undefined) {
+    const err = await spawnError
+    rmSync(sockDir, { recursive: true, force: true })
+    throw new Error(`could not start ${opts.bin}: ${err.message}`)
+  }
   const pid = child.pid
   let socket: Promise<RuneSocket> | null = null
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {

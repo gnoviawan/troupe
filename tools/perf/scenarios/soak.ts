@@ -116,9 +116,9 @@ export const soakScenario: ScenarioDef = {
 /** One sample of the two process footprints, in elapsed minutes. */
 export interface RssPoint {
   minute: number
-  /** RSS of the troupe-rune process tree. */
+  /** RSS of the troupe-rune process tree; 0 when the app was gone. */
   appBytes: number
-  /** RSS of the troupe-server process (its own binary, not its agents). */
+  /** RSS of the troupe-server process (its own binary, not its agents); 0 when it was gone. */
   serverBytes: number
 }
 
@@ -138,6 +138,8 @@ export interface SoakVerdictInput {
   thresholdPct?: number
   crashed?: boolean
   crashDetail?: string
+  /** How troupe-server exited before the run ended, e.g. `with code 101`; absent when it lived. */
+  serverExit?: string
   /** The handoff log line that shows a fallback; null when there was none. */
   handoffFallback?: string | null
   /** A setup failure that kept the run from measuring anything. */
@@ -193,12 +195,13 @@ export function baselineMinuteFor(durationMinutes: number): number {
 }
 
 const serverRss = (sample: ProcSample): number =>
-  sample.roles.server && sample.roles.server.count > 0 ? sample.roles.server.rss : sample.total.rss
+  sample.roles.server && sample.roles.server.count > 0 ? sample.roles.server.rss : 0
 
 /**
  * Merges the app's and the server's sampler series into one point per
- * interval bucket. A missing side in a bucket carries its previous value
- * forward, so an app sample never pairs with a phantom zero server reading.
+ * interval bucket. A bucket one sampler skipped carries that side's previous
+ * value forward. A sample taken after a process died reads 0, so the death
+ * stays visible to the verdict.
  */
 export function mergeRssSamples(
   appSamples: ProcSample[],
@@ -234,8 +237,9 @@ export function mergeRssSamples(
 
 /**
  * The pass rule: RSS at the end within `thresholdPct` (10%) of the baseline,
- * no crash, no handoff fallback, and a workload that actually streamed a
- * chat turn and started a terminal.
+ * both processes in every sample from the baseline on, no crash, no server
+ * exit, no handoff fallback, and a workload that kept streaming (every chat
+ * turn but one) and started a terminal.
  */
 export function soakVerdict(input: SoakVerdictInput): SoakVerdict {
   const thresholdPct = input.thresholdPct ?? 10
@@ -246,12 +250,14 @@ export function soakVerdict(input: SoakVerdictInput): SoakVerdict {
   if (input.crashed) {
     reasons.push(`the app crashed${input.crashDetail ? `: ${input.crashDetail}` : ''}`)
   }
+  if (input.serverExit) reasons.push(`troupe-server exited ${input.serverExit}`)
   if (input.handoffFallback) {
     reasons.push(`the handoff fell back to classic: ${input.handoffFallback}`)
   }
   if (input.workload) {
-    if (input.workload.streams < 1) {
-      reasons.push(`no chat turn streamed (${input.workload.prompts} prompts sent)`)
+    const { prompts, streams } = input.workload
+    if (streams < Math.max(1, prompts - 1)) {
+      reasons.push(`only ${streams} of ${prompts} chat turns streamed (one miss allowed)`)
     }
     if (!input.workload.terminal) {
       reasons.push('the terminal never started')
@@ -266,6 +272,13 @@ export function soakVerdict(input: SoakVerdictInput): SoakVerdict {
   } else {
     baseline = samples.find((sample) => sample.minute >= wanted) ?? samples[samples.length - 1]
     end = samples[samples.length - 1]
+    const from = baseline.minute
+    const noApp = samples.find((sample) => sample.minute >= from && sample.appBytes <= 0)
+    if (noApp) reasons.push(`troupe-rune is missing from the minute ${noApp.minute} sample`)
+    const noServer = samples.find((sample) => sample.minute >= from && sample.serverBytes <= 0)
+    if (noServer) {
+      reasons.push(`troupe-server is missing from the minute ${noServer.minute} sample`)
+    }
     const measured = end.minute - baseline.minute
     const needed = Math.max(1, wanted / 2)
     if (measured <= 0) {

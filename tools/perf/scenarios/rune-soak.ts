@@ -178,19 +178,24 @@ async function startXvfb(
     [display, '-screen', '0', `${width}x${height}x24`, '-nolisten', 'tcp'],
     { stdio: 'ignore' }
   )
-  await sleepMs(700)
+  const spawnError = new Promise<Error>((resolve) => child.once('error', resolve))
+  const err = await Promise.race([spawnError, sleepMs(700).then(() => null)])
+  if (err) throw new Error(`Xvfb could not start: ${err.message}`)
   if (child.exitCode !== null) {
     throw new Error(`Xvfb ${display} exited (is the display in use?)`)
   }
   return { stop: () => child.kill() }
 }
 
-const soakServerRole: RoleOf = (_pid, cmd) => {
-  if (cmd.includes('troupe-server')) return 'server'
-  if (cmd.includes('fake-agent')) return 'agent'
-  if (/(^|[/ ])-?(bash|zsh|sh|fish|nu)( |$)/.test(cmd)) return 'shell'
-  return 'other'
-}
+/** Roles in the server's tree: the server is its pid, so any binary name works. */
+const soakServerRole =
+  (serverPid: number): RoleOf =>
+  (pid, cmd) => {
+    if (pid === serverPid) return 'server'
+    if (cmd.includes('fake-agent')) return 'agent'
+    if (/(^|[/ ])-?(bash|zsh|sh|fish|nu)( |$)/.test(cmd)) return 'shell'
+    return 'other'
+  }
 
 /** Elements of the live window, or an empty list when the driver closed. */
 async function elements(socket: RuneSocket): Promise<RuneElement[]> {
@@ -337,6 +342,7 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
   let t0 = started
   let crashed = false
   let crashDetail: string | undefined
+  let serverExit: string | undefined
   let failure: string | undefined
   let handoffFallback: string | null = null
   let handoffLogPath: string | null = null
@@ -344,6 +350,25 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
   let points: RssPoint[] = []
   let serverProcs: Array<{ pid: number; role: string; cmd: string }> = []
   const intervalMs = opts.intervalSeconds * 1000
+
+  // The teardown runs once, from the finally below or from a signal, so an
+  // interrupted soak leaves no app, server, Xvfb or state dir behind.
+  let tearingDown: Promise<void> | null = null
+  const teardown = (): Promise<void> => {
+    tearingDown ??= (async () => {
+      await app?.close().catch(() => undefined)
+      await server?.stop().catch(() => undefined)
+      xvfb?.stop()
+      if (!opts.keepState) rmSync(stateDir, { recursive: true, force: true })
+    })()
+    return tearingDown
+  }
+  const onSignal = (signal: NodeJS.Signals) => {
+    console.error(`[soak] ${signal}: stopping troupe-rune, troupe-server and Xvfb`)
+    void teardown().finally(() => process.exit(signal === 'SIGINT' ? 130 : 143))
+  }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
 
   try {
     if (opts.xvfb) xvfb = await startXvfb(opts.display, opts.width, opts.height)
@@ -364,6 +389,9 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
     })
     const serverPid = server.pid
     if (serverPid === null) throw new Error('troupe-server has no pid to sample')
+    void server.exited.then(({ code, signal }) => {
+      if (!tearingDown) serverExit = signal ? `on ${signal}` : `with code ${code}`
+    })
 
     app = await launchRuneSoak({
       bin: opts.bin,
@@ -392,7 +420,7 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
 
     t0 = Date.now()
     appSampler = startProcSampler(app.pid, () => 'app', intervalMs)
-    serverSampler = startProcSampler(serverPid, soakServerRole, intervalMs)
+    serverSampler = startProcSampler(serverPid, soakServerRole(serverPid), intervalMs)
 
     // The first turn creates the chat tab; only then can the terminal open
     // without hiding the empty pane's launcher.
@@ -417,6 +445,7 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
     let nextWorkload = Date.now() + opts.workloadEverySeconds * 1000
     let nextHeartbeat = Date.now() + 60_000
     while (Date.now() < deadline) {
+      if (serverExit) break
       if (!app.alive()) {
         crashed = true
         crashDetail = 'the app process exited during the soak'
@@ -475,10 +504,9 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
     appSampler = null
     serverSampler = null
   } finally {
-    await app?.close().catch(() => undefined)
-    await server?.stop().catch(() => undefined)
-    xvfb?.stop()
-    if (!opts.keepState) rmSync(stateDir, { recursive: true, force: true })
+    await teardown()
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
   }
 
   // The fake agents and the terminal shells are the server's children; no
@@ -496,6 +524,7 @@ export async function runRuneSoak(opts: RuneSoakOptions): Promise<RuneSoakOutcom
     thresholdPct: opts.thresholdPct,
     crashed,
     crashDetail,
+    serverExit,
     handoffFallback,
     failure,
     workload
