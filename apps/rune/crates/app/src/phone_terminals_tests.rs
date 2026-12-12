@@ -370,6 +370,7 @@ fn the_drawer_git_history_button_opens_the_history_view_and_a_repeat_reuses_it()
         true
     });
     rt.frame(0.016);
+    let toasts_before = rt.state.toasts.visible().len();
     tap(&mut rt, "drawer-git-history");
     assert!(!rt.state.overlays.is_open(crate::DRAWER), "the drawer closes");
     assert!(rt.state.new_chat.quick.is_none(), "a quick chat would hide the tab");
@@ -380,7 +381,7 @@ fn the_drawer_git_history_button_opens_the_history_view_and_a_repeat_reuses_it()
     assert_eq!(active_tab_id(&rt.state).as_deref(), Some("git-history-/w/alpha"));
     let lines = shown_text(&rt);
     assert!(lines.iter().any(|line| line.contains("Loading history")), "the history view shows");
-    assert!(!lines.iter().any(|line| line == "Not in the Rune client yet"), "the button no longer toasts a placeholder");
+    assert_eq!(rt.state.toasts.visible().len(), toasts_before, "the button opens the history, not a toast");
 
     tap(&mut rt, "phone-menu");
     rt.frame(0.3);

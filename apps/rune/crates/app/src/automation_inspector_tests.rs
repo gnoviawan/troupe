@@ -37,7 +37,7 @@ fn transform_step_edits_adds_validates_and_removes_output_fields() {
     let mut rt = inspecting("shape");
     let painted = texts(&rt);
     assert!(
-        !painted.iter().any(|t| t.contains("Not in the Rune client yet") || t.contains("not in the Rune client yet")),
+        painted.iter().all(|t| !t.to_lowercase().contains("client yet")),
         "Transform inspector renders real field controls instead of placeholder copy: {painted:?}"
     );
     assert!(painted.iter().any(|t| t == "Fields"));

@@ -34,9 +34,9 @@ const QUICK: [&str; 10] = [
     "zoomReset",
 ];
 
-/// What a key or palette dispatch did: reached an action, or fell through to the placeholder
-/// toast. The handler-coverage test in `handlers_tests.rs` reads it, and L2 units remove every
-/// `Unhandled` id from its allowlist.
+/// What a key or palette dispatch did: reached an action, or fell through with a warning in the
+/// log and nothing on screen. The handler-coverage test in `handlers_tests.rs` asserts every
+/// keymap id and palette row is `Handled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dispatch {
     Handled,
@@ -232,17 +232,17 @@ impl State {
         shortcuts::step(&mut self.shortcuts, Event::SetShortcuts(merged));
     }
 
-    /// Runs one shortcut's action. Actions whose screens port in later units say so.
+    /// Runs one shortcut's action; an id with no handler logs a warning and reports `Unhandled`.
     pub fn fire(&mut self, id: &str, tx: &mut Tx) -> Dispatch {
         use model::shell_layout::Event as Layout;
-        let Some(known) = shortcuts::defaults(self.shortcuts.platform)
+        if !shortcuts::defaults(self.shortcuts.platform)
             .0
             .into_iter()
-            .find(|(slot, _)| slot == id)
-        else {
+            .any(|(slot, _)| slot == id)
+        {
+            log::warn!("[keys] shortcut {id} is not in the keymap");
             return Dispatch::Unhandled;
-        };
-        let label = known.1.label;
+        }
         log::info!("[keys] shortcut {id}");
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
@@ -292,7 +292,7 @@ impl State {
             "worktreeSwitchRoot" | "worktreeSwitchNext" | "worktreeSwitchPrev" => self.worktree_switch_shortcut(id),
             _ => {
                 let _ = tx;
-                self.toast_later(&label);
+                log::warn!("[keys] shortcut {id} has no handler");
                 return Dispatch::Unhandled;
             }
         }

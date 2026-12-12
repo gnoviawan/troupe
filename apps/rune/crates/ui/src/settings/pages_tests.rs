@@ -19,12 +19,12 @@ fn listed(pages: &[Page]) -> Vec<String> {
 }
 
 #[test]
-fn every_app_page_has_a_view_or_a_later_owner() {
+fn every_app_page_is_listed() {
     assert_eq!(listed(&APP_PAGES), ids_in("app-preferences/categories.tsx"));
 }
 
 #[test]
-fn every_project_page_has_a_view_or_a_later_owner() {
+fn every_project_page_is_listed() {
     assert_eq!(listed(&PROJECT_PAGES), ids_in("project-settings/categories.tsx"));
 }
 

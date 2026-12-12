@@ -94,7 +94,7 @@ fn report_a_bug_in_about_opens_the_report_dialog() {
     assert_eq!(label_of(&rt, "report-bug-button").as_deref(), Some("Report a bug"));
     tap(&mut rt, "report-bug-button");
     assert!(rt.state.overlays.is_open(crate::bug_report::KEY), "the real dialog, not a stub toast");
-    assert!(!rt.state.toasts.visible().iter().any(|t| t.description.as_deref() == Some("Not in the Rune client yet")));
+    assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "Report a bug"), "no toast stands in for the dialog");
 }
 
 #[test]

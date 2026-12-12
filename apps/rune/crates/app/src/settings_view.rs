@@ -458,11 +458,6 @@ fn page_body(s: &State, t: &'static Tokens, w: Window, phone: bool, window_w: f3
         ui::settings::marking(s.settings_target(), || match page.owner {
             Owner::Here if w == Window::Project => crate::project_settings_view::page(s, t, page.id, phone, layer),
             Owner::Here => crate::settings_pages::page(s, t, page.id, phone, layer),
-            Owner::Later(unit) => vec![ui::settings::notice(
-                t,
-                "later",
-                &format!("This page is not in the Rune client yet; {unit} ports it. Open it in the web client meanwhile."),
-            )],
         })
     });
     let gap = if width >= ui::settings::SPLIT_FROM { 24.0 } else { 32.0 };

@@ -1,7 +1,6 @@
 //! Handler coverage: every id the keyboard can fire and every row the command palette can show
-//! must reach a real action instead of the "Not in the Rune client yet" placeholder toast. A new
-//! id that falls through fails these tests until it gets a handler or an entry in `UNHANDLED`
-//! with the React behavior it still needs. The L2 units empty that list; L4 deletes the toast.
+//! reaches a real action. An id with no handler only logs a warning and reports `Unhandled`; it
+//! never puts a placeholder toast on screen, and the old placeholder copy cannot come back.
 
 use model::shortcuts;
 use rune::Tx;
@@ -9,42 +8,11 @@ use rune::Tx;
 use crate::keys::{self, Dispatch};
 use crate::tests::loaded;
 
-/// Ids that still end in the placeholder toast, with the React behavior each must reach. Empty
-/// today: #2553 gave every shortcut and palette row an action. Keep the list exact, so a stale
-/// entry fails and a newly unhandled id has to be named here.
-const UNHANDLED: &[(&str, &str)] = &[];
-
-/// The ids a dispatch left unhandled, in discovery order.
+/// The ids a dispatch left unhandled, sorted.
 fn dispatch_unhandled(ids: &[String], mut run: impl FnMut(&str) -> Dispatch) -> Vec<String> {
-    let mut unhandled = Vec::new();
-    for id in ids {
-        if run(id) == Dispatch::Unhandled {
-            unhandled.push(id.clone());
-        }
-    }
-    unhandled
-}
-
-/// The allowlisted ids, sorted, with their reasons checked so an entry cannot be added silently.
-fn allowed() -> Vec<String> {
-    let mut ids = Vec::with_capacity(UNHANDLED.len());
-    for (id, reason) in UNHANDLED {
-        assert!(!reason.is_empty(), "{id} needs a one-line reason");
-        ids.push((*id).to_owned());
-    }
-    ids.sort_unstable();
-    ids
-}
-
-fn assert_all_handled(area: &str, ids: &[String], mut run: impl FnMut(&str) -> Dispatch) {
-    let mut unhandled = dispatch_unhandled(ids, &mut run);
+    let mut unhandled: Vec<String> = ids.iter().filter(|id| run(id) == Dispatch::Unhandled).cloned().collect();
     unhandled.sort_unstable();
-    assert_eq!(
-        unhandled,
-        allowed(),
-        "{area}: these ids still fall through to the placeholder toast; give each a handler or \
-         list it in UNHANDLED with the React action it needs"
-    );
+    unhandled
 }
 
 /// Every binding in the keymap, desktop and web (`shortcuts::defaults`).
@@ -55,11 +23,15 @@ fn every_shortcut_id_has_a_handler() {
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    assert_eq!(ids.len(), 25, "the keymap's default shortcuts");
-    assert_all_handled("shortcuts", &ids, |id| {
+    assert!(
+        ids.iter().any(|id| id == "settings") && ids.iter().any(|id| id == "zoomIn"),
+        "the keymap was walked: {ids:?}"
+    );
+    let unhandled = dispatch_unhandled(&ids, |id| {
         let mut state = loaded();
         state.fire(id, &mut Tx::default())
     });
+    assert_eq!(unhandled, Vec::<String>::new(), "shortcut ids without a handler");
 }
 
 /// Every row the palette builds for the desktop shell and for the phone shell.
@@ -78,8 +50,62 @@ fn every_palette_row_id_has_a_handler() {
         ids.iter().any(|id| id == "new-terminal") && ids.iter().any(|id| id == "new-project"),
         "both shells' rows were walked"
     );
-    assert_all_handled("palette", &ids, |id| {
+    let unhandled = dispatch_unhandled(&ids, |id| {
         let mut state = loaded();
         state.run_command(id)
     });
+    assert_eq!(unhandled, Vec::<String>::new(), "palette row ids without a handler");
+}
+
+/// An unknown shortcut id falls through quietly: `Unhandled`, and no toast.
+#[test]
+fn an_unknown_shortcut_is_unhandled_without_a_toast() {
+    let mut state = loaded();
+    let before = state.toasts.visible().len();
+    assert_eq!(state.fire("noSuchShortcut", &mut Tx::default()), Dispatch::Unhandled);
+    assert_eq!(state.toasts.visible().len(), before, "no toast for an unhandled shortcut");
+}
+
+/// An unknown palette command falls through quietly: `Unhandled`, and no toast.
+#[test]
+fn an_unknown_palette_command_is_unhandled_without_a_toast() {
+    let mut state = loaded();
+    let before = state.toasts.visible().len();
+    assert_eq!(state.run_command("no-such-command"), Dispatch::Unhandled);
+    assert_eq!(state.toasts.visible().len(), before, "no toast for an unhandled command");
+}
+
+/// Every `.rs` file under `dir`, recursively.
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The placeholder copy is gone from every Rune crate's sources and must not come back: a
+/// missing action gets a handler, not a "not yet" toast or page.
+#[test]
+fn no_rune_source_says_not_in_the_rune_client_yet() {
+    // Built from parts so this file does not match itself.
+    let needle = ["not in the rune", " client yet"].concat();
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_files(&crates, &mut files);
+    assert!(
+        files.iter().any(|f| f.ends_with("app/src/keys.rs")),
+        "the walk reached the app crate's sources"
+    );
+    let hits: Vec<String> = files
+        .iter()
+        .filter(|f| !f.components().any(|c| c.as_os_str() == "target"))
+        .filter(|f| std::fs::read_to_string(f).is_ok_and(|text| text.to_lowercase().contains(&needle)))
+        .map(|f| f.display().to_string())
+        .collect();
+    assert_eq!(hits, Vec::<String>::new(), "placeholder copy came back");
 }
