@@ -88,7 +88,7 @@ async function readyToast() {
     timeout: RUNE_READY_POLL_MS * 4
   })
   return success.mock.calls[0][1] as {
-    action: { onClick: () => void }
+    action: { onClick: (event?: { preventDefault: () => void }) => void }
     cancel: { onClick: () => void }
   }
 }
@@ -230,12 +230,16 @@ describe('useRuneReadyToast', () => {
     confirmRuneSwitch.mockResolvedValue(false)
 
     const options = await readyToast()
+    const preventDefault = vi.fn()
     act(() => {
-      options.action.onClick()
+      options.action.onClick({ preventDefault })
     })
     await waitFor(() => expect(confirmRuneSwitch).toHaveBeenCalled())
     await settle()
 
+    // Sonner would dismiss on the action click; the toast must stay reachable.
+    expect(preventDefault).toHaveBeenCalled()
+    expect(dismiss).not.toHaveBeenCalled()
     expect(invoke).not.toHaveBeenCalledWith('rune_handoff_restart')
   }, 5000)
 

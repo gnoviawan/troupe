@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { type MouseEvent, useEffect } from 'react'
 import { toast } from 'sonner'
 import { confirmRuneSwitch, hasRunningWork } from '@/lib/confirm-rune-switch'
 import { invoke } from '@/lib/tauri-core'
@@ -91,7 +91,9 @@ export function showRuneProgressToast(progress: InstallProgress | null): void {
  * "Rune is ready": restart now, or keep working and let the next start hand
  * off. The download never restarts the app on its own.
  */
-export function showRuneReadyToast(onRestart: () => void): void {
+export function showRuneReadyToast(
+  onRestart: (event?: MouseEvent<HTMLButtonElement>) => void
+): void {
   toast.success('Rune is ready', {
     id: RUNE_READY_TOAST_ID,
     description:
@@ -100,7 +102,7 @@ export function showRuneReadyToast(onRestart: () => void): void {
     classNames: RUNE_TOAST_TWO_BUTTON_CLASS_NAMES,
     action: {
       label: 'Restart into Rune',
-      onClick: onRestart
+      onClick: (event) => onRestart(event)
     },
     cancel: {
       label: 'Later',
@@ -136,9 +138,12 @@ export function useRuneReadyToast(): void {
     let statusErrors = 0
     let timer: ReturnType<typeof setTimeout> | null = null
 
-    const restart = async (): Promise<void> => {
+    const restart = async (event?: MouseEvent<HTMLButtonElement>): Promise<void> => {
       // Every other quit-to-restart path warns before it closes running work.
       if (hasRunningWork()) {
+        // Sonner closes a toast after an action click; keep it up while the
+        // confirm is open so declining leaves Restart into Rune reachable.
+        event?.preventDefault()
         const confirmed = await confirmRuneSwitch({
           title: 'Restart into Rune',
           okLabel: 'Restart into Rune'
