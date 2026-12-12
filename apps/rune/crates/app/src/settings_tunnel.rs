@@ -230,7 +230,7 @@ pub(crate) fn view(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if !s.remote_policy_message().is_empty() { body = body.child(words(s.remote_policy_message().into())); }
     if state.loading { body = body.child(words("Loading tunnel address".into())); }
     if state.running { body = body.child(words("Turn remote access off to change the address.".into())); }
-    let select = crate::settings_pages::select(s, t, layer, ("tunnel-mode", "Tunnel address"), &state.options(), Some(state.mode), |s, i| {
+    let select = crate::settings_pages::select(s, t, phone, layer, ("tunnel-mode", "Tunnel address"), &state.options(), Some(state.mode), |s, i| {
         if s.tunnel_allowed() && !s.about.tunnel.running && !s.about.tunnel.busy && !s.about.tunnel.loading && !s.about.tunnel.load_failed { s.about.tunnel.dirty = true; s.about.tunnel.mode = i; s.about.tunnel.error = None; s.about.tunnel.success = false; }
     }).disabled(disabled);
     body = body.child(select);

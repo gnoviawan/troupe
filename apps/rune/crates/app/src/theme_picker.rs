@@ -108,7 +108,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(
-                    text("Color Themes")
+                    text("Color themes")
                         .font(sans(14.0, 500.0, 14.0))
                         .color(c.foreground)
                         .role("heading"),

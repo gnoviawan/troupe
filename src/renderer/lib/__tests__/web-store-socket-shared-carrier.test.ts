@@ -35,7 +35,7 @@ import { __resetActiveHostRouteForTesting, setActiveHostBaseUrl } from '../activ
 import { __resetActiveRemoteRouteForTesting, setActiveRemoteRoute } from '../active-remote-route'
 import { setActiveHostId } from '../host-context'
 import { logFrontendError } from '../log-api'
-import { WebStoreSocket } from '../web-store-socket'
+import { __resetStoreCarrierVerdictForTesting, WebStoreSocket } from '../web-store-socket'
 
 const socketCtor = vi.fn()
 
@@ -44,6 +44,7 @@ describe('WebStoreSocket shared ACP carrier', () => {
     hosted.value = false
     hosted.sequence = []
     __resetActiveRemoteRouteForTesting()
+    __resetStoreCarrierVerdictForTesting()
     transport.connect.mockClear()
     transport.callHostWs.mockClear()
     transport.getAuthenticatedDeviceId.mockReturnValue('server-device')

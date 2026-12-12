@@ -343,7 +343,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                         .items_center()
                         .child(icon(keyboard, 15.0).color(c.foreground).a11y_hidden())
                         .child(
-                            text("Shortcut Menu")
+                            text("Shortcut menu")
                                 .font(sans(14.0, 600.0, 20.0))
                                 .color(c.foreground)
                                 .role("heading"),
@@ -387,33 +387,44 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
             (true, None) => String::new(),
             _ => format_key_for_display(sc.active_key(), platform),
         };
+        // A shortcut with no binding shows "Not set" as plain text, not an empty keycap.
+        let unbound = shown.is_empty() && !recording;
         let mut cell = row()
             .key(format!("record-{id}"))
             .role("button")
             .label(format!("Record {} shortcut", sc.label))
-            .min_w(88.0)
             .min_h(26.0)
-            .px(8.0)
+            .px(if unbound { 2.0 } else { 8.0 })
             .py(4.0)
             .justify_center()
             .items_center()
-            .radius(6.0)
-            .border(
-                1.0,
-                if conflict.is_some() {
-                    c.destructive
-                } else if recording {
-                    c.primary
+            .radius(6.0);
+        if !unbound {
+            cell = cell
+                .min_w(88.0)
+                .border(
+                    1.0,
+                    if conflict.is_some() {
+                        c.destructive
+                    } else if recording {
+                        c.primary
+                    } else {
+                        c.border
+                    },
+                )
+                .fill(if recording {
+                    c.primary.alpha(0.1)
                 } else {
-                    c.border
-                },
+                    c.secondary.alpha(0.5)
+                });
+        }
+        cell = if unbound {
+            cell.child(
+                text("Not set")
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(c.muted_foreground),
             )
-            .fill(if recording {
-                c.primary.alpha(0.1)
-            } else {
-                c.secondary.alpha(0.5)
-            });
-        cell = if recording && conflict.is_none() {
+        } else if recording && conflict.is_none() {
             cell.child(
                 text("Press keys…")
                     .font(sans(12.0, 400.0, 16.0))
@@ -497,7 +508,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
     let card = col()
         .key("shortcut-menu-panel")
         .role("dialog")
-        .label("Shortcut Menu")
+        .label("Shortcut menu")
         .w_full()
         .max_w(512.0)
         .radius(8.0)

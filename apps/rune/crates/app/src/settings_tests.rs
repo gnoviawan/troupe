@@ -453,3 +453,58 @@ fn the_time_limits_are_read_only_and_set_on_the_server() {
         assert!(!shows(&rt, gone), "no editable row for {gone}");
     }
 }
+
+/// #2525 item 12: React disables Reset at 100% (`disabled={value === resetValue}`), keeps the
+/// Auto save select at `text-xs` (12 px) and rings the chosen default-colour swatch.
+#[test]
+fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_save_select() {
+    let mut rt = desktop();
+    open(&mut rt);
+    // Let the settings page's open fade finish: `ElementInfo::opacity` includes ancestors.
+    for _ in 0..30 {
+        rt.frame(1.0 / 30.0);
+    }
+    let reset = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
+        .expect("the Reset button is drawn");
+    assert!(!reset.focusable, "Reset is inert at 100%");
+    assert!((reset.opacity - 0.4).abs() < 0.01, "and dimmed: {}", reset.opacity);
+    tap(&mut rt, "ui-zoom-inc");
+    let reset = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
+        .expect("the Reset button still draws");
+    assert!(reset.focusable, "a changed zoom enables Reset");
+    tap(&mut rt, "ui-zoom-dec");
+    let reset = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("ui-zoom-reset"))
+        .expect("the Reset button still draws");
+    assert!(!reset.focusable, "back at 100%, Reset is inert again");
+
+    let trigger = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("select-editor-auto-save-trigger"))
+        .expect("the Auto save select trigger is drawn");
+    let value = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.path.starts_with(&trigger.path) && e.text.is_some())
+        .expect("the select trigger shows its value");
+    assert_eq!(value.text_style.expect("text style").size, 12.0);
+
+    let t = theme::tokens("termul", true);
+    let ring = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("swatch-ring-blue"))
+        .expect("the chosen swatch's ring is drawn");
+    assert_eq!(ring.rect[2], 32.0, "a 2 px offset plus a 2 px ring around 24: {:?}", ring.rect);
+    assert_eq!(ring.fill, t.colors.card, "the ring's offset reads as the card");
+    assert_eq!(ring.border_color, Some(t.colors.project_blue), "the ring is the swatch's colour");
+}

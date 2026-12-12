@@ -707,6 +707,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         );
     }
     let mut dialog = Dialog::new(KEY, "Report a bug")
+        .title_icon(icon(glyph("Bug"), 16.0).key("bug-title-icon").color(c.muted_foreground).a11y_hidden())
         .description("Describe what went wrong. The preview below is the exact markdown sent to GitHub — nothing is filed silently.")
         .width(560.0)
         .child(body);

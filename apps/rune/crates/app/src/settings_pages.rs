@@ -3,7 +3,7 @@
 //! `settings/app` through `model::settings`, as `useUpdateAppSetting` does.
 
 use model::settings::{Event, IdleNote, project};
-use rune::{El, col, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::Select;
@@ -27,7 +27,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         crate::settings_troupe_connect::PAGE => crate::settings_troupe_connect::page(s, t, phone),
         model::settings::troupe_mcp::PAGE => crate::settings_troupe_mcp::page(s, t),
         "preferences" => preferences(s, t, phone, layer),
-        "terminal" => terminal(s, t, layer),
+        "terminal" => terminal(s, t, phone, layer),
         "ai-agents" => agents(s, t, phone, layer),
         "shortcuts" => settings_shortcuts::shortcuts(s, t, phone),
         "experimental" => vec![crate::client_switch::experimental_page(t)],
@@ -40,6 +40,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
 pub(crate) fn select(
     s: &State,
     t: &'static Tokens,
+    phone: bool,
     layer: &mut Vec<El>,
     (id, label): (&'static str, &str),
     options: &[&str],
@@ -50,6 +51,8 @@ pub(crate) fn select(
         .value(value)
         .label(label)
         .width(240.0)
+        .text_size(12.0)
+        .touch(phone)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {
@@ -63,6 +66,7 @@ pub(crate) fn select(
 pub(crate) fn select_raw(
     s: &State,
     t: &'static Tokens,
+    phone: bool,
     layer: &mut Vec<El>,
     id: &'static str,
     label: &str,
@@ -74,6 +78,8 @@ pub(crate) fn select_raw(
         .value(value)
         .label(label)
         .width(180.0)
+        .text_size(12.0)
+        .touch(phone)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {
@@ -124,6 +130,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             increment: "Increase interface zoom",
             at_min: zoom <= 0.5,
             at_max: zoom >= 3.0,
+            at_reset: (zoom * 100.0).round() == 100.0,
             reset: Some("Reset to 100%"),
         },
         |key, e| {
@@ -241,6 +248,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
                 Some(select(
                     s,
                     t,
+                    phone,
                     layer,
                     ("editor-auto-save", "Auto save"),
                     &[
@@ -265,7 +273,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
             )],
         )],
     );
-    let links = links_group(s, t, layer);
+    let links = links_group(s, t, phone, layer);
     let colours = swatches(
         t,
         "Default project color",
@@ -299,7 +307,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
 }
 
 /// `LinksGroup`. The Troupe browser is the desktop app's, so the web client has no row.
-fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+fn links_group(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Option<El> {
     if crate::settings_about::is_web(s) {
         return None;
     }
@@ -313,6 +321,7 @@ fn links_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El>
     let control = select(
         s,
         t,
+        phone,
         layer,
         ("link-open-mode", "Open links in"),
         &["Default browser", "Troupe browser"],
@@ -370,6 +379,7 @@ pub(crate) fn swatches(
         .items_center();
     for colour in COLOURS {
         let name = format!("{}{}", colour[..1].to_uppercase(), &colour[1..]);
+        let ink = ui::shell::project_color(t, colour);
         let mut dot = row()
             .key("dot")
             .w(24.0)
@@ -377,26 +387,40 @@ pub(crate) fn swatches(
             .radius(12.0)
             .items_center()
             .justify_center()
-            .fill(ui::shell::project_color(t, colour));
+            .fill(ink);
         if colour == chosen {
             dot = dot.child(icon(check, 12.0).color(t.colors.background).a11y_hidden());
         }
         let hit = if coarse { 44.0 } else { 24.0 };
-        group = group.child(
-            row()
-                .key(format!("swatch-{colour}"))
-                .role("radio")
-                .label(name)
-                .checked(colour == chosen)
-                .w(hit)
-                .h(hit)
-                .radius(hit / 2.0)
-                .items_center()
-                .justify_center()
-                .focusable(true)
-                .on_press(move |s: &mut State| pick(s, colour))
-                .child(dot),
-        );
+        let mut cell = row()
+            .key(format!("swatch-{colour}"))
+            .role("radio")
+            .label(name)
+            .checked(colour == chosen)
+            .w(hit)
+            .h(hit)
+            .radius(hit / 2.0)
+            .items_center()
+            .justify_center()
+            .focusable(true)
+            .on_press(move |s: &mut State| pick(s, colour));
+        if colour == chosen {
+            // `data-[state=checked]:ring-2 ring-current ring-offset-2 ring-offset-card`: a 2 px
+            // card-coloured gap, then a 2 px ring in the swatch's colour, drawn outside the
+            // 24 px dot so the swatch's box does not grow.
+            let offset = (hit - 32.0) / 2.0;
+            cell = cell.child(
+                el()
+                    .key(format!("swatch-ring-{colour}"))
+                    .absolute(offset, offset)
+                    .size(32.0, 32.0)
+                    .radius(16.0)
+                    .fill(t.colors.card)
+                    .border(2.0, ink)
+                    .a11y_hidden(),
+            );
+        }
+        group = group.child(cell.child(dot));
     }
     group
 }
@@ -483,7 +507,7 @@ pub(crate) fn disclosure(
     )
 }
 
-fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
+fn terminal(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
     let size = number(s, "terminalFontSize").unwrap_or(14.0);
     let font = stepper(
@@ -496,6 +520,7 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
             increment: "Increase font size",
             at_min: size <= 10.0,
             at_max: size >= 24.0,
+            at_reset: false,
             reset: None,
         },
         |key, e| {
@@ -571,6 +596,7 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                     Some(select(
                         s,
                         t,
+                        phone,
                         layer,
                         ("default-shell", "Default shell"),
                         &labels,
@@ -645,6 +671,7 @@ fn terminal(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
                 Some(select(
                     s,
                     t,
+                    phone,
                     layer,
                     ("terminal-scrollback", "Scrollback"),
                     &BUFFERS.map(|(_, l)| l),
@@ -727,6 +754,7 @@ fn agents(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Ve
     let idle_select = select(
         s,
         t,
+        phone,
         layer,
         ("agent-idle-window", "Close idle chats after"),
         &IDLE.map(|(_, l)| l),

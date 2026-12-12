@@ -604,9 +604,9 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let id = project.id.clone();
         ConfirmDialog::new(
             DELETE_PROJECT,
-            "Delete Project",
+            "Delete project",
             format!(
-                "Are you sure you want to delete \"{}\"? This action cannot be undone.",
+                "Delete \"{}\"? This action cannot be undone.",
                 project.name
             ),
         )
@@ -628,17 +628,17 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     if let Some((group, all)) = group.filter(|_| s.overlays.is_open(DELETE_GROUP)) {
         let message = if all {
             format!(
-                "Are you sure you want to delete the group folder \"{}\" and all projects inside it? This action cannot be undone.",
+                "Delete the group folder \"{}\" and all projects inside it? This action cannot be undone.",
                 group.name
             )
         } else {
             format!(
-                "Are you sure you want to delete the group folder \"{}\"? Projects inside this group will be moved to the root folder list.",
+                "Delete the group folder \"{}\"? Projects inside this group will be moved to the root folder list.",
                 group.name
             )
         };
         let id = group.id.clone();
-        ConfirmDialog::new(DELETE_GROUP, "Delete Group Folder", message)
+        ConfirmDialog::new(DELETE_GROUP, "Delete group folder", message)
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .open(true)

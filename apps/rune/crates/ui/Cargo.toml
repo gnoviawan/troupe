@@ -12,7 +12,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 model = { path = "../model" }
 troupe-term = { path = "../term" }
 troupe-editor = { path = "../editor" }
-rune-kit = { workspace = true, features = ["markdown", "mermaid"] }
+rune-kit = { workspace = true, features = ["markdown", "mermaid", "syntax"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 roxmltree = "0.20"

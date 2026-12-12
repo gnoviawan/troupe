@@ -11,7 +11,7 @@ export const CHROME: Surface[] = [
     source: { overlay: ['components/ThemePicker.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-picker', [click(label('Color themes'))], see('Color Themes', 'Catppuccin Light'))
+      step('b-picker', [click(label('Color themes'))], see('Color themes', 'Catppuccin Light'))
     ]
   },
   {
@@ -24,7 +24,7 @@ export const CHROME: Surface[] = [
       step(
         'b-menu',
         [click(label('Open keyboard shortcuts menu'))],
-        see('Shortcut Menu', 'Command palette')
+        see('Shortcut menu', 'Command palette')
       )
     ]
   },

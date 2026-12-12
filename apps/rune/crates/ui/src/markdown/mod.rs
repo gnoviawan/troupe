@@ -45,6 +45,8 @@ mod segments_tests;
 #[cfg(test)]
 mod table_tests;
 #[cfg(test)]
+mod task_tests;
+#[cfg(test)]
 mod links_utf8_tests;
 
 use std::rc::Rc;

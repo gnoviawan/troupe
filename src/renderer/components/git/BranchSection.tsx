@@ -120,7 +120,7 @@ export function BranchSection({
 }
 
 /**
- * "Create New Branch" dialog. Rendered at the panel root (not inside the
+ * "Create new branch" dialog. Rendered at the panel root (not inside the
  * branch dropdown) so it stays mounted across the mobile file-list/diff-view
  * swap.
  */
@@ -145,7 +145,7 @@ export function CreateBranchDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Create New Branch</DialogTitle>
+          <DialogTitle>Create new branch</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2 text-xs">
           <div className="space-y-1">
@@ -169,7 +169,7 @@ export function CreateBranchDialog({
             onClick={onCreate}
             disabled={!branchName.trim() || isMutating || isGenerating}
           >
-            Create &amp; Switch
+            Create and switch
           </Button>
         </DialogFooter>
       </DialogContent>

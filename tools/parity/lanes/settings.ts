@@ -173,7 +173,7 @@ async function run(client: Client, world: World): Promise<{ seen: string[]; stat
   await client.page.keyboard.press('Escape')
   await settle(400)
   await act('shortcut menu', () => client.click('Open keyboard shortcuts menu'))
-  await step('shortcut-menu', () => client.sees('Shortcut Menu', 5_000))
+  await step('shortcut-menu', () => client.sees('Shortcut menu', 5_000))
   await client.page.keyboard.press('Escape')
   await settle(400)
   // Zoom last: the Rune mirror keeps its unzoomed boxes, so a press after a zoom misses.

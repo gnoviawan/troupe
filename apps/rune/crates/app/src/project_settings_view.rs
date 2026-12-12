@@ -94,7 +94,7 @@ fn shell(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec
     let options = project::shell_options(&value, s.shells(), "App default");
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
     let chosen = options.iter().position(|o| o.value == value);
-    let select = crate::settings_pages::select(s, t, layer, ("project-default-shell", "Shell"), &labels, chosen, |s, i| {
+    let select = crate::settings_pages::select(s, t, phone, layer, ("project-default-shell", "Shell"), &labels, chosen, |s, i| {
         let value = project::shell_value(&s.project_ui.shell, s.shells());
         let options = project::shell_options(&value, s.shells(), "App default");
         if let Some(picked) = options.get(i) {

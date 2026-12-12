@@ -88,7 +88,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .w_full()
         .gap(8.0)
         .child(
-            field(t, &r.project_path, "No directory selected", "Root Directory", phone)
+            field(t, &r.project_path, "No directory selected", "Root directory", phone)
                 .key("project-path")
                 .grow(1.0)
                 .min_w(0.0)
@@ -97,7 +97,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
                 .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project()),
         )
         .child(browse);
-    let name = field(t, &r.project_name, "My Project", "Project Name", phone)
+    let name = field(t, &r.project_name, "My project", "Project name", phone)
         .key("project-name")
         .on_edit_menu(|s: &mut State| &mut s.rail.project_name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project());
@@ -119,11 +119,11 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .child(text("Advanced options").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
         .on_press(|s: &mut State| s.new_project.advanced = !s.new_project.advanced);
     let mut pops = Vec::new();
-    let mut modal = Modal::new(NEW_PROJECT, "Create New Project")
+    let mut modal = Modal::new(NEW_PROJECT, "Create new project")
         .width(520.0)
         .max_height(window_h)
-        .child(col().w_full().child(caption(t, "Root Directory")).child(path))
-        .child(col().w_full().child(caption(t, "Project Name")).child(name).children(warning))
+        .child(col().w_full().child(caption(t, "Root directory")).child(path))
+        .child(col().w_full().child(caption(t, "Project name")).child(name).children(warning))
         .child(advanced);
     if ui.advanced {
         modal = modal.child(advanced_options(s, t, phone, &mut pops));
@@ -158,7 +158,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
     let labels: Vec<&str> = templates.iter().map(|tpl| tpl.name.as_str()).collect();
     let template = &templates[chosen];
     let full = |e: El| if phone { e.w_full().h(44.0) } else { e.w_full() };
-    let select = full(crate::settings_pages::select(s, t, pops, ("new-project-template", "Project Template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
+    let select = full(crate::settings_pages::select(s, t, phone, pops, ("new-project-template", "Project Template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
     let small = |label: String| text(label).font(sans(12.0, 400.0, 16.5)).color(c.muted_foreground).wrap().w_full();
     let mut template_block = col().key("template").w_full().child(caption(t, "Project Template")).child(select).child(small(template.description.clone()).key("template-description").mt(4.0));
     if let Some(vars) = template.env_vars.as_ref().filter(|v| !v.is_empty()) {
@@ -203,7 +203,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
             } else {
                 (shells.iter().map(|sh| if sh.display_name.is_empty() { sh.name.as_str() } else { sh.display_name.as_str() }).collect(), shells.iter().position(|sh| sh.name == current))
             };
-            let select = crate::settings_pages::select(s, t, pops, ("new-project-shell", "Default Terminal"), &labels, chosen, |s, i| {
+            let select = crate::settings_pages::select(s, t, phone, pops, ("new-project-shell", "Default Terminal"), &labels, chosen, |s, i| {
                 if let Some(shell) = s.shells().get(i) {
                     s.new_project.shell = Some(shell.name.clone());
                 }

@@ -64,7 +64,11 @@ export const GIT: Surface[] = [
       DASHBOARD,
       CHANGES,
       step('c-menu', [branchMenu], see('Create new branch...')),
-      step('d-dialog', [click(txt('Create new branch...'))], see('Create New Branch'))
+      step(
+        'd-dialog',
+        [click(txt('Create new branch...'))],
+        see('Create new branch', 'Branch name')
+      )
     ]
   },
   {

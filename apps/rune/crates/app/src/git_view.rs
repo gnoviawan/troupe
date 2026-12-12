@@ -557,13 +557,13 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .on_edit_menu(|s: &mut State| &mut s.git.new_branch)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_create_branch());
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-branch-cancel").on_press(|s: &mut State| s.close(CREATE_BRANCH));
-    let create = Button::new("Create & Switch")
+    let create = Button::new("Create and switch")
         .size(ButtonSize::Sm)
         .disabled(s.git.new_branch.text.trim().is_empty() || s.git.generating)
         .build(t)
         .key("git-branch-create")
         .on_press(|s: &mut State| s.git_create_branch());
-    Dialog::new(CREATE_BRANCH, "Create New Branch")
+    Dialog::new(CREATE_BRANCH, "Create new branch")
         .width(425.0)
         .child(col().w_full().gap(4.0).child(caption(t, "Branch name")).child(name))
         .footer(cancel)

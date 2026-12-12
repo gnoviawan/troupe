@@ -27,6 +27,7 @@ pub struct Dialog {
     key: String,
     kind: DialogKind,
     title: String,
+    title_icon: Option<El>,
     description: Option<String>,
     body: Vec<El>,
     footer: Vec<El>,
@@ -41,6 +42,7 @@ impl Dialog {
             key: key.into(),
             kind: DialogKind::Dialog,
             title: title.into(),
+            title_icon: None,
             description: None,
             body: Vec::new(),
             footer: Vec::new(),
@@ -51,6 +53,11 @@ impl Dialog {
     }
     pub fn kind(mut self, kind: DialogKind) -> Self {
         self.kind = kind;
+        self
+    }
+    /// A glyph before the title, as `DialogTitle`'s flex row carries (the bug report's).
+    pub fn title_icon(mut self, icon: El) -> Self {
+        self.title_icon = Some(icon);
         self
     }
     pub fn description(mut self, d: impl Into<String>) -> Self {
@@ -90,11 +97,13 @@ impl Dialog {
         } else {
             (0.9, c.card, 18.0, -0.45, 6.0, "dialog")
         };
-        let mut header = col()
-            .key("header")
-            .w_full()
-            .gap(gap)
-            .child(text(self.title.clone()).key("title").font(sans(18.0, 600.0, title_line).tracking(tracking)).color(c.foreground).wrap());
+        let title = text(self.title.clone()).key("title").font(sans(18.0, 600.0, title_line).tracking(tracking)).color(c.foreground).wrap();
+        let title = if let Some(glyph) = self.title_icon {
+            row().key("title-row").items_center().gap(8.0).child(glyph).child(title)
+        } else {
+            title
+        };
+        let mut header = col().key("header").w_full().gap(gap).child(title);
         if let Some(d) = &self.description {
             header = header.child(text(d.clone()).key("description").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap());
         }

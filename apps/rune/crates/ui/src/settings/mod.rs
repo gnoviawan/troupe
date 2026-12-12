@@ -144,7 +144,10 @@ pub struct Stepper<'a> {
     pub increment: &'a str,
     pub at_min: bool,
     pub at_max: bool,
-    /// The reset button's text, shown when the value is not the reset value.
+    /// Whether the value already equals the reset value, so Reset is disabled.
+    pub at_reset: bool,
+    /// The reset button's text. It stays in place when the value is the reset value, dimmed
+    /// and inert, as React's `disabled={value === resetValue}` does.
     pub reset: Option<&'a str>,
 }
 
@@ -196,7 +199,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
         .child(step("Plus", s.increment, format!("{}-inc", s.key), s.at_max));
     let mut out = row().key(s.key.to_owned()).gap(8.0).items_center().child(field);
     if let Some(reset) = s.reset {
-        let b = row()
+        let mut b = row()
             .key(format!("{}-reset", s.key))
             .role("button")
             .label(reset.to_owned())
@@ -204,10 +207,16 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
             .px(8.0)
             .radius(6.0)
             .items_center()
-            .focusable(true)
-            .hover(c.secondary)
             .child(text(reset).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground));
-        out = out.child(wire(&format!("{}-reset", s.key), b));
+        if s.at_reset {
+            // React disables the button at the reset value: dimmed, inert to assistive
+            // technology, and with no press.
+            b = b.opacity(0.4).disabled(true);
+        } else {
+            b = b.focusable(true).hover(c.secondary);
+            b = wire(&format!("{}-reset", s.key), b);
+        }
+        out = out.child(b);
     }
     out
 }

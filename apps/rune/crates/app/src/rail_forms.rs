@@ -55,7 +55,7 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         t,
         &s.rail.group_name,
         "Enter group name...",
-        "Group Folder Name",
+        "Group folder name",
     )
     .key("group-name")
     .autofocus()
@@ -73,11 +73,11 @@ fn new_group(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .build(t)
         .key("create")
         .on_press(|s: &mut State| s.create_group());
-    Modal::new(NEW_GROUP, "Create New Group")
+    Modal::new(NEW_GROUP, "Create new group")
         .child(
             col()
                 .w_full()
-                .child(caption(t, "Group Folder Name"))
+                .child(caption(t, "Group folder name"))
                 .child(name),
         )
         .footer(cancel)

@@ -205,8 +205,8 @@ describe('ProjectSidebar Context Menu', () => {
     fireEvent.click(screen.getByText('Delete'))
 
     await waitFor(() => {
-      expect(screen.getByText('Delete Project')).toBeInTheDocument()
-      expect(screen.getByText(/Are you sure you want to delete/)).toBeInTheDocument()
+      expect(screen.getByText('Delete project')).toBeInTheDocument()
+      expect(screen.getByText(/Delete "Project One"\?/)).toBeInTheDocument()
     })
   })
 
@@ -219,7 +219,7 @@ describe('ProjectSidebar Context Menu', () => {
     fireEvent.click(screen.getByText('Delete'))
 
     await waitFor(() => {
-      expect(screen.getByText('Delete Project')).toBeInTheDocument()
+      expect(screen.getByText('Delete project')).toBeInTheDocument()
     })
 
     // Click the Delete button in the confirmation dialog
@@ -239,13 +239,13 @@ describe('ProjectSidebar Context Menu', () => {
     fireEvent.click(screen.getByText('Delete'))
 
     await waitFor(() => {
-      expect(screen.getByText('Delete Project')).toBeInTheDocument()
+      expect(screen.getByText('Delete project')).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByText('Cancel'))
 
     await waitFor(() => {
-      expect(screen.queryByText('Delete Project')).not.toBeInTheDocument()
+      expect(screen.queryByText('Delete project')).not.toBeInTheDocument()
     })
     expect(onDeleteProject).not.toHaveBeenCalled()
   })
@@ -847,7 +847,7 @@ describe('ProjectSidebar rail rows', () => {
 
     fireEvent.keyDown(trigger, { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'New folder group' }))
-    expect(await screen.findByText('Create New Group')).toBeInTheDocument()
+    expect(await screen.findByText('Create new group')).toBeInTheDocument()
   })
 
   it('shows no diff stat on the expanded row (the Changes panel has it); actions overlay the name', () => {
@@ -1195,7 +1195,7 @@ describe('ProjectSidebar: Mono-style alignment and groups', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'New group' }))
 
-      expect(await screen.findByText('Create New Group')).toBeInTheDocument()
+      expect(await screen.findByText('Create new group')).toBeInTheDocument()
     })
 
     it('adds a project from the Projects +', async () => {

@@ -420,7 +420,7 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         e.on_press(move |s: &mut State| s.subagents_change(Change::Enabled(!enabled)))
     });
     let step = |key: &'static str, label: &'static str, (dec, inc): (&'static str, &'static str), value: i64, (min, max): (i64, i64), make: fn(i64) -> Change| {
-        stepper(t, Stepper { key, label, value: value.to_string(), decrement: dec, increment: inc, at_min: value <= min, at_max: value >= max, reset: None }, move |k, e| {
+        stepper(t, Stepper { key, label, value: value.to_string(), decrement: dec, increment: inc, at_min: value <= min, at_max: value >= max, at_reset: false, reset: None }, move |k, e| {
             let next = if k.ends_with("-dec") { value - 1 } else { value + 1 };
             e.on_press(move |s: &mut State| s.subagents_change(make(next)))
         })
