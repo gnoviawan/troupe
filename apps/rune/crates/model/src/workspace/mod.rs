@@ -13,6 +13,8 @@ mod ids_tests;
 mod pane;
 mod sync;
 mod tabs;
+#[cfg(test)]
+mod tabs_tests;
 pub(crate) mod tree;
 
 use std::collections::BTreeMap;

@@ -430,35 +430,45 @@ pub fn remap_agent_chat_session(
 pub fn rename_editor_tab(state: &mut State, from: &str, to: &str, ids_source: &mut dyn Ids) {
     let from_id = ids::editor(from);
     let to_id = ids::editor(to);
-    let Some(pane_id) = pane_of_tab(&state.tree.root, &from_id) else {
-        return;
-    };
     if from_id == to_id {
+        return;
+    }
+    // The same file can be open in more than one pane; every tab for it moves.
+    let pane_ids: Vec<String> = leaves(&state.tree.root)
+        .into_iter()
+        .filter(|leaf| leaf.tabs.iter().any(|tab| tab.id() == from_id.as_str()))
+        .map(|leaf| leaf.id.clone())
+        .collect();
+    if pane_ids.is_empty() {
         return;
     }
     // A tab open at the destination shows the file this rename overwrote.
     if pane_of_tab(&state.tree.root, &to_id).is_some() {
         remove_tab(state, &to_id, ids_source);
     }
-    state.tree.root = update_leaf(&state.tree.root, &pane_id, &mut |leaf| Leaf {
-        id: leaf.id.clone(),
-        tabs: leaf
-            .tabs
-            .iter()
-            .map(|tab| match tab {
-                Tab::Editor { id, .. } if *id == from_id => Tab::Editor {
-                    id: to_id.clone(),
-                    file_path: to.to_owned(),
-                },
-                other => other.clone(),
-            })
-            .collect(),
-        active_tab_id: if leaf.active_tab_id.as_deref() == Some(from_id.as_str()) {
-            Some(to_id.clone())
-        } else {
-            leaf.active_tab_id.clone()
-        },
-    });
+    let mut root = state.tree.root.clone();
+    for pane_id in pane_ids {
+        root = update_leaf(&root, &pane_id, &mut |leaf| Leaf {
+            id: leaf.id.clone(),
+            tabs: leaf
+                .tabs
+                .iter()
+                .map(|tab| match tab {
+                    Tab::Editor { id, .. } if *id == from_id => Tab::Editor {
+                        id: to_id.clone(),
+                        file_path: to.to_owned(),
+                    },
+                    other => other.clone(),
+                })
+                .collect(),
+            active_tab_id: if leaf.active_tab_id.as_deref() == Some(from_id.as_str()) {
+                Some(to_id.clone())
+            } else {
+                leaf.active_tab_id.clone()
+            },
+        });
+    }
+    state.tree.root = root;
 }
 
 /// Close a tab wherever it is: the visible tree first, then parked trees.
