@@ -18,7 +18,9 @@ pub mod copy {
     pub const ADMIN_VIEW_ONLY: &str = "Limited to view-only by your administrator";
     pub const PAIRING_NOT_ALLOWED: &str = "This device isn't allowed to pair new devices.";
     pub const PAIRING_UNAVAILABLE: &str =
-        "Pairing is unavailable until a LAN listener or tunnel is running.";
+        "Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.";
+    pub const PAIRING_RELAY_ONLY: &str =
+        "End-to-end encrypted relay only (Troupe Connect > Advanced) keeps the tunnel off, so this computer cannot show a pairing code. To add a device, sign in to Troupe Connect on it.";
     pub const PAIRING_NETWORK_ERROR: &str =
         "Could not reach the server to create a pairing code.";
     pub const DEVICES_NOT_ALLOWED: &str = "This device isn't allowed to manage paired devices.";
@@ -41,7 +43,7 @@ pub mod copy {
     pub const SELF_VIEW_ONLY_CONFIRM_TITLE: &str = "Change this device to View only?";
     pub const SELF_VIEW_ONLY_CONFIRM_LABEL: &str = "Change this device to View only";
     pub const COMPAT_ACCESS_LOCKED: &str =
-        "Legacy token clients keep their access. Pair this device again to change it.";
+        "Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it.";
     pub const STATE_PENDING: &str = "Pending approval";
     pub const STATE_APPROVED: &str = "Approved";
     pub const STATE_REVOKED: &str = "Revoked";

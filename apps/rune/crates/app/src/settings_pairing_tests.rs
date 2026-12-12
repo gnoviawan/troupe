@@ -120,7 +120,7 @@ fn a_loopback_host_shows_the_pairing_unavailable_state() {
     assert_eq!(calls[0].1, json!({ "access": "view-only" }));
     assert!(!shows(&rt, "This server is bound to localhost only"));
     answer(&mut rt, calls[0].0, refused("PAIRING_UNAVAILABLE"));
-    assert!(shows(&rt, "Pairing is unavailable until a LAN listener or tunnel is running."));
+    assert!(shows(&rt, "Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead."));
     assert!(present(&rt, "device-trust-access-row"));
     assert!(present(&rt, "device-trust-pairing-retry"));
     assert!(shows(&rt, "Try again"));

@@ -208,7 +208,8 @@ impl Listeners {
 
     fn access(&self) -> RemoteAccess {
         RemoteAccess::from_allow_writes(
-            self.parts.allow_remote_writes && !self.parts.remote_policy.forces_view_only(),
+            crate::web::remote_writes::effective(self.parts.allow_remote_writes)
+                && !self.parts.remote_policy.forces_view_only(),
         )
     }
 
@@ -539,6 +540,26 @@ impl Listeners {
         Ok(self.status_with(lan.as_ref()))
     }
 
+    /// Change the host-wide remote-writes setting ("Allow full control") while
+    /// the server runs and save it for the next start. New remote and Troupe
+    /// Connect connections follow it at once.
+    ///
+    /// # Errors
+    /// Administrator policy forbids it, or the setting could not be saved.
+    pub async fn set_remote_writes(&self, allow: bool) -> Result<ListenersStatus, RemoteStartError> {
+        if self.parts.remote_policy.is_off() {
+            return Err(RemotePolicyError.into());
+        }
+        if allow && self.parts.remote_policy.forces_view_only() {
+            return Err(RemoteStartError::Operation(
+                host_policy::ADMIN_VIEW_ONLY_MESSAGE.to_string(),
+            ));
+        }
+        let lan = self.lan.lock().await;
+        crate::web::remote_writes::set(&self.parts.state_dir, allow)?;
+        Ok(self.status_with(lan.as_ref()))
+    }
+
     /// Server exit: stop both listeners and the preview sessions.
     pub async fn stop_all(&self) {
         if let Some(running) = self.lan.lock().await.take() {
@@ -630,7 +651,8 @@ fn lan_config(port: u16, parts: &ListenerParts) -> ServerConfig {
         sessions_dir: None,
         acp_catalog_dir: None,
         store_file: None,
-        allow_remote_writes: parts.allow_remote_writes && !parts.remote_policy.forces_view_only(),
+        allow_remote_writes: crate::web::remote_writes::effective(parts.allow_remote_writes)
+            && !parts.remote_policy.forces_view_only(),
         web_auth_token: None,
         allowed_origins: crate::web::origin::OriginPolicy::default(),
         state_dir: None,

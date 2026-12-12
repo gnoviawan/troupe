@@ -64,6 +64,7 @@ pub mod chat_image_api;
 pub mod link_preview_api;
 pub mod mcp_server_icon_api;
 pub mod listeners_api;
+pub mod remote_writes;
 #[cfg(test)]
 mod listeners_api_tests;
 #[cfg(test)]
@@ -218,6 +219,11 @@ pub async fn serve(
             "administrator policy disables remote writes despite --allow-remote-writes"
         );
         cfg.allow_remote_writes = false;
+    }
+    // The owner's saved "Allow full control" choice (#2840) wins over the
+    // startup flag; administrator policy still caps it in the write predicate.
+    if let Some(saved) = remote_writes::load(&cfg.service_account_state_dir()) {
+        cfg.allow_remote_writes = saved && !remote_policy.forces_view_only();
     }
     {
         let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {

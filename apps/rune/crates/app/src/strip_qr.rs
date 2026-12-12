@@ -337,7 +337,7 @@ pub(crate) fn body(s: &State, t: &'static Tokens) -> El {
         Face::Unavailable => failure(
             s,
             t,
-            "Pairing is unavailable until a LAN listener or tunnel is running.",
+            "Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.",
             true,
         ),
         Face::NotAllowed => failure(

@@ -443,7 +443,7 @@ fn compat_devices_lock_access_changes_with_react_copy() {
     assert!(is_compat_device(&compat));
     assert_eq!(
         copy::COMPAT_ACCESS_LOCKED,
-        "Legacy token clients keep their access. Pair this device again to change it."
+        "Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it."
     );
     let refused = classify_error(Some("DEVICE_ACCESS_COMPAT_UNSUPPORTED"), ErrorScope::Action);
     assert_eq!(refused.kind, DeviceTrustErrorKind::NotAllowed);

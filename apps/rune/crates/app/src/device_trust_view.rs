@@ -604,6 +604,7 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
             .icon(glyph("QrCode"))
+            .disabled(s.pairing_blocked_by_relay_only())
             .build(t)
             .key("device-trust-pair-toggle")
             .on_press(|s: &mut State| s.toggle_device_pairing()),
@@ -639,6 +640,9 @@ pub(crate) fn devices_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             );
         content.push(card(t, "device-trust-policy-unresolved-card", vec![spinner_row]));
     } else {
+        if s.device_trust_can_pair_from_section() && s.pairing_blocked_by_relay_only() {
+            content.push(toned_notice(t, "device-trust-pair-relay-only", Tone::Info, copy::PAIRING_RELAY_ONLY));
+        }
         if s.device_trust.pairing_open && s.device_trust_can_pair_from_section() {
             let panel = col()
                 .key("device-trust-pairing-body")

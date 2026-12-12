@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => ({
   updateThisHostConnectSettings: vi.fn(),
   startDesktopGithubSignInPoll: vi.fn(),
   openUrlWithSystemBrowser: vi.fn(),
-  logFrontendError: vi.fn(async () => {})
+  logFrontendError: vi.fn(async () => {}),
+  upsertHost: vi.fn(async () => {}),
+  tauri: { current: false }
 }))
 
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.logFrontendError }))
@@ -20,7 +22,11 @@ vi.mock('@/lib/tauri-opener-api', () => ({
   openerApi: { openUrlWithSystemBrowser: mocks.openUrlWithSystemBrowser }
 }))
 vi.mock('@/lib/saved-hosts', () => ({
-  savedHostsStore: () => ({ upsertHost: vi.fn(async () => {}) })
+  savedHostsStore: () => ({ upsertHost: mocks.upsertHost })
+}))
+vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/tauri-runtime')>()),
+  isTauriContext: () => mocks.tauri.current
 }))
 vi.mock('./client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./client')>()),
@@ -96,6 +102,7 @@ const hostRepo = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.tauri.current = false
   mocks.fetchConnectMeta.mockResolvedValue(null)
   mocks.fetchHostConnectStatus.mockResolvedValue(null)
   mocks.fetchActiveHostGithubRepos.mockResolvedValue(null)
@@ -120,6 +127,24 @@ afterEach(() => {
 })
 
 describe('troupe connect store', () => {
+  it('never saves this desktop computer as a remote host (#2840)', async () => {
+    mocks.tauri.current = true
+    mocks.fetchHostConnectStatus.mockResolvedValue({ hostId: 'this-pc', linked: true })
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([host('this-pc'), host('other')]))
+    useTroupeConnectStore.setState({ session })
+    await useTroupeConnectStore.getState().refresh()
+    const saved = mocks.upsertHost.mock.calls.map((call) => (call as unknown[])[0])
+    expect(saved).toEqual([expect.objectContaining({ id: 'other' })])
+  })
+
+  it('still saves every Connect computer in a browser, which has no This computer row', async () => {
+    mocks.fetchHostConnectStatus.mockResolvedValue({ hostId: 'this-pc', linked: true })
+    mocks.fetchConnectFleet.mockResolvedValue(fleet([host('this-pc'), host('other')]))
+    useTroupeConnectStore.setState({ session })
+    await useTroupeConnectStore.getState().refresh()
+    expect(mocks.upsertHost).toHaveBeenCalledTimes(2)
+  })
+
   it('reports a failed sign-in when the user signs out during the post-login refresh', async () => {
     mocks.signInWithTokenOrDev.mockResolvedValue({ session, entitlement })
     const fleetRead = deferred<ReturnType<typeof fleet>>()

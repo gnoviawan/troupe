@@ -38,11 +38,23 @@ vi.mock('@/hooks/use-server-remote-policy', () => ({
         : null
 }))
 
-const setStatus = vi.fn()
-vi.mock('@/stores/remote-status-store', () => ({
-  useRemoteStatus: vi.fn((): RemoteStatus | null => null),
-  useRemoteStatusStore: { getState: () => ({ setStatus }) }
-}))
+const { setStatus } = vi.hoisted(() => ({ setStatus: vi.fn() }))
+vi.mock('@/stores/remote-status-store', async () => {
+  const { create } = await import('zustand')
+  const useRemoteStatusStore = create<{
+    setStatus: typeof setStatus
+    allowWritesChoice: boolean
+    setAllowWritesChoice: (allow: boolean) => void
+  }>((set) => ({
+    setStatus,
+    allowWritesChoice: false,
+    setAllowWritesChoice: (allowWritesChoice) => set({ allowWritesChoice })
+  }))
+  return {
+    useRemoteStatus: vi.fn((): RemoteStatus | null => null),
+    useRemoteStatusStore
+  }
+})
 
 const startMock = vi.fn()
 const stopMock = vi.fn()
@@ -61,7 +73,7 @@ vi.mock('@/lib/acp-history-persistence', () => ({
 // Silence sonner toasts in test output.
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }))
 
-import { useRemoteStatus } from '@/stores/remote-status-store'
+import { useRemoteStatus, useRemoteStatusStore } from '@/stores/remote-status-store'
 
 const RUNNING: RemoteStatus = {
   running: true,
@@ -102,6 +114,7 @@ const FULL_CONTROL_LABEL = 'Allow remote devices full control'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  useRemoteStatusStore.setState({ allowWritesChoice: false })
   vi.mocked(useRemoteStatus).mockReturnValue(null)
   createPairingMock.mockImplementation(async (access: DeviceAccess) => ({
     url: `https://foo-bar.trycloudflare.com/#pair=desktop-${access}&host=host-desktop&key=fp-desktop`,
@@ -236,7 +249,9 @@ describe('RemoteAccessPopover', () => {
     renderPopover()
     await openPopover()
     expect(
-      await screen.findByText('Pairing is unavailable until a LAN listener or tunnel is running.')
+      await screen.findByText(
+        'Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.'
+      )
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })

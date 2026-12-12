@@ -158,7 +158,9 @@ describe('ServerQrPopover', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show server QR code' }))
 
     expect(
-      await screen.findByText('Pairing is unavailable until a LAN listener or tunnel is running.')
+      await screen.findByText(
+        'Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.'
+      )
     ).toBeInTheDocument()
     expect(screen.queryByTestId('server-qr')).toBeNull()
 

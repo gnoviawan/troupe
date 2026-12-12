@@ -133,6 +133,27 @@ fn reply_err(rt: &mut Runtime<State>, call: u64, code: &str, message: &str) {
     settle(rt);
 }
 
+/// #2840: under End-to-end encrypted relay only the host has no pairing route, so "Pair a
+/// device" is disabled with the reason and the Connect way instead of failing on click.
+#[test]
+fn pair_a_device_is_disabled_under_relay_only_and_points_to_troupe_connect() {
+    let mut rt = desktop_about();
+    let (list_call, _) = last_call_of(&rt, WsRequestType::DevicesList).expect("devices.list on open");
+    reply_ok(&mut rt, list_call, json!([]));
+    rt.update_if(|s, _| {
+        s.about.tunnel.relay_only = true;
+        s.about.tunnel.running = false;
+        true
+    });
+    settle(&mut rt);
+
+    assert!(present(&rt, "device-trust-pair-relay-only"));
+    assert!(shows(&rt, model::device_trust::copy::PAIRING_RELAY_ONLY));
+    tap(&mut rt, "device-trust-pair-toggle");
+    assert!(calls_of(&rt, WsRequestType::PairingCreate).is_empty(), "no pairing.create under relay-only");
+    assert!(!rt.state.device_trust.pairing_open);
+}
+
 #[test]
 fn pairing_code_shows_qr_access_choice_countdown_and_regenerates_on_expiry() {
     let mut rt = desktop_about();
@@ -2108,7 +2129,7 @@ fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
         json!([compat, approved_device("dev-viewer", "Pocket Phone", "view-only", now_ms)]),
     );
     assert!(present(&rt, "device-access-compat-dev-compat"));
-    assert!(shows(&rt, "Legacy token clients keep their access. Pair this device again to change it."));
+    assert!(shows(&rt, "Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it."));
     assert!(!present(&rt, "device-access-compat-dev-viewer"));
     tap(&mut rt, "device-access-dev-compat");
     assert!(calls_of(&rt, WsRequestType::DevicesSetAccess).is_empty());
@@ -2125,5 +2146,5 @@ fn change_access_is_not_offered_for_a_legacy_compatibility_device() {
     let (call, _) =
         last_call_of(&rt, WsRequestType::DevicesSetAccess).expect("devices.set_access sent");
     reply_err(&mut rt, call, "DEVICE_ACCESS_COMPAT_UNSUPPORTED", "legacy device");
-    assert!(shows(&rt, "Legacy token clients keep their access. Pair this device again to change it."));
+    assert!(shows(&rt, "Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it."));
 }

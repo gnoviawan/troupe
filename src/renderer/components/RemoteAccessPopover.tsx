@@ -30,9 +30,11 @@ export function RemoteAccessPopover(): React.JSX.Element {
   const remoteStatus = useRemoteStatus()
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [remoteError, setRemoteError] = useState<string | null>(null)
-  // The access level the next start asks for. While sharing runs, the switch
-  // shows the running host's level instead (fixed until it is restarted).
-  const [allowWritesChoice, setAllowWritesChoice] = useState(false)
+  // The access level the next start asks for, shared with Settings > Troupe
+  // Connect. While sharing runs, the switch shows the running host's level
+  // instead (fixed until it is restarted).
+  const allowWritesChoice = useRemoteStatusStore((s) => s.allowWritesChoice)
+  const setAllowWritesChoice = useRemoteStatusStore((s) => s.setAllowWritesChoice)
 
   const isRunning = remoteStatus?.running ?? false
   // Fail closed until `remote_server_status` resolves the authoritative policy.

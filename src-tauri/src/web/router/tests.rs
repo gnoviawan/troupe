@@ -2740,3 +2740,62 @@ async fn proxied_ungated_automation_reads_keep_admission_but_writes_are_refused(
         }
     }
 }
+
+fn remote_writes_request(peer: SocketAddr, host_local: bool, allow: bool) -> Request<Body> {
+    let builder = Request::builder()
+        .method("POST")
+        .uri("/server/remote-writes")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {TUNNEL_BEARER}"))
+        .extension(ConnectInfo(peer));
+    let builder = if host_local {
+        builder.header(troupe_protocol::HOST_LOCAL_HEADER, TUNNEL_HOST_LOCAL_CREDENTIAL)
+    } else {
+        builder
+    };
+    builder
+        .body(Body::from(format!(r#"{{"allowWrites":{allow}}}"#)))
+        .expect("build remote-writes request")
+}
+
+#[tokio::test]
+async fn remote_writes_changes_live_for_the_host_local_owner_only() {
+    crate::web::remote_writes::reset_for_test();
+    let dir = TempDir::new("remote-writes-static");
+    let state_dir = TempDir::new("remote-writes-state");
+    let (app, listeners) = standalone_router_with_tunnel_controls(
+        dir.path(),
+        state_dir.path(),
+        Some(tunnel_test_auth()),
+        false,
+    );
+    let loopback = SocketAddr::from(([127, 0, 0, 1], 54321));
+    let refused = app
+        .clone()
+        .oneshot(remote_writes_request(loopback, false, true))
+        .await
+        .expect("router response");
+    let parsed = body_json(refused).await;
+    assert_eq!(parsed["success"], false, "{parsed}");
+    assert_eq!(parsed["code"], "FORBIDDEN");
+    assert!(!listeners.status().await.remote_writes);
+
+    let on = app
+        .clone()
+        .oneshot(remote_writes_request(loopback, true, true))
+        .await
+        .expect("router response");
+    let parsed = body_json(on).await;
+    assert_eq!(parsed["success"], true, "{parsed}");
+    assert_eq!(parsed["data"]["remoteWrites"], true);
+    assert!(listeners.status().await.remote_writes);
+    assert!(state_dir.path().join("remote/remote-writes.json").exists());
+
+    let status = app
+        .oneshot(tunnel_status_request(loopback))
+        .await
+        .expect("router response");
+    assert_eq!(body_json(status).await["data"]["remoteWrites"], true);
+    crate::web::remote_writes::reset_for_test();
+    listeners.stop_all().await;
+}

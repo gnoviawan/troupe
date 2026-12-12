@@ -392,7 +392,7 @@ impl State {
     pub(crate) fn toggle_device_pairing(&mut self) {
         if self.device_trust.pairing_open {
             self.device_trust_unmount_pairing();
-        } else if self.device_trust_can_pair_from_section() {
+        } else if self.device_trust_can_pair_from_section() && !self.pairing_blocked_by_relay_only() {
             self.device_trust.pairing_open = true;
             self.device_trust.pairing_from_card = false;
             self.start_device_pairing();

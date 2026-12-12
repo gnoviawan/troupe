@@ -8,7 +8,10 @@ export const DEVICE_TRUST_COPY = {
   adminOff: 'Turned off by your administrator',
   adminViewOnly: 'Limited to view-only by your administrator',
   pairingNotAllowed: "This device isn't allowed to pair new devices.",
-  pairingUnavailable: 'Pairing is unavailable until a LAN listener or tunnel is running.',
+  pairingUnavailable:
+    'Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.',
+  pairingRelayOnly:
+    'End-to-end encrypted relay only (Troupe Connect > Advanced) keeps the tunnel off, so this computer cannot show a pairing code. To add a device, sign in to Troupe Connect on it.',
   pairingNetworkError: 'Could not reach the server to create a pairing code.',
   devicesNotAllowed: "This device isn't allowed to manage paired devices.",
   devicesLoadError: 'Could not load paired devices.',
@@ -30,7 +33,7 @@ export const DEVICE_TRUST_COPY = {
   selfViewOnlyConfirmTitle: 'Change this device to View only?',
   selfViewOnlyConfirmLabel: 'Change this device to View only',
   compatAccessLocked:
-    'Legacy token clients keep their access. Pair this device again to change it.',
+    'Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it.',
   statePending: 'Pending approval',
   stateApproved: 'Approved',
   stateRevoked: 'Revoked',

@@ -231,6 +231,23 @@ describe('HostSwitcher', () => {
     expect(mockSwitchHost).not.toHaveBeenCalled()
   })
 
+  it('lists this desktop computer once even when it was saved as a remote host (#2840)', async () => {
+    const { hostsStore, chatCache } = await seedTwoHosts()
+    renderSwitcher({
+      hostsStore,
+      chatCache,
+      activeHostId: 'local',
+      isDesktop: true,
+      thisHostId: 'host-alpha'
+    })
+
+    const list = await openPopover()
+    const ids = within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.getAttribute('data-host-id'))
+    expect(ids).toEqual(['local', 'host-beta'])
+  })
+
   it('shows cached chats inline on desktop when route racing finds no reachable route', async () => {
     const { hostsStore, chatCache } = await seedTwoHosts()
     await chatCache.put('host-beta', 'chat-b1', {

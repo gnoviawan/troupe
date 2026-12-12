@@ -32,6 +32,7 @@ import {
 } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { cn } from '@/lib/utils'
 import {
   type ConnectionChannelState,
@@ -55,6 +56,8 @@ export interface HostSwitcherProps {
   selectDesktopRoute?: (host: SavedHost) => Promise<string | null>
   activeHostId?: string
   isDesktop?: boolean
+  /** This computer's host id (Troupe Connect link status); a saved host with it is hidden on desktop. */
+  thisHostId?: string | null
   hostStatuses?: Readonly<Record<string, HostReachability>>
   onSwitchHost?: (hostId: string) => void
   onAddHost?: () => void
@@ -103,6 +106,7 @@ export function HostSwitcher({
   selectDesktopRoute,
   activeHostId: injectedActiveHostId,
   isDesktop: injectedIsDesktop,
+  thisHostId: injectedThisHostId,
   hostStatuses,
   onSwitchHost,
   onAddHost,
@@ -113,6 +117,8 @@ export function HostSwitcher({
 }: HostSwitcherProps): React.JSX.Element {
   const desktop = injectedIsDesktop ?? isTauriContext()
   const activeId = injectedActiveHostId ?? getActiveHostId()
+  const connectThisHostId = useTroupeConnectStore((state) => state.hostStatus?.hostId ?? null)
+  const thisHostId = injectedThisHostId !== undefined ? injectedThisHostId : connectThisHostId
   const controlChannel = useShownConnectionStore((state) => state.controlChannel)
   const store = injectedHostsStore ?? savedHostsStore()
   const cache = injectedChatCache ?? offlineChatCache
@@ -220,6 +226,9 @@ export function HostSwitcher({
     }
 
     for (const host of hosts) {
+      // Desktop lists this PC once, as "This computer": a saved copy of its own
+      // Connect record would route it to itself through the relay (#2840).
+      if (desktop && thisHostId && host.id === thisHostId) continue
       const item: DisplayHost = {
         id: host.id,
         displayName: host.displayName,
@@ -244,7 +253,7 @@ export function HostSwitcher({
     }
 
     return { visibleHosts: visible, archivedHosts: archived }
-  }, [desktop, hosts, activeId, resolveStatus])
+  }, [desktop, hosts, activeId, resolveStatus, thisHostId])
 
   const allDisplayHosts = useMemo(
     () => [...visibleHosts, ...archivedHosts],
