@@ -244,3 +244,18 @@ fn the_first_device_reads_go_again_under_the_id_the_host_gave() {
     s.apply(Output::Reply { call: stale, result: Err(troupe_protocol::ws::WsError { code: "STORE_KEY_SCOPE".into(), message: "refused".into(), details: None }) });
     assert!(s.sync.pending.contains_key(&again[0].0), "the read under the new id is still awaited");
 }
+
+/// #2788 item 1e: the snapshots page and its create dialog use React's sentence case.
+#[test]
+fn the_snapshots_page_and_create_dialog_are_sentence_case() {
+    let rt = Runtime::new(page(), view, (1280.0, 800.0), Env::new(true, 1.0));
+    let says = |rt: &Runtime<State>, words: &str| {
+        rt.elements().iter().any(|e| e.text.as_deref() == Some(words) || e.label.as_deref() == Some(words))
+    };
+    assert!(says(&rt, "Create new snapshot"), "the header button");
+    let mut rt = rt;
+    rt.state.open_create_snapshot();
+    rt.frame(0.016);
+    assert!(says(&rt, "Create snapshot"), "the dialog title");
+    assert!(says(&rt, "Snapshot name"), "the name field's label");
+}

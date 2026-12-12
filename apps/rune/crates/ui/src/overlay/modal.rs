@@ -11,7 +11,7 @@ use super::{Close, scrim};
 use crate::paint::shadows;
 use crate::type_::sans;
 
-/// `Modal::new("new-group", "Create New Group").child(body).footer(buttons).open(..)
+/// `Modal::new("new-group", "Create new group").child(body).footer(buttons).open(..)
 /// .on_close(..).build(t, &mut layer)`. The card is keyed `{key}-dialog`.
 pub struct Modal {
     key: String,

@@ -178,7 +178,7 @@ export function CreateBranchDialog({
 }
 
 /**
- * "Uncommitted Changes" branch-switch confirmation: carry changes over to the
+ * "Uncommitted changes" branch-switch confirmation: carry changes over to the
  * target branch, or auto-stash → switch → pop. Rendered at the panel root so
  * it stays mounted across the mobile file-list/diff-view swap.
  */
@@ -201,7 +201,7 @@ export function BranchSwitchDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Uncommitted Changes</DialogTitle>
+          <DialogTitle>Uncommitted changes</DialogTitle>
         </DialogHeader>
         <div className="py-2 text-xs text-muted-foreground space-y-2">
           <p>
@@ -210,7 +210,7 @@ export function BranchSwitchDialog({
           </p>
           <ul className="list-disc pl-4 space-y-1">
             <li>
-              <strong>Bring Changes:</strong> Keep your changes and carry them over to the new
+              <strong>Bring changes:</strong> Keep your changes and carry them over to the new
               branch.
             </li>
             <li>
@@ -229,7 +229,7 @@ export function BranchSwitchDialog({
             onClick={() => onExecute('bring')}
             disabled={isMutating || isGenerating}
           >
-            Bring Changes
+            Bring changes
           </Button>
           <Button
             variant="default"

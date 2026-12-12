@@ -263,7 +263,7 @@ describe('WorkspaceSnapshots desktop branch (parity)', () => {
     // single-span truncation) and keeps the desktop create CTA label.
     const h1 = container.querySelector('h1')
     expect(h1?.textContent).toBe('My Project/Workspace Snapshots')
-    expect(screen.getByText('Create New Snapshot')).toBeInTheDocument()
+    expect(screen.getByText('Create new snapshot')).toBeInTheDocument()
 
     // Desktop keeps hover-only (opacity-0 group-hover) actions.
     expect(container.querySelector('.opacity-0.group-hover\\:opacity-100')).not.toBeNull()

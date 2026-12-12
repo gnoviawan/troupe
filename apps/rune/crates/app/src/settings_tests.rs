@@ -5,7 +5,7 @@ use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
 use crate::settings_view::{APP, RESET_ALL};
-use crate::tests::{present, runtime_at, tap};
+use crate::tests::{loaded, present, runtime_at, runtime_with, tap};
 
 fn desktop() -> Runtime<State> {
     runtime_at((1280.0, 800.0))
@@ -491,6 +491,7 @@ fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_sa
         .into_iter()
         .find(|e| e.key.as_deref() == Some("select-editor-auto-save-trigger"))
         .expect("the Auto save select trigger is drawn");
+    assert_eq!(trigger.rect[3], 32.0, "the trigger is h-8 (32 px), as SettingsSelect");
     let value = rt
         .elements()
         .into_iter()
@@ -507,4 +508,19 @@ fn preferences_disable_reset_at_100_ring_the_default_colour_and_size_the_auto_sa
     assert_eq!(ring.rect[2], 32.0, "a 2 px offset plus a 2 px ring around 24: {:?}", ring.rect);
     assert_eq!(ring.fill, t.colors.card, "the ring's offset reads as the card");
     assert_eq!(ring.border_color, Some(t.colors.project_blue), "the ring is the swatch's colour");
+}
+
+/// #2788 item 4: React's `SettingsSelect` is `h-8` (32 px) on a pointer and `pointer-coarse:h-11`
+/// (44 px) on a phone; the desktop trigger must match the 32 px control it pairs with.
+#[test]
+fn a_settings_select_trigger_is_44_px_on_a_phone() {
+    let mut s = loaded();
+    s.open_settings(None);
+    let rt = runtime_with(s, (390.0, 844.0));
+    let trigger = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("select-editor-auto-save-trigger"))
+        .expect("the Auto save select trigger is drawn");
+    assert_eq!(trigger.rect[3], 44.0, "a phone keeps the 44 px touch trigger");
 }
