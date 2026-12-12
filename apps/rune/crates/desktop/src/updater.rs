@@ -300,8 +300,9 @@ fn read_archive(
             troupe_update::fetch::DEFAULT_TIMEOUTS,
             progress,
         )?)),
-        Source::Url(url) => Ok(Archive::Downloaded(troupe_update::fetch::download(
-            url,
+        // The override names the manifest; the archive comes from the asset's own URL.
+        Source::Url(_) => Ok(Archive::Downloaded(troupe_update::fetch::download(
+            &asset.url,
             asset.size,
             troupe_update::MAX_ARCHIVE_BYTES,
             dir,
