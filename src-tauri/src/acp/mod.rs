@@ -12,6 +12,7 @@ pub mod agent_session_import;
 pub mod antigravity_accounts;
 pub mod antigravity_admin;
 pub mod antigravity_agent;
+pub mod antigravity_cli;
 pub mod antigravity_limit;
 pub mod archive;
 pub mod atomic_file;
@@ -101,5 +102,7 @@ pub use session_persistence::{
     SessionPersistenceError, SessionRegistration,
 };
 
+#[cfg(test)]
+mod antigravity_cli_tests;
 #[cfg(test)]
 mod tests;
