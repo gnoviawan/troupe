@@ -207,7 +207,7 @@ fn the_document_toolbar_shows_word_count_and_read_time_on_desktop() {
     let path = "/p/docs/guide.md";
     let rt = open(path, "# Hello world\n");
     let key = format!("editor-doc-stats-{path}");
-    let stats = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).expect("the stats line is drawn");
+    let stats = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).expect("the stats line is drawn");
     assert_eq!(stats.text.as_deref(), Some("2 words · 1 min read"), "the label is React's format");
 }
 
