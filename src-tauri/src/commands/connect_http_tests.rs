@@ -1,8 +1,9 @@
 use super::connect_http::{
-    check_resolved_addrs, is_public_ip, pin_public_addresses, send_connect_request,
-    validate_connect_origin, validate_connect_path, validate_connect_request, ConnectHttpRequest,
-    ConnectOriginPolicy, OriginTrust, PinnedHost, ValidatedConnectRequest, DEFAULT_TIMEOUT_MS,
-    MAX_REQUEST_BODY_BYTES, MAX_RESPONSE_BODY_BYTES, MAX_TIMEOUT_MS,
+    check_resolved_addrs, is_public_ip, pin_public_addresses, remaining_time,
+    response_cap_for_path, send_connect_request, validate_connect_origin, validate_connect_path,
+    validate_connect_request, validate_fixture_request, ConnectHttpRequest, ConnectOriginPolicy,
+    OriginTrust, PinnedHost, ValidatedConnectRequest, DEFAULT_TIMEOUT_MS,
+    MAX_LIST_RESPONSE_BODY_BYTES, MAX_REQUEST_BODY_BYTES, MAX_RESPONSE_BODY_BYTES, MAX_TIMEOUT_MS,
 };
 use crate::web::auth::connect_grant::ConnectConfigFile;
 use std::collections::BTreeMap;
@@ -26,6 +27,13 @@ fn validate(
     req: &ConnectHttpRequest,
 ) -> Result<ValidatedConnectRequest, super::connect_http::ConnectHttpError> {
     validate_connect_request(req, &ConnectOriginPolicy::default())
+}
+
+/// Validate a request to an `http://127.0.0.1` socket fixture. Release builds
+/// refuse HTTP loopback origins (see `accepts_http_loopback_only_in_debug_builds`),
+/// so socket tests skip only the origin policy and keep every other check.
+fn fixture(req: &ConnectHttpRequest) -> ValidatedConnectRequest {
+    validate_fixture_request(req).unwrap()
 }
 
 fn origin_trust(raw: &str, policy: &ConnectOriginPolicy) -> Result<OriginTrust, &'static str> {
@@ -250,7 +258,7 @@ async fn sends_to_the_pinned_address_not_a_fresh_lookup() {
     let (origin, server) = serve_once(reply.as_bytes().to_vec()).await;
     let addr: SocketAddr = origin.trim_start_matches("http://").parse().unwrap();
     // `pinned.invalid` never resolves; the request only lands if the pin is used.
-    let mut validated = validate(&request(&origin, "/v1/meta", "GET")).unwrap();
+    let mut validated = fixture(&request(&origin, "/v1/meta", "GET"));
     validated.url = format!("http://pinned.invalid:{}/v1/meta", addr.port())
         .parse()
         .unwrap();
@@ -416,7 +424,7 @@ async fn sends_the_request_and_returns_status_headers_and_body() {
         .insert("Content-Type".into(), "application/json".into());
     req.headers
         .insert("X-Troupe-Poll-Secret".into(), "s3cret".into());
-    let response = send_connect_request(validate(&req).unwrap()).await.unwrap();
+    let response = send_connect_request(fixture(&req)).await.unwrap();
     assert_eq!(response.status, 201);
     assert_eq!(response.body, body);
     assert_eq!(
@@ -437,7 +445,7 @@ async fn does_not_follow_redirects() {
     let mut req = request(&origin, "/v1/meta", "GET");
     req.headers
         .insert("Authorization".into(), "Bearer tcs_x".into());
-    let response = send_connect_request(validate(&req).unwrap()).await.unwrap();
+    let response = send_connect_request(fixture(&req)).await.unwrap();
     assert_eq!(response.status, 302);
     server.await.unwrap();
 }
@@ -449,10 +457,119 @@ async fn refuses_a_reply_over_the_size_cap() {
         MAX_RESPONSE_BODY_BYTES + 1
     );
     let (origin, _server) = serve_once(reply.into_bytes()).await;
-    let err = send_connect_request(validate(&request(&origin, "/v1/meta", "GET")).unwrap())
+    let err = send_connect_request(fixture(&request(&origin, "/v1/meta", "GET")))
         .await
         .unwrap_err();
     assert_eq!(err.code, "CONNECT_HTTP_RESPONSE_TOO_LARGE");
+}
+
+#[test]
+fn caps_list_replies_higher_than_other_replies() {
+    assert_eq!(
+        response_cap_for_path("/v1/fleet"),
+        MAX_LIST_RESPONSE_BODY_BYTES
+    );
+    assert_eq!(
+        response_cap_for_path("/v1/github/repos"),
+        MAX_LIST_RESPONSE_BODY_BYTES
+    );
+    for other in [
+        "/v1/meta",
+        "/v1/fleet/x",
+        "/v1/auth/poll",
+        "/v1/github/repo-token",
+    ] {
+        assert_eq!(
+            response_cap_for_path(other),
+            MAX_RESPONSE_BODY_BYTES,
+            "{other}"
+        );
+    }
+    let fleet = validate(&request(
+        "https://connect.usetroupe.dev",
+        "/v1/fleet",
+        "GET",
+    ))
+    .unwrap();
+    assert_eq!(fleet.max_response_bytes, MAX_LIST_RESPONSE_BODY_BYTES);
+    let meta = validate(&request("https://connect.usetroupe.dev", "/v1/meta", "GET")).unwrap();
+    assert_eq!(meta.max_response_bytes, MAX_RESPONSE_BODY_BYTES);
+}
+
+#[tokio::test]
+async fn returns_a_fleet_reply_larger_than_the_default_cap() {
+    // A team fleet (50 hosts with many repository slugs) passes 2 MiB.
+    let body = format!(
+        r#"{{"hosts":"{}"}}"#,
+        "r".repeat(MAX_RESPONSE_BODY_BYTES + 1024)
+    );
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let (origin, _server) = serve_once(reply.into_bytes()).await;
+    let response = send_connect_request(fixture(&request(&origin, "/v1/fleet", "GET")))
+        .await
+        .unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body.len(), body.len());
+}
+
+#[tokio::test]
+async fn refuses_a_fleet_reply_over_the_list_cap() {
+    let reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        MAX_LIST_RESPONSE_BODY_BYTES + 1
+    );
+    let (origin, _server) = serve_once(reply.into_bytes()).await;
+    let err = send_connect_request(fixture(&request(&origin, "/v1/fleet", "GET")))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "CONNECT_HTTP_RESPONSE_TOO_LARGE");
+}
+
+#[tokio::test]
+async fn does_not_send_a_request_after_its_deadline() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut validated = fixture(&request(&origin, "/v1/auth/poll/p1", "POST"));
+    // The caller's deadline passed (e.g. spent in DNS resolution).
+    validated.deadline = tokio::time::Instant::now() - Duration::from_millis(1);
+    let err = send_connect_request(validated).await.unwrap_err();
+    assert_eq!(err.code, "CONNECT_HTTP_TIMEOUT");
+    // Nothing connected: the poll was never sent.
+    let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+    assert!(accepted.is_err(), "the request reached the server");
+}
+
+#[tokio::test]
+async fn dns_resolution_spends_the_request_deadline() {
+    let mut validated =
+        validate(&request("https://connect.example.com", "/v1/meta", "GET")).unwrap();
+    assert_eq!(validated.trust, OriginTrust::Public);
+    validated.deadline = tokio::time::Instant::now() - Duration::from_millis(1);
+    let err = pin_public_addresses(&mut validated).await.unwrap_err();
+    assert_eq!(err.code, "CONNECT_HTTP_TIMEOUT");
+    assert_eq!(validated.pinned, None);
+}
+
+#[tokio::test]
+async fn sets_the_deadline_from_the_caller_timeout() {
+    let mut req = request("https://connect.usetroupe.dev", "/v1/meta", "GET");
+    req.timeout_ms = Some(2_000);
+    let before = tokio::time::Instant::now();
+    let validated = validate(&req).unwrap();
+    assert!(validated.deadline >= before + Duration::from_millis(2_000));
+    assert!(validated.deadline <= tokio::time::Instant::now() + Duration::from_millis(2_000));
+    let remaining = remaining_time(validated.deadline).unwrap();
+    assert!(remaining <= Duration::from_millis(2_000));
+    assert_eq!(
+        remaining_time(before - Duration::from_millis(1))
+            .unwrap_err()
+            .code,
+        "CONNECT_HTTP_TIMEOUT"
+    );
 }
 
 #[tokio::test]
@@ -467,8 +584,6 @@ async fn reports_a_timeout() {
     });
     let mut req = request(&origin, "/v1/meta", "GET");
     req.timeout_ms = Some(200);
-    let err = send_connect_request(validate(&req).unwrap())
-        .await
-        .unwrap_err();
+    let err = send_connect_request(fixture(&req)).await.unwrap_err();
     assert_eq!(err.code, "CONNECT_HTTP_TIMEOUT");
 }

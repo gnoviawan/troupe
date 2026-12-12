@@ -20,7 +20,9 @@
 //! private address. `http` loopback is accepted only in debug builds.
 //!
 //! The request is restricted to Connect's `/v1/` API, an allow-listed set of
-//! headers, no redirects, a bounded timeout and a capped response body.
+//! headers, no redirects, one deadline across DNS resolution, connection and
+//! body read, and a capped response body (larger for the fleet and repository
+//! list replies, which grow with a team's hosts and repositories).
 //! Tokens, secrets and bodies are never logged.
 
 use super::IpcResult;
@@ -33,6 +35,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
+use tokio::time::Instant;
 
 /// Request headers the renderer's Connect client sends; anything else is refused.
 pub(crate) const ALLOWED_REQUEST_HEADERS: &[&str] = &[
@@ -52,6 +55,11 @@ pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_TIMEOUT_MS: u64 = 245_000;
 pub(crate) const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Reply cap for the list endpoints in [`LIST_PATHS`]: a team account's fleet
+/// (up to 50 hosts, each advertising its repository slugs) can pass 2 MiB.
+pub(crate) const MAX_LIST_RESPONSE_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Connect API paths whose replies list the account's hosts or repositories.
+const LIST_PATHS: &[&str] = &["/v1/fleet", "/v1/github/repos"];
 const MAX_PATH_LEN: usize = 2048;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -86,6 +94,12 @@ pub(crate) struct ValidatedConnectRequest {
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
     pub timeout: Duration,
+    /// When the caller stops waiting: validation time plus `timeout`. DNS
+    /// resolution, connecting and reading the body all share it, and a
+    /// request is not sent once it has passed.
+    pub deadline: Instant,
+    /// The largest reply body accepted for this path.
+    pub max_response_bytes: usize,
     pub trust: OriginTrust,
     /// Addresses the request must connect to, set by
     /// [`pin_public_addresses`] for a [`OriginTrust::Public`] domain origin.
@@ -276,6 +290,31 @@ pub(crate) fn check_resolved_addrs(addrs: &[SocketAddr]) -> Result<(), ConnectHt
     Ok(())
 }
 
+fn timeout_error() -> ConnectHttpError {
+    ConnectHttpError::new(
+        "CONNECT_HTTP_TIMEOUT",
+        "Troupe Connect did not answer in time",
+    )
+}
+
+/// Time left before `deadline`, or a timeout error once it has passed.
+pub(crate) fn remaining_time(deadline: Instant) -> Result<Duration, ConnectHttpError> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(timeout_error());
+    }
+    Ok(remaining)
+}
+
+/// The reply cap for an API path: larger for the host and repository lists.
+pub(crate) fn response_cap_for_path(path: &str) -> usize {
+    if LIST_PATHS.contains(&path) {
+        MAX_LIST_RESPONSE_BODY_BYTES
+    } else {
+        MAX_RESPONSE_BODY_BYTES
+    }
+}
+
 /// For a [`OriginTrust::Public`] domain origin, resolve the host once, refuse
 /// any non-public address and pin the rest so the connection cannot be
 /// rebound to another address. IP literals were checked in validation.
@@ -290,17 +329,14 @@ pub(crate) async fn pin_public_addresses(
     };
     let domain = domain.to_string();
     let port = request.url.port_or_known_default().unwrap_or(443);
+    // The lookup spends the request's own time, not a fresh budget.
+    let remaining = remaining_time(request.deadline)?;
     let lookup = tokio::time::timeout(
-        CONNECT_TIMEOUT,
+        remaining.min(CONNECT_TIMEOUT),
         tokio::net::lookup_host((domain.as_str(), port)),
     )
     .await
-    .map_err(|_| {
-        ConnectHttpError::new(
-            "CONNECT_HTTP_TIMEOUT",
-            "Troupe Connect did not answer in time",
-        )
-    })?
+    .map_err(|_| timeout_error())?
     .map_err(|_| {
         ConnectHttpError::new(
             "CONNECT_HTTP_NETWORK",
@@ -351,6 +387,28 @@ pub(crate) fn validate_connect_request(
     policy: &ConnectOriginPolicy,
 ) -> Result<ValidatedConnectRequest, ConnectHttpError> {
     let (base, trust) = validate_connect_origin(&request.connect_url, policy)?;
+    build_validated_request(base, trust, request)
+}
+
+/// Build a request for socket tests against an `http://127.0.0.1` fixture,
+/// which release builds refuse in [`validate_connect_origin`]. Every check
+/// but the origin policy still runs.
+#[cfg(test)]
+pub(crate) fn validate_fixture_request(
+    request: &ConnectHttpRequest,
+) -> Result<ValidatedConnectRequest, ConnectHttpError> {
+    let base = url::Url::parse(&request.connect_url).map_err(|_| {
+        ConnectHttpError::new("CONNECT_HTTP_INVALID_URL", "Invalid Troupe Connect URL")
+    })?;
+    build_validated_request(base, OriginTrust::Known, request)
+}
+
+/// Every check after the origin: path, method, headers, body and timeout.
+fn build_validated_request(
+    base: url::Url,
+    trust: OriginTrust,
+    request: &ConnectHttpRequest,
+) -> Result<ValidatedConnectRequest, ConnectHttpError> {
     validate_connect_path(&request.path)?;
     let url = base.join(&request.path).map_err(|_| {
         ConnectHttpError::new(
@@ -410,6 +468,8 @@ pub(crate) fn validate_connect_request(
         .timeout_ms
         .unwrap_or(DEFAULT_TIMEOUT_MS)
         .clamp(1, MAX_TIMEOUT_MS);
+    let timeout = Duration::from_millis(timeout_ms);
+    let max_response_bytes = response_cap_for_path(url.path());
 
     Ok(ValidatedConnectRequest {
         origin: base.origin().ascii_serialization(),
@@ -417,7 +477,9 @@ pub(crate) fn validate_connect_request(
         method,
         headers,
         body: request.body.clone(),
-        timeout: Duration::from_millis(timeout_ms),
+        timeout,
+        deadline: Instant::now() + timeout,
+        max_response_bytes,
         trust,
         pinned: None,
     })
@@ -458,11 +520,14 @@ fn pinned_client(pin: &PinnedHost) -> Result<reqwest::Client, ConnectHttpError> 
         .map_err(|_| client_error())
 }
 
-/// Read at most `MAX_RESPONSE_BODY_BYTES` of the body.
-async fn read_capped_body(mut response: reqwest::Response) -> Result<String, ConnectHttpError> {
+/// Read at most `cap` bytes of the body.
+async fn read_capped_body(
+    mut response: reqwest::Response,
+    cap: usize,
+) -> Result<String, ConnectHttpError> {
     if response
         .content_length()
-        .is_some_and(|len| len > MAX_RESPONSE_BODY_BYTES as u64)
+        .is_some_and(|len| len > cap as u64)
     {
         return Err(ConnectHttpError::new(
             "CONNECT_HTTP_RESPONSE_TOO_LARGE",
@@ -471,7 +536,7 @@ async fn read_capped_body(mut response: reqwest::Response) -> Result<String, Con
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(map_send_error)? {
-        if bytes.len() + chunk.len() > MAX_RESPONSE_BODY_BYTES {
+        if bytes.len() + chunk.len() > cap {
             return Err(ConnectHttpError::new(
                 "CONNECT_HTTP_RESPONSE_TOO_LARGE",
                 "Troupe Connect reply is too large",
@@ -509,9 +574,11 @@ pub(crate) async fn send_connect_request(
         Some(client) => client,
         None => connect_http_client()?,
     };
+    // Whatever DNS resolution spent is gone; never send past the deadline.
+    let remaining = remaining_time(request.deadline)?;
     let mut builder = client
         .request(request.method.clone(), request.url.clone())
-        .timeout(request.timeout);
+        .timeout(remaining);
     for (name, value) in &request.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
@@ -526,7 +593,7 @@ pub(crate) async fn send_connect_request(
             headers.insert((*name).to_string(), value.to_string());
         }
     }
-    let body = read_capped_body(response).await?;
+    let body = read_capped_body(response, request.max_response_bytes).await?;
     Ok(ConnectHttpResponse {
         status,
         headers,
