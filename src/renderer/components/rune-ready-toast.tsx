@@ -144,10 +144,16 @@ export function useRuneReadyToast(): void {
         // Sonner closes a toast after an action click; keep it up while the
         // confirm is open so declining leaves Restart into Rune reachable.
         event?.preventDefault()
-        const confirmed = await confirmRuneSwitch({
-          title: 'Restart into Rune',
-          okLabel: 'Restart into Rune'
-        })
+        let confirmed = false
+        try {
+          confirmed = await confirmRuneSwitch({
+            title: 'Restart into Rune',
+            okLabel: 'Restart into Rune'
+          })
+        } catch (error) {
+          console.warn('[rune-ready] restart confirm failed', error)
+          return
+        }
         if (!confirmed) return
       }
       try {
@@ -190,11 +196,14 @@ export function useRuneReadyToast(): void {
         // leaving it up forever.
         if (status.fetch === 'none' || status.fetch === 'done' || status.fetch === 'failed') {
           finished = true
-          toast.dismiss(RUNE_READY_TOAST_ID)
           if (status.fetch === 'failed') {
+            // Replace the spinner in place: a dismiss first would mark this id
+            // for removal and take the error down with it.
             toast.error('Could not get Rune ready. Troupe tries again next start.', {
               id: RUNE_READY_TOAST_ID
             })
+          } else {
+            toast.dismiss(RUNE_READY_TOAST_ID)
           }
           return
         }
