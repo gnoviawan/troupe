@@ -393,6 +393,7 @@ impl HostPlanServer {
         if !self.active_turns.unprompted_active(agent_id, real_session_id) {
             self.presence.hide(real_session_id);
             crate::comu::turn_ended(real_session_id);
+            crate::browser_automation::turn_ended(real_session_id);
         }
         log::debug!(
             "[host-mcp] removed active plan route for session {} (agent {})",
@@ -422,6 +423,7 @@ impl HostPlanServer {
         if !self.active_turns.prompt_active(agent_id, real_session_id) {
             self.presence.hide(real_session_id);
             crate::comu::turn_ended(real_session_id);
+            crate::browser_automation::turn_ended(real_session_id);
         }
         log::info!(
             "[host-mcp] removed unprompted work route for session {} (agent {})",

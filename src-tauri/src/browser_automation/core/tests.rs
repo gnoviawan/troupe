@@ -232,6 +232,13 @@ pub(super) struct FakeEngine {
     files_set: Mutex<Vec<FilesSet>>,
     /// Overlay hides and shows and captures, in order.
     pub(super) overlay_log: Mutex<Vec<&'static str>>,
+    /// Every `overlay_active` switch: (tab, on).
+    pub(super) overlay_switches: Mutex<Vec<(String, bool)>>,
+    /// When set, every `overlay_active` switch waits for a permit here, so
+    /// a test can hold a switch in flight.
+    pub(super) overlay_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// When set, the next `overlay_active` switch fails.
+    pub(super) overlay_fail_next: Mutex<bool>,
     /// What the frame-sources helper reports: where the page's frames point.
     pub(super) frame_sources: Mutex<Vec<String>>,
     /// Every local file the host loaded, with the read access it gave. The
@@ -304,6 +311,9 @@ impl FakeEngine {
             focused_frame: Mutex::new(Value::Null),
             files_set: Mutex::new(Vec::new()),
             overlay_log: Mutex::new(Vec::new()),
+            overlay_switches: Mutex::new(Vec::new()),
+            overlay_gate: Mutex::new(None),
+            overlay_fail_next: Mutex::new(false),
             frame_sources: Mutex::new(Vec::new()),
             file_loads: Mutex::new(Vec::new()),
             fail_screenshot: Mutex::new(false),
@@ -315,7 +325,7 @@ impl BrowserEngine for FakeEngine {
     fn facts(&self) -> &EngineFacts {
         &self.facts
     }
-    fn evaluate<'a>(&'a self, _tab: &'a str, script: Script) -> EngineFuture<'a, Value> {
+    fn evaluate<'a>(&'a self, tab: &'a str, script: Script) -> EngineFuture<'a, Value> {
         if script.helper.body.contains(".focus()") {
             *self.focus_scripts.lock() += 1;
         }
@@ -392,6 +402,11 @@ impl BrowserEngine for FakeEngine {
             "viewport" => json!({ "w": 800.0, "h": 600.0 }),
             "focused_editable" => json!({ "editable": true }),
             "frame_sources" => json!(*self.frame_sources.lock()),
+            "overlay_active" => {
+                let on = script.params["active"] == true;
+                self.overlay_switches.lock().push((tab.to_string(), on));
+                json!({ "ok": true, "found": u64::from(on) })
+            }
             "overlay_visibility" => {
                 let visible = script.params["visible"] == true;
                 self.overlay_log.lock().push(if visible { "show" } else { "hide" });
@@ -399,7 +414,18 @@ impl BrowserEngine for FakeEngine {
             }
             _ => json!({ "ok": true }),
         };
-        Box::pin(async move { Ok(out) })
+        let overlay = script.helper.name == "overlay_active";
+        let gate = overlay.then(|| self.overlay_gate.lock().clone()).flatten();
+        let fail = overlay && std::mem::take(&mut *self.overlay_fail_next.lock());
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.expect("gate open").forget();
+            }
+            if fail {
+                return Err(EngineError::new(EngineErrorKind::Dispatch));
+            }
+            Ok(out)
+        })
     }
     fn pointer_click<'a>(&'a self, _tab: &'a str, at: Point, mode: InputMode) -> EngineFuture<'a, ()> {
         self.clicks.lock().push((at, mode));

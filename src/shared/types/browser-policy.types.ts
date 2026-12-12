@@ -81,6 +81,12 @@ export interface AppBrowserPolicy {
    * Off by default: public and local-network sites open without a prompt.
    */
   askBeforeOpeningSites: boolean
+  /**
+   * Show the pixel effect over an agent's browser tab while the agent works
+   * in it. On by default; it always stops when the agent lets go of the tab.
+   * Hosts older than the setting omit it: they always show the effect.
+   */
+  showAgentOverlay?: boolean
   preapprovals: BrowserPreapproval[]
   clearImpact: BrowserProfileClearImpact
 }
@@ -96,6 +102,7 @@ export type AppBrowserPolicyOp =
   | { op: 'set_global_profile'; enabled: boolean }
   | { op: 'set_ask_before_password_submit'; enabled: boolean }
   | { op: 'set_ask_before_opening_sites'; enabled: boolean }
+  | { op: 'set_show_agent_overlay'; enabled: boolean }
   | { op: 'add_preapproval'; action: BrowserActionClass; origin: string }
   | { op: 'remove_preapproval'; action: BrowserActionClass; origin: string }
   | { op: 'clear_global_profile' }

@@ -225,6 +225,21 @@ export function BrowserAppPolicy(): React.JSX.Element {
           />
         </SettingsCard>
       </SettingsGroup>
+      <SettingsGroup title="Agent effect">
+        <SettingsCard>
+          <SwitchRow
+            id={BROWSER_ANCHORS.appAgentEffect}
+            controlId="browser-agent-effect"
+            label="Show the agent effect"
+            description="On: a moving pixel pattern covers an agent's browser tab while the agent works in it, and stops when the agent is done. Off: no pattern; the agent bar and Stop button still show."
+            checked={policy.showAgentOverlay ?? true}
+            disabled={locked}
+            onToggle={(enabled) => {
+              void edit({ op: 'set_show_agent_overlay', enabled }).then(settle)
+            }}
+          />
+        </SettingsCard>
+      </SettingsGroup>
       <PreapprovalEditor
         id={BROWSER_ANCHORS.appPreapprovals}
         label="Pre-approved actions in every project"
