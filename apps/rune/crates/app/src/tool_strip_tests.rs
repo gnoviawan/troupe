@@ -1,10 +1,11 @@
 use client::link::Status;
 use model::settings::project::Shell;
 use model::workspace::Tab;
-use rune::PointerPress;
+use rune::{PointerPress, Runtime};
 
 use crate::tests::{loaded, present, runtime_at, tap};
 use crate::tool_strip::{self, ShellRows};
+use crate::State;
 
 fn shell(name: &str, path: &str) -> Shell {
     Shell {
