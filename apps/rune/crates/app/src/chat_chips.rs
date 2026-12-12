@@ -63,8 +63,11 @@ pub(crate) fn index_of(value: Value) -> Result<HashMap<String, String>, serde_js
 /// The transcript's chip hooks for the chat `session`.
 pub(crate) fn hooks(s: &State, session: Option<&str>) -> ChipHooks {
     let index = session.map(|id| s.skills_index_root(id)).and_then(|root| s.chat.skill_index.get(&root).and_then(|e| e.index.clone()));
-    let colors: HashMap<String, model::notes::NoteColor> =
-        s.chat.notes.by_chat.values().flatten().map(|note| (note.id.clone(), note.color)).collect();
+    // Only this chat's notes can be chipped here, so its map holds only their colours.
+    let colors: HashMap<String, model::notes::NoteColor> = session
+        .and_then(|id| s.chat.notes.by_chat.get(id))
+        .map(|notes| notes.iter().map(|note| (note.id.clone(), note.color)).collect())
+        .unwrap_or_default();
     ChipHooks {
         skill_file: Rc::new(move |name: &str| index.as_ref().and_then(|index| index.get(&index_key(name)).cloned())),
         note_color: Rc::new(move |id: &str| colors.get(id).copied()),
