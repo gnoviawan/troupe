@@ -13,6 +13,7 @@ import {
 } from './host-context'
 import { __resetRelayPairingForTesting, ensureRelayPairingHost } from './relay-pairing'
 import { __resetSavedHostsForTesting, savedHostsStore } from './saved-hosts'
+import { writeStoredConnectSession } from './troupe-connect/session-cache'
 
 const hosted = vi.hoisted(() => ({ value: true }))
 vi.mock('./troupe-connect/hosted-mode', () => ({
@@ -42,6 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   _setInitialDevicePairingForTesting(null)
+  writeStoredConnectSession(null)
 })
 
 describe('relay pairing links (#2840 H3)', () => {
@@ -55,9 +57,40 @@ describe('relay pairing links (#2840 H3)', () => {
     expect(relayPairingTarget(direct)).toBeNull()
     expect(relayPairingTarget({ ...relayLink, relay: 'http://connect.evil.example' })).toBeNull()
     expect(relayPairingTarget({ ...relayLink, relay: 'not a url' })).toBeNull()
+    // A loopback dev Connect server is only trusted as the signed-in session's issuer.
+    expect(relayPairingTarget({ ...relayLink, relay: 'http://localhost:8787' })).toBeNull()
+    writeStoredConnectSession({ connectUrl: 'http://localhost:8787', sessionToken: 'tcs_dev' })
     expect(relayPairingTarget({ ...relayLink, relay: 'http://localhost:8787' })?.relayUrl).toBe(
       'http://localhost:8787'
     )
+  })
+
+  it("refuses a relay that is not this app's Connect server or the session issuer (#2844 review)", async () => {
+    const evil: PairingFragment = { ...relayLink, relay: 'https://evil.example' }
+    expect(relayPairingTarget(evil)).toBeNull()
+    expect(selectRelayPairingHost(evil)).toBeNull()
+    expect(getActiveHostId()).toBe('local')
+    _setInitialDevicePairingForTesting(evil)
+    await ensureRelayPairingHost('host-relay')
+    expect(await savedHostsStore().listHosts()).toEqual([])
+  })
+
+  it('never adds or changes routes on an already saved host; it is only selected (#2844 review)', async () => {
+    const store = savedHostsStore()
+    await store.upsertHost(
+      { id: 'host-relay', displayName: 'Studio', publicSpki: SPKI, generation: 1 },
+      [{ url: 'https://studio.lan:7681', kind: 'lan' } as never]
+    )
+    const before = await store.getHost('host-relay')
+
+    // Even a link on the trusted Connect origin leaves the saved host as it was.
+    _setInitialDevicePairingForTesting(relayLink)
+    expect(selectRelayPairingHost(relayLink)).toBe('host-relay')
+    await ensureRelayPairingHost('host-relay')
+    const after = await store.getHost('host-relay')
+    expect(after?.routes).toEqual(before?.routes)
+    expect(after?.routes.some((r) => r.kind === 'relay')).toBe(false)
+    expect(after?.displayName).toBe('Studio')
   })
 
   it('selects the link host on the hosted web app only', () => {

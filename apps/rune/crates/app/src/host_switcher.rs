@@ -730,6 +730,11 @@ impl State {
                 return;
             }
         };
+        // #2844 review: the link's relay must be a Connect server this app trusts.
+        if let Some(Err(message)) = relay.as_ref().map(|r| self.check_relay_pairing_origin(r)) {
+            self.host_switcher.connect_error = Some(message);
+            return;
+        }
         self.host_switcher.connect_error = None;
         self.host_switcher.connect_input = TextEdit::default();
         self.host_switcher.add_open = false;

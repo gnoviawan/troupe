@@ -2,15 +2,18 @@
  * Pairing without GitHub over the Troupe Connect relay (#2840 H3).
  *
  * A relay pairing link opens the hosted web app at
- * `{app}/c/{hostId}/#pair=…&host=…&key=…&spki=…&relay=…`. Every secret is in
- * the fragment, which never reaches the app host or the Connect edge. This
+ * `{app}/pair#pair=…&host=…&key=…&spki=…&relay=…` (`/pair` is a path no
+ * route claims; the chat route is `/c/:sessionId`). The host id and every
+ * secret are in the fragment, which never reaches the app host or the Connect edge. This
  * module turns that link into the selected saved host:
  *
  * 1. the host id from the link becomes the active host before the workspace
  *    mounts (`selectRelayPairingHost` in `device-pairing.ts`), so the hosted
  *    computer list is skipped;
- * 2. before the transport looks the host up, the host is saved with its
- *    pinned public key and a manual `relay` route (`ensureRelayPairingHost`).
+ * 2. before the transport looks the host up, a host this browser has not
+ *    saved yet is saved with its pinned public key and a manual `relay` route
+ *    (`ensureRelayPairingHost`). A host it already saved is left as it is: a
+ *    link never adds or changes routes on an existing host.
  *
  * The transport then races that route like any other relay route: the socket
  * runs the E2EE handshake pinned to `spki` and authenticates with the pairing
@@ -63,11 +66,22 @@ async function saveRelayPairingHost(
       return
     }
     const store = savedHostsStore()
-    const existing = await store.getHost(target.hostId)
+    // A link may only create a NEW saved host. It never adds or changes a
+    // route (or key) on a host this browser already saved: a crafted link
+    // could otherwise slip an attacker relay into the route race (#2844
+    // review). An existing host is only selected; its own routes carry the code.
+    if (await store.getHost(target.hostId)) {
+      void logFrontendError({
+        level: 'info',
+        source: SOURCE,
+        message: `Opening relay pairing link for already saved host ${target.hostId}: selecting it, routes unchanged`
+      })
+      return
+    }
     await store.upsertHost(
       {
         id: target.hostId,
-        displayName: existing?.displayName ?? 'Troupe computer',
+        displayName: 'Troupe computer',
         publicSpki: target.publicSpki,
         generation: 1
       },
@@ -77,7 +91,7 @@ async function saveRelayPairingHost(
     void logFrontendError({
       level: 'info',
       source: SOURCE,
-      message: `Opening relay pairing link: saved host ${target.hostId} with its Troupe Connect relay route`
+      message: `Opening relay pairing link: saved new host ${target.hostId} with its Troupe Connect relay route`
     })
   } catch (error) {
     void logFrontendError({
