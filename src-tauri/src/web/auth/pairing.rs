@@ -25,6 +25,10 @@ pub const PAIRING_TTL_MS: u64 = 120_000;
 pub const MAX_PENDING_DEVICES: usize = 32;
 const PEER_ATTEMPT_LIMIT: u32 = 10;
 const GLOBAL_ATTEMPT_LIMIT: u32 = 60;
+/// Attempts per minute across every Troupe Connect relay channel. Relay
+/// channels (`relay:{channel}` rate peers) never draw on the LAN/tunnel global
+/// budget, so a relay flood cannot block LAN or tunnel pairing (#2844 review).
+const RELAY_ATTEMPT_LIMIT: u32 = 60;
 const RATE_WINDOW_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +118,7 @@ pub(crate) struct PairingStore {
     uncertain: HashMap<String, UncertainRedemption>,
     peers: HashMap<String, RateBucket>,
     global: RateBucket,
+    relay: RateBucket,
 }
 
 impl PairingStore {
@@ -124,6 +129,7 @@ impl PairingStore {
             uncertain: HashMap::new(),
             peers: HashMap::new(),
             global: RateBucket::default(),
+            relay: RateBucket::default(),
         }
     }
 
@@ -139,7 +145,12 @@ impl PairingStore {
     }
 
     fn admit_attempt(&mut self, peer: &str, now: u64) -> bool {
-        if !self.global.admit(now, GLOBAL_ATTEMPT_LIMIT) {
+        let (shared, limit) = if peer.starts_with(crate::remote::relay_channel_tag::RELAY_RATE_PEER_PREFIX) {
+            (&mut self.relay, RELAY_ATTEMPT_LIMIT)
+        } else {
+            (&mut self.global, GLOBAL_ATTEMPT_LIMIT)
+        };
+        if !shared.admit(now, limit) {
             return false;
         }
         self.peers.entry(peer.to_string()).or_default().admit(now, PEER_ATTEMPT_LIMIT)

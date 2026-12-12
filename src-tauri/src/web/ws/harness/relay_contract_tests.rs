@@ -1706,3 +1706,88 @@ async fn devices_set_access_to_the_same_access_leaves_the_device_socket_open() {
     let ping = request(&mut target, "same-ping", "ping", json!({})).await;
     assert_eq!(ping, json!({"id":"same-ping","ok":true,"payload":{}}));
 }
+
+/// Link `dir` to Troupe Connect with a live relay, as the relay daemon would.
+fn link_connect_relay(dir: &std::path::Path, e2ee_only: bool) {
+    crate::web::auth::connect_grant::ConnectConfigFile {
+        linked: true,
+        connect_url: "https://connect.usetroupe.dev".to_string(),
+        host_link_token: Some("tchl_pairing_test".to_string()),
+        e2ee_only,
+        ..crate::web::auth::connect_grant::ConnectConfigFile::default()
+    }
+    .save(dir)
+    .unwrap();
+    crate::remote::connect_service::runtime_for_dir(dir)
+        .relay_connected
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_only_host_pairs_over_the_connect_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = completing_host();
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+    let mut host_local = ChannelPeer::open(&host);
+    authenticate(&mut host_local).await;
+
+    // #2840 finding 2: relay-only with no LAN listener or tunnel used to refuse.
+    link_connect_relay(dir.path(), true);
+    let created = request(&mut host_local, "relay-create", "pairing.create", json!({"access":"view-only"})).await;
+    assert_eq!(created["ok"], true, "relay-only host refused pairing.create: {created}");
+    let url = created["payload"]["url"].as_str().unwrap().to_string();
+    assert!(url.starts_with("https://app.usetroupe.dev/pair#pair="), "{url}");
+    assert!(url.contains("&relay=https%3A%2F%2Fconnect.usetroupe.dev"), "{url}");
+    assert!(!url.split('#').next().unwrap().contains(pairing_code(&url)), "the code left the fragment: {url}");
+
+    // Relay-only keeps pairing on the relay even when a direct route exists.
+    attach_pairing_route(&host, dir.path());
+    let again = request(&mut host_local, "relay-create-2", "pairing.create", json!({"access":"view-only"})).await;
+    assert!(again["payload"]["url"].as_str().unwrap().starts_with("https://app.usetroupe.dev/pair#pair="), "{again}");
+
+    // The relay forwards the decrypted channel to the local `/ws`: the code redeems like any other.
+    let code = pairing_code(&url).to_string();
+    let key = PairingClientKey::new();
+    let mut enrollee = Peer::open(&host);
+    let challenge = enrollee.wait_event("authChallenge").await;
+    let enrolled = request(&mut enrollee, "enroll", "authenticate", key.payload(&challenge["payload"], &code)).await;
+    assert_eq!(enrolled["ok"], true, "relay pairing code refused: {enrolled}");
+    crate::remote::connect_service::runtime_for_dir(dir.path())
+        .relay_connected
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn linked_host_prefers_a_direct_route_and_falls_back_to_the_relay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = completing_host();
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+    let mut host_local = ChannelPeer::open(&host);
+    authenticate(&mut host_local).await;
+
+    link_connect_relay(dir.path(), false);
+    let fallback = request(&mut host_local, "fallback", "pairing.create", json!({"access":"view-only"})).await;
+    assert!(fallback["payload"]["url"].as_str().unwrap().starts_with("https://app.usetroupe.dev/pair#pair="), "{fallback}");
+
+    attach_pairing_route(&host, dir.path());
+    let direct = request(&mut host_local, "direct", "pairing.create", json!({"access":"view-only"})).await;
+    assert!(direct["payload"]["url"].as_str().unwrap().starts_with("https://pair.example/app/#pair="), "{direct}");
+
+    crate::remote::connect_service::runtime_for_dir(dir.path())
+        .relay_connected
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let offline = tempfile::tempdir().unwrap();
+    let mut unlinked = completing_host();
+    unlinked.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(offline.path().to_path_buf());
+    let mut local = ChannelPeer::open(&unlinked);
+    authenticate(&mut local).await;
+    link_connect_relay(offline.path(), true);
+    crate::remote::connect_service::runtime_for_dir(offline.path())
+        .relay_connected
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let refused = request(&mut local, "offline", "pairing.create", json!({"access":"view-only"})).await;
+    assert_eq!(refused["err"]["code"], "PAIRING_UNAVAILABLE", "relay down must not mint a relay link: {refused}");
+}

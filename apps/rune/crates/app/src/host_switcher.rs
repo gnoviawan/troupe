@@ -101,6 +101,9 @@ pub struct HostSwitcherUi {
     pub(crate) switched_hosts: Vec<String>,
     #[cfg(test)]
     pub(crate) connect_targets: Vec<String>,
+    /// Hosts a pasted relay pairing link saved (#2840 H3).
+    #[cfg(test)]
+    pub(crate) relay_pairing_hosts: Vec<String>,
     #[cfg(test)]
     pub(crate) reconnect_requests: Vec<String>,
 }
@@ -140,6 +143,8 @@ impl Default for HostSwitcherUi {
             switched_hosts: Vec::new(),
             #[cfg(test)]
             connect_targets: Vec::new(),
+            #[cfg(test)]
+            relay_pairing_hosts: Vec::new(),
             #[cfg(test)]
             reconnect_requests: Vec::new(),
         }
@@ -717,6 +722,19 @@ impl State {
                 Some("Enter a valid http:// or https:// host or pairing link.".to_owned());
             return;
         };
+        // #2840 H3: a relay pairing link pairs through Troupe Connect, not the link's address.
+        let relay = match crate::relay_pairing::relay_pairing_from_link(&parsed) {
+            Ok(relay) => relay,
+            Err(message) => {
+                self.host_switcher.connect_error = Some(message);
+                return;
+            }
+        };
+        // #2844 review: the link's relay must be a Connect server this app trusts.
+        if let Some(Err(message)) = relay.as_ref().map(|r| self.check_relay_pairing_origin(r)) {
+            self.host_switcher.connect_error = Some(message);
+            return;
+        }
         self.host_switcher.connect_error = None;
         self.host_switcher.connect_input = TextEdit::default();
         self.host_switcher.add_open = false;
@@ -724,6 +742,17 @@ impl State {
         log::info!("[host-switcher] opening pairing/connect link");
         #[cfg(test)]
         self.host_switcher.connect_targets.push(parsed.clone());
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(relay) = relay {
+                self.open_relay_pairing(relay);
+                return;
+            }
+        }
+        // The web client hands a relay link to the hosted web app, which pairs it.
+        #[cfg(target_arch = "wasm32")]
+        let _ = relay;
 
         #[cfg(target_arch = "wasm32")]
         {

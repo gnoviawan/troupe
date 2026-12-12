@@ -12,6 +12,8 @@
  *    opaque ciphertext.
  */
 
+import { readStoredConnectSession } from './session-cache'
+
 const DIR_CLIENT_TO_HOST = 1
 const DIR_HOST_TO_CLIENT = 2
 
@@ -197,12 +199,48 @@ export async function acceptE2eeHello(
  * the E2EE handshake before firing `onopen` and transparently seals/opens every
  * subsequent frame in FIFO order.
  */
+/** Subprotocol the Connect edge selects on a relay channel (`infra/connect/src/relay-client-auth.ts`). */
+export const RELAY_SUBPROTOCOL = 'troupe-relay.v1'
+/** Carries the Connect session to the edge only; the edge never echoes it. */
+export const RELAY_BEARER_SUBPROTOCOL_PREFIX = 'troupe-connect-bearer.'
+
+function connectIssuerOrigin(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    if (url.username || url.password) return null
+    const protocol =
+      url.protocol === 'wss:' ? 'https:' : url.protocol === 'ws:' ? 'http:' : url.protocol
+    const loopback =
+      url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]'
+    if (protocol !== 'https:' && !(protocol === 'http:' && loopback)) return null
+    return `${protocol}//${url.host}`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Subprotocols that show the Connect edge this relay channel belongs to the
+ * signed-in owner, so it is admitted from the session budget an anonymous
+ * pairing flood cannot exhaust. Only when the stored session was minted by the
+ * relay's own issuer: a relay on another origin never receives the bearer.
+ */
+export function relaySessionSubprotocols(socketUrl: string): string[] | undefined {
+  const stored = readStoredConnectSession()
+  if (!stored?.sessionToken || !/^[A-Za-z0-9_.~-]+$/.test(stored.sessionToken)) return undefined
+  const destination = connectIssuerOrigin(socketUrl)
+  if (typeof stored.connectUrl !== 'string') return undefined
+  if (!destination || connectIssuerOrigin(stored.connectUrl) !== destination) return undefined
+  return [RELAY_SUBPROTOCOL, `${RELAY_BEARER_SUBPROTOCOL_PREFIX}${stored.sessionToken}`]
+}
+
 export function createE2eeRelayWebSocket(
   socketUrl: string,
   pinnedHostPublicSpki: string,
   WebSocketImpl: typeof WebSocket = WebSocket
 ): WebSocket {
-  const raw = new WebSocketImpl(socketUrl)
+  const protocols = relaySessionSubprotocols(socketUrl)
+  const raw = protocols ? new WebSocketImpl(socketUrl, protocols) : new WebSocketImpl(socketUrl)
   let state: number = WebSocket.CONNECTING
   let closed = false
   let session: E2eeWebCryptoSession | null = null

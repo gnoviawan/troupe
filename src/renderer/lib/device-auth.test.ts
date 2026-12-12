@@ -179,3 +179,31 @@ it('retries a failed enrollment write instead of losing the issued credential', 
   await auth.payload(challenge, 'legacy-secret', true)
   expect(saveDeviceCredential).toHaveBeenCalledTimes(2)
 })
+
+it('authenticates the raced relay route with a relay pairing code (#2840 H3)', async () => {
+  vi.stubGlobal('location', {
+    hash: '#pair=relay-code&host=host-a&key=R0CuY0ewFywBJU_1W65a_w&spki=aG9zdA&relay=https%3A%2F%2Fconnect.example',
+    pathname: '/c/host-a/',
+    search: ''
+  })
+  vi.stubGlobal('history', { replaceState: vi.fn() })
+  const auth = new DeviceAuth()
+  expect(auth.hasRelayPairingFor('host-a')).toBe(true)
+  expect(auth.hasRelayPairingFor('host-b')).toBe(false)
+  const payload = await auth.payload(challenge, null, true)
+  expect(payload.pairingCode).toBe('relay-code')
+  expect(payload.token).toBeUndefined()
+  vi.stubGlobal('location', undefined)
+})
+it('keeps a direct pairing link off alternate routes', async () => {
+  vi.stubGlobal('location', {
+    hash: '#pair=lan-code&host=host-a&key=R0CuY0ewFywBJU_1W65a_w',
+    pathname: '/',
+    search: ''
+  })
+  vi.stubGlobal('history', { replaceState: vi.fn() })
+  const auth = new DeviceAuth()
+  expect(auth.hasRelayPairingFor('host-a')).toBe(false)
+  await expect(auth.payload(challenge, null, true)).rejects.toThrow('Device credential required')
+  vi.stubGlobal('location', undefined)
+})

@@ -87,17 +87,46 @@ export async function signDeviceChallenge(
   return base64url(signature)
 }
 
-export function consumePairingFragment(): {
+/** A pairing link's fragment: `#pair=<code>&host=<id>&key=<fingerprint>`. */
+export interface PairingFragment {
   code: string
   hostId: string
   fingerprint: string
-} | null {
+  /**
+   * Relay links (#2840 H3) only: the host's full public key and the Troupe
+   * Connect origin that relays to it. The fingerprint still has to match.
+   */
+  spki?: string
+  relay?: string
+}
+
+/** The hosted app path a relay pairing link opens (`remote/connect_pairing.rs`). */
+export const RELAY_PAIRING_PATH = '/pair'
+
+export function consumePairingFragment(): PairingFragment | null {
   const fragment = new URLSearchParams(location.hash.slice(1))
   if (!fragment.has('pair')) return null
-  history.replaceState(null, '', location.pathname + location.search)
+  // A Troupe Connect relay pairing link opens `{app}/pair#…` (#2844 review): a
+  // path no route claims. Land on the app root once the fragment is read.
+  const path = location.pathname === RELAY_PAIRING_PATH ? '/' : location.pathname
+  history.replaceState(null, '', path + location.search)
   const code = fragment.get('pair')
   const hostId = fragment.get('host')
   const fingerprint = fragment.get('key')
   if (!code || !hostId || !fingerprint) throw new Error('Invalid pairing fragment')
-  return { code, hostId, fingerprint }
+  const spki = fragment.get('spki')
+  const relay = fragment.get('relay')
+  return { code, hostId, fingerprint, ...(spki && relay ? { spki, relay } : {}) }
+}
+
+/** SHA-256 of the host SPKI DER, first 16 bytes, base64url: the link's `key`. */
+export async function hostFingerprint(spki: string): Promise<string> {
+  const der = Uint8Array.from(atob(spki.replaceAll('-', '+').replaceAll('_', '/')), (c) =>
+    c.charCodeAt(0)
+  )
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', der)).slice(0, 16)
+  return btoa(String.fromCharCode(...digest))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
 }

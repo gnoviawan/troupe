@@ -1,4 +1,11 @@
 import { fromBase64Url, randomToken, toBase64Url } from './crypto'
+import {
+  ANONYMOUS_RELAY_CLIENT,
+  admissionRefusalReason,
+  type RelayClientAdmission,
+  RelayClientAdmissions,
+  type RelayClientOrigin
+} from './relay-admission'
 
 export const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
 
@@ -26,6 +33,17 @@ export type HostControlFrame =
       headers: Record<string, string>
       bodyB64: string
     }
+
+export {
+  ANONYMOUS_RELAY_CLIENT,
+  RELAY_ANONYMOUS_BUDGET,
+  RELAY_ANONYMOUS_PER_ADDRESS_BUDGET,
+  RELAY_CLIENT_OPEN_WINDOW_MS,
+  RELAY_SESSION_BUDGET,
+  type RelayClientAdmission,
+  type RelayClientClass,
+  type RelayClientOrigin
+} from './relay-admission'
 
 interface PendingHttp {
   resolve: (res: Response) => void
@@ -58,6 +76,8 @@ export class HostRelayRoom {
   private hostPublicSpki: string | null = null
   private readonly channels = new Map<string, RelaySocketLike>()
   private readonly pendingHttp = new Map<string, PendingHttp>()
+  /** Per-host client channel budgets (see `relay-admission.ts`). */
+  private readonly admissions = new RelayClientAdmissions()
   /** Optional wire tap used only in E2EE verification tests to prove zero plaintext crosses the relay. */
   public onWireTap?: (rawFrame: string) => void
 
@@ -112,6 +132,7 @@ export class HostRelayRoom {
       }
     }
     this.channels.clear()
+    this.admissions.releaseAll()
     for (const [, pending] of this.pendingHttp) {
       clearTimeout(pending.timer)
       pending.resolve(
@@ -146,11 +167,11 @@ export class HostRelayRoom {
           client.send(frame.data)
         }
       } catch {
-        this.channels.delete(frame.channelId)
+        this.dropChannel(frame.channelId)
       }
     } else if (frame.type === 'ws_close') {
       const client = this.channels.get(frame.channelId)
-      this.channels.delete(frame.channelId)
+      this.dropChannel(frame.channelId)
       try {
         client?.close(1000, 'closed by host')
       } catch {
@@ -198,22 +219,54 @@ export class HostRelayRoom {
     }
   }
 
+  /**
+   * Whether one more client channel from `origin` may open now. Read-only:
+   * the open is only counted once `attachClient` admits it.
+   */
+  clientAdmission(
+    nowMs: number = Date.now(),
+    origin: RelayClientOrigin = ANONYMOUS_RELAY_CLIENT
+  ): RelayClientAdmission {
+    return this.admissions.check(origin, nowMs)
+  }
+
+  /** Open client channels admitted from `clientClass`'s budget. */
+  openClientChannels(clientClass: RelayClientOrigin['clientClass']): number {
+    return this.admissions.openCount(clientClass)
+  }
+
   attachClient(
     ws: RelaySocketLike,
     target: '/ws' | '/terminal/ws',
-    expectedPublicSpki?: string
+    expectedPublicSpki?: string,
+    nowMs: number = Date.now(),
+    origin: RelayClientOrigin = ANONYMOUS_RELAY_CLIENT
   ): string | null {
     if (!this.isHostConnected(expectedPublicSpki)) {
       ws.close(1013, 'host offline')
       return null
     }
+    const admission = this.clientAdmission(nowMs, origin)
+    if (admission !== 'ok') {
+      console.warn(
+        `relay client refused for host ${this.hostId} (${origin.clientClass}): ${admission}`
+      )
+      ws.close(1013, admissionRefusalReason(admission))
+      return null
+    }
     const channelId = randomToken(12)
     this.channels.set(channelId, ws)
+    this.admissions.admit(channelId, origin, nowMs)
     this.sendToHost({ type: 'ws_open', channelId, target })
     if (!this.channels.has(channelId)) {
       return null
     }
     return channelId
+  }
+
+  private dropChannel(channelId: string): boolean {
+    this.admissions.release(channelId)
+    return this.channels.delete(channelId)
   }
 
   onClientMessage(channelId: string, raw: string | Uint8Array): void {
@@ -228,7 +281,7 @@ export class HostRelayRoom {
   }
 
   detachClient(channelId: string): void {
-    if (!this.channels.delete(channelId)) return
+    if (!this.dropChannel(channelId)) return
     this.sendToHost({ type: 'ws_close', channelId })
   }
 

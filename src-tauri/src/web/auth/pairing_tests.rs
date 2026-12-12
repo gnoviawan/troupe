@@ -398,6 +398,38 @@ fn redemption_attempt_limits_are_literal_per_peer_and_global() {
 }
 
 #[test]
+fn relay_pairing_attempts_have_their_own_budget_and_never_block_lan_or_tunnel_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let attempt = |peer: &str| {
+        auth.redeem_pairing("wrong-code", KEY, Some("Alice phone"), Some("ios"), peer, local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted).unwrap_err()
+    };
+    // One relay channel is limited like one peer.
+    for _ in 0..10 {
+        assert_eq!(attempt("relay:chan-0"), Error::InvalidCode);
+    }
+    assert_eq!(attempt("relay:chan-0"), Error::RateLimited);
+    // Fresh relay channels share one relay-wide budget of 60 (11 spent above,
+    // the refused attempt included).
+    for channel in 1..=4 {
+        for _ in 0..10 {
+            assert_eq!(attempt(&format!("relay:chan-{channel}")), Error::InvalidCode);
+        }
+    }
+    for _ in 0..9 {
+        assert_eq!(attempt("relay:chan-5"), Error::InvalidCode);
+    }
+    assert_eq!(attempt("relay:chan-99"), Error::RateLimited, "the relay-wide budget is spent");
+    // The flood took nothing from LAN or tunnel pairing (#2844 review): the
+    // loopback peer and the global budget are untouched.
+    assert_eq!(attempt("127.0.0.1"), Error::InvalidCode);
+    for n in 0..59 {
+        assert_eq!(attempt(&format!("198.51.100.{n}")), Error::InvalidCode);
+    }
+    assert_eq!(attempt("203.0.113.200"), Error::RateLimited, "the LAN/tunnel global budget is still 60");
+}
+
+#[test]
 fn pending_device_cap_is_literal() {
     let dir = tempfile::tempdir().unwrap();
     let mut registry = DeviceRegistry::load(dir.path()).unwrap();

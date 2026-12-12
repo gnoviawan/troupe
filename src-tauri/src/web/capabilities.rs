@@ -257,6 +257,18 @@ pub fn rate_limit_peer(
     headers: &HeaderMap,
     cloudflared_tunnel_active: bool,
 ) -> String {
+    // A Troupe Connect relay channel (the bridge in this process tags its
+    // loopback socket with a per-process secret) gets a `relay:{channel}` key:
+    // its own per-channel and relay-wide pairing budgets (#2844 review).
+    if peer.ip().is_loopback() {
+        let relay = headers
+            .get(crate::remote::relay_channel_tag::RELAY_CHANNEL_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(crate::remote::relay_channel_tag::rate_peer);
+        if let Some(relay) = relay {
+            return relay;
+        }
+    }
     if peer.ip().is_loopback() && cloudflared_tunnel_active {
         let header_ip = |name: &str| {
             headers

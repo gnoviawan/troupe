@@ -28,6 +28,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import { DEVICE_CHALLENGE_WAIT_MS } from '@/lib/device-auth'
+import { _setInitialDevicePairingForTesting } from '@/lib/device-pairing'
 import {
   __resetDeviceSessionsForTesting,
   markLegacyStoreMigrated,
@@ -681,6 +682,49 @@ describe('WsAcpTransport device challenge wire order', () => {
       transport.dispose()
       __resetDeviceSessionsForTesting()
       clearWebAuthToken()
+    }
+  })
+
+  it('never sends a relay pairing code over a direct route (#2840 H3)', async () => {
+    _setInitialDevicePairingForTesting({
+      code: 'relay-only-code',
+      hostId: 'host-a',
+      fingerprint: 'R0CuY0ewFywBJU_1W65a_w',
+      spki: 'aG9zdA',
+      relay: 'https://connect.example'
+    })
+    ScriptSocket.openScript = [{ type: 'events', events: [authRequiredFrame, authChallengeFrame] }]
+    const lanOnlyHost: SavedHost = {
+      id: 'host-a',
+      displayName: 'Host',
+      publicSpki: 'aG9zdA',
+      routes: [
+        {
+          url: 'http://192.168.1.20:4123',
+          kind: 'lan',
+          source: 'advertised',
+          firstSeenAt: Date.now(),
+          lastSeenAt: Date.now()
+        }
+      ],
+      archived: false
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: ScriptSocket as unknown as typeof WebSocket,
+      savedHost: lanOnlyHost
+    })
+    try {
+      void transport.connect().catch(() => {})
+      await until(() => ScriptSocket.instances.length > 0)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const sentPairing = ScriptSocket.instances.some((sock) =>
+        sock.sent.some((frame) => frame.payload?.pairingCode !== undefined)
+      )
+      expect(sentPairing).toBe(false)
+    } finally {
+      transport.dispose()
+      _setInitialDevicePairingForTesting(null)
     }
   })
 })

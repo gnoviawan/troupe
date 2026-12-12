@@ -758,6 +758,14 @@ pub(crate) fn native_device_auth(pairing: Option<client::device::Pairing>) -> Op
     })
 }
 
+/// [`native_device_auth`] for a Troupe Connect relay pairing link (#2840 H3).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_relay_device_auth(pairing: client::device::Pairing) -> Option<client::DeviceAuth> {
+    let dir = store::device_store_dir()?;
+    let store = std::sync::Arc::new(client::device::native_file::FileDeviceStore::new(&dir));
+    Some(client::DeviceAuth::with_relay_pairing(store, pairing))
+}
+
 /// The page protocol React's mixed-content rule keys on (`https:`), when there is one.
 pub fn page_protocol() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
@@ -910,16 +918,35 @@ impl State {
         {
             return None;
         }
+        // #2840 H3: a device that only holds a relay pairing code races the relay
+        // routes alone. Their E2EE handshake proves the pinned host key; a direct
+        // route's self-asserted challenge cannot, so the code never goes there.
+        let relay_pairing_only = device.has_relay_pairing_for(&host.id)
+            && !device.restore(&host.id)
+            && !device.has_connect_grant(&host.id);
+        let routes: Vec<_> = if relay_pairing_only {
+            host.routes
+                .iter()
+                .filter(|r| r.kind == troupe_protocol::ws::RouteKind::Relay)
+                .cloned()
+                .collect()
+        } else {
+            host.routes.clone()
+        };
+        // #2844 review: only a relay-routes-only race may send the relay pairing code.
+        let (instance_id, install_id) = (config.client_instance_id.clone(), config.device_id.clone());
+        let authenticate_payload: client::route_probe::AuthenticatePayload = if relay_pairing_only {
+            std::sync::Arc::new(device.relay_route_payload_factory(instance_id, install_id))
+        } else {
+            std::sync::Arc::new(device.route_payload_factory(instance_id, install_id))
+        };
         Some(client::raced_ws::RouteRaceConfig {
             host_id: host.id.clone(),
             public_spki: host.public_spki.clone(),
-            routes: host.routes.clone(),
+            routes,
             page_protocol: page_protocol(),
             last_successful_url: model::remote::last_successful_route_url(&host, self.remote_epoch.current()),
-            authenticate_payload: std::sync::Arc::new(device.route_payload_factory(
-                config.client_instance_id.clone(),
-                config.device_id.clone(),
-            )),
+            authenticate_payload,
         })
     }
 }

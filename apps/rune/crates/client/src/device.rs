@@ -201,6 +201,9 @@ pub enum DeviceAuthError {
 struct Inner {
     store: Arc<dyn DeviceCredentialStore>,
     pairing: Mutex<Option<Pairing>>,
+    /// The pairing came from a Troupe Connect relay link (#2840 H3): its code may
+    /// authenticate the raced relay route, whose E2EE handshake proves the host key.
+    relay_pairing: std::sync::atomic::AtomicBool,
     /// Troupe Connect enrollment grants by host, with when each expires (ms since epoch).
     connect_grants: Mutex<BTreeMap<String, (String, Option<u64>)>>,
     records: Mutex<BTreeMap<String, DeviceKeyRecord>>,
@@ -247,6 +250,7 @@ impl DeviceAuth {
             inner: Arc::new(Inner {
                 store,
                 pairing: Mutex::new(None),
+                relay_pairing: std::sync::atomic::AtomicBool::new(false),
                 connect_grants: Mutex::new(BTreeMap::new()),
                 records: Mutex::new(BTreeMap::new()),
                 unsaved: Mutex::new(BTreeSet::new()),
@@ -260,6 +264,29 @@ impl DeviceAuth {
         *auth.inner.pairing.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some(pairing);
         auth
+    }
+
+    /// [`Self::with_pairing`] for a Troupe Connect relay pairing link (#2840 H3).
+    #[must_use]
+    pub fn with_relay_pairing(store: Arc<dyn DeviceCredentialStore>, pairing: Pairing) -> Self {
+        let auth = Self::with_pairing(store, pairing);
+        auth.inner
+            .relay_pairing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        auth
+    }
+
+    /// True while an unspent relay pairing link targets `host_id`.
+    #[must_use]
+    pub fn has_relay_pairing_for(&self, host_id: &str) -> bool {
+        self.inner.relay_pairing.load(std::sync::atomic::Ordering::Relaxed)
+            && self
+                .inner
+                .pairing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .is_some_and(|pairing| pairing.host_id == host_id)
     }
 
     /// Stashes or clears a short-lived Troupe Connect account enrollment grant for `host_id`.
@@ -316,10 +343,11 @@ impl DeviceAuth {
         self.live_connect_grant(host_id, now_ms).is_some()
     }
 
-    /// True when this device holds an enrolled credential or a fresh Troupe Connect grant for `host_id`.
+    /// True when this device holds an enrolled credential, a fresh Troupe Connect grant or a
+    /// relay pairing link for `host_id`.
     #[must_use]
     pub fn can_authenticate_route(&self, host_id: &str) -> bool {
-        self.restore(host_id) || self.has_connect_grant(host_id)
+        self.restore(host_id) || self.has_connect_grant(host_id) || self.has_relay_pairing_for(host_id)
     }
 
     /// Ensures a persisted P-256 `DeviceKeyRecord` exists for `host_id` so the
@@ -415,11 +443,26 @@ impl DeviceAuth {
     /// The credential payload for one pinned challenge. `alternate` refuses to
     /// fall back to the shared bearer token: that token must never leave for
     /// another route.
+    ///
+    /// A relay pairing code (#2840 H3) never leaves through this entry point:
+    /// only [`Self::relay_route_payload_factory`], whose challenge arrives inside
+    /// the E2EE channel pinned to the host key, may send it. A plain socket's
+    /// challenge is self-asserted, so a forged one could collect the code.
     pub fn payload(
         &self,
         challenge: &AuthChallenge,
         token: Option<&str>,
         alternate: bool,
+    ) -> Result<Value, DeviceAuthError> {
+        self.payload_for(challenge, token, alternate, false)
+    }
+
+    fn payload_for(
+        &self,
+        challenge: &AuthChallenge,
+        token: Option<&str>,
+        alternate: bool,
+        relay_route: bool,
     ) -> Result<Value, DeviceAuthError> {
         if challenge.version != 2 {
             return Err(DeviceAuthError::CryptoUnavailable);
@@ -439,10 +482,22 @@ impl DeviceAuth {
                 return Err(DeviceAuthError::HostKeyChanged);
             }
         }
+        // #2844 review: the relay pairing code rides only the relay route's factory.
+        let relay_code_here = relay_route && self.has_relay_pairing_for(&challenge.host_id);
+        let relay_code_elsewhere = self.inner.relay_pairing.load(std::sync::atomic::Ordering::Relaxed)
+            && pairing.is_some()
+            && !relay_route;
+        if relay_code_elsewhere
+            && self
+                .record(&challenge.host_id)
+                .is_none_or(|record| record.credential.is_none())
+        {
+            return Err(DeviceAuthError::CredentialRequired);
+        }
         let mut record = match self.record(&challenge.host_id) {
             Some(record) => record,
             None => {
-                if alternate && connect_grant.is_none() {
+                if alternate && connect_grant.is_none() && !relay_code_here {
                     return Err(DeviceAuthError::CredentialRequired);
                 }
                 let mut record = self.generate_key()?;
@@ -655,16 +710,37 @@ impl DeviceAuth {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 
-    /// A route payload factory for this host. It never captures the shared token.
+    /// A route payload factory for this host. It never captures the shared token
+    /// and never sends a relay pairing code (see [`Self::relay_route_payload_factory`]).
     pub fn route_payload_factory(
         &self,
         client_instance_id: String,
         install_device_id: String,
     ) -> impl Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync + 'static {
+        self.payload_factory(client_instance_id, install_device_id, false)
+    }
+
+    /// The payload factory for a race of Troupe Connect relay routes alone: the only
+    /// caller that may send a relay pairing code, because each challenge it answers
+    /// arrived inside an E2EE channel pinned to the host key (#2840 H3).
+    pub fn relay_route_payload_factory(
+        &self,
+        client_instance_id: String,
+        install_device_id: String,
+    ) -> impl Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync + 'static {
+        self.payload_factory(client_instance_id, install_device_id, true)
+    }
+
+    fn payload_factory(
+        &self,
+        client_instance_id: String,
+        install_device_id: String,
+        relay_route: bool,
+    ) -> impl Fn(&AuthChallenge) -> Result<Value, String> + Send + Sync + 'static {
         let auth = self.clone();
         move |challenge| {
             let mut payload = auth
-                .payload(challenge, None, true)
+                .payload_for(challenge, None, true, relay_route)
                 .map_err(|error| format!("route device authentication unavailable: {error:?}"))?;
             payload["protocolVersion"] = Value::from(troupe_protocol::version::WS_PROTOCOL_VERSION);
             payload["clientInstanceId"] = Value::from(client_instance_id.clone());
@@ -877,6 +953,10 @@ fn percent_decode(value: &str) -> Result<String, String> {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "device_native_file.rs"]
 pub mod native_file;
+
+/// The extra fragment fields of a Troupe Connect relay pairing link (#2840 H3).
+#[path = "device_relay_link.rs"]
+pub mod relay_link;
 
 /// Wall-clock milliseconds since the epoch, for grant expiry.
 fn now_ms() -> u64 {
