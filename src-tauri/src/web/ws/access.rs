@@ -49,6 +49,11 @@ impl ConnectionAccess {
         (self.policy.peer, self.policy.proxied)
     }
 
+    /// Whether this socket's write access depends on "Allow full control".
+    pub(super) fn write_follows_remote_writes(&self) -> bool {
+        self.policy.write_follows_remote_writes(self.capabilities)
+    }
+
     pub(super) fn carrier(&self) -> Carrier {
         self.policy.carrier
     }

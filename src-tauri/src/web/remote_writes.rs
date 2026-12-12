@@ -13,6 +13,13 @@
 //!
 //! Administrator policy still wins: the predicate refuses before this value
 //! is read under a view-only or off policy, and the route refuses to change it.
+//!
+//! Capabilities are resolved once per socket, so turning the setting off must
+//! also end the remote sockets that were granted write through it: each one
+//! registers a cancellation token here ([`register_write_socket`]) and
+//! [`close_write_sockets`] wakes them so they close with the 1012 reconnect
+//! close and re-authenticate under the new value. Host-local and loopback
+//! sockets never depend on this setting and never register.
 
 use std::path::Path;
 
@@ -55,6 +62,71 @@ fn live() -> u8 {
 #[cfg(test)]
 fn store(value: u8) {
     LIVE.with(|cell| cell.set(value));
+}
+
+/// One remote socket whose write access came from this setting.
+struct WriteSocket {
+    id: u64,
+    token: tokio_util::sync::CancellationToken,
+}
+
+static NEXT_SOCKET_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[cfg(not(test))]
+static SOCKETS: std::sync::Mutex<Vec<WriteSocket>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(not(test))]
+fn with_sockets<R>(f: impl FnOnce(&mut Vec<WriteSocket>) -> R) -> R {
+    f(&mut SOCKETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+// Per-thread like the live value, so a parallel test that turns the setting
+// off cannot close another test's sockets.
+#[cfg(test)]
+thread_local! {
+    static SOCKETS: std::cell::RefCell<Vec<WriteSocket>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn with_sockets<R>(f: impl FnOnce(&mut Vec<WriteSocket>) -> R) -> R {
+    SOCKETS.with(|sockets| f(&mut sockets.borrow_mut()))
+}
+
+/// Removes a socket from [`close_write_sockets`] when its connection drops.
+pub(crate) struct WriteSocketRegistration {
+    id: u64,
+}
+
+impl Drop for WriteSocketRegistration {
+    fn drop(&mut self) {
+        let id = self.id;
+        with_sockets(|sockets| sockets.retain(|socket| socket.id != id));
+    }
+}
+
+/// Register a remote socket whose write access depends on this setting.
+/// `token` is cancelled when the owner turns the setting off.
+pub(crate) fn register_write_socket(
+    token: tokio_util::sync::CancellationToken,
+) -> WriteSocketRegistration {
+    let id = NEXT_SOCKET_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    with_sockets(|sockets| sockets.push(WriteSocket { id, token }));
+    WriteSocketRegistration { id }
+}
+
+/// Wake every registered remote write socket so it closes with the 1012
+/// reconnect close. Returns how many were woken.
+pub(crate) fn close_write_sockets() -> usize {
+    let tokens: Vec<_> = with_sockets(|sockets| sockets.iter().map(|socket| socket.token.clone()).collect());
+    for token in &tokens {
+        token.cancel();
+    }
+    tracing::info!(
+        target: "termul::web::remote_writes",
+        closed = tokens.len(),
+        "remote write sockets told to reconnect after Allow full control turned off"
+    );
+    tokens.len()
 }
 
 #[derive(Serialize, Deserialize)]

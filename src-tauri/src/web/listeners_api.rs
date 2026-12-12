@@ -542,7 +542,8 @@ impl Listeners {
 
     /// Change the host-wide remote-writes setting ("Allow full control") while
     /// the server runs and save it for the next start. New remote and Troupe
-    /// Connect connections follow it at once.
+    /// Connect connections follow it at once; turning it off also closes the
+    /// open remote write sockets with the 1012 reconnect close.
     ///
     /// # Errors
     /// Administrator policy forbids it, or the setting could not be saved.
@@ -556,7 +557,13 @@ impl Listeners {
             ));
         }
         let lan = self.lan.lock().await;
+        let was_allowed = crate::web::remote_writes::effective(self.parts.allow_remote_writes);
         crate::web::remote_writes::set(&self.parts.state_dir, allow)?;
+        if was_allowed && !allow {
+            // Capabilities are fixed per socket: end the remote sockets that
+            // were granted write so they reconnect view-only.
+            crate::web::remote_writes::close_write_sockets();
+        }
         Ok(self.status_with(lan.as_ref()))
     }
 

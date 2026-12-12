@@ -65,6 +65,27 @@ pub(super) async fn run_reader<St>(
                 device_close_queued = true;
                 continue;
             }
+            () = async {
+                if device_close_queued {
+                    std::future::pending::<()>().await;
+                } else {
+                    conn.remote_writes_cancellation.cancelled().await;
+                }
+            } => {
+                // "Allow full control" turned off: this remote socket's write
+                // came from it, so it reconnects and re-authenticates view-only.
+                log::info!("Remote /ws socket closing so it reconnects after Allow full control turned off");
+                let close = Outbound::Close(axum::extract::ws::CloseFrame {
+                    code: crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE,
+                    reason: crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON.into(),
+                });
+                let queued = tokio::time::timeout(std::time::Duration::from_secs(1), out_tx.enqueue(close)).await;
+                if queued != Ok(EnqueueOutcome::Enqueued) {
+                    break;
+                }
+                device_close_queued = true;
+                continue;
+            }
             _ = device_state_watch.tick() => {
                 if device_close_queued { break; }
                 let no_longer_approved = conn.principal.as_ref()

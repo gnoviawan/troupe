@@ -329,6 +329,20 @@ impl CapabilityPolicy {
             && !self.flags.shared_live_writes_denied
     }
 
+    /// Whether `capabilities` hold write only through the host's "Allow full
+    /// control" setting: a write-capable, non-host-local socket from a
+    /// non-loopback peer (LAN, or a Troupe Connect relay device, whose
+    /// effective peer is never loopback). Such a socket registers with
+    /// [`crate::web::remote_writes::register_write_socket`] so turning the
+    /// setting off closes it.
+    #[must_use]
+    pub(crate) fn write_follows_remote_writes(&self, capabilities: Capabilities) -> bool {
+        capabilities.write
+            && !capabilities.host_local
+            && self.carrier != Carrier::Ipc
+            && !self.peer.ip().is_loopback()
+    }
+
     /// Resolve with an explicit administrator policy. The host-local credential
     /// is proof of the desktop channel for WRITE purposes on either socket
     /// carrier; the narrower `host_local` privilege still exists only on `/ws`.

@@ -152,6 +152,19 @@ async fn close_woken_terminal(
     close_device_terminal(tx, force_close, code, reason).await;
 }
 
+/// The connection's "Allow full control" wake token, if it registered one.
+fn remote_writes_wake(ctx: &ConnectionContext) -> Option<CancellationToken> {
+    ctx.remote_writes_cancellation.as_ref().map(|(token, _)| token.clone())
+}
+
+/// Resolve when `token` is cancelled; never without one.
+async fn wait_for(token: Option<CancellationToken>) {
+    match token {
+        Some(token) => token.cancelled().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
 /// How a pending request's wait ended: served, woken by the device's
 /// cancellation token, or closed by the live-state watchdog with its close.
 enum PendingOutcome<T> {
@@ -306,6 +319,7 @@ where
         attachments,
         principal: None,
         device_cancellation: None,
+        remote_writes_cancellation: None,
         remote_auth: None,
         // Every connection starts un-authed, gated or not; only a valid
         // `authenticate` handshake flips it.
@@ -342,6 +356,7 @@ where
             .device_cancellation
             .as_ref()
             .map(|(token, _)| token.clone());
+        let writes_off = remote_writes_wake(&session.ctx);
         let frame = tokio::select! {
             biased;
             () = stop.cancelled() => break,
@@ -353,6 +368,11 @@ where
                 }
             } => {
                 close_woken_terminal(&tx, &force_close, session.ctx.remote_auth.as_deref(), session.ctx.principal.as_ref()).await;
+                break;
+            }
+            () = wait_for(writes_off) => {
+                info!("[terminal-ws] remote socket closing so it reconnects after Allow full control turned off");
+                close_device_terminal(&tx, &force_close, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE, crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON).await;
                 break;
             }
             _ = device_state_watch.tick() => {
@@ -398,6 +418,7 @@ where
             .device_cancellation
             .as_ref()
             .map(|(token, _)| token.clone());
+        let writes_off = remote_writes_wake(&session.ctx);
         // Owned copies for the close after `serve`, which borrows the context.
         let wake_identity = (session.ctx.remote_auth.clone(), session.ctx.principal.clone());
         let serve = command_editor::serve_request(request, &state, &tx, &mut session.ctx, &stop);
@@ -412,6 +433,10 @@ where
                         std::future::pending::<()>().await;
                     }
                 } => break PendingOutcome::Woken,
+                () = wait_for(writes_off.clone()) => break PendingOutcome::Watched(
+                    crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE,
+                    crate::web::auth::devices::DEVICE_ACCESS_CHANGED_REASON,
+                ),
                 _ = device_state_watch.tick() => {
                     if let Some((code, reason)) = device_watch.as_ref().and_then(SignedDeviceWatch::close) {
                         break PendingOutcome::Watched(code, reason);
@@ -521,6 +546,9 @@ struct ConnectionContext {
     challenge: Option<crate::web::auth::challenge::Challenge>,
     /// Cancellation registered for this signed device; dropping it unregisters.
     device_cancellation: Option<(CancellationToken, crate::web::auth::principal::DeviceSocketRegistration)>,
+    /// Woken when the owner turns "Allow full control" off while this remote
+    /// socket holds write through it; dropping it unregisters.
+    remote_writes_cancellation: Option<(CancellationToken, crate::web::remote_writes::WriteSocketRegistration)>,
     /// Terminal IDs this connection is authorized to operate on, with the
     /// claim generation captured at spawn or attach.
     authorized: Arc<RwLock<HashMap<String, Option<u64>>>>,
@@ -829,6 +857,11 @@ async fn handle(
                     );
                     ctx.device_cancellation = Some((token, registration));
                 }
+            }
+            if ctx.capability_policy.write_follows_remote_writes(ctx.capabilities) {
+                let token = CancellationToken::new();
+                let registration = crate::web::remote_writes::register_write_socket(token.clone());
+                ctx.remote_writes_cancellation = Some((token, registration));
             }
             if !pending_signed {
                 ctx.presence = Some(
