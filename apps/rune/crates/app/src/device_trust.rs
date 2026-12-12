@@ -42,6 +42,7 @@ pub(crate) enum DeviceTrustCall {
     Approve(String),
     Reject(String),
     Revoke(String),
+    SetAccess(String),
 }
 
 /// UI and model state for device trust in the Rune app.
@@ -60,6 +61,8 @@ pub struct DeviceTrustUi {
     pub manual_codes: BTreeMap<String, TextEdit>,
     /// The approved device awaiting revoke confirmation before `devices.revoke` sends.
     pub revoke_target: Option<DevicePublic>,
+    /// THIS device awaiting confirmation before it lowers itself to view-only.
+    pub access_confirm_target: Option<DevicePublic>,
     /// Full-screen gate for THIS device when pending approval or rejected.
     pub gate: ThisDeviceGate,
     /// What [`State::device_trust_reconcile`] last resolved, so it acts on transitions.
@@ -249,6 +252,7 @@ impl State {
             if self.device_trust.revoke_target.take().is_some() || self.overlays.is_open(REVOKE_CONFIRM) {
                 self.close(REVOKE_CONFIRM);
             }
+            self.dismiss_device_access_confirm();
         }
 
         if !resolved.pairing_allowed {
@@ -333,7 +337,7 @@ impl State {
         }
     }
 
-    fn send_device_trust(&mut self, call_tag: DeviceTrustCall, build: impl FnOnce(client::CallId) -> Command) {
+    pub(crate) fn send_device_trust(&mut self, call_tag: DeviceTrustCall, build: impl FnOnce(client::CallId) -> Command) {
         let call = self.next_ws_call_id(Pending::DeviceTrust(call_tag));
         self.send(build(call));
     }
@@ -360,6 +364,7 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.dismiss_device_access_confirm();
     }
 
     /// Settings closed: stop background pairing regeneration and close revoke confirm.
@@ -368,6 +373,7 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.dismiss_device_access_confirm();
     }
 
     /// The pairing panel unmounts (hidden, About reopened, Settings closed): its code, any
@@ -588,7 +594,7 @@ impl State {
         });
     }
 
-    /// Apply a reply to any of the five device-trust WS methods.
+    /// Apply a reply to any of the six device-trust WS methods.
     pub(crate) fn device_trust_replied(
         &mut self,
         call: DeviceTrustCall,
@@ -656,6 +662,7 @@ impl State {
                     self.device_trust.list.apply_action_err(&id, Some(&err.code));
                 }
             },
+            DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
             DeviceTrustCall::Revoke(id) => match decode_devices_revoke_reply(result) {
                 Ok(_) => {
                     log::info!("[device-trust] devices.revoke succeeded");

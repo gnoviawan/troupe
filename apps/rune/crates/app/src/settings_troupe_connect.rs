@@ -24,6 +24,12 @@ pub use crate::settings_troupe_connect_view::page;
 pub const PAGE: &str = connect::PAGE;
 pub const ADVANCED_DISCLOSURE: &str = "troupe-connect-advanced";
 
+/// Warning shown while this linked host lets Connect devices only view (React
+/// `CONNECT_VIEW_ONLY_NOTICE`). The notice joins title and body, like the quota warning.
+pub(crate) const VIEW_ONLY_NOTICE_TITLE: &str = "Devices on Troupe Connect can only view";
+pub(crate) const VIEW_ONLY_NOTICE_BODY: &str =
+    "Turn on Allow full control in Remote access to let them make changes.";
+
 pub(crate) const CROSS_HOST_INTENT_TTL_S: f64 = 120.0;
 
 /// Sign-out could not delete the saved session and the server has not confirmed the logout.
@@ -45,6 +51,10 @@ pub enum ConnectFetch {
     UnlinkHost,
     SaveHostSettings,
     EnsureRepoLaunch { seq: u64 },
+    /// `/health` for the view-only notice's administrator policy (`remotePolicy`).
+    NoticePolicy,
+    /// `/server/tunnel/status` for the view-only notice's host remote-writes setting.
+    NoticeHostWrites,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +148,9 @@ pub struct TroupeConnectUi {
     /// Sign-out could not delete the saved session: it stays until the server confirms the
     /// logout, so a retained token is never left valid.
     pub sign_out_unconfirmed: bool,
+    /// The host's remote-writes setting (`/server/tunnel/status` `remoteWrites`) for the
+    /// view-only notice; `None` until read or when unreadable, which hides the notice.
+    pub notice_host_writes: Option<bool>,
     pub(crate) remote_device_auth: Option<client::DeviceAuth>,
     pub(crate) orig_local_config: Option<client::Config>,
     pub(crate) orig_local_host_id: Option<String>,
@@ -179,6 +192,7 @@ impl Default for TroupeConnectUi {
             fleet_floor: 0,
             intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
+            notice_host_writes: None,
             remote_device_auth: None,
             orig_local_config: None,
             orig_local_host_id: None,
@@ -192,6 +206,33 @@ impl Default for TroupeConnectUi {
 }
 
 impl State {
+    /// Whether Settings > Troupe Connect warns that Connect devices can only view: this host
+    /// is linked, the administrator policy is unrestricted (view-only and off show their own
+    /// admin text), and the host's remote-writes setting is known to be off. The setting is
+    /// the host's (`/server/tunnel/status` `remoteWrites`, React `useHostRemoteWrites`), never
+    /// this client's write admission, which a localhost owner always has. Unresolved hides it.
+    pub(crate) fn troupe_connect_view_only_notice(&self) -> bool {
+        let linked = self.troupe_connect.model.host_status.as_ref().is_some_and(|status| status.linked);
+        linked
+            && self.device_trust_policy() == model::device_trust::RemotePolicy::Unrestricted
+            && self.troupe_connect.notice_host_writes == Some(false)
+    }
+
+    /// Load the view-only notice's inputs, the administrator policy and the host's
+    /// remote-writes setting, so the notice resolves without visiting About first.
+    fn troupe_connect_load_notice_inputs(&mut self) {
+        self.troupe_connect_send(ConnectFetch::NoticePolicy, HttpRequest::get("/health"));
+        self.troupe_connect_send(
+            ConnectFetch::NoticeHostWrites,
+            HttpRequest {
+                method: Method::Post,
+                path: "/server/tunnel/status".into(),
+                body: Some(json!({})),
+                command_id: None,
+            },
+        );
+    }
+
     pub(crate) fn troupe_connect_send(&mut self, tag: ConnectFetch, request: HttpRequest) {
         #[cfg(test)]
         self.troupe_connect.sent.push((tag.clone(), request.clone()));
@@ -218,6 +259,7 @@ impl State {
             },
         );
         self.troupe_connect_fetch_control_plane();
+        self.troupe_connect_load_notice_inputs();
     }
 
     pub(crate) fn troupe_connect_save_url(&mut self) {
@@ -451,6 +493,22 @@ impl State {
                         &self.troupe_connect.local_host_repos,
                     );
                 }
+            }
+            ConnectFetch::NoticePolicy => {
+                // The same `/health` `remotePolicy` About reads; a failed read leaves it as is.
+                if let Some(policy) = result.ok().and_then(|data| data["remotePolicy"].as_str().map(str::to_owned))
+                    && self.first_run.remote_policy.as_deref() != Some(policy.as_str())
+                {
+                    self.first_run.remote_policy = Some(policy);
+                    self.device_trust_reconcile();
+                }
+            }
+            ConnectFetch::NoticeHostWrites => {
+                let writes = result.as_ref().ok().and_then(|data| data["remoteWrites"].as_bool());
+                if writes.is_none() {
+                    log::warn!("[troupe-connect] host remote-writes setting unreadable");
+                }
+                self.troupe_connect.notice_host_writes = writes;
             }
             ConnectFetch::EnsureRepoLaunch { seq } => {
                 if seq != self.composer.launch_seq || self.composer.launching.is_none() {

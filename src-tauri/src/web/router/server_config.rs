@@ -416,6 +416,11 @@ pub(crate) struct TunnelStatusRead {
     tunnel_running: bool,
     /// Whether the Troupe Connect address can be selected, and why not.
     connect_tunnel: crate::remote::tunnel_config::ConnectTunnelChoice,
+    /// The host's remote-writes setting (`--allow-remote-writes`, capped by
+    /// administrator policy): whether remote and Connect devices may make
+    /// changes. Not this caller's own write admission, which `/health`
+    /// reports and which is always true over loopback. Non-secret.
+    remote_writes: bool,
 }
 
 fn bare_public_url(url: &str) -> String {
@@ -428,6 +433,7 @@ fn tunnel_status_read(status: crate::web::listeners_api::ListenersStatus) -> Tun
         tunnel: status.tunnel.as_deref().map(bare_public_url),
         tunnel_running: status.tunnel_running,
         connect_tunnel: status.connect_tunnel,
+        remote_writes: status.remote_writes,
     }
 }
 

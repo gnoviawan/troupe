@@ -111,6 +111,7 @@ fn operations_carry_bearer_auth_exactly_where_the_gate_applies() {
         ("/server/devices/approve", "post"),
         ("/server/devices/reject", "post"),
         ("/server/devices/revoke", "post"),
+        ("/server/devices/access", "post"),
     ] {
         assert_eq!(doc["paths"][path][method]["security"], host_local_mutation);
     }
@@ -162,6 +163,7 @@ fn device_control_openapi_documents_mutual_hmac_headers_and_never_raw_credential
         "/server/devices/approve",
         "/server/devices/reject",
         "/server/devices/revoke",
+        "/server/devices/access",
     ] {
         assert_eq!(
             doc["paths"][path]["post"]["security"],

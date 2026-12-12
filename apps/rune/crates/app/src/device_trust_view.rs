@@ -7,9 +7,10 @@
 
 use ui::overlay::FieldMenu as _;
 use model::device_trust::{
-    DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, copy,
-    device_display_state, format_device_access, format_device_last_seen_with, format_device_state,
-    format_pairing_countdown,
+    DeviceDisplayState, DeviceTrustErrorKind, PairingStatus, RemotePolicy, access_change_blocked,
+    copy, device_display_state, format_change_access_action, format_device_access,
+    format_device_last_seen_with, format_device_state, format_pairing_countdown,
+    is_compat_device, self_view_only_confirm_message,
 };
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -24,6 +25,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::device_trust::REVOKE_CONFIRM;
+use crate::device_trust_access::ACCESS_CONFIRM;
 
 const QR_SIDE: f32 = 160.0;
 
@@ -488,6 +490,29 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
         details = details.child(row().pt(4.0).items_center().gap(8.0).child(code_control));
     }
 
+    // Administrator view-only policy blocks raising a device to full control.
+    let access_blocked = access_change_blocked(device.access, s.device_trust_policy());
+    // Legacy token clients bypass the host's access guard, so the host refuses them.
+    let compat_locked = is_compat_device(device);
+    if state == DeviceDisplayState::Approved && compat_locked {
+        details = details.child(
+            text(copy::COMPAT_ACCESS_LOCKED)
+                .key(format!("device-access-compat-{}", device.id))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
+    if state == DeviceDisplayState::Approved && access_blocked && !compat_locked {
+        details = details.child(
+            text(copy::ADMIN_VIEW_ONLY)
+                .key(format!("device-access-admin-{}", device.id))
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
+
     if let Some(err_msg) = row_error {
         details = details.child(
             text(err_msg)
@@ -525,6 +550,16 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64)
                 );
         } else if state == DeviceDisplayState::Approved {
             let target = device.clone();
+            let access_target = device.clone();
+            actions = actions.child(
+                Button::new(format_change_access_action(device.access))
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .disabled(is_busy || access_blocked || compat_locked)
+                    .build(t)
+                    .key(format!("device-access-{}", device.id))
+                    .on_press(move |s: &mut State| s.request_device_access_change(access_target.clone())),
+            );
             actions = actions.child(
                 Button::new("Revoke")
                     .variant(ButtonVariant::Ghost)
@@ -734,6 +769,45 @@ pub(crate) fn revoke_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
         dialog = dialog.extra(
             text(err_msg)
                 .key("device-revoke-dialog-error")
+                .role("alert")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(t.colors.destructive)
+                .wrap(),
+        );
+    }
+    dialog.build(t, layer);
+}
+
+/// Confirmation before THIS device lowers itself to view-only: it loses its own
+/// full control, including managing paired devices, until another full-control
+/// device changes it back.
+pub(crate) fn access_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let Some(target) = s.device_trust.access_confirm_target.as_ref() else {
+        return;
+    };
+    let loading = s.device_trust.list.is_busy(&target.id);
+    let dialog_error = s
+        .device_trust
+        .list
+        .action_error
+        .as_ref()
+        .and_then(|(id, msg)| (id == &target.id).then_some(*msg));
+    let mut dialog = ConfirmDialog::new(
+        ACCESS_CONFIRM,
+        copy::SELF_VIEW_ONLY_CONFIRM_TITLE,
+        self_view_only_confirm_message(&target.name),
+    )
+    .variant(ConfirmVariant::Danger)
+    .confirm_label(copy::SELF_VIEW_ONLY_CONFIRM_LABEL)
+    .cancel_label("Cancel")
+    .loading(loading)
+    .open(s.overlays.is_open(ACCESS_CONFIRM))
+    .on_cancel(|s: &mut State| s.cancel_device_access_change())
+    .on_confirm(|s: &mut State| s.confirm_device_access_change());
+    if let Some(err_msg) = dialog_error {
+        dialog = dialog.extra(
+            text(err_msg)
+                .key("device-access-dialog-error")
                 .role("alert")
                 .font(sans(12.0, 400.0, 16.0))
                 .color(t.colors.destructive)

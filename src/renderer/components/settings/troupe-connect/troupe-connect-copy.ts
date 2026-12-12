@@ -15,6 +15,26 @@ export const TROUPE_CONNECT_ANCHORS = {
   serverUrl: 'troupe-connect-server-url'
 } as const
 
+/** Warning shown while this linked host lets Connect devices only view. */
+export const CONNECT_VIEW_ONLY_NOTICE = {
+  title: 'Devices on Troupe Connect can only view',
+  body: 'Turn on Allow full control in Remote access to let them make changes.'
+} as const
+
+/**
+ * Whether Settings > Troupe Connect warns that Connect devices can only view:
+ * the host is linked, the administrator policy is unrestricted (a view-only or
+ * off policy already shows its own admin text), and the host's remote-writes
+ * setting is known to be off. `null` (not read yet, or unreadable) hides it.
+ */
+export function showConnectViewOnlyNotice(
+  linked: boolean,
+  remotePolicy: string,
+  hostWrites: boolean | null
+): boolean {
+  return linked && remotePolicy === 'unrestricted' && hostWrites === false
+}
+
 export function humanFleetStatus(host: FleetStatusLike): string {
   if (!host.online) return 'Offline'
   const isHttpOrigin = typeof location !== 'undefined' && location.protocol === 'http:'

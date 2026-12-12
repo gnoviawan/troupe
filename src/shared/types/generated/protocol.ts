@@ -432,6 +432,15 @@ export type DevicesRevokeReply = {
   revoked: true
 }
 
+/**
+ * `devices.set_access` request payload: change an approved device's access.
+ * The reply is the updated [`DevicePublic`].
+ */
+export type DevicesSetAccessPayload = {
+  access: DeviceAccess
+  deviceId: string
+}
+
 /** `POST /projects/ensure-repo` response payload. */
 export type EnsureGithubRepoReply = {
   cloned: boolean
@@ -1583,6 +1592,7 @@ export type WsRequestType =
   | 'devices.revoke'
   | 'devices.approve'
   | 'devices.reject'
+  | 'devices.set_access'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1731,6 +1741,7 @@ export const WsRequestTypeValues = [
   'devices.revoke',
   'devices.approve',
   'devices.reject',
+  'devices.set_access',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',

@@ -170,3 +170,36 @@ fn decodes_live_device_trust_events_and_ignores_session_scoped_ones() {
     });
     assert!(ignored.is_none());
 }
+
+#[test]
+fn set_access_command_and_reply_round_trip() {
+    assert_eq!(
+        devices_set_access_command(6, "dev-4", DeviceAccess::FullControl),
+        Command::Call {
+            call: 6,
+            kind: WsRequestType::DevicesSetAccess,
+            payload: json!({ "deviceId": "dev-4", "access": "full-control" }),
+            ledgered: false,
+        }
+    );
+    let device = decode_devices_set_access_reply(Ok(Some(json!({
+        "id": "dev-4",
+        "name": "Phone",
+        "platform": "iOS",
+        "firstSeen": 1000,
+        "lastSeen": 2000,
+        "access": "full-control",
+        "approval": "approved",
+        "revoked": false
+    }))))
+    .unwrap();
+    assert_eq!(device.access, DeviceAccess::FullControl);
+    assert_eq!(device.approval, DeviceApproval::Approved);
+    let refused = decode_devices_set_access_reply(Err(WsError {
+        code: "REMOTE_POLICY_VIEW_ONLY".into(),
+        message: "Limited to view-only by your administrator".into(),
+        details: None,
+    }))
+    .unwrap_err();
+    assert_eq!(refused.code, "REMOTE_POLICY_VIEW_ONLY");
+}

@@ -140,17 +140,78 @@ async fn write_loop<K>(
     send_going_away(&mut sink).await;
 }
 
-/// Queue the typed revocation close, give the writer a bounded interval to
-/// flush what was already ahead of it, then force the connection teardown.
-/// A peer that stops reading therefore cannot keep this device's terminal
-/// attachments alive past the revocation window.
-async fn close_revoked_terminal(
+/// Close a terminal socket woken by its device cancellation token: 1012 when
+/// the device's access changed, otherwise the 4001 revoked close.
+async fn close_woken_terminal(
     tx: &mpsc::Sender<Message>,
     force_close: &CancellationToken,
+    remote_auth: Option<&RemoteAuth>,
+    principal: Option<&DevicePrincipal>,
+) {
+    let (code, reason) = crate::web::auth::devices::device_wake_close(remote_auth, principal);
+    close_device_terminal(tx, force_close, code, reason).await;
+}
+
+/// How a pending request's wait ended: served, woken by the device's
+/// cancellation token, or closed by the live-state watchdog with its close.
+enum PendingOutcome<T> {
+    Served(T),
+    Woken,
+    Watched(u16, &'static str),
+}
+
+/// Owned identity of a signed device socket for the live-state watchdog.
+struct SignedDeviceWatch {
+    auth: Arc<RemoteAuth>,
+    device_id: String,
+    access: crate::web::auth::registry::Access,
+    approval: crate::web::auth::registry::Approval,
+}
+
+impl SignedDeviceWatch {
+    fn close(&self) -> Option<(u16, &'static str)> {
+        crate::web::auth::devices::device_watch_close(&self.auth, &self.device_id, &self.access, &self.approval)
+    }
+}
+
+fn signed_device_watch(
+    principal: Option<&DevicePrincipal>,
+    remote_auth: Option<&Arc<RemoteAuth>>,
+) -> Option<SignedDeviceWatch> {
+    let (device_id, access, approval) = principal?.signed_device()?;
+    Some(SignedDeviceWatch {
+        auth: remote_auth?.clone(),
+        device_id: device_id.to_string(),
+        access: access.clone(),
+        approval: approval.clone(),
+    })
+}
+
+/// Send the watchdog's close: the 4001 revoked close, or the 1012 reconnect
+/// close for an access change. Either way the writer gets a bounded interval
+/// to flush what was already ahead of it before the teardown is forced, so a
+/// peer that stops reading cannot keep the device's attachments alive.
+async fn close_watched_terminal(
+    tx: &mpsc::Sender<Message>,
+    force_close: &CancellationToken,
+    code: u16,
+    reason: &'static str,
+) {
+    if code == crate::web::auth::devices::DEVICE_ACCESS_CHANGED_CLOSE_CODE {
+        info!("[terminal-ws] signed socket closing so the device reconnects with its changed access");
+    }
+    close_device_terminal(tx, force_close, code, reason).await;
+}
+
+async fn close_device_terminal(
+    tx: &mpsc::Sender<Message>,
+    force_close: &CancellationToken,
+    code: u16,
+    reason: &'static str,
 ) {
     let close = axum::extract::ws::CloseFrame {
-        code: 4001,
-        reason: DEVICE_REVOKED_CODE.into(),
+        code,
+        reason: reason.into(),
     };
     let admitted = tokio::time::timeout(
         Duration::from_millis(500),
@@ -291,16 +352,14 @@ where
                     std::future::pending::<()>().await;
                 }
             } => {
-                close_revoked_terminal(&tx, &force_close).await;
+                close_woken_terminal(&tx, &force_close, session.ctx.remote_auth.as_deref(), session.ctx.principal.as_ref()).await;
                 break;
             }
             _ = device_state_watch.tick() => {
-                let no_longer_approved = session.ctx.principal.as_ref()
-                    .and_then(|principal| principal.signed_device())
-                    .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())))
-                    .is_some_and(|(device_id, authenticated_approval, auth)| crate::web::auth::principal::device_socket_must_close(auth.live_state(&device_id), &authenticated_approval));
-                if no_longer_approved {
-                    close_revoked_terminal(&tx, &force_close).await;
+                let close = signed_device_watch(session.ctx.principal.as_ref(), session.ctx.remote_auth.as_ref())
+                    .and_then(|watch| watch.close());
+                if let Some((code, reason)) = close {
+                    close_watched_terminal(&tx, &force_close, code, reason).await;
                     break;
                 }
                 continue;
@@ -330,14 +389,17 @@ where
                 continue;
             }
         };
-        let device_watch = session.ctx.principal.as_ref()
-            .and_then(|principal| principal.signed_device())
-            .and_then(|(device_id, _, authenticated_approval)| session.ctx.remote_auth.as_ref().map(|auth| (device_id.to_string(), authenticated_approval.clone(), auth.clone())));
+        // Owned copy of the device, authenticated access and approval, so the
+        // pending loop's watchdog runs the same check while `serve` borrows
+        // the context (and possibly blocks in a send).
+        let device_watch = signed_device_watch(session.ctx.principal.as_ref(), session.ctx.remote_auth.as_ref());
         let revoked = session
             .ctx
             .device_cancellation
             .as_ref()
             .map(|(token, _)| token.clone());
+        // Owned copies for the close after `serve`, which borrows the context.
+        let wake_identity = (session.ctx.remote_auth.clone(), session.ctx.principal.clone());
         let serve = command_editor::serve_request(request, &state, &tx, &mut session.ctx, &stop);
         tokio::pin!(serve);
         let outcome = loop {
@@ -349,19 +411,25 @@ where
                     } else {
                         std::future::pending::<()>().await;
                     }
-                } => break None,
+                } => break PendingOutcome::Woken,
                 _ = device_state_watch.tick() => {
-                    let close = device_watch.as_ref().is_some_and(|(device_id, authenticated_approval, auth)| {
-                        crate::web::auth::principal::device_socket_must_close(auth.live_state(device_id), authenticated_approval)
-                    });
-                    if close { break None; }
+                    if let Some((code, reason)) = device_watch.as_ref().and_then(SignedDeviceWatch::close) {
+                        break PendingOutcome::Watched(code, reason);
+                    }
                 }
-                result = &mut serve => break Some(result),
+                result = &mut serve => break PendingOutcome::Served(result),
             }
         };
-        let Some(result) = outcome else {
-            close_revoked_terminal(&tx, &force_close).await;
-            break;
+        let result = match outcome {
+            PendingOutcome::Served(result) => result,
+            PendingOutcome::Woken => {
+                close_woken_terminal(&tx, &force_close, wake_identity.0.as_deref(), wake_identity.1.as_ref()).await;
+                break;
+            }
+            PendingOutcome::Watched(code, reason) => {
+                close_watched_terminal(&tx, &force_close, code, reason).await;
+                break;
+            }
         };
         if result.is_none() {
             break;

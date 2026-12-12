@@ -25,6 +25,12 @@ export const DEVICE_TRUST_COPY = {
   fullControlLabel: 'Full control',
   viewOnlyLabel: 'View only',
   thisDeviceBadge: 'This device',
+  changeToFullControl: 'Change to Full control',
+  changeToViewOnly: 'Change to View only',
+  selfViewOnlyConfirmTitle: 'Change this device to View only?',
+  selfViewOnlyConfirmLabel: 'Change this device to View only',
+  compatAccessLocked:
+    'Legacy token clients keep their access. Pair this device again to change it.',
   statePending: 'Pending approval',
   stateApproved: 'Approved',
   stateRevoked: 'Revoked',
@@ -34,6 +40,15 @@ export const DEVICE_TRUST_COPY = {
   viewOnlyWarning:
     'This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust.'
 } as const
+
+/**
+ * Warning shown before THIS device lowers itself to view-only, which drops its
+ * own full control (including managing paired devices). Matches Rune's
+ * `self_view_only_confirm_message`.
+ */
+export function formatSelfViewOnlyConfirmMessage(name: string): string {
+  return `Warning: ${name} is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back.`
+}
 
 export type DeviceTrustErrorKind =
   | 'policy-off'
@@ -79,6 +94,12 @@ export function classifyDeviceTrustError(
       code
     }
   }
+  if (code === 'REMOTE_POLICY_VIEW_ONLY') {
+    return { kind: 'not-allowed', message: DEVICE_TRUST_COPY.adminViewOnly, code }
+  }
+  if (code === 'DEVICE_ACCESS_COMPAT_UNSUPPORTED') {
+    return { kind: 'not-allowed', message: DEVICE_TRUST_COPY.compatAccessLocked, code }
+  }
   if (code === 'PAIRING_UNAVAILABLE') {
     return { kind: 'unavailable', message: DEVICE_TRUST_COPY.pairingUnavailable, code }
   }
@@ -117,6 +138,27 @@ export function formatDeviceAccess(access: DeviceAccess): string {
   return access === 'full-control'
     ? DEVICE_TRUST_COPY.fullControlLabel
     : DEVICE_TRUST_COPY.viewOnlyLabel
+}
+
+/** The access a "Change access" action switches an approved device to. */
+export function toggledDeviceAccess(access: DeviceAccess): DeviceAccess {
+  return access === 'full-control' ? 'view-only' : 'full-control'
+}
+
+/**
+ * Whether `device` is a legacy compatibility (token) client. Its legacy
+ * sockets bypass the host's registry-backed access guard, so the host refuses
+ * access changes for it and the device list does not offer them.
+ */
+export function isCompatDevice(device: Pick<DevicePublic, 'compat' | 'origin'>): boolean {
+  return device.compat === true || device.origin === 'compat'
+}
+
+/** Label of the "Change access" action for a device that currently has `access`. */
+export function formatChangeAccessAction(access: DeviceAccess): string {
+  return access === 'full-control'
+    ? DEVICE_TRUST_COPY.changeToViewOnly
+    : DEVICE_TRUST_COPY.changeToFullControl
 }
 
 export function formatDeviceState(state: DeviceDisplayState): string {

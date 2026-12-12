@@ -611,6 +611,11 @@ pub static ROUTES: &[ApiRoute] = &[
         .ipc::<crate::server_devices_control::ServerDeviceRevokedReply>()
         .host_local()
         .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Live sockets of the device are closed after the registry mutation commits."),
+    ApiRoute::post("/server/devices/access", Tag::ServerAdmin, "Change an approved remote device's access")
+        .json::<crate::server_devices_control::ServerDeviceAccessBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Only approved, non-revoked devices change; full control is refused while administrator policy caps remote access at view-only. Live sockets of the device reconnect with the new access."),
     ApiRoute::post("/server/tunnel", Tag::ServerAdmin, "Save and start the public tunnel")
         .json::<crate::remote::TunnelMode>()
         .ipc::<crate::web::listeners_api::ListenersStatus>()

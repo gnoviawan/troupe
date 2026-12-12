@@ -224,6 +224,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     // The approval comparison code must not be retained even in a receipt.
     ("devices.approve", CommandClass::command(Replay::Never)),
     ("devices.reject", CommandClass::idempotent()),
+    ("devices.set_access", CommandClass::idempotent()),
     (
         "authenticate_agent",
         CommandClass::command(Replay::ReceiptOnly),

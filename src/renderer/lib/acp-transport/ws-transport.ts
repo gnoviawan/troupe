@@ -2299,6 +2299,10 @@ export class WsAcpTransport implements AcpTransport {
     return this.request<DevicesRevokeReply>('devices.revoke', { deviceId })
   }
 
+  async setDeviceAccess(deviceId: string, access: DeviceAccess): Promise<DevicePublic> {
+    return this.request<DevicePublic>('devices.set_access', { deviceId, access })
+  }
+
   getAuthenticatedDeviceId(): string | null {
     return this.authenticatedDeviceId ?? this.deviceAuth.deviceId
   }

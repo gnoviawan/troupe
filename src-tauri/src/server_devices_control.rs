@@ -17,7 +17,8 @@ use serde_json::Value;
 use troupe_protocol::ws::{DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent};
 
 use crate::web::auth::devices::{
-    approve_device_as_operator, list_devices, reject_device, revoke_device, ManagementError,
+    approve_device_as_operator, emit_device_access_changed, list_devices, reject_device, revoke_device, set_device_access_and_wake,
+    ManagementError,
 };
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::Access;
@@ -26,7 +27,7 @@ use crate::web::fs_api::IpcBody;
 use crate::web::ws::AppState;
 
 /// Exact HTTP control paths. The outer bearer gate deliberately lets these
-/// four routes through so the handlers can apply the stronger owner-only
+/// five routes through so the handlers can apply the stronger owner-only
 /// host-local proof themselves; unknown `/server/devices/*` paths stay behind
 /// the ordinary gate and fall through to the static 404/fallback only after
 /// authentication.
@@ -35,6 +36,7 @@ pub(crate) const CONTROL_PATHS: &[&str] = &[
     "/server/devices/approve",
     "/server/devices/reject",
     "/server/devices/revoke",
+    "/server/devices/access",
 ];
 
 pub(crate) fn is_control_path(path: &str) -> bool {
@@ -129,6 +131,13 @@ pub(crate) struct ServerDeviceApproveBody {
     access: Option<DeviceAccess>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ServerDeviceAccessBody {
+    device_id: String,
+    access: DeviceAccess,
+}
+
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerDeviceRejectedReply {
@@ -207,6 +216,28 @@ pub(crate) async fn control_devices_approve(
                 })
                 .expect("device approved event serializes"),
             );
+            Json(ipc_ok(device)).into_response()
+        }
+        Err(error) => management_refusal(error),
+    }
+}
+
+/// `POST /server/devices/access`: owner-only access change for an approved
+/// device, the same service as `devices.set_access`. The device's live sockets
+/// wake at once and reconnect with 1012 to pick the new access up.
+pub(crate) async fn control_devices_access(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ServerDeviceAccessBody>,
+) -> Response {
+    let auth = match control_admission(peer, &headers, &state) {
+        Ok(auth) => auth,
+        Err(response) => return *response,
+    };
+    match set_device_access_and_wake(&auth, &body.device_id, registry_access(body.access), None) {
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
             Json(ipc_ok(device)).into_response()
         }
         Err(error) => management_refusal(error),

@@ -2,13 +2,15 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approve_device, ensure_manager, list_devices, reject_device, revoke_device, ManagementError,
+    approve_device, emit_device_access_changed, ensure_manager, list_devices, reject_device, revoke_device, set_device_access_and_wake,
+    ManagementError,
 };
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::Access;
 use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent, DevicesApprovePayload, DevicesListPayload,
     DevicesListReply, DevicesRejectPayload, DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply,
+    DevicesSetAccessPayload,
 };
 
 fn refusal(id: String, error: ManagementError) -> WsReply {
@@ -176,4 +178,29 @@ pub(super) async fn handle_devices_reject(id: String, payload: &Value, env: &Han
             rejected: troupe_protocol::True,
         },
     )
+}
+
+/// `devices.set_access`: change an approved device's access. Its live sockets
+/// wake at once through their cancellation tokens and close with a reconnect
+/// (1012, not revoked) close so they re-authenticate with the new access. On a
+/// self-change this connection is left to the one-second watchdog so its own
+/// acknowledgement is queued ahead of the close.
+pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, principal) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return *reply,
+    };
+    let payload: DevicesSetAccessPayload = match parse_payload(&id, payload, "devices.set_access") {
+        Ok(payload) => payload,
+        Err(reply) => return *reply,
+    };
+    let self_change = principal.device_id() == payload.device_id;
+    let except = self_change.then(|| env.connection_id.to_string());
+    match set_device_access_and_wake(&auth, &payload.device_id, wire_access(payload.access), except.as_deref()) {
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
+            ok_with_payload(id, &device)
+        }
+        Err(error) => refusal(id, error),
+    }
 }

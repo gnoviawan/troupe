@@ -407,3 +407,59 @@ fn pairing_lifetime_follows_the_host_clock_within_one_lifetime() {
     assert_eq!(pairing_lifetime_ms(50_000, 100_000), PAIRING_TTL_MS);
     assert_eq!(pairing_lifetime_ms(900_000, 100_000), PAIRING_TTL_MS);
 }
+
+#[test]
+fn change_access_action_toggles_labels_and_respects_view_only_policy() {
+    assert_eq!(toggled_device_access(DeviceAccess::ViewOnly), DeviceAccess::FullControl);
+    assert_eq!(toggled_device_access(DeviceAccess::FullControl), DeviceAccess::ViewOnly);
+    assert_eq!(format_change_access_action(DeviceAccess::ViewOnly), "Change to Full control");
+    assert_eq!(format_change_access_action(DeviceAccess::FullControl), "Change to View only");
+    assert!(access_change_blocked(DeviceAccess::ViewOnly, RemotePolicy::ViewOnly));
+    assert!(!access_change_blocked(DeviceAccess::FullControl, RemotePolicy::ViewOnly));
+    assert!(!access_change_blocked(DeviceAccess::ViewOnly, RemotePolicy::Unrestricted));
+    let refused = classify_error(Some("REMOTE_POLICY_VIEW_ONLY"), ErrorScope::Action);
+    assert_eq!(refused.kind, DeviceTrustErrorKind::NotAllowed);
+    assert_eq!(refused.message, "Limited to view-only by your administrator");
+}
+
+#[test]
+fn self_view_only_confirm_copy_matches_react() {
+    assert_eq!(copy::SELF_VIEW_ONLY_CONFIRM_TITLE, "Change this device to View only?");
+    assert_eq!(copy::SELF_VIEW_ONLY_CONFIRM_LABEL, "Change this device to View only");
+    assert_eq!(
+        self_view_only_confirm_message("Studio iPad"),
+        "Warning: Studio iPad is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back."
+    );
+}
+
+#[test]
+fn compat_devices_lock_access_changes_with_react_copy() {
+    let mut compat = sample_device("dev-compat", "Legacy Browser", DeviceApproval::Approved, false, 2_000);
+    assert!(!is_compat_device(&compat));
+    compat.origin = DeviceOrigin::Compat;
+    assert!(is_compat_device(&compat));
+    compat.origin = DeviceOrigin::Paired;
+    compat.compat = true;
+    assert!(is_compat_device(&compat));
+    assert_eq!(
+        copy::COMPAT_ACCESS_LOCKED,
+        "Legacy token clients keep their access. Pair this device again to change it."
+    );
+    let refused = classify_error(Some("DEVICE_ACCESS_COMPAT_UNSUPPORTED"), ErrorScope::Action);
+    assert_eq!(refused.kind, DeviceTrustErrorKind::NotAllowed);
+    assert_eq!(refused.message, copy::COMPAT_ACCESS_LOCKED);
+}
+
+#[test]
+fn a_returned_device_replaces_its_row_and_ignores_unknown_ids() {
+    let mut list = DeviceListModel::default();
+    let mut viewer = sample_device("dev-1", "iPad", DeviceApproval::Approved, false, 2_000);
+    viewer.access = DeviceAccess::ViewOnly;
+    list.devices = vec![viewer.clone()];
+    let mut raised = viewer.clone();
+    raised.access = DeviceAccess::FullControl;
+    list.apply_device_update(raised);
+    assert_eq!(list.devices[0].access, DeviceAccess::FullControl);
+    list.apply_device_update(sample_device("dev-missing", "Ghost", DeviceApproval::Approved, false, 1));
+    assert_eq!(list.devices.len(), 1);
+}

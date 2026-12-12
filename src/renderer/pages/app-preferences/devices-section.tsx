@@ -20,9 +20,13 @@ import {
   DEVICE_TRUST_COPY,
   type DeviceDisplayState,
   deviceDisplayState,
+  formatChangeAccessAction,
   formatDeviceAccess,
   formatDeviceLastSeen,
   formatDeviceState,
+  formatSelfViewOnlyConfirmMessage,
+  isCompatDevice,
+  toggledDeviceAccess,
   useDeviceList
 } from '@/hooks/use-device-trust'
 import { useIsStandaloneServer } from '@/hooks/use-is-standalone-server'
@@ -81,7 +85,8 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
     clearActionError,
     approve,
     reject,
-    revoke
+    revoke,
+    setAccess
   } = useDeviceList({
     enabled: sectionVisible,
     remotePolicy: effectivePolicy,
@@ -90,6 +95,8 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
 
   const [manualCodes, setManualCodes] = useState<Record<string, string>>({})
   const [revokeTarget, setRevokeTarget] = useState<DevicePublic | null>(null)
+  // THIS device awaiting confirmation before it lowers itself to view-only.
+  const [accessConfirmTarget, setAccessConfirmTarget] = useState<DevicePublic | null>(null)
   const [showPairQr, setShowPairQr] = useState(false)
 
   const currentDevice = currentDeviceId
@@ -136,6 +143,30 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
       setRevokeTarget((current) => (current?.id === targetId ? null : current))
     }
   }
+
+  const handleAccessChange = (device: DevicePublic): void => {
+    const nextAccess = toggledDeviceAccess(device.access)
+    if (device.id === currentDeviceId && nextAccess === 'view-only') {
+      clearActionError(device.id)
+      setAccessConfirmTarget(device)
+      return
+    }
+    void setAccess(device.id, nextAccess)
+  }
+
+  const handleConfirmAccessChange = async (): Promise<void> => {
+    if (!accessConfirmTarget) return
+    const targetId = accessConfirmTarget.id
+    const ok = await setAccess(targetId, 'view-only')
+    if (ok) {
+      setAccessConfirmTarget((current) => (current?.id === targetId ? null : current))
+    }
+  }
+
+  const accessDialogError =
+    accessConfirmTarget !== null && actionError?.deviceId === accessConfirmTarget.id
+      ? actionError.message
+      : null
 
   const revokeTargetIsCurrent = revokeTarget !== null && revokeTarget.id === currentDeviceId
   const revokeDialogError =
@@ -234,6 +265,13 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                   const manualCode = manualCodes[device.id] ?? ''
                   const effectiveCode = (liveCode ?? manualCode).trim()
                   const rowError = actionError?.deviceId === device.id ? actionError.message : null
+                  const nextAccess = toggledDeviceAccess(device.access)
+                  // Administrator view-only policy blocks raising a device to full control.
+                  const accessChangeBlocked =
+                    nextAccess === 'full-control' && effectivePolicy === 'view-only'
+                  // Legacy token clients bypass the host's access guard, so the
+                  // host refuses access changes for them.
+                  const compatAccessLocked = isCompatDevice(device)
 
                   return (
                     <li
@@ -298,6 +336,18 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                           </div>
                         ) : null}
 
+                        {state === 'approved' && compatAccessLocked ? (
+                          <p className="text-xs leading-4 text-muted-foreground">
+                            {DEVICE_TRUST_COPY.compatAccessLocked}
+                          </p>
+                        ) : null}
+
+                        {state === 'approved' && accessChangeBlocked && !compatAccessLocked ? (
+                          <p className="text-xs leading-4 text-muted-foreground">
+                            {DEVICE_TRUST_COPY.adminViewOnly}
+                          </p>
+                        ) : null}
+
                         {rowError ? (
                           <p role="alert" className="text-xs text-destructive">
                             {rowError}
@@ -327,6 +377,17 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                               Reject
                             </Button>
                           </>
+                        ) : null}
+                        {state === 'approved' ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="secondary"
+                            disabled={isBusy || accessChangeBlocked || compatAccessLocked}
+                            onClick={() => handleAccessChange(device)}
+                          >
+                            {formatChangeAccessAction(device.access)}
+                          </Button>
                         ) : null}
                         {state === 'approved' ? (
                           <Button
@@ -376,6 +437,29 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
         {revokeDialogError ? (
           <p role="alert" className="text-xs text-destructive">
             {revokeDialogError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        isOpen={accessConfirmTarget !== null}
+        title={DEVICE_TRUST_COPY.selfViewOnlyConfirmTitle}
+        message={
+          accessConfirmTarget ? formatSelfViewOnlyConfirmMessage(accessConfirmTarget.name) : ''
+        }
+        confirmLabel={DEVICE_TRUST_COPY.selfViewOnlyConfirmLabel}
+        cancelLabel="Cancel"
+        variant="danger"
+        isLoading={accessConfirmTarget !== null && busyDeviceIds.has(accessConfirmTarget.id)}
+        onConfirm={() => void handleConfirmAccessChange()}
+        onCancel={() => {
+          if (accessConfirmTarget && busyDeviceIds.has(accessConfirmTarget.id)) return
+          setAccessConfirmTarget(null)
+        }}
+      >
+        {accessDialogError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {accessDialogError}
           </p>
         ) : null}
       </ConfirmDialog>

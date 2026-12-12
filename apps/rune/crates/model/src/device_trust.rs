@@ -36,6 +36,12 @@ pub mod copy {
     pub const FULL_CONTROL_LABEL: &str = "Full control";
     pub const VIEW_ONLY_LABEL: &str = "View only";
     pub const THIS_DEVICE_BADGE: &str = "This device";
+    pub const CHANGE_TO_FULL_CONTROL: &str = "Change to Full control";
+    pub const CHANGE_TO_VIEW_ONLY: &str = "Change to View only";
+    pub const SELF_VIEW_ONLY_CONFIRM_TITLE: &str = "Change this device to View only?";
+    pub const SELF_VIEW_ONLY_CONFIRM_LABEL: &str = "Change this device to View only";
+    pub const COMPAT_ACCESS_LOCKED: &str =
+        "Legacy token clients keep their access. Pair this device again to change it.";
     pub const STATE_PENDING: &str = "Pending approval";
     pub const STATE_APPROVED: &str = "Approved";
     pub const STATE_REVOKED: &str = "Revoked";
@@ -56,6 +62,16 @@ pub mod copy {
     pub const AUTH_UNAVAILABLE_TITLE: &str = "Device sign-in unavailable";
     pub const AUTH_UNAVAILABLE_DESCRIPTION: &str =
         "This device doesn't have a valid credential for this Troupe host. Scan a new pairing QR code from a trusted device or enter the server access token.";
+}
+
+/// Warning shown before THIS device lowers itself to view-only, which drops its
+/// own full control (including managing paired devices). Matches React's
+/// `formatSelfViewOnlyConfirmMessage`.
+#[must_use]
+pub fn self_view_only_confirm_message(name: &str) -> String {
+    format!(
+        "Warning: {name} is this device. Changing it to View only will reconnect your session and remove its full control, including managing paired devices. Only another full-control device can change it back."
+    )
 }
 
 /// Authoritative administrator remote-access policy for device trust.
@@ -130,6 +146,14 @@ pub fn classify_error(code: Option<&str>, scope: ErrorScope) -> ClassifiedError 
                 ErrorScope::Devices | ErrorScope::Action => copy::DEVICES_NOT_ALLOWED,
             },
         },
+        Some("REMOTE_POLICY_VIEW_ONLY") => ClassifiedError {
+            kind: DeviceTrustErrorKind::NotAllowed,
+            message: copy::ADMIN_VIEW_ONLY,
+        },
+        Some("DEVICE_ACCESS_COMPAT_UNSUPPORTED") => ClassifiedError {
+            kind: DeviceTrustErrorKind::NotAllowed,
+            message: copy::COMPAT_ACCESS_LOCKED,
+        },
         Some("PAIRING_UNAVAILABLE") => ClassifiedError {
             kind: DeviceTrustErrorKind::Unavailable,
             message: copy::PAIRING_UNAVAILABLE,
@@ -203,6 +227,39 @@ pub const fn format_device_access(access: DeviceAccess) -> &'static str {
         DeviceAccess::FullControl => copy::FULL_CONTROL_LABEL,
         DeviceAccess::ViewOnly => copy::VIEW_ONLY_LABEL,
     }
+}
+
+/// The access a "Change access" action switches an approved device to.
+#[must_use]
+pub const fn toggled_device_access(access: DeviceAccess) -> DeviceAccess {
+    match access {
+        DeviceAccess::FullControl => DeviceAccess::ViewOnly,
+        DeviceAccess::ViewOnly => DeviceAccess::FullControl,
+    }
+}
+
+/// Label of the "Change access" action for a device that currently has `access`.
+#[must_use]
+pub const fn format_change_access_action(access: DeviceAccess) -> &'static str {
+    match access {
+        DeviceAccess::FullControl => copy::CHANGE_TO_VIEW_ONLY,
+        DeviceAccess::ViewOnly => copy::CHANGE_TO_FULL_CONTROL,
+    }
+}
+
+/// Whether `device` is a legacy compatibility (token) client (React `isCompatDevice`). Its
+/// legacy sockets bypass the host's registry-backed access guard, so the host refuses access
+/// changes for it and Paired devices does not offer them.
+#[must_use]
+pub fn is_compat_device(device: &DevicePublic) -> bool {
+    device.compat || device.origin == troupe_protocol::ws::DeviceOrigin::Compat
+}
+
+/// Whether administrator policy blocks changing a device with `access`: raising a
+/// view-only device to full control is refused under a view-only policy.
+#[must_use]
+pub fn access_change_blocked(access: DeviceAccess, policy: RemotePolicy) -> bool {
+    toggled_device_access(access) == DeviceAccess::FullControl && policy == RemotePolicy::ViewOnly
 }
 
 #[must_use]
@@ -623,6 +680,14 @@ impl DeviceListModel {
     pub fn begin_action(&mut self, device_id: &str) {
         self.busy_device_ids.insert(device_id.to_owned());
         self.action_error = None;
+    }
+
+    /// Put a device the host returned (a `devices.set_access` reply) into its row at once, so
+    /// the row's access label and change-access target flip before the list refresh lands.
+    pub fn apply_device_update(&mut self, device: DevicePublic) {
+        if let Some(row) = self.devices.iter_mut().find(|row| row.id == device.id) {
+            *row = device;
+        }
     }
 
     pub fn apply_action_ok(&mut self, device_id: &str) {

@@ -172,6 +172,11 @@ impl DeviceRegistry {
             Ok(())
         })
     }
+    /// Change the access of an already-registered device. Approval state,
+    /// revocation and credentials are untouched; callers check those first.
+    pub fn set_access(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
+        self.change(dir, |s| { s.device(id)?.access = access; Ok(()) })
+    }
     pub fn reject(&mut self, dir: &Path, id: &str) -> Result<()> {
         self.change(dir, |s| {
             let d = s.device(id)?;

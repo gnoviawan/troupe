@@ -1397,6 +1397,7 @@ async fn assert_management_requests_refused<W: Wire>(wire: &mut W, prefix: &str,
         ("revoke", "devices.revoke", json!({"deviceId":"missing-device"})),
         ("approve", "devices.approve", json!({"deviceId":"missing-device","approvalCode":"123456","access":"full-control"})),
         ("reject", "devices.reject", json!({"deviceId":"missing-device"})),
+        ("set-access", "devices.set_access", json!({"deviceId":"missing-device","access":"full-control"})),
     ];
     for (case, kind, payload) in cases {
         let id = format!("{prefix}-{case}");
@@ -1628,4 +1629,80 @@ async fn ws_live_state_watchdog_closes_a_revoked_device_without_touching_the_sur
     assert_eq!(target.wait_close().await, Some((4001, "DEVICE_REVOKED".to_string())));
     let ping = request(&mut survivor, "survivor-after-watchdog", "ping", json!({})).await;
     assert_eq!(ping, json!({"id":"survivor-after-watchdog","ok":true,"payload":{}}));
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_set_access_upgrades_a_view_only_device_and_reconnects_its_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "access-admin", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut viewer = Peer::open(&host);
+    authenticate_signed(&mut viewer, dir.path(), "access-viewer", "viewer-credential", crate::web::auth::registry::Access::ViewOnly).await;
+
+    // A view-only device cannot change anyone's access, including its own.
+    let refused = request(&mut viewer, "self-upgrade", "devices.set_access", json!({"deviceId":"access-viewer","access":"full-control"})).await;
+    assert_eq!(refused["err"]["code"], "DEVICE_MANAGEMENT_FORBIDDEN", "{refused}");
+
+    let changed = request(&mut admin, "upgrade", "devices.set_access", json!({"deviceId":"access-viewer","access":"full-control"})).await;
+    assert_eq!(changed["ok"], true, "{changed}");
+    assert_eq!(changed["payload"]["id"], "access-viewer");
+    assert_eq!(changed["payload"]["access"], "full-control");
+    assert_eq!(changed["payload"]["approval"], "approved");
+    assert!(changed["payload"].get("credentialHash").is_none());
+    // Every open device-management screen hears the change so its list refreshes.
+    let event = admin.wait_event("device.approved").await;
+    assert_eq!(event["payload"], json!({"deviceId":"access-viewer","access":"full-control"}));
+
+    // The viewer's socket closes with a reconnect code, not the revoked one.
+    viewer.read_for(Duration::from_millis(1_100)).await;
+    assert_eq!(viewer.wait_close().await, Some((1012, "DEVICE_ACCESS_CHANGED".to_string())));
+    let ping = request(&mut admin, "admin-ping", "ping", json!({})).await;
+    assert_eq!(ping["ok"], true, "{ping}");
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert_eq!(auth.device("access-viewer").unwrap().access, crate::web::auth::registry::Access::FullControl);
+    assert_eq!(auth.live_state("access-viewer"), crate::web::auth::principal::LiveDeviceState::Approved);
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_set_access_downgrade_closes_the_device_socket_at_once_with_1012() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "wake-admin", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut target = Peer::open(&host);
+    authenticate_signed(&mut target, dir.path(), "wake-target", "target-credential", crate::web::auth::registry::Access::FullControl).await;
+    // Step past one watchdog tick so the next one is ~0.9 s away: a close
+    // inside the 500 ms window below can only come from the immediate wake.
+    target.read_for(Duration::from_millis(1_100)).await;
+
+    let changed = request(&mut admin, "downgrade", "devices.set_access", json!({"deviceId":"wake-target","access":"view-only"})).await;
+    assert_eq!(changed["ok"], true, "{changed}");
+    assert_eq!(changed["payload"]["access"], "view-only");
+
+    let close = tokio::time::timeout(Duration::from_millis(500), target.wait_close()).await;
+    assert_eq!(
+        close.expect("access change must close the socket before the next watchdog tick"),
+        Some((1012, "DEVICE_ACCESS_CHANGED".to_string())),
+    );
+    let ping = request(&mut admin, "admin-ping-after-wake", "ping", json!({})).await;
+    assert_eq!(ping["ok"], true, "{ping}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn devices_set_access_to_the_same_access_leaves_the_device_socket_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "same-admin", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut target = Peer::open(&host);
+    authenticate_signed(&mut target, dir.path(), "same-target", "target-credential", crate::web::auth::registry::Access::ViewOnly).await;
+
+    let unchanged = request(&mut admin, "same", "devices.set_access", json!({"deviceId":"same-target","access":"view-only"})).await;
+    assert_eq!(unchanged["ok"], true, "{unchanged}");
+    // No wake for an unchanged access: the socket is neither revoked nor
+    // asked to reconnect, through the token or the watchdog.
+    target.read_for(Duration::from_millis(2_500)).await;
+    let ping = request(&mut target, "same-ping", "ping", json!({})).await;
+    assert_eq!(ping, json!({"id":"same-ping","ok":true,"payload":{}}));
 }

@@ -154,6 +154,7 @@ mod controls;
 #[cfg(test)]
 mod controls_tests;
 mod device_trust;
+mod device_trust_access;
 mod device_trust_gate_view;
 #[cfg(test)]
 mod device_trust_tests;

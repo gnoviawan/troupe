@@ -51,6 +51,8 @@ wire_enum! {
         DevicesRevoke = "devices.revoke",
         DevicesApprove = "devices.approve",
         DevicesReject = "devices.reject",
+        // Change an approved device's access (view-only <-> full-control).
+        DevicesSetAccess = "devices.set_access",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",

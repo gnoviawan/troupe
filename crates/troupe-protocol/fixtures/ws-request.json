@@ -877,6 +877,14 @@
       "access": "full-control"
     }
   },
+  "devices.set_access": {
+    "id": "req-devices-set-access",
+    "type": "devices.set_access",
+    "payload": {
+      "deviceId": "device-approved",
+      "access": "full-control"
+    }
+  },
   "devices.reject": {
     "id": "req-devices-reject",
     "type": "devices.reject",

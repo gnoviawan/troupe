@@ -206,6 +206,7 @@ describe('troupe-protocol fixtures', () => {
     expect(mismatch(replies['devices.revoke'].payload, schema.$defs.DevicesRevokeReply)).toBeNull()
     expect(mismatch(replies['devices.approve'].payload, schema.$defs.DevicePublic)).toBeNull()
     expect(mismatch(replies['devices.reject'].payload, schema.$defs.DevicesRejectReply)).toBeNull()
+    expect(mismatch(replies['devices.set_access'].payload, schema.$defs.DevicePublic)).toBeNull()
   })
 
   it('a watch frame carries exactly one of state and delta', () => {
