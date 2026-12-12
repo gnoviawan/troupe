@@ -50,9 +50,21 @@ fn agent(timeouts: Timeouts) -> ureq::Agent {
         .into()
 }
 
+/// Whether a failed body read was a timeout. ureq's body reader surfaces a per-read timeout as
+/// `io::ErrorKind::Other` wrapping `ureq::Error::Timeout`, so check both forms.
+fn timed_out(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::TimedOut {
+        return true;
+    }
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+        .is_some_and(|e| matches!(e, ureq::Error::Timeout(_)))
+}
+
 /// The error for a failed read: a stall names its timeout, anything else is a cut-off body.
 fn read_error(error: std::io::Error, timeouts: Timeouts) -> anyhow::Error {
-    if error.kind() == std::io::ErrorKind::TimedOut {
+    if timed_out(&error) {
         anyhow!("the download stalled: no bytes for {} s", timeouts.stall.as_secs_f64())
     } else {
         anyhow!(error).context("the download was cut off")
@@ -234,7 +246,3 @@ pub fn download_archive(
     validate_binary_url(&asset.url)?;
     download(&asset.url, asset.size, MAX_ARCHIVE_BYTES, dir, timeouts, progress)
 }
-
-#[cfg(all(test, feature = "fetch"))]
-#[path = "fetch_tests.rs"]
-mod tests;

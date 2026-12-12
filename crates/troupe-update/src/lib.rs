@@ -22,6 +22,10 @@ pub use signature::{resolve_public_key, verify_signature};
 pub use swap::{atomic_swap, replace_file, restore_previous, rollback, Swapped};
 pub use version::{compare_versions, is_newer, normalize_version};
 
+#[cfg(all(test, feature = "fetch"))]
+#[path = "fetch_tests.rs"]
+mod fetch_tests;
+
 #[cfg(test)]
 #[path = "archive_tests.rs"]
 mod archive_tests;
