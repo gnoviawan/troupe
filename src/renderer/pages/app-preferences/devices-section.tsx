@@ -36,6 +36,7 @@ import type { AcpTransport } from '@/lib/acp-transport'
 import { isTauriContext, type ServerRemotePolicy } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { useRemoteStatus } from '@/stores/remote-status-store'
+import { DeviceChangeRequests } from './device-change-requests'
 
 function statusToneFor(state: DeviceDisplayState): StatusTone {
   switch (state) {
@@ -221,6 +222,17 @@ export function DevicesSection({ transport }: DevicesSectionProps = {}): React.J
                 createPairing={transport?.createPairing}
               />
             </div>
+          ) : null}
+
+          {!loading && !errorMessage && effectivePolicy !== 'off' ? (
+            <DeviceChangeRequests
+              devices={devices.filter((device) => device.changesRequested === true)}
+              liveCodes={pendingApprovalCodes}
+              busyDeviceIds={busyDeviceIds}
+              actionError={actionError}
+              onApprove={(deviceId, code) => approve(deviceId, code, 'full-control')}
+              onDeny={(deviceId) => void reject(deviceId)}
+            />
           ) : null}
 
           {loading ? (

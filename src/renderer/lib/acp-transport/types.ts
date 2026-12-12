@@ -29,6 +29,7 @@ import type {
   DevicePublic,
   DevicesListReply,
   DevicesRejectReply,
+  DevicesRequestChangesReply,
   DevicesRevokeReply,
   PairingCreateReply,
   PushConfigReply,
@@ -807,6 +808,11 @@ export interface AcpTransport {
   revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
   /** `devices.set_access`: change an approved device's access. */
   setDeviceAccess?(deviceId: string, access: DeviceAccess): Promise<DevicePublic>
+  /**
+   * `devices.request_changes`: THIS approved view-only Troupe Connect device
+   * asks to make changes and gets a fresh six-digit code to show.
+   */
+  requestDeviceChanges?(): Promise<DevicesRequestChangesReply>
   /** Server-assigned id of this client's paired device when authenticated as one. */
   getAuthenticatedDeviceId?(): string | null
   /** Effective access granted to this authenticated device (`full-control` or `view-only`). */
