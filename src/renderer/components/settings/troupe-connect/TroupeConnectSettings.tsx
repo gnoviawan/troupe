@@ -317,10 +317,17 @@ export function TroupeConnectSettings(): React.JSX.Element {
               <SettingsSwitchRow
                 id={CONNECT_FULL_CONTROL_ROW.id}
                 label={CONNECT_FULL_CONTROL_ROW.label}
-                description={fullControlAdminText ?? CONNECT_FULL_CONTROL_ROW.description}
+                description={
+                  fullControlAdminText ??
+                  fullControl.unavailableReason ??
+                  CONNECT_FULL_CONTROL_ROW.description
+                }
                 checked={remotePolicy === 'unrestricted' && hostRemoteWrites === true}
                 disabled={
-                  fullControl.saving || remotePolicy !== 'unrestricted' || hostRemoteWrites === null
+                  fullControl.saving ||
+                  fullControl.unavailableReason !== null ||
+                  remotePolicy !== 'unrestricted' ||
+                  hostRemoteWrites === null
                 }
                 onToggle={(checked) => void fullControl.setAllowWrites(checked)}
               />

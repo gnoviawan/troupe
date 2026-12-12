@@ -388,28 +388,62 @@ describe('TroupeConnectSettings', () => {
       expect(notice()).toBeNull()
     })
 
-    it('turns on Allow full control on the host from the switch beside the notice (#2840)', async () => {
-      postJsonMock.mockImplementation(async (path: string, body: unknown) => {
-        if (path === '/server/remote-writes') {
-          hostWritesRef.current = (body as { allowWrites: boolean }).allowWrites
-        }
-        return hostWritesRef.current === 'unreadable'
-          ? { success: false as const, error: 'unavailable', code: 'NETWORK_ERROR' }
-          : { success: true as const, data: { remoteWrites: hostWritesRef.current } }
+    it('turns on Allow full control on the host with the host-local credential (#2840)', async () => {
+      window.sessionStorage.setItem('troupe.hostLocalToken', 'host-local-proof')
+      const sent: Array<{ url: string; headers: Record<string, string>; body: unknown }> = []
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input)
+        if (!url.endsWith('/server/remote-writes')) throw new Error(`unexpected fetch ${url}`)
+        const body = JSON.parse(String(init?.body)) as { allowWrites: boolean }
+        sent.push({ url, headers: init?.headers as Record<string, string>, body })
+        hostWritesRef.current = body.allowWrites
+        return new Response(
+          JSON.stringify({ success: true, data: { remoteWrites: body.allowWrites } }),
+          { headers: { 'content-type': 'application/json' } }
+        )
       })
-      useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
-      render(<TroupeConnectSettings />)
-      await waitFor(() => expect(notice()).not.toBeNull())
-      const toggle = screen.getByRole('switch', { name: 'Allow full control' })
-      expect(toggle.getAttribute('aria-checked')).toBe('false')
-      fireEvent.click(toggle)
-      await waitFor(() =>
-        expect(postJsonMock).toHaveBeenCalledWith('/server/remote-writes', { allowWrites: true })
-      )
-      await waitFor(() => expect(notice()).toBeNull())
-      expect(
-        screen.getByRole('switch', { name: 'Allow full control' }).getAttribute('aria-checked')
-      ).toBe('true')
+      try {
+        useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+        render(<TroupeConnectSettings />)
+        await waitFor(() => expect(notice()).not.toBeNull())
+        const toggle = screen.getByRole('switch', { name: 'Allow full control' })
+        expect(toggle.getAttribute('aria-checked')).toBe('false')
+        expect(toggle).not.toBeDisabled()
+        fireEvent.click(toggle)
+        await waitFor(() => expect(sent).toHaveLength(1))
+        expect(sent[0].body).toEqual({ allowWrites: true })
+        expect(sent[0].headers['x-troupe-host-local']).toBe('host-local-proof')
+        expect(postJsonMock).not.toHaveBeenCalledWith('/server/remote-writes', expect.anything())
+        await waitFor(() => expect(notice()).toBeNull())
+        expect(
+          screen.getByRole('switch', { name: 'Allow full control' }).getAttribute('aria-checked')
+        ).toBe('true')
+      } finally {
+        fetchSpy.mockRestore()
+        window.sessionStorage.removeItem('troupe.hostLocalToken')
+      }
+    })
+
+    it('disables Allow full control with a reason in a browser without the host-local credential', async () => {
+      window.sessionStorage.removeItem('troupe.hostLocalToken')
+      const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      try {
+        useTroupeConnectStore.setState({ hostStatus: linkedStatus() })
+        render(<TroupeConnectSettings />)
+        await waitFor(() => expect(notice()).not.toBeNull())
+        const toggle = screen.getByRole('switch', { name: 'Allow full control' })
+        expect(toggle).toBeDisabled()
+        expect(
+          screen.getByText(
+            'Change this from Troupe on the host computer. This browser cannot change host settings.'
+          )
+        ).toBeTruthy()
+        fireEvent.click(toggle)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(fetchSpy).not.toHaveBeenCalled()
+      } finally {
+        fetchSpy.mockRestore()
+      }
     })
 
     it('locks Allow full control with the administrator text under a view-only policy', async () => {

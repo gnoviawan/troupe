@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { postJson } from '@/lib/ipc/http'
+import { deviceFetch } from '@/lib/device-session'
+import { HOST_LOCAL_HEADER, hostLocalCredential } from '@/lib/host-local-credential'
+import { bodyToResult, postJson, serverBase } from '@/lib/ipc/http'
 import { logFrontendError } from '@/lib/log-api'
 import { remoteServerApi } from '@/lib/tauri-remote-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -72,10 +74,39 @@ export function useHostRemoteWrites(enabled: boolean): boolean | null {
   return enabled ? webWrites : null
 }
 
+/** Why this browser cannot change "Allow full control" (no host-local credential). */
+export const HOST_REMOTE_WRITES_HOST_ONLY =
+  'Change this from Troupe on the host computer. This browser cannot change host settings.'
+
 export interface HostRemoteWritesControl {
   saving: boolean
   error: string | null
+  /** Set when this client cannot change the setting; the switch is disabled with it. */
+  unavailableReason: string | null
   setAllowWrites: (allow: boolean) => Promise<void>
+}
+
+/**
+ * Web: `POST /server/remote-writes` with the host-local credential, the proof
+ * the host requires for this route (a browser without it is refused).
+ */
+async function postHostRemoteWrites(
+  allow: boolean,
+  credential: string
+): Promise<{ remoteWrites?: unknown }> {
+  const response = await deviceFetch(`${serverBase()}${HOST_REMOTE_WRITES_PATH}`, (auth) => ({
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...auth,
+      [HOST_LOCAL_HEADER]: credential
+    },
+    body: JSON.stringify({ allowWrites: allow })
+  }))
+  const result = bodyToResult<{ remoteWrites?: unknown }>(await response.json())
+  if (!result) throw new Error(`The host answered ${response.status}`)
+  if (!result.success) throw new Error(result.error)
+  return result.data ?? {}
 }
 
 /**
@@ -87,50 +118,60 @@ export interface HostRemoteWritesControl {
 export function useSetHostRemoteWrites(): HostRemoteWritesControl {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const setAllowWrites = useCallback(async (allow: boolean): Promise<void> => {
-    setSaving(true)
-    setError(null)
-    void logFrontendError({
-      level: 'info',
-      source: 'HostRemoteWrites',
-      message: `changing Allow full control (allow=${allow})`
-    })
-    try {
-      if (isTauriContext()) {
-        const store = useRemoteStatusStore.getState()
-        store.setAllowWritesChoice(allow)
-        if (store.status?.running) {
-          const stopped = await remoteServerApi.stop()
-          if (!stopped.success) throw new Error(stopped.error)
-          const started = await remoteServerApi.start({ allowWrites: allow })
-          if (!started.success) {
-            store.setStatus(stopped.data)
-            throw new Error(started.error)
-          }
-          store.setStatus(started.data)
-        }
-      } else {
-        const result = await postJson<{ remoteWrites?: unknown }>(HOST_REMOTE_WRITES_PATH, {
-          allowWrites: allow
+  const [credential] = useState(() => (isTauriContext() ? undefined : hostLocalCredential()))
+  const unavailableReason = isTauriContext() || credential ? null : HOST_REMOTE_WRITES_HOST_ONLY
+  const setAllowWrites = useCallback(
+    async (allow: boolean): Promise<void> => {
+      if (!isTauriContext() && !credential) {
+        void logFrontendError({
+          level: 'info',
+          source: 'HostRemoteWrites',
+          message: 'Allow full control not changed: this browser has no host-local credential'
         })
-        if (!result.success) throw new Error(result.error)
-        window.dispatchEvent(
-          new CustomEvent(HOST_REMOTE_WRITES_CHANGED, {
-            detail: result.data?.remoteWrites === true
-          })
-        )
+        return
       }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      setError(message)
+      setSaving(true)
+      setError(null)
       void logFrontendError({
-        level: 'warn',
+        level: 'info',
         source: 'HostRemoteWrites',
-        message: 'changing Allow full control failed'
+        message: `changing Allow full control (allow=${allow})`
       })
-    } finally {
-      setSaving(false)
-    }
-  }, [])
-  return { saving, error, setAllowWrites }
+      try {
+        if (isTauriContext()) {
+          const store = useRemoteStatusStore.getState()
+          store.setAllowWritesChoice(allow)
+          if (store.status?.running) {
+            const stopped = await remoteServerApi.stop()
+            if (!stopped.success) throw new Error(stopped.error)
+            const started = await remoteServerApi.start({ allowWrites: allow })
+            if (!started.success) {
+              store.setStatus(stopped.data)
+              throw new Error(started.error)
+            }
+            store.setStatus(started.data)
+          }
+        } else {
+          const data = await postHostRemoteWrites(allow, credential ?? '')
+          window.dispatchEvent(
+            new CustomEvent(HOST_REMOTE_WRITES_CHANGED, {
+              detail: data.remoteWrites === true
+            })
+          )
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        setError(message)
+        void logFrontendError({
+          level: 'warn',
+          source: 'HostRemoteWrites',
+          message: 'changing Allow full control failed'
+        })
+      } finally {
+        setSaving(false)
+      }
+    },
+    [credential]
+  )
+  return { saving, error, unavailableReason, setAllowWrites }
 }
