@@ -181,7 +181,7 @@ impl State {
             return false;
         };
         if editor.saving {
-            self.toast_later_text(SAVING);
+            self.toast_info(SAVING);
             return false;
         }
         match draft::plan_gesture(&editor.draft, ops, layout) {
@@ -200,7 +200,7 @@ impl State {
         }
     }
 
-    fn toast_later_text(&mut self, words: &str) {
+    fn toast_info(&mut self, words: &str) {
         self.toasts
             .push(self.now, ui::overlay::ToastKind::Info, words, None);
     }
@@ -270,7 +270,7 @@ impl State {
                 };
                 let edge = Edge { from, port, to };
                 if let Some(refusal) = refuse_connect(&graph, &edge) {
-                    self.toast_later_text(refusal.message());
+                    self.toast_info(refusal.message());
                     return;
                 }
                 self.edit_apply(vec![Op::Connect { edge }], LayoutPatch::new());

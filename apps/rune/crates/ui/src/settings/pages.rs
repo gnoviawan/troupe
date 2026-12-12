@@ -1,14 +1,12 @@
 //! The Settings pages in rail order: `pages/app-preferences/categories.tsx` and
-//! `pages/project-settings/categories.tsx`. A page this client does not draw yet names the unit
-//! that ports it; `pages_tests.rs` checks every id of both files is listed here.
+//! `pages/project-settings/categories.tsx`. This client draws every page; `pages_tests.rs` checks
+//! every id of both files is listed here.
 
 /// Who draws a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
     /// This client draws it.
     Here,
-    /// A later unit of the Troupe on Rune plan ports it; the page shows a placeholder.
-    Later(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

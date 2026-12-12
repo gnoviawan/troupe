@@ -858,16 +858,6 @@ impl State {
         }
     }
 
-    /// A toast that names a placeholder: the action ports in a later unit.
-    pub fn toast_later(&mut self, what: &str) {
-        self.toasts.push(
-            self.now,
-            ToastKind::Info,
-            what,
-            Some("Not in the Rune client yet"),
-        );
-    }
-
     pub fn toast_error(&mut self, title: &str, detail: &str) {
         let detail = (!detail.is_empty()).then_some(detail);
         self.toasts.push(self.now, ToastKind::Error, title, detail);

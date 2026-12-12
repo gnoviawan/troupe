@@ -542,7 +542,6 @@ impl State {
             return Dispatch::Handled;
         }
         self.close(KEY);
-        let later = |s: &mut State, what: &str| s.toast_later(what);
         match id {
             "new-terminal" => self.new_terminal(None),
             "new-chat" => self.open_new_chat(None, None, "command-palette"),
@@ -562,8 +561,7 @@ impl State {
                 if let Some(project) = id.strip_prefix("project-") {
                     self.select_project(project);
                 } else if !self.run_launch_command(id) {
-                    let label = rows(self, self.palette.phone).into_iter().find(|r| r.id == id).map(|r| r.label);
-                    later(self, &label.unwrap_or_else(|| id.to_owned()));
+                    log::warn!("[palette] command {id} has no handler");
                     return Dispatch::Unhandled;
                 }
             }
