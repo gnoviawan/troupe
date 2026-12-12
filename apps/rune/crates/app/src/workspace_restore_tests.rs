@@ -228,9 +228,9 @@ fn a_project_on_the_same_folder_does_not_inherit_open_folders() {
     assert_eq!(open_dirs(&s), Vec::<String>::new());
     s.select_project("p-a");
     s.sync_explorer();
-    assert!(
-        matches!(s.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(_))),
-        "alpha's own saved folder is listed again"
+    assert_eq!(
+        open_dirs(&s),
+        ["/w/alpha/src"],
+        "the same root keeps its listing, so alpha's own folder opens again without a read"
     );
-    assert!(open_dirs(&s).is_empty(), "a folder whose listing fails does not stay open");
 }
