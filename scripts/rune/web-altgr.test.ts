@@ -68,15 +68,29 @@ describe('Rune web AltGr text', () => {
     expect(altGrText(altGr('€', 'KeyE'))).toBe('€')
   })
 
-  test('without the AltGraph flag, a character the US key does not type is still text', () => {
+  test('without the AltGraph flag, a symbol the US key does not type is still text', () => {
     expect(altGrText(altGr('@', 'KeyQ', false))).toBe('@')
     expect(altGrText(altGr('\\', 'Minus', false))).toBe('\\')
-    expect(altGrText(altGr('ż', 'KeyZ', false))).toBe('ż')
+    expect(altGrText(altGr('€', 'KeyE', false))).toBe('€')
+  })
+
+  test.each([
+    ['Russian Ctrl+Alt+T', 'е', 'KeyT', false],
+    ['Dvorak Ctrl+Alt+T', 't', 'KeyK', false],
+    ['Colemak Ctrl+Alt+T', 't', 'KeyF', false],
+    ['AZERTY Ctrl+Alt+A', 'a', 'KeyQ', false],
+    ['Dvorak Ctrl+Shift+Alt+N', 'N', 'KeyL', false],
+    ['Polish Ctrl+Alt+Z without AltGraph', 'ż', 'KeyZ', false],
+    ['Dvorak Ctrl+Alt+T with AltGraph', 't', 'KeyK', true],
+    ['US Ctrl+Shift+Alt+T with AltGraph', 'T', 'KeyT', true]
+  ] as const)('%s stays a shortcut', (_name, key, code, altGraph) => {
+    expect(altGrText(altGr(key, code, altGraph))).toBe('')
   })
 
   test('a real Ctrl+Alt chord stays a chord', () => {
     expect(altGrText(altGr('t', 'KeyT', false))).toBe('')
     expect(altGrText(altGr('T', 'KeyT', false))).toBe('')
+    expect(altGrText(altGr('b', 'KeyB', false))).toBe('')
     expect(altGrText(altGr('[', 'BracketLeft', false))).toBe('')
     expect(altGrText(altGr('\u0001', 'KeyA'))).toBe('')
     expect(altGrText(altGr('\u0085', 'KeyA'))).toBe('')

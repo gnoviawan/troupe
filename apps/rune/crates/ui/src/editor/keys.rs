@@ -1,6 +1,6 @@
 //! The editor's keymap: CodeMirror's `defaultKeymap`, `historyKeymap` and `indentWithTab`, Mod-s
-//! to save, and the find keys (`editorFindKeymap`: Mod-f, Mod-h, Ctrl-g, F3 and Mod-g), as
-//! `use-codemirror.ts` stacks them. `Mod` is Ctrl off macOS and Cmd on it.
+//! to save, and the find keys (`editorFindKeymap`: Mod-f, Mod-h (Mod-Alt-f on macOS), Ctrl-g,
+//! Mod-Alt-g, F3 and Mod-g), as `use-codemirror.ts` stacks them. `Mod` is Ctrl off macOS and Cmd on it.
 
 use rune::{Ime, Key, KeyEvent};
 use troupe_editor::{Command, Motion};
@@ -103,17 +103,18 @@ impl Editors {
                 self.apply(path, Command::Redo);
             }
             ('s', _) => self.save(path),
-            ('f', _) => {
+            // Mod-Alt-f is replace on macOS (`editorFindKeymap`'s `mac` binding for Mod-h).
+            ('f', _) if !(cfg!(target_os = "macos") && m.alt) => {
                 self.open_find(path, false);
                 return Outcome::Focus(super::Field::Query);
             }
-            ('h', _) => {
+            ('f' | 'h', _) => {
                 self.open_find(path, true);
                 let replace = self.docs.docs.get(path).is_some_and(|d| !d.read_only());
                 return Outcome::Focus(if replace { super::Field::Replace } else { super::Field::Query });
             }
-            // Mod-g finds the next match on macOS (Cmd); Ctrl-g is go to line everywhere.
-            ('g', false) if cfg!(target_os = "macos") && m.cmd && !m.ctrl => self.find_step(path, true),
+            // Mod-g finds the next match on macOS (Cmd); Ctrl-g and Mod-Alt-g are go to line.
+            ('g', false) if cfg!(target_os = "macos") && m.cmd && !m.ctrl && !m.alt => self.find_step(path, true),
             ('g', _) => {
                 self.open_goto(path);
                 return Outcome::Focus(super::Field::GoTo);
@@ -164,13 +165,8 @@ fn moving(motion: Motion, extend: bool) -> Command {
     Command::Move { motion, extend }
 }
 
-/// The letter of a Mod chord (`Key::Command`, or a typed letter with Ctrl held). None with Alt
-/// held too: CodeMirror binds no Mod-Alt letter, and a browser on Windows reports AltGr as
-/// Ctrl+Alt, so AltGr+A (`ą` on a Polish layout) must not select all (#2785).
+/// The letter of a Mod chord (`Key::Command`, or a typed letter with Ctrl held).
 fn command_char(key: &KeyEvent) -> Option<char> {
-    if key.mods.alt {
-        return None;
-    }
     match &key.key {
         Key::Command(c) => Some(c.to_ascii_lowercase()),
         Key::Text(t) if key.mods.cmd || key.mods.ctrl => t.chars().next().map(|c| c.to_ascii_lowercase()),
