@@ -255,7 +255,15 @@ pub(crate) async fn control_devices_reject(
         Ok(auth) => auth,
         Err(response) => return *response,
     };
+    let request_open = auth.device(&body.device_id).is_some_and(|device| device.changes_requested());
     match reject_device(&auth, &body.device_id) {
+        Ok(()) if request_open => {
+            // Declining a request to make changes keeps the device view-only.
+            if let Some(device) = auth.device(&body.device_id) {
+                emit_device_access_changed(&auth, &crate::web::auth::devices::public_device(&device));
+            }
+            Json(ipc_ok(ServerDeviceRejectedReply { device_id: body.device_id, rejected: true })).into_response()
+        }
         Ok(()) => Json(ipc_ok(ServerDeviceRejectedReply {
             device_id: body.device_id,
             rejected: true,

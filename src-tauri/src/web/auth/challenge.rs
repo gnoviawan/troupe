@@ -197,6 +197,7 @@ impl Challenge {
             protocol_version: None,
             credential,
             approval_code,
+            changes_requested: device.changes_requested(),
         };
         Ok((device, reply))
     }

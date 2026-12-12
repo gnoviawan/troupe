@@ -726,11 +726,15 @@
     "DeviceAuthenticateReply": {
       "properties": {
         "approvalCode": {
-          "description": "The six-digit human comparison code when enrollment is pending approval.",
+          "description": "The six-digit human comparison code when enrollment is pending approval,\nor, with `changes_requested`, when an approved view-only device waits for\nthe owner to let it make changes.",
           "type": "string"
         },
         "capabilities": {
           "$ref": "#/$defs/DeviceAuthCapabilities"
+        },
+        "changesRequested": {
+          "description": "This device is approved view-only and its request to make changes is\nwaiting for the owner. The reply that created or renewed the request\ncarries its code in `approval_code`; a later sign-in gets a fresh code\nfrom `devices.request_changes`.",
+          "type": "boolean"
         },
         "credential": {
           "description": "The device credential, present only in the enrollment reply after a\npairing-code redemption (including its same-key lost-reply recovery).",
@@ -797,6 +801,10 @@
         },
         "approval": {
           "$ref": "#/$defs/DeviceApproval"
+        },
+        "changesRequested": {
+          "description": "An approved view-only device that signed in through Troupe Connect and\nasks to make changes. The owner approves it with `devices.approve` and\nthe six-digit code shown on the device, or declines it with\n`devices.reject`, which keeps the device view-only.",
+          "type": "boolean"
         },
         "compat": {
           "type": "boolean"
@@ -904,6 +912,24 @@
         }
       },
       "required": ["deviceId", "rejected"],
+      "type": "object"
+    },
+    "DevicesRequestChangesPayload": {
+      "additionalProperties": false,
+      "description": "`devices.request_changes` request payload: no fields. An approved view-only\ndevice that signed in through Troupe Connect asks the owner to let it make\nchanges.",
+      "type": "object"
+    },
+    "DevicesRequestChangesReply": {
+      "description": "`devices.request_changes` reply payload. `approval_code` is the six-digit\nhuman comparison code the device shows; it replaces any earlier code for\nthe same request and is not an authentication secret.",
+      "properties": {
+        "approvalCode": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "approvalCode"],
       "type": "object"
     },
     "DevicesRevokePayload": {
@@ -3243,6 +3269,7 @@
         "devices.approve",
         "devices.reject",
         "devices.set_access",
+        "devices.request_changes",
         "authenticate_agent",
         "logout_agent",
         "delete_agent_session",

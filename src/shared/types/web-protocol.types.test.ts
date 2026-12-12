@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 147 request types including device access changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(148)
+  it('exports exactly 149 request types including device access changes, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(149)
     const expected = [
       'connect.status',
       'connect.link',
@@ -154,6 +154,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'devices.approve',
       'devices.reject',
       'devices.set_access',
+      // An approved view-only Troupe Connect device asks to make changes.
+      'devices.request_changes',
       // A signed device polls its own approval state while it is pending.
       'get_auth_status',
       'authenticate_agent',
@@ -565,6 +567,7 @@ describe('web-protocol.types — command classes (AD-5)', () => {
     expect(WS_COMMAND_CLASSES.commit_mcp_install).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['pairing.create']).toEqual(['command', 'never'])
     expect(WS_COMMAND_CLASSES['devices.approve']).toEqual(['command', 'never'])
+    expect(WS_COMMAND_CLASSES['devices.request_changes']).toEqual(['command', 'never'])
   })
 
   it('accepts 1-128 chars of [A-Za-z0-9_-] as a commandId and nothing else', () => {

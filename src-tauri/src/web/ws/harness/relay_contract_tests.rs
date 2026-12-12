@@ -1706,3 +1706,56 @@ async fn devices_set_access_to_the_same_access_leaves_the_device_socket_open() {
     let ping = request(&mut target, "same-ping", "ping", json!({})).await;
     assert_eq!(ping, json!({"id":"same-ping","ok":true,"payload":{}}));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_view_only_connect_device_asks_to_make_changes_and_the_owner_approves_it() {
+    use crate::web::auth::registry::{Access, DeviceOrigin, DeviceRegistry};
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "changes-admin", "admin-credential", Access::FullControl).await;
+    let mut paired = Peer::open(&host);
+    authenticate_signed(&mut paired, dir.path(), "changes-paired", "paired-credential", Access::ViewOnly).await;
+    let mut phone = Peer::open(&host);
+    authenticate_signed(&mut phone, dir.path(), "changes-phone", "phone-credential", Access::ViewOnly).await;
+    // The phone signed in through Troupe Connect.
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices.iter_mut().find(|d| d.id == "changes-phone").unwrap().origin = DeviceOrigin::Connect;
+    registry.save(dir.path()).unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.refresh().unwrap();
+
+    // A paired view-only device keeps its own flow and cannot ask.
+    let refused = request(&mut paired, "paired-ask", "devices.request_changes", json!({})).await;
+    assert_eq!(refused["err"]["code"], "DEVICE_CHANGES_NOT_ALLOWED", "{refused}");
+
+    // A view-only Connect device may ask; it is not a device manager.
+    let asked = request(&mut phone, "phone-ask", "devices.request_changes", json!({})).await;
+    assert_eq!(asked["ok"], true, "{asked}");
+    assert_eq!(asked["payload"]["deviceId"], "changes-phone");
+    let code = asked["payload"]["approvalCode"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 6);
+    // This computer hears the request with the same code.
+    let event = admin.wait_event("device.paired").await;
+    assert_eq!(event["payload"]["device"]["id"], "changes-phone");
+    assert_eq!(event["payload"]["device"]["changesRequested"], true);
+    assert_eq!(event["payload"]["approvalCode"], code.as_str());
+    let listed = request(&mut admin, "list", "devices.list", json!({})).await;
+    let row = listed["payload"].as_array().unwrap().iter().find(|d| d["id"] == "changes-phone").unwrap().clone();
+    assert_eq!(row["changesRequested"], true, "{row}");
+    assert_eq!(row["access"], "view-only");
+
+    let approved = request(
+        &mut admin,
+        "approve",
+        "devices.approve",
+        json!({"deviceId":"changes-phone","approvalCode":code,"access":"full-control"}),
+    )
+    .await;
+    assert_eq!(approved["ok"], true, "{approved}");
+    assert_eq!(approved["payload"]["access"], "full-control");
+    assert!(approved["payload"].get("changesRequested").is_none(), "{approved}");
+    phone.read_for(Duration::from_millis(1_100)).await;
+    assert_eq!(phone.wait_close().await, Some((1012, "DEVICE_ACCESS_CHANGED".to_string())));
+    assert_eq!(auth.device("changes-phone").unwrap().access, Access::FullControl);
+}
