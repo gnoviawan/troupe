@@ -2,7 +2,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use log::LevelFilter;
 
-use super::{default_export_dir, export, export_new, level, timestamp};
+use super::{
+    ATTACH_MAX_BYTES, clear_crash, crash_file, crash_text, default_export_dir, export, export_new, level, read_crash,
+    tail, timestamp, write_crash,
+};
 
 #[test]
 fn timestamps_are_utc_iso_with_milliseconds() {
@@ -59,5 +62,68 @@ fn an_export_to_the_default_folder_never_replaces_an_earlier_one() {
         export_new(&dir.join("missing.log"), &dir, "x.log").unwrap_err(),
         "Log file does not exist yet"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_crash_file_names_the_version_os_message_and_backtrace() {
+    assert_eq!(
+        crash_text(
+            "0.8.0",
+            "linux",
+            "x86_64",
+            "2026-12-12T00:00:00.000Z",
+            "panicked at src/main.rs:9:5:\nboom",
+            "   0: std::panicking::begin_panic",
+        ),
+        "Troupe closed unexpectedly\n\nVersion: 0.8.0\nOS: linux x86_64\nTime: 2026-12-12T00:00:00.000Z\n\nMessage:\npanicked at src/main.rs:9:5:\nboom\n\nBacktrace:\n   0: std::panicking::begin_panic\n"
+    );
+}
+
+#[test]
+fn a_crash_file_is_written_read_and_cleared_once() {
+    let dir = std::env::temp_dir().join(format!("l3-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let crash = crash_file(&dir);
+    assert_eq!(read_crash(&dir), None);
+
+    std::fs::write(&crash, "  \n").unwrap();
+    assert_eq!(read_crash(&dir), None, "an empty crash file is no crash");
+
+    write_crash(&crash, "panicked at src/main.rs:9:5:\nboom", "   0: frame");
+    let text = read_crash(&dir).expect("the crash is waiting for the next start");
+    assert!(text.contains(&format!("Version: {}", env!("CARGO_PKG_VERSION"))));
+    assert!(text.contains(&format!("OS: {} {}", std::env::consts::OS, std::env::consts::ARCH)));
+    assert!(text.contains("Message:\npanicked at src/main.rs:9:5:\nboom"));
+    assert!(text.contains("Backtrace:\n   0: frame"));
+
+    let shown = dir.join("last-crash.txt.shown");
+    clear_crash(&crash);
+    assert_eq!(read_crash(&dir), None, "the prompt shows once");
+    assert!(!crash.exists());
+    assert!(std::fs::read_to_string(&shown).unwrap().contains("boom"));
+    clear_crash(&crash);
+    assert!(!crash.exists(), "clearing an already cleared crash is a no-op");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_application_log_tail_keeps_its_last_whole_lines() {
+    let dir = std::env::temp_dir().join(format!("l3-tail-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("troupe-rune.log");
+    let long = format!("old line\n{}\nlast line\n", "x".repeat(200));
+    std::fs::write(&log, &long).unwrap();
+
+    let cut = tail(&log, 32).expect("the log");
+    assert!(cut.truncated);
+    assert_eq!(cut.text, "last line\n", "the partial first line is dropped");
+
+    let whole = tail(&log, ATTACH_MAX_BYTES).expect("the log");
+    assert!(!whole.truncated);
+    assert_eq!(whole.text, long);
+    assert_eq!(tail(&dir.join("missing.log"), 32), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }

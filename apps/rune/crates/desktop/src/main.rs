@@ -97,12 +97,26 @@ fn main() {
     };
     log::info!("[startup] server {:?} at {}", started.mode, launcher::redact_url(&started.config.base_url));
     let app = build(Launch { config: Some(started.config), route, hash, search: String::new(), device_security: Default::default() }, started.control.as_ref(), &paths);
+    offer_last_crash(&app, &paths.log_dir, &log_file);
     let _tray = services::tray(app.handle());
     *CONTROL.lock().unwrap_or_else(|e| e.into_inner()) = started.control;
     // Rune ends the process right after the quit hooks, so the server stops in its last step.
     rune::fast_exit(stop_server);
     app.run();
     stop_server();
+}
+
+/// Hands the crash the previous run left to the shell, which opens its prompt on the next
+/// frame with the crash file and the end of the application log. Nothing is sent: the prompt
+/// only offers to open the report dialog.
+fn offer_last_crash(app: &rune::App<State>, log_dir: &std::path::Path, log_file: &std::path::Path) {
+    let Some(summary) = logs::read_crash(log_dir) else {
+        return;
+    };
+    log::info!("[startup] a crash from the previous run is waiting; the shell offers a report");
+    let log = logs::tail(log_file, logs::ATTACH_MAX_BYTES).map(|tail| tail.text);
+    let file = logs::crash_file(log_dir);
+    app.handle().update(move |s, _| s.offer_crash(summary, log, Some(file)));
 }
 
 /// The window's, taskbar's and Dock's icon. On Windows it is the exe's icon resource, which

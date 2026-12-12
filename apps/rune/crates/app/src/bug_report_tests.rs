@@ -1,8 +1,10 @@
+use std::path::PathBuf;
+
 use client::http::HttpError;
 use serde_json::json;
 
 use crate::State;
-use crate::bug_report::{Collect, KEY, Step};
+use crate::bug_report::{CRASH_KEY, Collect, KEY, Step};
 use crate::tests::{present, runtime_with};
 
 fn context() -> serde_json::Value {
@@ -121,6 +123,84 @@ fn a_late_collect_of_an_earlier_open_is_dropped() {
     s.open_bug_report();
     s.bug_report_fetched(Step::Collect(1), Ok(context()));
     assert_eq!(s.bug.collect, Collect::Collecting);
+}
+
+fn crash_file(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("l3-report-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("last-crash.txt")
+}
+
+#[test]
+fn the_crash_prompt_opens_the_prefilled_report_with_both_attachments() {
+    let file = crash_file("report");
+    let summary = "Troupe closed unexpectedly\n\nVersion: 0.8.0\nMessage:\nboom\n\nBacktrace:\n   0: frame\n";
+    std::fs::write(&file, summary).unwrap();
+    let mut s = State::default();
+    s.offer_crash(summary.into(), Some("2026 log line\n".into()), Some(file.clone()));
+    assert!(s.overlays.is_open(CRASH_KEY));
+    assert!(s.bug.sent.is_empty(), "opening the prompt sends nothing");
+
+    s.report_crash();
+    assert!(!s.overlays.is_open(CRASH_KEY));
+    assert!(s.overlays.is_open(KEY));
+    assert_eq!(s.bug.title.text, "Troupe closed unexpectedly");
+    assert!(!file.exists(), "the crash file shows once");
+    assert!(file.with_file_name("last-crash.txt.shown").exists());
+    assert_eq!(s.bug.sent.len(), 1);
+    assert_eq!(s.bug.sent[0].0, Step::Collect(1));
+    assert!(
+        s.bug.sent.iter().all(|(step, _)| matches!(step, Step::Collect(_))),
+        "nothing is submitted without the user"
+    );
+
+    s.bug_report_fetched(Step::Collect(1), Ok(context()));
+    let body = s.bug_markdown().expect("the preview");
+    assert!(body.contains("### Crash report"));
+    assert!(body.contains("Version: 0.8.0"));
+    assert!(body.contains("   0: frame"));
+    assert!(body.contains("### Application log"));
+    assert!(body.contains("2026 log line"));
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn dismissing_the_crash_prompt_clears_the_file_and_the_attachment() {
+    let file = crash_file("dismiss");
+    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), None, Some(file.clone()));
+    s.dismiss_crash();
+    assert!(!s.overlays.is_open(CRASH_KEY));
+    assert!(s.bug.crash.is_none());
+    assert!(!file.exists());
+    assert!(file.with_file_name("last-crash.txt.shown").exists());
+    assert!(s.bug.sent.is_empty());
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn cancelling_the_prefilled_report_drops_the_crash_attachment() {
+    let file = crash_file("cancel");
+    std::fs::write(&file, "Troupe closed unexpectedly\n").unwrap();
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n".into(), Some("log\n".into()), Some(file.clone()));
+    s.report_crash();
+    s.close_bug_report();
+    assert!(!s.overlays.is_open(KEY));
+    assert!(s.bug.crash.is_none(), "a later manual report does not inherit the crash");
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn the_crash_prompt_shows_a_report_button_without_sending() {
+    let mut s = State::default();
+    s.offer_crash("Troupe closed unexpectedly\n\nMessage:\nboom\n".into(), None, None);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crash-report"), "the Report a bug button");
+    assert!(present(&rt, "crash-dismiss"));
+    assert!(rt.state.bug.sent.is_empty());
 }
 
 /// `ReportBugDialog.tsx:233-238`: the success toast carries "Open issue", which opens the

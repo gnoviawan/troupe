@@ -2,13 +2,14 @@
 //! `troupe-rune.log` in the Tauri app's log directory (`app_log_dir`), beside its
 //! `termul.log`. A file past 5 MB at launch moves to `.prev`, as the Tauri app keeps one old
 //! file. Debug builds also print to stderr. `RUST_LOG` sets the level (`info` by default: the
-//! GPU and socket crates' debug lines fill megabytes a minute). Panics land in the file.
+//! GPU and socket crates' debug lines fill megabytes a minute). Panics land in the file, and
+//! also in `last-crash.txt` beside it, for the next start's crash prompt.
 //!
 //! The Help menu's log actions read the same file.
 //!
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +18,14 @@ use log::{LevelFilter, Log, Metadata, Record};
 
 pub const FILE_NAME: &str = "troupe-rune.log";
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+/// The crash the panic hook leaves for the next start's prompt, beside the log.
+pub const CRASH_FILE: &str = "last-crash.txt";
+/// Most bytes of the app log attached to a crash report.
+pub const ATTACH_MAX_BYTES: u64 = 64 * 1024;
+/// Most bytes of `last-crash.txt` read back. A release backtrace stays far below this, and
+/// the bounded file plus the log tail keeps the report under `/log/report-bug`'s 256 KiB cap.
+const CRASH_MAX_BYTES: u64 = 64 * 1024;
 
 struct FileLog {
     file: Option<Mutex<File>>,
@@ -76,13 +85,109 @@ pub fn init(log_dir: &Path) -> PathBuf {
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(level);
     }
+    let crash = crash_file(log_dir);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("[panic] {info}");
         log::logger().flush();
+        write_crash(&crash, &info.to_string(), &std::backtrace::Backtrace::force_capture().to_string());
         previous(info);
     }));
     path
+}
+
+/// Where a panic leaves its report for the next start.
+pub fn crash_file(log_dir: &Path) -> PathBuf {
+    log_dir.join(CRASH_FILE)
+}
+
+/// The crash file's text: what closed, the build, the OS, the message and the backtrace.
+pub fn crash_text(version: &str, os: &str, arch: &str, at: &str, message: &str, backtrace: &str) -> String {
+    format!(
+        "Troupe closed unexpectedly\n\nVersion: {version}\nOS: {os} {arch}\nTime: {at}\n\nMessage:\n{message}\n\nBacktrace:\n{backtrace}\n"
+    )
+}
+
+/// Writes the crash report the panic hook leaves behind. A failure is logged and never
+/// replaces the panic hook's own report to stderr.
+fn write_crash(path: &Path, message: &str, backtrace: &str) {
+    if let Some(dir) = path.parent()
+        && let Err(e) = fs::create_dir_all(dir)
+    {
+        log::error!("[panic] cannot create {}: {e}", dir.display());
+        return;
+    }
+    let text = crash_text(
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        &timestamp(SystemTime::now()),
+        message,
+        backtrace,
+    );
+    if let Err(e) = fs::write(path, text) {
+        log::error!("[panic] cannot write {}: {e}", path.display());
+    }
+}
+
+/// The crash the previous run left, if any. An empty file is no crash and is cleared, so it
+/// cannot hide a later one.
+pub fn read_crash(log_dir: &Path) -> Option<String> {
+    let path = crash_file(log_dir);
+    let bytes = fs::read(&path).ok()?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        clear_crash(&path);
+        return None;
+    }
+    let text = if bytes.len() as u64 > CRASH_MAX_BYTES {
+        format!(
+            "{}\n[truncated to {CRASH_MAX_BYTES} bytes]\n",
+            String::from_utf8_lossy(&bytes[..CRASH_MAX_BYTES as usize])
+        )
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Some(text)
+}
+
+/// Renames the crash file to `.shown`, so the prompt shows it once. Keeps the file for a
+/// user who wants to read it later; an unwritable folder falls back to removing it.
+pub fn clear_crash(path: &Path) {
+    if fs::symlink_metadata(path).is_err() {
+        return;
+    }
+    let mut shown = path.as_os_str().to_owned();
+    shown.push(".shown");
+    let shown = PathBuf::from(shown);
+    let _ = fs::remove_file(&shown);
+    if fs::rename(path, &shown).is_err() && fs::remove_file(path).is_err() {
+        log::warn!("[logs] could not clear the crash file");
+    }
+}
+
+/// The end of a log file, at most `max` bytes and starting on a whole line when cut, with
+/// whether anything was dropped.
+pub fn tail(path: &Path, max: u64) -> Option<Tail> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let truncated = len > max;
+    if truncated {
+        file.seek(SeekFrom::Start(len - max)).ok()?;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if truncated && let Some(cut) = text.find('\n') {
+        text.drain(..=cut);
+    }
+    Some(Tail { text, truncated })
+}
+
+/// A bounded log tail and whether it dropped the start.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Tail {
+    pub text: String,
+    pub truncated: bool,
 }
 
 fn open(path: &Path) -> std::io::Result<File> {

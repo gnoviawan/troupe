@@ -4,9 +4,13 @@
 //! and a prefilled `issues/new` page opens. Boundary logs carry kinds and counts only: never
 //! the title, the body or the diagnostics. Screenshots stay on this device. Draft with AI
 //! uses the model's one-shot run and never logs the draft.
+//!
+//! It also holds the crash prompt: when the desktop's panic hook left a `last-crash.txt`, the
+//! shell opens "Troupe closed unexpectedly", whose Report a bug button opens this dialog with
+//! the crash file and the application log attached. Nothing is sent without the user.
 
 use ui::overlay::FieldMenu as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::acp::{BugReportInput, Event as AcpEvent};
@@ -22,6 +26,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use crate::State;
 
 pub const KEY: &str = "report-bug";
+/// The prompt a crash from the previous run opens.
+pub const CRASH_KEY: &str = "crash-report";
 
 /// One-shot request ids for Draft with AI, apart from the commit generator's.
 const DRAFT_BASE: u64 = 0x4252_0000_0000;
@@ -31,6 +37,18 @@ const DRAFT_BASE: u64 = 0x4252_0000_0000;
 pub struct Shot {
     pub name: String,
     pub png: Vec<u8>,
+}
+
+/// The crash the previous run left, read by the desktop at launch. The file is renamed once
+/// the user dismisses or reports it, so the prompt shows once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Crash {
+    /// `last-crash.txt`: what closed, the version, the OS, the message and the backtrace.
+    pub summary: String,
+    /// The tail of the Rune application log, when it could be read.
+    pub log: Option<String>,
+    /// The crash file to rename after the user decides.
+    pub file: Option<PathBuf>,
 }
 
 /// What a `/log/*` reply answers.
@@ -77,10 +95,55 @@ pub struct BugReportUi {
     pick_shot: bool,
     /// The next tick copies this screenshot.
     copy_shot: Option<usize>,
+    /// The previous run's crash while its prompt or attached report is open.
+    pub crash: Option<Crash>,
     /// Every request sent, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(Step, HttpRequest)>,
 }
+
+/// The end of the application log attached to a crash report.
+const LOG_ATTACHMENT_LABEL: &str = "troupe-rune.log tail (the end of the run that closed)";
+
+/// A `<details>` block whose fence nothing in `text` can close, as the report's own log tail
+/// does.
+fn details(summary: &str, text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("<details>\n<summary>{summary}</summary>\n\n{fence}text\n{text}\n{fence}\n\n</details>\n")
+}
+
+/// The crash report sections: the crash file, then the application log.
+fn crash_sections(crash: &Crash) -> String {
+    let mut out = String::from("\n### Crash report\n\n");
+    out.push_str(&details("last-crash.txt (the run that closed unexpectedly)", &crash.summary));
+    out.push_str("\n### Application log\n\n");
+    match crash.log.as_deref() {
+        Some(log) if !log.is_empty() => out.push_str(&details(LOG_ATTACHMENT_LABEL, log)),
+        _ => out.push_str("_The application log (troupe-rune.log) was unavailable._\n"),
+    }
+    out
+}
+
+/// Renames the crash file to `.shown` so the prompt shows once, as the desktop's own
+/// `logs::clear_crash` does; an unwritable folder falls back to removing it.
+#[cfg(not(target_arch = "wasm32"))]
+fn clear_file(path: &Path) {
+    if std::fs::symlink_metadata(path).is_err() {
+        return;
+    }
+    let mut shown = path.as_os_str().to_owned();
+    shown.push(".shown");
+    let shown = PathBuf::from(shown);
+    let _ = std::fs::remove_file(&shown);
+    if std::fs::rename(path, &shown).is_err() && std::fs::remove_file(path).is_err() {
+        log::warn!("[ReportBugDialog] could not clear the crash file");
+    }
+}
+
+/// The web client never sees a desktop crash file.
+#[cfg(target_arch = "wasm32")]
+fn clear_file(_path: &Path) {}
 
 fn log_boundary(message: &str) {
     log::warn!("[ReportBugDialog] {message}");
@@ -120,6 +183,58 @@ impl State {
         if let Some(request) = abandon {
             self.acp_step(AcpEvent::AbandonOneShot(request));
         }
+    }
+
+    /// Offers the crash the desktop read at launch. The prompt opens now and sends nothing:
+    /// its Report a bug button only opens the report dialog.
+    pub fn offer_crash(&mut self, summary: String, log: Option<String>, file: Option<PathBuf>) {
+        if summary.trim().is_empty() {
+            return;
+        }
+        self.bug.crash = Some(Crash { summary, log, file });
+        self.overlays.open(CRASH_KEY);
+    }
+
+    /// Not now: closes the crash prompt, drops the attachment and renames the crash file.
+    pub(crate) fn dismiss_crash(&mut self) {
+        self.clear_crash_file();
+        self.bug.crash = None;
+        self.close(CRASH_KEY);
+        log::info!("[ReportBugDialog] crash prompt dismissed");
+    }
+
+    /// Report a bug: renames the crash file and opens the report dialog prefilled, with the
+    /// crash and the application log attached to the markdown the user previews and submits.
+    pub(crate) fn report_crash(&mut self) {
+        self.clear_crash_file();
+        self.close(CRASH_KEY);
+        self.open_bug_report();
+        self.bug.title = TextEdit::new("Troupe closed unexpectedly");
+        self.bug.description = TextEdit::new("");
+        log::info!("[ReportBugDialog] crash report opened");
+    }
+
+    /// Renames the crash file once, keeping the in-memory attachment for the open report.
+    fn clear_crash_file(&mut self) {
+        if let Some(crash) = &mut self.bug.crash
+            && let Some(file) = crash.file.take()
+        {
+            clear_file(&file);
+        }
+    }
+
+    /// The report markdown: the model's report, plus the crash and app log when attached.
+    fn bug_body(&self) -> String {
+        let mut body = bug_report::markdown(
+            &self.bug_context(),
+            &self.bug.title.text,
+            &self.bug.description.text,
+            self.bug.shots.len(),
+        );
+        if let Some(crash) = &self.bug.crash {
+            body.push_str(&crash_sections(crash));
+        }
+        body
     }
 
     /// A paste into the dialog. An image is staged. Text still goes into the field.
@@ -253,6 +368,7 @@ impl State {
         if let Some(request) = self.bug.draft_request.take() {
             self.acp_step(AcpEvent::AbandonOneShot(request));
         }
+        self.bug.crash = None;
         self.close(KEY);
     }
 
@@ -332,14 +448,7 @@ impl State {
 
     /// The preview: none while the collect runs.
     pub(crate) fn bug_markdown(&self) -> Option<String> {
-        (self.bug.collect != Collect::Collecting).then(|| {
-            bug_report::markdown(
-                &self.bug_context(),
-                &self.bug.title.text,
-                &self.bug.description.text,
-                self.bug.shots.len(),
-            )
-        })
+        (self.bug.collect != Collect::Collecting).then(|| self.bug_body())
     }
 
     pub(crate) fn bug_report_fetched(&mut self, step: Step, result: Result<Value, HttpError>) {
@@ -375,12 +484,7 @@ impl State {
         }
         self.bug.submitting = true;
         self.bug.field_error = None;
-        let body = bug_report::markdown(
-            &self.bug_context(),
-            &self.bug.title.text,
-            &self.bug.description.text,
-            self.bug.shots.len(),
-        );
+        let body = self.bug_body();
         let request = HttpRequest {
             method: Method::Post,
             path: "/log/report-bug".into(),
@@ -393,12 +497,7 @@ impl State {
     fn bug_submitted(&mut self, result: Result<Value, HttpError>) {
         self.bug.submitting = false;
         let title = model::js_trim(&self.bug.title.text).to_owned();
-        let body = bug_report::markdown(
-            &self.bug_context(),
-            &self.bug.title.text,
-            &self.bug.description.text,
-            self.bug.shots.len(),
-        );
+        let body = self.bug_body();
         let outcome = match result {
             Ok(data) => serde_json::from_value::<Outcome>(data).ok(),
             Err(e) => {
@@ -423,6 +522,7 @@ impl State {
                 );
                 self.toasts.action(id, "Open issue");
                 self.bug.issue_toasts.insert(id, issue_url);
+                self.bug.crash = None;
                 self.close(KEY);
                 return;
             }
@@ -582,7 +682,63 @@ fn caption(t: &Tokens, words: &str) -> El {
         .color(t.colors.foreground)
 }
 
+/// Most characters of the crash file the prompt previews; the full text goes in the report.
+const CRASH_PREVIEW_CHARS: usize = 4000;
+
+/// The crash prompt: what closed unexpectedly, with the report action. A prompt never sends
+/// anything; only the report dialog's Submit does, after the user sees its preview.
+fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+    let (true, Some(crash)) = (s.overlays.is_open(CRASH_KEY), &s.bug.crash) else {
+        return;
+    };
+    let c = &t.colors;
+    let preview = if crash.summary.chars().count() > CRASH_PREVIEW_CHARS {
+        format!("{}…", crash.summary.chars().take(CRASH_PREVIEW_CHARS).collect::<String>())
+    } else {
+        crash.summary.clone()
+    };
+    let dismiss = Button::new("Not now")
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .build(t)
+        .key("crash-dismiss")
+        .on_press(|s: &mut State| s.dismiss_crash());
+    let report = Button::new("Report a bug")
+        .size(ButtonSize::Sm)
+        .build(t)
+        .key("crash-report")
+        .on_press(|s: &mut State| s.report_crash());
+    Dialog::new(CRASH_KEY, "Troupe closed unexpectedly")
+        .title_icon(icon(glyph("Bug"), 16.0).key("crash-title-icon").color(c.muted_foreground).a11y_hidden())
+        .description("Troupe Rune closed unexpectedly on the last start. A report attaches the crash details and the application log; nothing is sent until you submit it.")
+        .width(560.0)
+        .child(
+            col()
+                .key("crash-summary")
+                .w_full()
+                .h(180.0)
+                .padding(10.0)
+                .radius(6.0)
+                .fill(c.secondary.alpha(0.3))
+                .border(1.0, c.border)
+                .child(
+                    text(preview)
+                        .font(mono(11.0, 400.0, 16.0))
+                        .color(c.muted_foreground)
+                        .wrap()
+                        .w_full(),
+                )
+                .scroll(rune::ScrollSpec { stick_bottom: false }),
+        )
+        .footer(dismiss)
+        .footer(report)
+        .open(true)
+        .on_close(|s: &mut State| s.dismiss_crash())
+        .build(t, layer);
+}
+
 pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    crash_prompt(s, t, layer);
     if !s.overlays.is_open(KEY) {
         return;
     }
