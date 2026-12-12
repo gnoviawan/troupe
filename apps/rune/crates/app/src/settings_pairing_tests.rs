@@ -1,5 +1,6 @@
-//! The web Connect another device card's pairing behaviour from #2591 ("mint pairing codes on
-//! the About connect card"), ported onto device trust, which owns the card's `pairing.create`.
+//! The web pairing behaviour from #2591 ("mint pairing codes on the About connect card"),
+//! ported onto device trust, which owns `pairing.create`. Since #2840 the panel lives in
+//! Remote access > Add a device > Pair without GitHub.
 
 use client::ws::{Command, Output};
 use model::device_trust::{PAIRING_TTL_MS, PairingStatus};
@@ -28,7 +29,7 @@ fn shows(rt: &Runtime<State>, words: &str) -> bool {
         .any(|t| t.contains(words))
 }
 
-fn open_about() -> Runtime<State> {
+fn open_pairing() -> Runtime<State> {
     let mut s = loaded();
     s.device_trust.now_ms_override = Some(NOW_MS);
     s.first_run.remote_policy = Some("unrestricted".into());
@@ -36,11 +37,18 @@ fn open_about() -> Runtime<State> {
     s.first_run.writes = Writes::Admitted;
     let mut rt = runtime_with(s, (1280.0, 2400.0));
     rt.update_if(|s, _| {
-        s.open_settings(Some("about"));
+        open_pair(s);
         true
     });
     settle(&mut rt);
     rt
+}
+
+/// Remote access with the Add a device sheet on Pair without GitHub.
+fn open_pair(s: &mut State) {
+    s.open_settings(Some(crate::settings_remote_access::PAGE));
+    s.remote_access_open_sheet();
+    s.remote_access_choose(crate::settings_remote_access::AddChoice::Pair);
 }
 
 fn config(allow_remote_writes: bool) -> serde_json::Value {
@@ -113,7 +121,7 @@ fn tick_with(rt: &mut Runtime<State>, wall_ms: u64, now: f64) {
 
 #[test]
 fn a_loopback_host_shows_the_pairing_unavailable_state() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let calls = pairing_calls(&rt);
     assert_eq!(calls.len(), 1);
@@ -136,7 +144,7 @@ fn a_loopback_host_shows_the_pairing_unavailable_state() {
 
 #[test]
 fn a_ready_code_shows_the_origin_and_hides_the_secret() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, true);
     assert_eq!(pairing_calls(&rt)[0].1, json!({ "access": "full-control" }));
     let secret = "secret-pair-99";
@@ -167,7 +175,7 @@ fn a_ready_code_shows_the_origin_and_hides_the_secret() {
 /// in effect (`ServerQrPanel`'s `onValueChange`), while the code and its expiry stay.
 #[test]
 fn picking_the_selected_access_clears_copied_and_keeps_the_code() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, true);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "secret-keep", NOW_MS + 120_000);
@@ -193,7 +201,7 @@ fn picking_the_selected_access_clears_copied_and_keeps_the_code() {
 
 #[test]
 fn view_only_access_asks_for_a_view_only_code() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, true);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "one", NOW_MS + 120_000);
@@ -208,7 +216,7 @@ fn view_only_access_asks_for_a_view_only_code() {
 
 #[test]
 fn full_control_stays_disabled_when_the_server_refuses_remote_writes() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let before = pairing_calls(&rt).len();
     tap(&mut rt, "device-trust-access-full-control");
@@ -218,7 +226,7 @@ fn full_control_stays_disabled_when_the_server_refuses_remote_writes() {
 
 #[test]
 fn a_network_error_offers_try_again_and_a_refusal_does_not() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let call = pairing_calls(&rt)[0].0;
     answer(&mut rt, call, refused("closed"));
@@ -233,7 +241,7 @@ fn a_network_error_offers_try_again_and_a_refusal_does_not() {
 
 #[test]
 fn a_reply_already_expired_on_this_clock_stays_for_one_lifetime() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "skew", 1);
@@ -247,7 +255,7 @@ fn a_reply_already_expired_on_this_clock_stays_for_one_lifetime() {
 
 #[test]
 fn a_clock_behind_the_host_does_not_outrun_the_code() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "late", NOW_MS + 720_000);
@@ -257,7 +265,7 @@ fn a_clock_behind_the_host_does_not_outrun_the_code() {
 
 #[test]
 fn moving_the_wall_clock_back_does_not_extend_the_code() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "back", NOW_MS + 120_000);
@@ -271,7 +279,7 @@ fn moving_the_wall_clock_back_does_not_extend_the_code() {
 
 #[test]
 fn an_expired_code_mints_another() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "old", NOW_MS + 3_000);
@@ -283,7 +291,7 @@ fn an_expired_code_mints_another() {
 
 #[test]
 fn a_view_only_policy_shows_the_administrator_sentence_on_the_ready_card() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     rt.update_if(|s, _| {
         s.first_run.remote_policy = Some("view-only".into());
         true
@@ -297,8 +305,8 @@ fn a_view_only_policy_shows_the_administrator_sentence_on_the_ready_card() {
 }
 
 #[test]
-fn leaving_about_drops_the_pairing_secret() {
-    let mut rt = open_about();
+fn leaving_remote_access_drops_the_pairing_secret() {
+    let mut rt = open_pairing();
     load(&mut rt, true);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "gone", NOW_MS + 120_000);
@@ -315,7 +323,7 @@ fn leaving_about_drops_the_pairing_secret() {
 /// `allowRemoteWrites`, so the test drops write capability through a config reload.
 #[test]
 fn lost_write_admission_drops_the_full_control_code() {
-    let mut rt = open_about();
+    let mut rt = open_pairing();
     load(&mut rt, true);
     let call = pairing_calls(&rt)[0].0;
     ready(&mut rt, call, "full", NOW_MS + 120_000);
@@ -329,16 +337,16 @@ fn lost_write_admission_drops_the_full_control_code() {
 }
 
 #[test]
-fn reopening_about_during_a_save_still_mints_a_code() {
-    let mut rt = open_about();
+fn reopening_remote_access_during_a_save_still_mints_a_code() {
+    let mut rt = open_pairing();
     load(&mut rt, false);
     let before = pairing_calls(&rt).len();
     rt.update_if(|s, _| {
         s.close_settings();
         s.first_run.wizard.submitting = true;
-        s.open_settings(Some("about"));
+        open_pair(s);
         true
     });
-    assert!(pairing_calls(&rt).len() > before, "the card mints on the reopen itself");
+    assert!(pairing_calls(&rt).len() > before, "the sheet mints on the reopen itself");
     assert_ne!(rt.state.device_trust.pairing.status, PairingStatus::Idle);
 }

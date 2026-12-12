@@ -126,11 +126,11 @@ pub const APP_PAGES: [Page; 15] = [
         Owner::Here,
     ),
     page(
-        "troupe-connect",
-        "Troupe Connect",
+        "remote-access",
+        "Remote access",
         Some("App"),
-        "Globe",
-        "Sign in with GitHub once to reach your connected computers and repositories from any browser or phone.",
+        "Wifi",
+        "Open this computer from your phone or another computer, and choose what those devices can do.",
         Owner::Here,
     ),
     page(
@@ -213,7 +213,8 @@ pub const PROJECT_PAGES: [Page; 7] = [
 ];
 
 /// Old App Preferences ids still open the page that holds their settings (`APP_PAGE_ALIASES`).
-const ALIASES: [(&str, &str); 9] = [
+const ALIASES: [(&str, &str); 10] = [
+    ("troupe-connect", "remote-access"),
     ("interface", "preferences"),
     ("notifications", "preferences"),
     ("editor", "preferences"),

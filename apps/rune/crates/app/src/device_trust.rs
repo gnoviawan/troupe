@@ -140,7 +140,7 @@ pub(crate) fn resolve_device_trust(inputs: &DeviceTrustInputs) -> DeviceTrustRes
     }
 }
 
-fn build_qr_pixels(url: &str) -> Option<rune::Pixels> {
+pub(crate) fn build_qr_pixels(url: &str) -> Option<rune::Pixels> {
     share::qr_modules(url).map(|(side, dark)| {
         let pixels = rune::Pixels::new();
         let px = (side * QR_SCALE) as u32;
@@ -189,9 +189,18 @@ impl State {
             host_allows_writes: self.about.host_allows_writes,
             web_link_allows_writes,
             standalone: self.first_run.standalone_server,
-            // React `ServerSection` renders `ServerQrPanel` once `/server/config` has loaded; the
-            // desktop popover once remote access runs.
-            connect_card: if web { self.about.config.is_some() } else { self.tunnel_card_pairs() },
+            // Remote access's Add a device sheet shows Pair without GitHub (#2840): the only
+            // panel that mints a code. A standalone server's web client also waits for
+            // `/server/config` (React `ServerSection` mounted `ServerQrPanel` once it loaded).
+            // The desktop also waits for a poll to read the host's remote-writes setting, so the
+            // code mints at the access the host permits instead of View only first.
+            connect_card: self.remote_access_pairing_shown()
+                && if web {
+                    self.about.config.is_some()
+                        || (!self.first_run.standalone_server && self.remote_access_web_device_may_pair())
+                } else {
+                    self.about.tunnel.host_writes_read || !self.tunnel_allowed()
+                },
             requested_access: self.device_trust.pairing.requested_access,
         }
     }
@@ -227,9 +236,8 @@ impl State {
     ///   re-mints (React re-derives `effectiveAccess`, which re-runs `pairing.create`). Nothing
     ///   opens or mints while About is closed: React's unmount cancels a late `/server/config`.
     pub(crate) fn device_trust_reconcile(&mut self) {
-        let about_open = self.overlays.is_open(crate::settings_view::APP)
-            && self.settings_ui.page == Some("about");
-        self.device_trust_reconcile_with(about_open);
+        let open = self.remote_access_open();
+        self.device_trust_reconcile_with(open);
     }
 
     /// [`Self::device_trust_reconcile`] with About's visibility given: About opening counts as
@@ -342,7 +350,7 @@ impl State {
         self.send(build(call));
     }
 
-    /// Settings → About opened: load the paired devices list once policy is resolved and
+    /// Settings → Remote access opened: load the devices list once policy is resolved and
     /// permits it (never while unresolved), and open the Connect another device card.
     /// About mounts afresh (as React remounts it): a pairing left over from an earlier visit,
     /// failed or not, is dropped so the card mints a fresh code at the default access.
@@ -379,24 +387,13 @@ impl State {
     /// The pairing panel unmounts (hidden, About reopened, Settings closed): its code, any
     /// refusal, and its access choice go, so the next panel starts at the default selection
     /// (React remounts `ServerQrPanel`: Full control when permitted, else View only).
-    fn device_trust_unmount_pairing(&mut self) {
+    pub(crate) fn device_trust_unmount_pairing(&mut self) {
         self.device_trust.pairing_open = false;
         self.device_trust.pairing_from_card = false;
         self.device_trust.pairing.unmount();
         self.device_trust.pairing_refused_under = None;
         self.device_trust.qr = None;
         self.device_trust.copied_until = None;
-    }
-
-    /// Toggle the inline pairing QR panel in Settings → About → Paired devices.
-    pub(crate) fn toggle_device_pairing(&mut self) {
-        if self.device_trust.pairing_open {
-            self.device_trust_unmount_pairing();
-        } else if self.device_trust_can_pair_from_section() && !self.pairing_blocked_by_relay_only() {
-            self.device_trust.pairing_open = true;
-            self.device_trust.pairing_from_card = false;
-            self.start_device_pairing();
-        }
     }
 
     /// Switch the pairing panel between View only and Full control. A fresh code mints only
@@ -814,9 +811,7 @@ impl State {
             DeviceTrustEvent::Approved(ev) => self.device_trust.list.on_device_approved(ev),
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
         }
-        let about_open = self.overlays.is_open(crate::settings_view::APP)
-            && self.settings_ui.page == Some("about");
-        if about_open {
+        if self.remote_access_open() {
             self.refresh_devices();
         }
     }

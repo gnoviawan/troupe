@@ -41,4 +41,6 @@ fn old_page_ids_open_their_new_page() {
     assert_eq!(resolve_app_page("updates"), "about");
     assert_eq!(resolve_app_page("shell"), "terminal");
     assert_eq!(resolve_app_page("skills"), "skills");
+    // Settings > Troupe Connect became Remote access (#2840); old links still open it.
+    assert_eq!(resolve_app_page("troupe-connect"), "remote-access");
 }

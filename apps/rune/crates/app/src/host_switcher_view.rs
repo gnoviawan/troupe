@@ -562,7 +562,7 @@ fn add_host_section(s: &State, t: &Tokens) -> El {
                 .key("host-connect-qr")
                 .on_press(|s: &mut State| {
                     s.close(KEY);
-                    s.open_settings(Some("about"));
+                    s.open_settings(Some(crate::settings_remote_access::PAGE));
                 })
         } else {
             el()

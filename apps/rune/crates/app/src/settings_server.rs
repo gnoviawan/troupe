@@ -1,5 +1,4 @@
-//! Settings → About on the web client: Connect another device (`ServerQrPanel`) and Server
-//! (`ServerSection`, `ServerSetupWizard` in reconfigure mode). The answers come from
+//! Settings → About on the web client: Server (`ServerSection`, `ServerSetupWizard` in reconfigure mode). The answers come from
 //! `GET /server/config`; Save and restart posts them back to `POST /server/config`, which checks
 //! them itself, and the restart handoff is first run's (`RestartingScreen`). The form edits the
 //! same wizard state first run uses: the web client is past its setup gate here.
@@ -12,12 +11,13 @@ use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use model::bug_report::Context;
 use model::setup::share::{self, Share};
+use model::remote_access;
 use model::setup::{self, Answers};
 use rune::{El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::ToastKind;
-use ui::settings::{card, described, group, setting};
+use ui::settings::{card, group, setting};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -119,18 +119,22 @@ impl State {
 
     /// About opened: the web client reads the server's answers each time, as the page mounts.
     pub(crate) fn about_opened(&mut self) {
-        self.load_tunnel();
+        self.server_config_opened();
+    }
+
+    /// About or Remote access opened on the web client: the server's config, read afresh
+    /// (Server's form, and the share-link write admission pairing needs).
+    pub(crate) fn server_config_opened(&mut self) {
         // A save in flight keeps its form: a reload would reset the guard against a second save.
         let w = &self.first_run.wizard;
         let reload = crate::settings_about::is_web(self) && w.applied.is_none() && !w.submitting;
         if reload {
             // React remounts `ServerSection` with no config: the cached one may be stale (remote
             // writes turned off elsewhere), so device trust waits for this visit's reply before
-            // the Connect another device card mints.
+            // Pair without GitHub mints.
             self.about.config = None;
             self.about.clear_connect_link();
         }
-        self.device_trust_about_opened();
         // A second open during the same visit keeps its load; a request still in flight from a
         // previous visit is superseded, not reused: its reply may predate a change made
         // elsewhere (React's remount fetches again).
@@ -364,19 +368,21 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
         form_row(t, "server-port-row", "Port", "The part after the colon in the address, like :8080.", err("port"), port),
     ];
     if a.host == setup::ALL {
-        let toggle = ui::Switch::new(a.allow_remote_writes)
-            .disabled(!s.remote_writes_allowed())
-            .label("Let other devices make changes")
+        // "Let other devices make changes" left this form: it lives in Remote access and
+        // applies live (#2840 spec section 8).
+        let open = Button::new(remote_access::copy("page.title"))
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Xs)
             .build(t)
-            .key("server-remote-writes")
-            .on_press(|s: &mut State| s.wizard_toggle_remote());
+            .key("server-who-can-connect-link")
+            .on_press(|s: &mut State| s.open_settings(Some(crate::settings_remote_access::PAGE)));
         rows.push(form_row(
             t,
-            "server-remote-writes-row",
-            "Let other devices make changes",
-            if s.remote_policy_message().is_empty() { "Off: other devices can watch terminals and browse files, but can't type or edit." } else { s.remote_policy_message() },
-            err("allowRemoteWrites"),
-            toggle,
+            "server-who-can-connect",
+            remote_access::copy("about.whoCanConnect"),
+            remote_access::copy("about.whoCanConnect.description"),
+            None,
+            open,
         ));
     }
     rows.push(form_row(t, "server-channel-row", "Updates", setup::CHANNELS[channel_index].2, err("updateChannel"), channels));
@@ -430,21 +436,10 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     Some(col().key("server-form").w_full().gap(12.0).child(card(t, "server-card", rows)).child(advanced).child(foot))
 }
 
-/// The web client's Connect another device and Server groups.
+/// The web client's Server group.
 pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
-    let mut out = vec![crate::settings_tunnel::view(s, t, phone, layer)];
-    if s.about.config.is_some() {
-        let panel = col().key("server-qr").w_full().px(16.0).py(12.0).child(crate::device_trust_view::pairing_panel(s, t, phone));
-        out.push(described(
-            t,
-            "connect",
-            "Connect another device",
-            "Scan the QR code to open this Troupe server on a phone or tablet.",
-            vec![],
-            vec![card(t, "server-qr-card", vec![panel])],
-        ));
-    }
+    let mut out = Vec::new();
     let body = match s.about.load {
         Load::Failed => card(
             t,

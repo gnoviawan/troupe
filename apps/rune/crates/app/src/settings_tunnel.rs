@@ -1,11 +1,8 @@
-//! Tunnel selection uses the server's host-local administration routes on every client.
-use ui::overlay::FieldMenu as _;
+//! Tunnel selection uses the server's host-local administration routes on every client. Its
+//! row is Remote access > How devices connect > Web address (`settings_remote_access_connection_view`).
 use client::http::{HttpError, HttpRequest, Method};
-use rune::{El, TextEdit, col, text};
+use rune::TextEdit;
 use serde_json::{Value, json};
-use theme::Tokens;
-use ui::{Button, ButtonSize, ButtonVariant};
-use ui::type_::sans;
 use crate::{State, settings_server::AboutFetch};
 
 #[derive(Default)]
@@ -53,14 +50,37 @@ pub fn connect_unavailable_message(reason: &str) -> Option<&'static str> {
     }
 }
 impl TunnelUi {
-    pub fn options(&self) -> Vec<&'static str> {
-        let mut options = vec!["Quick tunnel", "Named Cloudflare tunnel", "Use my own URL"];
-        if self.connect_hostname.is_some() || self.mode == MANAGED { options.push("Troupe Connect address (stable)"); }
+    /// The Web address select (#2840 spec, How devices connect): each option's copy key and
+    /// the tunnel mode it picks; `None` is Off. Off is offered only while no address runs, as
+    /// no host route stops a running one. The Troupe Connect address shows when the host may
+    /// select it.
+    pub fn web_address_options(&self) -> Vec<(&'static str, Option<usize>)> {
+        let mut options = Vec::new();
+        if !self.running { options.push(("connection.webAddress.off", None)); }
+        if self.connect_hostname.is_some() || self.mode == MANAGED { options.push(("connection.webAddress.connect", Some(MANAGED))); }
+        options.push(("connection.webAddress.quick", Some(0)));
+        options.push(("connection.webAddress.named", Some(1)));
+        options.push(("connection.webAddress.custom", Some(2)));
         options
     }
-    pub fn warning(&self) -> &'static str {
-        if self.mode == 0 { "This address changes every time the tunnel restarts" }
-        else { "This address stays the same across restarts" }
+    /// Off is the choice while no address runs and none was picked.
+    pub fn web_address_off(&self) -> bool {
+        !self.running && !self.dirty
+    }
+    /// The select's chosen option in [`Self::web_address_options`].
+    pub fn web_address_index(&self) -> usize {
+        let chosen = (!self.web_address_off()).then_some(self.mode);
+        self.web_address_options().iter().position(|(_, mode)| *mode == chosen).unwrap_or(0)
+    }
+    /// Pick option `index` of the select.
+    pub fn pick_web_address(&mut self, index: usize) {
+        let Some((_, mode)) = self.web_address_options().get(index).copied() else { return };
+        self.error = None;
+        self.success = false;
+        match mode {
+            None => self.dirty = false,
+            Some(mode) => { self.dirty = true; self.mode = mode; }
+        }
     }
     pub fn preview(&self) -> Option<String> {
         if self.mode == MANAGED { return self.connect_hostname.as_ref().map(|host| format!("https://{host}")); }
@@ -87,23 +107,11 @@ fn post(path: &str, body: Value) -> HttpRequest {
     HttpRequest { method: Method::Post, path: path.into(), body: Some(body), command_id: None }
 }
 impl State {
-    /// "Pair a device" has no route on this desktop: End-to-end encrypted relay only keeps the
-    /// tunnel off, so `pairing.create` would fail with `PAIRING_UNAVAILABLE` (#2840). Connect
-    /// devices enroll by signing in to Troupe Connect instead (React `relayOnlyBlocksPairing`).
-    pub(crate) fn pairing_blocked_by_relay_only(&self) -> bool {
-        !crate::settings_about::is_web(self) && self.about.tunnel.relay_only && !self.about.tunnel.running
-    }
-
     pub(crate) fn tunnel_allowed(&self) -> bool {
         self.remote_writes_allowed() && self.about.tunnel.credential_available
     }
-    /// The desktop Tunnel address card shows the device-trust pairing panel: remote access runs
-    /// and, when the poll can read it, the host's remote-writes setting is known.
-    pub(crate) fn tunnel_card_pairs(&self) -> bool {
-        self.about.tunnel.running && (self.about.tunnel.host_writes_read || !self.tunnel_allowed())
-    }
     pub(crate) fn tunnel_tick(&mut self, mut wake_at: impl FnMut(f64)) {
-        let open = self.overlays.is_open(crate::settings_view::APP) && self.settings_ui.page == Some("about");
+        let open = self.remote_access_open();
         self.poll_tunnel(open);
         if open { wake_at(self.about.tunnel.next_poll.max(self.now + 0.1)); }
     }
@@ -125,7 +133,9 @@ impl State {
         self.about_send(AboutFetch::TunnelStatus, post("/server/tunnel/status", json!({})));
     }
     pub(crate) fn save_tunnel(&mut self) {
-        if !self.tunnel_allowed() || self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.running || self.about.tunnel.load_failed { return; }
+        // Saving while the address runs restarts only the address (the host stops and reopens the
+        // tunnel on a mode change); open devices reconnect (#2840: no more "turn it off first").
+        if !self.tunnel_allowed() || self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.load_failed || self.about.tunnel.relay_only { return; }
         if let Some(error) = self.about.tunnel.validation_error() { self.about.tunnel.error = Some(error.into()); return; }
         self.about.tunnel.generation += 1;
         self.about.tunnel.busy = true;
@@ -198,7 +208,11 @@ impl State {
             self.about.tunnel.load_failed = true;
             return;
         }
-        if let Some(writes) = data["remoteWrites"].as_bool() { self.about.allow_writes = writes; }
+        if let Some(writes) = data["remoteWrites"].as_bool() {
+            self.about.allow_writes = writes;
+            // Remote access's "Let my devices make changes" follows the same host setting.
+            self.troupe_connect.notice_host_writes = Some(writes);
+        }
         if tag == AboutFetch::TunnelStatus && self.about.tunnel.status.as_ref() != Some(&data) {
             self.about.tunnel.generation += 1;
             self.about.tunnel.status = Some(data.clone());
@@ -231,60 +245,6 @@ impl State {
         // `ServerQrPanel`). Remote access starting or stopping mounts or unmounts that panel.
         if tag != AboutFetch::TunnelShare { self.device_trust_reconcile(); }
     }
-}
-
-pub(crate) fn view(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
-    let state = &s.about.tunnel;
-    let disabled = !s.tunnel_allowed() || state.loading || state.busy || state.running || state.load_failed;
-    let words = |value: String| text(value).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap();
-    let mut body = col().w_full().gap(12.0).padding(16.0);
-    if !s.remote_policy_message().is_empty() { body = body.child(words(s.remote_policy_message().into())); }
-    if state.loading { body = body.child(words("Loading tunnel address".into())); }
-    if state.running { body = body.child(words("Turn remote access off to change the address.".into())); }
-    // React draws this one with the base `SelectTrigger` (`h-10`, `text-sm`), not `SettingsSelect`.
-    let options = state.options();
-    let select = ui::overlay::Select::new("select-tunnel-mode", &options)
-        .value(Some(state.mode))
-        .label("Tunnel address")
-        .width(240.0)
-        .height(40.0)
-        .text_size(14.0)
-        .touch(phone)
-        .open(s.settings_ui.select == Some("tunnel-mode"))
-        .on_open(|s: &mut State| s.open_select("tunnel-mode"))
-        .on_pick(|s: &mut State, i| {
-            s.close_select();
-            if s.tunnel_allowed() && !s.about.tunnel.running && !s.about.tunnel.busy && !s.about.tunnel.loading && !s.about.tunnel.load_failed { s.about.tunnel.dirty = true; s.about.tunnel.mode = i; s.about.tunnel.error = None; s.about.tunnel.success = false; }
-        })
-        .on_close(|s: &mut State| s.close_select())
-        .build(t, layer)
-        .disabled(disabled);
-    body = body.child(select);
-    if let Some(reason) = state.connect_unavailable { body = body.child(words(reason.into())); }
-    if state.mode == MANAGED && let Some(preview) = state.preview() { body = body.child(words(preview)); }
-    macro_rules! field {
-        ($label:expr, $member:ident) => {
-            let control = ui::panel_field(t, &state.$member, $label, phone).disabled(disabled);
-            let control = if disabled { control } else { control.key(concat!("tunnel-", stringify!($member))).on_edit_menu(|s: &mut State| &mut s.about.tunnel.$member).on_input_change(|s: &mut State, _| s.about.tunnel.dirty = true) };
-            body = body.child(words($label.into())).child(control);
-        };
-    }
-    if state.mode == 1 {
-        field!("Tunnel ID", id); field!("Credentials file path", credentials); field!("Hostname", hostname);
-        body = body.child(words("Provision DNS and Cloudflare credentials on the host. Enter only the file path.".into()));
-        if let Some(preview) = state.preview() { body = body.child(words(preview)); }
-    } else if state.mode == 2 {
-        field!("HTTPS URL", url);
-        body = body.child(words("Route this address to the host before saving.".into()));
-    }
-    body = body.child(words(state.warning().into())).child(Button::new(if state.busy { "Saving…" } else { "Save and start tunnel" }).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).disabled(disabled).build(t).on_press(|s: &mut State| s.save_tunnel()));
-    if let Some(error) = &state.error { body = body.child(words(error.clone()).role("alert")); }
-    if state.error.is_some() && !state.busy { body = body.child(Button::new("Try again").variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).on_press(|s: &mut State| s.load_tunnel())); }
-    if !crate::settings_about::is_web(s) && s.device_trust_inputs().connect_card {
-        body = body.child(col().key("tunnel-pairing").w_full().child(crate::device_trust_view::pairing_panel(s, t, phone)));
-    }
-    if state.success { body = body.child(words("Tunnel address saved".into()).role("status")); }
-    ui::settings::group(t, "tunnel-address", "Tunnel address", vec![], vec![ui::settings::card(t, "tunnel-address-card", vec![body])])
 }
 
 #[cfg(test)]

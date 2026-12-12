@@ -103,13 +103,18 @@ impl State {
         log::info!("[settings] page {id}");
         match w {
             Window::App => {
-                // Selecting About again keeps the mounted page as it is (React re-renders the same
-                // `ServerSection`): a ready pairing code and its access choice stay.
-                if self.settings_ui.page == Some("about") && id == "about" {
+                // Selecting Remote access again keeps the mounted page as it is: a ready pairing
+                // code and its access choice stay.
+                let here = crate::settings_remote_access::PAGE;
+                if self.settings_ui.page == Some(here) && id == here {
                     return;
                 }
+                if self.settings_ui.page == Some(here) && id != here {
+                    self.remote_access_left();
+                }
+                // About and Remote access both read `/server/config` for this visit only.
                 if self.settings_ui.page == Some("about") && id != "about" {
-                    self.device_trust_left_about();
+                    self.about.config_for_this_visit = false;
                 }
                 self.settings_ui.page = Some(id);
                 self.settings_ui.target = None;
@@ -134,8 +139,12 @@ impl State {
     /// `openApp(page)`: the window on `page` (old ids follow their alias), else the first page.
     pub fn open_settings(&mut self, page: Option<&str>) {
         let id = page.map(pages::resolve_app_page);
+        let here = crate::settings_remote_access::PAGE;
+        if self.settings_ui.page == Some(here) && id != Some(here) && self.overlays.is_open(APP) {
+            self.remote_access_left();
+        }
         if self.settings_ui.page == Some("about") && id != Some("about") && self.overlays.is_open(APP) {
-            self.device_trust_left_about();
+            self.about.config_for_this_visit = false;
         }
         self.settings_ui.page = id.and_then(|id| APP_PAGES.iter().find(|p| p.id == id)).map(|p| p.id);
         self.settings_ui.search = TextEdit::new("");
@@ -168,8 +177,8 @@ impl State {
         if self.settings_page().id == crate::settings_comu::PAGE {
             self.comu_page_opened();
         }
-        if self.settings_page().id == crate::settings_troupe_connect::PAGE {
-            self.troupe_connect_opened();
+        if self.settings_page().id == crate::settings_remote_access::PAGE {
+            self.remote_access_opened();
         }
         if self.settings_page().id == model::settings::troupe_mcp::PAGE {
             self.troupe_mcp_opened();
@@ -195,6 +204,7 @@ impl State {
     pub fn close_settings(&mut self) {
         self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
+        self.remote_access_close_sheet();
         self.device_trust_close_settings();
         self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
@@ -534,6 +544,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_browser::clear_confirm(s, t, layer);
     crate::device_trust_view::revoke_confirm(s, t, layer);
     crate::device_trust_view::access_confirm(s, t, layer);
+    crate::settings_remote_access_devices_view::add_device_sheet(s, t, phone, layer);
     crate::push_view::move_confirm(s, t, layer);
     ConfirmDialog::new(
         RESET_ALL,

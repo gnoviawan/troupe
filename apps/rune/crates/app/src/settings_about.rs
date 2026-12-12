@@ -1,6 +1,7 @@
 //! Settings → About (`AboutSection`). The desktop app: its version card and the Experimental
-//! group. The web client: the server's version, then Connect another device and Server
-//! (`settings_server`). Both: Logs and bug reports, then the full reset.
+//! group. The web client: the server's version, then Server (`settings_server`). Both: Logs
+//! and bug reports, then the full reset. Tunnel address, pairing and devices live in Remote
+//! access (#2840).
 //!
 //! A desktop build whose platform has published Rune archives sets the updater
 //! (`updater`), and the version card carries the update flow, followed by the Updates group
@@ -281,8 +282,6 @@ pub fn about(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) ->
         // The classic app's way back when it opened this Rune, otherwise the client switch's.
         out.extend(experimental(t).or_else(|| crate::client_switch::OFFERED.then(|| crate::client_switch::about_group(s, t))));
     }
-    if !web { out.push(crate::settings_tunnel::view(s, t, phone, layer)); }
-    out.push(crate::device_trust_view::devices_group(s, t, phone));
     out.push(logs(s, t, web, layer));
     out.push(reset(t));
     out

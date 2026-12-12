@@ -370,6 +370,12 @@ mod settings_mcp;
 mod settings_mcp_dialog;
 mod settings_mcp_json;
 mod settings_pages;
+mod settings_remote_access;
+mod settings_remote_access_connection_view;
+mod settings_remote_access_devices_view;
+#[cfg(test)]
+mod settings_remote_access_tests;
+mod settings_remote_access_view;
 #[cfg(test)]
 mod settings_pairing_tests;
 mod settings_policy;
@@ -605,6 +611,8 @@ pub struct State {
     pub comu_perms: settings_comu::PermissionsUi,
     /// Settings → Troupe Connect: account, fleet computers, and Composer target picks.
     pub troupe_connect: settings_troupe_connect::TroupeConnectUi,
+    /// Settings → Remote access: the Add a device sheet, the Change pulse and the refresh clock.
+    pub remote_access: settings_remote_access::RemoteAccessUi,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -763,6 +771,7 @@ impl Default for State {
             policies: settings_policy::PoliciesUi::default(),
             comu_perms: settings_comu::PermissionsUi::default(),
             troupe_connect: settings_troupe_connect::TroupeConnectUi::default(),
+            remote_access: settings_remote_access::RemoteAccessUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             sync: sync::Sync::default(),
@@ -1087,6 +1096,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_troupe_mcp = state.troupe_mcp_tick(now);
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
     changed |= troupe_connect_changed;
+    let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
+    changed |= remote_access_changed;
     let next_accounts = state.accounts_tick(now);
     let next_codex_auth = state.codex_auth_tick(now);
     let next_chips = state.account_chips_tick(now);
@@ -1164,6 +1175,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_catalog,
         next_troupe_mcp,
         next_troupe_connect,
+        next_remote_access,
         next_accounts,
         next_codex_auth,
         next_chips,

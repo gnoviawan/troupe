@@ -24,7 +24,7 @@ pub fn page(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         crate::settings_mcp::PAGE => crate::settings_mcp::page(s, t, phone),
         crate::settings_browser::PAGE => crate::settings_browser::app_page(s, t, phone, layer),
         crate::settings_comu::PAGE => crate::settings_comu::app_page(s, t, phone),
-        crate::settings_troupe_connect::PAGE => crate::settings_troupe_connect::page(s, t, phone),
+        crate::settings_remote_access::PAGE => crate::settings_remote_access_view::page(s, t, phone, layer),
         model::settings::troupe_mcp::PAGE => crate::settings_troupe_mcp::page(s, t),
         "preferences" => preferences(s, t, phone, layer),
         "terminal" => terminal(s, t, phone, layer),

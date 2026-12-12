@@ -56,16 +56,32 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     for only_desktop in ["Check for updates", "Release channel", "Open links in", "Check for updates automatically"] {
         assert!(desktop.contains(&only_desktop) && !web.contains(&only_desktop), "{only_desktop}");
     }
-    for only_web in ["Connect another device", "Tunnel address", "Server", "Server version"] {
+    for only_web in ["Server", "Server version"] {
         assert!(web.contains(&only_web) && !desktop.contains(&only_web), "{only_web}");
     }
-    // Paired devices and the terminal renderer are still not drawn. The translucent sidebar is macOS desktop only.
-    assert!(!desktop.contains(&"Paired devices") && !web.contains(&"Paired devices"));
+    // The terminal renderer is not drawn. The translucent sidebar is macOS desktop only.
     assert!(!desktop.contains(&"Renderer") && !web.contains(&"Renderer"));
-    // This client draws the Troupe Connect rows (`settings_troupe_connect_view.rs`), so search offers them.
-    for connect in ["Troupe Connect account", "Include this computer in Troupe Connect", "End-to-end encrypted relay only"] {
-        assert!(desktop.contains(&connect) && web.contains(&connect), "{connect}");
+    // Remote access draws every row on both clients (`settings_remote_access_view.rs`, #2840):
+    // Tunnel address, Connect another device and Paired devices left About.
+    for here in [
+        "Troupe Connect account",
+        "Computer name",
+        "Reachable through Troupe Connect",
+        "Let my devices make changes",
+        "Devices",
+        "Add a device",
+        "Your computers",
+        "End-to-end encrypted only",
+        "Web address",
+        "Troupe Connect server",
+        "Downloaded repositories folder",
+    ] {
+        assert!(desktop.contains(&here) && web.contains(&here), "{here}");
     }
+    for gone in ["Paired devices", "Connect another device", "Tunnel address", "Include this computer in Troupe Connect"] {
+        assert!(!APP.iter().any(|e| e.label == gone), "{gone} left the index");
+    }
+    assert!(APP.iter().all(|e| e.page != "troupe-connect"), "the old page id is only an alias");
     assert!(!web.contains(&"Translucent sidebar"));
     assert!(super::listed(false, true).iter().any(|e| e.label == "Translucent sidebar"));
     assert!(!super::listed(false, false).iter().any(|e| e.label == "Translucent sidebar"));
@@ -82,6 +98,8 @@ fn rows_inside_a_closed_disclosure_name_it() {
     assert_eq!(reveal("Scrollback"), Some("terminal-advanced"));
     assert_eq!(reveal("Longest one answer"), Some("agents-limits"));
     assert_eq!(reveal("Font size"), None);
+    assert_eq!(reveal("Troupe Connect server"), Some("remote-access-advanced"));
+    assert_eq!(reveal("Web address"), None, "How devices connect is never collapsed");
 }
 
 #[test]
