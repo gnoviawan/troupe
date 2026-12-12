@@ -20,7 +20,8 @@ use super::*;
 
 /// The socket's principal with a signed device's access and approval read
 /// from the live registry, so an access change since `authenticate` applies
-/// to the next bridged request. `Err` when the device is gone or revoked.
+/// to the next bridged request. `Err` when the device is gone, revoked or no
+/// longer approved, as `Sessions::resolve_at` refuses it over HTTP.
 fn live_principal(env: &HandlerEnv) -> Result<Option<DevicePrincipal>, ()> {
     let Some(principal) = env.principal.get().cloned() else {
         return Ok(None);
@@ -32,11 +33,16 @@ fn live_principal(env: &HandlerEnv) -> Result<Option<DevicePrincipal>, ()> {
         return Ok(Some(principal));
     };
     match auth.device(device_id) {
-        Some(device) if !device.revoked => Ok(Some(DevicePrincipal::Device {
-            device_id: device.id,
-            access: device.access,
-            approval: device.approval,
-        })),
+        Some(device)
+            if !device.revoked
+                && matches!(device.approval, crate::web::auth::registry::Approval::Approved) =>
+        {
+            Ok(Some(DevicePrincipal::Device {
+                device_id: device.id,
+                access: device.access,
+                approval: device.approval,
+            }))
+        }
         _ => Err(()),
     }
 }
