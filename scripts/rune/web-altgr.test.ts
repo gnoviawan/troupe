@@ -78,6 +78,8 @@ describe('Rune web AltGr text', () => {
     expect(altGrText(altGr('t', 'KeyT', false))).toBe('')
     expect(altGrText(altGr('T', 'KeyT', false))).toBe('')
     expect(altGrText(altGr('[', 'BracketLeft', false))).toBe('')
+    expect(altGrText(altGr('\u0001', 'KeyA'))).toBe('')
+    expect(altGrText(altGr('\u0085', 'KeyA'))).toBe('')
     expect(altGrText(altGr('@', '', false))).toBe('')
     expect(altGrText(keydown({ key: 'a', code: 'KeyA', ctrlKey: true }))).toBe('')
     expect(
