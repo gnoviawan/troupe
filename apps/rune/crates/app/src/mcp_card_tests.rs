@@ -263,7 +263,16 @@ fn two_sign_ins_waiting_on_one_read_settle_once_each() {
         true
     });
     tap(&mut rt, "mcp-install-sign-in-inst-1");
-    tap(&mut rt, "mcp-install-sign-in-inst-2");
+    // The chat docks one install card, its oldest pending request, as React's `find` over the
+    // session's installs does: `inst-2`'s button is not on screen until `inst-1` is dismissed.
+    // Raise that second waiting sign-in through the action its button calls, so both cards wait
+    // on the one read without the test inventing a button the UI does not render.
+    rt.update_if(|s, _| {
+        s.mcp_card_sign_in("inst-2");
+        true
+    });
+    assert!(posted(&rt, "/mcp-servers/oauth/start").is_empty(), "both presses wait for the registry");
+    assert!(rt.state.toasts.visible().is_empty(), "and neither has said the server is missing");
     // The first card's read answers empty: the re-read the second card queued runs after it and
     // lists the first card's server only.
     let first = *registry_reads(&rt.state).last().expect("the first card reads");
