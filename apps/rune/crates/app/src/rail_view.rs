@@ -691,11 +691,11 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         .radius(4.0)
         .hover(c.row_hover)
         // Reachable by Tab like React's `<button>`; the row keeps its actions shown while it
-        // or they have focus (`on_focus_within_change`).
+        // or they have focus (`on_focus_within_change`). Only the glyph hides: Tab skips a
+        // control whose own opacity is 0, as React's `opacity-0` button is not skipped.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .opacity(if hovered { 1.0 } else { 0.0 })
-        .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
+        .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground).opacity(if hovered { 1.0 } else { 0.0 }))
         .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
     let facts = crate::rail_live_view::chat_facts(s, chat);
     // One keyed parent in both states, so revealing the actions keeps the focused "More

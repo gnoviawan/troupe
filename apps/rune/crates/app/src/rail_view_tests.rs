@@ -343,8 +343,20 @@ fn a_focused_chat_row_shows_its_more_actions() {
         .iter()
         .find(|e| e.path.starts_with(&row.path) && e.key.as_deref() == Some("more") && !e.exiting)
         .expect("the More actions button");
-    assert_eq!(more.opacity, 1.0, "the focused row shows its More actions button");
+    let glyph_opacity = |more: &rune::ElementInfo| {
+        elements.iter().find(|e| e.path.starts_with(&more.path) && e.role == "icon" && !e.exiting).expect("the More glyph").opacity
+    };
+    assert_eq!(glyph_opacity(more), 1.0, "the focused row shows its More actions button");
     assert!(more.focusable, "the More actions button is in the Tab order like React's button");
+    let other = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting)
+        .expect("the other chat row");
+    let hidden = elements
+        .iter()
+        .find(|e| e.path.starts_with(&other.path) && e.key.as_deref() == Some("more") && !e.exiting)
+        .expect("the other row's More actions button");
+    assert_eq!(glyph_opacity(hidden), 0.0, "a row with neither hover nor focus hides its More actions");
 }
 
 /// The project row's chevron and "More actions"/settings show with keyboard focus too, and
