@@ -1737,14 +1737,14 @@ async fn relay_only_host_pairs_over_the_connect_relay() {
     let created = request(&mut host_local, "relay-create", "pairing.create", json!({"access":"view-only"})).await;
     assert_eq!(created["ok"], true, "relay-only host refused pairing.create: {created}");
     let url = created["payload"]["url"].as_str().unwrap().to_string();
-    assert!(url.starts_with("https://app.usetroupe.dev/c/"), "{url}");
+    assert!(url.starts_with("https://app.usetroupe.dev/pair#pair="), "{url}");
     assert!(url.contains("&relay=https%3A%2F%2Fconnect.usetroupe.dev"), "{url}");
     assert!(!url.split('#').next().unwrap().contains(pairing_code(&url)), "the code left the fragment: {url}");
 
     // Relay-only keeps pairing on the relay even when a direct route exists.
     attach_pairing_route(&host, dir.path());
     let again = request(&mut host_local, "relay-create-2", "pairing.create", json!({"access":"view-only"})).await;
-    assert!(again["payload"]["url"].as_str().unwrap().starts_with("https://app.usetroupe.dev/c/"), "{again}");
+    assert!(again["payload"]["url"].as_str().unwrap().starts_with("https://app.usetroupe.dev/pair#pair="), "{again}");
 
     // The relay forwards the decrypted channel to the local `/ws`: the code redeems like any other.
     let code = pairing_code(&url).to_string();
@@ -1769,7 +1769,7 @@ async fn linked_host_prefers_a_direct_route_and_falls_back_to_the_relay() {
 
     link_connect_relay(dir.path(), false);
     let fallback = request(&mut host_local, "fallback", "pairing.create", json!({"access":"view-only"})).await;
-    assert!(fallback["payload"]["url"].as_str().unwrap().starts_with("https://app.usetroupe.dev/c/"), "{fallback}");
+    assert!(fallback["payload"]["url"].as_str().unwrap().starts_with("https://app.usetroupe.dev/pair#pair="), "{fallback}");
 
     attach_pairing_route(&host, dir.path());
     let direct = request(&mut host_local, "direct", "pairing.create", json!({"access":"view-only"})).await;

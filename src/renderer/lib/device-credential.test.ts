@@ -69,7 +69,7 @@ describe('pairing fragments', () => {
     vi.stubGlobal('history', { replaceState })
     vi.stubGlobal('location', {
       hash: `#pair=code&host=host-id&key=XNJS-wzokyQ2-vjM0QQJgQ&spki=${SPKI}&relay=https%3A%2F%2Fconnect.usetroupe.dev`,
-      pathname: '/c/host-id/',
+      pathname: '/pair',
       search: ''
     })
     expect(consumePairingFragment()).toEqual({
@@ -79,7 +79,8 @@ describe('pairing fragments', () => {
       spki: SPKI,
       relay: 'https://connect.usetroupe.dev'
     })
-    expect(replaceState).toHaveBeenCalledWith(null, '', '/c/host-id/')
+    // #2844 review: `/pair` is no route; the app lands on its root once the fragment is read.
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/')
 
     vi.stubGlobal('location', { hash: '#pair=code&host=host-id&key=k', pathname: '/', search: '' })
     expect(consumePairingFragment()).toEqual({ code: 'code', hostId: 'host-id', fingerprint: 'k' })

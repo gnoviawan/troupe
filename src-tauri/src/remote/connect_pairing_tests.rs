@@ -69,11 +69,13 @@ fn relay_pairing_url_keeps_every_secret_in_the_fragment() {
     assert_eq!(
         url,
         format!(
-            "https://app.usetroupe.dev/c/host-id/#pair=pairing-code&host=host-id&key=XNJS-wzokyQ2-vjM0QQJgQ&spki={SPKI}&relay=https%3A%2F%2Fconnect.usetroupe.dev"
+            "https://app.usetroupe.dev/pair#pair=pairing-code&host=host-id&key=XNJS-wzokyQ2-vjM0QQJgQ&spki={SPKI}&relay=https%3A%2F%2Fconnect.usetroupe.dev"
         )
     );
     let (before_fragment, _) = url.split_once('#').unwrap();
     assert!(!before_fragment.contains("pairing-code"));
+    // #2844 review: never the chat route `/c/:sessionId`.
+    assert_eq!(before_fragment, "https://app.usetroupe.dev/pair");
 }
 
 #[test]

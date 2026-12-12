@@ -2,11 +2,11 @@
 //!
 //! A linked host whose outbound relay is connected can pair a device that has
 //! no GitHub account and no direct route. The pairing link opens the hosted
-//! web app at `{app}/c/{hostId}`; everything secret rides in the URL fragment,
-//! which browsers never send to a server, so neither the app host nor the
-//! Connect edge sees the code:
+//! web app at `{app}/pair`; the host id and everything secret ride in the URL
+//! fragment, which browsers never send to a server, so neither the app host nor
+//! the Connect edge sees the code:
 //!
-//! `{app}/c/{hostId}/#pair={code}&host={hostId}&key={fingerprint}&spki={hostSpki}&relay={connectOrigin}`
+//! `{app}/pair#pair={code}&host={hostId}&key={fingerprint}&spki={hostSpki}&relay={connectOrigin}`
 //!
 //! The device opens an unauthenticated relay `/ws` channel to
 //! `{connectOrigin}/v1/relay/{hostId}/ws`, completes the E2EE handshake pinned
@@ -64,6 +64,10 @@ pub fn relay_pairing_route_for(
     })
 }
 
+/// The hosted app path a relay pairing link opens. No app route claims it (the
+/// chat route is `/c/:sessionId`), and the host id stays in the fragment.
+pub const RELAY_PAIRING_PATH: &str = "/pair";
+
 /// The single-use relay pairing link for `code`.
 ///
 /// # Errors
@@ -74,11 +78,11 @@ pub fn relay_pairing_url(
     host_id: &str,
     public_spki: &str,
 ) -> Result<String, Error> {
-    let host_path = percent_encode(host_id);
-    let base = format!("{}/c/{host_path}", route.app_url.trim_end_matches('/'));
-    let url = pairing_url(&base, code, host_id, public_spki)?;
+    let app = route.app_url.trim_end_matches('/');
+    let direct = pairing_url(app, code, host_id, public_spki)?;
+    let fragment = direct.find('#').map_or("", |at| &direct[at..]);
     Ok(format!(
-        "{url}&spki={}&relay={}",
+        "{app}{RELAY_PAIRING_PATH}{fragment}&spki={}&relay={}",
         percent_encode(public_spki),
         percent_encode(&route.connect_url)
     ))

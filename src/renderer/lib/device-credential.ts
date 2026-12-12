@@ -100,10 +100,16 @@ export interface PairingFragment {
   relay?: string
 }
 
+/** The hosted app path a relay pairing link opens (`remote/connect_pairing.rs`). */
+export const RELAY_PAIRING_PATH = '/pair'
+
 export function consumePairingFragment(): PairingFragment | null {
   const fragment = new URLSearchParams(location.hash.slice(1))
   if (!fragment.has('pair')) return null
-  history.replaceState(null, '', location.pathname + location.search)
+  // A Troupe Connect relay pairing link opens `{app}/pair#…` (#2844 review): a
+  // path no route claims. Land on the app root once the fragment is read.
+  const path = location.pathname === RELAY_PAIRING_PATH ? '/' : location.pathname
+  history.replaceState(null, '', path + location.search)
   const code = fragment.get('pair')
   const hostId = fragment.get('host')
   const fingerprint = fragment.get('key')
