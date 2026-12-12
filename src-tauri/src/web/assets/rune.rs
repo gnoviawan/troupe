@@ -139,8 +139,15 @@ impl Source {
     /// Whether this source has an `index.html`, so `/` has a page to hand off
     /// to. A directory without one (a typo'd, empty or half-written bundle)
     /// keeps the default on React instead of sending every device to a 404.
+    /// A directory is only stat'd: this runs on every `/` request. Like
+    /// `read_dir_bundle_file`, a symlinked `index.html` does not count.
     fn ready(&self) -> bool {
-        self.read("index.html").is_some()
+        match self {
+            Self::Dir(dir) => {
+                std::fs::symlink_metadata(dir.join("index.html")).is_ok_and(|meta| meta.is_file())
+            }
+            Self::Embedded(read) => read("index.html").is_some(),
+        }
     }
 }
 

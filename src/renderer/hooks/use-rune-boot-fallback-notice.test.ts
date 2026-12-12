@@ -43,10 +43,19 @@ describe('useRuneBootFallbackNotice', () => {
       'Rune could not start in this browser',
       expect.objectContaining({ description: 'You are on the classic client for this session.' })
     )
-    expect(window.location.search).toBe('?ui=react')
-    // A reload sees `?ui=react` only and stays quiet.
+    // A reload asks for `/`, so the server keeps the session-only choice.
+    expect(`${window.location.pathname}${window.location.search}`).toBe('/')
     renderHook(() => useRuneBootFallbackNotice())
     expect(toastError).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the other query params and the hash when it drops the marker', () => {
+    setUrl('?host=h1&ui=react&fallback=1&chat=c1#pane')
+    renderHook(() => useRuneBootFallbackNotice())
+    expect(toastError).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('?host=h1&chat=c1')
+    expect(window.location.hash).toBe('#pane')
   })
 
   it('stays quiet for a normal classic-client load', () => {

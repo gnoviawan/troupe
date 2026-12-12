@@ -1443,9 +1443,11 @@ function installAltGrTextBridge(doc, KeyboardEventCtor) {
 // BEGIN bootFallback
 // The server serves the classic React client at `/?ui=react&fallback=1` with a
 // session-only choice, so one bad Rune start does not stick this browser to
-// React. The watchdog covers a wasm that throws and a page that never paints
-// its first frame (a hang, not a crash). A hidden tab produces no frames, so
-// the timer re-arms there instead of firing.
+// React. A wasm that fails to download, compile or start falls back at once.
+// The first-frame watchdog arms only once `start` resolves: it must not count
+// the ~28 MB wasm download, or a slow phone would bounce mid-download every
+// session and never cache it. A hidden tab produces no frames, so the timer
+// re-arms there instead of firing.
 const RUNE_BOOT_FALLBACK_URL = '/?ui=react&fallback=1';
 
 function bootFallback(options) {
@@ -1478,6 +1480,7 @@ function bootFallback(options) {
     };
     const paint = () => {
         if (state !== 'booting') return;
+        arm();
         raf(() => {
             if (state !== 'booting') return;
             raf(() => {
@@ -1487,7 +1490,6 @@ function bootFallback(options) {
             });
         });
     };
-    arm();
     Promise.resolve().then(start).then(paint).catch(fail);
 }
 // END bootFallback

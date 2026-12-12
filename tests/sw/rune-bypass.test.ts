@@ -158,6 +158,16 @@ describe('public/sw.js isolates the Rune client from the React shell', () => {
     expect(response?.headers.get('location')).toBe('/rune/')
   })
 
+  it('keeps the deep-link query minus the client markers on the offline redirect', async () => {
+    const worker = loadWorker({ runeAvailable: true })
+    await worker.fire('install')
+    worker.store.delete(`${ORIGIN}/`)
+    worker.goOffline()
+    const response = await worker.navigate('/?host=h1&fallback=1&chat=c1')
+    expect(response?.status).toBe(302)
+    expect(response?.headers.get('location')).toBe('/rune/?host=h1&chat=c1')
+  })
+
   it('does not intercept ?ui= switch navigations', async () => {
     const worker = loadWorker()
     await worker.fire('install')

@@ -523,6 +523,10 @@ async fn a_bundle_without_index_html_keeps_the_root_on_react() {
     let reply = get(broken(), "/rune/app.js").await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body, b"export default 1");
+    // An `index.html` that is not a file is no page to hand off to either.
+    std::fs::create_dir_all(dir.join("index.html")).expect("index.html dir");
+    let reply = get(broken(), "/").await;
+    assert_react(&reply, "index.html is a directory");
 }
 
 #[tokio::test]

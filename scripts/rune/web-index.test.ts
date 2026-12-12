@@ -287,6 +287,32 @@ describe('Rune web boot failure fallback', () => {
     expect(visited).toEqual([FALLBACK_URL])
   })
 
+  test('a slow wasm download does not start the first-frame watchdog', async () => {
+    const visited: string[] = []
+    const timers: Array<{ callback: () => void; ms: number }> = []
+    let finishDownload: () => void = () => {}
+    bootFallback({
+      start: () =>
+        new Promise<void>((resolve) => {
+          finishDownload = resolve
+        }),
+      navigate: (url) => visited.push(url),
+      setTimer: (callback, ms) => {
+        timers.push({ callback, ms })
+        return timers.length
+      },
+      clearTimer: () => {},
+      raf: () => {},
+      isHidden: () => false
+    })
+    await settle()
+    expect(timers).toEqual([])
+    finishDownload()
+    await settle()
+    expect(timers.map((timer) => timer.ms)).toEqual([15000])
+    expect(visited).toEqual([])
+  })
+
   test('no first frame within 15 s sends the browser to the classic client', async () => {
     const visited: string[] = []
     const timers: Array<{ callback: () => void; ms: number }> = []

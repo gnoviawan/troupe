@@ -165,15 +165,21 @@ async function matchCached(cache, keys) {
  * flag (the browser refuses it), and `/` is now a server redirect to
  * `/rune/`. When the cached `/` entry is that followed redirect — or only
  * `/rune/` is cached — send the browser to `/rune/` instead of returning a
- * response it would reject with an error page.
+ * response it would reject with an error page. Like the server's handoff,
+ * the redirect keeps the query (a push deep link's `host`/`chat`) minus the
+ * `ui`/`fallback` client markers.
  */
-async function cachedNavigation(cache, keys) {
+async function cachedNavigation(cache, keys, search) {
   const hit = await matchCached(cache, keys)
   if (hit && !hit.redirected) {
     return hit
   }
   if (hit || (await matchCached(cache, ['/rune/']))) {
-    return Response.redirect('/rune/', 302)
+    const rest = search
+      .replace(/^\?/, '')
+      .split('&')
+      .filter((pair) => pair && !pair.startsWith('ui=') && !pair.startsWith('fallback='))
+    return Response.redirect(rest.length ? `/rune/?${rest.join('&')}` : '/rune/', 302)
   }
   return null
 }
@@ -364,7 +370,7 @@ async function networkFirst(request, event) {
     // for navigations rather than the proxy's error page. 4xx (401/404) is
     // a REAL response and passes through untouched.
     if (request.mode === 'navigate' && response.status >= 500 && cache) {
-      const shell = await cachedNavigation(cache, [cacheKey, '/'])
+      const shell = await cachedNavigation(cache, [cacheKey, '/'], url.search)
       if (shell) {
         return shell
       }
@@ -376,7 +382,7 @@ async function networkFirst(request, event) {
       // hash router resolves the route client-side once the shell boots.
       // Non-navigations (manifest, icons, …) only ever get their own entry.
       if (request.mode === 'navigate') {
-        const shell = await cachedNavigation(cache, [cacheKey, '/'])
+        const shell = await cachedNavigation(cache, [cacheKey, '/'], url.search)
         if (shell) {
           return shell
         }
