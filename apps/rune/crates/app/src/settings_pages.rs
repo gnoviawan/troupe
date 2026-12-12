@@ -50,6 +50,7 @@ pub(crate) fn select(
         .value(value)
         .label(label)
         .width(240.0)
+        .text_size(12.0)
         .open(s.settings_ui.select == Some(id))
         .on_open(move |s: &mut State| s.open_select(id))
         .on_pick(move |s: &mut State, i| {
