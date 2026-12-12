@@ -1,0 +1,837 @@
+{
+  "comment": "Every input combination of remoteAccessStatus (TS) / remote_access_status (Rust). Both test suites read this file.",
+  "cases": [
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "offline",
+      "word": "Offline",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "offline",
+      "word": "Offline",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "offline",
+      "word": "Offline",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "offline",
+      "word": "Offline",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": false,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "not_set_up",
+      "word": "Not set up",
+      "lamp": "none"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "connecting",
+      "word": "Connecting",
+      "lamp": "spinner"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "connecting",
+      "word": "Connecting",
+      "lamp": "spinner"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "connecting",
+      "word": "Connecting",
+      "lamp": "spinner"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "online",
+      "word": "Online",
+      "lamp": "connection"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": false,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "needs_you",
+      "word": "Needs you",
+      "lamp": "warning"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": false,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": false,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": false,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": false
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    },
+    {
+      "input": {
+        "isThisComputer": true,
+        "adminOff": true,
+        "linked": true,
+        "online": true,
+        "directRoute": true,
+        "needsYou": true
+      },
+      "status": "off",
+      "word": "Off",
+      "lamp": "muted"
+    }
+  ]
+}

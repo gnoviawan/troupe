@@ -253,8 +253,8 @@ describe('TroupeConnectSettings', () => {
 
     expect(screen.getAllByText('Free · 2 of 3 computers').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/@gnoviawan/)).toBeTruthy()
-    expect(screen.getByText(/Online · Cloud/)).toBeTruthy()
-    expect(screen.getByText(/Online · Encrypted relay/)).toBeTruthy()
+    expect(screen.queryByText(/Online · Cloud/)).toBeNull()
+    expect(screen.getAllByText(/^Online/).length).toBeGreaterThan(0)
 
     // Approve 6-digit headless request
     expect(screen.getByText('Office Mac Mini')).toBeTruthy()
@@ -289,7 +289,7 @@ describe('TroupeConnectSettings', () => {
     expect(screen.getByText(/Free plan allows up to 3 linked computers/i)).toBeTruthy()
   })
 
-  it('distinguishes Online · Same Wi-Fi (lan) vs Online · Tailnet (tailnet) in humanFleetStatus', () => {
+  it('humanFleetStatus uses the shared status word, never the route (#2840 spec 5.2)', () => {
     expect(
       humanFleetStatus({
         online: false,
@@ -305,7 +305,7 @@ describe('TroupeConnectSettings', () => {
         e2eeOnly: false,
         routes: [{ kind: 'lan', url: 'http://192.168.1.2:7777' }]
       })
-    ).toBe('Online · Same Wi-Fi')
+    ).toBe('Online')
 
     expect(
       humanFleetStatus({
@@ -313,7 +313,7 @@ describe('TroupeConnectSettings', () => {
         e2eeOnly: false,
         routes: [{ kind: 'tailnet', url: 'http://100.64.0.5:7777' }]
       })
-    ).toBe('Online · Tailnet')
+    ).toBe('Online')
 
     expect(
       humanFleetStatus({
@@ -321,7 +321,7 @@ describe('TroupeConnectSettings', () => {
         e2eeOnly: true,
         routes: [{ kind: 'tailnet', url: 'https://box.tailnet.ts.net' }]
       })
-    ).toBe('Online · Tailnet')
+    ).toBe('Online')
   })
 
   describe('view-only warning for Connect devices', () => {

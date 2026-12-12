@@ -1,3 +1,5 @@
+import { remoteAccessStatus, remoteAccessStatusWord } from '@shared/remote-access/status'
+
 export interface FleetStatusLike {
   online: boolean
   e2eeOnly: boolean
@@ -58,20 +60,21 @@ export function showConnectViewOnlyNotice(
   return linked && remotePolicy === 'unrestricted' && hostWrites === false
 }
 
+/**
+ * Another computer's status word, from the shared vocabulary
+ * (`remoteAccessStatus`, #2840 spec 5.2). The route is never part of it.
+ */
 export function humanFleetStatus(host: FleetStatusLike): string {
-  if (!host.online) return 'Offline'
-  const isHttpOrigin = typeof location !== 'undefined' && location.protocol === 'http:'
-  if (isHttpOrigin && host.routes.some((r) => r.kind === 'lan')) return 'Online · Same Wi-Fi'
-  if (
-    host.routes.some(
-      (r) =>
-        r.kind === 'tailnet' &&
-        (isHttpOrigin || r.url?.startsWith('https:') || r.url?.startsWith('wss:'))
-    )
-  ) {
-    return 'Online · Tailnet'
-  }
-  return host.e2eeOnly ? 'Online · Encrypted relay' : 'Online · Cloud'
+  return remoteAccessStatusWord(
+    remoteAccessStatus({
+      isThisComputer: false,
+      adminOff: false,
+      linked: true,
+      online: host.online,
+      directRoute: false,
+      needsYou: false
+    })
+  )
 }
 
 export function planSummaryLabel(plan: string, activeHosts: number, maxHosts: number): string {

@@ -4114,6 +4114,48 @@ describe('Saved host switcher parity (desktop, web, mobile)', () => {
   })
 })
 
+describe('Remote access copy and status parity (React, Rune)', () => {
+  const ROOT = join(LIB_DIR, '..', '..', '..')
+  const RUNE_REMOTE_ACCESS = join(
+    ROOT,
+    'apps',
+    'rune',
+    'crates',
+    'model',
+    'src',
+    'remote_access.rs'
+  )
+  const rustCopyPairs = (src: string): Map<string, string> => {
+    const out = new Map<string, string>()
+    const table = src.match(/REMOTE_ACCESS_COPY[^=]*=\s*&\[([\s\S]*?)\n\s*\];/)
+    if (!table) return out
+    const pair = /\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/g
+    for (const m of table[1].matchAll(pair)) {
+      out.set(m[1], m[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\'))
+    }
+    return out
+  }
+
+  it('the status vectors live in src/shared/remote-access and cover every input', () => {
+    const vectors = JSON.parse(
+      readFileSync(join(ROOT, 'src', 'shared', 'remote-access', 'status-vectors.json'), 'utf-8')
+    ) as { cases: unknown[] }
+    expect(vectors.cases).toHaveLength(64)
+  })
+
+  it.skipIf(!existsSync(RUNE_REMOTE_ACCESS))(
+    'Rune REMOTE_ACCESS_COPY matches remote-access-copy.ts string for string',
+    async () => {
+      const { REMOTE_ACCESS_COPY } = await import(
+        '../../components/settings/remote-access/remote-access-copy'
+      )
+      const rust = rustCopyPairs(readFileSync(RUNE_REMOTE_ACCESS, 'utf-8'))
+      expect(Object.fromEntries(rust)).toEqual({ ...REMOTE_ACCESS_COPY })
+      expect(readFileSync(RUNE_REMOTE_ACCESS, 'utf-8')).toContain('status-vectors.json')
+    }
+  )
+})
+
 describe('Device trust parity (desktop, web, shared-live, standalone server)', () => {
   const SRC_TAURI = join(LIB_DIR, '..', '..', '..', 'src-tauri', 'src')
 
