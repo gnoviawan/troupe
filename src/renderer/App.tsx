@@ -12,6 +12,7 @@ import { useClaudeLimitActions } from '@/components/chat/claude-account/limit-ac
 import { useCodexLimitActions } from '@/components/chat/codex-account/limit-actions'
 import { useCodexLimitProbe } from '@/components/chat/codex-account/limit-probe'
 import { ComuConsentCardHost } from '@/components/comu/ComuConsentCardHost'
+import { DeviceChangesBanner } from '@/components/DeviceChangesBanner'
 import { DirectoryPicker } from '@/components/DirectoryPicker'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { ExternalLinkConfirmHost } from '@/components/external-link/ExternalLinkConfirm'
@@ -364,6 +365,7 @@ const App = () => {
                   onClose={whatsNew.close}
                 />
               </ServerSetupGate>
+              <DeviceChangesBanner />
               <Toaster />
             </ErrorBoundary>
           </GlobalContextMenu>

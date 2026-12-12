@@ -4126,6 +4126,7 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
       'devices.reject',
       'devices.revoke',
       'devices.set_access',
+      'devices.request_changes',
       'device.paired',
       'device.approved',
       'device.revoked'
@@ -4140,6 +4141,7 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
       'rejectDevice',
       'revokeDevice',
       'setDeviceAccess',
+      'requestDeviceChanges',
       'getAuthenticatedDeviceId',
       'cancelPendingDevice'
     ]) {

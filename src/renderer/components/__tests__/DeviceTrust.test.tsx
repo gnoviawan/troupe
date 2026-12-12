@@ -210,6 +210,19 @@ const REVOKED_DEVICE: DevicePublic = {
   revoked: true
 }
 
+const CONNECT_VIEWER: DevicePublic = {
+  id: 'dev-connect-1',
+  name: 'Pixel 8',
+  platform: 'Android',
+  firstSeen: NOW - 60_000,
+  lastSeen: NOW - 10_000,
+  access: 'view-only',
+  approval: 'approved',
+  revoked: false,
+  origin: 'connect',
+  changesRequested: true
+}
+
 const DESKTOP_RUNNING_STATUS: RemoteStatus = {
   running: true,
   url: 'http://127.0.0.1:5123',
@@ -420,6 +433,68 @@ describe('Device trust UI (d8)', () => {
   })
 
   describe('Paired devices list (DevicesSection)', () => {
+    it('shows a Troupe Connect device that wants to make changes with its code, and Approve grants full control', async () => {
+      recordPendingApprovalCode(CONNECT_VIEWER.id, '482913')
+      const transport = makeFakeTransport([APPROVED_TABLET, CONNECT_VIEWER])
+      render(<DevicesSection transport={transport} />)
+
+      const request = await screen.findByTestId(`change-request-${CONNECT_VIEWER.id}`)
+      expect(within(request).getByText('Pixel 8 wants to make changes')).toBeInTheDocument()
+      expect(request).toHaveTextContent('Check that Pixel 8 shows 482 913.')
+      expect(
+        within(request).getByTestId(`change-request-code-${CONNECT_VIEWER.id}`)
+      ).toHaveTextContent('482 913')
+      // The device stays a normal, usable view-only row meanwhile.
+      const row = screen.getByTestId(`device-row-${CONNECT_VIEWER.id}`)
+      expect(within(row).getByText('Approved')).toBeInTheDocument()
+
+      fireEvent.click(within(request).getByRole('button', { name: 'Approve' }))
+      await waitFor(() =>
+        expect(transport.approveDevice).toHaveBeenCalledWith(
+          'dev-connect-1',
+          '482913',
+          'full-control'
+        )
+      )
+    })
+
+    it('Deny declines the request to make changes through devices.reject', async () => {
+      recordPendingApprovalCode(CONNECT_VIEWER.id, '482913')
+      const transport = makeFakeTransport([CONNECT_VIEWER])
+      render(<DevicesSection transport={transport} />)
+      const request = await screen.findByTestId(`change-request-${CONNECT_VIEWER.id}`)
+      fireEvent.click(within(request).getByRole('button', { name: 'Deny' }))
+      await waitFor(() => expect(transport.rejectDevice).toHaveBeenCalledWith('dev-connect-1'))
+      expect(transport.approveDevice).not.toHaveBeenCalled()
+    })
+
+    it('asks for the code shown on the device when this computer missed the request event', async () => {
+      const transport = makeFakeTransport([CONNECT_VIEWER])
+      render(<DevicesSection transport={transport} />)
+      const request = await screen.findByTestId(`change-request-${CONNECT_VIEWER.id}`)
+      const approve = within(request).getByRole('button', { name: 'Approve' })
+      expect(approve).toBeDisabled()
+      fireEvent.change(within(request).getByLabelText('Code shown on Pixel 8'), {
+        target: { value: '48 29 13' }
+      })
+      expect(approve).toBeEnabled()
+      fireEvent.click(approve)
+      await waitFor(() =>
+        expect(transport.approveDevice).toHaveBeenCalledWith(
+          'dev-connect-1',
+          '482913',
+          'full-control'
+        )
+      )
+    })
+
+    it('shows no request row for a view-only device that is not asking', async () => {
+      const transport = makeFakeTransport([APPROVED_TABLET])
+      render(<DevicesSection transport={transport} />)
+      await screen.findByTestId(`device-row-${APPROVED_TABLET.id}`)
+      expect(screen.queryByTestId(`change-request-${APPROVED_TABLET.id}`)).toBeNull()
+    })
+
     it('shows pending device approval code and calls devices.approve and devices.reject with the device id', async () => {
       recordPendingApprovalCode(PENDING_PHONE.id, '482910')
       const transport = makeFakeTransport([PENDING_PHONE, APPROVED_TABLET])
