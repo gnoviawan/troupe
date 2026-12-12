@@ -445,6 +445,17 @@ fn drawer_swipe(s: &mut State, d: &mut Drag, tx: &mut Tx) {
     }
 }
 
+/// One of the drawer's swipe surfaces. It claims a horizontal drag that began on a pressable
+/// row inside it (React's pointer handler sits on the whole drawer), and yields vertical finger
+/// travel to the list under the finger so it pans. The chat search field sits outside every
+/// surface: React's hook ignores presses that start on an input.
+fn swipe_region(e: El) -> El {
+    e.on_drag(drawer_swipe)
+        .claims_drag_axis(true)
+        .touch_drag_axis(true)
+        .drag_threshold(DRAWER_SWIPE_SLOP)
+}
+
 /// The full-screen drawer.
 fn drawer(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
@@ -795,15 +806,15 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .offset(s.phone.swipe.offset(), 0.0)
         .fill(c.background)
-        .child(head)
-        .child(host_row)
-        .child(tabs)
+        .child(swipe_region(head))
+        .child(swipe_region(host_row))
+        .child(swipe_region(tabs))
         .child(if section == Section::Chats {
             search
         } else {
             el()
         })
-        .child(
+        .child(swipe_region(
             col()
                 .w_full()
                 .grow(1.0)
@@ -812,11 +823,10 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 }),
-        )
-        .child(footer)
+        ))
+        .child(swipe_region(footer))
         .children(toasts_in_drawer(s).then(|| crate::view::toaster_el(s, t)))
         .modal_surface(true, |s: &mut State| s.close(DRAWER))
-        .on_drag(drawer_swipe)
 }
 
 /// A sheet's rows, flush (the sheet body spaces its children 8 px apart).

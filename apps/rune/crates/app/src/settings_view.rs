@@ -304,7 +304,7 @@ fn rail_key(w: Window, id: &'static str, key: &KeyEvent, tx: &mut Tx) -> bool {
     } else {
         (index + len - 1) % len
     };
-    tx.focus(format!("page-{}", pages[next].id), false);
+    tx.focus(format!("page-{}", pages[next].id), true);
     true
 }
 

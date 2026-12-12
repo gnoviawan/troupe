@@ -1,10 +1,11 @@
 //! #2484: the phone drawer's leftward swipe-to-dismiss (`useDrawerSwipeDismiss`).
 
-use rune::{Phase, Runtime};
+use rune::{Phase, Runtime, TouchPhase};
+use serde_json::{Value, json};
 
 use crate::State;
 use crate::phone::{DRAWER_DISMISS_VELOCITY, DRAWER_SWIPE_SLOP, DrawerSwipe, DrawerSwipeRelease};
-use crate::tests::runtime_at;
+use crate::tests::{read_reply, runtime_at, runtime_with, showing_alpha};
 
 fn swipe_to(swipe: &mut DrawerSwipe, x: f32) -> DrawerSwipeRelease {
     swipe.step(Phase::Move, x, 0.0, [0.0, 0.0], 390.0, false)
@@ -147,4 +148,96 @@ fn a_vertical_drag_in_the_drawer_scrolls_rather_than_closing_it() {
     rt.frame(0.016);
     rt.frame(0.032);
     assert!(rt.state.overlays.is_open(crate::DRAWER), "a vertical drag leaves it open");
+}
+
+/// Alpha on a phone with `count` chats, then the drawer open on its Chats list.
+fn seeded_drawer(count: usize) -> Runtime<State> {
+    let mut s = showing_alpha();
+    let list: Vec<Value> = (0..count)
+        .map(|i| {
+            json!({
+                "sessionId": format!("c{i}"),
+                "projectId": "p-a",
+                "title": format!("Title c{i}"),
+                "createdAt": 1.0 + i as f64,
+                "lastActivityAt": 1.0 + i as f64,
+            })
+        })
+        .collect();
+    s.apply(client::ws::Output::Reply {
+        call: 6,
+        result: Ok(Some(json!(list))),
+    });
+    s.apply(read_reply(8, Value::Null));
+    s.apply(read_reply(9, Value::Null));
+    let mut rt = runtime_with(s, (390.0, 844.0));
+    rt.update_if(|s, _| {
+        s.open_drawer();
+        true
+    });
+    for _ in 0..4 {
+        rt.frame(0.016);
+    }
+    assert!(rt.state.overlays.is_open(crate::DRAWER));
+    rt
+}
+
+fn touch_swipe(rt: &mut Runtime<State>, from: (f32, f32), to: (f32, f32), steps: usize) {
+    rt.touch(1, TouchPhase::Started, from.0, from.1, 0.0);
+    rt.frame(0.016);
+    for step in 1..=steps {
+        let k = step as f32 / steps as f32;
+        let x = from.0 + (to.0 - from.0) * k;
+        let y = from.1 + (to.1 - from.1) * k;
+        rt.touch(1, TouchPhase::Moved, x, y, 0.02 * step as f64);
+        rt.frame(0.016);
+    }
+    rt.touch(1, TouchPhase::Ended, to.0, to.1, 0.02 * (steps + 1) as f64);
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+/// #2484 review: a touch swipe that starts on a pressable chat row must reach the drawer
+/// (`claims_drag_axis(true)` on the list surface) and close it.
+#[test]
+fn a_touch_swipe_that_starts_on_a_chat_row_closes_the_drawer() {
+    let mut rt = seeded_drawer(3);
+    let (x, y) = rt.find("recent-c1").expect("a chat row");
+    touch_swipe(&mut rt, (x, y), (x - 140.0, y), 8);
+    assert!(
+        !rt.state.overlays.is_open(crate::DRAWER),
+        "a left swipe from a chat row closes the drawer"
+    );
+}
+
+/// #2484 review: a vertical touch that starts on a group heading must pan the list, not be
+/// swallowed by the drawer's drag (it takes no on_drag of its own; `claims_drag_axis` claims
+/// only the horizontal axis and `touch_drag_axis(true)` yields the perpendicular).
+#[test]
+fn a_vertical_touch_on_a_group_heading_scrolls_the_list() {
+    let mut rt = seeded_drawer(30);
+    let before = rt.find("recents-group-earlier").expect("the group heading").1;
+    let (x, y) = rt.find("recents-group-earlier").expect("the group heading");
+    touch_swipe(&mut rt, (x, y), (x, y - 200.0), 8);
+    for _ in 0..15 {
+        rt.frame(0.016);
+    }
+    let after = rt
+        .find("recents-group-earlier")
+        .expect("the group heading still lays out");
+    assert!(after < before - 40.0, "the list panned up: {before} -> {after}");
+    assert!(rt.state.overlays.is_open(crate::DRAWER), "and the drawer stays open");
+}
+
+/// React's hook ignores presses that start on an input, so a swipe on the drawer's chat search
+/// field must not dismiss it.
+#[test]
+fn a_touch_swipe_on_the_chat_search_field_does_not_close_the_drawer() {
+    let mut rt = seeded_drawer(3);
+    let (x, y) = rt.find("phone-chat-search").expect("the chat search field");
+    touch_swipe(&mut rt, (x, y), (x - 140.0, y), 8);
+    assert!(
+        rt.state.overlays.is_open(crate::DRAWER),
+        "the search field is outside every swipe surface"
+    );
 }

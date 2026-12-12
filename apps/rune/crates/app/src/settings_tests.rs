@@ -28,6 +28,13 @@ fn focused(rt: &mut Runtime<State>) -> Option<String> {
     out
 }
 
+fn focus_shown(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .is_some_and(|e| e.focus_visible)
+}
+
 /// The `settings/app` records written, oldest first.
 fn written(rt: &Runtime<State>) -> Vec<Value> {
     rt.state
@@ -64,8 +71,10 @@ fn arrow_keys_move_the_rail_focus_without_changing_the_page() {
     focus(&mut rt, "page-preferences");
     press(&mut rt, Key::Down);
     assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal"));
+    assert!(focus_shown(&rt, "page-terminal"), "the arrow-focused row draws its ring");
     press(&mut rt, Key::Right);
     assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal-profiles"));
+    assert!(focus_shown(&rt, "page-terminal-profiles"), "and keeps it on the next key");
     press(&mut rt, Key::Up);
     assert_eq!(focused(&mut rt).as_deref(), Some("page-terminal"));
     press(&mut rt, Key::Left);
