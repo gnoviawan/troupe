@@ -353,11 +353,12 @@ impl State {
     }
 
     /// The confirmed Discard all: the chat's files, relative to the repository root. Only for
-    /// a git folder, on a server that admits writes, with no turn running.
+    /// a git folder, on a server that admits writes, with no turn running, and with no write on
+    /// this chat's own repository in flight (a write elsewhere does not hold it: #2751).
     pub(crate) fn discard_chat_changes(&mut self, session: &str) {
         let Some(view) = self.chat_changes(session) else { return };
         let busy = ui::chat::turn_active(&self.chat.acp, session) || self.chat.changes.phase(session) == Phase::Running;
-        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || self.git.mutating || !self.writes_admitted() {
+        if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || self.git_write_busy_in(&view.changes.row_base) || !self.writes_admitted() {
             return;
         }
         let root = view.changes.row_base.clone();
@@ -433,16 +434,32 @@ impl State {
     }
 
     /// Makes the pane holding `session`'s chat the active one, as a press inside it does: the
-    /// selection bar floats above the panes, so a press on it reaches no pane.
+    /// selection bar floats above the panes, so a press on it reaches no pane. A caller with a
+    /// view in hand passes its pane; a caller without one (the selection bar) finds the chat's.
     pub(crate) fn focus_chat_pane(&mut self, session: &str) {
-        // The pane showing it: the one whose active tab is the chat.
-        let pane = model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| {
-            leaf.tabs.iter().any(|tab| {
-                matches!(tab, model::workspace::Tab::AgentChat { session_id, .. } if session_id == session)
-                    && leaf.active_tab_id.as_deref() == Some(tab.id())
-            })
-        });
-        if let Some(pane) = pane.map(|leaf| leaf.id.clone()) {
+        self.focus_chat_pane_in(None, session);
+    }
+
+    /// [`Self::focus_chat_pane`] from the view drawn in `pane`: that pane when it still holds
+    /// `session`'s chat, else the pane that does. A thread window shows its chat on its own
+    /// route, so the workspace behind it (the opener's layout) must not move.
+    pub(crate) fn focus_chat_pane_in(&mut self, pane: Option<&str>, session: &str) {
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
+        let holds = |leaf: &model::workspace::Leaf| {
+            leaf.tabs.iter().any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == session))
+        };
+        let pane = pane
+            .filter(|id| model::workspace::find_leaf(self.workspace.root(), id).is_some_and(|leaf| holds(leaf)))
+            .map(str::to_owned)
+            .or_else(|| {
+                // No view in hand, or its pane is gone: the pane holding the chat.
+                model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| holds(leaf)).map(|leaf| leaf.id.clone())
+            });
+        if let Some(pane) = pane
+            && self.workspace.tree().active_pane_id != pane
+        {
             self.workspace.focus_pane(&pane);
         }
     }

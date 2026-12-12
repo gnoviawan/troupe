@@ -30,12 +30,12 @@ fn zoom_out_stops_at_a_tenth_or_the_smaller_fit() {
 }
 
 #[test]
-fn ten_steps_land_on_whole_numbers() {
+fn ten_steps_land_near_whole_numbers() {
     let mut v = PanZoom::default();
     for _ in 0..10 {
         v.apply(Action::ZoomIn);
     }
-    assert_eq!(v.zoom, 2.0);
+    assert!((v.zoom - 2.0).abs() < 1e-5, "ten reader steps land on 2, within f32 drift: {}", v.zoom);
 }
 
 #[test]
@@ -66,40 +66,40 @@ fn a_drag_pans_from_where_the_press_began() {
 }
 
 #[test]
-fn a_press_that_never_moves_leaves_the_view_at_rest() {
+fn a_press_that_never_moves_still_counts_as_touching() {
     let mut v = PanZoom::default();
     v.apply(Action::Grab);
     v.apply(Action::Release);
-    assert_eq!(v, PanZoom::default());
+    assert!(!v.panning(), "the press let go");
     v.set_fit(0.4);
-    assert_eq!(v.zoom, 0.4, "it still follows its fit");
+    assert_eq!(v.zoom, 1.0, "the reader touched it, so it no longer follows its fit");
 }
 
 #[test]
-fn a_move_that_goes_nowhere_leaves_the_view_at_rest() {
+fn a_move_that_goes_nowhere_is_still_the_readers_view() {
     let mut v = PanZoom::default();
     v.apply(Action::Grab);
     v.apply(Action::Drag { dx: 0.0, dy: 0.0 });
     v.apply(Action::Release);
     v.set_fit(0.4);
-    assert_eq!(v.zoom, 0.4, "it still follows its fit");
+    assert_eq!(v.zoom, 1.0, "the press alone stops the view following its fit");
 
+    let mut v = PanZoom::default();
     v.apply(Action::Grab);
     v.apply(Action::Drag { dx: 8.0, dy: 0.0 });
     v.apply(Action::Drag { dx: 0.0, dy: 0.0 });
     v.apply(Action::Release);
     v.set_fit(0.6);
-    assert_eq!(v.zoom, 0.4, "a drag that moved and came back is still the reader's");
+    assert_eq!(v.zoom, 1.0, "a drag that moved and came back is still the reader's");
 }
 
 #[test]
-fn zoom_out_reaches_a_fit_finer_than_a_hundredth() {
+fn zoom_out_reaches_a_fit_finer_than_a_tenth() {
     let mut v = PanZoom::fitted(0.056);
     v.apply(Action::ZoomIn);
-    assert_eq!(v.zoom, 0.16);
+    assert!((v.zoom - 0.156).abs() < 1e-6, "one full step, unrounded: {}", v.zoom);
     v.apply(Action::ZoomOut);
-    v.apply(Action::ZoomOut);
-    assert_eq!(v.zoom, 0.056);
+    assert!((v.zoom - 0.056).abs() < 1e-6, "the step back lands on the fit: {}", v.zoom);
     assert!(!v.can_zoom_out(), "Zoom out is disabled at the fit");
 }
 

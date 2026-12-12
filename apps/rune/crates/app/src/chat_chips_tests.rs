@@ -107,6 +107,18 @@ fn a_note_chip_takes_its_notes_colour() {
 }
 
 #[test]
+fn a_note_chip_only_resolves_its_own_chats_notes() {
+    let mut rt = claude_chat();
+    let mine = model::notes::ThreadNote { id: "n-1".into(), chat_id: CHAT.into(), color: model::notes::NoteColor::Violet, ..Default::default() };
+    let other = model::notes::ThreadNote { id: "n-2".into(), chat_id: "chat-2".into(), color: model::notes::NoteColor::Amber, ..Default::default() };
+    rt.state.chat.notes.by_chat.insert(CHAT.into(), vec![mine]);
+    rt.state.chat.notes.by_chat.insert("chat-2".into(), vec![other]);
+    let chips = hooks(&rt.state, Some(CHAT));
+    assert_eq!((chips.note_color)("n-1"), Some(model::notes::NoteColor::Violet));
+    assert_eq!((chips.note_color)("n-2"), None, "another chat's note is not chipped here");
+}
+
+#[test]
 fn a_new_host_drops_a_cached_index_before_its_ttl() {
     let mut rt = claude_chat();
     rt.state.host = Some(crate::host::Host::quiet());

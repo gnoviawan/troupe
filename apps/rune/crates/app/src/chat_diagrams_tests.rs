@@ -15,7 +15,7 @@ const SOURCE: &str = "graph TD\n  A[Start] --> B[End]\n";
 fn zoomed() -> Runtime<State> {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
-        let open = crate::chat_diagrams::hooks(s, Some(CHAT)).open;
+        let open = crate::chat_diagrams::hooks(s, Some(CHAT), None).open;
         open(s, ZoomedDiagram::new(SOURCE.into()));
         true
     });
@@ -37,7 +37,7 @@ fn a_moved_view_is_kept_until_it_is_back_at_rest() {
     let mut rt = claude_chat();
     rt.state.diagram_act("md-m1-seg0-1", Action::ZoomIn);
     assert_eq!(rt.state.chat.diagram_views.get("md-m1-seg0-1").map(|v| v.zoom), Some(1.1));
-    let view = (crate::chat_diagrams::hooks(&rt.state, Some(CHAT)).view)("md-m1-seg0-1");
+    let view = (crate::chat_diagrams::hooks(&rt.state, Some(CHAT), None).view)("md-m1-seg0-1");
     assert_eq!(view.zoom, 1.1, "the stage reads the kept view");
     rt.state.diagram_act("md-m1-seg0-1", Action::Reset);
     assert!(rt.state.chat.diagram_views.is_empty(), "Reset lets it go");
@@ -169,6 +169,31 @@ fn a_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open() {
     settle(&mut rt);
     assert!(rt.state.chat.mermaid_download.is_some(), "the menu outlives the next tick");
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its chat's pane is the active one, as a press inside it makes it");
+}
+
+#[test]
+fn a_diagram_opened_full_window_from_a_pane_that_is_not_the_active_one_stays_open() {
+    let mut rt = claude_chat();
+    let chat_pane = rt.state.workspace.tree().active_pane_id.clone();
+    rt.update_if(|s, _| {
+        let first = s.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
+        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some("other"), "the other pane is the active one");
+    rt.update_if(|s, _| {
+        let open = crate::chat_diagrams::hooks(s, Some(CHAT), Some(chat_pane.as_str())).open;
+        open(s, ZoomedDiagram::new(SOURCE.into()));
+        true
+    });
+    assert_eq!(rt.state.workspace.tree().active_pane_id, chat_pane, "View fullscreen focuses the pane it was drawn in");
+    settle(&mut rt);
+    settle(&mut rt);
+    rt.state.chat_changes_tick();
+    assert!(rt.state.overlays.is_open(DIAGRAM_ZOOM), "the full-window diagram outlives the next tick");
+    assert_eq!(rt.state.chat.diagram_session.as_deref(), Some(CHAT));
 }
 
 #[test]

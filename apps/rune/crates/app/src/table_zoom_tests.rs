@@ -139,6 +139,30 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
 }
 
 #[test]
+fn a_table_opened_full_window_from_a_pane_that_is_not_the_active_one_stays_open() {
+    let mut rt = claude_chat();
+    let chat_pane = rt.state.workspace.tree().active_pane_id.clone();
+    rt.update_if(|s, _| {
+        let first = s.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
+        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        true
+    });
+    settle(&mut rt);
+    assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some("other"), "the other pane is the active one");
+    rt.update_if(|s, _| {
+        let zoom = crate::chat_view::hooks_pane(s, Some(CHAT), None, Some(chat_pane.as_str())).on_table_zoom;
+        zoom(s, ZoomedTable { src: "| a |\n| - |\n| b |\n".into(), drawn: "| a |\n| - |\n| b |\n".into() });
+        true
+    });
+    assert_eq!(rt.state.workspace.tree().active_pane_id, chat_pane, "opening the table focuses the pane it was drawn in");
+    settle(&mut rt);
+    rt.state.chat_changes_tick();
+    assert!(rt.state.overlays.is_open(TABLE_ZOOM), "the full-window table outlives the next tick");
+    assert_eq!(rt.state.chat.zoomed_session.as_deref(), Some(CHAT));
+}
+
+#[test]
 fn a_chat_switch_closes_the_download_menu_and_marks_the_frame() {
     let mut rt = zoomed();
     tap(&mut rt, "table-zoom-download");

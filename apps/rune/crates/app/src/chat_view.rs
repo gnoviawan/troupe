@@ -72,7 +72,14 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
 /// [`hooks`] whose file links and relative media resolve in `workspace` when it is set (a
 /// sub-agent's own checkout), else in the chat's folders.
 pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>) -> Hooks<State> {
+    hooks_pane(s, session, workspace, None)
+}
+
+/// [`hooks_in`] from the view drawn in `pane`: a diagram, table or menu it opens makes that
+/// pane the active one, so the next tick does not close it as another pane's chat.
+pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&str>, pane: Option<&str>) -> Hooks<State> {
     let link_workspace = workspace.map(str::to_owned);
+    let pane = pane.map(str::to_owned);
     let (link_session, zoom_session, download_session, mermaid_session) = (session.map(str::to_owned), session.map(str::to_owned), session.map(str::to_owned), session.map(str::to_owned));
     let images = s.chat.images.clone();
     let chip_images = s.chat.images.clone();
@@ -100,28 +107,34 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
             message_id: None,
         }),
         chips: Some(crate::chat_chips::hooks(s, session)),
-        diagrams: Some(crate::chat_diagrams::hooks(s, session)),
+        diagrams: Some(crate::chat_diagrams::hooks(s, session, pane.as_deref())),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
-        on_table_download_menu: Some(Rc::new(move |s: &mut State, menu| {
-            if s.chat.table_download.as_ref().is_some_and(|open| open.table.key == menu.key) {
-                s.chat.table_download = None;
-            } else {
-                s.chat.table_download = Some(crate::chat::TableDownloadMenu { table: menu, session: download_session.clone() });
-                // The button's press reaches no pane, and the tick closes a menu whose chat is
-                // not the active pane's: a split pane's menu would shut on the next frame.
-                if let Some(session) = download_session.as_deref() {
-                    s.focus_chat_pane(session);
+        on_table_download_menu: Some(Rc::new({
+            let pane = pane.clone();
+            move |s: &mut State, menu| {
+                if s.chat.table_download.as_ref().is_some_and(|open| open.table.key == menu.key) {
+                    s.chat.table_download = None;
+                } else {
+                    s.chat.table_download = Some(crate::chat::TableDownloadMenu { table: menu, session: download_session.clone() });
+                    // The button's press reaches no pane, and the tick closes a menu whose chat is
+                    // not the active pane's: a split pane's menu would shut on the next frame.
+                    if let Some(session) = download_session.as_deref() {
+                        s.focus_chat_pane_in(pane.as_deref(), session);
+                    }
                 }
             }
         })),
-        on_mermaid_download_menu: Some(Rc::new(move |s: &mut State, menu| {
-            if s.chat.mermaid_download.as_ref().is_some_and(|open| open.diagram.key == menu.key) {
-                s.chat.mermaid_download = None;
-            } else {
-                s.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: mermaid_session.clone() });
-                if let Some(session) = mermaid_session.as_deref() {
-                    s.focus_chat_pane(session);
+        on_mermaid_download_menu: Some(Rc::new({
+            let pane = pane.clone();
+            move |s: &mut State, menu| {
+                if s.chat.mermaid_download.as_ref().is_some_and(|open| open.diagram.key == menu.key) {
+                    s.chat.mermaid_download = None;
+                } else {
+                    s.chat.mermaid_download = Some(crate::chat::MermaidDownloadMenu { diagram: menu, session: mermaid_session.clone() });
+                    if let Some(session) = mermaid_session.as_deref() {
+                        s.focus_chat_pane_in(pane.as_deref(), session);
+                    }
                 }
             }
         })),
@@ -147,6 +160,11 @@ pub(crate) fn hooks_in(s: &State, session: Option<&str>, workspace: Option<&str>
             // read Copied on this one.
             s.chat.copy_ticks.remove(ui::markdown::TABLE_ZOOM_COPY);
             s.overlays.open(TABLE_ZOOM);
+            // The full-window table belongs to its chat: opening it from a pane that is not
+            // the active one makes that pane active, or the next tick shuts it again.
+            if let Some(session) = zoom_session.as_deref() {
+                s.focus_chat_pane_in(pane.as_deref(), session);
+            }
         }),
         images: Rc::new(move |src: &str| images.as_ref().and_then(|store| store.get(src))),
         link_scan: Some(Rc::new(move |session: &str, message: &model::acp::types::ChatMessage, visible: bool| {
@@ -236,11 +254,13 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     }
     let c = &t.colors;
     let phone = place == ui::composer::view::Place::Phone;
+    // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
+    let pane = model::workspace::find_pane_containing_tab(s.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
     let start = crate::chat_start::shown(s, t, session_id);
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if s.chat.loaded.contains(session_id) {
-        let transcript = ui::chat::transcript_on(t, s, session_id, lenses(), hooks(s, Some(session_id)), place == ui::composer::view::Place::Phone);
+        let transcript = ui::chat::transcript_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone);
         crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)

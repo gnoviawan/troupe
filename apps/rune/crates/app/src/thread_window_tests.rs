@@ -145,6 +145,38 @@ fn each_blocked_pop_out_keeps_its_own_tab_fallback() {
 }
 
 #[test]
+fn a_thread_window_does_not_move_the_openers_active_pane() {
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    let chat_pane = rt.state.workspace.tree().active_pane_id.clone();
+    rt.update_if(|s, _| {
+        let first = s.workspace.tree().active_pane_id.clone();
+        let tab = model::workspace::Tab::AgentChat { id: "chat-other".into(), session_id: "other".into(), mount_key: None };
+        s.workspace.step(model::workspace::Event::SplitPane(first, model::workspace::Direction::Horizontal, tab, None, None));
+        true
+    });
+    let active = rt.state.workspace.tree().active_pane_id.clone();
+    assert_ne!(active, chat_pane, "the split's pane is the active one");
+    // The popout's own route: its workspace is the opener's layout, which must not move.
+    rt.update_if(|s, _| {
+        s.route = Route::ThreadWindow("chat-1".into());
+        s.focus_chat_pane("chat-1");
+        true
+    });
+    assert_eq!(rt.state.workspace.tree().active_pane_id, active, "SetActivePane is not sent on a stale layout");
+}
+
+#[test]
+fn a_chat_already_in_the_active_pane_does_not_move_the_workspace() {
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    let active = rt.state.workspace.tree().active_pane_id.clone();
+    rt.update_if(|s, _| {
+        s.focus_chat_pane("chat-1");
+        true
+    });
+    assert_eq!(rt.state.workspace.tree().active_pane_id, active, "it is already the pane the chat shows in");
+}
+
+#[test]
 fn a_right_click_on_the_composer_opens_the_text_field_menu() {
     let mut s = booted();
     s.apply(listed("s1", "Fix login", "p-a"));
