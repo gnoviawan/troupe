@@ -132,6 +132,10 @@ pub fn button<S: 'static>(
     let notes_chip = notes.then_some(save);
     let bar = row()
         .key("chat-selection-actions")
+        // A press on the bar leaves the text selection as it is (a web page's `preventDefault`
+        // on `mousedown`). Without it the press cleared the selection, and the live runtime's
+        // hover leave that follows the press dropped it before the release reached a chip.
+        .keeps_text_selection()
         .gap(2.0)
         .padding(2.0)
         .radius(10.0)

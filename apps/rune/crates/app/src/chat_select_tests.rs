@@ -438,3 +438,38 @@ fn dragging_save_to_notes_from_an_inactive_pane_drops_into_that_chats_notes() {
     settle(&mut rt);
     assert_eq!(excerpts(&rt.state), ["older", "First paragraph of the reply.\n\nSecond p"], "the excerpt lands under the existing card");
 }
+
+/// A click as the live window delivers it: the pointer's leave of the chip arrives between the
+/// press and the release. The bar keeps the text selection on press, so that leave lets go
+/// of nothing and the release still acts.
+fn click_chip_with_live_leave(rt: &mut Runtime<State>, key: &str) {
+    rt.update_if(|s, _| s.chat_changes_tick().0);
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} shows"));
+    rt.pointer_move(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_down(x, y);
+    rt.frame(1.0 / 60.0);
+    let held = rt.state.chat.selection.held.as_ref().expect("the press keeps the selection");
+    assert!(!held.cleared, "a press on the bar leaves the text selection as it is");
+    rt.update_if(|s, _| {
+        s.selection_button_hover(false);
+        true
+    });
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn a_press_on_the_bar_keeps_the_selection_so_save_to_notes_lands() {
+    let mut rt = drag_selected_chat();
+    click_chip_with_live_leave(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"]);
+}
+
+#[test]
+fn a_press_on_the_bar_keeps_the_selection_so_add_to_context_lands() {
+    let mut rt = drag_selected_chat();
+    click_chip_with_live_leave(&mut rt, "chat-selection-add");
+    assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "the context pill is in the composer");
+}
