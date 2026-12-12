@@ -47,6 +47,23 @@ fn rate_limit_peer_uses_cf_edge_address_only_for_an_active_managed_tunnel() {
 }
 
 #[test]
+fn rate_limit_peer_gives_a_tagged_relay_channel_its_own_key_and_ignores_forgeries() {
+    let header = crate::remote::relay_channel_tag::RELAY_CHANNEL_HEADER;
+    let mut headers = HeaderMap::new();
+    let tag = crate::remote::relay_channel_tag::header_value("chanA").unwrap();
+    headers.insert(header, axum::http::HeaderValue::from_str(&tag).unwrap());
+    assert_eq!(rate_limit_peer(peer([127, 0, 0, 1]), &headers, false), "relay:chanA");
+    assert_eq!(
+        rate_limit_peer(peer([192, 168, 1, 20]), &headers, false),
+        "192.168.1.20",
+        "only the in-process bridge on loopback can carry the tag"
+    );
+    let mut forged = HeaderMap::new();
+    forged.insert(header, axum::http::HeaderValue::from_static("guess.chanA"));
+    assert_eq!(rate_limit_peer(peer([127, 0, 0, 1]), &forged, false), "127.0.0.1");
+}
+
+#[test]
 fn rate_limit_peer_never_trusts_x_forwarded_for() {
     let mut headers = HeaderMap::new();
     headers.insert(
