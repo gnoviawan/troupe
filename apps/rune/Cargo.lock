@@ -3050,6 +3050,7 @@ dependencies = [
  "troupe-editor",
  "troupe-flow",
  "troupe-protocol",
+ "unicode-general-category",
  "unicode-normalization",
  "url",
 ]

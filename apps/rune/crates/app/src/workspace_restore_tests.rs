@@ -120,7 +120,10 @@ fn open_folders_are_saved_and_open_again_after_a_reload() {
     stored["data"]["expandedDirs"] = json!(["/w/alpha", "/w/alpha/src", "/elsewhere"]);
     let mut back = reloaded(stored);
     back.sync_explorer();
-    assert_eq!(open_dirs(&back), ["/w/alpha/src"]);
+    assert!(
+        open_dirs(&back).is_empty(),
+        "a saved folder whose listing fails does not stay open, as React drops it"
+    );
     assert!(
         matches!(back.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(m)) if m == "No server"),
         "the folder was listed"
@@ -170,7 +173,11 @@ fn a_project_switch_keeps_the_folders_of_the_project_left() {
     s.sync_explorer();
     s.sync_explorer();
     assert_eq!(s.workspace.project(), Some("p-a"));
-    assert_eq!(open_dirs(&s), ["/w/alpha/src"]);
+    assert!(
+        matches!(s.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(_))),
+        "alpha's own saved folder is listed again"
+    );
+    assert!(open_dirs(&s).is_empty(), "a folder whose listing fails does not stay open");
 }
 
 /// Answers every read sent for `project` until it is the one shown.
@@ -218,5 +225,9 @@ fn a_project_on_the_same_folder_does_not_inherit_open_folders() {
     assert_eq!(open_dirs(&s), Vec::<String>::new());
     s.select_project("p-a");
     s.sync_explorer();
-    assert_eq!(open_dirs(&s), ["/w/alpha/src"]);
+    assert!(
+        matches!(s.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(_))),
+        "alpha's own saved folder is listed again"
+    );
+    assert!(open_dirs(&s).is_empty(), "a folder whose listing fails does not stay open");
 }

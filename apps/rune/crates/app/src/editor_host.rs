@@ -47,6 +47,9 @@ pub struct EditorHost {
     /// Files whose write in flight is the "File changed externally" toast's Overwrite, which
     /// toasts nothing (`overwriteFile` has no toast of its own).
     pub(crate) overwriting: BTreeSet<String>,
+    /// A failed bulk close's other saves still on the wire: React saves one at a time and
+    /// stops at the first failure, so their answers toast nothing.
+    pub(crate) quiet: BTreeSet<String>,
     /// Every write sent: its path, text and precondition.
     #[cfg(test)]
     pub(crate) writes: Vec<(String, String, Option<String>)>,
@@ -231,6 +234,26 @@ impl State {
         }
     }
 
+    /// A path deleted on disk drops the saves a rename holds for it in every project: their
+    /// unsaved text went with the file, and writing it would bring the file back. The delete
+    /// may name the path before the rename (a held save keeps its old path) or after it.
+    pub(crate) fn drop_deleted_saves(&mut self, gone: &str) {
+        let mut dropped = 0;
+        for hold in &mut self.editor_host.renames {
+            let (from, to) = (hold.from.clone(), hold.to.clone());
+            let before = hold.held.len();
+            hold.held.retain(|(_, path), _| {
+                let moved = crate::explorer_host::under(path, &from).map(|rest| format!("{to}{rest}"));
+                crate::explorer_host::under(path, gone).is_none()
+                    && !moved.is_some_and(|moved| crate::explorer_host::under(&moved, gone).is_some())
+            });
+            dropped += before - hold.held.len();
+        }
+        if dropped > 0 {
+            log::info!("[editor] dropped {dropped} saves a rename held for a deleted file");
+        }
+    }
+
     fn run_editor_effects_once(&mut self) {
         for effect in std::mem::take(&mut self.editors.effects) {
             match effect {
@@ -255,15 +278,16 @@ impl State {
                 }
                 Effect::Saved { path, clean, wrote } => {
                     if wrote {
-                        self.note_self_save(&path);
+                        self.renew_self_save(&path);
                     }
                     self.editor_images_forget(&path);
                     let auto = self.auto_save_landed(&path);
                     let overwrite = self.editor_host.overwriting.remove(&path);
+                    let quiet = self.editor_host.quiet.remove(&path);
                     // The unsaved-changes dialog and bulk close save without a toast of their own.
                     let closing = self.editor_host.closing.contains(&path)
                         || self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path));
-                    if !auto && !overwrite && !closing {
+                    if !auto && !overwrite && !closing && !quiet {
                         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
                         self.toasts.push(self.now, ToastKind::Success, format!("{name} saved"), None);
                     }
@@ -300,14 +324,21 @@ impl State {
                     let auto = self.auto_save_failed(&path);
                     let overwrite = self.editor_host.overwriting.remove(&path);
                     let closing = self.editor_host.closing.remove(&path);
+                    let quiet = self.editor_host.quiet.contains(&path);
                     let bulk = match self.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
                         Some(bulk) => {
                             self.workspace.bulk_close_failed(bulk.token);
+                            // The bulk's other saves are already on the wire; React stops at the
+                            // first failure, so their answers stay silent.
+                            let mut rest = bulk.paths;
+                            rest.remove(&path);
+                            self.editor_host.quiet.insert(path.clone());
+                            self.editor_host.quiet.extend(rest);
                             true
                         }
                         None => false,
                     };
-                    let message = if auto || overwrite {
+                    let message = if auto || overwrite || quiet {
                         None
                     } else if closing {
                         Some(DIALOG_SAVE_FAILED.to_owned())
@@ -322,8 +353,13 @@ impl State {
                 }
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
-                    self.toast_save_conflict(&path);
                     self.editor_host.closing.remove(&path);
+                    // A failed bulk close's other saves stay silent, as React stopping at the
+                    // first failure would.
+                    let quiet = self.editor_host.quiet.remove(&path);
+                    if !quiet {
+                        self.toast_save_conflict(&path);
+                    }
                     if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
                         && let Some(bulk) = self.editor_host.bulk.take()
                     {
@@ -342,6 +378,8 @@ impl State {
     /// Sends a write `project` asked for, or holds it while a rename moves its file. `asked`:
     /// the user asked for it, so it toasts.
     fn write_file(&mut self, project: String, path: String, content: String, expected: Option<String>, asked: bool) {
+        // A save the user or the app asks for now speaks for itself.
+        self.editor_host.quiet.remove(&path);
         if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
             log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
             if let Some(doc) = self.editors.docs.docs.get_mut(&path)
@@ -519,7 +557,6 @@ impl State {
     }
 }
 
-/// An HTTP failure as the host's code and message.
 /// A file's first record entry: top of the file, nothing unsaved.
 fn plain_file(path: &str, view_mode: ViewMode) -> OpenFile {
     OpenFile {
@@ -547,6 +584,7 @@ fn read_body(result: Result<Value, HttpError>) -> Result<Read, (String, String)>
     })
 }
 
+/// An HTTP failure as the host's code and message.
 fn refusal(e: HttpError) -> (String, String) {
     match e {
         HttpError::Refused { code, message, .. } => (code, message),

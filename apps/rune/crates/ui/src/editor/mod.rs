@@ -483,6 +483,13 @@ impl Editors {
     pub fn close(&mut self, path: &str) {
         self.panes.remove(path);
         self.lines.remove(path);
+        // A diagram's pan and zoom belong to its file: React's preview drops them on close.
+        let prefix = format!("editor-diagram-{path}-");
+        let before = self.diagram_views.len();
+        self.diagram_views.retain(|key, _| !key.starts_with(&prefix));
+        if self.diagram_views.len() != before {
+            log::info!("[editor] diagram views dropped with their file");
+        }
         if self.focused.as_deref() == Some(path) {
             self.focused = None;
         }

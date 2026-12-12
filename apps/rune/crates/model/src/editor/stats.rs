@@ -29,9 +29,10 @@ pub fn document_stats(markdown: &str) -> Stats {
     Stats { words, minutes: words.div_ceil(WORDS_PER_MINUTE).max(1) }
 }
 
-/// The document after its leading `---` … `---` block, as `splitFrontmatter` returns it. A
-/// block that no closing fence follows is not front matter. React additionally keeps the
-/// whole text when the YAML between the fences does not parse; this reads the fences only.
+/// The document after its leading `---` … `---` block, when that block reads as a YAML map,
+/// as `splitFrontmatter` returns it. A block that no closing fence follows, or whose text is a
+/// scalar, a list or invalid YAML, is not front matter: React parses it and keeps the whole
+/// text as the body.
 fn body(markdown: &str) -> String {
     let source = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
     let Some(after_open) = source.strip_prefix("---\n").or_else(|| source.strip_prefix("---\r\n")) else {
@@ -48,18 +49,82 @@ fn body(markdown: &str) -> String {
     while let Some(found) = after_open[at..].find("\n---") {
         let close = at + found + 1;
         let tail = &after_open[close + 3..];
-        if tail.is_empty() {
-            return String::new();
-        }
-        if let Some(rest) = tail.strip_prefix('\n') {
-            return rest.to_owned();
-        }
-        if let Some(rest) = tail.strip_prefix("\r\n") {
-            return rest.to_owned();
+        let rest = if tail.is_empty() {
+            Some(String::new())
+        } else if let Some(rest) = tail.strip_prefix("\r\n") {
+            Some(rest.to_owned())
+        } else if let Some(rest) = tail.strip_prefix('\n') {
+            Some(rest.to_owned())
+        } else if tail == "\r" {
+            // A `\r` line ending at the end of the file: JavaScript's `$` matches before it.
+            Some(String::new())
+        } else {
+            None
+        };
+        if let Some(rest) = rest {
+            return if reads_as_yaml_map(&after_open[..close]) { rest } else { markdown.to_owned() };
         }
         at = close + 3;
     }
     markdown.to_owned()
+}
+
+/// Whether `yaml` reads as a YAML map: every top-level line is `key:` (a value may follow on
+/// later lines), no top-level list or scalar starts it, and its flow brackets close. React's
+/// `parse` returns an object for a map, an array for a list and a scalar for the rest; only the
+/// map makes the block front matter. A tiny check, not a YAML parser: it rejects the shapes
+/// that matter here (a scalar, a list, prose, an unclosed `[` or `{`), and a block that is only
+/// comments parses as null, which React also treats as front matter.
+fn reads_as_yaml_map(yaml: &str) -> bool {
+    let mut keys = 0;
+    let mut comments = 0;
+    let mut flow = 0i32;
+    for line in yaml.lines() {
+        let line = line.trim_end_matches('\r');
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            comments += 1;
+            continue;
+        }
+        if line.len() != trimmed.len() {
+            // A nested value or sequence under the key above.
+            if keys == 0 {
+                return false;
+            }
+        } else if trimmed.starts_with("- ") || trimmed == "-" {
+            return false;
+        } else if trimmed.starts_with('{') {
+            // A flow mapping (`{a: 1}`) is an object too.
+            keys += 1;
+        } else if let Some((key, value)) = trimmed.split_once(':') {
+            let key = key.trim();
+            // YAML's block mapping needs a space (or an empty value) after the colon; without
+            // one the line is a plain scalar like `key:value`.
+            if key.is_empty()
+                || key.contains(['[', ']', '{', '}', ','])
+                || !(value.is_empty() || value.starts_with([' ', '\t']))
+            {
+                return false;
+            }
+            keys += 1;
+        } else {
+            return false;
+        }
+        for c in trimmed.chars() {
+            match c {
+                '[' | '{' => flow += 1,
+                ']' | '}' => flow -= 1,
+                _ => {}
+            }
+        }
+        if flow < 0 {
+            return false;
+        }
+    }
+    (keys > 0 || comments > 0) && flow == 0
 }
 
 /// `body` without its fenced code blocks, a fence opening at up to three spaces of indent and
@@ -69,7 +134,7 @@ fn strip_fences(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < lines.len() {
-        let content = lines[i].strip_suffix('\n').unwrap_or(lines[i]);
+        let content = line_text(lines[i]);
         let Some(open) = lines[i].ends_with('\n').then(|| fence_open(content)).flatten() else {
             out.push_str(lines[i]);
             i += 1;
@@ -77,8 +142,7 @@ fn strip_fences(text: &str) -> String {
         };
         let mut end = lines.len();
         for (j, line) in lines.iter().enumerate().skip(i + 1) {
-            let content = line.strip_suffix('\n').unwrap_or(line);
-            if fence_closes(content, open) {
+            if fence_closes(line_text(line), open) {
                 end = j + 1;
                 break;
             }
@@ -88,20 +152,38 @@ fn strip_fences(text: &str) -> String {
     out
 }
 
+/// The line without its `\n` or `\r\n`: JavaScript's `$` matches before the `\r` too.
+fn line_text(line: &str) -> &str {
+    line.strip_suffix('\n').map_or(line, |line| line.strip_suffix('\r').unwrap_or(line))
+}
+
 /// A fence opener's character and run length, after up to three spaces.
 fn fence_open(line: &str) -> Option<(char, usize)> {
-    let rest = line.strip_prefix("   ").or_else(|| line.strip_prefix("  ")).or_else(|| line.strip_prefix(' ')).unwrap_or(line);
+    let rest = fence_line(line);
     let ch = rest.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let run = rest.chars().take_while(|c| *c == ch).count();
     (run >= 3).then_some((ch, run))
 }
 
-/// Whether `line` closes the fence `open`: the same character at least as many times, then
-/// only backticks, tildes, spaces and tabs.
+/// Whether `line` closes the fence `open`: the same character run, then only backticks and
+/// tildes, then only spaces and tabs (`\1[`~]*[ \t]*$`). A space before a stray `~` keeps the
+/// fence open, as React's regex does.
 fn fence_closes(line: &str, (ch, run): (char, usize)) -> bool {
-    let rest = line.strip_prefix("   ").or_else(|| line.strip_prefix("  ")).or_else(|| line.strip_prefix(' ')).unwrap_or(line);
-    let count = rest.chars().take_while(|c| *c == ch).count();
-    count >= run && rest[count..].chars().all(|c| matches!(c, '`' | '~' | ' ' | '\t'))
+    let rest = fence_line(line);
+    let mut chars = rest.chars();
+    if !(0..run).all(|_| chars.next() == Some(ch)) {
+        return false;
+    }
+    let mut tail = chars.peekable();
+    while tail.peek().is_some_and(|c| matches!(c, '`' | '~')) {
+        tail.next();
+    }
+    tail.all(|c| matches!(c, ' ' | '\t'))
+}
+
+/// `line` after up to three spaces of fence indent.
+fn fence_line(line: &str) -> &str {
+    line.strip_prefix("   ").or_else(|| line.strip_prefix("  ")).or_else(|| line.strip_prefix(' ')).unwrap_or(line)
 }
 
 /// `text` with `MARKDOWN_PUNCTUATION`'s runs turned into one space each.
@@ -122,19 +204,38 @@ fn strip_markdown_punctuation(text: &str) -> String {
     out
 }
 
-/// `WORD`'s matches: a letter or digit, then letters, digits, `'`, `’`, `.` and `-`.
+/// `WORD`'s matches: a letter or number by Unicode general category, then letters, numbers,
+/// `'`, `’`, `.` and `-`. `char::is_alphanumeric` also takes Other_Alphabetic marks, which
+/// React's `\p{L}\p{N}` does not, so scripts that write vowels as combining marks count a word
+/// per letter run here as they do in React.
 fn count_words(text: &str) -> usize {
     let mut words = 0;
     let mut in_word = false;
     for c in text.chars() {
         if in_word {
-            in_word = c.is_alphanumeric() || matches!(c, '\'' | '’' | '.' | '-');
-        } else if c.is_alphanumeric() {
+            in_word = is_letter_or_number(c) || matches!(c, '\'' | '’' | '.' | '-');
+        } else if is_letter_or_number(c) {
             words += 1;
             in_word = true;
         }
     }
     words
+}
+
+/// `\p{L}` or `\p{N}`: the Unicode general categories React's `WORD` matches.
+fn is_letter_or_number(c: char) -> bool {
+    use unicode_general_category::{GeneralCategory as Gc, get_general_category};
+    matches!(
+        get_general_category(c),
+        Gc::UppercaseLetter
+            | Gc::LowercaseLetter
+            | Gc::TitlecaseLetter
+            | Gc::ModifierLetter
+            | Gc::OtherLetter
+            | Gc::DecimalNumber
+            | Gc::LetterNumber
+            | Gc::OtherNumber
+    )
 }
 
 /// `n.toLocaleString('en-US')`: groups of three with commas.

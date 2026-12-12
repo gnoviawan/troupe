@@ -817,6 +817,11 @@ pub fn step(x: &mut Explorer, event: Event) -> Vec<Effect> {
                 }
             };
             x.listings.insert(dir.clone(), listing);
+            if error.is_some() {
+                // React's `toggleDirectory` adds a folder to `expandedDirs` only once its
+                // listing succeeds, so a missing saved folder does not stay open on an error.
+                x.open.remove(&dir);
+            }
             x.listed(&dir, error.as_deref(), &mut fx);
         }
         Event::Browse(dir) => {

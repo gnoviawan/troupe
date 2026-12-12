@@ -697,3 +697,26 @@ fn a_changed_canvas_with_unsaved_edits_keeps_them_and_asks() {
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert_eq!(titles, ["design.figcraft changed on disk"]);
 }
+
+#[test]
+fn a_watcher_event_that_arrives_before_the_saves_reply_does_not_mark_it_ours_again() {
+    let mut s = State::default();
+    activate(&mut s, "p-a", "/w/alpha");
+    s.sync_fs_watch();
+    open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
+    s.now = 10.0;
+    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    s.editors.save("/w/alpha/a.rs");
+    s.run_editor_effects();
+
+    s.now = 10.5;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    s.editor_fetched(
+        crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
+        Ok(serde_json::Value::Null),
+    );
+
+    s.now = 11.0;
+    s.apply(delta(&["/w/alpha/a.rs"]));
+    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs"], "a real change after the reply is not swallowed");
+}

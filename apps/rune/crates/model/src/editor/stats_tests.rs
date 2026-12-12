@@ -48,3 +48,36 @@ fn markdown_punctuation_and_word_edges_follow_react() {
     assert_eq!(document_stats("v1.2").words, 1);
     assert_eq!(document_stats("**bold** _italic_").words, 2);
 }
+
+#[test]
+fn words_are_letter_and_number_runs_not_other_alphabetic_marks() {
+    // React's `\p{L}\p{N}`: a combining vowel mark ends a word, so Devanagari counts per
+    // consonant run where `char::is_alphanumeric` keeps the mark inside the word.
+    assert_eq!(document_stats("हिन्दी भाषा").words, 5);
+    assert_eq!(document_stats("ⓐⓑ ½ ² Ⅻ").words, 3, "circled letters are symbols; fractions and numerals count");
+}
+
+#[test]
+fn frontmatter_is_stripped_only_when_it_reads_as_a_yaml_map() {
+    assert_eq!(document_stats("---\ntitle: Hello\n---\nBody\n").words, 1, "a map is front matter");
+    assert_eq!(document_stats("---\njust prose\n---\nBody\n").words, 3, "a scalar block is body");
+    assert_eq!(document_stats("---\n- one\n- two\n---\nBody\n").words, 3, "a list is body");
+    assert_eq!(document_stats("---\nkey: [unclosed\n---\nBody\n").words, 3, "invalid YAML is body");
+    assert_eq!(document_stats("---\nkey:value\n---\nBody\n").words, 3, "no space after the colon is a scalar, not a map");
+    assert_eq!(document_stats("---\n# a comment\n---\nBody\n").words, 1, "a block of comments parses as null, which React keeps as front matter");
+}
+
+#[test]
+fn a_fence_closes_exactly_as_react_does() {
+    assert_eq!(
+        document_stats("```\ncode\n``` ~\nafter\n```\nbody body\n").words,
+        2,
+        "a space before the closing `~` keeps the fence open, so the next fence closes it"
+    );
+    assert_eq!(document_stats("```\ncode\n```~\nafter\n").words, 1, "backticks then `~` close it");
+    assert_eq!(
+        document_stats("a\r\n```\r\ncode\r\n```\r\nb\r\n").words,
+        2,
+        "a `\\r` before the closing fence still closes it"
+    );
+}

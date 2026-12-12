@@ -421,3 +421,13 @@ fn the_rename_key_renames_only_a_single_selection() {
     step(&mut x, Event::RenameSelection);
     assert!(matches!(&x.inline, Some(Inline::Rename { entry }) if entry.path == "/p/README.md"));
 }
+
+#[test]
+fn a_saved_folder_whose_listing_fails_does_not_stay_open() {
+    let mut x = tree();
+    x.restore_open(&["/p/src".to_owned(), "/p/gone".to_owned()]);
+    assert!(x.open.contains("/p/gone") && x.open.contains("/p/src"));
+    step(&mut x, Event::Listed { dir: "/p/gone".into(), result: Err("this folder is gone".into()) });
+    assert!(!x.open.contains("/p/gone"), "React adds a folder only once its listing succeeds");
+    assert!(x.open.contains("/p/src"), "a folder that listed stays open");
+}

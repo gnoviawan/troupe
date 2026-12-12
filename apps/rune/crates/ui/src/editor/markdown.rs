@@ -4,7 +4,7 @@
 //! source lines in the code editor's rows and takes the keys. The buffer is the file's text,
 //! so an edit changes only what was typed and an unedited file saves byte for byte.
 
-use rune::{Drag, El, Phase, ScrollSpec, Tx, col, el, row, text};
+use rune::{Drag, El, Phase, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::MarkdownStyle;
 use theme::Tokens;
 use troupe_editor::{Command, Selection};
@@ -62,10 +62,23 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     // React's container query gives a narrow document a 1.75rem H1 (`@container markdown-editor`).
     let narrow = if pane.width > 0.0 { pane.width <= 560.0 } else { host.phone };
     let mut page = col().key(format!("markdown-page-{path}")).w_full().max_w(MEASURE).px(PAD_X).py(24.0);
+    // Each Mermaid fence's ordinal, so its zoom stays with the diagram and not with the line
+    // it starts on: editing above it moves the line but not the diagram.
+    let mut diagrams = 0usize;
+    let diagram_at: Vec<Option<usize>> = blocks
+        .iter()
+        .map(|block| match block.kind {
+            Kind::Fence { mermaid: true } => {
+                diagrams += 1;
+                Some(diagrams - 1)
+            }
+            _ => None,
+        })
+        .collect();
     for (n, piece) in pieces(&blocks, caret_line, editing).into_iter().enumerate() {
         page = page.child(match piece {
             Piece::Source(lines) => source(editors, lens, t, path, lines, n),
-            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, editors.images.as_ref(), host.diagrams.as_ref(), narrow),
+            Piece::Rendered(i) => rendered(editors, t, lens, path, rope, &blocks[i], i, diagram_at[i], editors.images.as_ref(), host.diagrams.as_ref(), narrow),
         });
     }
     let end = path.to_owned();
@@ -102,16 +115,16 @@ fn source<S: 'static>(editors: &Editors, lens: Lens<S>, t: &'static Tokens, path
 
 /// A block drawn as the reader sees it; a press puts the caret at its start.
 #[allow(clippy::too_many_arguments)]
-fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, images: Option<&super::Images>, diagrams: Option<&crate::markdown::DiagramHooks<S>>, narrow: bool) -> El {
+fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, rope: &troupe_editor::Rope, block: &Block, i: usize, diagram: Option<usize>, images: Option<&super::Images>, diagrams: Option<&crate::markdown::DiagramHooks<S>>, narrow: bool) -> El {
     let src = md::source(rope, block);
     let start = rope.line_to_char(block.lines.start);
     let frontmatter = block.kind == Kind::Frontmatter;
     let body = if frontmatter {
         super::frontmatter::panel(editors, t, lens, path, &src)
     } else {
-        let mut markdown = crate::markdown::markdown::<S>(t, src, false, &hooks(path, images, diagrams));
-        if let Some(diagrams) = diagrams {
-            let key = format!("editor-diagram-{path}-{}", block.lines.start);
+        let mut markdown = crate::markdown::markdown::<S>(t, src, false, &hooks(path, images));
+        if let (Some(diagrams), Some(ordinal)) = (diagrams, diagram) {
+            let key = format!("editor-diagram-{path}-{ordinal}");
             markdown = crate::markdown::diagram_controls(t, markdown, &key, diagrams);
         }
         markdown.render(&document_style(t, narrow))
@@ -138,28 +151,30 @@ fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
 }
 
 /// The document view's Markdown type (`index.css` `.markdown-editor`): 1rem body at 1.6,
-/// headings 2 / 1.5 / 1.2 / 1rem at 650 weight and 1.25 line height, H1 1.75rem in a narrow
-/// document (`@container markdown-editor`).
+/// headings 2 / 1.5 / 1.2 / 1rem at 650 weight, 1.25 line height and -0.018em tracking, H1
+/// 1.75rem in a narrow document (`@container markdown-editor`). Bold is 700, BlockNote's
+/// strong; React's `text-wrap: balance` has no rune-kit equivalent yet.
 fn document_style(t: &'static Tokens, narrow: bool) -> MarkdownStyle {
     let h1 = if narrow { 28.0 } else { 32.0 };
+    let heading = |size: f32| TextStyle { tracking: -0.018 * size, ..sans(size, 650.0, size * 1.25) };
     crate::markdown::markdown_style(t)
         .body_font(sans(16.0, 400.0, 25.6))
-        .heading_font(1, sans(h1, 650.0, h1 * 1.25))
-        .heading_font(2, sans(24.0, 650.0, 30.0))
-        .heading_font(3, sans(19.2, 650.0, 24.0))
-        .heading_font(4, sans(16.0, 650.0, 20.0))
-        .strong_weight(650.0)
+        .heading_font(1, heading(h1))
+        .heading_font(2, heading(24.0))
+        .heading_font(3, heading(19.2))
+        .heading_font(4, heading(16.0))
+        .strong_weight(700.0)
 }
 
-/// The preview's Markdown hooks: images resolve against `path` through the app's store, and
-/// Mermaid fences get the document view's pan and zoom.
-fn hooks<S>(path: &str, images: Option<&super::Images>, diagrams: Option<&crate::markdown::DiagramHooks<S>>) -> crate::markdown::Hooks<S> {
+/// The preview's Markdown hooks: images resolve against `path` through the app's store. A
+/// Mermaid fence gets the document view's pan and zoom from [`crate::markdown::diagram_controls`],
+/// so `Hooks::diagrams` stays unset (that is chat's stage).
+fn hooks<S>(path: &str, images: Option<&super::Images>) -> crate::markdown::Hooks<S> {
     let mut hooks = crate::markdown::Hooks::default();
     if let Some(images) = images.cloned() {
         let file = path.to_owned();
         hooks.images = std::rc::Rc::new(move |src: &str| images(&file, src));
     }
-    hooks.diagrams = diagrams.cloned();
     hooks
 }
 
@@ -228,7 +243,8 @@ fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, sh
             .child(
                 text(stats)
                     .key(format!("editor-doc-stats-{path}"))
-                    .font(sans(12.0, 400.0, 16.0))
+                    // `tabular-nums`: React's stats label sets `'tnum' 1`.
+                    .font(sans(12.0, 400.0, 16.0).features("'cv02' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1, 'tnum' 1"))
                     .color(c.muted_foreground.alpha(0.7)),
             );
     }
