@@ -291,7 +291,9 @@ jobs:
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            crates/troupe-update
           shared-key: rust-checks
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
@@ -334,6 +336,12 @@ jobs:
       - name: Cargo test
         working-directory: src-tauri
         run: cargo test
+
+      # `crates/troupe-update` is its own package, outside the src-tauri workspace, and its
+      # `fetch` client only compiles with that feature (Rune's updater). Without this step its
+      # tests, including the local-server timeout cases, run nowhere.
+      - name: Cargo test (troupe-update)
+        run: cargo test --manifest-path crates/troupe-update/Cargo.toml --all-features
 
   standalone-server-build:
     name: Standalone Server Build

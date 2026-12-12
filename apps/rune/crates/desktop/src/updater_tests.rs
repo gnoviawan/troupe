@@ -110,6 +110,20 @@ fn a_bad_signature_stages_nothing() {
 }
 
 #[test]
+fn a_downloaded_archive_stages_from_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join(troupe_update::rune_exe_name());
+    let (bytes, sig, ext) = good();
+    let asset = asset_for("9.9.1", &bytes, &sig, ext);
+    let archive = dir.path().join("download.part");
+    fs::write(&archive, &bytes).unwrap();
+    let staging = stage_file(&exe, "9.9.1", &asset, &archive, &test_key()).unwrap();
+    assert!(staging.join(troupe_update::rune_exe_name()).is_file());
+    assert!(staging.join(".troupe-rune-update").is_file());
+    assert!(archive.is_file(), "the caller removes its own download");
+}
+
+#[test]
 fn a_standalone_install_swaps_files_and_keeps_old_ones() {
     let dir = tempfile::tempdir().unwrap();
     let exe = dir.path().join(troupe_update::rune_exe_name());
