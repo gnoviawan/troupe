@@ -44,7 +44,7 @@ fn body(markdown: &str) -> String {
     if after_open == "---" {
         return String::new();
     }
-    // The closing fence starts a line: `\n---\n`, `\r\n---\r\n`, or `\n---` at the end.
+    // The closing fence starts a line: `\n---\n`, `\r\n---\r\n`, or the fence ending the text.
     let mut at = 0;
     while let Some(found) = after_open[at..].find("\n---") {
         let close = at + found + 1;
@@ -55,10 +55,9 @@ fn body(markdown: &str) -> String {
             Some(rest.to_owned())
         } else if let Some(rest) = tail.strip_prefix('\n') {
             Some(rest.to_owned())
-        } else if tail == "\r" {
-            // A `\r` line ending at the end of the file: JavaScript's `$` matches before it.
-            Some(String::new())
         } else {
+            // `---\r` at the end is no fence: JavaScript's `$` does not match before a `\r`,
+            // so React's `(?:\r?\n|$)` needs the newline or the exact end.
             None
         };
         if let Some(rest) = rest {
@@ -70,15 +69,19 @@ fn body(markdown: &str) -> String {
 }
 
 /// Whether `yaml` reads as a YAML map: every top-level line is `key:` (a value may follow on
-/// later lines), no top-level list or scalar starts it, and its flow brackets close. React's
-/// `parse` returns an object for a map, an array for a list and a scalar for the rest; only the
-/// map makes the block front matter. A tiny check, not a YAML parser: it rejects the shapes
-/// that matter here (a scalar, a list, prose, an unclosed `[` or `{`), and a block that is only
-/// comments parses as null, which React also treats as front matter.
+/// later lines, and a key with no value may hold an unindented `- ` list), no top-level list or
+/// scalar starts it, and its flow brackets close outside quotes. React's `parse` returns an
+/// object for a map, an array for a list and a scalar for the rest; only the map makes the block
+/// front matter. A tiny check, not a YAML parser: it rejects the shapes that matter here (a
+/// scalar, a list, prose, an unclosed `[` or `{`), and a block that is only comments parses as
+/// null, which React also treats as front matter.
 fn reads_as_yaml_map(yaml: &str) -> bool {
     let mut keys = 0;
     let mut comments = 0;
     let mut flow = 0i32;
+    // The last top-level key ended with no value, so a block sequence may follow at the same
+    // indent (`tags:` then `- a`): one of its items is its value, not a list of the document.
+    let mut sequence = false;
     for line in yaml.lines() {
         let line = line.trim_end_matches('\r');
         let trimmed = line.trim_start();
@@ -94,11 +97,17 @@ fn reads_as_yaml_map(yaml: &str) -> bool {
             if keys == 0 {
                 return false;
             }
+            // A top-level item after a nested block is a parse error.
+            sequence = false;
         } else if trimmed.starts_with("- ") || trimmed == "-" {
-            return false;
+            // A list item, under the key above (`tags:` then `- a`) or as the document itself.
+            if !sequence {
+                return false;
+            }
         } else if trimmed.starts_with('{') {
             // A flow mapping (`{a: 1}`) is an object too.
             keys += 1;
+            sequence = false;
         } else if let Some((key, value)) = trimmed.split_once(':') {
             let key = key.trim();
             // YAML's block mapping needs a space (or an empty value) after the colon; without
@@ -110,21 +119,43 @@ fn reads_as_yaml_map(yaml: &str) -> bool {
                 return false;
             }
             keys += 1;
+            sequence = value.trim().is_empty();
         } else {
             return false;
         }
-        for c in trimmed.chars() {
-            match c {
-                '[' | '{' => flow += 1,
-                ']' | '}' => flow -= 1,
-                _ => {}
-            }
-        }
+        flow = flow_depth(trimmed, flow);
         if flow < 0 {
             return false;
         }
     }
     (keys > 0 || comments > 0) && flow == 0
+}
+
+/// `flow` after `line`'s `[`, `{`, `]` and `}`, leaving out those inside a quoted value: a
+/// quote closes nothing (`title: "a ] b"` is a map with a value).
+fn flow_depth(line: &str, mut flow: i32) -> i32 {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in line.chars() {
+        if let Some(open) = quote {
+            if open == '"' && c == '\\' && !escaped {
+                escaped = true;
+                continue;
+            }
+            if c == open && !escaped {
+                quote = None;
+            }
+            escaped = false;
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '[' | '{' => flow += 1,
+            ']' | '}' => flow -= 1,
+            _ => {}
+        }
+    }
+    flow
 }
 
 /// `body` without its fenced code blocks, a fence opening at up to three spaces of indent and

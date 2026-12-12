@@ -484,9 +484,14 @@ impl Editors {
         self.panes.remove(path);
         self.lines.remove(path);
         // A diagram's pan and zoom belong to its file: React's preview drops them on close.
+        // Keys are `editor-diagram-<path>-<ordinal>-<frame>`; what follows the path's
+        // separator is the ordinal, so a file named `<name>-x.md` keeps its own views.
         let prefix = format!("editor-diagram-{path}-");
         let before = self.diagram_views.len();
-        self.diagram_views.retain(|key, _| !key.starts_with(&prefix));
+        self.diagram_views.retain(|key, _| match key.strip_prefix(&prefix) {
+            Some(rest) => !rest.chars().all(|c| c.is_ascii_digit() || c == '-'),
+            None => true,
+        });
         if self.diagram_views.len() != before {
             log::info!("[editor] diagram views dropped with their file");
         }

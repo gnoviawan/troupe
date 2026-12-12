@@ -538,8 +538,13 @@ fn closing_a_file_drops_the_diagram_views_it_kept() {
     kept.apply(model::diagram_view::Action::ZoomIn);
     e.diagram_views.insert("editor-diagram-/p/a.md-0-0".into(), kept);
     e.diagram_views.insert("editor-diagram-/p/b.md-0-0".into(), kept);
+    e.diagram_views.insert("editor-diagram-/p/a.md-notes.md-0-0".into(), kept);
     e.open("/p/a.md", None);
     e.close("/p/a.md");
     assert!(!e.diagram_views.contains_key("editor-diagram-/p/a.md-0-0"), "the closed file's diagram view goes");
     assert!(e.diagram_views.contains_key("editor-diagram-/p/b.md-0-0"), "another file's view stays");
+    assert!(
+        e.diagram_views.contains_key("editor-diagram-/p/a.md-notes.md-0-0"),
+        "a file whose name starts with the closed file's name keeps its views"
+    );
 }

@@ -431,3 +431,21 @@ fn a_saved_folder_whose_listing_fails_does_not_stay_open() {
     assert!(!x.open.contains("/p/gone"), "React adds a folder only once its listing succeeds");
     assert!(x.open.contains("/p/src"), "a folder that listed stays open");
 }
+
+#[test]
+fn a_refresh_that_fails_keeps_the_folder_open_on_what_it_listed() {
+    let mut x = tree();
+    step(&mut x, Event::Press("/p/src".into()));
+    step(&mut x, Event::Listed { dir: "/p/src".into(), result: Ok(vec![file("/p/src/a.rs")]) });
+    let fx = step(&mut x, Event::RefreshDirs(vec!["/p".into(), "/p/src".into()]));
+    assert!(fx.contains(&Effect::List("/p/src".into())), "the refresh lists it again");
+    step(&mut x, Event::Listed { dir: "/p/src".into(), result: Err("the read timed out".into()) });
+    assert!(x.open.contains("/p/src"), "a refresh that fails keeps the folder open, as React's refreshDirectory does");
+    assert!(
+        matches!(x.listings.get("/p/src"), Some(Listing::Ready(entries)) if entries.len() == 1),
+        "and keeps the entries it already had"
+    );
+    // The root is refreshed too, and a failed refresh leaves its listing alone as well.
+    step(&mut x, Event::Listed { dir: "/p".into(), result: Err("the read timed out".into()) });
+    assert!(matches!(x.listings.get("/p"), Some(Listing::Ready(entries)) if entries.len() == 2));
+}

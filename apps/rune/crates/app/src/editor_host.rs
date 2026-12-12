@@ -329,10 +329,10 @@ impl State {
                         Some(bulk) => {
                             self.workspace.bulk_close_failed(bulk.token);
                             // The bulk's other saves are already on the wire; React stops at the
-                            // first failure, so their answers stay silent.
+                            // first failure, so their answers stay silent. The failing path is
+                            // not one of them: its own conflict toast still asks the user.
                             let mut rest = bulk.paths;
                             rest.remove(&path);
-                            self.editor_host.quiet.insert(path.clone());
                             self.editor_host.quiet.extend(rest);
                             true
                         }
@@ -354,12 +354,10 @@ impl State {
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     self.editor_host.closing.remove(&path);
-                    // A failed bulk close's other saves stay silent, as React stopping at the
-                    // first failure would.
-                    let quiet = self.editor_host.quiet.remove(&path);
-                    if !quiet {
-                        self.toast_save_conflict(&path);
-                    }
+                    // The bulk's other saves stay silent (React stops at the first failure), but
+                    // the changed file itself always offers Overwrite and Reload.
+                    self.editor_host.quiet.remove(&path);
+                    self.toast_save_conflict(&path);
                     if self.editor_host.bulk.as_ref().is_some_and(|bulk| bulk.paths.contains(&path))
                         && let Some(bulk) = self.editor_host.bulk.take()
                     {

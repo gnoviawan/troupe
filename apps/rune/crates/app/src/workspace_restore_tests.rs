@@ -122,15 +122,19 @@ fn open_folders_are_saved_and_open_again_after_a_reload() {
 
     stored["data"]["expandedDirs"] = json!(["/w/alpha", "/w/alpha/src", "/elsewhere"]);
     let mut back = reloaded(stored);
+    // Nothing answers a read by itself here, so the saved folder's listing lands by hand.
+    back.host = Some(crate::host::Host::quiet());
     back.sync_explorer();
+    assert_eq!(open_dirs(&back), ["/w/alpha/src"], "the saved folder opens again; the root and the folder outside it do not");
+    back.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![dir("/w/alpha/src/a.rs")]) });
+    back.run_explorer_effects();
+    back.sync_explorer();
+    assert_eq!(open_dirs(&back), ["/w/alpha/src"], "a folder whose listing answers Ok stays open");
     assert!(
-        open_dirs(&back).is_empty(),
-        "a saved folder whose listing fails does not stay open, as React drops it"
+        matches!(back.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Ready(entries)) if entries.len() == 1),
+        "on the listing it asked for"
     );
-    assert!(
-        matches!(back.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(m)) if m == "No server"),
-        "the folder was listed"
-    );
+    assert_eq!(back.workspace.files.expanded_dirs, ["/w/alpha/src"], "and the record keeps it");
 }
 
 #[test]
@@ -172,15 +176,19 @@ fn a_project_switch_keeps_the_folders_of_the_project_left() {
     s.sync_explorer();
     assert_eq!(s.explorer.tree.root.as_deref(), Some("/w/beta"));
     assert_eq!(open_dirs(&s), Vec::<String>::new());
+    // Nothing answers a read by itself here, so alpha's restored folder lists by hand.
+    s.host = Some(crate::host::Host::quiet());
     s.select_project("p-a");
     s.sync_explorer();
     s.sync_explorer();
     assert_eq!(s.workspace.project(), Some("p-a"));
     assert!(
-        matches!(s.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Failed(_))),
+        matches!(s.explorer.tree.listings.get("/w/alpha/src"), Some(Listing::Loading)),
         "alpha's own saved folder is listed again"
     );
-    assert!(open_dirs(&s).is_empty(), "a folder whose listing fails does not stay open");
+    s.explorer.step(Tree::Listed { dir: "/w/alpha/src".into(), result: Ok(vec![]) });
+    s.run_explorer_effects();
+    assert_eq!(open_dirs(&s), ["/w/alpha/src"], "the folder opens again once its listing answers Ok");
 }
 
 /// Answers every read sent for `project` until it is the one shown.

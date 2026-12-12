@@ -529,3 +529,30 @@ fn a_failed_bulk_close_keeps_the_saves_the_other_paths_already_sent_silent() {
     s.editor_fetched(Fetch::FileWrite { path: "/p/b.md".into(), content: "ab".into() }, Ok(Value::Null));
     assert_eq!(titles(&s), ["Failed to save file. No tabs were closed."], "the first failure is the only word");
 }
+
+#[test]
+fn a_bulk_closes_conflict_still_asks_the_user_about_the_changed_file() {
+    let mut s = State::default();
+    activate_project(
+        &mut s,
+        "project-a",
+        "/p",
+        vec![json!({ "type": "editor", "filePath": "/p/a.md" }), json!({ "type": "editor", "filePath": "/p/b.md" })],
+        vec![file("/p/a.md", true), file("/p/b.md", true)],
+        "edit-/p/a.md",
+    );
+    dirty_editor(&mut s, "/p/a.md");
+    dirty_editor(&mut s, "/p/b.md");
+    let tab = |path: &str| model::workspace::Tab::Editor { id: model::workspace::editor_tab_id(path), file_path: path.into() };
+    s.save_and_close_bulk(1, vec![tab("/p/a.md"), tab("/p/b.md")]);
+    let conflict = client::http::HttpError::Refused { status: 409, code: "PRECONDITION_FAILED".into(), message: String::new() };
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, Err(conflict));
+    assert_eq!(
+        titles(&s),
+        ["Failed to save file. No tabs were closed.", "File changed externally"],
+        "the failed close says its word, then the changed file still offers Overwrite and Reload"
+    );
+    assert!(s.editors.docs.docs["/p/a.md"].external_conflict, "the buffer waits for Overwrite or Reload");
+    s.editor_fetched(Fetch::FileWrite { path: "/p/b.md".into(), content: "ab".into() }, Ok(Value::Null));
+    assert_eq!(titles(&s).len(), 2, "the bulk's other saves stay silent, as React stopping at the first failure would");
+}

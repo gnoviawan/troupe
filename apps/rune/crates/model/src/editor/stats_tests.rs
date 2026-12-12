@@ -68,6 +68,31 @@ fn frontmatter_is_stripped_only_when_it_reads_as_a_yaml_map() {
 }
 
 #[test]
+fn frontmatter_accepts_an_unindented_list_under_a_key() {
+    assert_eq!(document_stats("---\ntags:\n- one\n- two\n---\nBody\n").words, 1, "a list under an empty key is that key's value, so the block is a map");
+    assert_eq!(document_stats("---\ntags:\n  - one\n---\nBody\n").words, 1, "an indented list as well");
+    assert_eq!(document_stats("---\ntags:\n- one\nkey: value\n---\nBody\n").words, 1, "a key after the list");
+    assert_eq!(document_stats("---\ntitle: x\n- one\n---\nBody\n").words, 4, "an item after a key with a value is a parse error");
+}
+
+#[test]
+fn brackets_inside_quoted_values_do_not_count_as_flow() {
+    assert_eq!(document_stats("---\ntitle: \"a ] b\"\n---\nBody\n").words, 1, "a quoted `]`");
+    assert_eq!(document_stats("---\ntitle: 'a } b'\n---\nBody\n").words, 1, "a quoted `}`");
+    assert_eq!(document_stats("---\ntitle: \"a [ b\"\n---\nBody\n").words, 1, "a quoted `[`");
+    assert_eq!(document_stats("---\ntitle: \"a \\\" ]\"\n---\nBody\n").words, 1, "an escaped quote stays inside the value");
+}
+
+#[test]
+fn a_closing_fence_ending_in_a_lone_carriage_return_is_not_a_fence() {
+    assert_eq!(
+        document_stats("---\na: b\r\n---\r").words,
+        2,
+        "JavaScript's `$` does not match before a `\\r`, so React reads the whole text as prose"
+    );
+}
+
+#[test]
 fn a_fence_closes_exactly_as_react_does() {
     assert_eq!(
         document_stats("```\ncode\n``` ~\nafter\n```\nbody body\n").words,
