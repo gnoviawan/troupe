@@ -117,8 +117,12 @@ async fn get_with_cookie(app: Router, uri: &str, cookie: &str) -> Reply {
 }
 
 fn assert_redirects_to_mount(reply: &Reply, what: &str) {
+    assert_redirects_to(reply, "/rune/", what);
+}
+
+fn assert_redirects_to(reply: &Reply, location: &str, what: &str) {
     assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT, "{what}");
-    assert_eq!(reply.location.as_deref(), Some("/rune/"), "{what}");
+    assert_eq!(reply.location.as_deref(), Some(location), "{what}");
     assert_eq!(reply.cache_control.as_deref(), Some("no-store"), "{what}");
 }
 
@@ -396,9 +400,13 @@ async fn with_the_feature_the_embedded_bundle_is_served_without_a_dir() {
 #[tokio::test]
 async fn ui_rune_sets_the_cookie_and_redirects_to_the_mount() {
     let f = fixture();
-    for uri in ["/?ui=rune", "/?ui=rune&debug=1", "/?debug=1&ui=rune"] {
+    for (uri, location) in [
+        ("/?ui=rune", "/rune/"),
+        ("/?ui=rune&debug=1", "/rune/?debug=1"),
+        ("/?debug=1&ui=rune", "/rune/?debug=1"),
+    ] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
-        assert_redirects_to_mount(&reply, uri);
+        assert_redirects_to(&reply, location, uri);
         let cookie = reply.set_cookie.expect("Set-Cookie");
         assert!(cookie.starts_with("troupe_ui=rune;"), "{cookie}");
         assert!(cookie.contains("Max-Age=31536000"), "{cookie}");
@@ -432,17 +440,18 @@ async fn root_without_the_cookie_hands_off_to_rune() {
     let f = fixture();
     // Rune is the default: only a cookie that explicitly names React keeps
     // this device on the classic client.
-    for uri in [
-        "/",
-        "/?debug=1",
-        "/?ui=",
-        "/?ui=runes",
-        "/?ui=RUNE",
-        "/?xui=rune",
-        "/?fallback=1",
+    // The handoff keeps every pair except the `ui=`/`fallback=` markers.
+    for (uri, location) in [
+        ("/", "/rune/"),
+        ("/?debug=1", "/rune/?debug=1"),
+        ("/?ui=", "/rune/"),
+        ("/?ui=runes", "/rune/"),
+        ("/?ui=RUNE", "/rune/"),
+        ("/?xui=rune", "/rune/?xui=rune"),
+        ("/?fallback=1", "/rune/"),
     ] {
         let reply = get(app(&f.react, Some(&f.rune)), uri).await;
-        assert_redirects_to_mount(&reply, uri);
+        assert_redirects_to(&reply, location, uri);
         assert_eq!(reply.set_cookie, None, "{uri}");
     }
     let head = Request::head("/").body(Body::empty()).expect("request");
