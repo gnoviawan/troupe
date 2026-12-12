@@ -264,6 +264,38 @@ export const workspaceScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'rename_editor_tab_in_every_pane',
+    initial: {
+      root: split(
+        's1',
+        'horizontal',
+        [
+          leaf('a', [edit('/x.ts'), edit('/a.ts')], 'edit-/a.ts'),
+          leaf('b', [edit('/x.ts'), edit('/y.ts')], 'edit-/x.ts')
+        ],
+        [50, 50]
+      ),
+      activePaneId: 'a'
+    },
+    steps: [ev('renameEditorTab', '/x.ts', '/r.ts'), ev('renameEditorTab', '/r.ts', '/y.ts')]
+  },
+  {
+    name: 'rename_editor_tab_drops_destination_in_every_pane',
+    initial: {
+      root: split(
+        's1',
+        'horizontal',
+        [
+          leaf('a', [edit('/a.ts'), edit('/c.ts')], 'edit-/a.ts'),
+          leaf('b', [edit('/a.ts'), edit('/c.ts')], 'edit-/c.ts')
+        ],
+        [50, 50]
+      ),
+      activePaneId: 'b'
+    },
+    steps: [ev('renameEditorTab', '/a.ts', '/c.ts')]
+  },
+  {
     name: 'browser_and_agent_browser_tabs',
     initial: twoPanes,
     steps: [

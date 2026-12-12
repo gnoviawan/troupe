@@ -6,7 +6,7 @@
         "src/renderer/stores/workspace-store/slices/pane.ts": "e05bd7c274370dca74f6202593de29436027c0c8",
         "src/renderer/stores/workspace-store/slices/projects.ts": "e1bfbf9a8bd00e4f0ab182d7c993ef25a9c97215",
         "src/renderer/stores/workspace-store/slices/sync.ts": "ad3c4538050c7c608965243b9aed175eb5929b7f",
-        "src/renderer/stores/workspace-store/slices/tabs.ts": "790028e4d72b22870fc23a94110202fe4aa74cd2",
+        "src/renderer/stores/workspace-store/slices/tabs.ts": "8bbb39a1610902154155dbd71926e176b7f3fad8",
         "src/renderer/lib/diff-tab-identity.ts": "0747a66f3e793b31939459bd57f2870ded43dff9",
         "src/renderer/lib/working-copy.ts": "8082eeb15148d033bd421c2e360de8937438ab4e"
       },
@@ -30,6 +30,8 @@
         "reorder_tabs",
         "terminal_tabs",
         "editor_tabs",
+        "rename_editor_tab_in_every_pane",
+        "rename_editor_tab_drops_destination_in_every_pane",
         "browser_and_agent_browser_tabs",
         "agent_browser_tab_fallback_to_first_leaf",
         "agent_chat_tabs",

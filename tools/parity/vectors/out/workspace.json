@@ -6618,6 +6618,301 @@
  },
  {
   "store": "workspace",
+  "name": "rename_editor_tab_in_every_pane",
+  "initial": {
+   "activeProjectId": "",
+   "parkedTrees": {},
+   "root": {
+    "type": "split",
+    "id": "s1",
+    "direction": "horizontal",
+    "children": [
+     {
+      "type": "leaf",
+      "id": "a",
+      "tabs": [
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/a.ts",
+        "filePath": "/a.ts"
+       }
+      ],
+      "activeTabId": "edit-/a.ts"
+     },
+     {
+      "type": "leaf",
+      "id": "b",
+      "tabs": [
+       {
+        "type": "editor",
+        "id": "edit-/x.ts",
+        "filePath": "/x.ts"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/y.ts",
+        "filePath": "/y.ts"
+       }
+      ],
+      "activeTabId": "edit-/x.ts"
+     }
+    ],
+    "sizes": [
+     50,
+     50
+    ]
+   },
+   "activePaneId": "a",
+   "fullscreenPaneId": null,
+   "agentLauncherPaneId": null,
+   "agentBrowserPaneId": null
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "renameEditorTab",
+     "args": [
+      "/x.ts",
+      "/r.ts"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/r.ts",
+          "filePath": "/r.ts"
+         },
+         {
+          "type": "editor",
+          "id": "edit-/a.ts",
+          "filePath": "/a.ts"
+         }
+        ],
+        "activeTabId": "edit-/a.ts"
+       },
+       {
+        "type": "leaf",
+        "id": "b",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/r.ts",
+          "filePath": "/r.ts"
+         },
+         {
+          "type": "editor",
+          "id": "edit-/y.ts",
+          "filePath": "/y.ts"
+         }
+        ],
+        "activeTabId": "edit-/r.ts"
+       }
+      ],
+      "sizes": [
+       50,
+       50
+      ]
+     },
+     "activePaneId": "a",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   },
+   {
+    "event": {
+     "action": "renameEditorTab",
+     "args": [
+      "/r.ts",
+      "/y.ts"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/y.ts",
+          "filePath": "/y.ts"
+         },
+         {
+          "type": "editor",
+          "id": "edit-/a.ts",
+          "filePath": "/a.ts"
+         }
+        ],
+        "activeTabId": "edit-/a.ts"
+       },
+       {
+        "type": "leaf",
+        "id": "b",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/y.ts",
+          "filePath": "/y.ts"
+         }
+        ],
+        "activeTabId": "edit-/y.ts"
+       }
+      ],
+      "sizes": [
+       50,
+       50
+      ]
+     },
+     "activePaneId": "a",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   }
+  ]
+ },
+ {
+  "store": "workspace",
+  "name": "rename_editor_tab_drops_destination_in_every_pane",
+  "initial": {
+   "activeProjectId": "",
+   "parkedTrees": {},
+   "root": {
+    "type": "split",
+    "id": "s1",
+    "direction": "horizontal",
+    "children": [
+     {
+      "type": "leaf",
+      "id": "a",
+      "tabs": [
+       {
+        "type": "editor",
+        "id": "edit-/a.ts",
+        "filePath": "/a.ts"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/c.ts",
+        "filePath": "/c.ts"
+       }
+      ],
+      "activeTabId": "edit-/a.ts"
+     },
+     {
+      "type": "leaf",
+      "id": "b",
+      "tabs": [
+       {
+        "type": "editor",
+        "id": "edit-/a.ts",
+        "filePath": "/a.ts"
+       },
+       {
+        "type": "editor",
+        "id": "edit-/c.ts",
+        "filePath": "/c.ts"
+       }
+      ],
+      "activeTabId": "edit-/c.ts"
+     }
+    ],
+    "sizes": [
+     50,
+     50
+    ]
+   },
+   "activePaneId": "b",
+   "fullscreenPaneId": null,
+   "agentLauncherPaneId": null,
+   "agentBrowserPaneId": null
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "renameEditorTab",
+     "args": [
+      "/a.ts",
+      "/c.ts"
+     ]
+    },
+    "ids": [],
+    "effects": [],
+    "state": {
+     "activeProjectId": "",
+     "parkedTrees": {},
+     "root": {
+      "type": "split",
+      "id": "s1",
+      "direction": "horizontal",
+      "children": [
+       {
+        "type": "leaf",
+        "id": "a",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/c.ts",
+          "filePath": "/c.ts"
+         }
+        ],
+        "activeTabId": "edit-/c.ts"
+       },
+       {
+        "type": "leaf",
+        "id": "b",
+        "tabs": [
+         {
+          "type": "editor",
+          "id": "edit-/c.ts",
+          "filePath": "/c.ts"
+         }
+        ],
+        "activeTabId": "edit-/c.ts"
+       }
+      ],
+      "sizes": [
+       50,
+       50
+      ]
+     },
+     "activePaneId": "b",
+     "fullscreenPaneId": null,
+     "agentLauncherPaneId": null,
+     "agentBrowserPaneId": null
+    }
+   }
+  ]
+ },
+ {
+  "store": "workspace",
   "name": "browser_and_agent_browser_tabs",
   "initial": {
    "activeProjectId": "",
