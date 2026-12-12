@@ -161,6 +161,46 @@ fn a_profiles_menu_offers_the_agents_other_options_and_saves_them() {
     );
 }
 
+/// Whether the accessible node named `name` reads checked.
+fn reads_checked(rt: &Runtime<State>, name: &str) -> Option<bool> {
+    fn find(node: &Value, name: &str) -> Option<bool> {
+        if node["name"].as_str() == Some(name) {
+            let states = node["states"].as_array().cloned().unwrap_or_default();
+            return Some(states.iter().any(|s| s.as_str() == Some("checked")));
+        }
+        node["children"].as_array()?.iter().find_map(|child| find(child, name))
+    }
+    find(&rt.accessibility_json(), name)
+}
+
+/// React's `oppositeFastModeValue`: a Fast option that is a select of `on`/`off` values saves
+/// its own "on", not a boolean string, so the switch still reads On when the menu opens again.
+#[test]
+fn a_select_fast_option_saves_its_on_value_and_reads_on_again() {
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.chat.acp.agent_options_cache.insert(
+            "claude-acp".into(),
+            json!({
+                "configOptions": [
+                    { "id": "fast", "name": "Fast mode", "category": "other", "type": "select", "currentValue": "off",
+                      "options": [ { "value": "off", "name": "Off" }, { "value": "on", "name": "On" } ] }
+                ]
+            }),
+        );
+        s.subagents_model_menu("claude", true);
+    });
+    assert_eq!(reads_checked(&rt, "Fast mode"), Some(false), "Fast rests off");
+    let toggle = keyed(&rt, "Fast mode");
+    tap(&mut rt, &toggle);
+    let set = calls(&rt, WsRequestType::SubagentSettingsSet).pop().expect("the toggle saves");
+    assert_eq!(set.1["upsertProfiles"][0]["profile"]["configOptions"], json!({ "fast": "on" }));
+    reply(&mut rt, set.0, Ok(rules_applied(&set.1)));
+
+    edit(&mut rt, |s| s.subagents_model_menu("claude", true));
+    assert_eq!(reads_checked(&rt, "Fast mode"), Some(true), "the saved value reads On");
+}
+
 #[test]
 fn a_profile_edits_its_switch_approvals_name_and_note() {
     let mut rt = opened();

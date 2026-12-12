@@ -354,12 +354,12 @@ fn option_track(t: &'static Tokens, profile: &str, section: &ChoiceSection) -> O
     Some(track)
 }
 
-/// An on/off session option as a switch row (`BooleanOptionRow`); its pick is the other value.
-fn option_switch(profile: &str, section: &ChoiceSection) -> Option<MenuItem> {
+/// An on/off session option as a switch row (`BooleanOptionRow`) whose pick saves `next`.
+fn option_switch(profile: &str, section: &ChoiceSection, next: Option<String>) -> Option<MenuItem> {
     let ChoiceSection::Toggle { option_id, label, checked, .. } = section else { return None };
+    let next = next?;
     let (pid, oid) = (profile.to_owned(), option_id.clone());
-    let next = if *checked { "false" } else { "true" };
-    Some(MenuItem::new(label.clone()).switch(*checked).on_select(move |s: &mut State| s.subagents_pick_option(&pid, &oid, next)))
+    Some(MenuItem::new(label.clone()).switch(*checked).on_select(move |s: &mut State| s.subagents_pick_option(&pid, &oid, &next)))
 }
 
 /// The profile's model chip (`AgentModelSelector` on the profile row): the saved model with its
@@ -471,8 +471,13 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
     if any_generic {
         menu = menu.separator().custom(generic);
     }
+    // A rest toggle is a boolean-typed option, so its other value is the other boolean.
     for section in rest.iter() {
-        if let Some(item) = option_switch(&id, section) {
+        let next = match section {
+            ChoiceSection::Toggle { checked, .. } => Some((!*checked).to_string()),
+            _ => None,
+        };
+        if let Some(item) = option_switch(&id, section, next) {
             menu = menu.item(item);
         }
     }
@@ -481,8 +486,10 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
     {
         menu = menu.separator().custom(track);
     }
+    // Fast mode may be a select of on/off values (`oppositeFastModeValue`), not only a boolean.
     for section in edit.iter().filter(|section| section.id() == "fast") {
-        if let Some(item) = option_switch(&id, section) {
+        let next = controls.fast_mode.as_ref().and_then(|option| sel::opposite_fast_mode_value(option, None));
+        if let Some(item) = option_switch(&id, section, next) {
             menu = menu.item(item);
         }
     }
