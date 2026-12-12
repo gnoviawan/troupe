@@ -446,7 +446,7 @@ use model::{projects, shell_layout, shortcuts};
 use rune::{AppSpec, FontSmoothing, KeyEvent, Tx, Waker};
 use std::sync::OnceLock;
 use theme::Tokens;
-use ui::overlay::{Overlays, ToastKind, Toasts};
+use ui::overlay::{Hold, Overlays, ToastKind, Toasts};
 use ui::workspace::{Uuids, Workspace};
 
 pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_openers};
@@ -978,6 +978,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
+    // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
+    state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
     let mut changed = state.toasts.expire(now);
     state.sweep_fs_reloads();
     for _ in 0..ui::overlay::history::take_back_presses() {
@@ -1237,6 +1239,10 @@ pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
         .font_smoothing(FontSmoothing::HintedGpu)
         .on_ime(editor_host::on_ime)
         .on_focus(notify::on_focus)
+        // A hidden window hears it at once; sonner pauses its toast timers the same way.
+        .on_visibility(|s: &mut State, visible: bool, tx: &mut Tx| {
+            s.toasts.hold(Hold::Hidden, !visible, tx.clock());
+        })
 }
 
 #[cfg(test)]

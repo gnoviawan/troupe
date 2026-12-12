@@ -6100,6 +6100,7 @@ dependencies = [
  "rune-kit",
  "serde",
  "serde_json",
+ "sys-locale",
  "theme",
  "troupe-canvas",
  "troupe-editor",

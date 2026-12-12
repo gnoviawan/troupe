@@ -1,7 +1,8 @@
 //! Toasts (`components/ui/sonner.tsx`): a bottom-right stack, 20 px from the window edges, at
 //! most four on screen, newest at the bottom, each 356 px wide on `bg-card` with a close
 //! button, dismissed after four seconds. The phone shell keeps the stack expanded, as here;
-//! the desktop's collapsed hover pile is not drawn yet.
+//! the desktop's collapsed hover pile is not drawn yet. Like sonner, a toast's clock stops
+//! while the pointer rests on the stack and while the page or window is hidden.
 
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
@@ -36,8 +37,9 @@ pub struct Toast {
     /// A cancel button's label (`cancel: { label }`), drawn before the action; the app handles
     /// its press.
     pub cancel: Option<String>,
-    /// When it leaves, in the app's clock seconds; None while it waits off screen. Its clock
-    /// starts once it shows.
+    /// When it leaves, in the app's clock seconds; None while it waits off screen or before
+    /// its clock starts (it is held, or it was raised while the clocks were). Its clock starts
+    /// once it shows and the stack is not held.
     pub until: Option<f64>,
     /// No timer (`duration: Infinity`): it stays until closed or its action runs.
     pub sticky: bool,
@@ -45,11 +47,25 @@ pub struct Toast {
     pub duration: f64,
 }
 
+/// Why a toast's clock is stopped, as sonner's timer pauses: the pointer rests on the stack
+/// (`expanded` there) or the page/window is hidden (`document.hidden`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// The page or window is off screen.
+    Hidden = 1,
+    /// The pointer rests on the toast stack.
+    Pointer = 2,
+}
+
 /// The toasts raised and not yet gone, oldest first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Toasts {
     list: Vec<Toast>,
     next: u64,
+    /// The [`Hold`] reasons in force, as bits.
+    holds: u8,
+    /// When the clocks stopped; None while they run.
+    paused_at: Option<f64>,
 }
 
 impl Toasts {
@@ -74,21 +90,53 @@ impl Toasts {
     /// Stops the clocks of toasts off screen and starts those of toasts just shown.
     fn settle(&mut self, now: f64) {
         let waiting = self.list.len().saturating_sub(VISIBLE);
+        let paused = self.paused_at.is_some();
         for (i, t) in self.list.iter_mut().enumerate() {
             if i < waiting || t.sticky {
                 t.until = None;
-            } else if t.until.is_none() {
+            } else if t.until.is_none() && !paused {
                 t.until = Some(now + t.duration);
             }
         }
     }
 
+    /// Holds (`held`) or releases one reason to stop the clocks. The first hold freezes every
+    /// shown toast's remaining time; the last release gives it back from `now`.
+    pub fn hold(&mut self, why: Hold, held: bool, now: f64) {
+        let was_paused = self.paused_at.is_some();
+        if held {
+            self.holds |= why as u8;
+        } else {
+            self.holds &= !(why as u8);
+        }
+        if self.holds != 0 {
+            if !was_paused {
+                self.paused_at = Some(now);
+            }
+            return;
+        }
+        let Some(start) = self.paused_at.take() else { return };
+        let held_for = (now - start).max(0.0);
+        for t in &mut self.list {
+            if let Some(until) = &mut t.until {
+                *until += held_for;
+            }
+        }
+        self.settle(now);
+    }
+
+    /// Whether the clocks are stopped right now.
+    pub fn paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
     /// Toast `id` stays `seconds` once shown (`duration`), counted from `now` if it shows.
     pub fn lasts(&mut self, id: u64, seconds: f64, now: f64) {
+        let base = self.paused_at.unwrap_or(now);
         if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
             t.duration = seconds;
             if t.until.is_some() {
-                t.until = Some(now + seconds);
+                t.until = Some(base + seconds);
             }
         }
     }
@@ -131,8 +179,11 @@ impl Toasts {
     }
 
     /// Drops the toasts whose time is up; true when any left. A waiting toast's clock starts
-    /// only once it is on screen.
+    /// only once it is on screen, and a held stack keeps every clock where it was.
     pub fn expire(&mut self, now: f64) -> bool {
+        if self.paused_at.is_some() {
+            return false;
+        }
         self.settle(now);
         let before = self.list.len();
         self.list.retain(|t| t.until.is_none_or(|until| until > now));
@@ -145,8 +196,12 @@ impl Toasts {
         &self.list[self.list.len().saturating_sub(VISIBLE)..]
     }
 
-    /// The soonest a shown toast leaves, for `Tx::wake_at`.
+    /// The soonest a shown toast leaves, for `Tx::wake_at`; nothing while the clocks are held
+    /// (leaving the stack or showing the page wakes the poll).
     pub fn next_expiry(&self) -> Option<f64> {
+        if self.paused_at.is_some() {
+            return None;
+        }
         self.visible().iter().filter_map(|t| t.until).min_by(f64::total_cmp)
     }
 
@@ -176,7 +231,16 @@ impl Toasts {
         cancel: impl Fn(u64) -> Option<Box<dyn Fn(&mut S)>>,
     ) -> El {
         let c = &t.colors;
-        let mut region = col().key("toaster").role("region").label("Notifications").w(356.0).gap(14.0);
+        // The app's poll holds the clocks while `toaster` is hovered (sonner's mouseenter and
+        // mouseleave). A pointer that leaves onto plain background draws no frame by itself,
+        // so the region asks for a poll as it enters and leaves.
+        let mut region = col()
+            .key("toaster")
+            .role("region")
+            .label("Notifications")
+            .w(356.0)
+            .gap(14.0)
+            .on_hover_change_any(|_, tx| tx.request_poll());
         for toast in self.visible() {
             let glyph = match toast.kind {
                 ToastKind::Message => None,

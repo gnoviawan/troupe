@@ -41,7 +41,22 @@ fn recents_dates_use_the_local_calendar_day() {
 #[test]
 fn a_commit_date_prints_the_local_date_and_a_two_digit_clock() {
     // 2023-11-14T22:13:20Z: the next morning at UTC+7, the same afternoon at UTC-8.
-    assert_eq!(long_datetime_in(AT, &zone(7)), "Nov 15, 2023, 05:13 AM");
-    assert_eq!(long_datetime_in(AT, &zone(-8)), "Nov 14, 2023, 02:13 PM");
-    assert_eq!(long_datetime_in(AT, &zone(0)), "Nov 14, 2023, 10:13 PM");
+    assert_eq!(long_datetime_styled_in(AT, &zone(7), DateStyle::EN_US), "Nov 15, 2023, 05:13 AM");
+    assert_eq!(long_datetime_styled_in(AT, &zone(-8), DateStyle::EN_US), "Nov 14, 2023, 02:13 PM");
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::EN_US), "Nov 14, 2023, 10:13 PM");
+}
+
+#[test]
+fn a_commit_date_follows_the_systems_date_order_and_clock() {
+    // `toLocaleString` in these locales, as Electron prints it: day first and a 24-hour clock
+    // outside the US, year first where CLDR puts the year first, month first in the US.
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::for_locale("de-DE")), "14 Nov 2023, 22:13");
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::for_locale("id-ID")), "14 Nov 2023, 22:13");
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::for_locale("en-GB")), "14 Nov 2023, 22:13");
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::for_locale("ja-JP")), "2023-11-14 22:13");
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::for_locale("en-US")), "Nov 14, 2023, 10:13 PM");
+    // A 12-hour region with day-first order keeps both.
+    assert_eq!(long_datetime_styled_in(AT, &zone(0), DateStyle::for_locale("es-MX")), "14 Nov 2023, 10:13 PM");
+    assert_eq!(DateStyle::for_locale(""), DateStyle::EN_US, "an unknown locale keeps the en-US form");
+    assert_eq!(DateStyle::for_locale("sr-Latn-RS"), DateStyle::for_locale("sr-RS"), "a script tag is skipped");
 }

@@ -449,29 +449,18 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
     let refresh = ui::base::panel_styles::panel_icon_button(t, glyph("RefreshCw"), "Refresh history")
         .key("git-history-refresh")
         .on_press(move |s: &mut State| s.refresh_log(&refresh_cwd));
-    // `HistoryToolbar`'s details toggle: React's `PanelRight`, `aria-pressed` while the pane
-    // shows, and "Hide details (Esc)" on hover.
+    // `HistoryToolbar`'s details toggle: React's `PANEL_ICON_BUTTON_CLASS` with
+    // `text-foreground` while the pane shows, `aria-pressed` and "Hide details (Esc)" on hover.
     let open = !s.history_filters(cwd).detail_hidden;
     let toggle_cwd = cwd.to_owned();
-    let details = row()
+    let details = ui::base::panel_styles::panel_icon_toggle(t, glyph("PanelRight"), if open { "Hide details" } else { "Show details" }, open)
         .key("git-history-details")
-        .role("button")
-        .label(if open { "Hide details" } else { "Show details" })
         .checked(open)
-        .w(28.0)
-        .h(28.0)
-        .center()
-        .radius(6.0)
-        .fill(if open { c.row_hover } else { Color::TRANSPARENT })
-        .hover(c.foreground.alpha(0.03))
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
         .help(if open { "Hide details (Esc)" } else { "Show details" })
         .on_press(move |s: &mut State| {
             let filters = s.history.filters.entry(toggle_cwd.clone()).or_default();
             filters.detail_hidden = !filters.detail_hidden;
-        })
-        .child(icon(glyph("PanelRight"), 14.0).color(if open { c.foreground } else { c.muted_foreground }).a11y_hidden());
+        });
     row()
         .w_full()
         .h(44.0)

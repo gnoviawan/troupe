@@ -137,3 +137,51 @@ fn a_host_message_over_16_mib_reaches_the_machine() {
     client.join().unwrap();
     assert_eq!(received, payload.len());
 }
+
+/// Two plain requests in a row share one keep-alive socket, as React's `fetch` does: that is
+/// what a git-panel refresh chain (status, commit context, diff stat) saves.
+#[test]
+fn two_http_requests_reuse_the_pooled_connection() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    use crate::http::Method;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/health", listener.local_addr().unwrap().port());
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("the first connection");
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        for _ in 0..2 {
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    return false;
+                }
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            if content_length > 0 {
+                let mut body = vec![0_u8; content_length];
+                reader.read_exact(&mut body).unwrap();
+            }
+            stream
+                .try_clone()
+                .unwrap()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+        }
+        // A third request would have to open a second socket; the pool keeps this one instead.
+        listener.set_nonblocking(true).unwrap();
+        listener.accept().is_err()
+    });
+
+    assert_eq!(super::http_send_raw(&url, Method::Get, &[], None).map(|(status, body)| (status, body.len())), Ok((200, 2)));
+    assert_eq!(super::http_send_raw(&url, Method::Get, &[], None).map(|(status, body)| (status, body.len())), Ok((200, 2)));
+    assert!(server.join().unwrap(), "both requests came over one connection");
+}

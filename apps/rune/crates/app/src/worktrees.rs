@@ -45,6 +45,8 @@ pub enum WorktreeFetch {
     Remove { project: String, path: String },
     /// `/worktree/create-symlinks` after the switcher's create (non-blocking).
     SwitcherSymlinks,
+    /// `/worktree/create-symlinks` for a worktree the reconciler listed (best-effort).
+    ReconcilerSymlinks,
     /// `/worktree/resolve-base-branch` for a GitHub Start working's new worktree.
     HandoffBase,
 }
@@ -448,6 +450,12 @@ impl State {
             WorktreeFetch::Include { progress } => self.launch_include_copied(&progress, result),
             WorktreeFetch::Remove { project, path } => self.launch_worktree_removed(&project, &path, result),
             WorktreeFetch::SwitcherSymlinks => self.switcher_symlinked(result),
+            WorktreeFetch::ReconcilerSymlinks => {
+                // Best-effort, as the React reconciler's `ensureSymlinks` calls are.
+                if let Err(e) = &result {
+                    log::debug!("[worktree-reconciler] symlink setup failed code={}", error_code(e));
+                }
+            }
             WorktreeFetch::HandoffBase => self.github_handoff_base(result),
         }
     }
@@ -626,6 +634,29 @@ impl State {
             self.update_client(project, ClientFields { worktrees: Some(merged), ..ClientFields::default() });
         }
         self.settle_pending_pick(project);
+        self.reconciler_symlinks(project, root);
+    }
+
+    /// `useWorktreeReconciler`'s `ensureSymlinks`: a worktree made outside Troupe (`git worktree
+    /// add`) gets the project's `symlinkDirs` on the next reconcile. Best-effort, as in React.
+    fn reconciler_symlinks(&mut self, project: &str, root: &str) {
+        let Some(p) = self.project_by_id(project) else {
+            return;
+        };
+        let dirs = p.client.symlink_dirs.clone().unwrap_or_default();
+        if p.client.is_git_repo != Some(true) || dirs.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = p.client.worktrees.clone().unwrap_or_default().into_iter().map(|w| w.path).collect();
+        for path in paths {
+            let request = HttpRequest {
+                method: Method::Post,
+                path: "/worktree/create-symlinks".into(),
+                body: Some(json!({ "projectPath": root, "worktreePath": path, "symlinkDirs": dirs.clone() })),
+                command_id: None,
+            };
+            self.worktree_request(request, WorktreeFetch::ReconcilerSymlinks);
+        }
     }
 
     fn update_client(&mut self, project: &str, client: ClientFields) {

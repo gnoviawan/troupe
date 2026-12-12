@@ -278,6 +278,55 @@ fn a_toast_can_stay_longer_or_shorter_than_the_default() {
 }
 
 #[test]
+fn a_hovered_stack_keeps_the_time_its_toasts_had_left() {
+    let mut toasts = Toasts::default();
+    toasts.push(0.0, ToastKind::Message, "Saved", None);
+    toasts.hold(Hold::Pointer, true, 1.0);
+    assert!(toasts.paused());
+    assert_eq!(toasts.next_expiry(), None, "no clock is due while the pointer rests on the stack");
+    assert!(!toasts.expire(30.0), "a toast does not leave under the pointer");
+    assert_eq!(toasts.visible().len(), 1);
+    toasts.hold(Hold::Pointer, false, 30.0);
+    assert!(!toasts.paused());
+    assert_eq!(toasts.visible()[0].until, Some(33.0), "3 of its 4 seconds were left at 1.0");
+    assert!(!toasts.expire(32.9));
+    assert!(toasts.expire(33.1));
+    assert!(toasts.visible().is_empty());
+}
+
+#[test]
+fn a_hidden_page_holds_the_stack_and_showing_it_releases_it() {
+    let mut toasts = Toasts::default();
+    let id = toasts.push(0.0, ToastKind::Message, "Saved", None);
+    toasts.hold(Hold::Hidden, true, 2.0);
+    assert!(!toasts.expire(60.0));
+    assert_eq!(toasts.next_expiry(), None);
+    // A toast raised while the page is away starts once it shows, with its whole time.
+    let fresh = toasts.push(30.0, ToastKind::Message, "Pushed in the background", None);
+    assert_eq!(toasts.visible().iter().find(|t| t.id == fresh).and_then(|t| t.until), None);
+    toasts.hold(Hold::Hidden, false, 60.0);
+    let until = |id: u64| toasts.visible().iter().find(|t| t.id == id).and_then(|t| t.until);
+    assert_eq!(until(id), Some(62.0), "the first toast had 2 seconds left at 2.0");
+    assert_eq!(until(fresh), Some(64.0), "the background toast gets its full four seconds on show");
+    assert!(toasts.expire(62.1));
+    assert!(!toasts.expire(63.9));
+    assert!(toasts.expire(64.1));
+}
+
+#[test]
+fn one_reason_releasing_leaves_the_toasts_held_by_the_other() {
+    let mut toasts = Toasts::default();
+    toasts.push(0.0, ToastKind::Message, "Saved", None);
+    toasts.hold(Hold::Pointer, true, 1.0);
+    toasts.hold(Hold::Hidden, true, 2.0);
+    toasts.hold(Hold::Pointer, false, 3.0);
+    assert!(toasts.paused(), "the hidden page still holds it");
+    assert!(!toasts.expire(20.0));
+    toasts.hold(Hold::Hidden, false, 20.0);
+    assert_eq!(toasts.visible()[0].until, Some(23.0), "held from 1.0 to 20.0");
+}
+
+#[test]
 fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_single_line() {
     const LONG: &str = "Use the incremental workspace-scoped migration pipeline with automatic rollback checkpoints and narrow viewport checks";
 

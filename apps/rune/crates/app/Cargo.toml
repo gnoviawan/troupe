@@ -31,6 +31,8 @@ troupe-canvas = { path = "../canvas" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The IANA zone name automation suggestion matches send (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
 iana-time-zone = "0.1"
+# The system locale a native date reads its order and clock from (the web reads the browser's).
+sys-locale = "0.3"
 
 [dev-dependencies]
 

@@ -166,6 +166,11 @@ pub fn panel_field_h(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: boo
 /// A quiet icon button: a muted glyph and a faint foreground wash on hover. Size stays at the
 /// call site ([`panel_icon_button`] is the 28 px one).
 pub fn quiet_icon_button(t: &Tokens, glyph: &'static Icon, label: impl Into<String>, side: f32, glyph_size: f32) -> El {
+    quiet_icon_button_inked(t, glyph, label, side, glyph_size, t.colors.muted_foreground)
+}
+
+/// [`quiet_icon_button`] with its glyph inked `ink` at rest; the hover group still brightens it.
+fn quiet_icon_button_inked(t: &Tokens, glyph: &'static Icon, label: impl Into<String>, side: f32, glyph_size: f32, ink: rune::Color) -> El {
     let c = &t.colors;
     row()
         .role("button")
@@ -178,12 +183,19 @@ pub fn quiet_icon_button(t: &Tokens, glyph: &'static Icon, label: impl Into<Stri
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(icon(glyph, glyph_size).color(c.muted_foreground).group_color(c.foreground))
+        .child(icon(glyph, glyph_size).color(ink).group_color(c.foreground))
 }
 
 /// The 28 px panel-header icon button with a 14 px glyph.
 pub fn panel_icon_button(t: &Tokens, glyph: &'static Icon, label: impl Into<String>) -> El {
     quiet_icon_button(t, glyph, label, 28.0, 14.0)
+}
+
+/// [`panel_icon_button`] as a toggle: while `on`, the glyph reads `foreground` like React's
+/// `text-foreground` on a pressed panel button; the button itself keeps the quiet look (no fill).
+pub fn panel_icon_toggle(t: &Tokens, glyph: &'static Icon, label: impl Into<String>, on: bool) -> El {
+    let ink = if on { t.colors.foreground } else { t.colors.muted_foreground };
+    quiet_icon_button_inked(t, glyph, label, 28.0, 14.0, ink)
 }
 
 /// The 40 px panel header: a `.label-section` title at the start, `actions` at the end.
