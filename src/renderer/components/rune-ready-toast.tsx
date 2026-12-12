@@ -200,7 +200,11 @@ export function useRuneReadyToast(): void {
             // Replace the spinner in place: a dismiss first would mark this id
             // for removal and take the error down with it.
             toast.error('Could not get Rune ready. Troupe tries again next start.', {
-              id: RUNE_READY_TOAST_ID
+              id: RUNE_READY_TOAST_ID,
+              // Sonner merges into the spinner's options: clear its progress
+              // text and its endless duration.
+              description: undefined,
+              duration: 8000
             })
           } else {
             toast.dismiss(RUNE_READY_TOAST_ID)
