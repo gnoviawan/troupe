@@ -224,6 +224,7 @@ log = "0.4"
 # Remote terminal server (embedded Axum HTTP + WebSocket)
 # Reuses the existing tokio + hyper 1.x + tower stack already in the dep tree.
 axum = { version = "0.8", features = ["ws"] }
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip"] }
 
 # Cryptographic random generation for auth tokens
@@ -292,7 +293,6 @@ webpki-roots = "1"
 
 [dev-dependencies]
 tauri = { version = "2.12.3", features = ["test"] }
-tower = { version = "0.5", features = ["util"] }
 # Swap/rollback file tests in `server_update` use a temp dir so they never
 # touch the real binary path.
 tempfile = "3"

@@ -12,6 +12,9 @@
 //! `UNAUTHORIZED`, and a new Connect session lifts the back-off. A later `E2EE_ONLY` refusal of
 //! any request still settles the route as refused, and the relay is asked again after
 //! `REFUSED_TTL_MS` so E2EE-only turned off is honored too.
+//!
+//! A workspace request kept off the relay is not lost: `host_socket_http` sends it through
+//! the end-to-end encrypted `/ws` link (`http.invoke`) when the link is live.
 
 use client::http::{HttpError, HttpRequest};
 use serde_json::Value;
@@ -377,6 +380,10 @@ pub(crate) trait GatedHost {
     fn send_web_image(&mut self, url: String);
     fn push_refused(&mut self, tag: Fetch, refusal: HttpError);
     fn push_media_refused(&mut self, path: String, refusal: HttpError);
+    /// The bridged calls of a live `/ws` link, `None` without one (`host_socket_http`).
+    fn socket_http(&mut self) -> Option<&mut crate::host_socket_http::SocketHttp>;
+    /// Send one `http.invoke` call on the `/ws` link.
+    fn send_socket_call(&mut self, call: client::CallId, payload: Value);
 }
 
 /// Send, hold or refuse one request.
@@ -387,6 +394,10 @@ pub(crate) fn admit<H: GatedHost>(host: &mut H, held: Held) {
         Admit::Send(Held::Media(path)) => host.send_media(path),
         Admit::Send(Held::WebImage(url)) => host.send_web_image(url),
         Admit::Refuse(held, refusal) => {
+            // A workspace request goes through the end-to-end encrypted `/ws` link instead.
+            let Some(held) = crate::host_socket_http::bridge(host, held) else {
+                return;
+            };
             log::warn!("[app] kept workspace HTTP off the relay: {refusal}");
             match held {
                 Held::Request(_, tag) | Held::Stream(_, tag) => host.push_refused(tag, refusal),

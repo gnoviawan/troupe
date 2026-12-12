@@ -172,6 +172,11 @@ pub struct ConnectionRuntime {
     /// (a later `HostIdentity::reset` keeps `old.id`, so a cached value stays
     /// valid across resets).
     remote_host_id: Arc<OnceLock<String>>,
+    /// The router this host serves, for `http.invoke` to replay a workspace
+    /// request through in-process. Installed after the router is built and
+    /// cleared when the host stops (the router holds this runtime, so a kept
+    /// handle would keep both alive).
+    http_bridge: Arc<parking_lot::RwLock<Option<axum::Router>>>,
 }
 
 impl ConnectionRuntime {
@@ -192,7 +197,28 @@ impl ConnectionRuntime {
             remote_auth: Arc::new(OnceLock::new()),
             cloudflared_tunnel_active: Arc::new(AtomicBool::new(false)),
             remote_host_id: Arc::new(OnceLock::new()),
+            http_bridge: Arc::new(parking_lot::RwLock::new(None)),
         }
+    }
+
+    /// Install the router `http.invoke` replays requests through.
+    pub fn install_http_bridge(&self, router: axum::Router) {
+        *self.http_bridge.write() = Some(router);
+    }
+
+    /// Drop the installed router (host stop).
+    pub fn clear_http_bridge(&self) {
+        self.http_bridge.write().take();
+    }
+
+    /// The router to replay an `http.invoke` request through, while the host
+    /// serves one.
+    #[must_use]
+    pub fn http_bridge(&self) -> Option<axum::Router> {
+        if self.shutdown.is_stopping() {
+            return None;
+        }
+        self.http_bridge.read().clone()
     }
 
     #[must_use]

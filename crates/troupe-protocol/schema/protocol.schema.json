@@ -1153,6 +1153,58 @@
       "enum": ["server", "live_only"],
       "type": "string"
     },
+    "HttpInvokeReply": {
+      "description": "The `http.invoke` reply payload: the route's own response.",
+      "properties": {
+        "bodyB64": {
+          "default": "",
+          "description": "The body, standard base64 (empty for no body).",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Lower-case header names from [`HTTP_INVOKE_RESPONSE_HEADERS`].",
+          "type": "object"
+        },
+        "status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["status", "headers", "bodyB64"],
+      "type": "object"
+    },
+    "HttpInvokeRequest": {
+      "description": "The `http.invoke` request payload.",
+      "properties": {
+        "bodyB64": {
+          "description": "The body, standard base64. Absent or empty: no body.",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Lower-case header names; only [`HTTP_INVOKE_REQUEST_HEADERS`] are used.",
+          "type": "object"
+        },
+        "method": {
+          "description": "`GET`, `HEAD`, `POST`, `PUT` or `DELETE`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path and query, e.g. `/fs/read?path=%2Ftmp%2Fa.txt`.",
+          "type": "string"
+        }
+      },
+      "required": ["method", "path"],
+      "type": "object"
+    },
     "McpCapabilities": {
       "additionalProperties": true,
       "description": "MCP transports the agent accepts.",
@@ -3304,7 +3356,8 @@
         "connect.unlink",
         "connect.settings",
         "connect.github_repos",
-        "projects.ensure_repo"
+        "projects.ensure_repo",
+        "http.invoke"
       ],
       "type": "string"
     },

@@ -65,6 +65,7 @@ import {
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 import { authHeader } from '../web-auth-token'
+import { invokeOverSocket } from './http-bridge'
 
 /**
  * Base URL for the web server. In web/remote mode returns the active saved
@@ -401,14 +402,37 @@ export function isSecureOrLoopbackUrl(raw: string): boolean {
   }
 }
 
-/** Learn E2EE-only from a real request the edge refused, so later ones stay local. */
-async function noteE2eeOnlyRefusal(remote: ActiveRemoteRouteState, res: Response): Promise<void> {
-  if (res.status !== 403 || remote.route.kind !== 'relay') return
+/**
+ * Learn E2EE-only from a real request the edge refused, so later ones stay
+ * off plaintext. `true` when `res` is that refusal (the host never saw it).
+ */
+async function noteE2eeOnlyRefusal(
+  remote: ActiveRemoteRouteState,
+  res: Response
+): Promise<boolean> {
+  if (res.status !== 403 || remote.route.kind !== 'relay') return false
   const body = (await res
     .clone()
     .json()
     .catch(() => null)) as { code?: unknown } | null
-  if (body?.code === E2EE_ONLY_CODE) setActiveRelayPlaintextHttp(remote.endpointBase, 'refused')
+  if (body?.code !== E2EE_ONLY_CODE) return false
+  setActiveRelayPlaintextHttp(remote.endpointBase, 'refused')
+  return true
+}
+
+/**
+ * Send a relay request through the encrypted `/ws` socket (`http.invoke`)
+ * instead of plaintext HTTP. `null` when this connection cannot carry it.
+ */
+async function invokeOverRelaySocket(
+  remote: ActiveRemoteRouteState,
+  path: string,
+  buildInit: (headers: Record<string, string> | undefined) => RequestInit,
+  signal?: AbortSignal | null
+): Promise<Response | null> {
+  const res = await invokeOverSocket(path, buildInit(undefined), signal, e2eeOnlyResponse)
+  if (res) await noteDeviceTrustRefusal(remote, res, 'remote-http-socket')
+  return res
 }
 
 /**
@@ -438,15 +462,25 @@ export async function fetchServerWithAuth(
     return deviceFetch(`${base}${path}`, buildInit, signal)
   }
   const admission = await relayPlaintextAdmission(remote, signal)
-  if (admission === 'refused') return e2eeOnlyResponse()
-  if (admission === 'unknown') {
+  if (admission !== 'allowed') {
+    // Plaintext is refused (E2EE-only) or not confirmed: workspace requests
+    // ride the end-to-end encrypted socket instead, never plaintext HTTP.
+    if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    const viaSocket = await invokeOverRelaySocket(remote, path, buildInit, signal)
+    if (viaSocket) return viaSocket
+    if (admission === 'refused') return e2eeOnlyResponse()
     return relayProbeFailure(remote.endpointBase) === 'unauthorized'
       ? relayUnauthorizedResponse()
       : relayAdmissionUnknownResponse()
   }
   if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
   let res = await fetch(`${base}${path}`, buildInit(currentHttpAuthHeaders()))
-  await noteE2eeOnlyRefusal(remote, res)
+  if (await noteE2eeOnlyRefusal(remote, res)) {
+    // E2EE-only was turned on since the last check; the edge refused this
+    // request before the host saw it, so it is safe to send once over the socket.
+    if (!isActiveRemoteRoute(remote)) return routeChangedResponse()
+    return (await invokeOverRelaySocket(remote, path, buildInit, signal)) ?? res
+  }
   if (await noteDeviceTrustRefusal(remote, res, 'remote-http')) return res
   if (res.status === 401) {
     if (!isActiveRemoteRoute(remote)) return routeChangedResponse()

@@ -33,7 +33,7 @@ pub type Streamed = (Fetch, Value);
 /// A media file's path and its raw bytes (`GET /fs/raw`).
 pub type MediaFetched = (String, Result<Vec<u8>, HttpError>);
 
-fn raw_path(path: &str) -> String {
+pub(crate) fn raw_path(path: &str) -> String {
     format!("/fs/raw?path={}", ui::composer::encode_query(path))
 }
 
@@ -113,6 +113,9 @@ mod imp {
         plaintext: crate::host_plaintext::PlaintextGate,
         /// The Connect edge header every HTTP request on a relay route carries (`relay_auth`).
         relay_auth: Option<crate::relay_auth::HeaderPair>,
+        /// Workspace requests sent through the `/ws` link instead of the relay
+        /// (`host_socket_http`).
+        socket: crate::host_socket_http::SocketHttp,
     }
 
     impl Host {
@@ -230,6 +233,7 @@ mod imp {
                 live: true,
                 plaintext: Default::default(),
                 relay_auth: None,
+                socket: Default::default(),
             }
         }
 
@@ -259,6 +263,7 @@ mod imp {
                 live: false,
                 plaintext: Default::default(),
                 relay_auth: None,
+                socket: Default::default(),
             }
         }
 
@@ -368,7 +373,19 @@ mod imp {
         }
 
         pub fn drain(&mut self, _now: f64) -> Vec<ws::Output> {
-            self.outputs.try_iter().collect()
+            let outputs = self.outputs.try_iter().collect();
+            // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
+            let (outputs, replies) = self.socket.intercept(outputs);
+            for frame in replies.streamed {
+                let _ = self.streamed.0.send(frame);
+            }
+            for fetched in replies.fetched {
+                let _ = self.fetched.0.send(fetched);
+            }
+            for media in replies.media {
+                let _ = self.media.0.send(media);
+            }
+            outputs
         }
     }
 
@@ -498,6 +515,17 @@ mod imp {
             let _ = self.media.0.send((path, Err(refusal)));
             (self.wake)();
         }
+        fn socket_http(&mut self) -> Option<&mut crate::host_socket_http::SocketHttp> {
+            if self.live { Some(&mut self.socket) } else { None }
+        }
+        fn send_socket_call(&mut self, call: client::CallId, payload: Value) {
+            self.send(ws::Command::Call {
+                call,
+                kind: troupe_protocol::ws::WsRequestType::HttpInvoke,
+                payload,
+                ledgered: false,
+            });
+        }
     }
 
     impl Drop for Host {
@@ -537,6 +565,9 @@ mod imp {
         plaintext: crate::host_plaintext::PlaintextGate,
         /// The Connect edge header every HTTP request on a relay route carries (`relay_auth`).
         relay_auth: Option<crate::relay_auth::HeaderPair>,
+        /// Workspace requests sent through the `/ws` link instead of the relay
+        /// (`host_socket_http`).
+        socket: crate::host_socket_http::SocketHttp,
     }
 
     impl Host {
@@ -600,6 +631,7 @@ mod imp {
                 streamed: Rc::default(),
                 plaintext: Default::default(),
                 relay_auth: None,
+                socket: Default::default(),
             }
         }
 
@@ -677,6 +709,11 @@ mod imp {
             }
             outputs.extend(self.driver.pump(None, now));
             self.arm(now);
+            // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
+            let (outputs, replies) = self.socket.intercept(outputs);
+            self.fetched.borrow_mut().extend(replies.fetched);
+            self.media.borrow_mut().extend(replies.media);
+            self.streamed.borrow_mut().extend(replies.streamed);
             outputs
         }
 
@@ -758,6 +795,17 @@ mod imp {
         fn push_media_refused(&mut self, path: String, refusal: HttpError) {
             self.media.borrow_mut().push((path, Err(refusal)));
             (self.wake)();
+        }
+        fn socket_http(&mut self) -> Option<&mut crate::host_socket_http::SocketHttp> {
+            Some(&mut self.socket)
+        }
+        fn send_socket_call(&mut self, call: client::CallId, payload: Value) {
+            self.send(ws::Command::Call {
+                call,
+                kind: troupe_protocol::ws::WsRequestType::HttpInvoke,
+                payload,
+                ledgered: false,
+            });
         }
     }
 }

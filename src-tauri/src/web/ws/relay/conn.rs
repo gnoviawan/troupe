@@ -325,8 +325,17 @@ pub(in crate::web::ws) async fn dispatch_connection_text(
     let key = entity_key(&request);
     let id = request.id.clone();
     let job_env = env.clone();
+    // `http.invoke` replays as this connection's peer, which only the read
+    // loop's `ConnState` knows.
+    let bridge_peer = (request.type_ == "http.invoke").then(|| conn.access.bridge_peer());
     let submitted = exec.submit(key, async move {
-        run_request(request, job_env).await;
+        match bridge_peer {
+            Some((peer, proxied)) => {
+                let reply = super::super::handle_http_invoke(request.id, &request.payload, &job_env, peer, proxied).await;
+                job_env.out_tx.reply(reply).await;
+            }
+            None => run_request(request, job_env).await,
+        }
     });
     if submitted.is_err() {
         warn!(
