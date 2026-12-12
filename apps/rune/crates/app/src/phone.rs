@@ -7,7 +7,7 @@
 use ui::overlay::FieldMenu as _;
 use model::chats::Chat;
 use model::phone_shell::{self, Isolation};
-use rune::{El, TextEdit, col, el, icon, row, text, text_input};
+use rune::{Drag, El, Phase, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
@@ -28,6 +28,8 @@ pub const RECENTS: &str = "phone-recents";
 #[derive(Default)]
 pub struct PhoneUi {
     pub drag: SheetDrag,
+    /// The open drawer's leftward swipe-to-dismiss gesture (`useDrawerSwipeDismiss`).
+    pub swipe: DrawerSwipe,
     /// The drawer's chat search.
     pub query: TextEdit,
     /// The chat a recents sheet acts on.
@@ -341,6 +343,106 @@ fn git_history_button(t: &'static Tokens, path: Option<&str>) -> El {
 /// them in the overlay layer, above the sheet.
 pub(crate) fn toasts_in_drawer(s: &State) -> bool {
     s.overlays.top() == Some(DRAWER)
+}
+
+/// Pointer travel before a press becomes a drawer swipe, so a tap on a row stays a tap.
+pub const DRAWER_SWIPE_SLOP: f32 = 8.0;
+/// A leftward flick this fast (150 pt/s, the 0.15 px/ms of React's hook) dismisses the drawer
+/// even when it did not travel past the distance threshold.
+pub const DRAWER_DISMISS_VELOCITY: f32 = 150.0;
+
+/// A leftward swipe on the open phone drawer (`useDrawerSwipeDismiss`): locks to the horizontal
+/// axis only when it dominates the vertical (so the lists still scroll), tracks the finger 1:1
+/// leftward with a rightward pull rubber-banded, and dismisses on release past
+/// min(80 pt, 20 % of the drawer) or with a leftward flick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DrawerSwipe {
+    /// Leftward offset while the drawer follows the finger.
+    x: f32,
+    dragging: bool,
+    /// The gesture locked to the vertical axis (or pulled right from rest): it is not ours.
+    abandoned: bool,
+    /// The drawer's width when the gesture locked, for the distance threshold.
+    width: f32,
+}
+
+/// What a swipe step asks the drawer to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawerSwipeRelease {
+    /// Keep tracking, or nothing happened (a tap).
+    None,
+    /// The drawer springs back home.
+    Settle,
+    /// The drawer closes.
+    Close,
+}
+
+impl DrawerSwipe {
+    /// The offset to draw the open drawer at: it follows the finger only while dragging.
+    pub fn offset(&self) -> f32 {
+        if self.dragging { self.x } else { 0.0 }
+    }
+
+    /// Feeds one phase of the gesture. `velocity` is the pointer's, in points per second.
+    pub fn step(
+        &mut self,
+        phase: Phase,
+        dx: f32,
+        dy: f32,
+        velocity: [f32; 2],
+        width: f32,
+        cancelled: bool,
+    ) -> DrawerSwipeRelease {
+        match phase {
+            Phase::Down => {
+                *self = DrawerSwipe::default();
+                DrawerSwipeRelease::None
+            }
+            Phase::Move => {
+                if self.abandoned {
+                    return DrawerSwipeRelease::None;
+                }
+                if !self.dragging {
+                    if dx.hypot(dy) < DRAWER_SWIPE_SLOP {
+                        return DrawerSwipeRelease::None;
+                    }
+                    // A vertical move belongs to the list, and pulling right at rest belongs
+                    // to nothing (React only rubber-bands a rightward pull mid-settle).
+                    if dy.abs() >= dx.abs() || dx >= 0.0 {
+                        self.abandoned = true;
+                        return DrawerSwipeRelease::None;
+                    }
+                    self.dragging = true;
+                    self.width = width;
+                }
+                self.x = if dx <= 0.0 { dx } else { dx * 0.2 };
+                DrawerSwipeRelease::None
+            }
+            Phase::Up => {
+                let was = std::mem::take(self);
+                if !was.dragging {
+                    return DrawerSwipeRelease::None;
+                }
+                let threshold = 80.0_f32.min(was.width * 0.2);
+                let close = !cancelled
+                    && (was.x < -threshold
+                        || (velocity[0] < -DRAWER_DISMISS_VELOCITY && was.x < 0.0));
+                if close { DrawerSwipeRelease::Close } else { DrawerSwipeRelease::Settle }
+            }
+        }
+    }
+}
+
+/// One drag phase of the drawer's swipe, wired to its state and closing it on release.
+fn drawer_swipe(s: &mut State, d: &mut Drag, tx: &mut Tx) {
+    match s.phone.swipe.step(d.phase, d.dx, d.dy, d.velocity(), d.w, d.cancelled()) {
+        DrawerSwipeRelease::Close => {
+            log::info!("[phone] drawer swipe closed it");
+            s.close(DRAWER);
+        }
+        DrawerSwipeRelease::Settle => tx.animated(),
+        DrawerSwipeRelease::None => {}
+    }
 }
 
 /// The full-screen drawer.
@@ -691,6 +793,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .role("dialog")
         .label("Navigation")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .offset(s.phone.swipe.offset(), 0.0)
         .fill(c.background)
         .child(head)
         .child(host_row)
@@ -713,6 +816,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .child(footer)
         .children(toasts_in_drawer(s).then(|| crate::view::toaster_el(s, t)))
         .modal_surface(true, |s: &mut State| s.close(DRAWER))
+        .on_drag(drawer_swipe)
 }
 
 /// A sheet's rows, flush (the sheet body spaces its children 8 px apart).
@@ -1072,3 +1176,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
         )
         .build(t, window, layer);
 }
+
+#[cfg(test)]
+#[path = "phone_tests.rs"]
+mod tests;

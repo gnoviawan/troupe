@@ -408,12 +408,14 @@ impl State {
         let policy = self.device_trust_policy();
         let before = self.device_trust.pairing.resolve_access(can_full, policy);
         self.device_trust.pairing.requested_access = access;
+        // React's access selector clears the "Copied" indicator on every pick, even the one
+        // already in effect (`ServerQrPanel`'s `onValueChange`).
+        self.device_trust.copied_until = None;
         let changed = self.device_trust.pairing.resolve_access(can_full, policy) != before;
         if !changed {
             return;
         }
         self.device_trust.qr = None;
-        self.device_trust.copied_until = None;
         if self.device_trust.pairing_open {
             self.start_device_pairing();
         }

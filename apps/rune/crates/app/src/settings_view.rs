@@ -4,7 +4,7 @@
 //! narrow layout: a title bar with Close and a scrolling strip of pages over the page. The
 //! page bodies are `settings_pages`.
 
-use rune::{El, TextEdit, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::pages::{self, APP_PAGES, Owner, PROJECT_PAGES, Page};
@@ -280,6 +280,34 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
     r
 }
 
+/// A page row in the rail or the phone's strip. Arrow keys move focus between pages,
+/// wrapping at either end, and never change the page: React's `handleCategoryKeyDown` moves
+/// focus only (`SettingsLayout.tsx:280-291`).
+fn rail_page_row(t: &Tokens, w: Window, id: &'static str, label: &str, glyph_name: &str, active: bool) -> El {
+    rail_item(t, format!("page-{id}"), label, glyph_name, active)
+        .on_key(move |_s: &mut State, key: &KeyEvent, tx: &mut Tx| rail_key(w, id, key, tx))
+}
+
+fn rail_key(w: Window, id: &'static str, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let forward = matches!(key.key, Key::Down | Key::Right);
+    let back = matches!(key.key, Key::Up | Key::Left);
+    if !forward && !back {
+        return false;
+    }
+    let pages = w.pages();
+    let Some(index) = pages.iter().position(|page| page.id == id) else {
+        return false;
+    };
+    let len = pages.len();
+    let next = if forward {
+        (index + 1) % len
+    } else {
+        (index + len - 1) % len
+    };
+    tx.focus(format!("page-{}", pages[next].id), false);
+    true
+}
+
 fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
     let c = &t.colors;
     let active = s.window_page(w).id;
@@ -313,7 +341,9 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         }
         let id = page.id;
         nav = nav.child(
-            rail_row(t, format!("page-{id}"), page.label, page.icon, id == active).on_press(move |s: &mut State| s.pick_page(w, id)),
+            rail_page_row(t, w, id, page.label, page.icon, id == active)
+                .w_full()
+                .on_press(move |s: &mut State| s.pick_page(w, id)),
         );
     }
     let search = crate::settings_search::field(s, t, false);
@@ -371,7 +401,7 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
     for page in w.pages().iter().filter(|_| !searching) {
         let id = page.id;
         strip = strip.child(
-            rail_item(t, format!("page-{id}"), page.label, page.icon, id == active)
+            rail_page_row(t, w, id, page.label, page.icon, id == active)
                 .h(44.0)
                 .on_press(move |s: &mut State| s.pick_page(w, id)),
         );
