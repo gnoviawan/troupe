@@ -1,6 +1,6 @@
 //! The way back from the Rune web client to the classic one. The server keeps the choice in a
-//! per-device cookie: `/?ui=react` clears it and lands in the classic client, so nothing here
-//! writes the synced app settings, and a broken Rune on one device never moves another.
+//! per-device cookie: `/?ui=react` keeps this device on the classic client for a year, so nothing
+//! here writes the synced app settings, and a broken Rune on one device never moves another.
 
 use rune::El;
 use theme::Tokens;
@@ -9,7 +9,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 
-/// Where the switch goes: the server clears the cookie and serves the classic client.
+/// Where the switch goes: the server remembers the classic choice and serves the classic client.
 pub(crate) const CLASSIC_URL: &str = "/?ui=react";
 /// The palette row's id.
 pub(crate) const PALETTE_ID: &str = "switch-to-classic-client";

@@ -417,14 +417,14 @@ pub async fn serve(
     }
 }
 
-/// Startup record of the experimental Rune web client setting.
+/// Startup record of the Rune web client setting.
 fn log_rune_web_client(client: &assets::rune::RuneClient) {
     let dir = match client {
         assets::rune::RuneClient::Off => return,
         assets::rune::RuneClient::Embedded => {
             info!(
                 target: "termul::web::rune",
-                "experimental Rune web client served at {} from the embedded bundle",
+                "Rune web client served at {} (and at / by default) from the embedded bundle",
                 assets::rune::MOUNT
             );
             return;
@@ -434,14 +434,15 @@ fn log_rune_web_client(client: &assets::rune::RuneClient) {
     if dir.join("index.html").is_file() {
         info!(
             target: "termul::web::rune",
-            "experimental Rune web client served at {} from {}",
+            "Rune web client served at {} (and at / by default) from {}",
             assets::rune::MOUNT,
             dir.display()
         );
     } else {
         warn!(
             target: "termul::web::rune",
-            "experimental Rune web client is on but {} has no index.html; {} will answer 404",
+            "Rune web client is on but {} has no index.html; {} will answer 404 and / stays on \
+             the classic client",
             dir.display(),
             assets::rune::MOUNT
         );
