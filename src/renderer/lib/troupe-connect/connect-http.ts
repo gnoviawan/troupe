@@ -50,7 +50,10 @@ interface HostReply {
   body: string
 }
 
-function parseJson(text: string): unknown {
+function parseJson(raw: string): unknown {
+  // `Response.json()` decodes UTF-8 and drops one leading BOM; the host hands
+  // back the decoded text with the BOM kept, so drop it here the same way.
+  const text = raw.startsWith('\uFEFF') ? raw.slice(1) : raw
   if (!text) return null
   try {
     return JSON.parse(text)
@@ -88,6 +91,9 @@ async function viaHost(
     (init.timeoutMs !== undefined
       ? Math.max(1, Math.ceil(init.timeoutMs))
       : DEFAULT_HOST_TIMEOUT_MS) + HOST_TIMEOUT_GRACE_MS
+  // An already-aborted request must not reach the host, which would send it;
+  // `raceAbort` covers aborts that happen while the host request runs.
+  init.signal?.throwIfAborted()
   const result = await raceAbort(
     invokeIpc<HostReply>('connect_http_request', {
       request: {
