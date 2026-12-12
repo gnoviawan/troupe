@@ -2,10 +2,11 @@
 # app starts its own troupe-server, that server answers /health, and the window is on screen.
 # The live driver is Unix-only, so the frame is a screen capture. Linux and macOS use
 # smoke-archive.sh.
-#   pwsh scripts/rune/smoke-archive.ps1 <unpacked archive dir> <png path>
+#   pwsh scripts/rune/smoke-archive.ps1 <unpacked archive dir> <png path> [expected version]
 param(
   [Parameter(Mandatory)][string]$Dir,
-  [Parameter(Mandatory)][string]$Png
+  [Parameter(Mandatory)][string]$Png,
+  [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -15,8 +16,22 @@ $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("troupe-rune-smoke-" + [guid
 $data = Join-Path $tmp 'data'
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 
-Write-Output "VERSION: $((Get-Content -Raw (Join-Path $Dir 'VERSION')).Trim())"
-Write-Output "troupe-server --version: $(& (Join-Path $Dir 'troupe-server.exe') --version)"
+$archiveVersion = (Get-Content -Raw (Join-Path $Dir 'VERSION')).Trim()
+$serverVersionLine = (& (Join-Path $Dir 'troupe-server.exe') --version) -join ' '
+Write-Output "VERSION: $archiveVersion"
+Write-Output "troupe-server --version: $serverVersionLine"
+
+# The archive, the version it was dispatched for and the server inside it must
+# agree: a mismatch means the handoff would fetch a different Rune than this
+# archive carries (S080 C1).
+$expected = if ($Version) { $Version } else { $archiveVersion }
+if ($archiveVersion -ne $expected) {
+  throw "the archive's VERSION is $archiveVersion, expected $expected"
+}
+$serverVersion = ($serverVersionLine -split '\s+')[1]
+if ($serverVersion -ne $expected) {
+  throw "troupe-server reports $serverVersion, expected $expected"
+}
 
 $env:TROUPE_RUNE_DATA_DIR = $data
 $app = Start-Process -FilePath (Join-Path $Dir 'troupe-rune.exe') -PassThru `
