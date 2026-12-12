@@ -2778,6 +2778,10 @@ async fn remote_writes_changes_live_for_the_host_local_owner_only() {
     let parsed = body_json(refused).await;
     assert_eq!(parsed["success"], false, "{parsed}");
     assert_eq!(parsed["code"], "FORBIDDEN");
+    assert_eq!(
+        parsed["error"], "changing Allow full control requires the host-local desktop client",
+        "the refusal names this route, not the public tunnel: {parsed}"
+    );
     assert!(!listeners.status().await.remote_writes);
 
     let on = app
