@@ -151,7 +151,7 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         group(
             t,
             vec![
-                sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, automations and orchestration", true)
+                sheet_row(t, "add-tools", well(t, &i::WRENCH), "Troupe tools", "Browser, canvas, computer use, automations and orchestration", true)
                     .on_press(|s: &mut State| s.overlays.open(ADD_TOOLS)),
                 sheet_row(t, "add-connectors", well(t, &i::SERVER), "Connectors", &connectors, true)
                     .on_press(|s: &mut State| s.open_sheet_connectors()),

@@ -37,6 +37,7 @@ pub struct MenuItem {
     submenu: Option<Box<Menu>>,
     select: Option<Box<dyn FnOnce(El) -> El>>,
     help: Option<String>,
+    description: Option<String>,
 }
 
 impl MenuItem {
@@ -54,7 +55,14 @@ impl MenuItem {
             submenu: None,
             select: None,
             help: None,
+            description: None,
         }
+    }
+    /// A muted second line under the label (`text-2xs text-muted-foreground`), such as what
+    /// a tool does. A reader hears it after the name.
+    pub fn description(mut self, d: impl Into<String>) -> Self {
+        self.description = Some(d.into());
+        self
     }
     /// The hover help, such as why a disabled row is off (a `title`).
     pub fn help(mut self, h: impl Into<String>) -> Self {
@@ -153,15 +161,29 @@ impl MenuItem {
                     .child(icon(tick, 14.0).color(ink).opacity(if on { 1.0 } else { 0.0 })),
             );
         }
+        // A described row tops its glyph to the label line (`self-start pt-0.5`).
+        let described = self.description.is_some();
         if let Some(leading) = self.leading {
             e = e.child(leading.key("icon").mr(8.0).a11y_hidden());
         } else if let Some(glyph) = self.icon {
-            e = e.child(icon(glyph, 14.0).key("icon").mr(8.0).color(ink).a11y_hidden());
+            let glyph = icon(glyph, 14.0).key("icon").mr(8.0).color(ink).a11y_hidden();
+            e = e.child(if described { glyph.self_start().mt(1.0) } else { glyph });
         }
         // The label is content-sized, not a zero-basis grow item, so a menu sized to its rows
         // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
         // spacer after it pushes a shortcut to the row's end (`ml-auto`).
-        e = e.child(text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).shrink().truncate());
+        let label = text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).shrink().truncate();
+        e = match self.description {
+            Some(d) => e.description(d.clone()).child(
+                col()
+                    .key("label-stack")
+                    .shrink()
+                    .min_w(0.0)
+                    .child(label)
+                    .child(text(d).key("description").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate().a11y_hidden()),
+            ),
+            None => e.child(label),
+        };
         e = e.child(el().key("label-space").grow(1.0));
         if let Some(on) = self.switch {
             let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).build(t).focusable(false);

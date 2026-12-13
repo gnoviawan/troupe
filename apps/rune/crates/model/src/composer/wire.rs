@@ -36,7 +36,7 @@ pub struct Tool {
     pub wire: &'static str,
 }
 
-pub const TOOLS: [Tool; 4] = [
+pub const TOOLS: [Tool; 5] = [
     Tool {
         id: "browser",
         label: "Browser",
@@ -48,6 +48,12 @@ pub const TOOLS: [Tool; 4] = [
         label: "Canvas",
         description: "Design on the project canvas",
         wire: "(Use the canvas tools from the troupe MCP server)",
+    },
+    Tool {
+        id: "comu",
+        label: "Computer Use",
+        description: "Operate desktop apps in the background",
+        wire: "(Use the computer use tools from the troupe MCP server)",
     },
     Tool {
         id: "automations",

@@ -1017,3 +1017,37 @@ fn the_phone_launcher_text_sits_on_the_phone_text_floor() {
         "Current checkout: 15 px regular"
     );
 }
+
+#[test]
+fn the_desktop_troupe_tools_submenu_lists_every_tool_and_a_pick_puts_its_pill() {
+    let mut rt = crate::tests::runtime_with(crate::tests::showing_alpha(), (1280.0, 800.0));
+    rt.frame(0.0);
+    let host = Host::Launcher("p-a".into());
+    rt.update_if(|s, _| {
+        let draft = s.draft_mut(&host);
+        draft.add_open = true;
+        draft.tools_open = true;
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(1.0);
+    let labels: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem")
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("composer-launcher-p-a-tools-item")))
+        .filter_map(|e| e.label)
+        .collect();
+    assert_eq!(labels, ["Browser", "Canvas", "Computer Use", "Automations", "Orchestrate"]);
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "Operate desktop apps in the background"), "each tool shows its line");
+    // The label at 0, then Browser, Canvas, Computer Use.
+    crate::tests::tap(&mut rt, "composer-launcher-p-a-tools-item3");
+    let doc = ui::composer::field::doc_of(&rt.state.draft(&host).expect("draft").edit);
+    let pills: Vec<&Pill> = doc.pills().collect();
+    assert_eq!(pills, [&Pill::Tool { id: "comu".into() }], "the pick puts a Computer Use pill");
+    assert!(
+        ui::composer::wire::replace_tools(&doc.display_text()).contains("(Use the computer use tools from the troupe MCP server)"),
+        "the agent reads the computer use request"
+    );
+}

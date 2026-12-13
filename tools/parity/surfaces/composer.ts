@@ -9,6 +9,7 @@ import {
   press,
   see,
   step,
+  txt,
   type,
   wait
 } from './dsl'
@@ -55,7 +56,12 @@ export const COMPOSER: Surface[] = [
     source: { overlay: ['components/chat/composer/ComposerAddMenu.tsx'] },
     steps: [
       DASHBOARD,
-      step('b-menu', [click(label('Add to chat'))], see('Add files or photos', 'Slash commands'))
+      step('b-menu', [click(label('Add to chat'))], see('Add files or photos', 'Slash commands')),
+      step(
+        'c-tools',
+        [click(txt('Troupe tools'))],
+        see('Computer Use', 'Operate desktop apps in the background', 'Orchestrate')
+      )
     ]
   },
   {

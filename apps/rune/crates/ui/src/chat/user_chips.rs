@@ -68,17 +68,6 @@ fn truncate(label: &str, max: usize) -> String {
     short
 }
 
-/// `TERMUL_TOOL_ICONS`.
-fn tool_glyph(id: &str) -> &'static rune::Icon {
-    match id {
-        "browser" => &i::GLOBE,
-        "canvas" => &i::CANVAS,
-        "comu" => &i::MONITOR,
-        "automations" => &i::CALENDAR_CLOCK,
-        _ => &i::BOT,
-    }
-}
-
 /// `NOTE_HUE[color].dot`, the hue the note flash and the chip's dot share.
 pub(super) fn note_hue(t: &Tokens, color: model::notes::NoteColor) -> Color {
     let c = &t.colors;
@@ -188,7 +177,7 @@ pub(super) fn inline<S>(t: &Tokens, display: &str, hooks: &Hooks<S>) -> Inline {
             }
             Pill::Tool { id } => {
                 let wire = crate::composer::wire::tool(id).map(|tool| tool.wire.to_owned());
-                (pill.label(), ChipGlyph::Icon(tool_glyph(id)), c.foreground, c.muted_foreground, None, wire, None)
+                (pill.label(), ChipGlyph::Icon(crate::composer::view::tool_icon(id)), c.foreground, c.muted_foreground, None, wire, None)
             }
             Pill::Canvas { label, ids } => {
                 let paint = ChipPaint { bg: c.primary.alpha(0.10), ring: c.primary.alpha(0.35), ring_width: 1.0 };

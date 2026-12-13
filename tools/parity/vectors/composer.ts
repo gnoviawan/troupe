@@ -305,7 +305,13 @@ export const composerCases: ComposerCase[] = [
   },
   {
     name: 'tools_alone',
-    doc: [{ tool: 'canvas' }, { text: ' then ' }, { tool: 'orchestrate' }, { tool: 'automations' }]
+    doc: [
+      { tool: 'canvas' },
+      { text: ' then ' },
+      { tool: 'comu' },
+      { tool: 'orchestrate' },
+      { tool: 'automations' }
+    ]
   },
   { name: 'image_only', doc: [{ text: '   ' }], attachments: [image] },
   {

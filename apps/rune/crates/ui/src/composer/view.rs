@@ -247,11 +247,13 @@ pub const PHONE_PLACEHOLDER: &str = "Ask anything…";
 pub const NARROW_PX: f32 = 400.0;
 
 /// A Troupe tool's glyph (`TERMUL_TOOL_ICONS`).
+/// `TERMUL_TOOL_ICONS`: a Troupe tool's glyph in the pill, the chip, the + menu and the sheet.
 pub fn tool_icon(id: &str) -> &'static rune::Icon {
     match id {
         "browser" => &i::GLOBE,
-        "canvas" => &i::PALETTE,
-        "automations" => &i::ZAP,
+        "canvas" => &i::CANVAS,
+        "comu" => &i::MONITOR,
+        "automations" => &i::CALENDAR_CLOCK,
         _ => &i::BOT,
     }
 }
@@ -431,7 +433,12 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
         .width(256.0)
         .open(spec.tools_open);
     for tool in super::wire::TOOLS {
-        tools = tools.item(MenuItem::new(tool.label).on_select_tx(pick(tool.id)));
+        tools = tools.item(
+            MenuItem::new(tool.label)
+                .icon(tool_icon(tool.id))
+                .description(tool.description)
+                .on_select_tx(pick(tool.id)),
+        );
     }
     let close = hooks.add_menu.clone();
     Menu::new(format!("{}-add-menu", spec.key))
@@ -448,6 +455,7 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
         .separator()
         .item(
             MenuItem::new("Troupe tools")
+                .icon(&i::WRENCH)
                 .disabled(spec.disabled)
                 .submenu(tools)
                 .on_select_tx(pick("tools")),
