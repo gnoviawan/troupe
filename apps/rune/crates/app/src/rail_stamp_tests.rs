@@ -155,7 +155,7 @@ fn the_clock_moves_the_stamp_only_when_an_age_label_would_change() {
 #[test]
 fn typing_in_the_composer_and_a_toast_leave_the_rail_cached() {
     let mut s = crate::tests::showing_alpha();
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
     let mut rt = runtime_with(s, (1280.0, 800.0));

@@ -417,7 +417,7 @@ impl<'a> RailIndex<'a> {
     /// [`State::chat_started_by`].
     pub(crate) fn started_by(&self, session_id: &str) -> Option<String> {
         let parent = self.entry(session_id)?.get("startedBy")?.as_str()?;
-        started_by_in(parent, |id| self.entry(id), |id| self.session.chats.get(id).copied())
+        started_by_in(parent, |id| self.entry(id), |id| self.chats.get(id).copied())
     }
 
     /// [`State::chat_live_state`].
