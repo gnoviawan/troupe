@@ -192,7 +192,7 @@ fn desktop_lists_this_computer_once_even_when_saved_as_a_remote_host() {
 #[test]
 fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
     let (mut s, _store) = seeded_state(false, "host-alpha");
-    s.sync.sent.clear();
+    s.session.sync.sent.clear();
     let mut rt = runtime_with(s, (1280.0, 800.0));
 
     tap(&mut rt, TRIGGER_KEY);
@@ -202,7 +202,7 @@ fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
     assert_eq!(rt.state.host_switcher.active_host_id, "host-beta");
     assert!(!present(&rt, "host-switcher-content"), "popover closes after switching");
 
-    let killed_any_pty = rt.state.sync.sent.iter().any(|cmd| {
+    let killed_any_pty = rt.state.session.sync.sent.iter().any(|cmd| {
         matches!(
             cmd,
             Command::Call { kind: WsRequestType::CloseSession, .. }
@@ -214,8 +214,8 @@ fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
 #[test]
 fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     let (mut s, _store) = seeded_state(false, "host-alpha");
-    s.projects.store.is_loaded = false;
-    s.status = Status::Stopped;
+    s.session.projects.store.is_loaded = false;
+    s.session.status = Status::Stopped;
     s.host_switcher
         .host_statuses
         .insert("host-alpha".into(), HostReachability::Offline);
@@ -622,8 +622,8 @@ fn mixed_content_blocked_host_shows_secure_address_guidance_and_cached_chats() {
             }],
         },
     );
-    s.projects.store.is_loaded = false;
-    s.status = Status::Stopped;
+    s.session.projects.store.is_loaded = false;
+    s.session.status = Status::Stopped;
     s.host_switcher.blocked_route_reason = Some(model::remote::MIXED_CONTENT_ROUTE_REASON.to_owned());
 
     let mut rt = runtime_with(s, (1280.0, 800.0));
@@ -653,8 +653,8 @@ fn mixed_content_blocked_host_shows_secure_address_guidance_and_cached_chats() {
 #[test]
 fn offline_reader_labels_user_and_agent_turns() {
     let (mut s, _store) = seeded_state(false, "host-alpha");
-    s.projects.store.is_loaded = false;
-    s.status = Status::Stopped;
+    s.session.projects.store.is_loaded = false;
+    s.session.status = Status::Stopped;
     s.host_switcher
         .host_statuses
         .insert("host-alpha".into(), HostReachability::Offline);

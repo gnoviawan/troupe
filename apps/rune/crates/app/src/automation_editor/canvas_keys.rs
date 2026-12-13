@@ -11,7 +11,7 @@ use crate::State;
 impl State {
     /// A key while the editor or a control in it has focus; true when it was the editor's.
     pub(crate) fn automation_editor_key(&mut self, key: &KeyEvent) -> bool {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return false;
         };
         match &key.key {

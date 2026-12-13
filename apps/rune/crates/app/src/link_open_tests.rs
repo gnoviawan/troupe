@@ -43,7 +43,7 @@ fn a_troupe_setting_opens_a_tab_on_desktop_and_the_system_browser_on_web() {
 fn a_terminal_url_follows_open_links_in_and_does_not_ask() {
     let mut system = runtime_at((1280.0, 800.0));
     system.update(|s, tx| s.open_terminal_url("https://example.com/a", tx));
-    assert!(system.state.chat.link_confirm.is_none(), "system mode does not ask");
+    assert!(system.state.session.chat.link_confirm.is_none(), "system mode does not ask");
     assert_eq!(system.take_url_requests(), vec!["https://example.com/a".to_owned()]);
 
     let mut troupe = runtime_at((1280.0, 800.0));
@@ -53,7 +53,7 @@ fn a_terminal_url_follows_open_links_in_and_does_not_ask() {
             .insert("linkOpenMode".into(), json!("troupe"));
         s.open_terminal_url("https://example.com/b", tx);
     });
-    assert!(troupe.state.chat.link_confirm.is_none(), "troupe mode does not ask");
+    assert!(troupe.state.session.chat.link_confirm.is_none(), "troupe mode does not ask");
     if crate::link_open::troupe_browser_here() {
         assert!(troupe.take_url_requests().is_empty(), "the desktop app does not open the system browser");
         let url = troupe

@@ -106,14 +106,14 @@ impl State {
     /// lands the agent starts in the composer's folder to read its models.
     fn selector_save_config(&mut self, host: &Host, config_id: String, value: Value) {
         if !value.is_object()
-            || self.composer.selector.setup_save.is_some()
+            || self.session.composer.selector.setup_save.is_some()
             || self
                 .draft(host)
                 .is_some_and(|d| d.selector.setup_save == SaveState::Saving)
         {
             return;
         }
-        let previous: Vec<Value> = self.composer.agents.iter().map(|a| a.raw.clone()).collect();
+        let previous: Vec<Value> = self.session.composer.agents.iter().map(|a| a.raw.clone()).collect();
         let mut next = previous.clone();
         match next
             .iter_mut()
@@ -124,14 +124,14 @@ impl State {
         }
         log::info!("[composer] saving an agent config so the chat can switch to it");
         self.draft_mut(host).selector.setup_save = SaveState::Saving;
-        self.composer.selector.setup_save = Some(SetupSave {
+        self.session.composer.selector.setup_save = Some(SetupSave {
             host: host.clone(),
             config_id,
             previous,
         });
         self.agents_edited(Some(Value::Array(next.clone())));
         self.write_shared(Shared::AcpAgents, Value::Array(next));
-        if self.composer.selector.setup_save.is_some() && !self.shared_read(Shared::AcpAgents) {
+        if self.session.composer.selector.setup_save.is_some() && !self.shared_read(Shared::AcpAgents) {
             self.selector_agents_saved(Err("The agent list was not read yet.".to_owned()));
         }
     }
@@ -139,7 +139,7 @@ impl State {
     /// `install` (`useAgentSwitch`): the host installs the tab's agent (`install_acp_agent`,
     /// the agent id only); one install runs at a time and the tab shows "Installing…".
     pub(crate) fn selector_install(&mut self, host: &Host, config_id: &str) {
-        if self.composer.selector.installing.is_some() {
+        if self.session.composer.selector.installing.is_some() {
             return;
         }
         let ctx = self.selector_ctx(host);
@@ -152,7 +152,7 @@ impl State {
             return;
         };
         log::info!("[composer] installing an agent from the selector");
-        self.composer.selector.installing = Some(SelectorInstall {
+        self.session.composer.selector.installing = Some(SelectorInstall {
             host: host.clone(),
             config_id: config_id.to_owned(),
             agent_id: entry.id.clone(),
@@ -174,7 +174,7 @@ impl State {
         result: Result<Option<Value>, WsError>,
     ) {
         if self
-            .composer
+            .session.composer
             .selector
             .installing
             .as_ref()
@@ -182,7 +182,7 @@ impl State {
         {
             return;
         }
-        let Some(install) = self.composer.selector.installing.take() else {
+        let Some(install) = self.session.composer.selector.installing.take() else {
             return;
         };
         let outcome = match result {
@@ -211,19 +211,19 @@ impl State {
             None,
         );
         self.refresh_acp_catalog();
-        if self.composer.drafts.contains_key(&install.host) {
+        if self.session.composer.drafts.contains_key(&install.host) {
             self.selector_save_config(&install.host, install.config_id.clone(), config);
         }
     }
 
     /// The `acp/agents` write settled.
     pub(crate) fn selector_agents_saved(&mut self, result: Result<(), String>) {
-        let Some(save) = self.composer.selector.setup_save.take() else {
+        let Some(save) = self.session.composer.selector.setup_save.take() else {
             return;
         };
         match result {
             Ok(()) => {
-                if let Some(draft) = self.composer.drafts.get_mut(&save.host) {
+                if let Some(draft) = self.session.composer.drafts.get_mut(&save.host) {
                     draft.selector.setup_save = SaveState::Idle;
                 }
                 self.selector_setup_prepare(&save.host, &save.config_id, false);
@@ -231,7 +231,7 @@ impl State {
             Err(message) => {
                 log::warn!("[composer] saving an agent config failed");
                 self.agents_edited(Some(Value::Array(save.previous)));
-                if let Some(draft) = self.composer.drafts.get_mut(&save.host) {
+                if let Some(draft) = self.session.composer.drafts.get_mut(&save.host) {
                     draft.selector.setup_save = SaveState::Failed { message };
                 }
             }
@@ -241,7 +241,7 @@ impl State {
     /// `prepare`: start the agent in the composer's folder; a retry drops the recorded failure.
     pub(crate) fn selector_setup_prepare(&mut self, host: &Host, config_id: &str, fresh: bool) {
         let cwd = self.selector_ctx(host).cwd;
-        if cwd.is_empty() || !self.composer.agents.iter().any(|a| a.id == config_id) {
+        if cwd.is_empty() || !self.session.composer.agents.iter().any(|a| a.id == config_id) {
             return;
         }
         if fresh {
@@ -265,8 +265,8 @@ impl State {
             return;
         };
         let cwd = self.selector_ctx(host).cwd;
-        let status = self.chat.acp.prepare_status(&tab.config_id, &cwd);
-        if self.composer.agents.iter().any(|a| a.id == tab.config_id)
+        let status = self.session.chat.acp.prepare_status(&tab.config_id, &cwd);
+        if self.session.composer.agents.iter().any(|a| a.id == tab.config_id)
             && !status.prepared
             && !status.preparing
             && status.error.is_none()
@@ -303,7 +303,7 @@ impl State {
             return;
         }
         let Some(config) = self
-            .composer
+            .session.composer
             .agents
             .iter()
             .find(|a| a.id == config_id)
@@ -319,7 +319,7 @@ impl State {
             body: Some(json!({ "config": config, "key": key })),
             command_id: None,
         };
-        match &mut self.host {
+        match &mut self.session.host {
             Some(link) => link.request(
                 request,
                 crate::host::Fetch::FactoryKeySave {
@@ -341,17 +341,17 @@ impl State {
         config_id: String,
         result: Result<serde_json::Value, HttpError>,
     ) {
-        if let Some(draft) = self.composer.drafts.get_mut(&host) {
+        if let Some(draft) = self.session.composer.drafts.get_mut(&host) {
             draft.factory_key_saving = false;
         }
         match result {
             Ok(_) => {
-                if let Some(draft) = self.composer.drafts.get_mut(&host) {
+                if let Some(draft) = self.session.composer.drafts.get_mut(&host) {
                     draft.factory_key_open = false;
                     draft.factory_key = crate::composer_selector::fresh_search();
                 }
                 let cwd = self.selector_ctx(&host).cwd;
-                self.chat.acp.detach_for_new_credentials(&config_id, &cwd);
+                self.session.chat.acp.detach_for_new_credentials(&config_id, &cwd);
                 if let Some(project) = self.project_of(&host) {
                     self.acp_step(Event::RenewAgentCredentials(config_id.clone(), project));
                 }
@@ -389,7 +389,7 @@ impl State {
         let cwd = self.selector_ctx(host).cwd;
         let project = self.project_of(host);
         let Some(agent_id) = self
-            .chat
+            .session.chat
             .acp
             .live_agent_for(config_id, &cwd, project.as_deref())
         else {
@@ -419,11 +419,11 @@ impl State {
             }
         }
         log::info!("[composer] signing in to an agent from the selector");
-        if let Some(draft) = self.composer.drafts.get_mut(host) {
+        if let Some(draft) = self.session.composer.drafts.get_mut(host) {
             draft.selector_api_key = crate::composer_selector::fresh_search();
             draft.selector_gateway_key = crate::composer_selector::fresh_search();
         }
-        self.composer.selector.signing_in.insert(
+        self.session.composer.selector.signing_in.insert(
             agent_id.clone(),
             SelectorSignIn {
                 agent_id: agent_id.clone(),
@@ -443,7 +443,7 @@ impl State {
     /// The methods a live agent advertises, classified as `SignInActions` lists them.
     fn auth_methods(&self, agent_id: &str) -> Vec<AuthMethodView> {
         let methods = self
-            .chat
+            .session.chat
             .acp
             .agents
             .get(agent_id)
@@ -489,11 +489,11 @@ impl State {
         let ctx = self.selector_ctx(host);
         let projection = self.selector_projection(host, &ctx, false);
         let tab = tab_in(&projection, &id)?;
-        let stored = self.composer.agents.iter().any(|a| a.id == tab.config_id);
-        let status = self.chat.acp.prepare_status(&tab.config_id, &ctx.cwd);
+        let stored = self.session.composer.agents.iter().any(|a| a.id == tab.config_id);
+        let status = self.session.chat.acp.prepare_status(&tab.config_id, &ctx.cwd);
         let known = sel::known_catalog(
-            &self.chat.acp,
-            &self.composer.selector.catalogs,
+            &self.session.chat.acp,
+            &self.session.composer.selector.catalogs,
             &ctx.cwd,
             &tab.config_id,
         )
@@ -537,11 +537,11 @@ impl State {
     ) -> Option<SignInView<'a>> {
         let project = self.project_of(host);
         let agent_id = self
-            .chat
+            .session.chat
             .acp
             .live_agent_for(config_id, cwd, project.as_deref())?;
         let signing_in_method = self
-            .composer
+            .session.composer
             .selector
             .signing_in
             .get(&agent_id)
@@ -592,7 +592,7 @@ impl State {
         agent_id: &str,
         outcome: Result<(), String>,
     ) -> bool {
-        let Some(sign) = self.composer.selector.signing_in.remove(agent_id) else {
+        let Some(sign) = self.session.composer.selector.signing_in.remove(agent_id) else {
             return false;
         };
         if outcome.is_err() {
@@ -601,7 +601,7 @@ impl State {
         }
         log::info!("[composer] signed in from the selector; reading the agent's models again");
         let hosts: Vec<Host> = self
-            .composer
+            .session.composer
             .drafts
             .iter()
             .filter(|(_, d)| d.selector.setup_config_id.as_deref() == Some(sign.config_id.as_str()))
@@ -615,9 +615,9 @@ impl State {
 
     /// The name the shared sign-in dialog gives an agent the picker is signing in to.
     pub(crate) fn selector_sign_in_name(&self, agent_id: &str) -> Option<String> {
-        let sign = self.composer.selector.signing_in.get(agent_id)?;
+        let sign = self.session.composer.selector.signing_in.get(agent_id)?;
         Some(
-            self.composer
+            self.session.composer
                 .agents
                 .iter()
                 .find(|a| a.id == sign.config_id)

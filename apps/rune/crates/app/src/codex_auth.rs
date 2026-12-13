@@ -23,7 +23,7 @@ impl State {
     /// The poll. It starts once a Codex agent is configured and keeps running.
     pub(crate) fn codex_auth_tick(&mut self, now: f64) -> Option<f64> {
         let has_codex = self
-            .composer
+            .session.composer
             .agents
             .iter()
             .any(|agent| codex_auth::is_codex_config(&agent.raw));
@@ -70,14 +70,14 @@ impl State {
             }
         };
         let live: Vec<(String, String)> = self
-            .chat
+            .session.chat
             .acp
             .config_to_live_agent
             .iter()
             .filter_map(|(key, agent)| agent.as_str().map(|id| (key.clone(), id.to_owned())))
             .collect();
         let sessions: Vec<(String, String)> = self
-            .chat
+            .session.chat
             .acp
             .sessions
             .iter()
@@ -92,7 +92,7 @@ impl State {
             homes,
         );
         let has_auth_error = self
-            .chat
+            .session.chat
             .acp
             .prepare_chat_errors
             .iter()
@@ -141,18 +141,18 @@ impl State {
             }
             if action == Action::Logout {
                 for session_id in &group.session_ids {
-                    if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+                    if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
                         session.last_error = Some(Some(codex_auth::SIGNED_OUT.to_owned()));
                     }
                 }
                 for session_id in &group.session_ids {
                     let tab = format!("chat-{session_id}");
                     if let Some(pane) =
-                        model::workspace::find_pane_containing_tab(self.workspace.root(), &tab)
+                        model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab)
                         && pane.active_tab_id.as_deref() == Some(tab.as_str())
                     {
                         let pane_id = pane.id.clone();
-                        self.workspace.show_launcher(&pane_id);
+                        self.session.workspace.show_launcher(&pane_id);
                         break;
                     }
                 }
@@ -176,7 +176,7 @@ impl State {
     }
 
     fn codex_config(&self, id: &str) -> bool {
-        self.composer
+        self.session.composer
             .agents
             .iter()
             .any(|agent| agent.id == id && codex_auth::is_codex_config(&agent.raw))
@@ -186,7 +186,7 @@ impl State {
     fn codex_home(&self, id: &str) -> Option<String> {
         if let Some(project) = id.strip_prefix("project:") {
             return self
-                .projects
+                .session.projects
                 .store
                 .projects
                 .iter()
@@ -200,7 +200,7 @@ impl State {
                         .map(|item| item.value.clone())
                 });
         }
-        self.composer
+        self.session.composer
             .agents
             .iter()
             .find(|agent| agent.id == id)

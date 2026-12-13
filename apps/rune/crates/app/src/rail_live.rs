@@ -76,7 +76,7 @@ impl State {
 
     /// This client's own turn on a live chat, before the host echoes it back.
     fn local_busy(&self, session_id: &str) -> bool {
-        self.chat.acp.sessions.get(session_id).is_some_and(|s| s.status == SessionStatus::Active && s.turn_busy())
+        self.session.chat.acp.sessions.get(session_id).is_some_and(|s| s.status == SessionStatus::Active && s.turn_busy())
     }
 
     /// The chats on screen (`viewingSessionIds`): the open quick chat alone, none under its
@@ -87,10 +87,10 @@ impl State {
             Some(_) => return BTreeSet::new(),
             None => {}
         }
-        if self.workspace.record().is_none() || self.workspace.project() != self.active_project().map(|p| p.id.as_str()) {
+        if self.session.workspace.record().is_none() || self.session.workspace.project() != self.active_project().map(|p| p.id.as_str()) {
             return BTreeSet::new();
         }
-        model::workspace::leaves(self.workspace.root())
+        model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .filter_map(|leaf| leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref()))
             .filter_map(|tab| match tab {
@@ -103,7 +103,7 @@ impl State {
     /// A turn is open (`turnBusy`): the host's record says busy, or this client's live session
     /// does. Warm-pool sessions are never busy.
     pub(crate) fn chat_turn_busy(&self, session_id: &str) -> bool {
-        !self.chat.acp.is_ephemeral_session(session_id)
+        !self.session.chat.acp.is_ephemeral_session(session_id)
             && (self.rail.live.activity.get(session_id).is_some_and(|r| r.busy) || self.local_busy(session_id))
     }
 
@@ -114,7 +114,7 @@ impl State {
 
     /// [`Self::chat_live_state`] with the chats on screen already read.
     fn live_state_in(&self, session_id: &str, viewing: &BTreeSet<String>) -> LiveState {
-        if self.chat.acp.is_ephemeral_session(session_id) {
+        if self.session.chat.acp.is_ephemeral_session(session_id) {
             return LiveState::Idle;
         }
         let record = self.rail.live.activity.get(session_id);
@@ -126,18 +126,18 @@ impl State {
     /// The chat's project: the host's record, else this client's session (`chatProjectId`).
     fn chat_project(&self, session_id: &str) -> Option<String> {
         let record = self.rail.live.activity.get(session_id).and_then(|r| r.project());
-        record.or_else(|| self.chat.acp.session_project_id(session_id)).map(str::to_owned)
+        record.or_else(|| self.session.chat.acp.session_project_id(session_id)).map(str::to_owned)
     }
 
     /// `chatNeedsYou` for one chat; `open` when this client shows it in a tab, so its own
     /// session counts too (a failed resume, Codex signed out, a disconnected agent).
     pub(crate) fn chat_needs_you(&self, session_id: &str, open: bool) -> bool {
-        let session = if open { self.chat.acp.sessions.get(session_id) } else { None };
+        let session = if open { self.session.chat.acp.sessions.get(session_id) } else { None };
         let local = session.map(|session| model::chat_activity::LocalChat {
             project_id: session.rest.get("projectId").and_then(Value::as_str).unwrap_or_default(),
             closed: session.status == SessionStatus::Closed,
             last_error: session.last_error.as_ref().and_then(Option::as_deref),
-            agent_status: self.chat.acp.agent_status.get(&session.agent_id).and_then(Value::as_str),
+            agent_status: self.session.chat.acp.agent_status.get(&session.agent_id).and_then(Value::as_str),
         });
         model::chat_activity::chat_needs_you(self.rail.live.activity.get(session_id), local.as_ref())
     }
@@ -147,8 +147,8 @@ impl State {
     pub(crate) fn needs_you_chats(&self) -> BTreeMap<String, String> {
         // The tree on screen and every parked project's tree: a parked project keeps its chats
         // open (`retainedByProject`).
-        let open: BTreeSet<String> = std::iter::once(self.workspace.root())
-            .chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root))
+        let open: BTreeSet<String> = std::iter::once(self.session.workspace.root())
+            .chain(self.session.workspace.store.parked_trees.values().map(|tree| &tree.root))
             .flat_map(model::workspace::leaves)
             .flat_map(|leaf| leaf.tabs.iter())
             .filter_map(|tab| match tab {
@@ -159,7 +159,7 @@ impl State {
         let known: BTreeSet<&String> = open.iter().chain(self.rail.live.activity.sessions.keys()).collect();
         known
             .into_iter()
-            .filter(|id| !self.chat.acp.is_ephemeral_session(id))
+            .filter(|id| !self.session.chat.acp.is_ephemeral_session(id))
             .filter(|id| self.chat_needs_you(id, open.contains(*id)))
             .filter_map(|id| Some((id.clone(), self.chat_project(id)?)))
             .collect()
@@ -175,13 +175,13 @@ impl State {
     /// running turns.
     fn working_projects(&self) -> BTreeSet<String> {
         let host = self.rail.live.activity.sessions.iter().filter(|(_, r)| r.busy).map(|(id, _)| id.as_str());
-        let local = self.chat.acp.sessions.keys().map(String::as_str).filter(|id| self.local_busy(id));
+        let local = self.session.chat.acp.sessions.keys().map(String::as_str).filter(|id| self.local_busy(id));
         host.chain(local).filter_map(|id| self.chat_project(id)).collect()
     }
 
     /// [`Self::project_status`] over the needs-you chats and working projects already read.
     fn project_status_in(&self, project_id: &str, needs: &BTreeMap<String, String>, working: &BTreeSet<String>) -> ProjectStatus {
-        let terminals = || self.terms.sessions.of_project(project_id);
+        let terminals = || self.session.terms.sessions.of_project(project_id);
         let printing = terminals().any(|t| self.rail.live.output_at.contains_key(&t.id));
         let crashed = terminals().any(|t| t.status != model::terminal::Status::Live);
         let mine = needs.iter().filter(|(_, p)| p.as_str() == project_id);
@@ -196,7 +196,7 @@ impl State {
     /// `useProjectChats`: the project's chats, newest first, scoped by the worktree pick (a
     /// picked worktree keeps its own chats; the project folder keeps all of them).
     pub(crate) fn rail_project_chats<'a>(&'a self, project: &Project) -> Vec<Cow<'a, Chat>> {
-        let scoped = self.worktree_scoped(project, self.chats.list().iter().filter(|c| c.project_id.as_deref() == Some(project.id.as_str())));
+        let scoped = self.worktree_scoped(project, self.session.chats.list().iter().filter(|c| c.project_id.as_deref() == Some(project.id.as_str())));
         self.fold_switched(scoped)
     }
 
@@ -217,7 +217,7 @@ impl State {
     /// host's, or the index's while the host's has not landed yet.
     pub(crate) fn fold_switched<'a>(&self, chats: Vec<&'a Chat>) -> Vec<Cow<'a, Chat>> {
         let mut continued: HashMap<&str, &Entry> = HashMap::new();
-        for entry in self.chat.acp.session_index.iter().chain(&self.rail.listed) {
+        for entry in self.session.chat.acp.session_index.iter().chain(&self.rail.listed) {
             if let Some(id) = entry.get("id").and_then(Value::as_str) {
                 continued.entry(id).or_insert(entry);
             }
@@ -229,7 +229,7 @@ impl State {
     /// folded list's row reads the chain and an unfolded list's row reads its own session;
     /// without one, the chat itself. A chat gone from the list has none, so its menu closes.
     pub(crate) fn listed_row<'a>(&'a self, session_id: &str, row: Option<&'a Chat>) -> Option<Cow<'a, Chat>> {
-        let listed = self.chats.get(session_id)?;
+        let listed = self.session.chats.get(session_id)?;
         Some(Cow::Borrowed(row.filter(|r| r.session_id == session_id).unwrap_or(listed)))
     }
 
@@ -259,7 +259,7 @@ impl State {
     /// opened here reads its listed row.
     fn index_entry(&self, session_id: &str) -> Option<&serde_json::Map<String, Value>> {
         let of = |e: &&serde_json::Map<String, Value>| e.get("id").and_then(Value::as_str) == Some(session_id);
-        self.chat.acp.session_index.iter().find(of).or_else(|| self.rail.listed.iter().find(of))
+        self.session.chat.acp.session_index.iter().find(of).or_else(|| self.rail.listed.iter().find(of))
     }
 
     /// The chat's agents in run order (the index's `agents`, consecutive repeats folded).
@@ -282,7 +282,7 @@ impl State {
 
     /// "Started by <title>" for a known parent chat id: its index title, else its listed label.
     pub(crate) fn started_by_parent(&self, parent: &str) -> Option<String> {
-        started_by_in(parent, |id| self.index_entry(id), |id| self.chats.get(id))
+        started_by_in(parent, |id| self.index_entry(id), |id| self.session.chats.get(id))
     }
 
     /// The needs-you count's press (`openOutsideNeedsYou`, `openNeedsYou`): opens the first
@@ -301,10 +301,10 @@ impl State {
         // The direct open needs the project both selected and loaded: while another project's
         // workspace is still loading, the deferred open waits for this one instead.
         let selected = self.active_project().is_some_and(|p| p.id == project_id);
-        if selected && self.workspace.project() == Some(project_id) {
-            self.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.to_owned(), None));
+        if selected && self.session.workspace.project() == Some(project_id) {
+            self.session.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.to_owned(), None));
         } else {
-            self.chat.open_when_shown = Some((project_id.to_owned(), session_id.to_owned()));
+            self.session.chat.open_when_shown = Some((project_id.to_owned(), session_id.to_owned()));
             self.select_project(project_id);
         }
     }
@@ -378,14 +378,14 @@ pub(crate) struct RailIndex<'a> {
 impl<'a> RailIndex<'a> {
     pub(crate) fn new(s: &'a State) -> Self {
         let mut entries: HashMap<&'a str, &'a Entry> = HashMap::new();
-        for entry in s.chat.acp.session_index.iter().chain(&s.rail.listed) {
+        for entry in s.session.chat.acp.session_index.iter().chain(&s.rail.listed) {
             if let Some(id) = entry.get("id").and_then(Value::as_str) {
                 entries.entry(id).or_insert(entry);
             }
         }
         let mut by_project: HashMap<&'a str, Vec<&'a Chat>> = HashMap::new();
         let mut chats: HashMap<&'a str, &'a Chat> = HashMap::new();
-        for chat in s.chats.list() {
+        for chat in s.session.chats.list() {
             if let Some(project) = chat.project_id.as_deref() {
                 by_project.entry(project).or_default().push(chat);
             }
@@ -417,7 +417,7 @@ impl<'a> RailIndex<'a> {
     /// [`State::chat_started_by`].
     pub(crate) fn started_by(&self, session_id: &str) -> Option<String> {
         let parent = self.entry(session_id)?.get("startedBy")?.as_str()?;
-        started_by_in(parent, |id| self.entry(id), |id| self.chats.get(id).copied())
+        started_by_in(parent, |id| self.entry(id), |id| self.session.chats.get(id).copied())
     }
 
     /// [`State::chat_live_state`].

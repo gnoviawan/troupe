@@ -11,7 +11,7 @@ fn project(id: &str) -> Project {
 fn with_project() -> State {
     let mut s = State::default();
     s.rail.collapsed_drawn.set(true);
-    s.projects.store.projects.push(project("p"));
+    s.session.projects.store.projects.push(project("p"));
     s
 }
 
@@ -50,7 +50,7 @@ fn an_archived_project_drops_its_shown_and_pending_panels() {
     assert_eq!(s.rail.peek.shown(), Some(&Target::Card("p".into())));
     s.now = 1.0;
     s.peek_hover(Target::Chats("p".into()), true);
-    s.projects.store.projects[0].is_archived = Some(true);
+    s.session.projects.store.projects[0].is_archived = Some(true);
     let (changed, next) = s.rail_peek_tick(1.1, None);
     assert!(changed);
     assert_eq!(next, None);
@@ -63,7 +63,7 @@ fn a_removed_project_drops_its_shown_panel() {
     s.peek_hover(Target::Card("p".into()), true);
     s.rail_peek_tick(1.0, None);
     assert_eq!(s.rail.peek.shown(), Some(&Target::Card("p".into())));
-    s.projects.store.projects.clear();
+    s.session.projects.store.projects.clear();
     let (changed, next) = s.rail_peek_tick(1.1, None);
     assert!(changed);
     assert_eq!(next, None);
@@ -76,7 +76,7 @@ fn a_removed_project_drops_its_pending_panel() {
     s.now = 1.0;
     s.peek_hover(Target::Card("p".into()), true);
     assert!(s.rail.peek.next().is_some());
-    s.projects.store.projects.clear();
+    s.session.projects.store.projects.clear();
     let (changed, next) = s.rail_peek_tick(1.1, None);
     assert!(changed);
     assert_eq!(next, None);

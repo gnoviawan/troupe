@@ -16,7 +16,7 @@ fn chat() -> Runtime<State> {
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -50,7 +50,7 @@ fn deliver(rt: &mut Runtime<State>, kind: WsEventType, payload: Value) {
 }
 
 fn answers(s: &State) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -84,7 +84,7 @@ fn the_card_takes_the_composers_place_and_reviews_then_installs() {
     assert!(present(&rt, "mcp-install-approve-inst-1"), "the reviewed launch can install");
     tap(&mut rt, "mcp-install-approve-inst-1");
     assert_eq!(answers(&rt.state).len(), 1, "a blank secret blocks Install");
-    assert!(rt.state.chat.mcp_cards["inst-1"].errors.contains_key("token"));
+    assert!(rt.state.session.chat.mcp_cards["inst-1"].errors.contains_key("token"));
 
     rt.update_if(|s, _| {
         s.form_edit(&FormKey::Card("inst-1".into()), "token").replace_text("abc");
@@ -106,7 +106,7 @@ fn the_card_takes_the_composers_place_and_reviews_then_installs() {
         true
     });
     rt.frame(0.3);
-    assert!(rt.state.chat.acp.pending_mcp_installs["inst-1"]["saving"] == json!(true));
+    assert!(rt.state.session.chat.acp.pending_mcp_installs["inst-1"]["saving"] == json!(true));
 }
 
 #[test]
@@ -172,11 +172,11 @@ fn a_request_raised_while_away_shows_on_resubscribe() {
     });
     rt.frame(0.2);
     assert!(present(&rt, "mcp-install-card-inst-1"));
-    assert!(!rt.state.chat.acp.pending_mcp_installs.contains_key("other"), "another chat's request stays out");
+    assert!(!rt.state.session.chat.acp.pending_mcp_installs.contains_key("other"), "another chat's request stays out");
 }
 
 fn registry_reads(s: &State) -> Vec<u64> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -211,9 +211,9 @@ fn a_sign_in_rereads_the_registry_after_the_read_in_flight_then_connects() {
     deliver(&mut rt, WsEventType::McpInstallResolved, installed_outcome());
     // The installed server is not listed yet and another read is already in flight.
     rt.update_if(|s, _| {
-        s.chat.acp.mcp_servers.clear();
-        s.chat.acp.mcp_servers_loaded = true;
-        s.chat.acp.mcp_read_pending = true;
+        s.session.chat.acp.mcp_servers.clear();
+        s.session.chat.acp.mcp_servers_loaded = true;
+        s.session.chat.acp.mcp_read_pending = true;
         true
     });
     let reads = registry_reads(&rt.state).len();
@@ -257,9 +257,9 @@ fn two_sign_ins_waiting_on_one_read_settle_once_each() {
         json!({ "requestId": "inst-2", "outcome": "installed", "name": "weather2", "serverId": "srv-2", "oauth": true }),
     );
     rt.update_if(|s, _| {
-        s.chat.acp.mcp_servers.clear();
-        s.chat.acp.mcp_servers_loaded = true;
-        s.chat.acp.mcp_read_pending = false;
+        s.session.chat.acp.mcp_servers.clear();
+        s.session.chat.acp.mcp_servers_loaded = true;
+        s.session.chat.acp.mcp_read_pending = false;
         true
     });
     tap(&mut rt, "mcp-install-sign-in-inst-1");
@@ -306,9 +306,9 @@ fn a_sign_in_that_still_finds_no_server_says_so_after_the_reread() {
     deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({})));
     deliver(&mut rt, WsEventType::McpInstallResolved, installed_outcome());
     rt.update_if(|s, _| {
-        s.chat.acp.mcp_servers.clear();
-        s.chat.acp.mcp_servers_loaded = true;
-        s.chat.acp.mcp_read_pending = false;
+        s.session.chat.acp.mcp_servers.clear();
+        s.session.chat.acp.mcp_servers_loaded = true;
+        s.session.chat.acp.mcp_read_pending = false;
         true
     });
     tap(&mut rt, "mcp-install-sign-in-inst-1");

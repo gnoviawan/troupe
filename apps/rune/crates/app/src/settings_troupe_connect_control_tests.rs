@@ -105,7 +105,7 @@ fn a_fleet_refresh_never_lifts_the_relays_own_e2ee_only_refusal() {
     let mut s = loaded();
     on_relay_of(&mut s, false);
     s.connect(crate::host::Host::quiet());
-    let host = s.host.as_mut().expect("host");
+    let host = s.session.host.as_mut().expect("host");
     let _ = host.fetched();
     host.request(
         client::http::HttpRequest::get("/connect/status"),
@@ -140,7 +140,7 @@ fn a_fleet_refresh_never_lifts_the_relays_own_e2ee_only_refusal() {
         Ok(fleet),
     );
     assert_eq!(
-        s.host.as_ref().expect("host").plaintext_http(),
+        s.session.host.as_ref().expect("host").plaintext_http(),
         PlaintextHttp::Refused,
         "the edge's refusal stands over the fleet list"
     );
@@ -232,7 +232,7 @@ fn a_grant_landing_after_sign_out_does_not_switch_computers() {
         ConnectControlAsk::MintHostGrant { seq, host_id: "host-remote-2".into(), generation },
         Ok(json!({ "grant": "late_grant" })),
     );
-    assert!(s.remote_host.is_none(), "the window stays on this computer");
+    assert!(s.session.remote_host.is_none(), "the window stays on this computer");
     done_with(tmp);
 }
 

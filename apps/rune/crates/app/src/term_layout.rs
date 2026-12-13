@@ -56,8 +56,8 @@ impl State {
     /// saved state from now on.
     pub(crate) fn terminal_layout_read(&mut self, project_id: &str, list: Option<&Value>) {
         let list = list.and_then(Value::as_array).cloned().unwrap_or_default();
-        self.terms.layouts.insert(project_id.to_owned(), list);
-        let sync = self.terms.layout_sync.entry(project_id.to_owned()).or_default();
+        self.session.terms.layouts.insert(project_id.to_owned(), list);
+        let sync = self.session.terms.layout_sync.entry(project_id.to_owned()).or_default();
         sync.saved = None;
         sync.seen = None;
         sync.retry = None;
@@ -69,7 +69,7 @@ impl State {
     /// read is never overwritten.
     pub(crate) fn terminal_layout_unread(&mut self, project_id: &str) {
         let now = self.now;
-        let sync = self.terms.layout_sync.entry(project_id.to_owned()).or_default();
+        let sync = self.session.terms.layout_sync.entry(project_id.to_owned()).or_default();
         let failed = sync.unread.map_or(0, |(_, n)| n);
         sync.unread = (failed < MAX_REREADS).then(|| (now + RETRY_SECS * f64::from(1 << failed), failed + 1));
     }
@@ -77,7 +77,7 @@ impl State {
     /// The visible project's terminal tabs, in tab order, with what this client knows of each.
     fn shown_terminals(&self) -> Vec<Shown> {
         let mut seen = BTreeSet::new();
-        model::workspace::leaves(self.workspace.root())
+        model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .filter_map(|tab| match tab {
@@ -85,11 +85,11 @@ impl State {
                 _ => None,
             })
             .map(|id| {
-                let session = self.terms.sessions.sessions.get(id);
+                let session = self.session.terms.sessions.sessions.get(id);
                 Shown {
                     id: id.clone(),
                     // A terminal this client does not hold (an SSH shell) keeps what was saved.
-                    name: session.and_then(|_| self.terms.names.get(id).cloned()),
+                    name: session.and_then(|_| self.session.terms.names.get(id).cloned()),
                     shell: session.map(|s| s.shell.clone()),
                     cwd: session.map(|s| s.cwd.clone()),
                 }
@@ -99,9 +99,9 @@ impl State {
 
     /// The visible project's active terminal: the active pane's tab, when it is a terminal.
     fn layout_active_terminal(&self) -> Option<String> {
-        model::workspace::leaves(self.workspace.root())
+        model::workspace::leaves(self.session.workspace.root())
             .into_iter()
-            .find(|leaf| leaf.id == self.workspace.tree().active_pane_id)
+            .find(|leaf| leaf.id == self.session.workspace.tree().active_pane_id)
             .and_then(|leaf| leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref()))
             .and_then(|tab| match tab {
                 Tab::Terminal { terminal_id, .. } => Some(terminal_id.clone()),
@@ -110,7 +110,7 @@ impl State {
     }
 
     fn layout_snapshot(&self, project: &str) -> Snapshot {
-        let removed = self.terms.layout_sync.get(project).map(|s| s.removed.clone()).unwrap_or_default();
+        let removed = self.session.terms.layout_sync.get(project).map(|s| s.removed.clone()).unwrap_or_default();
         (self.shown_terminals(), self.layout_active_terminal(), removed)
     }
 
@@ -118,12 +118,12 @@ impl State {
     /// [`DEBOUNCE_SECS`], or a failed save's pause is over. Nothing is saved before the layout
     /// was read. Returns when it wants to run next.
     pub(crate) fn terminal_layout_tick(&mut self) -> Option<f64> {
-        let project = self.workspace.project().map(str::to_owned)?;
-        if self.status != client::link::Status::Live {
+        let project = self.session.workspace.project().map(str::to_owned)?;
+        if self.session.status != client::link::Status::Live {
             return None;
         }
-        if !self.terms.layouts.contains_key(&project) {
-            let sync = self.terms.layout_sync.get_mut(&project)?;
+        if !self.session.terms.layouts.contains_key(&project) {
+            let sync = self.session.terms.layout_sync.get_mut(&project)?;
             let (at, tries) = sync.unread?;
             if self.now < at {
                 return Some(at);
@@ -136,7 +136,7 @@ impl State {
         }
         let now = self.layout_snapshot(&project);
         let at = self.now;
-        let sync = self.terms.layout_sync.entry(project.clone()).or_default();
+        let sync = self.session.terms.layout_sync.entry(project.clone()).or_default();
         let Some(saved) = &sync.saved else {
             sync.saved = Some(now.clone());
             sync.seen = Some((now, at));
@@ -172,13 +172,13 @@ impl State {
             Ok(value) => value,
             Err(e) => return self.terminal_layout_failed(project, &e),
         };
-        let Some(snapshot) = self.terms.layout_sync.get(project).and_then(|s| s.in_flight.clone()) else { return };
+        let Some(snapshot) = self.session.terms.layout_sync.get(project).and_then(|s| s.in_flight.clone()) else { return };
         let (shown, active, removed) = &snapshot;
         // Rune's own values at its last acknowledged save: what it changed since.
-        let prior = self.terms.layout_sync.get(project).and_then(|s| s.saved.as_ref()).map(|s| s.0.clone()).unwrap_or_default();
+        let prior = self.session.terms.layout_sync.get(project).and_then(|s| s.saved.as_ref()).map(|s| s.0.clone()).unwrap_or_default();
         let fresh_list = fresh.as_ref().and_then(|v| v["terminals"].as_array()).cloned().unwrap_or_default();
         let fresh_active = fresh.as_ref().and_then(|v| v["activeTerminalId"].as_str()).map(str::to_owned);
-        let known = self.terms.layouts.get(project).cloned().unwrap_or_default();
+        let known = self.session.terms.layouts.get(project).cloned().unwrap_or_default();
         let list = terminal_layout::merge(&fresh_list, &known, &prior, shown, removed);
         let active = terminal_layout::active(&list, active.as_deref(), fresh_active.as_deref());
         let value = terminal_layout::layout(list, active.as_deref(), model::snapshots::iso(crate::editor_host::epoch_ms()));
@@ -190,7 +190,7 @@ impl State {
         let list = value["terminals"].as_array().cloned().unwrap_or_default();
         log::info!("[term] saving a terminal layout ({} terminals)", list.len());
         // The baseline moves only once the write is acknowledged.
-        if let Some(sync) = self.terms.layout_sync.get_mut(project) {
+        if let Some(sync) = self.session.terms.layout_sync.get_mut(project) {
             sync.attempt = Some(list);
         }
         self.write(&terminal_layout::key(project), value, Pending::WriteTerminalLayout(project.to_owned()));
@@ -207,11 +207,11 @@ impl State {
     /// A save failed: a transient failure is tried again after a pause that doubles, up to
     /// [`MAX_RETRIES`] times; anything else (a size or key refusal) waits for the next change.
     fn terminal_layout_failed(&mut self, project: &str, e: &WsError) {
-        let tries = self.terms.layout_sync.get(project).and_then(|s| s.retry).map_or(0, |(_, n)| n);
+        let tries = self.session.terms.layout_sync.get(project).and_then(|s| s.retry).map_or(0, |(_, n)| n);
         if terminal_layout::transient(&e.code) && tries < MAX_RETRIES {
             log::warn!("[term] saving a terminal layout failed ({}); trying again", e.code);
             let at = self.now + RETRY_SECS * f64::from(1 << tries);
-            if let Some(sync) = self.terms.layout_sync.get_mut(project) {
+            if let Some(sync) = self.session.terms.layout_sync.get_mut(project) {
                 sync.in_flight = None;
                 sync.attempt = None;
                 sync.retry = Some((at, tries + 1));
@@ -225,7 +225,7 @@ impl State {
     /// The save in flight ended. Written or given up, its state counts as saved, so only a
     /// later change saves again; a landed write forgets the closed terminals it dropped.
     fn terminal_layout_settled(&mut self, project: &str, written: bool) {
-        let terms = &mut self.terms;
+        let terms = &mut self.session.terms;
         let Some(sync) = terms.layout_sync.get_mut(project) else { return };
         let attempt = sync.attempt.take();
         let Some(mut snapshot) = sync.in_flight.take() else { return };

@@ -284,7 +284,7 @@ impl State {
     /// A read of the host's remote-writes setting goes out (only one that reaches a host is
     /// answered, so only those count).
     pub(crate) fn host_writes_read_sent(&mut self) {
-        if self.host.is_some() {
+        if self.session.host.is_some() {
             self.troupe_connect.host_writes_reads += 1;
         }
     }
@@ -308,7 +308,7 @@ impl State {
         if tag == ConnectFetch::NoticeHostWrites {
             self.host_writes_read_sent();
         }
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::TroupeConnect(tag));
         }
     }
@@ -623,7 +623,7 @@ impl State {
                 }
             }
             ConnectFetch::EnsureRepoLaunch { seq } => {
-                if seq != self.composer.launch_seq || self.composer.launching.is_none() {
+                if seq != self.session.composer.launch_seq || self.session.composer.launching.is_none() {
                     return;
                 }
                 let Some(prep) = self
@@ -654,7 +654,7 @@ impl State {
                             .as_deref()
                             == Some(reply.project_id.as_str());
                         self.troupe_connect.intent_launch_repo_pending = false;
-                        if let Some(launch) = self.composer.launching.as_mut() {
+                        if let Some(launch) = self.session.composer.launching.as_mut() {
                             launch.project_id = reply.project_id.clone();
                             launch.cwd = reply.project_path.clone();
                             launch.spawn["projectId"] = json!(reply.project_id);
@@ -663,7 +663,7 @@ impl State {
                             }
                         }
                         if self
-                            .projects
+                            .session.projects
                             .store
                             .projects
                             .iter()
@@ -671,7 +671,7 @@ impl State {
                         {
                             self.select_project(&reply.project_id);
                         } else {
-                            self.sync.select_when_listed = Some(reply.project_id.clone());
+                            self.session.sync.select_when_listed = Some(reply.project_id.clone());
                         }
                         self.troupe_connect.waiting_workspace_launch =
                             Some(WaitingWorkspaceLaunch {

@@ -181,7 +181,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         .gap(1.0)
         .role("list")
         .label("Projects");
-    let (groups, ungrouped) = layout(&s.projects.store.projects, &s.projects.store.groups);
+    let (groups, ungrouped) = layout(&s.session.projects.store.projects, &s.session.projects.store.groups);
     let drag_preview = crate::rail_project_drag::preview_ids(s);
     let mut grouped = col().w_full().px(8.0).gap(4.0).role("list").label("Groups");
     let has_groups = !groups.is_empty();
@@ -252,7 +252,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .gap(1.0)
             .role("list")
             .label("Quick chats")
-            .children(chat_list(ix, t, QUICK_LIST, s.chats.quick().collect(), false, false));
+            .children(chat_list(ix, t, QUICK_LIST, s.session.chats.quick().collect(), false, false));
         if has_groups {
             let new_group = shell::rail_button(
                 t,
@@ -318,14 +318,14 @@ pub fn layout<'a>(
 /// rail; expanded, those outside a folded group, and the archived ones while the Archived
 /// section is open.
 pub(crate) fn drawn_projects(s: &State, collapsed: bool) -> Vec<&Project> {
-    let store = &s.projects.store;
+    let store = &s.session.projects.store;
     let (groups, mut drawn) = layout(&store.projects, &store.groups);
     for (group, members) in groups {
         if collapsed || group.is_collapsed != Some(true) {
             drawn.extend(members);
         }
     }
-    if !collapsed && s.rail.show_archived && s.status == Status::Live && store.is_loaded {
+    if !collapsed && s.rail.show_archived && s.session.status == Status::Live && store.is_loaded {
         drawn.extend(store.projects.iter().filter(|p| p.is_archived == Some(true)));
     }
     drawn

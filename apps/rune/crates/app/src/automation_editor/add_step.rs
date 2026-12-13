@@ -30,7 +30,7 @@ pub struct AddRequest {
 
 impl State {
     fn automation_request_add(&mut self, placement: AddPlacement, anchor: Option<[f32; 2]>) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.saving {
@@ -49,14 +49,14 @@ impl State {
     /// The menu is the phone's bottom sheet.
     pub fn automation_add_on_phone(&mut self, phone: bool) {
         if let Some(request) = self
-            .automations
+            .session.automations
             .editor
             .as_mut()
             .and_then(|e| e.adding.as_mut())
         {
             request.phone = phone;
             // The phone's sheet leaves the keyboard down until its search is tapped.
-            if let Some(editor) = self.automations.editor.as_mut() {
+            if let Some(editor) = self.session.automations.editor.as_mut() {
                 editor.add_query.focused = !phone;
             }
         }
@@ -65,7 +65,7 @@ impl State {
     /// The toolbar's "+" (`addAtCentre`): a free spot under the canvas's middle, hanging off
     /// nothing.
     pub fn automation_request_add_at_centre(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let [w, h] = editor.flow.size;
@@ -90,7 +90,7 @@ impl State {
 
     /// The "+" on an open output (`addFrom`): right of its card, chained after `port`.
     pub fn automation_request_add_after(&mut self, from: &str, port: Port, anchor: [f32; 2]) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let drawn = place_nodes(&editor.draft.doc.graph, &editor.draft.layout);
@@ -117,7 +117,7 @@ impl State {
     /// The "+" on an edge (`insertOn`): the new step's input port on the edge's middle `mid`
     /// (canvas points), split into the edge.
     pub fn automation_request_insert(&mut self, edge: &str, mid: [f32; 2], anchor: [f32; 2]) {
-        let Some(split) = self.automations.editor.as_ref().and_then(|e| {
+        let Some(split) = self.session.automations.editor.as_ref().and_then(|e| {
             e.draft
                 .doc
                 .graph
@@ -143,7 +143,7 @@ impl State {
     }
 
     pub fn automation_close_add(&mut self) {
-        if let Some(editor) = self.automations.editor.as_mut() {
+        if let Some(editor) = self.session.automations.editor.as_mut() {
             editor.adding = None;
             editor.add_query = rune::TextEdit::default();
         }
@@ -151,7 +151,7 @@ impl State {
 
     /// The menu's rows for its search; a split leaves out the kinds that end a run.
     pub fn automation_add_groups(&self) -> Vec<(Group, Vec<NodeKind>)> {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return Vec::new();
         };
         let split = editor
@@ -176,14 +176,14 @@ impl State {
     /// Picks `kind` for the open request, or for a toolbar one when none is open (`add`).
     pub fn automation_add(&mut self, kind: NodeKind) {
         if self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .is_some_and(|e| e.adding.is_none())
         {
             self.automation_request_add_at_centre();
         }
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         let Some(request) = editor.adding.take() else {
@@ -199,7 +199,7 @@ impl State {
             return;
         }
         log::info!("[automations] added a {} step", kind.as_str());
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         editor.flow.selection = Some(Selection::Card(id.clone()));

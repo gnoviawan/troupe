@@ -117,7 +117,7 @@ pub(crate) fn rows(s: &State, phone: bool) -> Vec<Row> {
         "Configure Troupe Comu allowed apps, cursor, and system permissions",
         &["comu", "computer use", "desktop", "permissions", "accessibility"],
     ));
-    for (index, p) in s.projects.store.projects.iter().enumerate() {
+    for (index, p) in s.session.projects.store.projects.iter().enumerate() {
         let mut keywords = vec!["project".to_owned(), "switch".to_owned(), p.name.clone()];
         keywords.extend(p.path.clone().filter(|path| !path.is_empty()));
         out.push(Row {
@@ -181,7 +181,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
     let cards: Vec<ChatCard> = chats_project(s)
         .map(|p| {
             let git = p.client.is_git_repo != Some(false);
-            s.chats
+            s.session.chats
                 .of_project(&p.id)
                 .filter(|c| !c.discovered)
                 .map(|c| ChatCard {
@@ -199,7 +199,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
         })
         .unwrap_or_default();
     let quick: Vec<QuickChat> = s
-        .chats
+        .session.chats
         .list()
         .iter()
         .filter(|c| c.is_quick())
@@ -221,7 +221,7 @@ fn chat_rows(s: &State) -> Vec<(Heading, Row)> {
     let meta = |c: &ChatCard| {
         let started_by = s
             .chat_started_by(&c.id)
-            .or_else(|| s.chats.get(&c.id).and_then(|chat| chat.started_by.as_deref()).and_then(|parent| s.started_by_parent(parent)));
+            .or_else(|| s.session.chats.get(&c.id).and_then(|chat| chat.started_by.as_deref()).and_then(|parent| s.started_by_parent(parent)));
         [c.agent_name.as_deref(), (!c.branch.is_empty()).then_some(c.branch.as_str()), started_by.as_deref()]
             .into_iter()
             .flatten()
@@ -257,7 +257,7 @@ fn glyph(id: &str) -> &'static rune::Icon {
 fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
     let pinned = s.palette.lists.pinned_command_ids.contains(&r.id);
-    let project = r.id.strip_prefix("project-").and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
+    let project = r.id.strip_prefix("project-").and_then(|id| s.session.projects.store.projects.iter().find(|p| p.id == id));
     // The three agent commands wear the plain Bot glyph, as React's `CommandPalette` does, not
     // the first agent's own icon.
     let badge = match project {
@@ -338,7 +338,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
 fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) -> El {
     let c = &t.colors;
     let session = r.id.strip_prefix(CHAT).or_else(|| r.id.strip_prefix(QUICK_CHAT)).unwrap_or_default();
-    let agent = match s.chats.get(session) {
+    let agent = match s.session.chats.get(session) {
         Some(chat) => crate::rail_live_view::chat_icon(s, t, chat, c.popover, 14.0, false),
         None => {
             let data = crate::agent_icons::chat_data(s, session);

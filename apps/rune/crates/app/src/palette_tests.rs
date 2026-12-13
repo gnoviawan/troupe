@@ -14,7 +14,7 @@ fn desktop() -> Runtime<State> {
 /// The values written under `key`, oldest first, with the shared revision they went out over.
 fn writes(rt: &Runtime<State>, key: &str) -> Vec<(Value, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -70,7 +70,7 @@ fn down_then_return_runs_the_second_row() {
 fn the_pinned_list_shows_on_top_and_a_pin_writes_it_over_the_read_revision() {
     let mut rt = desktop();
     tap(&mut rt, "rail-search");
-    let recent = rt.state.sync.last_call();
+    let recent = rt.state.session.sync.last_call();
     rt.update_if(|s, _| {
         s.apply(read_reply(recent - 1, json!(["open-app-preferences"])));
         s.apply(read_reply(recent, json!(["new-terminal"])));
@@ -121,7 +121,7 @@ fn the_phone_palette_offers_new_project_and_hides_the_canvas_and_shortcut_menu()
 /// Opens the palette; returns the call ids of the pinned read and the recent read.
 fn open_palette(rt: &mut Runtime<State>) -> (u64, u64) {
     tap(rt, "rail-search");
-    let recent = rt.state.sync.last_call();
+    let recent = rt.state.session.sync.last_call();
     (recent - 1, recent)
 }
 
@@ -136,7 +136,7 @@ fn answer(rt: &mut Runtime<State>, call: u64, reply: Value) {
 /// The call id of the newest write to `key`.
 fn last_write(rt: &Runtime<State>, key: &str) -> u64 {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -177,7 +177,7 @@ fn a_pin_another_device_saves_shows_without_a_reload() {
     let (pins, recent) = open_palette(&mut rt);
     answer(&mut rt, pins, read_value(json!(["a"]), 2));
     answer(&mut rt, recent, read_value(json!([]), 0));
-    assert!(rt.state.sync.sent.iter().any(|c| matches!(
+    assert!(rt.state.session.sync.sent.iter().any(|c| matches!(
         c,
         Command::Watch { watch: troupe_protocol::ws::WsWatchName::Store, scope } if scope == "shared/lww/settings/pinned-commands"
     )));
@@ -237,7 +237,7 @@ fn with_chats(rt: &mut Runtime<State>) {
     let list: Vec<model::chats::Chat> = list.into_iter().map(|c| serde_json::from_value(c).unwrap()).collect();
     rt.update_if(move |s, _| {
         s.select_project("p-a");
-        s.chats.replace(list.clone());
+        s.session.chats.replace(list.clone());
         true
     });
     rt.frame(0.016);
@@ -275,9 +275,9 @@ fn a_chat_row_names_its_agent_branch_and_parent_chat() {
     let mut rt = desktop();
     with_chats(&mut rt);
     rt.update_if(|s, _| {
-        s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
-        s.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
-        if let Some(chat) = s.chats.list_mut().iter_mut().find(|chat| chat.session_id == "c-new") {
+        s.session.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
+        s.session.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
+        if let Some(chat) = s.session.chats.list_mut().iter_mut().find(|chat| chat.session_id == "c-new") {
             chat.worktree_path = Some("/w/alpha-wt".into());
             chat.worktree_branch = Some("feature/login".into());
             chat.started_by = Some("c-old".into());
@@ -299,7 +299,7 @@ fn picking_a_chat_opens_it_and_saves_no_recent_command() {
     typed(&mut rt, "redirect");
     press(&mut rt, Key::Enter);
     assert!(!rt.state.overlays.is_open(KEY));
-    let tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
+    let tabs: Vec<String> = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -307,7 +307,7 @@ fn picking_a_chat_opens_it_and_saves_no_recent_command() {
             _ => None,
         })
         .collect();
-    let deferred = rt.state.chat.open_when_shown.as_ref().map(|(_, session)| session.clone());
+    let deferred = rt.state.session.chat.open_when_shown.as_ref().map(|(_, session)| session.clone());
     assert!(tabs.contains(&"c-new".to_owned()) || deferred.as_deref() == Some("c-new"), "{tabs:?} {deferred:?}");
     assert!(writes(&rt, "settings/recent-commands").is_empty());
 }

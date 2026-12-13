@@ -159,7 +159,7 @@ fn project_settings_search_their_own_index() {
     assert!(shows(&rt, "Project · General"));
     assert!(!shows(&rt, "Scrollback"));
     tap(&mut rt, "settings-result-0");
-    assert_eq!(rt.state.project_ui.page, Some("general"));
+    assert_eq!(rt.state.session.project_ui.page, Some("general"));
     assert!(under(&rt, "project-root-row").contains(&"settings-target".to_owned()));
     query(&mut rt, "scrollback");
     assert!(shows(&rt, "No settings match \"scrollback\"."), "App Preferences rows are not in it");

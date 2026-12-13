@@ -188,11 +188,11 @@ impl State {
         if let Some(name) = self.selector_sign_in_name(agent_id) {
             return name;
         }
-        if let Some(name) = self.chat.acp.agent_display_name(agent_id) {
+        if let Some(name) = self.session.chat.acp.agent_display_name(agent_id) {
             return name;
         }
         // The host's own name for the agent, carried on its browser capture.
-        if let Some(name) = self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("agentName")).and_then(Value::as_str).filter(|name| !name.is_empty()) {
+        if let Some(name) = self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("agentName")).and_then(Value::as_str).filter(|name| !name.is_empty()) {
             return name.to_owned();
         }
         "Agent".to_owned()
@@ -200,7 +200,7 @@ impl State {
 
     fn agent_auth_browser_flags(&self, agent_id: &str, prompt: &Value) -> BrowserFlags {
         let desktop = !crate::settings_about::is_web(self);
-        browser_flags(prompt, self.chat.acp.auto_open_browser_url.get(agent_id), desktop, &self.agent_auth_name(agent_id))
+        browser_flags(prompt, self.session.chat.acp.auto_open_browser_url.get(agent_id), desktop, &self.agent_auth_name(agent_id))
     }
 
     /// The browser prompts that should open by themselves and have not yet,
@@ -209,10 +209,10 @@ impl State {
         // Only a browser prompt keeps its mark: any other prompt kind lets a later browser
         // prompt for the same URL open again.
         self.agent_auth.auto_opened.retain(|agent_id, _| {
-            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+            self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
         });
         let mut due = Vec::new();
-        for (agent_id, prompt) in &self.chat.acp.pending_sign_in {
+        for (agent_id, prompt) in &self.session.chat.acp.pending_sign_in {
             if prompt.get("kind").and_then(Value::as_str) != Some("browser") || !self.agent_auth_browser_flags(agent_id, prompt).auto_open {
                 continue;
             }
@@ -239,7 +239,7 @@ impl State {
     }
 
     pub(crate) fn agent_auth_dismiss(&mut self, agent_id: String) {
-        let prompt = self.chat.acp.pending_sign_in.get(&agent_id).cloned();
+        let prompt = self.session.chat.acp.pending_sign_in.get(&agent_id).cloned();
         let kind = prompt.as_ref().and_then(|prompt| prompt.get("kind")).and_then(Value::as_str).unwrap_or_default();
         // A browser prompt is only a hint: dismissing it leaves authenticate
         // running, as React's `clearPendingSignIn` does. An unanswered
@@ -267,11 +267,11 @@ impl State {
     /// Drop prompt-local input once the model no longer shows that prompt.
     pub(crate) fn agent_auth_prune(&mut self) {
         self.agent_auth.browsers.retain(|agent_id, _| {
-            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+            self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
         });
         self.agent_auth.accepted.retain(|key| {
             let Some((agent_id, request_id)) = key.split_once('\0') else { return false };
-            self.chat.acp.pending_sign_in.get(agent_id).is_some_and(|prompt| {
+            self.session.chat.acp.pending_sign_in.get(agent_id).is_some_and(|prompt| {
                 prompt.get("kind").and_then(Value::as_str) == Some("elicitation") && prompt.get("requestId").and_then(Value::as_str) == Some(request_id)
             })
         });
@@ -279,7 +279,7 @@ impl State {
 
     pub(crate) fn agent_auth_accept(&mut self, agent_id: String) {
         if let Some(request) = self
-            .chat
+            .session.chat
             .acp
             .pending_sign_in
             .get(&agent_id)
@@ -442,7 +442,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
 
 /// Every pending agent sign-in prompt, as React's global host shows them.
 pub fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    for (agent_id, prompt) in &s.chat.acp.pending_sign_in {
+    for (agent_id, prompt) in &s.session.chat.acp.pending_sign_in {
         match prompt.get("kind").and_then(Value::as_str) {
             Some("elicitation") => elicitation_dialog(s, t, agent_id, prompt, layer),
             Some("browser") => browser_dialog(s, t, agent_id, prompt, layer),

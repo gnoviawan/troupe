@@ -194,7 +194,7 @@ fn worktree_branch(s: &State, t: &'static Tokens, project: &Project) -> Option<E
 /// The project's uncommitted line stat (`ProjectDiffStat`); None while unknown or clean.
 pub(crate) fn diff_stat(s: &State, project: &Project) -> Option<(u64, u64)> {
     let path = project.path.as_deref().filter(|_| project.client.is_git_repo != Some(false))?;
-    let stat = s.git.cache.diff_stat(path)?;
+    let stat = s.session.git.cache.diff_stat(path)?;
     (stat.added > 0 || stat.removed > 0).then_some((u64::from(stat.added), u64::from(stat.removed)))
 }
 
@@ -204,11 +204,11 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         return;
     }
     // A drag that started in the chat peek keeps its panel mounted, unseen, until it ends.
-    let dragged_from = s.rail.drag.from_peek.as_ref().filter(|_| s.workspace.chat_drag.is_some()).map(|id| Target::Chats(id.clone()));
+    let dragged_from = s.rail.drag.from_peek.as_ref().filter(|_| s.session.workspace.chat_drag.is_some()).map(|id| Target::Chats(id.clone()));
     let hidden_drag_source = dragged_from.is_some();
     match dragged_from.as_ref().or(s.rail.peek.shown()) {
         Some(Target::Chats(id)) => {
-            let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
+            let Some(project) = s.session.projects.store.projects.iter().find(|p| p.id == *id) else { return };
             let ix = &RailIndex::new(s);
             let folded = ix.project_chats(project);
             let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
@@ -223,7 +223,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
         }
         Some(Target::Card(id)) => {
-            let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
+            let Some(project) = s.session.projects.store.projects.iter().find(|p| p.id == *id) else { return };
             let c = &t.colors;
             let mut trail: Vec<El> = worktree_branch(s, t, project).into_iter().collect();
             if let Some((added, removed)) = diff_stat(s, project)

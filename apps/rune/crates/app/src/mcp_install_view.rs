@@ -302,7 +302,7 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
             let id = server["id"].as_str().unwrap_or_default();
             let status = match flow {
                 Flow::Done { probe: Probe::SignInRequired, .. } => {
-                    let acp = &s.chat.acp;
+                    let acp = &s.session.chat.acp;
                     if s.mcp_flag(&acp.mcp_oauth_connected, id) {
                         toned_notice(t, "probe", Tone::Success, "Signed in.")
                     } else {

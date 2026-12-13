@@ -101,7 +101,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .key("project-name")
         .on_edit_menu(|s: &mut State| &mut s.rail.project_name)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project());
-    let existing = s.projects.store.projects.iter().map(|p| p.name.as_str());
+    let existing = s.session.projects.store.projects.iter().map(|p| p.name.as_str());
     let warning = np::name_warning(&r.project_name.text, existing).map(|w| {
         text(w).key("name-warning").role("status").font(sans(12.0, 400.0, 16.5)).color(c.warning).wrap().w_full().mt(4.0)
     });

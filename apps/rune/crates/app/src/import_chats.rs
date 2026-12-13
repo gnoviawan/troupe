@@ -60,13 +60,13 @@ impl State {
 
     /// The configured agents, as `(id, name)`.
     pub(crate) fn import_configs(&self) -> Vec<(String, String)> {
-        self.composer.agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect()
+        self.session.composer.agents.iter().map(|a| (a.id.clone(), a.name.clone())).collect()
     }
 
     /// The agent the dialog reads.
     pub(crate) fn import_config_id(&self) -> Option<String> {
         let picked = self.import_ui.chats.picked_config.as_deref();
-        rules::config_id(&self.import_configs(), picked, self.composer.picked.as_deref())
+        rules::config_id(&self.import_configs(), picked, self.session.composer.picked.as_deref())
     }
 
     /// Opens the dialog on the active working copy and lists its chats.
@@ -85,7 +85,7 @@ impl State {
         let request = self.import_request(Request::List(token));
         // The store tells an importable session from a known one by its chat index, which
         // here holds only the chats this client opened: the rail's chats go along apart.
-        let known = self.chats.list().iter().map(|c| c.session_id.clone()).collect();
+        let known = self.session.chats.list().iter().map(|c| c.session_id.clone()).collect();
         let chats = &self.import_ui.chats;
         let event = Event::ListImportableSessions(config, chats.cwd.clone(), Some(chats.project_id.clone()), request, known);
         self.acp_step(event);

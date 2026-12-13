@@ -18,7 +18,7 @@ use crate::settings_mcp::{enabled, id_of, name_of};
 impl State {
     /// The menu `host`'s composer shows (`connectorsMenuModel`).
     pub(crate) fn connectors(&self, host: &Host) -> Connectors {
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         let rows: Vec<ConnectorRow> = acp
             .mcp_servers
             .iter()
@@ -43,7 +43,7 @@ impl State {
 
     /// Read the registry once, for a composer about to show it.
     pub(crate) fn read_connectors(&mut self) {
-        if !self.chat.acp.mcp_servers_loaded && !self.chat.acp.mcp_read_pending {
+        if !self.session.chat.acp.mcp_servers_loaded && !self.session.chat.acp.mcp_read_pending {
             log::info!("[composer.connectors] reading the MCP registry");
             self.acp_step(Event::LoadMcpServers(Vec::new()));
         }
@@ -91,7 +91,7 @@ pub(crate) fn summary(c: &Connectors) -> String {
 /// The phone Add sheet's Connectors view (`ConnectorsSheetView`, Paper "2.6n"): what a change
 /// does, a switch per server, then Manage and, for a stale chat, Reload.
 pub(crate) fn sheet_view(s: &State, t: &Tokens) -> Vec<El> {
-    let Some(host) = s.composer.sheet_host.clone() else { return Vec::new() };
+    let Some(host) = s.session.composer.sheet_host.clone() else { return Vec::new() };
     let c = s.connectors(&host);
     let note = match (&c.footnote, c.rows.is_empty()) {
         (_, true) => "No connectors yet. Add one in the MCP settings.".to_owned(),

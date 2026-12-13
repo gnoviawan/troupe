@@ -51,8 +51,8 @@ pub(crate) fn inputs_at(s: &State, t: &'static Tokens, collapsed: bool, still: b
     let mut h = DefaultHasher::new();
     (std::ptr::from_ref(t) as usize, collapsed, still, crate::thread_window::supported()).hash(&mut h);
     rail(s, &mut h);
-    s.rail.stamps.projects(&s.projects.store).hash(&mut h);
-    (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.status == Status::Live).hash(&mut h);
+    s.rail.stamps.projects(&s.session.projects.store).hash(&mut h);
+    (&s.layout.record.chats_hidden_by_project, &s.layout.record.worktree_pick_by_project, s.session.status == Status::Live).hash(&mut h);
     chats(s, now, &mut h);
     live(s, &mut h);
     agents(s, &mut h);
@@ -66,7 +66,7 @@ fn rail(s: &State, h: &mut DefaultHasher) {
     s.overlays.keys().hash(h);
     r.rename.as_ref().map(|r| (&r.target, &r.edit)).hash(h);
     (&r.project, &r.chat, r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h);
-    (r.drag.desktop.get(), r.drag.still.get(), s.workspace.dragged_chat()).hash(h);
+    (r.drag.desktop.get(), r.drag.still.get(), s.session.workspace.dragged_chat()).hash(h);
     // A project drag moves rows every pointer move; it is rare, so it is hashed whole.
     if let Some(drag) = &r.project_drag {
         format!("{drag:?}{:?}", r.project_drag_geometry).hash(h);
@@ -75,11 +75,11 @@ fn rail(s: &State, h: &mut DefaultHasher) {
 
 /// The chat list, its index rows, and each row's age label.
 fn chats(s: &State, now: f64, h: &mut DefaultHasher) {
-    s.chats.rev().hash(h);
-    for chat in s.chats.list() {
+    s.session.chats.rev().hash(h);
+    for chat in s.session.chats.list() {
         crate::ids::age_parts(now, chat.last_activity_at).hash(h);
     }
-    for entry in s.chat.acp.session_index.iter().chain(&s.rail.listed) {
+    for entry in s.session.chat.acp.session_index.iter().chain(&s.rail.listed) {
         entry.get("id").and_then(Value::as_str).hash(h);
         for field in INDEX_FIELDS {
             match entry.get(field) {
@@ -101,7 +101,7 @@ fn chats(s: &State, now: f64, h: &mut DefaultHasher) {
 /// Live work: the host's chat records, this client's sessions and agents, the chats on screen
 /// and open in tabs, and the terminals.
 fn live(s: &State, h: &mut DefaultHasher) {
-    let acp = &s.chat.acp;
+    let acp = &s.session.chat.acp;
     for (id, record) in &s.rail.live.activity.sessions {
         (id, record.busy, record.needs_you, record.unread, &record.project_id, acp.is_ephemeral_session(id)).hash(h);
     }
@@ -116,7 +116,7 @@ fn live(s: &State, h: &mut DefaultHasher) {
     s.needs_you_chats().hash(h);
     s.viewing().hash(h);
     crate::view::active_chat_session(s).hash(h);
-    for terminal in s.terms.sessions.sessions.values() {
+    for terminal in s.session.terms.sessions.sessions.values() {
         let live = terminal.status == model::terminal::Status::Live;
         (&terminal.id, &terminal.project_id, live, s.rail.live.output_at.contains_key(&terminal.id)).hash(h);
     }
@@ -125,12 +125,12 @@ fn live(s: &State, h: &mut DefaultHasher) {
 /// What a chat's agent icon resolves through: the agent configs, the chats' config
 /// namespaces, the live agents' configs, and the icons' own overlay and decodes.
 fn agents(s: &State, h: &mut DefaultHasher) {
-    for config in &s.composer.agents {
+    for config in &s.session.composer.agents {
         let text = |key: &str| config.raw.get(key).and_then(Value::as_str);
         (&config.id, &config.name, text("templateId"), text("icon")).hash(h);
     }
-    s.composer.namespaces.hash(h);
-    for (key, live) in &s.chat.acp.config_to_live_agent {
+    s.session.composer.namespaces.hash(h);
+    for (key, live) in &s.session.chat.acp.config_to_live_agent {
         (key, live.as_str()).hash(h);
     }
     s.agent_icons.revision().hash(h);
@@ -139,7 +139,7 @@ fn agents(s: &State, h: &mut DefaultHasher) {
 /// Whether each drawn project's logo has decoded. Asking keeps the pictures the rail shows in
 /// use, as drawing them did.
 fn project_icons(s: &State, collapsed: bool, h: &mut DefaultHasher) {
-    let Some(images) = s.chat.images.as_ref() else { return };
+    let Some(images) = s.session.chat.images.as_ref() else { return };
     for project in crate::rail_view::drawn_projects(s, collapsed) {
         let ready = crate::project_icons::data_uri(project)
             .and_then(|src| images.get(src))

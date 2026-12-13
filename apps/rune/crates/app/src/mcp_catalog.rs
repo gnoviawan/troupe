@@ -99,7 +99,7 @@ impl State {
     pub(crate) fn catalog_send(&mut self, request: HttpRequest, tag: CatalogFetch) {
         #[cfg(test)]
         self.mcp_ui.posted.push((request.path.clone(), request.body.clone().unwrap_or(Value::Null)));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::Catalog(tag));
         }
     }
@@ -314,7 +314,7 @@ impl State {
     fn catalog_block(&self) -> Option<Block> {
         if self.active_project().is_none() {
             Some(Block::NoProject)
-        } else if !self.chat.acp.mcp_servers_loaded {
+        } else if !self.session.chat.acp.mcp_servers_loaded {
             Some(Block::Loading)
         } else {
             None
@@ -350,7 +350,7 @@ fn search_path(query: &str, cursor: Option<&str>) -> String {
 fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) -> El {
     let c = &t.colors;
     let name = r.display_name().to_owned();
-    let installed = s.chat.acp.mcp_servers.iter().any(|server| server.get("catalog").and_then(|k| k.get("name")).and_then(Value::as_str) == Some(r.name.as_str()));
+    let installed = s.session.chat.acp.mcp_servers.iter().any(|server| server.get("catalog").and_then(|k| k.get("name")).and_then(Value::as_str) == Some(r.name.as_str()));
     let reason = (!installed).then(|| r.reason.as_ref().map(rules::reason_text)).flatten();
     let mut title = row().key("title").min_w(0.0).grow(1.0).gap(6.0).items_center().child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
     if r.status == "deprecated" {

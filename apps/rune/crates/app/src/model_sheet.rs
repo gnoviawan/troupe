@@ -49,17 +49,17 @@ impl State {
             return;
         }
         log::info!("[composer] model sheet opened");
-        self.composer.sheet_host = Some(host.clone());
-        self.composer.model_sheet = ModelSheetUi::default();
+        self.session.composer.sheet_host = Some(host.clone());
+        self.session.composer.model_sheet = ModelSheetUi::default();
         self.selector_opened(host);
         self.overlays.open(MODEL_SHEET);
     }
 
     pub(crate) fn close_model_sheet(&mut self) {
         self.close(MODEL_SHEET);
-        self.composer.model_sheet = ModelSheetUi::default();
-        if let Some(host) = self.composer.sheet_host.clone()
-            && self.composer.drafts.contains_key(&host)
+        self.session.composer.model_sheet = ModelSheetUi::default();
+        if let Some(host) = self.session.composer.sheet_host.clone()
+            && self.session.composer.drafts.contains_key(&host)
         {
             let draft = self.draft_mut(&host);
             draft.selector.reset();
@@ -70,24 +70,24 @@ impl State {
     }
 
     fn sheet_push(&mut self, route: SheetRoute) {
-        self.composer.model_sheet.routes.push(route);
+        self.session.composer.model_sheet.routes.push(route);
     }
 
     fn sheet_pop(&mut self) {
-        let host = self.composer.sheet_host.clone();
-        if let Some(SheetRoute::Setup(_) | SheetRoute::Install(_)) = self.composer.model_sheet.routes.pop()
+        let host = self.session.composer.sheet_host.clone();
+        if let Some(SheetRoute::Setup(_) | SheetRoute::Install(_)) = self.session.composer.model_sheet.routes.pop()
             && let Some(host) = host
         {
             self.selector_act_plain(&host, SelectorAct::SetupBack);
         }
-        if !matches!(self.composer.model_sheet.routes.last(), Some(SheetRoute::Providers)) {
-            self.composer.model_sheet.provider_search = crate::composer_selector::fresh_search();
+        if !matches!(self.session.composer.model_sheet.routes.last(), Some(SheetRoute::Providers)) {
+            self.session.composer.model_sheet.provider_search = crate::composer_selector::fresh_search();
         }
     }
 
     /// Back to the model list.
     fn sheet_reset(&mut self) {
-        while !self.composer.model_sheet.routes.is_empty() {
+        while !self.session.composer.model_sheet.routes.is_empty() {
             self.sheet_pop();
         }
     }
@@ -99,7 +99,7 @@ impl State {
 
     /// A press in the sheet.
     pub(crate) fn model_sheet_act(&mut self, act: SheetAct, tx: &mut Tx) {
-        let Some(host) = self.composer.sheet_host.clone() else { return };
+        let Some(host) = self.session.composer.sheet_host.clone() else { return };
         match act {
             SheetAct::Selector(act) => {
                 // A model pick keeps the sheet open (effort and Fast follow the model, so they
@@ -139,7 +139,7 @@ impl State {
     fn sheet_compact(&mut self, host: &Host) {
         let Host::Chat(session) = host else { return };
         let signals = self.sheet_compact_signals(session);
-        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !self.composer.model_sheet.compact.request(self.now, signals) {
+        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !self.session.composer.model_sheet.compact.request(self.now, signals) {
             return;
         }
         log::info!("[composer] compact requested from the model sheet");
@@ -149,7 +149,7 @@ impl State {
     /// `CompactSignals` of a chat: connected, its turn, the agent's compaction marker and the
     /// last usage report.
     pub(crate) fn sheet_compact_signals(&self, session: &str) -> CompactSignals {
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         let chat = acp.sessions.get(session);
         CompactSignals {
             connected: chat.is_some_and(|c| c.status == model::acp::types::SessionStatus::Active),
@@ -162,12 +162,12 @@ impl State {
     /// The Compact button, when the chat's agent lists `/compact` (`hasCompactCommand`).
     fn sheet_compact_view(&self, host: &Host) -> Option<CompactView> {
         let Host::Chat(session) = host else { return None };
-        let listed = self.chat.acp.commands.get(session).is_some_and(|list| list.iter().any(|c| c.get("name").and_then(Value::as_str) == Some("compact")));
+        let listed = self.session.chat.acp.commands.get(session).is_some_and(|list| list.iter().any(|c| c.get("name").and_then(Value::as_str) == Some("compact")));
         if !listed {
             return None;
         }
         let signals = self.sheet_compact_signals(session);
-        Some(CompactView { phase: self.composer.model_sheet.compact.phase(), blocked: signals.active_turn || !signals.connected })
+        Some(CompactView { phase: self.session.composer.model_sheet.compact.phase(), blocked: signals.active_turn || !signals.connected })
     }
 
     /// `pickProvider`: an agent not set up opens its setup; a ready one shows its models; one
@@ -199,14 +199,14 @@ impl State {
     /// its sub-view.
     /// Returns when the Compact request's clock wants a look again.
     pub(crate) fn model_sheet_tick(&mut self, now: f64) -> Option<f64> {
-        let host = self.composer.sheet_host.clone()?;
+        let host = self.session.composer.sheet_host.clone()?;
         if !self.overlays.is_open(MODEL_SHEET) {
             return None;
         }
         let next = match &host {
             Host::Chat(session) => {
                 let signals = self.sheet_compact_signals(session);
-                self.composer.model_sheet.compact.tick(now, signals)
+                self.session.composer.model_sheet.compact.tick(now, signals)
             }
             Host::Launcher(_) => None,
         };
@@ -216,7 +216,7 @@ impl State {
 
     fn model_sheet_routes_tick(&mut self, host: &Host) {
         let host = host.clone();
-        let Some(top) = self.composer.model_sheet.routes.last().cloned() else { return };
+        let Some(top) = self.session.composer.model_sheet.routes.last().cloned() else { return };
         match top {
             SheetRoute::Install(config_id) => {
                 let ctx = self.selector_ctx(&host);
@@ -230,7 +230,7 @@ impl State {
                         return;
                     }
                     log::info!("[composer] the sheet's agent installed; opening its setup");
-                    self.composer.model_sheet.routes.pop();
+                    self.session.composer.model_sheet.routes.pop();
                     self.selector_act_plain(&host, SelectorAct::OpenSetup(config_id.clone()));
                     self.sheet_push(SheetRoute::Setup(config_id));
                 }
@@ -253,7 +253,7 @@ impl State {
                     !sel::sheet_options(&spec.edit_sections, &spec.rest_sections, mode).iter().any(|o| o.id() == id)
                 });
                 if gone {
-                    self.composer.model_sheet.routes.pop();
+                    self.session.composer.model_sheet.routes.pop();
                 }
             }
             SheetRoute::Providers => {}
@@ -305,7 +305,7 @@ impl State {
         if readiness != Readiness::Ready {
             return Some(ClaudeUsage::NotReady { reason: readiness.reason().to_owned(), account: name });
         }
-        let live = session.and_then(|s| self.chat.acp.session_usage.get(s)).and_then(|u| u.rate_limit.as_ref()).filter(|v| v.is_object());
+        let live = session.and_then(|s| self.session.chat.acp.session_usage.get(s)).and_then(|u| u.rate_limit.as_ref()).filter(|v| v.is_object());
         let (main, _) = chip::five_hour_usage(usage, live, self.now * 1000.0)?;
         Some(ClaudeUsage::Reading { label: main.label, percent: u32::try_from(main.percent.max(0)).unwrap_or(0), tone: main.tone, account: name })
     }
@@ -319,7 +319,7 @@ impl State {
             .iter()
             .filter(|tab| sel::is_installed_tab(tab))
             .filter_map(|tab| {
-                let catalog = sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &cwd, &tab.config_id)?;
+                let catalog = sel::known_catalog(&self.session.chat.acp, &self.session.composer.selector.catalogs, &cwd, &tab.config_id)?;
                 Some((tab.config_id.clone(), catalog.options.len()))
             })
             .collect();
@@ -334,13 +334,13 @@ fn sheet_hooks(host: &Host) -> phone::SheetHooks<State> {
     phone::SheetHooks {
         selector: State::selector_hooks(host),
         act: Rc::new(|s: &mut State, act, tx: &mut Tx| s.model_sheet_act(act, tx)),
-        provider_edit: Rc::new(crate::composer::edit_access(|s: &mut State| &mut s.composer.model_sheet.provider_search)),
+        provider_edit: Rc::new(crate::composer::edit_access(|s: &mut State| &mut s.session.composer.model_sheet.provider_search)),
     }
 }
 
 /// The sheet, when it is open.
 pub fn model_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
-    let Some(host) = s.composer.sheet_host.clone() else { return };
+    let Some(host) = s.session.composer.sheet_host.clone() else { return };
     let Some(selector) = s.selector_spec(&host, Place::Phone) else { return };
     let model_counts = s.sheet_model_counts(&host, &selector.projection);
     let glyph = |tab: &AgentTab, size: f32| -> El {
@@ -348,8 +348,8 @@ pub fn model_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     };
     let spec = SheetSpec {
         selector,
-        routes: &s.composer.model_sheet.routes,
-        provider_edit: &s.composer.model_sheet.provider_search,
+        routes: &s.session.composer.model_sheet.routes,
+        provider_edit: &s.session.composer.model_sheet.provider_search,
         mode: s.sheet_mode(&host),
         model_counts,
         usage: s.sheet_usage(&host),

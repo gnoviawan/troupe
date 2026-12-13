@@ -58,7 +58,7 @@ fn a_resolved_icon_lands_on_its_project_and_a_moved_project_ignores_it() {
     let mut s = loaded();
     let hit = json!({ "dataUri": "data:image/png;base64,AA", "mime": "image/png", "source": "remote" });
     s.project_icon_fetched("p-b".to_owned(), "/w/elsewhere".to_owned(), Ok(hit.clone()));
-    let beta = |s: &crate::State| s.projects.store.projects.iter().find(|p| p.id == "p-b").cloned().expect("beta");
+    let beta = |s: &crate::State| s.session.projects.store.projects.iter().find(|p| p.id == "p-b").cloned().expect("beta");
     assert_eq!(data_uri(&beta(&s)), None, "a reply for an old path is dropped");
 
     s.project_icon_fetched("p-b".to_owned(), "/w/beta".to_owned(), Ok(hit));

@@ -24,8 +24,8 @@ pub fn changes_panel(s: &State, t: &'static Tokens, touch: bool) -> El {
         .w_full()
         .child(commit_box(s, t, &cwd, touch, None))
         .child(col().w_full().px(8.0).pt(8.0).pb(2.0).child(
-            parts::filter_field(t, &s.git.filter, touch, |f| {
-                f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)
+            parts::filter_field(t, &s.session.git.filter, touch, |f| {
+                f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.session.git.filter)
             }),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, touch, None));
@@ -55,7 +55,7 @@ fn surface_actions(s: &State, t: &'static Tokens, layer: &mut Vec<El>, cwd: &str
 
 /// The commit button's label.
 fn commit_label(s: &State, cwd: &str, branch: Option<&str>) -> String {
-    if s.git.committing {
+    if s.session.git.committing {
         "Committing...".to_owned()
     } else if s.git_amend(cwd) {
         "Amend commit".to_owned()
@@ -75,7 +75,7 @@ struct PushState {
 }
 
 fn push_state(s: &State, cwd: &str) -> PushState {
-    let g = &s.git;
+    let g = &s.session.git;
     let context = g.cache.commit_context(cwd);
     let on_branch = context.is_some_and(|c| c.branch.is_some());
     let upstream = context.is_some_and(|c| c.has_upstream);
@@ -129,7 +129,7 @@ fn commit_help(s: &State, cwd: &str) -> &'static str {
 
 /// The summary field, off while a commit or a generation runs.
 fn summary_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: &str) -> El {
-    let g = &s.git;
+    let g = &s.session.git;
     let placeholder = if s.git_amend(cwd) { "Update commit message" } else { "Summary (required)" };
     let field = ui::base::panel_styles::panel_field(t, s.git_summary(cwd), placeholder, touch).key(format!("{kp}summary")).label("Commit summary".to_owned());
     if g.committing || g.generating {
@@ -156,7 +156,7 @@ fn description_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: 
         .border(1.0, c.border.alpha(0.6))
         .focus_ring(2.0, -1.0, c.focus_ring);
     let field = if touch { field.h(64.0).px(12.0).py(8.0) } else { field.h(56.0).px(10.0).py(6.0) };
-    if s.git.committing || s.git.generating {
+    if s.session.git.committing || s.session.git.generating {
         field.disabled(true)
     } else {
         let cwd = cwd.to_owned();
@@ -167,7 +167,7 @@ fn description_field(s: &State, t: &'static Tokens, touch: bool, kp: &str, cwd: 
 /// "Amend last commit": off with no commit yet, or while a commit or a generation runs.
 fn amend_toggle(s: &State, t: &'static Tokens, has_head: bool, touch: bool, kp: &str, cwd: &str) -> El {
     let c = &t.colors;
-    let g = &s.git;
+    let g = &s.session.git;
     let ink = match (has_head, touch) {
         (true, true) => c.muted_foreground,
         (true, false) => c.secondary_foreground,
@@ -205,7 +205,7 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option
     let footer = tab.is_some();
     let kp = if footer { "git-tab-" } else { "git-" };
     let fields = tab.map_or_else(|| kp.to_owned(), |id| format!("git-tab-{id}-"));
-    let g = &s.git;
+    let g = &s.session.git;
     let context = g.cache.commit_context(cwd);
     let has_head = context.is_some_and(|c| c.has_head);
     // Each working copy has its own commit message: a Git tab on a worktree commits,
@@ -281,7 +281,7 @@ fn commit_box(s: &State, t: &'static Tokens, cwd: &str, touch: bool, tab: Option
 /// the one primary, and Push moves into a "More actions" menu until an upstream exists.
 fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let g = &s.git;
+    let g = &s.session.git;
     let context = g.cache.commit_context(cwd);
     let has_head = context.is_some_and(|c| c.has_head);
     let summary = summary_field(s, t, true, "git-", cwd).w_full().h(44.0).py(14.0).pl(12.0).pr(48.0);
@@ -386,7 +386,7 @@ fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El
 /// `BranchSection`'s panel trigger and its menu: create, then every local branch.
 fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_tab: bool) -> El {
     let c = &t.colors;
-    let context = s.git.cache.commit_context(cwd);
+    let context = s.session.git.cache.commit_context(cwd);
     let current = context.and_then(|c| c.branch.clone());
     let ahead = context.map_or(0, |c| c.ahead);
     let mut trigger = row()
@@ -416,7 +416,7 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
     }
     let id = if in_tab { TAB_BRANCH_MENU } else { BRANCH_MENU };
     // While a message generates, the branch actions are off (`disabled={isGenerating}`).
-    let generating = s.git.generating;
+    let generating = s.session.git.generating;
     trigger = trigger.child(icon(glyph("ChevronDown"), 11.0).color(c.muted_foreground)).on_press(move |s: &mut State| s.overlays.open(id));
     let create_cwd = cwd.to_owned();
     let mut menu = Menu::new(id)
@@ -428,7 +428,7 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
             s.git_open_dialog(create_cwd.clone(), CREATE_BRANCH);
         }))
         .separator();
-    let branches = s.git.cache.branches(cwd);
+    let branches = s.session.git.cache.branches(cwd);
     if branches.is_empty() {
         menu = menu.item(MenuItem::new("No branches found").disabled(true));
     }
@@ -449,16 +449,16 @@ fn branch_button(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, 
 
 /// `StashMenu`: stash the changes, then each stash with apply, pop and drop.
 fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_tab: bool) -> El {
-    let stashes = s.git.cache.stashes(cwd);
+    let stashes = s.session.git.cache.stashes(cwd);
     let label = if stashes.is_empty() { "Stash changes".to_owned() } else { format!("Stashes ({})", stashes.len()) };
     let trigger = ui::base::panel_styles::panel_icon_button(t, glyph("Archive"), label)
         .key(if in_tab { "git-tab-stash-button" } else { "git-stash-button" });
     let id = if in_tab { TAB_STASH_MENU } else { STASH_MENU };
     let trigger = trigger.on_press(move |s: &mut State| s.overlays.open(id));
-    let can_stash = !s.git.cache.statuses(cwd).is_empty() && !s.git.busy();
+    let can_stash = !s.session.git.cache.statuses(cwd).is_empty() && !s.session.git.busy();
     // `StashMenu`'s `writesOff`: a read-only server or a running git action; `git_stash` also
     // refuses while a commit message generates.
-    let writes_off = !s.writes_admitted() || s.git.mutating || s.git.generating;
+    let writes_off = !s.writes_admitted() || s.session.git.mutating || s.session.git.generating;
     let save_cwd = cwd.to_owned();
     let mut menu = Menu::new(id)
         .width(256.0)
@@ -499,7 +499,7 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
 
 /// The dialogs, mounted in the overlay layer.
 pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let g = &s.git;
+    let g = &s.session.git;
     if s.overlays.is_open(DISCARD_CONFIRM) {
         let count = g.discard.len();
         let message = if count == 1 {
@@ -513,7 +513,7 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             .loading(g.mutating)
             .open(true)
             .on_cancel(|s: &mut State| {
-                s.git.discard.clear();
+                s.session.git.discard.clear();
                 s.close(DISCARD_CONFIRM);
             })
             .on_confirm(|s: &mut State| s.git_confirm_discard())
@@ -549,17 +549,17 @@ fn caption(t: &Tokens, label: &str) -> El {
 }
 
 fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let name = ui::base::panel_styles::panel_field(t, &s.git.new_branch, "e.g. feature/new-login", false)
+    let name = ui::base::panel_styles::panel_field(t, &s.session.git.new_branch, "e.g. feature/new-login", false)
         .key("git-new-branch")
         .w_full()
         .h(32.0)
         .autofocus()
-        .on_edit_menu(|s: &mut State| &mut s.git.new_branch)
+        .on_edit_menu(|s: &mut State| &mut s.session.git.new_branch)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_create_branch());
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-branch-cancel").on_press(|s: &mut State| s.close(CREATE_BRANCH));
     let create = Button::new("Create and switch")
         .size(ButtonSize::Sm)
-        .disabled(s.git.new_branch.text.trim().is_empty() || s.git.generating)
+        .disabled(s.session.git.new_branch.text.trim().is_empty() || s.session.git.generating)
         .build(t)
         .key("git-branch-create")
         .on_press(|s: &mut State| s.git_create_branch());
@@ -574,10 +574,10 @@ fn create_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 fn switch_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let name = s.git.pending_branch.clone().unwrap_or_default();
+    let name = s.session.git.pending_branch.clone().unwrap_or_default();
     let note = |line: &str| text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().w_full();
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-switch-cancel").on_press(|s: &mut State| {
-        s.git.pending_branch = None;
+        s.session.git.pending_branch = None;
         s.close(SWITCH_BRANCH);
     });
     let stash = Button::new("Stash & Switch")
@@ -598,33 +598,33 @@ fn switch_branch(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .footer(stash)
         .open(true)
         .on_close(|s: &mut State| {
-            s.git.pending_branch = None;
+            s.session.git.pending_branch = None;
             s.close(SWITCH_BRANCH);
         })
         .build(t, layer);
 }
 
 fn stash_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let message = ui::base::panel_styles::panel_field(t, &s.git.stash_message, "WIP on current branch...", false)
+    let message = ui::base::panel_styles::panel_field(t, &s.session.git.stash_message, "WIP on current branch...", false)
         .key("git-stash-message")
         .w_full()
         .h(32.0)
         .autofocus()
-        .on_edit_menu(|s: &mut State| &mut s.git.stash_message)
+        .on_edit_menu(|s: &mut State| &mut s.session.git.stash_message)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.git_stash_save());
     let untracked = row()
         .key("git-stash-untracked")
         .role("checkbox")
         .label("Include untracked files")
-        .checked(s.git.stash_untracked)
+        .checked(s.session.git.stash_untracked)
         .gap(8.0)
         .items_center()
-        .child(parts::checkbox(t, s.git.stash_untracked, false))
+        .child(parts::checkbox(t, s.session.git.stash_untracked, false))
         .child(text("Include untracked files").font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground))
-        .on_press(|s: &mut State| s.git.stash_untracked = !s.git.stash_untracked);
+        .on_press(|s: &mut State| s.session.git.stash_untracked = !s.session.git.stash_untracked);
     let cancel = Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("git-stash-cancel").on_press(|s: &mut State| s.close(STASH_DIALOG));
     // Off while a message generates, as the stash save itself is.
-    let save = Button::new("Stash").size(ButtonSize::Sm).disabled(s.git.generating).build(t).key("git-stash-save").on_press(|s: &mut State| s.git_stash_save());
+    let save = Button::new("Stash").size(ButtonSize::Sm).disabled(s.session.git.generating).build(t).key("git-stash-save").on_press(|s: &mut State| s.git_stash_save());
     Dialog::new(STASH_DIALOG, "Stash changes")
         .width(425.0)
         .child(col().w_full().gap(4.0).child(caption(t, "Message (optional)")).child(message))
@@ -649,7 +649,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     let panel_height = (window.1 * 0.9 - 72.0).max(320.0);
     let outer = |e: El| if fill { e.grow(1.0).min_h(0.0) } else { e.h(panel_height) };
     // Only a file selected in this folder: another working copy's selection is not the sheet's.
-    if let Some(file) = s.git.cache.selected_file.clone().filter(|_| s.git.selected_cwd.as_deref() == Some(cwd.as_str())) {
+    if let Some(file) = s.session.git.cache.selected_file.clone().filter(|_| s.session.git.selected_cwd.as_deref() == Some(cwd.as_str())) {
         let c = &t.colors;
         let back = row()
             .key("git-sheet-back")
@@ -664,7 +664,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
             .on_press(|s: &mut State| {
                 s.git_step(model::git::Event::SetSelectedFile(None));
             });
-        let body = crate::git_diff::diff_body(s, t, GIT_SHEET, &cwd, &file, s.git.selected_staged);
+        let body = crate::git_diff::diff_body(s, t, GIT_SHEET, &cwd, &file, s.session.git.selected_staged);
         return outer(col().key("git-sheet-diff").w_full().child(back).child(body));
     }
     let mut actions = surface_actions(s, t, layer, &cwd, false);
@@ -682,7 +682,7 @@ pub fn phone_panel(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     let body = col()
         .w_full()
         .child(col().w_full().px(8.0).pb(8.0).child(
-            parts::filter_field(t, &s.git.filter, true, |f| f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.git.filter)),
+            parts::filter_field(t, &s.session.git.filter, true, |f| f.key("git-filter").on_edit_menu(|s: &mut State| &mut s.session.git.filter)),
         ))
         .child(crate::git_change_list::change_list(s, t, &cwd, true, None));
     outer(
@@ -722,8 +722,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
             if i == 1 { vec![row().grow(1.0), action] } else { vec![action] }
         }));
     let filter = col().w_full().px(8.0).pb(8.0).child(
-        parts::filter_field(t, &s.git.filter, false, |f| {
-            f.key(format!("git-tab-{id}-filter")).on_edit_menu(|s: &mut State| &mut s.git.filter)
+        parts::filter_field(t, &s.session.git.filter, false, |f| {
+            f.key(format!("git-tab-{id}-filter")).on_edit_menu(|s: &mut State| &mut s.session.git.filter)
         }),
     );
     let list = ui::base::scroll_area::scroll_area(t, "git-tab-scroll", crate::git_change_list::change_list(s, t, cwd, false, Some(id))).grow(1.0).min_h(0.0);
@@ -737,14 +737,14 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
         .child(filter)
         .child(list)
         .child(commit_box(s, t, cwd, false, Some(id.as_str())));
-    let selected = s.git.cache.selected_file.clone().filter(|_| s.git.selected_cwd.as_deref() == Some(cwd.as_str()));
+    let selected = s.session.git.cache.selected_file.clone().filter(|_| s.session.git.selected_cwd.as_deref() == Some(cwd.as_str()));
     let detail = match selected {
         Some(file) => col()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(crate::git_diff::header(t, id, &file, s.git.selected_staged))
-            .child(crate::git_diff::diff_body(s, t, id, cwd, &file, s.git.selected_staged)),
+            .child(crate::git_diff::header(t, id, &file, s.session.git.selected_staged))
+            .child(crate::git_diff::diff_body(s, t, id, cwd, &file, s.session.git.selected_staged)),
         None => select_a_file(t),
     };
     let pane = col().key("git-tab-diff").grow(1.0).min_w(0.0).h_full().fill(c.card.alpha(0.3)).child(detail);

@@ -21,14 +21,14 @@ fn chat(reduced: bool) -> Runtime<State> {
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat(CHAT, "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.set_system_reduced_motion(reduced);
     // The enter window runs on a fixed clock the tests step (`Reader::enter_clock`).
     rt.update_if(|s, _| {
-        s.chat.reader.enter_clock = Some(0.0);
+        s.session.chat.reader.enter_clock = Some(0.0);
         true
     });
     host(&mut rt, WsEventType::UserPrompt, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t1", "content": [{ "type": "text", "text": "run the tests" }] }));
@@ -188,7 +188,7 @@ fn a_long_turn_windows_its_steps() {
     // way its handler does (`Reader::show_earlier`, covered in `ui` too).
     let turn = earlier.trim_start_matches("activity-earlier-").to_owned();
     rt.update_if(|s, _| {
-        s.chat.reader.show_earlier(&turn);
+        s.session.chat.reader.show_earlier(&turn);
         true
     });
     settle(&mut rt);
@@ -227,7 +227,7 @@ fn under_reduced_motion_a_new_thought_shows_whole() {
 /// Moves the enter window's clock to `ms`.
 fn clock(rt: &mut Runtime<State>, ms: f64) {
     rt.update_if(|s, _| {
-        s.chat.reader.enter_clock = Some(ms);
+        s.session.chat.reader.enter_clock = Some(ms);
         true
     });
 }

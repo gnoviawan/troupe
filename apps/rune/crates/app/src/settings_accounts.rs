@@ -333,7 +333,7 @@ impl State {
         if snapshot["defaultAccountId"].as_str() == Some(next_default) {
             return Vec::new();
         }
-        self.projects
+        self.session.projects
             .store
             .projects
             .iter()
@@ -637,7 +637,7 @@ impl State {
         else {
             return out;
         };
-        for project in &self.projects.store.projects {
+        for project in &self.session.projects.store.projects {
             if let Some(account) = map.get(&project.id).and_then(Value::as_str) {
                 out.entry(account.to_owned())
                     .or_default()

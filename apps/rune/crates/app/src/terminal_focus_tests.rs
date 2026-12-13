@@ -8,7 +8,7 @@ use troupe_protocol::terminal::WebTerminalRequestType;
 
 fn writes(rt: &rune::Runtime<crate::State>) -> Vec<String> {
     rt.state
-        .terms
+        .session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -30,7 +30,7 @@ fn typing_right_after_new_terminal_reaches_its_shell() {
         // terminal link, so the cells the link would open are put in place here.
         let call = s.spawn_terminal(None).expect("a project is shown");
         let cells = std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(80, 24)));
-        s.terms.views.insert("pty-1".into(), crate::terminal::TermView::new(cells));
+        s.session.terms.views.insert("pty-1".into(), crate::terminal::TermView::new(cells));
         s.terminal_output(Output::Reply {
             call,
             result: Ok(json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 80, "rows": 24, "claim": "c" })),
@@ -47,6 +47,6 @@ fn typing_right_after_new_terminal_reaches_its_shell() {
     }
     rt.key(rune::KeyEvent { key: rune::Key::Text("l".into()), mods: rune::Mods::default() });
     rt.frame(0.3);
-    assert_eq!(rt.state.terms.focused.as_deref(), Some("pty-1"), "the new terminal is the focused one");
+    assert_eq!(rt.state.session.terms.focused.as_deref(), Some("pty-1"), "the new terminal is the focused one");
     assert_eq!(writes(&rt), ["l"], "the key reached the new shell without a click");
 }

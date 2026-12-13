@@ -46,7 +46,7 @@ fn small(t: &Tokens, line: impl Into<String>) -> El {
 pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone: bool, layer: &mut Vec<El>) -> Option<El> {
     let at = item_ref(tab)?;
     let key = model::github::item_key(&at.cwd, at.repo, at.number);
-    let detail = s.github.cache.item(&at).cloned().unwrap_or_default();
+    let detail = s.session.github.cache.item(&at).cloned().unwrap_or_default();
     let c = &t.colors;
     let root = col().key(format!("github-item-{key}")).w_full().h_full().min_h(0.0).fill(c.background);
     let Some(data) = &detail.data else {
@@ -66,8 +66,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
         }
         return Some(root.child(row().w_full().justify_center().child(page)));
     };
-    let ui_state = s.github.items.get(&key).cloned().unwrap_or_default();
-    let checks = s.github.cache.item_checks(&at).cloned().unwrap_or_default();
+    let ui_state = s.session.github.items.get(&key).cloned().unwrap_or_default();
+    let checks = s.session.github.cache.item_checks(&at).cloned().unwrap_or_default();
     // After a push the item reports a new head before the cached checks do.
     let stale = matches!((&data.pr, &checks.data), (Some(pr), Some(c)) if c.head_sha != pr.head_sha);
     let shown_checks = if stale {
@@ -151,7 +151,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
 /// `BranchRef` when `copyable`: the head branch name, then Check for 1.5 s.
 fn copy_branch_button(t: &'static Tokens, s: &State, at: &ItemRef, name: &str, phone: bool) -> El {
     let key = model::github::item_key(&at.cwd, at.repo, at.number);
-    let copied = s.github.items.get(&key).and_then(|ui| ui.branch_copied_until).is_some_and(|until| until > s.now);
+    let copied = s.session.github.items.get(&key).and_then(|ui| ui.branch_copied_until).is_some_and(|until| until > s.now);
     let c = &t.colors;
     let side = if phone { 44.0 } else { 24.0 };
     let (mark, label, help, ink) = if copied {
@@ -267,7 +267,7 @@ fn state_button(t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state: &
 /// The viewer's self-assign action: `assign`, `unassign`, loading, or none when GitHub would
 /// not let the viewer be assigned here.
 fn self_action(s: &State, at: &ItemRef, data: &ItemDetail) -> Option<(String, bool, bool)> {
-    let meta = s.github.cache.meta(&at.cwd, at.repo);
+    let meta = s.session.github.cache.meta(&at.cwd, at.repo);
     match meta.and_then(|m| m.data.as_ref()) {
         Some(m) => {
             let assigned = data.item.assignees.contains(&m.viewer);
@@ -492,7 +492,7 @@ fn bot_comment(t: &'static Tokens, comment: &Comment, open: bool, last: bool, ke
         .px(4.0)
         .child(text(if open { "Hide" } else { "Show" }).font(sans(12.0, 500.0, 16.0)).color(c.primary))
         .on_press(move |s: &mut State| {
-            if let Some(item) = s.github.items.get_mut(&item_key)
+            if let Some(item) = s.session.github.items.get_mut(&item_key)
                 && !item.shown.remove(&id)
             {
                 item.shown.insert(id.clone());
@@ -698,8 +698,8 @@ fn threads(t: &'static Tokens, at: &ItemRef, threads: &[ReviewThread], ui_state:
 /// the desktop menu, the close and reopen choices in their own group.
 pub fn item_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
     let Some(at) = s.github_visible_item().filter(|at| s.github_is_open_for(ITEM_MENU, at)) else { return };
-    let Some(data) = s.github.cache.item(&at).and_then(|r| r.data.clone()) else { return };
-    let busy = s.github.items.get(&model::github::item_key(&at.cwd, at.repo, at.number)).is_some_and(|i| i.busy);
+    let Some(data) = s.session.github.cache.item(&at).and_then(|r| r.data.clone()) else { return };
+    let busy = s.session.github.items.get(&model::github::item_key(&at.cwd, at.repo, at.number)).is_some_and(|i| i.busy);
     let row_of = |name: &str, label: &str| ui::mobile::sheet_row(t, glyph(name), label, false);
     let labels: Vec<String> = data.item.labels.iter().map(|l| l.name.clone()).collect();
     let assignees = data.item.assignees.clone();

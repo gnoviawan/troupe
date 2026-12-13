@@ -52,18 +52,18 @@ fn insert_cached_session(s: &mut State, chat_id: &str) {
         "openTurnId": null,
         "projectId": "p-a"
     });
-    s.chat
+    s.session.chat
         .acp
         .sessions
         .insert(chat_id.into(), serde_json::from_value(session).expect("valid cached session"));
-    s.chat.loaded.insert(chat_id.into());
+    s.session.chat.loaded.insert(chat_id.into());
 }
 
 fn subscribe_current_host(s: &mut State, sub_id: &str, endpoint: &str) {
     s.push.env.permission = PermissionState::Granted;
-    let before = s.sync.sent.len();
+    let before = s.session.sync.sent.len();
     s.push_toggle();
-    let config_call = match &s.sync.sent[before] {
+    let config_call = match &s.session.sync.sent[before] {
         Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
         other => panic!("expected push.config, got {other:?}"),
     };
@@ -74,7 +74,7 @@ fn subscribe_current_host(s: &mut State, sub_id: &str, endpoint: &str) {
     let mut sub = sample_subscription();
     sub.endpoint = endpoint.into();
     s.push_browser_subscribed(sub, "https://troupe.example".into());
-    let sub_call = match &s.sync.sent[before + 1] {
+    let sub_call = match &s.session.sync.sent[before + 1] {
         Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
@@ -96,14 +96,14 @@ fn host_keyed_storage_isolates_two_hosts_and_preserves_shared_browser_subscripti
     // Host A subscribes with hideContent: false.
     let mut host_a = web_state();
     host_a.push.store = shared_store.clone();
-    host_a.remote_host = Some(saved_host("host-a", "https://troupe.example"));
+    host_a.session.remote_host = Some(saved_host("host-a", "https://troupe.example"));
     host_a.push_set_hide_content(false);
     subscribe_current_host(&mut host_a, "sub-a", shared_endpoint);
 
     // Host B authenticates against the same localStorage without inheriting Host A's state.
     let mut host_b = web_state();
     host_b.push.store = shared_store.clone();
-    host_b.remote_host = None;
+    host_b.session.remote_host = None;
     host_b.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(auth_host("host-b", "Beta")),
         ..Default::default()
@@ -134,9 +134,9 @@ fn host_keyed_storage_isolates_two_hosts_and_preserves_shared_browser_subscripti
     assert!(has_other_endpoint_owner(shared_store.as_ref(), "host-b", shared_endpoint));
 
     // Unsubscribing Host B removes ONLY Host B's record and does NOT call browser unsubscribe.
-    let before = host_b.sync.sent.len();
+    let before = host_b.session.sync.sent.len();
     host_b.push_toggle();
-    let unsub_b = match &host_b.sync.sent[before] {
+    let unsub_b = match &host_b.session.sync.sent[before] {
         Command::Call { call, kind: WsRequestType::PushUnsubscribe, payload, .. } => {
             assert_eq!(*payload, json!({ "id": "sub-b" }));
             *call
@@ -153,9 +153,9 @@ fn host_keyed_storage_isolates_two_hosts_and_preserves_shared_browser_subscripti
     );
 
     // Unsubscribing Host A (now the last owner of the endpoint) DOES call browser unsubscribe once.
-    let before_a = host_a.sync.sent.len();
+    let before_a = host_a.session.sync.sent.len();
     host_a.push_toggle();
-    let unsub_a = match &host_a.sync.sent[before_a] {
+    let unsub_a = match &host_a.session.sync.sent[before_a] {
         Command::Call { call, kind: WsRequestType::PushUnsubscribe, payload, .. } => {
             assert_eq!(*payload, json!({ "id": "sub-a" }));
             *call
@@ -186,7 +186,7 @@ fn unattributed_legacy_record_protects_shared_endpoint_and_mismatch_is_not_activ
     // Endpoint mismatch during browser discovery does not treat host-a's record as active.
     let mut s = web_state();
     s.push.store = store.clone();
-    s.remote_host = Some(saved_host("host-a", "https://troupe.example"));
+    s.session.remote_host = Some(saved_host("host-a", "https://troupe.example"));
     write_subscription(
         store.as_ref(),
         &StoredPushSubscription {
@@ -239,7 +239,7 @@ fn deep_links_target_rune_mount_and_in_place_navigate_opens_matching_chat() {
         10.0,
     );
     assert_eq!(outcome, DeepLinkOutcome::OpenedChat);
-    assert_eq!(s.chat_route.pending.as_deref(), Some("chat-99"));
+    assert_eq!(s.session.chat_route.pending.as_deref(), Some("chat-99"));
     assert_eq!(bridge::clear_query_calls(), 0, "in-place navigate does not touch address bar");
 
     // Host-only deep link clears any older queued chat and opens host workspace.
@@ -248,7 +248,7 @@ fn deep_links_target_rune_mount_and_in_place_navigate_opens_matching_chat() {
         11.0,
     );
     assert_eq!(home, DeepLinkOutcome::OpenedHostHome);
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,40 +263,40 @@ fn offline_deep_link_waits_3s_then_opens_cached_chat_for_matching_stored_host() 
 
     let mut s = web_state();
     s.push.store = store;
-    s.remote_host = None;
-    s.status = Status::Connecting;
+    s.session.remote_host = None;
+    s.session.status = Status::Connecting;
     s.now = 10.0;
-    s.chats.is_loaded = true;
-    s.workspace.ready = true;
+    s.session.chats.is_loaded = true;
+    s.session.workspace.ready = true;
     insert_cached_session(&mut s, "s1");
 
     s.push_deep_link_start("?host=host-1&chat=s1");
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
     assert_eq!(DEEP_LINK_FALLBACK_TIMEOUT_SECS, 3.0);
 
     // Before 3.0s elapsed: still waiting for live host auth; next wake scheduled at 13.0s.
     let (changed_early, wake_early) = s.push_tick(12.9);
     assert!(!changed_early);
     assert_eq!(wake_early, Some(13.0));
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
     assert_eq!(bridge::clear_query_calls(), 0);
 
     // At 3.0s elapsed: opens cached chat while keeping pending_deep_link alive until live auth.
     let (changed_due, wake_due) = s.push_tick(13.0);
     assert!(changed_due);
     assert_eq!(wake_due, None);
-    assert_eq!(s.chat_route.pending.as_deref(), Some("s1"));
+    assert_eq!(s.session.chat_route.pending.as_deref(), Some("s1"));
     assert!(s.push.pending_deep_link.is_some());
     assert_eq!(bridge::clear_query_calls(), 0, "keeps query until live auth confirms host");
 
     // When live auth later confirms matching host-1, pending link clears and URL query is stripped.
-    s.chat_route.pending = None;
+    s.session.chat_route.pending = None;
     s.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(auth_host("host-1", "Studio")),
         ..Default::default()
     }));
     assert_eq!(s.push.pending_deep_link, None);
-    assert_eq!(s.chat_route.pending, None, "does not re-open already-opened cached chat");
+    assert_eq!(s.session.chat_route.pending, None, "does not re-open already-opened cached chat");
     assert_eq!(bridge::clear_query_calls(), 1);
 }
 
@@ -307,15 +307,15 @@ fn offline_deep_link_stays_pending_when_chat_list_is_not_loaded() {
 
     let mut s = web_state();
     s.push.store = store;
-    s.remote_host = None;
-    s.status = Status::HostOffline;
+    s.session.remote_host = None;
+    s.session.status = Status::HostOffline;
     s.now = 5.0;
-    s.chats.is_loaded = false;
-    s.workspace.ready = false;
+    s.session.chats.is_loaded = false;
+    s.session.workspace.ready = false;
     insert_cached_session(&mut s, "s1");
 
     s.push_deep_link_start("?host=host-1&chat=s1");
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
     assert!(
         s.push.pending_deep_link.as_ref().is_some_and(|p| !p.offline_fallback_applied),
         "must not mark offline fallback applied while chat list is unloaded"
@@ -329,13 +329,13 @@ fn offline_deep_link_refuses_cached_fallback_when_stored_host_differs() {
 
     let mut s = web_state();
     s.push.store = store;
-    s.remote_host = None;
-    s.status = Status::HostOffline;
+    s.session.remote_host = None;
+    s.session.status = Status::HostOffline;
     s.now = 5.0;
     insert_cached_session(&mut s, "s1");
 
     s.push_deep_link_start("?host=host-1&chat=s1");
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
     assert!(s.push.pending_deep_link.is_some());
 }
 
@@ -395,7 +395,7 @@ fn saved_host_route_selection_prefers_https_hint_direct_and_navigates_on_mismatc
     // On host mismatch, Rune navigates to host-b's saved route `/rune/?host=host-b&chat=s1`.
     let mut s = web_state();
     s.push.env.origin = "https://host-a.example".into();
-    s.remote_host = Some(saved_host("host-a", "https://host-a.example"));
+    s.session.remote_host = Some(saved_host("host-a", "https://host-a.example"));
     let now_ms = crate::ids::now_ms() as u64;
     s.remote_hosts
         .upsert_host(
@@ -425,7 +425,7 @@ fn saved_host_route_selection_prefers_https_hint_direct_and_navigates_on_mismatc
         s.push.last_navigation.as_deref(),
         Some("https://host-b.example/rune/?host=host-b&chat=s1")
     );
-    assert_eq!(s.chat_route.pending, None);
+    assert_eq!(s.session.chat_route.pending, None);
 }
 
 // ---------------------------------------------------------------------------
@@ -467,13 +467,13 @@ fn reloaded_web_subscription_shows_unconfirmed_false_until_host_confirms() {
     assert_eq!(s.push.confirmed_hide_content, None);
     assert!(!s.push.displayed_hide_content(), "must NOT show checked before host confirms");
 
-    let sent_before = s.sync.sent.len();
+    let sent_before = s.session.sync.sent.len();
     s.push_existing_discovered(Ok(Some(ActiveSubscription {
         subscription: sample_subscription(),
         origin: "https://troupe.example".into(),
         application_server_key: None,
     })));
-    assert_eq!(s.sync.sent.len(), sent_before, "reload never auto-writes stale storage to host");
+    assert_eq!(s.session.sync.sent.len(), sent_before, "reload never auto-writes stale storage to host");
 
     // Settings UI displays unconfirmed retry copy until the user explicitly confirms.
     let rt = open_preferences(s);
@@ -489,16 +489,16 @@ fn ambiguous_host_write_failure_clears_confirmation_and_renders_retry_state() {
     s.push.env.permission = PermissionState::Granted;
     s.push.approval = DeviceApproval::Approved;
     s.push.store = store;
-    s.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    s.session.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     s.first_run.remote_policy = Some("unrestricted".into());
     subscribe_current_host(&mut s, "sub-42", "https://push.example/sub/abc");
     assert_eq!(s.push.confirmed_hide_content, Some(true));
     assert!(s.push.displayed_hide_content());
 
     // User unchecks hideContent; host fails with ambiguous PUSH_STORAGE (write outcome unknown).
-    let before = s.sync.sent.len();
+    let before = s.session.sync.sent.len();
     s.push_set_hide_content(false);
-    let call = match &s.sync.sent[before] {
+    let call = match &s.session.sync.sent[before] {
         Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
@@ -524,10 +524,10 @@ fn ambiguous_host_write_failure_clears_confirmation_and_renders_retry_state() {
     assert!(shows(&rt, "Notification privacy is unconfirmed on the host: disk I/O timeout"));
 
     // Selecting the unconfirmed checkbox retries the requested value (false), not !display.
-    let before_retry = rt.state.sync.sent.len();
+    let before_retry = rt.state.session.sync.sent.len();
     tap(&mut rt, "push-hide-content");
     assert!(
-        rt.state.sync.sent[before_retry..].iter().any(|c| matches!(
+        rt.state.session.sync.sent[before_retry..].iter().any(|c| matches!(
             c,
             Command::Call { kind: WsRequestType::PushSubscribe, payload, .. }
                 if payload["hideContent"] == json!(false)
@@ -551,9 +551,9 @@ fn push_rate_limited_keeps_confirmation_reconnect_preserves_in_flight_and_reply_
     assert_eq!(s.push.confirmed_hide_content, Some(true));
 
     // 1. PUSH_RATE_LIMITED is a definite pre-write rejection: keeps confirmed true.
-    let before_rl = s.sync.sent.len();
+    let before_rl = s.session.sync.sent.len();
     s.push_set_hide_content(false);
-    let rl_call = match &s.sync.sent[before_rl] {
+    let rl_call = match &s.session.sync.sent[before_rl] {
         Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
@@ -571,9 +571,9 @@ fn push_rate_limited_keeps_confirmation_reconnect_preserves_in_flight_and_reply_
 
     // 2. Same-host reconnect while a privacy update is in flight preserves desired choice,
     // and reply stores the sent endpoint even if active_subscription rotated mid-flight.
-    let before_change = s.sync.sent.len();
+    let before_change = s.session.sync.sent.len();
     s.push_set_hide_content(false);
-    let change_call = match &s.sync.sent[before_change] {
+    let change_call = match &s.session.sync.sent[before_change] {
         Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
@@ -635,7 +635,7 @@ fn failed_browser_subscribe_kickoff_resets_busy_and_allows_retry() {
     s.push.env.permission = PermissionState::Granted;
     s.push_toggle();
     assert_eq!(s.push_status(), PushStatus::Subscribing);
-    let config_call = match &s.sync.sent[0] {
+    let config_call = match &s.session.sync.sent[0] {
         Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
         other => panic!("expected push.config, got {other:?}"),
     };
@@ -657,7 +657,7 @@ fn failed_browser_subscribe_kickoff_resets_busy_and_allows_retry() {
     s.push_toggle();
     assert_eq!(s.push_status(), PushStatus::Subscribing);
     assert_eq!(s.push.error, None);
-    assert_eq!(s.sync.sent.len(), 2);
+    assert_eq!(s.session.sync.sent.len(), 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -700,7 +700,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
             "projectId": "p-a"
         });
         online
-            .chat
+            .session.chat
             .acp
             .sessions
             .insert("s1".into(), serde_json::from_value(session).expect("valid session"));
@@ -711,7 +711,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
             "streaming": false,
             "timestamp": 1700000001000.0
         });
-        online.chat.acp.messages.insert(
+        online.session.chat.acp.messages.insert(
             "s1".into(),
             vec![serde_json::from_value(msg).expect("valid message")],
         );
@@ -723,22 +723,22 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
     cold.push.env = web_env();
     cold.push.store = store;
     cold.push.chat_cache = cache.clone();
-    cold.remote_host = None;
-    cold.status = Status::HostOffline;
+    cold.session.remote_host = None;
+    cold.session.status = Status::HostOffline;
     cold.now = 10.0;
-    assert!(cold.chat.acp.sessions.is_empty());
-    assert!(!cold.chats.is_loaded);
-    assert!(!cold.workspace.ready);
+    assert!(cold.session.chat.acp.sessions.is_empty());
+    assert!(!cold.session.chats.is_loaded);
+    assert!(!cold.session.workspace.ready);
 
     // Cold deep link hydrates s1 from the persistent cache, marks it display-ready, and opens it.
     cold.push_deep_link_start("?host=host-1&chat=s1");
-    assert!(cold.chats.is_loaded);
-    assert!(cold.chat.loaded.contains("s1"), "hydrated chat must be marked display-ready");
+    assert!(cold.session.chats.is_loaded);
+    assert!(cold.session.chat.loaded.contains("s1"), "hydrated chat must be marked display-ready");
     assert_eq!(
-        cold.chat.acp.sessions.get("s1").and_then(|s| s.title.as_deref()),
+        cold.session.chat.acp.sessions.get("s1").and_then(|s| s.title.as_deref()),
         Some("Release train")
     );
-    assert_eq!(cold.chat.acp.messages.get("s1").map(Vec::len), Some(1));
+    assert_eq!(cold.session.chat.acp.messages.get("s1").map(Vec::len), Some(1));
     assert_eq!(cold.new_chat.quick, Some(QuickView::Chat("s1".into())));
 
     // Persisted JSON uses React SessionPayload `metadata.id`, and Rune hydrates React-written rows too.
@@ -778,7 +778,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
             .to_string(),
         )
         .expect("seed react snapshot");
-    cold.chats.list_mut().push(model::chats::Chat {
+    cold.session.chats.list_mut().push(model::chats::Chat {
         session_id: "s-react".into(),
         project_id: Some("p-a".into()),
         title: "From React Cache".into(),
@@ -796,17 +796,17 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
         title_source: None,
         absorbed: Vec::new(),
     });
-    assert!(!cold.chat.loaded.contains("s-react"));
+    assert!(!cold.session.chat.loaded.contains("s-react"));
     cold.new_chat.quick = None;
     cold.push_deep_link_start("?host=host-1&chat=s-react");
-    assert!(cold.chat.loaded.contains("s-react"));
-    assert_eq!(cold.chat.acp.messages.get("s-react").map(Vec::len), Some(1));
+    assert!(cold.session.chat.loaded.contains("s-react"));
+    assert_eq!(cold.session.chat.acp.messages.get("s-react").map(Vec::len), Some(1));
     assert_eq!(cold.new_chat.quick, Some(QuickView::Chat("s-react".into())));
 
     // Deleting a chat removes its persistent snapshot so offline deep link can no longer hydrate it.
     let mut deleter = web_state();
     deleter.push.chat_cache = cache.clone();
-    deleter.remote_host = Some(saved_host("host-1", "https://troupe.example"));
+    deleter.session.remote_host = Some(saved_host("host-1", "https://troupe.example"));
     deleter.remove_offline_cached_chat("s1");
     assert_eq!(cache.get_json("host-1", "s1"), None);
 
@@ -814,7 +814,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
     cold.new_chat.quick = None;
     cold.push_deep_link_start("?host=host-1&chat=s-missing");
     assert_eq!(cold.new_chat.quick, None);
-    assert!(!cold.chat.acp.sessions.contains_key("s-missing"));
+    assert!(!cold.session.chat.acp.sessions.contains_key("s-missing"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -856,17 +856,17 @@ fn cold_online_deep_link_waits_for_connect_and_opens_live_chat() {
     cold.push.env = web_env();
     cold.push.store = store;
     cold.push.chat_cache = cache.clone();
-    cold.remote_host = None;
-    cold.status = Status::Stopped;
+    cold.session.remote_host = None;
+    cold.session.status = Status::Stopped;
     cold.now = 10.0;
-    assert_eq!(cold.status, Status::Stopped, "State::default() is pre-connect");
+    assert_eq!(cold.session.status, Status::Stopped, "State::default() is pre-connect");
 
     // The cached chat exists, but the pre-connect state must not be treated as offline: the link
     // stays pending, nothing hydrates, and the offline quick view is never applied.
     cold.push_deep_link_start("?host=host-1&chat=s1");
     assert!(cold.new_chat.quick.is_none(), "must not open the cached quick view before connect");
-    assert!(!cold.chat.acp.sessions.contains_key("s1"), "must not hydrate before connect");
-    assert!(!cold.chats.is_loaded);
+    assert!(!cold.session.chat.acp.sessions.contains_key("s1"), "must not hydrate before connect");
+    assert!(!cold.session.chats.is_loaded);
     let pending = cold.push.pending_deep_link.as_ref().expect("link waits for connect");
     assert!(!pending.offline_fallback_applied);
 
@@ -880,8 +880,8 @@ fn cold_online_deep_link_waits_for_connect_and_opens_live_chat() {
         host: Some(auth_host("host-1", "Studio")),
         ..Default::default()
     }));
-    assert!(cold.remote_host.is_some(), "the connect attempt authenticated the host");
-    assert_eq!(cold.chat_route.pending.as_deref(), Some("s1"));
+    assert!(cold.session.remote_host.is_some(), "the connect attempt authenticated the host");
+    assert_eq!(cold.session.chat_route.pending.as_deref(), Some("s1"));
     assert_eq!(cold.route, crate::Route::Workspace);
     assert!(cold.new_chat.quick.is_none(), "live open must not use the cached quick view");
     assert!(
@@ -972,9 +972,9 @@ fn host_validation_errors_are_definite_prewrite_rejections_while_storage_stays_a
         "PUSH_INVALID_EXPIRATION",
         "AUTH_UNAVAILABLE",
     ] {
-        let before = s.sync.sent.len();
+        let before = s.session.sync.sent.len();
         s.push_set_hide_content(false);
-        let call = match &s.sync.sent[before] {
+        let call = match &s.session.sync.sent[before] {
             Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
             other => panic!("expected push.subscribe for {code}, got {other:?}"),
         };
@@ -992,9 +992,9 @@ fn host_validation_errors_are_definite_prewrite_rejections_while_storage_stays_a
     }
 
     // PUSH_STORAGE remains ambiguous and clears confirmation.
-    let before = s.sync.sent.len();
+    let before = s.session.sync.sent.len();
     s.push_set_hide_content(false);
-    let call = match &s.sync.sent[before] {
+    let call = match &s.session.sync.sent[before] {
         Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
         other => panic!("expected push.subscribe for PUSH_STORAGE, got {other:?}"),
     };
@@ -1037,7 +1037,7 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
     s.push.env.permission = PermissionState::Granted;
     s.push.approval = DeviceApproval::Approved;
     s.push.store = store.clone();
-    s.remote_host = Some(SavedHost {
+    s.session.remote_host = Some(SavedHost {
         id: "host-b".into(),
         display_name: "Beta".into(),
         ..saved_host("host-b", "https://troupe.example")
@@ -1065,12 +1065,12 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
     ));
 
     // User toggles On on Host B; host replies with DIFFERENT VAPID key `vapid-key-b`.
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     rt.update_if(|s, _| {
         s.push_toggle();
         true
     });
-    let config_call = match &rt.state.sync.sent[before] {
+    let config_call = match &rt.state.session.sync.sent[before] {
         Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
         other => panic!("expected push.config, got {other:?}"),
     };
@@ -1110,12 +1110,12 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
 
     // Toggling again opens the confirm dialog; confirming "Move push here" replaces the sub
     // (`replace_existing == true`) and supersedes Alpha's stored record.
-    let before_again = rt.state.sync.sent.len();
+    let before_again = rt.state.session.sync.sent.len();
     rt.update_if(|s, _| {
         s.push_toggle();
         true
     });
-    let config_call_2 = match &rt.state.sync.sent[before_again] {
+    let config_call_2 = match &rt.state.session.sync.sent[before_again] {
         Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
         other => panic!("expected second push.config, got {other:?}"),
     };
@@ -1141,9 +1141,9 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
 
     let mut sub_b = sample_subscription();
     sub_b.endpoint = "https://push.example/ep-b".into();
-    let before_sub = rt.state.sync.sent.len();
+    let before_sub = rt.state.session.sync.sent.len();
     rt.state.push_browser_subscribed(sub_b, "https://troupe.example".into());
-    let sub_call = match &rt.state.sync.sent[before_sub] {
+    let sub_call = match &rt.state.session.sync.sent[before_sub] {
         Command::Call { call, kind: WsRequestType::PushSubscribe, .. } => *call,
         other => panic!("expected push.subscribe, got {other:?}"),
     };
@@ -1157,7 +1157,7 @@ fn cross_host_different_vapid_key_prompts_move_confirm_and_supersedes_old_host_o
 
     let mut host_a = web_state();
     host_a.push.store = store;
-    host_a.remote_host = None;
+    host_a.session.remote_host = None;
     host_a.apply(Output::Authenticated(AuthenticatedReply {
         host: Some(auth_host("host-a", "Alpha")),
         ..Default::default()
@@ -1192,7 +1192,7 @@ fn same_vapid_key_hosts_share_browser_subscription_without_move_confirm() {
     let mut host_b = web_state();
     host_b.push.store = store.clone();
     host_b.push.env.permission = PermissionState::Granted;
-    host_b.remote_host = Some(saved_host("host-b", "https://troupe.example"));
+    host_b.session.remote_host = Some(saved_host("host-b", "https://troupe.example"));
     let mut shared = sample_subscription();
     shared.endpoint = "https://push.example/ep-shared".into();
     host_b.push_existing_discovered(Ok(Some(ActiveSubscription {
@@ -1203,7 +1203,7 @@ fn same_vapid_key_hosts_share_browser_subscription_without_move_confirm() {
 
     // Same VAPID key proceeds directly without move confirmation and without replacing the sub.
     host_b.push_toggle();
-    let config_call = match &host_b.sync.sent[0] {
+    let config_call = match &host_b.session.sync.sent[0] {
         Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
         other => panic!("expected push.config, got {other:?}"),
     };
@@ -1249,7 +1249,7 @@ fn multi_owner_move_warns_all_owners_closing_preferences_blocks_invisible_dialog
     s.push.env.permission = PermissionState::Granted;
     s.push.approval = DeviceApproval::Approved;
     s.push.store = store.clone();
-    s.remote_host = Some(SavedHost {
+    s.session.remote_host = Some(SavedHost {
         id: "host-c".into(),
         display_name: "Gamma".into(),
         ..saved_host("host-c", "https://troupe.example")
@@ -1269,12 +1269,12 @@ fn multi_owner_move_warns_all_owners_closing_preferences_blocks_invisible_dialog
 
     // 1. Closing Preferences before push.config replies must NOT open an invisible overlay.
     let mut rt = open_preferences(s);
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     rt.update_if(|s, _| {
         s.push_toggle();
         true
     });
-    let late_call = match &rt.state.sync.sent[before] {
+    let late_call = match &rt.state.session.sync.sent[before] {
         Command::Call { call, kind: WsRequestType::PushConfig, .. } => *call,
         other => panic!("expected push.config, got {other:?}"),
     };

@@ -73,10 +73,10 @@ impl State {
     /// `tabPath`: the path a tab is about, or None for tabs without one.
     fn tab_path(&self, tab: &Tab) -> Option<String> {
         let path = match tab {
-            Tab::AgentChat { session_id, .. } => self.chats.get(session_id).and_then(|c| c.cwd.clone()),
+            Tab::AgentChat { session_id, .. } => self.session.chats.get(session_id).and_then(|c| c.cwd.clone()),
             // A restored terminal not attached yet: the cwd its saved layout entry names.
-            Tab::Terminal { terminal_id, .. } => self.terms.sessions.get(terminal_id).map(|t| t.cwd.clone()).or_else(|| {
-                let saved = self.terms.layouts.get(self.workspace.project()?)?;
+            Tab::Terminal { terminal_id, .. } => self.session.terms.sessions.get(terminal_id).map(|t| t.cwd.clone()).or_else(|| {
+                let saved = self.session.terms.layouts.get(self.session.workspace.project()?)?;
                 model::persistence::terminal_layout::saved_cwd(saved, terminal_id)
             }),
             Tab::Editor { file_path, .. } => Some(file_path.clone()),
@@ -90,7 +90,7 @@ impl State {
 
     /// The paths of the active workspace's tabs (`tabPath`), for the open-tab counts.
     fn tab_paths(&self) -> Vec<String> {
-        model::workspace::leaves(self.workspace.root())
+        model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .filter_map(|tab| self.tab_path(tab))
@@ -102,9 +102,9 @@ impl State {
     /// project folder.
     pub(crate) fn active_working_copy(&self) -> Option<wc::ActiveCopy> {
         let project = self.active_project()?;
-        let tab = (self.workspace.project() == Some(project.id.as_str())).then(|| {
-            let leaves = model::workspace::leaves(self.workspace.root());
-            let active = &self.workspace.tree().active_pane_id;
+        let tab = (self.session.workspace.project() == Some(project.id.as_str())).then(|| {
+            let leaves = model::workspace::leaves(self.session.workspace.root());
+            let active = &self.session.workspace.tree().active_pane_id;
             let leaf = leaves.iter().find(|l| &l.id == active).or_else(|| leaves.first()).copied()?;
             leaf.tabs.iter().find(|t| Some(t.id()) == leaf.active_tab_id.as_deref()).and_then(|t| self.tab_path(t))
         });
@@ -129,10 +129,10 @@ impl State {
     /// The folders a busy chat of `project` works in. Rune keeps no terminal activity flag,
     /// so a working terminal does not mark its row.
     fn running_cwds(&self, project: &str) -> Vec<String> {
-        self.chats
+        self.session.chats
             .of_project(project)
-            .filter(|c| !self.chat.acp.is_ephemeral_session(&c.session_id))
-            .filter(|c| self.chat.acp.sessions.get(&c.session_id).is_some_and(model::acp::types::Session::turn_busy))
+            .filter(|c| !self.session.chat.acp.is_ephemeral_session(&c.session_id))
+            .filter(|c| self.session.chat.acp.sessions.get(&c.session_id).is_some_and(model::acp::types::Session::turn_busy))
             .filter_map(|c| c.cwd.clone())
             .collect()
     }
@@ -149,7 +149,7 @@ impl State {
     /// The filtered rows, then the create item when nothing matches in a git project.
     fn switcher_items(&self, project: &str) -> Vec<Item> {
         let rows = self.switcher_rows(project);
-        let query = &self.worktrees.switcher.query.text;
+        let query = &self.session.worktrees.switcher.query.text;
         let filtered: Vec<Item> = wc::filter_rows(&rows, query).into_iter().cloned().map(Item::Row).collect();
         let git = self.project_by_id(project).is_some_and(|p| p.client.is_git_repo == Some(true));
         let mut items = filtered;
@@ -169,7 +169,7 @@ impl State {
         let rows = self.switcher_rows(project);
         let highlight = rows.iter().position(|r| Some(&r.key) == picked.as_ref()).unwrap_or(0);
         log::info!("[rail] open worktree switcher");
-        let s = &mut self.worktrees.switcher;
+        let s = &mut self.session.worktrees.switcher;
         s.open = Some(project.to_owned());
         s.query = TextEdit::default();
         s.highlight = highlight;
@@ -177,38 +177,38 @@ impl State {
     }
 
     pub(crate) fn close_worktree_switcher(&mut self) {
-        self.worktrees.switcher.open = None;
+        self.session.worktrees.switcher.open = None;
         self.close_worktree_row_menu();
     }
 
     fn open_worktree_row_menu(&mut self, row: &WorkspaceRow, at: PointerPress) {
-        self.worktrees.switcher.menu = Some((row.clone(), at));
+        self.session.worktrees.switcher.menu = Some((row.clone(), at));
         self.overlays.open(ROW_MENU);
     }
 
     pub(crate) fn close_worktree_row_menu(&mut self) {
-        if self.worktrees.switcher.menu.take().is_some() {
+        if self.session.worktrees.switcher.menu.take().is_some() {
             self.close(ROW_MENU);
         }
     }
 
     /// Typing restarts the highlight from the top and clears the refusal.
     fn switcher_query_changed(&mut self) {
-        self.worktrees.switcher.highlight = 0;
-        self.worktrees.switcher.error = None;
+        self.session.worktrees.switcher.highlight = 0;
+        self.session.worktrees.switcher.error = None;
     }
 
     fn switcher_key(&mut self, key: rune::Key) -> bool {
-        let Some(project) = self.worktrees.switcher.open.clone() else { return false };
+        let Some(project) = self.session.worktrees.switcher.open.clone() else { return false };
         let items = self.switcher_items(&project);
         if items.is_empty() {
             return false;
         }
         let n = items.len();
-        let h = self.worktrees.switcher.highlight.min(n - 1);
+        let h = self.session.worktrees.switcher.highlight.min(n - 1);
         match key {
-            rune::Key::Down => self.worktrees.switcher.highlight = (h + 1) % n,
-            rune::Key::Up => self.worktrees.switcher.highlight = (h + n - 1) % n,
+            rune::Key::Down => self.session.worktrees.switcher.highlight = (h + 1) % n,
+            rune::Key::Up => self.session.worktrees.switcher.highlight = (h + n - 1) % n,
             rune::Key::Enter => match items[h].clone() {
                 Item::Row(r) => self.switcher_choose(&project, &r),
                 Item::Create(name) => self.switcher_create(&name),
@@ -254,20 +254,20 @@ impl State {
             };
         }
         log::info!("[rail] open terminal switches project");
-        self.worktrees.switcher.terminal_when_shown = Some((project.to_owned(), cwd));
+        self.session.worktrees.switcher.terminal_when_shown = Some((project.to_owned(), cwd));
         self.select_project(project);
         TerminalOpen::Deferred
     }
 
     /// Opens a deferred terminal once its project's workspace shows.
     pub(crate) fn open_deferred_terminal(&mut self) {
-        let ready = self.worktrees.switcher.terminal_when_shown.as_ref().is_some_and(|(project, _)| {
-            self.workspace.project() == Some(project.as_str()) && self.workspace.record().is_some()
+        let ready = self.session.worktrees.switcher.terminal_when_shown.as_ref().is_some_and(|(project, _)| {
+            self.session.workspace.project() == Some(project.as_str()) && self.session.workspace.record().is_some()
         });
         if !ready {
             return;
         }
-        if let Some((_, cwd)) = self.worktrees.switcher.terminal_when_shown.take()
+        if let Some((_, cwd)) = self.session.worktrees.switcher.terminal_when_shown.take()
             && self.spawn_terminal_in(None, Some(cwd)).is_none()
         {
             self.toast_error("No active pane", "Cannot open terminal without an active workspace pane.");
@@ -294,20 +294,20 @@ impl State {
 
     /// `useCreateWorktree.create`: a new worktree and branch named `name`, then picked.
     fn switcher_create(&mut self, name: &str) {
-        if !self.writes_admitted() || self.worktrees.switcher.creating.is_some() {
+        if !self.writes_admitted() || self.session.worktrees.switcher.creating.is_some() {
             return;
         }
-        let Some(project) = self.worktrees.switcher.open.as_deref().and_then(|id| self.project_by_id(id)).cloned() else { return };
-        let locked = self.projects.store.is_worktree_operation_locked;
+        let Some(project) = self.session.worktrees.switcher.open.as_deref().and_then(|id| self.project_by_id(id)).cloned() else { return };
+        let locked = self.session.projects.store.is_worktree_operation_locked;
         if let Some(refusal) = wc::create_refusal(&project, name, locked) {
-            self.worktrees.switcher.error = Some(refusal);
+            self.session.worktrees.switcher.error = Some(refusal);
             return;
         }
         let root = project.path.clone().unwrap_or_default();
         let progress = crate::ids::uuid();
-        self.worktrees.switcher.error = None;
-        self.worktrees.switcher.creating = Some(SwitcherCreate { progress: progress.clone(), project: project.id.clone(), root: root.clone(), auto_pick: true });
-        self.worktrees.ops.insert(progress.clone(), Op::begin(Some(name.to_owned())));
+        self.session.worktrees.switcher.error = None;
+        self.session.worktrees.switcher.creating = Some(SwitcherCreate { progress: progress.clone(), project: project.id.clone(), root: root.clone(), auto_pick: true });
+        self.session.worktrees.ops.insert(progress.clone(), Op::begin(Some(name.to_owned())));
         self.projects_step(model::projects::Event::SetWorktreeOperationLock(true));
         let request = wt::CreateRequest { project_path: root, name: name.to_owned(), branch: name.to_owned(), is_new_branch: true, start_ref: None };
         let http = HttpRequest {
@@ -321,14 +321,14 @@ impl State {
     }
 
     pub(crate) fn is_switcher_progress(&self, progress: &str) -> bool {
-        self.worktrees.switcher.creating.as_ref().is_some_and(|c| c.progress == progress)
+        self.session.worktrees.switcher.creating.as_ref().is_some_and(|c| c.progress == progress)
     }
 
     /// The switcher's create settled: re-list, link the symlink folders, pick it once listed.
     pub(crate) fn switcher_created(&mut self, result: Result<Value, HttpError>) {
-        let Some(job) = self.worktrees.switcher.creating.take() else { return };
-        self.worktrees.ops.remove(&job.progress);
-        self.worktrees.collapsed.remove(&job.progress);
+        let Some(job) = self.session.worktrees.switcher.creating.take() else { return };
+        self.session.worktrees.ops.remove(&job.progress);
+        self.session.worktrees.collapsed.remove(&job.progress);
         self.projects_step(model::projects::Event::SetWorktreeOperationLock(false));
         let created = match result.and_then(client::http::decode::<Listed>) {
             Ok(created) => created,
@@ -342,7 +342,7 @@ impl State {
             }
         };
         if job.auto_pick {
-            self.worktrees.switcher.pending_pick = Some((job.project.clone(), created.path.clone()));
+            self.session.worktrees.switcher.pending_pick = Some((job.project.clone(), created.path.clone()));
         }
         self.reconcile_worktrees(&job.project);
         let symlinks = self.project_by_id(&job.project).and_then(|p| p.client.symlink_dirs.clone()).unwrap_or_default();
@@ -356,16 +356,16 @@ impl State {
             self.worktree_request(request, WorktreeFetch::SwitcherSymlinks);
         }
         self.toasts.push(self.now, ToastKind::Success, "Worktree created", None);
-        if self.worktrees.switcher.open.as_deref() == Some(job.project.as_str()) {
+        if self.session.worktrees.switcher.open.as_deref() == Some(job.project.as_str()) {
             self.close_worktree_switcher();
         }
     }
 
     /// A newer explicit choice wins over a created worktree still waiting to be listed.
     fn cancel_pending_pick(&mut self, project: &str) {
-        self.worktrees.switcher.pending_pick.take_if(|(p, _)| p == project);
+        self.session.worktrees.switcher.pending_pick.take_if(|(p, _)| p == project);
         // A create still running settles as usual, without picking.
-        if let Some(job) = self.worktrees.switcher.creating.as_mut().filter(|c| c.project == project) {
+        if let Some(job) = self.session.worktrees.switcher.creating.as_mut().filter(|c| c.project == project) {
             job.auto_pick = false;
         }
     }
@@ -373,7 +373,7 @@ impl State {
     /// After a successful listing of `project`: pick the switcher's new worktree if the listing
     /// has it (a failed listing leaves it waiting).
     pub(crate) fn settle_pending_pick(&mut self, project: &str) {
-        let Some((_, path)) = self.worktrees.switcher.pending_pick.take_if(|(p, _)| p == project) else { return };
+        let Some((_, path)) = self.session.worktrees.switcher.pending_pick.take_if(|(p, _)| p == project) else { return };
         let key = model::workspace::normalize_path(&path);
         let listed = self
             .project_by_id(project)
@@ -394,10 +394,10 @@ const ROW_H: f32 = 32.0;
 /// The switcher popover of the project whose switcher is open, anchored to its Rail row:
 /// below it in the expanded rail, beside it in the collapsed one.
 pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>) {
-    let Some(project) = s.worktrees.switcher.open.clone() else { return };
+    let Some(project) = s.session.worktrees.switcher.open.clone() else { return };
     let Some(p) = s.project_by_id(&project) else { return };
     let c = &t.colors;
-    let sw = &s.worktrees.switcher;
+    let sw = &s.session.worktrees.switcher;
     let items = s.switcher_items(&project);
     let picked = wc::picked_key(p, s.worktree_pick(&project));
     let highlight = sw.highlight.min(items.len().saturating_sub(1));
@@ -410,7 +410,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .color(c.foreground)
         .w_full()
         .autofocus()
-        .on_edit_menu(rune::edit_access(|s: &mut State| &mut s.worktrees.switcher.query))
+        .on_edit_menu(rune::edit_access(|s: &mut State| &mut s.session.worktrees.switcher.query))
         .on_input_change(|s: &mut State, _tx: &mut Tx| s.switcher_query_changed())
         .on_input_key(|s: &mut State, k: &KeyEvent, _tx: &mut Tx| s.switcher_key(k.key.clone()));
     let band = row()
@@ -473,7 +473,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
 
 /// The right-clicked row's menu: Open terminal here, off for a row outside the project root.
 fn row_menu(s: &State, t: &'static Tokens, project: &str, layer: &mut Vec<El>) {
-    let Some((r, at)) = s.worktrees.switcher.menu.clone().filter(|_| s.overlays.is_open(ROW_MENU)) else {
+    let Some((r, at)) = s.session.worktrees.switcher.menu.clone().filter(|_| s.overlays.is_open(ROW_MENU)) else {
         return;
     };
     let (term, pid) = (r.clone(), project.to_owned());
@@ -538,7 +538,7 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
             .on_press(move |s: &mut State| s.switcher_choose(&pid, &pick))
             .on_hover_change(move |s: &mut State, inside, _| {
                 if inside {
-                    s.worktrees.switcher.highlight = hover;
+                    s.session.worktrees.switcher.highlight = hover;
                 }
             });
     }
@@ -576,7 +576,7 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
 
 fn create_view(s: &State, t: &'static Tokens, name: &str, lit: bool, admitted: bool) -> El {
     let c = &t.colors;
-    let creating = s.worktrees.switcher.creating.is_some();
+    let creating = s.session.worktrees.switcher.creating.is_some();
     let lead = if creating {
         ui::Spinner::new().size(13.0).decorative().build(c.muted_foreground, false)
     } else {
@@ -613,7 +613,7 @@ fn create_view(s: &State, t: &'static Tokens, name: &str, lit: bool, admitted: b
         button = button.hover(c.foreground.alpha(0.06)).on_press(move |s: &mut State| s.switcher_create(&name));
     }
     let mut out = col().key("create").w_full().pt(4.0).border_sides([0.5, 0.0, 0.0, 0.0], c.border).child(button);
-    if let Some(error) = &s.worktrees.switcher.error {
+    if let Some(error) = &s.session.worktrees.switcher.error {
         out = out.child(
             text(error.clone())
                 .key("create-error")

@@ -10,13 +10,13 @@ fn phone() -> rune::Runtime<crate::State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let pane = s.workspace.tree().active_pane_id.clone();
-    s.terms.sessions.spawn(41, "p-a", Some(pane));
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    s.session.terms.sessions.spawn(41, "p-a", Some(pane));
     s.terminal_output(Output::Reply {
         call: 41,
         result: Ok(json!({ "id": "pty-1", "shell": "bash", "cwd": "/a", "pid": 10, "cols": 40, "rows": 20, "claim": "c" })),
     });
-    s.terms.views.insert(
+    s.session.terms.views.insert(
         "pty-1".into(),
         crate::terminal::TermView::new(std::sync::Arc::new(std::sync::Mutex::new(troupe_term::Term::new(40, 20)))),
     );
@@ -28,7 +28,7 @@ fn phone() -> rune::Runtime<crate::State> {
 
 fn writes(rt: &rune::Runtime<crate::State>) -> Vec<String> {
     rt.state
-        .terms
+        .session.terms
         .sent
         .iter()
         .filter_map(|c| match c {

@@ -14,7 +14,7 @@ fn chat() -> (crate::State, Host) {
 }
 
 fn store_keys(s: &crate::State, kind: WsRequestType) -> Vec<String> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -25,7 +25,7 @@ fn store_keys(s: &crate::State, kind: WsRequestType) -> Vec<String> {
 }
 
 fn store_writes(s: &crate::State) -> Vec<(String, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -140,7 +140,7 @@ fn mention_file_hits_render_files_then_folders_in_root_and_explorer() {
 #[test]
 fn mention_recents_read_scoped_then_legacy_and_render_at_the_explorer_root() {
     let (mut s, host) = chat();
-    s.device_id = "dev-1".into();
+    s.session.device_id = "dev-1".into();
     let root = s.root_of(&host).expect("chat-1 is in alpha");
     s.draft_mut(&host).edit.insert("@");
     s.composer_changed(&host);
@@ -173,12 +173,12 @@ fn mention_recents_read_scoped_then_legacy_and_render_at_the_explorer_root() {
         true,
         Ok(Some(json!({ "revision": 3, "value": Value::Object(legacy) }))),
     );
-    let recents = &s.composer.mention_recents[&partition].entries;
+    let recents = &s.session.composer.mention_recents[&partition].entries;
     assert_eq!(recents.len(), 2);
     assert_eq!(recents[0].abs_path, format!("{root}/src/main.rs"));
     assert_eq!(recents[1].abs_path, format!("{root}/src/"));
 
-    s.composer.listings.insert(root.clone(), menu::Listing::Ready(Vec::new()));
+    s.session.composer.listings.insert(root.clone(), menu::Listing::Ready(Vec::new()));
     s.draft_mut(&host).panel = menu::Panel::Explorer(root.clone());
     let view = s.menu_view(&host).expect("explorer root menu");
     assert_eq!(view.sections[0].heading.as_deref(), Some("Recent"));
@@ -189,7 +189,7 @@ fn mention_recents_read_scoped_then_legacy_and_render_at_the_explorer_root() {
 #[test]
 fn picking_a_file_pushes_a_deduped_recent_and_writes_the_scoped_device_key() {
     let (mut s, host) = chat();
-    s.device_id = "dev-1".into();
+    s.session.device_id = "dev-1".into();
     let root = s.root_of(&host).expect("chat-1 is in alpha");
     let partition = mention_recents_partition("p-a", &root);
     let stale = menu::Entry {
@@ -199,12 +199,12 @@ fn picking_a_file_pushes_a_deduped_recent_and_writes_the_scoped_device_key() {
         dir: false,
         ignored: false,
     };
-    s.composer.mention_recents.insert(partition.clone(), MentionRecents { entries: vec![stale.clone()], loaded: true, picked_early: false, failed: false });
+    s.session.composer.mention_recents.insert(partition.clone(), MentionRecents { entries: vec![stale.clone()], loaded: true, picked_early: false, failed: false });
     s.draft_mut(&host).edit.insert("@mai");
     let item = Item { label: "main.rs".into(), description: Some("src/main.rs".into()), row: Row::File(stale) };
     let mut tx = rune::Tx::default();
     s.composer_pick(&host, &item, &mut tx);
-    let entries = &s.composer.mention_recents[&partition].entries;
+    let entries = &s.session.composer.mention_recents[&partition].entries;
     assert_eq!(entries.len(), 1, "the same file moves to the front instead of duplicating");
     let writes = store_writes(&s);
     let write = writes
@@ -221,7 +221,7 @@ fn picking_a_file_pushes_a_deduped_recent_and_writes_the_scoped_device_key() {
 #[test]
 fn a_pick_before_the_recents_read_lands_merges_into_the_stored_history() {
     let (mut s, host) = chat();
-    s.device_id = "dev-1".into();
+    s.session.device_id = "dev-1".into();
     let root = s.root_of(&host).expect("chat-1 is in alpha");
     let partition = mention_recents_partition("p-a", &root);
     s.draft_mut(&host).edit.insert("@new");
@@ -242,7 +242,7 @@ fn a_pick_before_the_recents_read_lands_merges_into_the_stored_history() {
         false,
         Ok(Some(json!({ "revision": 1, "value": [{ "relPath": "src/old.rs", "name": "old.rs", "ignored": false }] }))),
     );
-    let names: Vec<&str> = s.composer.mention_recents[&partition].entries.iter().map(|e| e.name.as_str()).collect();
+    let names: Vec<&str> = s.session.composer.mention_recents[&partition].entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["new.rs", "old.rs"], "the early pick sits on top of the stored history");
     let writes = recents_writes(&s);
     let (_, value) = writes.last().expect("the merged list is written");
@@ -296,7 +296,7 @@ fn backspace_after_a_search_drill_pops_back_to_the_mention_root() {
     assert_eq!(panel(&s, &host), menu::Panel::Explorer(format!("{root}/src/deep")));
     assert!(key(&mut s, &host, rune::Key::Backspace), "Backspace on the cleared query goes back");
     assert_eq!(panel(&s, &host), menu::Panel::Root, "back returns to the panel the drill started from");
-    assert!(!s.composer.listings.contains_key(&format!("{root}/src")), "no unlisted parent folder opens");
+    assert!(!s.session.composer.listings.contains_key(&format!("{root}/src")), "no unlisted parent folder opens");
     assert!(notices(&s, &host).is_empty(), "nothing waits on a listing that never loads");
     let labels: Vec<String> = menu::flat(&s.menu_view(&host).expect("root menu").sections).iter().map(|i| i.label.clone()).collect();
     assert!(labels.contains(&"Explorer".to_owned()));
@@ -306,8 +306,8 @@ fn backspace_after_a_search_drill_pops_back_to_the_mention_root() {
 fn backspace_after_drilling_from_an_explorer_folder_returns_to_that_folder() {
     let (mut s, host) = chat();
     let root = s.root_of(&host).expect("chat-1 is in alpha");
-    s.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![folder(&root, "src")]));
-    s.composer.listings.insert(format!("{root}/src"), menu::Listing::Ready(Vec::new()));
+    s.session.composer.listings.insert(root.clone(), menu::Listing::Ready(vec![folder(&root, "src")]));
+    s.session.composer.listings.insert(format!("{root}/src"), menu::Listing::Ready(Vec::new()));
     s.draft_mut(&host).edit.insert("@");
     highlight(&mut s, &host, "Explorer");
     assert!(key(&mut s, &host, rune::Key::Right));
@@ -346,15 +346,15 @@ fn escape_in_a_drilled_panel_closes_the_menu_and_reopens_at_the_root() {
 #[test]
 fn a_project_at_the_filesystem_root_keeps_explorer_and_lists_slash() {
     let (mut s, host) = chat();
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     list[0].cwd = Some("/".into());
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     s.draft_mut(&host).edit.insert("@");
     highlight(&mut s, &host, "Explorer");
     assert!(key(&mut s, &host, rune::Key::Right));
     assert_eq!(panel(&s, &host), menu::Panel::Explorer(String::new()));
     assert_eq!(menu::listing_path(""), "/", "the normalized `/` root reads `/`");
-    assert_eq!(s.composer.listings.get(""), Some(&menu::Listing::Loading));
+    assert_eq!(s.session.composer.listings.get(""), Some(&menu::Listing::Loading));
     s.listing_read(String::new(), "", Ok(json!([{ "name": "etc", "type": "directory" }, { "name": "init", "type": "file" }])));
     let view = s.menu_view(&host).expect("the Explorer panel");
     let rows: Vec<(String, String)> = menu::flat(&view.sections)
@@ -371,7 +371,7 @@ fn a_project_at_the_filesystem_root_keeps_explorer_and_lists_slash() {
 #[test]
 fn a_failed_recents_read_stays_unresolved_and_retries_before_any_write() {
     let (mut s, host) = chat();
-    s.device_id = "dev-1".into();
+    s.session.device_id = "dev-1".into();
     let root = s.root_of(&host).expect("chat-1 is in alpha");
     let partition = mention_recents_partition("p-a", &root);
     s.draft_mut(&host).edit.insert("@new");
@@ -394,7 +394,7 @@ fn a_failed_recents_read_stays_unresolved_and_retries_before_any_write() {
         Err(WsError { code: "SOCKET_CLOSED".into(), message: "closed".into(), details: None }),
     );
     assert!(recents_writes(&s).is_empty(), "a failed read never writes the picks over the stored history");
-    assert!(!s.composer.mention_recents[&partition].loaded);
+    assert!(!s.session.composer.mention_recents[&partition].loaded);
     s.ensure_mention_recents(&host, false);
     assert_eq!(scoped_reads(&s), 1, "the search poll does not retry a failed read");
     s.draft_mut(&host).edit.insert(" @");
@@ -406,7 +406,7 @@ fn a_failed_recents_read_stays_unresolved_and_retries_before_any_write() {
         false,
         Ok(Some(json!({ "revision": 1, "value": [{ "relPath": "src/old.rs", "name": "old.rs", "ignored": false }] }))),
     );
-    let names: Vec<&str> = s.composer.mention_recents[&partition].entries.iter().map(|e| e.name.as_str()).collect();
+    let names: Vec<&str> = s.session.composer.mention_recents[&partition].entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["new.rs", "old.rs"], "the retried read merges the early pick on top");
     assert_eq!(recents_writes(&s).len(), 1);
 }
@@ -420,12 +420,12 @@ fn a_project_at_slash_searches_file_names_under_slash() {
 #[test]
 fn a_recent_picked_from_another_roots_listing_is_stored_relative_to_this_composer() {
     let (mut s, host) = chat();
-    s.device_id = "dev-1".into();
-    let mut list = s.chats.list().to_vec();
+    s.session.device_id = "dev-1".into();
+    let mut list = s.session.chats.list().to_vec();
     list[0].cwd = Some("/w/alpha/src".into());
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     let partition = mention_recents_partition("p-a", "/w/alpha/src");
-    s.composer.mention_recents.insert(partition.clone(), MentionRecents { loaded: true, ..Default::default() });
+    s.session.composer.mention_recents.insert(partition.clone(), MentionRecents { loaded: true, ..Default::default() });
     // The `/w/alpha/src` listing was read by a composer rooted at `/w/alpha`.
     let shared = menu::Entry {
         name: "main.rs".into(),
@@ -438,7 +438,7 @@ fn a_recent_picked_from_another_roots_listing_is_stored_relative_to_this_compose
     let item = Item { label: "main.rs".into(), description: None, row: Row::File(shared) };
     let mut tx = rune::Tx::default();
     s.composer_pick(&host, &item, &mut tx);
-    let entries = &s.composer.mention_recents[&partition].entries;
+    let entries = &s.session.composer.mention_recents[&partition].entries;
     assert_eq!(entries[0].rel_path, "main.rs");
     let stored = menu::recents_value(entries);
     let parsed = menu::parse_recent_entries(&stored, "/w/alpha/src").expect("stored recents parse");
@@ -468,7 +468,7 @@ fn listed_with_agent(s: &mut crate::State) {
         json!({ "sessionId": id, "projectId": "p-a", "title": format!("Title {id}"), "stableAgentNamespace": "config:scenario", "continuedFrom": from, "createdAt": at, "lastActivityAt": at })
     };
     s.chats_listed(Ok(Some(json!([row("chat-1", None, six_minutes_ago), row("chat-2", Some("chat-0"), six_minutes_ago), row("chat-0", None, 1.0)]))));
-    s.chat.acp.agent_configs = vec![json!({ "id": "scenario", "name": "Chat Scenario Agent", "command": "x" }).as_object().cloned().expect("a config")];
+    s.session.chat.acp.agent_configs = vec![json!({ "id": "scenario", "name": "Chat Scenario Agent", "command": "x" }).as_object().cloned().expect("a config")];
 }
 
 #[test]

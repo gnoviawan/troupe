@@ -61,7 +61,7 @@ fn texts(rt: &Runtime<State>) -> Vec<String> {
 
 fn calls(rt: &Runtime<State>, kind: WsRequestType) -> Vec<(u64, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -129,7 +129,7 @@ fn an_open_chat_that_cannot_resume_counts_without_a_host_request() {
         "id": "c2", "agentId": "a1", "status": "closed", "title": "Title c2", "activeTurn": false,
         "openTurnId": null, "projectId": "p-a", "lastError": "Resume failed: agent exited"
     });
-    s.chat.acp.sessions.insert(
+    s.session.chat.acp.sessions.insert(
         "c2".into(),
         serde_json::from_value(session).expect("a session"),
     );
@@ -153,20 +153,20 @@ fn a_parked_projects_open_chat_still_counts_for_that_project() {
         "id": "c2", "agentId": "a1", "status": "closed", "title": "Title c2", "activeTurn": false,
         "openTurnId": null, "projectId": "p-a", "lastError": "Resume failed: agent exited"
     });
-    s.chat.acp.sessions.insert(
+    s.session.chat.acp.sessions.insert(
         "c2".into(),
         serde_json::from_value(session).expect("a session"),
     );
     // Alpha's tree parks (another project shows); the tree on screen no longer has c2.
-    let parked = s.workspace.store.tree.clone();
-    s.workspace.store.parked_trees.insert("p-a".into(), parked);
-    s.workspace.store.active_project_id = "p-b".into();
+    let parked = s.session.workspace.store.tree.clone();
+    s.session.workspace.store.parked_trees.insert("p-a".into(), parked);
+    s.session.workspace.store.active_project_id = "p-b".into();
     let tab = crate::phone_recents::open_chat_tabs(&s)
         .into_iter()
         .find(|(_, id)| id == "c2")
         .expect("c2's tab")
         .0;
-    s.workspace.step(model::workspace::Event::RemoveTab(tab));
+    s.session.workspace.step(model::workspace::Event::RemoveTab(tab));
     assert!(
         crate::phone_recents::open_chat_tabs(&s)
             .iter()
@@ -188,7 +188,7 @@ fn a_chat_not_open_here_needs_the_host_request() {
         "id": "c2", "agentId": "a1", "status": "closed", "title": "Title c2", "activeTurn": false,
         "openTurnId": null, "projectId": "p-a", "lastError": "Resume failed: agent exited"
     });
-    s.chat.acp.sessions.insert(
+    s.session.chat.acp.sessions.insert(
         "c2".into(),
         serde_json::from_value(session).expect("a session"),
     );
@@ -211,12 +211,12 @@ fn host_quick_chats_list_under_quick_chats_newest_created_first() {
         ],
         json!({}),
     );
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     list.iter_mut()
         .find(|c| c.session_id == "q-old")
         .unwrap()
         .last_activity_at = 99.0;
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
     let keys: Vec<String> = rt
@@ -261,7 +261,7 @@ fn the_drawer_project_row_follows_git_and_never_invents_main() {
 
     rt.update_if(|s, _| {
         let alpha = s
-            .projects
+            .session.projects
             .store
             .projects
             .iter_mut()
@@ -277,7 +277,7 @@ fn the_drawer_project_row_follows_git_and_never_invents_main() {
         Some("dev · Local")
     );
     rt.update_if(|s, _| {
-        s.projects
+        s.session.projects
             .store
             .projects
             .iter_mut()
@@ -298,7 +298,7 @@ fn the_drawer_project_row_follows_git_and_never_invents_main() {
 fn the_header_subtitle_names_the_branch_only_when_there_is_one() {
     let mut s = seeded(&[], json!({}));
     let alpha = s
-        .projects
+        .session.projects
         .store
         .projects
         .iter_mut()
@@ -437,7 +437,7 @@ fn a_quick_chat_renames_from_its_recents_actions_and_rolls_back_on_refusal() {
     });
     rt.frame(0.2);
     assert_eq!(
-        rt.state.chats.get("q1").map(|c| c.title.as_str()),
+        rt.state.session.chats.get("q1").map(|c| c.title.as_str()),
         Some("Plans"),
         "the new title shows at once"
     );
@@ -460,7 +460,7 @@ fn a_quick_chat_renames_from_its_recents_actions_and_rolls_back_on_refusal() {
         true
     });
     assert_eq!(
-        rt.state.chats.get("q1").map(|c| c.title.as_str()),
+        rt.state.session.chats.get("q1").map(|c| c.title.as_str()),
         Some("Title q1"),
         "a refusal puts the stored title back"
     );
@@ -500,7 +500,7 @@ fn the_title_the_host_stored_replaces_the_typed_one() {
     let long = "x".repeat(200);
     assert!(s.rename_chat("c1", &long, "Title c1", "Title c1"));
     s.chat_renamed("c1", s.phone.rename_seq, &long, Ok(Some("x".repeat(120))));
-    assert_eq!(s.chats.get("c1").map(|c| c.title.chars().count()), Some(120));
+    assert_eq!(s.session.chats.get("c1").map(|c| c.title.chars().count()), Some(120));
 }
 
 #[test]
@@ -510,19 +510,19 @@ fn an_edit_left_as_the_shown_title_renames_nothing_and_a_refusal_restores_the_st
     assert!(!s.rename_chat("c1", "Plans", "Title c1", "Plans"));
     assert!(s.rename_chat("c1", "New", "Title c1", "Plans"));
     s.chat_renamed("c1", s.phone.rename_seq, "New", Err("refused".into()));
-    assert_eq!(s.chats.get("c1").map(|c| c.title.as_str()), Some("Title c1"));
+    assert_eq!(s.session.chats.get("c1").map(|c| c.title.as_str()), Some("Title c1"));
 }
 
 #[test]
 fn a_refused_rename_puts_back_the_title_source_it_replaced() {
     let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
-    if let Some(chat) = s.chats.list_mut().iter_mut().find(|c| c.session_id == "c1") {
+    if let Some(chat) = s.session.chats.list_mut().iter_mut().find(|c| c.session_id == "c1") {
         chat.title_source = Some("derived_first_message".into());
     }
     assert!(s.rename_chat("c1", "Untitled Chat 9", "Title c1", "Title c1"));
-    assert!(s.chats.get("c1").is_some_and(model::chats::Chat::is_local_alias), "pending: the user's own title");
+    assert!(s.session.chats.get("c1").is_some_and(model::chats::Chat::is_local_alias), "pending: the user's own title");
     s.chat_renamed("c1", s.phone.rename_seq, "Untitled Chat 9", Err("refused".into()));
-    let chat = s.chats.get("c1").expect("the chat");
+    let chat = s.session.chats.get("c1").expect("the chat");
     assert_eq!(chat.title, "Title c1");
     assert_eq!(chat.title_source.as_deref(), Some("derived_first_message"), "the source it had, not none");
 }
@@ -533,10 +533,10 @@ fn an_older_failed_rename_never_undoes_a_newer_one() {
     assert!(s.rename_chat("q1", "One", "Title q1", "Title q1"));
     assert!(s.rename_chat("q1", "Two", "One", "One"));
     s.chat_renamed("q1", 1, "One", Err("refused".into()));
-    assert_eq!(s.chats.get("q1").map(|c| c.title.as_str()), Some("Two"));
+    assert_eq!(s.session.chats.get("q1").map(|c| c.title.as_str()), Some("Two"));
     s.chat_renamed("q1", 2, "Two", Err("refused".into()));
     assert_eq!(
-        s.chats.get("q1").map(|c| c.title.as_str()),
+        s.session.chats.get("q1").map(|c| c.title.as_str()),
         Some("Title q1"),
         "back to what the host stored"
     );
@@ -550,7 +550,7 @@ fn an_older_stored_rename_is_what_a_newer_refusal_goes_back_to() {
     s.chat_renamed("q1", 1, "One", Ok(None));
     s.chat_renamed("q1", 2, "Two", Err("refused".into()));
     assert_eq!(
-        s.chats.get("q1").map(|c| c.title.as_str()),
+        s.session.chats.get("q1").map(|c| c.title.as_str()),
         Some("One"),
         "the host stored One"
     );
@@ -560,16 +560,16 @@ fn an_older_stored_rename_is_what_a_newer_refusal_goes_back_to() {
 fn an_open_chat_row_leaves_another_pane_fullscreen() {
     let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
     s.open_chat("c1");
-    let chat_pane = s.workspace.tree().active_pane_id.clone();
+    let chat_pane = s.session.workspace.tree().active_pane_id.clone();
     // Another pane fullscreen (the tree check for its leaf is not what this tests).
-    s.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
-    let row = s.chats.get("c1").unwrap().clone();
+    s.session.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
+    let row = s.session.chats.get("c1").unwrap().clone();
     s.recents_open(&row, true);
     assert_ne!(
-        s.workspace.tree().fullscreen_pane_id.as_deref(),
+        s.session.workspace.tree().fullscreen_pane_id.as_deref(),
         Some("elsewhere")
     );
-    assert_eq!(s.workspace.tree().active_pane_id, chat_pane);
+    assert_eq!(s.session.workspace.tree().active_pane_id, chat_pane);
 }
 
 #[test]
@@ -602,7 +602,7 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     assert!(!rt.state.overlays.is_open(crate::phone::MORE));
 
     rt.update_if(|s, _| {
-        s.workspace
+        s.session.workspace
             .step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
         true
     });
@@ -612,7 +612,7 @@ fn more_offers_close_chat_over_a_chat_and_close_tab_over_other_tabs() {
     rt.frame(4.5);
     assert!(!present(&rt, "more-close-chat"));
     tap(&mut rt, "more-close-tab");
-    let tabs: usize = model::workspace::leaves(rt.state.workspace.root())
+    let tabs: usize = model::workspace::leaves(rt.state.session.workspace.root())
         .iter()
         .map(|l| l.tabs.len())
         .sum();
@@ -672,7 +672,7 @@ fn a_search_can_be_cleared_and_says_when_nothing_matches() {
 #[test]
 fn the_projects_sheet_greys_archived_projects_and_has_an_empty_line() {
     let mut s = showing_alpha();
-    s.projects.store.projects.push(model::projects::Project {
+    s.session.projects.store.projects.push(model::projects::Project {
         id: "p-arch".into(),
         name: "Old".into(),
         color: "#888".into(),
@@ -699,7 +699,7 @@ fn the_projects_sheet_greys_archived_projects_and_has_an_empty_line() {
         "an archived project does not switch"
     );
     rt.update_if(|s, _| {
-        s.projects.store.projects.clear();
+        s.session.projects.store.projects.clear();
         true
     });
     rt.frame(0.016);
@@ -717,7 +717,7 @@ fn a_rename_and_its_rollback_retitle_the_open_chat_tab() {
         "id": "q1", "agentId": "a1", "status": "active", "title": "Title q1", "activeTurn": false,
         "openTurnId": null, "projectId": "__unassigned__"
     });
-    s.chat.acp.sessions.insert(
+    s.session.chat.acp.sessions.insert(
         "q1".into(),
         serde_json::from_value(session).expect("a session"),
     );
@@ -762,9 +762,9 @@ fn a_leftover_search_that_hides_the_current_chat_lands_the_drawer_on_close() {
 #[test]
 fn the_drawer_lists_a_switched_chat_once() {
     let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
     assert!(present(&rt, "recent-c1"));
@@ -774,9 +774,9 @@ fn the_drawer_lists_a_switched_chat_once() {
 #[test]
 fn the_drawer_lands_on_a_folded_row_open_on_its_older_session() {
     let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     s.open_chat("c0");
     let mut rt = runtime_with(s, PHONE);
     tap(&mut rt, "phone-menu");
@@ -790,11 +790,11 @@ fn closing_a_folded_rows_rename_unedited_renames_nothing() {
     // Quick chat q0 switched to q1: the folded row shows the chain's title, "Title q0", the
     // sheet q1's own.
     let mut s = seeded(&[("q0", None, 1.0), ("q1", None, 2.0)], json!({}));
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     let q1 = list.iter_mut().find(|c| c.session_id == "q1").unwrap();
     q1.continued_from = Some("q0".into());
     q1.title = "Untitled Chat".into();
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
     assert!(!present(&rt, "recent-q0"), "the phone's Quick chats fold");
@@ -811,9 +811,9 @@ fn closing_a_folded_rows_rename_unedited_renames_nothing() {
 /// Project chat c0 switched to c1, with a tab still on c0.
 fn folded_open_on_older() -> State {
     let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     s.open_chat("c0");
     s
 }
@@ -832,23 +832,23 @@ fn a_folded_row_open_on_its_older_session_offers_close_chat() {
 fn a_folded_row_open_on_its_older_session_focuses_that_tab() {
     let mut s = folded_open_on_older();
     let tab = super::open_chat_tabs(&s)[0].0.clone();
-    let row = s.fold_switched(s.chats.list().iter().collect()).into_iter().next().unwrap().into_owned();
+    let row = s.fold_switched(s.session.chats.list().iter().collect()).into_iter().next().unwrap().into_owned();
     assert_eq!(row.session_id, "c1");
     s.recents_open(&row, true);
     let tabs = super::open_chat_tabs(&s);
     assert_eq!(tabs, [(tab.clone(), "c0".to_owned())], "no second tab on c1");
-    let active = model::workspace::leaves(s.workspace.root()).into_iter().find(|l| l.id == s.workspace.tree().active_pane_id).and_then(|l| l.active_tab_id.clone());
+    let active = model::workspace::leaves(s.session.workspace.root()).into_iter().find(|l| l.id == s.session.workspace.tree().active_pane_id).and_then(|l| l.active_tab_id.clone());
     assert_eq!(active, Some(tab));
 }
 
 /// Quick chat q0 "Title q0" switched to q1 "Untitled Chat", the sheet open on the folded row.
 fn folded_quick_sheet() -> Runtime<State> {
     let mut s = seeded(&[("q0", None, 1.0), ("q1", None, 2.0)], json!({}));
-    let mut list = s.chats.list().to_vec();
+    let mut list = s.session.chats.list().to_vec();
     let q1 = list.iter_mut().find(|c| c.session_id == "q1").unwrap();
     q1.continued_from = Some("q0".into());
     q1.title = "Untitled Chat".into();
-    s.chats.replace(list);
+    s.session.chats.replace(list);
     let mut rt = runtime_with(s, PHONE);
     open_drawer(&mut rt);
     assert!(!present(&rt, "recent-q0"), "the phone's Quick chats fold");
@@ -862,9 +862,9 @@ fn a_folded_quick_sheet_reads_the_newest_sessions_live_title() {
     assert!(texts(&rt).iter().any(|t| t == "Untitled Chat"), "{:?}", texts(&rt));
     // Another device renames q1 while the sheet is open.
     rt.update_if(|s, _| {
-        let mut list = s.chats.list().to_vec();
+        let mut list = s.session.chats.list().to_vec();
         list.iter_mut().find(|c| c.session_id == "q1").unwrap().title = "Remote".into();
-        s.chats.replace(list);
+        s.session.chats.replace(list);
         true
     });
     rt.frame(0.2);
@@ -888,7 +888,7 @@ fn a_folded_quick_rename_refusal_puts_back_the_newest_sessions_title() {
         });
         true
     });
-    assert_eq!(rt.state.chats.get("q1").map(|c| c.title.as_str()), Some("Untitled Chat"), "never the folded title");
+    assert_eq!(rt.state.session.chats.get("q1").map(|c| c.title.as_str()), Some("Untitled Chat"), "never the folded title");
 }
 
 #[test]
@@ -896,7 +896,7 @@ fn the_recents_sheet_closes_once_its_chat_leaves_the_list() {
     let mut rt = folded_quick_sheet();
     assert!(present(&rt, "recents-delete"));
     rt.update_if(|s, _| {
-        s.chats.list_mut().retain(|c| c.session_id != "q1");
+        s.session.chats.list_mut().retain(|c| c.session_id != "q1");
         true
     });
     rt.update_if(|s, _| s.close_gone_chat_overlays());

@@ -476,7 +476,7 @@ impl State {
     pub(crate) fn remote_access_setup_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let mut changed = false;
         if self.remote_access_setup.boot_intent
-            && self.status == client::link::Status::Live
+            && self.session.status == client::link::Status::Live
             && matches!(self.first_run.gate, Gate::Off | Gate::Ok)
         {
             self.remote_access_setup.boot_intent = false;

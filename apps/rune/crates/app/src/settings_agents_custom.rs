@@ -128,7 +128,7 @@ impl State {
         let fresh = fresh_custom_id();
         let had_config_id = parsed.config_id.is_some();
         let config_id = parsed.config_id.clone().unwrap_or_else(|| fresh.clone());
-        let existing = self.composer.agents.iter().find(|agent| {
+        let existing = self.session.composer.agents.iter().find(|agent| {
             let key = agent.raw.get("configId").and_then(Value::as_str).unwrap_or(&agent.id);
             key == config_id
         });

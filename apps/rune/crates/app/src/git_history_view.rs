@@ -20,8 +20,8 @@ use crate::git_history_keys::{FILTER, list_key};
 /// The section at the bottom of the Changes panel.
 pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
     let c = &t.colors;
-    let summary = s.history.head.get(cwd);
-    let open = !s.history.section_closed;
+    let summary = s.session.history.head.get(cwd);
+    let open = !s.session.history.section_closed;
     let label = summary.map_or(String::new(), |(_, count)| count_label(*count));
     let toggle = row()
         .key("git-history-toggle")
@@ -36,7 +36,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
         .child(icon(glyph(if open { "ChevronDown" } else { "ChevronRight" }), 12.0).color(c.muted_foreground))
         .child(text("History").font(sans(MICRO, 500.0, 16.0)).color(c.secondary_foreground))
         .child(text(label).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
-        .on_press(|s: &mut State| s.history.section_closed = !s.history.section_closed);
+        .on_press(|s: &mut State| s.session.history.section_closed = !s.session.history.section_closed);
     let view_cwd = cwd.to_owned();
     let view_all = row()
         .key("git-history-view-all")
@@ -51,7 +51,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
         .child(text("View all").font(sans(MICRO, 500.0, 16.0)).color(c.secondary_foreground))
         .child(icon(glyph("ExternalLink"), 12.0).color(c.secondary_foreground))
         .on_press(move |s: &mut State| {
-            s.workspace.step(model::workspace::Event::AddGitHistoryTab(view_cwd.clone(), None));
+            s.session.workspace.step(model::workspace::Event::AddGitHistoryTab(view_cwd.clone(), None));
         });
     let mut section = col()
         .key("git-history-section")
@@ -89,7 +89,7 @@ pub fn history_section(s: &State, t: &'static Tokens, cwd: &str) -> El {
                         .child(el().w(12.0))
                         .child(text(format!("Show all {}", count_label(*count))).font(sans(MICRO, 500.0, 16.0)).color(c.muted_foreground))
                         .on_press(move |s: &mut State| {
-                            s.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd.clone(), None));
+                            s.session.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd.clone(), None));
                         }),
                 );
             }
@@ -179,7 +179,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, layer: &mut Vec<El>) -
 
 fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let all = match s.history.log.get(cwd) {
+    let all = match s.session.history.log.get(cwd) {
         Some(Read::Ready(commits)) => commits.len(),
         _ => 0,
     };
@@ -188,13 +188,13 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
     let filtering = !filters.query.text.trim().is_empty() || filters.author.is_some();
     let count = if filtering { format!("{} of {all}", visible.len()) } else { format!("{all} {}", if all == 1 { "commit" } else { "commits" }) };
     let toolbar = toolbar(s, t, id, cwd, count, layer);
-    let body = match s.history.log.get(cwd) {
+    let body = match s.session.history.log.get(cwd) {
         None | Some(Read::Loading) => center_note(t, "Loading history..."),
         Some(Read::Failed(_)) => history_empty(t, true),
         Some(Read::Ready(commits)) if commits.is_empty() => history_empty(t, false),
         _ => {
             // The layout is the full list's: a filter hides the graph, it never changes it.
-            let layout = match s.history.log.get(cwd) {
+            let layout = match s.session.history.log.get(cwd) {
                 Some(Read::Ready(commits)) => layout_of(commits),
                 _ => GraphLayout::default(),
             };
@@ -211,7 +211,7 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
                 .child(head_cell(t, "Author").w(160.0).pl(12.0))
                 .child(row().w(80.0).justify_end().child(head_cell(t, "Date")))
                 .child(head_cell(t, "Hash").w(80.0).pl(16.0));
-            let selected = s.history.selected.get(cwd).cloned();
+            let selected = s.session.history.selected.get(cwd).cloned();
             let now = now_ms();
             // The list owns its keys (`aria-activedescendant` in React): the rows take no
             // focus, and a click on one focuses the list.
@@ -243,7 +243,7 @@ fn history_tab(s: &State, t: &'static Tokens, id: &str, cwd: &str, layer: &mut V
             let mut split = row().w_full().grow(1.0).min_h(0.0).child(list);
             // The selected commit comes from the whole log (`all.find`), so a parent the
             // filter hides still shows its details.
-            let loaded = match s.history.log.get(cwd) {
+            let loaded = match s.session.history.log.get(cwd) {
                 Some(Read::Ready(commits)) => commits.as_slice(),
                 _ => &[],
             };
@@ -379,7 +379,7 @@ fn commit_row(t: &Tokens, cwd: &str, commit: &Commit, selected: bool, graph_w: f
 /// `HistoryToolbar`: the scope menu, the filter, the author menu, the count and refresh.
 fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let scope = s.history.scope.get(cwd).copied().unwrap_or_default();
+    let scope = s.session.history.scope.get(cwd).copied().unwrap_or_default();
     // The pill shows its value as plain text, so the page's text reads it; a transparent
     // button over it carries the trigger's name, as React's `aria-label` does.
     let trigger = |key: &str, label: String, aria: String| {
@@ -415,9 +415,9 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
     let filter = ui::base::panel_styles::panel_field_h(t, &s.history_filters(cwd).query, "Filter by message, author or hash", false, 28.0)
         .key(FILTER)
         .w(260.0)
-        .on_edit_menu(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query)
+        .on_edit_menu(move |s: &mut State| &mut s.session.history.filters.entry(edit_cwd.clone()).or_default().query)
         .on_input_key(move |s: &mut State, key, tx| s.history_filter_key(&key_cwd, &key_tab, key, tx));
-    let mut authors: Vec<String> = match s.history.log.get(cwd) {
+    let mut authors: Vec<String> = match s.session.history.log.get(cwd) {
         Some(Read::Ready(commits)) => commits.iter().map(|c| c.author.clone()).collect(),
         _ => Vec::new(),
     };
@@ -433,14 +433,14 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .open(s.overlays.is_open(AUTHOR_MENU))
         .on_close(|s: &mut State| s.close(AUTHOR_MENU))
         .item(MenuItem::new("Any author").checked(current.is_none()).on_select(move |s: &mut State| {
-            s.history.filters.entry(any_cwd.clone()).or_default().author = None;
+            s.session.history.filters.entry(any_cwd.clone()).or_default().author = None;
             s.close(AUTHOR_MENU);
         }))
         .separator();
     for author in authors {
         let (pick, pick_cwd) = (author.clone(), cwd.to_owned());
         author_menu = author_menu.item(MenuItem::new(author.clone()).checked(current.as_deref() == Some(author.as_str())).on_select(move |s: &mut State| {
-            s.history.filters.entry(pick_cwd.clone()).or_default().author = Some(pick.clone());
+            s.session.history.filters.entry(pick_cwd.clone()).or_default().author = Some(pick.clone());
             s.close(AUTHOR_MENU);
         }));
     }
@@ -458,7 +458,7 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
         .checked(open)
         .help(if open { "Hide details (Esc)" } else { "Show details" })
         .on_press(move |s: &mut State| {
-            let filters = s.history.filters.entry(toggle_cwd.clone()).or_default();
+            let filters = s.session.history.filters.entry(toggle_cwd.clone()).or_default();
             filters.detail_hidden = !filters.detail_hidden;
         });
     row()
@@ -481,7 +481,7 @@ fn toolbar(s: &State, t: &'static Tokens, tab_id: &str, cwd: &str, count: String
 fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El {
     let c = &t.colors;
     let key = (cwd.to_owned(), commit.hash.clone());
-    let entry = s.history.details.get(&key);
+    let entry = s.session.history.details.get(&key);
     let detail = match entry {
         Some(Read::Ready(d)) => Some(d),
         _ => None,
@@ -502,7 +502,7 @@ fn detail_pane(s: &State, t: &'static Tokens, cwd: &str, commit: &Commit) -> El 
     };
     let close_cwd = cwd.to_owned();
     let close = ui::base::panel_styles::panel_icon_button(t, glyph("X"), "Close details")
-        .on_press(move |s: &mut State| s.history.filters.entry(close_cwd.clone()).or_default().detail_hidden = true);
+        .on_press(move |s: &mut State| s.session.history.filters.entry(close_cwd.clone()).or_default().detail_hidden = true);
     let first_file = detail.and_then(|d| d.files.first().cloned());
     let (open_cwd, open_hash) = (cwd.to_owned(), commit.hash.clone());
     let copy_hash = commit.hash.clone();
@@ -650,14 +650,14 @@ fn commit_diff(s: &State, t: &'static Tokens, id: &str, path: &str, commit: &str
         .child(icon(glyph("FileDiff"), 13.0).color(c.muted_foreground))
         .child(text(path.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
         .child(text(commit[..commit.len().min(7)].to_owned()).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground));
-    let body = match s.history.diffs.get(id) {
+    let body = match s.session.history.diffs.get(id) {
         Some(Read::Ready((_, true))) => center_note(t, "This diff is too large to show."),
         Some(Read::Ready((patch, _))) if patch.trim().is_empty() => center_note(t, "No changes to show"),
         Some(Read::Ready(_)) => {
             let (get, get_mut) = (id.to_owned(), id.to_owned());
             DiffView::new(
-                move |s: &State| s.history.diff_views.get(&get).unwrap_or_else(|| EMPTY.with(|e| *e)),
-                move |s: &mut State| s.history.diff_views.entry(get_mut.clone()).or_insert_with(|| DiffState::new(Vec::new())),
+                move |s: &State| s.session.history.diff_views.get(&get).unwrap_or_else(|| EMPTY.with(|e| *e)),
+                move |s: &mut State| s.session.history.diff_views.entry(get_mut.clone()).or_insert_with(|| DiffState::new(Vec::new())),
             )
             .key(format!("diff-view-{id}"))
             .build(s, theme::kit(s.theme, s.dark))

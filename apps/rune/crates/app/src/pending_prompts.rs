@@ -38,9 +38,9 @@ impl State {
                 Err(e) => log::warn!("[chat] a pending question could not be read: {e}"),
             }
         }
-        let before = self.chat.acp.pending_questions.len();
-        self.chat.acp.pending_questions.retain(|id, question| question.session_id != session_id || listed.contains(id));
-        let dropped = before.saturating_sub(self.chat.acp.pending_questions.len());
+        let before = self.session.chat.acp.pending_questions.len();
+        self.session.chat.acp.pending_questions.retain(|id, question| question.session_id != session_id || listed.contains(id));
+        let dropped = before.saturating_sub(self.session.chat.acp.pending_questions.len());
         if dropped > 0 {
             log::info!("[chat] dropped {dropped} pending question(s) the host no longer holds");
         }
@@ -76,9 +76,9 @@ impl State {
                 Err(e) => log::warn!("[chat] a pending elicitation could not be read: {e}"),
             }
         }
-        let before = self.chat.acp.pending_elicitations.len();
-        self.chat.acp.pending_elicitations.retain(|id, elicitation| elicitation.session_id != session_id || listed.contains(id));
-        let dropped = before.saturating_sub(self.chat.acp.pending_elicitations.len());
+        let before = self.session.chat.acp.pending_elicitations.len();
+        self.session.chat.acp.pending_elicitations.retain(|id, elicitation| elicitation.session_id != session_id || listed.contains(id));
+        let dropped = before.saturating_sub(self.session.chat.acp.pending_elicitations.len());
         if dropped > 0 {
             log::info!("[chat] dropped {dropped} pending elicitation(s) the host no longer holds");
         }
