@@ -168,3 +168,21 @@ fn typing_in_the_composer_and_a_toast_leave_the_rail_cached() {
     assert_eq!(stamp(&rt.state), before, "nothing the rail lists read changed");
     assert_eq!(stale(), Vec::<String>::new());
 }
+
+/// The debug check compares elements without their handlers, so this asserts a handler
+/// directly: a row's menu acts on the chat as the list now shows it, not as it was first built.
+#[test]
+fn a_cached_rows_menu_opens_on_the_chat_as_listed_now() {
+    let mut rt = runtime_with(seeded(2), (1280.0, 800.0));
+    commit(&mut rt, |s| {
+        let mut listed = rows(2);
+        listed[1]["title"] = json!("Renamed");
+        s.chats_listed(Ok(Some(json!(listed))));
+    });
+    commit(&mut rt, |s| {
+        s.toasts.push(0.0, ui::overlay::ToastKind::Message, "Saved to Notes", None);
+    });
+    secondary(&mut rt, "rail-chat-chat-1");
+    assert_eq!(rt.state.rail.chat_row.as_ref().map(|c| c.title.as_str()), Some("Renamed"));
+    assert_eq!(stale(), Vec::<String>::new());
+}
