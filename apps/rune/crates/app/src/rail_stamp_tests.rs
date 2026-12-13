@@ -147,7 +147,7 @@ fn the_clock_moves_the_stamp_only_when_an_age_label_would_change() {
     let at = |now: f64| inputs_at(&s, s.tokens(), false, false, now);
     assert_eq!(at(10_000.0), at(50_000.0), "\"now\" for the whole first minute");
     assert_ne!(at(50_000.0), at(61_000.0), "\"1m\" once it has passed");
-    assert_eq!(at(2 * 3_600_000.0 + 1_000.0), at(2 * 3_600_000.0 + 59 * 60_000.0), "\"2h\" for the whole hour");
+    assert_eq!(at(2.0 * 3_600_000.0 + 1_000.0), at(2.0 * 3_600_000.0 + 59.0 * 60_000.0), "\"2h\" for the whole hour");
     assert_eq!(crate::ids::age(61_000.0, 0.0), "1m");
     assert_eq!(crate::ids::age(10_000.0, 0.0), "now");
 }
