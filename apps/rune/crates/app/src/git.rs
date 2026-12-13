@@ -626,7 +626,7 @@ impl State {
 
     /// The working copies of the open Git tabs (`GitPanel cwd={tab.cwd}`), each once.
     pub(crate) fn git_tab_cwds(&self) -> Vec<String> {
-        let Some(root) = self.workspace.record().map(|_| self.workspace.root()) else {
+        let Some(root) = self.workspace.ready.then(|| self.workspace.root()) else {
             return Vec::new();
         };
         let mut cwds: Vec<String> = Vec::new();
@@ -733,7 +733,7 @@ impl State {
         let revision = self.git.cache.diff_revision();
         let rebuild = self.git.diffs_seen != Some(revision);
         self.git.diffs_seen = Some(revision);
-        let Some(root) = self.workspace.record().map(|_| self.workspace.root().clone()) else {
+        let Some(root) = self.workspace.ready.then(|| self.workspace.root().clone()) else {
             return;
         };
         let tabs: Vec<(String, String, String, bool)> = model::workspace::leaves(&root)
@@ -802,7 +802,7 @@ impl State {
     /// The diff keys an open diff tab, Git tab or the phone sheet shows.
     pub(crate) fn git_shown_diff(&self, cwd: &str, path: &str, staged: bool) -> bool {
         let key = git::diff_key(cwd, path, staged);
-        let Some(root) = self.workspace.record().map(|_| self.workspace.root()) else {
+        let Some(root) = self.workspace.ready.then(|| self.workspace.root()) else {
             return false;
         };
         let selected = self.git.cache.selected_file.as_deref() == Some(path)

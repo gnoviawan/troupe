@@ -131,7 +131,7 @@ impl State {
         for path in orphaned {
             self.editors.lines.remove(&path);
         }
-        if self.workspace.record().is_none() {
+        if !self.workspace.ready {
             return;
         }
         for path in &shown {

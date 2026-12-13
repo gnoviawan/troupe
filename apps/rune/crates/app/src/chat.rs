@@ -236,7 +236,7 @@ impl State {
     pub(crate) fn sync_chats(&mut self) {
         if let Some((project, _)) = &self.chat.open_when_shown
             && self.workspace.project() == Some(project.as_str())
-            && self.workspace.record().is_some()
+            && self.workspace.ready
             && let Some((_, session)) = self.chat.open_when_shown.take()
         {
             self.add_chat_tab(&session);

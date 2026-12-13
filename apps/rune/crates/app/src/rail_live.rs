@@ -85,7 +85,7 @@ impl State {
             Some(_) => return BTreeSet::new(),
             None => {}
         }
-        if self.workspace.record().is_none() || self.workspace.project() != self.active_project().map(|p| p.id.as_str()) {
+        if !self.workspace.ready || self.workspace.project() != self.active_project().map(|p| p.id.as_str()) {
             return BTreeSet::new();
         }
         model::workspace::leaves(self.workspace.root())

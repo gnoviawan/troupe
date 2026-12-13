@@ -226,7 +226,7 @@ impl State {
         {
             self.refresh_head(&cwd);
         }
-        let Some(root) = self.workspace.record().map(|_| self.workspace.root().clone()) else {
+        let Some(root) = self.workspace.ready.then(|| self.workspace.root().clone()) else {
             return;
         };
         for tab in model::workspace::leaves(&root).into_iter().flat_map(|l| l.tabs.iter()) {
@@ -332,7 +332,7 @@ impl State {
     /// filter, the author pick and the details toggle in `GitHistoryView`, so a remount starts
     /// with the pane open; `detail_hidden` must not outlive the tab that set it.
     fn prune_history_filters(&mut self) {
-        let Some(root) = self.workspace.record().map(|_| self.workspace.root().clone()) else {
+        let Some(root) = self.workspace.ready.then(|| self.workspace.root().clone()) else {
             self.history.filters.clear();
             return;
         };

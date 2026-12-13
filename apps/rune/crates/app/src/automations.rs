@@ -233,7 +233,7 @@ impl State {
     /// The project of an Automations tab in the visible workspace, when it is the active one.
     fn automations_project(&self) -> Option<String> {
         let active = self.active_project()?.id.clone();
-        self.workspace.record()?;
+        self.workspace.ready.then_some(())?;
         let open = model::workspace::leaves(self.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())

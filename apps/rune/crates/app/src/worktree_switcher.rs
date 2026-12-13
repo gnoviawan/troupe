@@ -262,7 +262,7 @@ impl State {
     /// Opens a deferred terminal once its project's workspace shows.
     pub(crate) fn open_deferred_terminal(&mut self) {
         let ready = self.worktrees.switcher.terminal_when_shown.as_ref().is_some_and(|(project, _)| {
-            self.workspace.project() == Some(project.as_str()) && self.workspace.record().is_some()
+            self.workspace.project() == Some(project.as_str()) && self.workspace.ready
         });
         if !ready {
             return;

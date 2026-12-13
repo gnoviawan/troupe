@@ -60,7 +60,7 @@ impl State {
         self.close_drawer_raw();
         let shown = self.workspace.project() == Some(project.as_str())
             && self.active_project().map(|p| p.id.as_str()) == Some(project.as_str())
-            && self.workspace.record().is_some();
+            && self.workspace.ready;
         if !shown {
             log::info!("[new-chat] reason={reason}: waiting for {project} to show");
             self.new_chat.when_shown = Some(project.clone());
@@ -193,7 +193,7 @@ impl State {
     pub(crate) fn sync_new_chat(&mut self, tx: &mut Tx) {
         if let Some(project) = self.new_chat.when_shown.clone()
             && self.workspace.project() == Some(project.as_str())
-            && self.workspace.record().is_some()
+            && self.workspace.ready
         {
             self.new_chat.when_shown = None;
             self.show_launcher_in(&project, None, "deferred");
@@ -230,7 +230,7 @@ impl State {
         let Some(active) = self.active_project().map(|p| p.id.as_str()).filter(|id| !id.is_empty()) else {
             return true;
         };
-        self.workspace.project() == Some(active) && self.workspace.record().is_some()
+        self.workspace.project() == Some(active) && self.workspace.ready
     }
 
     fn shell_choices(&self) -> ui::workspace::Shells {

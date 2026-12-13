@@ -477,7 +477,7 @@ impl State {
 
     /// The GitHub item tab on screen, if any.
     pub(crate) fn github_visible_item(&self) -> Option<ItemRef> {
-        self.workspace.record()?;
+        self.workspace.ready.then_some(())?;
         let pane = &self.workspace.tree().active_pane_id;
         let leaf = model::workspace::leaves(self.workspace.root()).into_iter().find(|l| &l.id == pane)?;
         let tab = leaf.tabs.iter().find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())?;

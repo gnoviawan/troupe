@@ -369,7 +369,7 @@ impl State {
 
     /// The active pane's browser tab, when that tab is the one on screen.
     pub(crate) fn active_browser_tab(&self) -> Option<String> {
-        if self.workspace.record().is_none() {
+        if !self.workspace.ready {
             return None;
         }
         let tree = self.workspace.tree();

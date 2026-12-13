@@ -365,7 +365,7 @@ impl State {
     pub(crate) fn sync_canvas_slots(&self, cx: &Cx<State>, phone: bool, covered_by_overlay: bool) {
         let mut shown = BTreeSet::new();
         let mut rects = BTreeMap::new();
-        if !phone && self.workspace.record().is_some() {
+        if !phone && self.workspace.ready {
             let tree = self.workspace.tree();
             let fullscreen = tree.fullscreen_pane_id.as_deref();
             for leaf in model::workspace::leaves(self.workspace.root()) {

@@ -636,7 +636,7 @@ impl State {
     /// The in-chat card hosts every other ticket.
     pub(crate) fn browser_consent_host(&self) -> Option<(String, &Value)> {
         let pending = &self.chat.acp.pending_browser_consents;
-        if pending.is_empty() || self.workspace.record().is_none() {
+        if pending.is_empty() || !self.workspace.ready {
             return None;
         }
         let tree = self.workspace.tree();
