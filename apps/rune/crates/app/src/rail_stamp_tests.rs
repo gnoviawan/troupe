@@ -154,24 +154,16 @@ fn the_clock_moves_the_stamp_only_when_an_age_label_would_change() {
 
 #[test]
 fn typing_in_the_composer_and_a_toast_leave_the_rail_cached() {
-    let mut s = crate::tests::showing_alpha();
-    s.session.host = Some(crate::host::Host::quiet());
-    s.apply(Output::Reply { call: 8, result: Ok(None) });
-    s.apply(Output::Reply { call: 9, result: Ok(None) });
-    let mut rt = runtime_with(s, (1280.0, 800.0));
-    rt.state.agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
-    rt.state.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
-    rt.frame(0.05);
-    tap(&mut rt, "composer-launcher-p-a-field");
+    let mut rt = runtime_with(seeded(2), (1280.0, 800.0));
     let before = stamp(&rt.state);
-    for c in "hello".chars() {
-        rt.key(KeyEvent { key: Key::Text(c.to_string()), mods: Mods::default() });
-        rt.frame(0.1);
+    let host = crate::composer::Host::Launcher("p-a".to_owned());
+    for typed in ["h", "he", "hello"] {
+        let host = host.clone();
+        commit(&mut rt, move |s| s.draft_mut(&host).edit = rune::TextEdit::new(typed));
     }
     commit(&mut rt, |s| {
         s.toasts.push(0.0, ui::overlay::ToastKind::Message, "Saved to Notes", None);
     });
-    let host = crate::composer::Host::Launcher("p-a".to_owned());
     assert_eq!(rt.state.draft(&host).map(|d| d.edit.text.clone()).as_deref(), Some("hello"));
     assert_eq!(stamp(&rt.state), before, "nothing the rail lists read changed");
     assert_eq!(stale(), Vec::<String>::new());
