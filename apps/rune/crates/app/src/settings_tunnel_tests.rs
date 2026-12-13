@@ -324,7 +324,7 @@ fn web_address_select_offers_off_and_saves_while_running() {
 
     s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "tunnelRunning": true, "tunnel": "https://a.trycloudflare.com"})));
     assert!(s.about.tunnel.running);
-    assert!(s.about.tunnel.web_address_options().iter().all(|(_, m)| m.is_some()), "no Off while an address runs");
+    assert!(s.about.tunnel.web_address_options().iter().all(|(_, m)| m.is_some()), "no Off while an address runs (web)");
     assert_eq!(s.about.tunnel.web_address_options()[s.about.tunnel.web_address_index()].1, Some(0));
     s.about.tunnel.mode = 2;
     s.about.tunnel.url = TextEdit::new("https://troupe.example.com");
@@ -344,4 +344,37 @@ fn end_to_end_encrypted_only_refuses_a_web_address_save() {
     let before = s.about.sent.len();
     s.save_tunnel();
     assert_eq!(s.about.sent.len(), before, "Off while End-to-end encrypted only is on");
+}
+
+#[test]
+fn desktop_off_stops_a_running_address_over_the_host_local_socket() {
+    // React shows Off on the desktop while an address runs; saving it stops the address.
+    let mut s = host_admin();
+    s.about.tunnel.can_turn_off = true;
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "tunnelRunning": true, "tunnel": "https://a.trycloudflare.com"})));
+    assert!(s.about.tunnel.running);
+    let off = s.about.tunnel.web_address_options().iter().position(|(_, m)| m.is_none()).expect("Off while an address runs");
+    s.about.tunnel.pick_web_address(off);
+    assert!(s.about.tunnel.off_picked && s.about.tunnel.dirty && s.about.tunnel.web_address_off());
+    assert_eq!(s.about.tunnel.web_address_index(), off);
+
+    let before = s.about.sent.len();
+    s.save_tunnel();
+    assert_eq!(s.about.sent.len(), before, "Off is not a /server/tunnel save");
+    let stop = s.sync.sent.iter().any(|c| {
+        matches!(c, client::ws::Command::Call { kind: troupe_protocol::ws::WsRequestType::ListenersSetTunnel, payload, .. } if *payload == json!({"enabled": false}))
+    });
+    assert!(stop, "listeners_set_tunnel {{enabled: false}} sent");
+    assert!(s.about.tunnel.busy);
+
+    s.tunnel_stopped(Ok(None));
+    let t = &s.about.tunnel;
+    assert!(!t.running && !t.off_picked && !t.dirty && !t.busy && t.success);
+
+    // Picking another address clears a pending Off.
+    s.about.tunnel.running = true;
+    s.about.tunnel.pick_web_address(off);
+    let quick = s.about.tunnel.web_address_options().iter().position(|(_, m)| *m == Some(0)).unwrap();
+    s.about.tunnel.pick_web_address(quick);
+    assert!(!s.about.tunnel.off_picked);
 }

@@ -213,6 +213,8 @@ pub(crate) enum Pending {
     PushUnsubscribe(u64),
     /// A device-trust administration call (`pairing.create`, `devices.*`).
     DeviceTrust(crate::device_trust::DeviceTrustCall),
+    /// Remote access > Web address set to Off while an address runs (`listeners_set_tunnel`).
+    StopTunnel,
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -1096,6 +1098,7 @@ impl State {
                 self.push_unsubscribe_replied(generation, result)
             }
             Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
+            Pending::StopTunnel => self.tunnel_stopped(result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
             }

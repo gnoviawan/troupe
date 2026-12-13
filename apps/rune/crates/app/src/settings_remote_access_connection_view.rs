@@ -148,6 +148,18 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         }
         has_below = true;
     }
+    // Off picked while an address runs (desktop): Save stops it.
+    if state.off_picked && !relay_only {
+        let save = Button::new(if state.busy { "Saving…" } else { copy("connection.webAddress.save") })
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .disabled(disabled)
+            .build(t)
+            .key("remote-access-web-address-save")
+            .on_press(|s: &mut State| s.save_tunnel());
+        below = below.child(save);
+        has_below = true;
+    }
     if let Some(error) = &state.error {
         below = below.child(muted(t, error.clone()).color(c.destructive).role("alert"));
         if !state.busy {

@@ -38,6 +38,11 @@ pub struct TunnelUi {
     /// "End-to-end encrypted relay only" is on (`connectTunnel.unavailableReason == "e2ee-only"`),
     /// which keeps the tunnel off and so leaves pairing without a route (#2840).
     pub relay_only: bool,
+    /// Off may stop a running address: the desktop, whose host-local `/ws` can send
+    /// `listeners_set_tunnel {enabled: false}` (React `canTurnOff = isDesktop`).
+    pub can_turn_off: bool,
+    /// Off is picked while an address runs; Save stops it.
+    pub off_picked: bool,
 }
 /// Index of "Troupe Connect address (stable)" in the tunnel address select.
 pub const MANAGED: usize = 3;
@@ -51,12 +56,12 @@ pub fn connect_unavailable_message(reason: &str) -> Option<&'static str> {
 }
 impl TunnelUi {
     /// The Web address select (#2840 spec, How devices connect): each option's copy key and
-    /// the tunnel mode it picks; `None` is Off. Off is offered only while no address runs, as
-    /// no host route stops a running one. The Troupe Connect address shows when the host may
-    /// select it.
+    /// the tunnel mode it picks; `None` is Off. Off is offered while no address runs, and on the
+    /// desktop also while one runs (saving it stops the address). The Troupe Connect address
+    /// shows when the host may select it.
     pub fn web_address_options(&self) -> Vec<(&'static str, Option<usize>)> {
         let mut options = Vec::new();
-        if !self.running { options.push(("connection.webAddress.off", None)); }
+        if !self.running || self.can_turn_off { options.push(("connection.webAddress.off", None)); }
         if self.connect_hostname.is_some() || self.mode == MANAGED { options.push(("connection.webAddress.connect", Some(MANAGED))); }
         options.push(("connection.webAddress.quick", Some(0)));
         options.push(("connection.webAddress.named", Some(1)));
@@ -65,7 +70,7 @@ impl TunnelUi {
     }
     /// Off is the choice while no address runs and none was picked.
     pub fn web_address_off(&self) -> bool {
-        !self.running && !self.dirty
+        (!self.running && !self.dirty) || self.off_picked
     }
     /// The select's chosen option in [`Self::web_address_options`].
     pub fn web_address_index(&self) -> usize {
@@ -78,8 +83,9 @@ impl TunnelUi {
         self.error = None;
         self.success = false;
         match mode {
-            None => self.dirty = false,
-            Some(mode) => { self.dirty = true; self.mode = mode; }
+            // Off while an address runs is a change Save applies (it stops the address).
+            None => { self.off_picked = self.running; self.dirty = self.running; }
+            Some(mode) => { self.off_picked = false; self.dirty = true; self.mode = mode; }
         }
     }
     pub fn preview(&self) -> Option<String> {
@@ -128,6 +134,7 @@ impl State {
     pub(crate) fn load_tunnel(&mut self) {
         if self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.share_pending { return; }
         self.about.tunnel.credential_available = self.first_run.config.as_ref().and_then(|c| c.host_local.as_ref()).and_then(|c| c.read()).is_some();
+        self.about.tunnel.can_turn_off = !crate::settings_about::is_web(self);
         // No host-local credential: this poll cannot read the host's remote-writes setting.
         if !self.about.tunnel.credential_available { self.host_writes_unreadable(); }
         self.about.tunnel.next_poll = self.now + 3.0;
@@ -143,6 +150,10 @@ impl State {
         // Saving while the address runs restarts only the address (the host stops and reopens the
         // tunnel on a mode change); open devices reconnect (#2840: no more "turn it off first").
         if !self.tunnel_allowed() || self.about.tunnel.loading || self.about.tunnel.busy || self.about.tunnel.load_failed || self.about.tunnel.relay_only { return; }
+        if self.about.tunnel.off_picked {
+            self.stop_tunnel();
+            return;
+        }
         if let Some(error) = self.about.tunnel.validation_error() { self.about.tunnel.error = Some(error.into()); return; }
         self.about.tunnel.generation += 1;
         self.about.tunnel.busy = true;
@@ -150,6 +161,42 @@ impl State {
         self.about.tunnel.success = false;
         log::info!("[TunnelAddress] saving tunnel address");
         self.about_send(AboutFetch::TunnelSave, post("/server/tunnel", self.about.tunnel.payload()));
+    }
+    /// Web address Off on the desktop while an address runs: the host stops it
+    /// (`listeners_set_tunnel {enabled: false}` over the host-local `/ws`, as React's desktop
+    /// restart does with no tunnel mode).
+    fn stop_tunnel(&mut self) {
+        self.about.tunnel.busy = true;
+        self.about.tunnel.error = None;
+        self.about.tunnel.success = false;
+        log::info!("[TunnelAddress] stopping the web address");
+        self.call(
+            troupe_protocol::ws::WsRequestType::ListenersSetTunnel,
+            json!({ "enabled": false }),
+            crate::sync::Pending::StopTunnel,
+        );
+    }
+    /// The host answered the stop: the address is off; read the status again.
+    pub(crate) fn tunnel_stopped(&mut self, result: Result<Option<Value>, troupe_protocol::ws::WsError>) {
+        self.about.tunnel.busy = false;
+        match result {
+            Ok(_) => {
+                log::info!("[TunnelAddress] web address stopped");
+                let t = &mut self.about.tunnel;
+                t.off_picked = false;
+                t.dirty = false;
+                t.running = false;
+                t.success = true;
+                if let Some(status) = t.status.as_mut() { status["tunnel"] = Value::Null; status["tunnelRunning"] = json!(false); }
+                t.generation += 1;
+                t.next_poll = self.now;
+                self.load_tunnel();
+            }
+            Err(error) => {
+                log::warn!("[TunnelAddress] stopping the web address failed");
+                self.about.tunnel.error = Some(error.message.clone());
+            }
+        }
     }
     /// A poll could not read the host's remote-writes setting: Full control fails closed, and
     /// device trust re-mints an open Full control code as View only.

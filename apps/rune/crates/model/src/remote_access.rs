@@ -185,6 +185,7 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("advanced.save", "Save"),
     ("about.whoCanConnect", "Who can connect"),
     ("about.whoCanConnect.description", "Devices and access are in Remote access."),
+    // Setup flow, popover, first-run card and host picker (React #2859, R2; Rune views: N2).
     ("setup.stepLine", "Step {n} of 3"),
     ("setup.notNow", "Not now"),
     ("setup.signIn.title", "Open {name} from anywhere"),
