@@ -117,14 +117,14 @@ impl State {
         if !self.push.env.origin.is_empty() {
             return self.push.env.origin.clone();
         }
-        self.server.clone()
+        self.session.server.clone()
     }
 
     fn has_loaded_in_memory_chat(&self, chat_id: &str) -> bool {
-        if !self.chats.is_loaded || !self.chat.loaded.contains(chat_id) {
+        if !self.session.chats.is_loaded || !self.session.chat.loaded.contains(chat_id) {
             return false;
         }
-        self.chat.acp.sessions.contains_key(chat_id)
+        self.session.chat.acp.sessions.contains_key(chat_id)
     }
 
     fn stored_host_id_for_current_origin(&self) -> Option<String> {
@@ -185,7 +185,7 @@ impl State {
         }
 
         if let Some(target_host) = target.host_id.as_deref() {
-            if let Some(current_host) = self.remote_host.as_ref().map(|h| h.id.clone()) {
+            if let Some(current_host) = self.session.remote_host.as_ref().map(|h| h.id.clone()) {
                 if current_host != target_host {
                     let origin = self.push_current_origin();
                     let now_ms = crate::ids::now_ms() as u64;
@@ -230,7 +230,7 @@ impl State {
                 slot.armed_at = Some(armed_at);
             }
             if !pending.offline_fallback_applied
-                && (is_host_unreachable(&self.status)
+                && (is_host_unreachable(&self.session.status)
                     || now - armed_at >= DEEP_LINK_FALLBACK_TIMEOUT_SECS)
             {
                 return self.try_offline_cached_fallback(target_host, target.chat_id.as_deref());
@@ -249,11 +249,11 @@ impl State {
     fn open_deep_link_target(&mut self, chat_id: Option<&str>) -> DeepLinkOutcome {
         self.route = Route::Workspace;
         if let Some(chat_id) = chat_id.filter(|id| !id.is_empty()) {
-            self.chat_route.pending = Some(chat_id.to_owned());
+            self.session.chat_route.pending = Some(chat_id.to_owned());
             log::info!("[push] opening deep-linked chat");
             DeepLinkOutcome::OpenedChat
         } else {
-            self.chat_route.pending = None;
+            self.session.chat_route.pending = None;
             log::info!("[push] opening deep-linked host workspace");
             DeepLinkOutcome::OpenedHostHome
         }
@@ -285,12 +285,12 @@ impl State {
             slot.offline_fallback_applied = true;
         }
         self.route = Route::Workspace;
-        if self.workspace.ready {
-            self.chat_route.pending = Some(chat_id.to_owned());
+        if self.session.workspace.ready {
+            self.session.chat_route.pending = Some(chat_id.to_owned());
         } else {
             // Cold offline boot without a live workspace: open the hydrated cached chat directly
             // in the quick-chat view so the user can read it immediately.
-            self.chat_route.pending = None;
+            self.session.chat_route.pending = None;
             self.new_chat.quick = Some(crate::new_chat::QuickView::Chat(chat_id.to_owned()));
         }
         log::info!("[push] host unreachable; opening cached chat from persistent offline cache");
@@ -302,7 +302,7 @@ impl State {
         let Some(pending) = self.push.pending_deep_link.clone() else {
             return (false, None);
         };
-        if self.remote_host.is_some() {
+        if self.session.remote_host.is_some() {
             let outcome = self.resolve_deep_link_at(now);
             return (outcome != DeepLinkOutcome::PendingHost, None);
         }
@@ -319,7 +319,7 @@ impl State {
             }
         };
         let deadline = armed_at + DEEP_LINK_FALLBACK_TIMEOUT_SECS;
-        if is_host_unreachable(&self.status) || now >= deadline {
+        if is_host_unreachable(&self.session.status) || now >= deadline {
             let outcome = self.resolve_deep_link_at(now);
             return (outcome == DeepLinkOutcome::OpenedCached, None);
         }

@@ -55,10 +55,10 @@ impl State {
         // React's index holds every listed chat; Rune's only the ones opened here. The listed
         // rows stand in only while the members resolve and each delete reads its agent; then
         // the index goes back, so a chat it never had cannot linger in it (import reads it).
-        let saved = self.chat.acp.session_index.clone();
+        let saved = self.session.chat.acp.session_index.clone();
         self.session.chat.acp.adopt_listed_index(&self.rail.listed);
         let ids = match scope {
-            DeleteScope::Conversation => self.chat.acp.conversation_delete_ids(session_id),
+            DeleteScope::Conversation => self.session.chat.acp.conversation_delete_ids(session_id),
             DeleteScope::Quick | DeleteScope::Older => vec![session_id.to_owned()],
         };
         log::info!("[rail] deleting a chat of {} session(s)", ids.len());
@@ -66,7 +66,7 @@ impl State {
             *self.rail.deleting.entry(id.clone()).or_default() += 1;
             self.acp_step(model::acp::Event::DeleteHistorySession(id.clone()));
         }
-        self.chat.acp.session_index = saved;
+        self.session.chat.acp.session_index = saved;
         let open = match &self.new_chat.quick {
             Some(crate::new_chat::QuickView::Chat(open)) => Some(open.clone()),
             _ => None,

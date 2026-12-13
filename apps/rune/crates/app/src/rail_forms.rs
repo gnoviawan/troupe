@@ -167,7 +167,7 @@ impl State {
         }
         let project = self.rail.group_for.take();
         let out = model::projects::step(
-            &mut self.projects,
+            &mut self.session.projects,
             ProjectEvent::AddGroup(name),
             &mut crate::sync::Uuid,
         );
@@ -185,7 +185,7 @@ impl State {
     /// Opens a chat row's rename field holding `shown`, the title the row shows (a folded
     /// chain shows its root's title, not its newest session's).
     pub fn start_chat_rename(&mut self, session_id: &str, shown: &str, tx: &mut Tx) {
-        if self.chats.get(session_id).is_none() {
+        if self.session.chats.get(session_id).is_none() {
             return;
         }
         log::info!("[chat-rename] rename field opened");
@@ -204,20 +204,20 @@ impl State {
     pub fn start_rename(&mut self, target: Paint, tx: &mut Tx) {
         let name = match &target {
             Paint::Project(id) => self
-                .projects
+                .session.projects
                 .store
                 .projects
                 .iter()
                 .find(|p| p.id == *id)
                 .map(|p| p.name.clone()),
             Paint::Group(id) => self
-                .projects
+                .session.projects
                 .store
                 .groups
                 .iter()
                 .find(|g| g.id == *id)
                 .map(|g| g.name.clone()),
-            Paint::Chat(id) => self.chats.get(id).map(|c| c.title.clone()),
+            Paint::Chat(id) => self.session.chats.get(id).map(|c| c.title.clone()),
         };
         let Some(name) = name else { return };
         let mut edit = TextEdit::new(&name);
@@ -238,7 +238,7 @@ impl State {
             // `renameChat`: trims, and a blank or unchanged title does nothing. `onSave`: a
             // refusal goes back to the title stored on this session (`storedTitleOf`); an
             // unchanged edit compares with the title the row showed.
-            let previous = self.chats.get(id).map(|c| c.title.clone()).unwrap_or_default();
+            let previous = self.session.chats.get(id).map(|c| c.title.clone()).unwrap_or_default();
             let shown = shown.unwrap_or_else(|| previous.clone());
             self.rename_chat(id, &edit.text, &previous, &shown);
             return;
