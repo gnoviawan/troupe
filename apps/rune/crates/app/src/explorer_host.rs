@@ -26,8 +26,9 @@ pub struct ExplorerHost {
     /// The panes' rects from the last frame, for a file drag to test (the workspace view keeps
     /// its own copy private).
     geometry: RefCell<Geometry>,
-    /// The git statuses the explorer's decorations were built from, and their root.
-    decorated: Option<(String, Vec<model::git::StatusDetail>)>,
+    /// The root and git status revision the explorer's decorations were built from. Every poll
+    /// asks, so it compares the revision, not the status list (thousands of rows in a busy tree).
+    decorated: Option<(String, u64)>,
     /// The inline name field has held focus, so the next focus elsewhere cancels it.
     name_focused: bool,
     /// The new root's git status read, held while a git write runs.
@@ -234,12 +235,12 @@ impl State {
             self.explorer_host.decorated = None;
             return;
         };
-        let statuses = self.git.cache.statuses(&root);
-        if matches!(&self.explorer_host.decorated, Some((r, st)) if *r == root && st.as_slice() == statuses) {
+        let revision = self.git.cache.status_revision();
+        if matches!(&self.explorer_host.decorated, Some((r, at)) if *r == root && *at == revision) {
             return;
         }
-        self.explorer.tree.decorations = model::explorer::git::Decorations::build(&root, statuses);
-        self.explorer_host.decorated = Some((root, statuses.to_vec()));
+        self.explorer.tree.decorations = model::explorer::git::Decorations::build(&root, self.git.cache.statuses(&root));
+        self.explorer_host.decorated = Some((root, revision));
     }
 
     fn search(&mut self, request: Request) {

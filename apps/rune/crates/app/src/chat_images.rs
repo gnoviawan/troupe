@@ -143,6 +143,11 @@ impl ChatImages {
     /// for since the last poll stays even over budget: it is on screen.
     fn trim(&self) {
         let now = self.tick.get();
+        // Every poll trims: sum in place, and copy the keys out only when over budget.
+        let mut total: usize = self.seen.borrow().iter().map(|(key, image)| self.cost(key, image.as_ref())).sum();
+        if total <= self.budget.get() {
+            return;
+        }
         let mut costs: Vec<(u64, String, usize)> = self
             .seen
             .borrow()
@@ -152,10 +157,6 @@ impl ChatImages {
                 (used, key.clone(), self.cost(key, image.as_ref()))
             })
             .collect();
-        let mut total: usize = costs.iter().map(|(_, _, cost)| cost).sum();
-        if total <= self.budget.get() {
-            return;
-        }
         costs.sort();
         let mut dropped = 0;
         for (used, key, cost) in costs {

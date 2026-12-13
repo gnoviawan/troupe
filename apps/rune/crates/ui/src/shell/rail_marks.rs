@@ -159,24 +159,37 @@ pub fn phone_chat_status(t: &Tokens, state: LiveState) -> Option<El> {
     }
 }
 
+/// The row surface a stack's cutout discs take: `rest`, and `hovered` while the row's
+/// `hover_group` is under the pointer (drawn without a commit).
+#[derive(Clone, Copy)]
+pub struct Cutout {
+    pub rest: Color,
+    pub hovered: Option<Color>,
+}
+
+impl From<Color> for Cutout {
+    fn from(rest: Color) -> Self {
+        Cutout { rest, hovered: None }
+    }
+}
+
 /// `RailAgentStack`: the agents of a multi-agent chat inside the 14 px box. `glyph(i, size)`
 /// draws agent `i` at `size`; each glyph in front of another sits on a `cutout` disc of the
 /// row's surface. Six or more show the first four and "+N" after the box, except on the
 /// collapsed rail. `overflow_px` is the "+N" text size (15 on the phone). The accessible name
 /// counts every agent.
-pub fn agent_stack(t: &Tokens, total: usize, collapsed: bool, overflow_px: f32, cutout: Color, glyph: impl Fn(usize, f32) -> El) -> El {
+pub fn agent_stack(t: &Tokens, total: usize, collapsed: bool, overflow_px: f32, cutout: impl Into<Cutout>, glyph: impl Fn(usize, f32) -> El) -> El {
+    let cutout = cutout.into();
     let shown = if total > STACK_MAX { 4 } else { total };
     let (size, slots) = stack_layout(shown);
     let mut boxed = el().size(14.0, 14.0).shrink();
     for (i, (x, y)) in slots.iter().copied().take(shown).enumerate() {
         if i > 0 {
-            boxed = boxed.child(
-                el().absolute(x - 1.0, y - 1.0)
-                    .size(size + 2.0, size + 2.0)
-                    .radius(size / 2.0 + 1.0)
-                    .fill(cutout)
-                    .a11y_hidden(),
-            );
+            let disc = |fill: Color| el().absolute(x - 1.0, y - 1.0).size(size + 2.0, size + 2.0).radius(size / 2.0 + 1.0).fill(fill).a11y_hidden();
+            boxed = boxed.child(disc(cutout.rest));
+            if let Some(hovered) = cutout.hovered.filter(|h| *h != cutout.rest) {
+                boxed = boxed.child(disc(hovered).group_opacity(0.0, 1.0));
+            }
         }
         boxed = boxed.child(row().absolute(x, y).size(size, size).center().child(glyph(i, size)));
     }

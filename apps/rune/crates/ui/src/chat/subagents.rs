@@ -109,7 +109,10 @@ pub fn clock(state: &model::acp::State, session_id: &str, now: f64) -> (Vec<u64>
     let messages = state.messages.get(session_id).map_or(&[][..], Vec::as_slice);
     let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let switches = state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
-    let rows = super::timeline::rows(messages, tools, switches, super::turn_active(state, session_id));
+    // The poll asks every frame. Only a dispatch whose record says running or requires_action can
+    // be `Status::Running`, so a session without one skips building its timeline.
+    let may_run = tools.iter().any(|tool| matches!(record_str(tool, &["activity"]), Some("running" | "requires_action")));
+    let rows = if may_run { super::timeline::rows(messages, tools, switches, super::turn_active(state, session_id)) } else { Vec::new() };
     let mut ticking: Vec<f64> = Vec::new();
     for row in &rows {
         let super::timeline::RowKind::Activity(a) = &row.kind else { continue };

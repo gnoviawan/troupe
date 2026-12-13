@@ -196,14 +196,16 @@ fn chats_chevron(rt: &Runtime<State>) -> rune::Pose {
 #[test]
 fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_draw() {
     let mut rt = with_chats(3);
-    // The chevron shows while the pointer is on its row.
-    rt.update(|s, _| s.rail.hovered_project = Some("p-a".into()));
+    // The chevron is mounted at rest; the row's hover group shows it.
     rt.frame(0.016);
     assert_eq!(listed(&rt), 3, "the project's chats are open");
     assert!(!chats_chevron(&rt).moving(), "its chevron rests pointing down");
     assert!(chats_chevron(&rt).rotation().abs() < 1e-6, "by turning its glyph, not a layer");
     crate::turn_motion_tests::assert_no_turned_layer(&rt);
     let (x, y) = rt.find("project-chats-toggle-p-a").expect("the toggle");
+    // The pointer on the row lights its hover group, which shows the toggle.
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
@@ -318,6 +320,42 @@ fn a_folded_row_keeps_the_conversations_started_by() {
     ]);
     let row = project_row(&rt, "chat-1");
     assert_eq!(crate::rail_live_view::chat_facts(&rt.state, &row).started_by.as_deref(), Some("Started by Parent"));
+}
+
+/// The pointer over chat and project rows is drawn, not stored (`hover_group`), as React's
+/// `group-hover` is CSS: a row shows its actions without the view being built again.
+#[test]
+fn hovering_rail_rows_shows_their_actions_without_a_commit() {
+    let mut rt = with_chats(2);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    let opacity = |rt: &Runtime<State>, row: &str, key: &str| -> f32 {
+        let elements = rt.elements();
+        let row = elements.iter().find(|e| e.key.as_deref() == Some(row) && !e.exiting).expect("the row");
+        elements.iter().find(|e| e.path.starts_with(&row.path) && e.key.as_deref() == Some(key) && !e.exiting).expect(key).opacity
+    };
+    assert_eq!(opacity(&rt, "rail-chat-chat-0", "rail-chat-trail"), 1.0, "at rest the row shows its age");
+    let before = rune::commit_generation();
+    let (x, y) = rt.find("rail-chat-chat-0").expect("the chat row");
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert_eq!(opacity(&rt, "rail-chat-chat-0", "rail-chat-trail"), 0.0, "hovered, the age gives way");
+    let elements = rt.elements();
+    let row = elements.iter().find(|e| e.key.as_deref() == Some("rail-chat-chat-0") && !e.exiting).expect("the chat row");
+    let more = elements.iter().find(|e| e.path.starts_with(&row.path) && e.key.as_deref() == Some("more") && !e.exiting).expect("More actions");
+    let glyph = elements.iter().find(|e| e.path.starts_with(&more.path) && e.role == "icon" && !e.exiting).expect("the More glyph");
+    assert_eq!(glyph.opacity, 1.0, "to the row's More actions");
+    let (x, y) = rt.find("project-item-p-a").expect("the project row");
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    assert_eq!(opacity(&rt, "project-item-p-a", "project-more-p-a"), 1.0, "the hovered project shows its More actions");
+    assert_eq!(rune::commit_generation(), before, "and moving over the rail built no view");
+    assert_eq!(rt.state.rail.focused_chat, None);
 }
 
 /// Keyboard focus on a row reveals what the pointer reveals, as React's

@@ -90,10 +90,9 @@ pub struct RailUi {
     pub group_name: TextEdit,
     /// The project "Create new group…" files into the new group.
     pub group_for: Option<String>,
-    /// The chat row under the pointer: it shows its "More actions" button.
+    /// The chat whose collapsed-rail icon the pointer is on: its peek row takes the hover
+    /// fill and shows its actions. The expanded rail draws its hover instead (`hover_group`).
     pub hovered_chat: Option<String>,
-    /// The project row under the pointer: its chevron and row actions show.
-    pub hovered_project: Option<String>,
     /// The chat row whose row or action has keyboard focus: it shows its row actions too, as
     /// React's `group-focus-within` does.
     pub focused_chat: Option<String>,

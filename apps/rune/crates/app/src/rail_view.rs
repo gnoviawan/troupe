@@ -376,22 +376,21 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
             .child(icon)
             .child(rename_field(t, &r.edit)),
         None => {
-            let hovered = s.rail.hovered_project.as_deref() == Some(project.id.as_str())
-                || s.rail.focused_project.as_deref() == Some(project.id.as_str())
-                || menu_open_on(s, &project.id);
+            // The pointer's hover is drawn (`hover_group`), as React's `group-hover` is CSS;
+            // keyboard focus and an open menu show the row's controls from state.
+            let shown = s.rail.focused_project.as_deref() == Some(project.id.as_str()) || menu_open_on(s, &project.id);
             let lead = if collapsed || chats.is_empty() {
                 icon
             } else {
-                chats_toggle(t, project, icon, !hidden, hovered)
+                chats_toggle(t, project, icon, !hidden, shown)
             };
             let status = crate::rail_live_view::row_status(s, project, &chats, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
             let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
-            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, hovered, marks));
+            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks));
             let pick = s.layout.record.worktree_pick_by_project.get(&project.id).map(String::as_str);
             let worktree = model::worktrees::active_worktree(project, pick).map(model::worktrees::worktree_label);
             let switch = project.id.clone();
-            let hover_id = project.id.clone();
             let focus_id = project.id.clone();
             let card_id = project.id.clone();
             let drag_id = project.id.clone();
@@ -409,6 +408,7 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
             )
             .key(key)
             .label(row_label)
+            .hover_group()
             // React's row is `group` + `focus-within`: its chevron and row actions show while
             // the row or one of them has keyboard focus, not only under the pointer.
             .on_focus_within_change(move |s: &mut State, within: bool, _tx: &mut Tx| {
@@ -422,16 +422,13 @@ fn project_rows(s: &State, t: &'static Tokens, project: &Project, collapsed: boo
             if collapsed {
                 project_row.set_help("");
             }
-            project_row.on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
-                if collapsed {
+            // Collapsed, hovering the icon opens the project card, which is state.
+            if collapsed {
+                project_row = project_row.on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
                     s.peek_hover(Target::Card(card_id.clone()), on);
-                }
-                if on {
-                    s.rail.hovered_project = Some(hover_id.clone());
-                } else if s.rail.hovered_project.as_deref() == Some(&hover_id) {
-                    s.rail.hovered_project = None;
-                }
-            })
+                });
+            }
+            project_row
             .on_press(move |s: &mut State| {
                 if toggles {
                     s.toggle_project_chats(&id);
@@ -496,7 +493,8 @@ fn menu_open_on(s: &State, project: &str) -> bool {
 /// The icon box of a project with chats: the project icon at rest; hovered, the chevron that
 /// folds or unfolds its chat list (right when folded, turned down when open). The chevron is
 /// always in the tree, so keyboards and screen readers reach it.
-fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hovered: bool) -> El {
+fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, shown: bool) -> El {
+    let rest = if shown { 1.0 } else { 0.0 };
     let c = &t.colors;
     let id = project.id.clone();
     let chevron = row()
@@ -511,7 +509,7 @@ fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hov
         .hover(c.row_hover)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .opacity(if hovered { 1.0 } else { 0.0 })
+        .group_opacity(rest, 1.0)
         .child(
             icon(glyph("ChevronRight"), 14.0)
                 .color(c.muted_foreground)
@@ -522,12 +520,13 @@ fn chats_toggle(t: &'static Tokens, project: &Project, lead: El, open: bool, hov
         .on_press(move |s: &mut State| s.toggle_project_chats(&id));
     row()
         .size(16.0, 16.0)
-        .child(lead.opacity(if hovered { 0.0 } else { 1.0 }))
+        .child(lead.group_opacity(1.0 - rest, 0.0))
         .child(chevron)
 }
 
 /// A 20 px icon action at the end of a project row.
-fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, shown: bool) -> El {
+/// It shows at `rest` and fully while the row's hover group is lit.
+fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, rest: f32) -> El {
     let c = &t.colors;
     row()
         .key(key)
@@ -541,38 +540,41 @@ fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, 
         .hover(c.row_hover)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .opacity(if shown { 1.0 } else { 0.0 })
+        .group_opacity(rest, 1.0)
         .child(icon(glyph(glyph_name), 12.0).color(c.muted_foreground).a11y_hidden())
 }
 
 /// A project row's trailing actions (`ProjectItem`): "More actions" and "Project settings"
 /// while hovered, the status marks (always shown), then the new-chat `+`, which the open
-/// project keeps at rest.
-fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool, hovered: bool, marks: Option<El>) -> El {
+/// project keeps at rest. As in React, the hover actions sit over the name's end (`absolute
+/// inset-y-0 right-0` on the name box) on a wash the name fades into, so nothing reflows and
+/// the pointer's hover needs no commit: they hang from a zero-size anchor at the marks' left.
+fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool, shown: bool, marks: Option<El>) -> El {
     let (more_id, settings_id, chat_in) = (project.id.clone(), project.id.clone(), project.id.clone());
     let more_key = if menu_open_on(s, &project.id) {
         crate::rail::PROJECT_MENU_TRIGGER.to_owned()
     } else {
         format!("project-more-{}", project.id)
     };
-    let mut actions = row().gap(4.0).items_center().shrink();
-    if hovered {
-        actions = actions
-            .child(
-                row_action(t, more_key, "MoreHorizontal", format!("More actions for {}", project.name), true)
-                    .on_press(move |s: &mut State| s.open_project_dropdown(&more_id)),
-            )
-            .child(
-                row_action(
-                    t,
-                    format!("project-settings-{}", project.id),
-                    "Settings",
-                    format!("Settings for {}", project.name),
-                    true,
-                )
+    let rest = if shown { 1.0 } else { 0.0 };
+    let wash = t.colors.rail_row_hover_solid;
+    let hover_actions = row()
+        .key(format!("project-row-actions-{}", project.id))
+        .gap(4.0)
+        .items_center()
+        .pin(None, Some(0.0), Some(0.0), None)
+        .pl(16.0)
+        .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, wash.alpha(0.0)), (0.25, wash), (1.0, wash)])
+        .group_opacity(rest, 1.0)
+        .child(
+            row_action(t, more_key, "MoreHorizontal", format!("More actions for {}", project.name), 1.0)
+                .on_press(move |s: &mut State| s.open_project_dropdown(&more_id)),
+        )
+        .child(
+            row_action(t, format!("project-settings-{}", project.id), "Settings", format!("Settings for {}", project.name), 1.0)
                 .on_press(move |s: &mut State| s.open_project_settings(Some(&settings_id), None)),
-            );
-    }
+        );
+    let mut actions = row().gap(4.0).items_center().shrink().child(el().absolute(0.0, 0.0).size(0.0, 20.0).child(hover_actions));
     if let Some(marks) = marks {
         actions = actions.child(marks);
     }
@@ -582,7 +584,7 @@ fn row_actions(s: &State, t: &'static Tokens, project: &Project, is_active: bool
             format!("rail-new-chat-in-{}", project.id),
             "Plus",
             format!("New chat in {}", project.name),
-            is_active || hovered,
+            if is_active || shown { 1.0 } else { 0.0 },
         )
         .on_press(move |s: &mut State| s.open_new_chat(Some(&chat_in), None, "project-row")),
     )
@@ -662,14 +664,20 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
 /// column, the title, and the live trail (`ChatRowTrail`: running spinner, needs-you or
 /// finished dot, else the age); hovered or focused, a "More actions" button takes the trail's
 /// place. The tooltip and accessible name say the live state.
+///
+/// The pointer's hover is drawn, not stored (`hover_group`), as React's `group-hover/rail-chat`
+/// is CSS: moving over the rail commits nothing, so the whole view is not built again for it.
+/// Keyboard focus, an open menu, and in the peek the pointer on the chat's rail icon show the
+/// actions from state.
 fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) -> El {
     let c = &t.colors;
     if let Some(r) = renaming(s, &Paint::Chat(chat.session_id.clone())) {
         return crate::rail_forms::chat_rename_field(t, &r.edit, chat.label());
     }
-    let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str())
+    let shown = (peek && s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str()))
         || s.rail.focused_chat.as_deref() == Some(chat.session_id.as_str())
         || s.rail.chat.as_deref() == Some(&chat.session_id);
+    let (rest, trail_rest) = if shown { (1.0, 0.0) } else { (0.0, 1.0) };
     // The menu acts on this row as the list rendered it (folded or not).
     let (hover_id, focus_id, open_id, menu_row, more_row) = (chat.session_id.clone(), chat.session_id.clone(), chat.session_id.clone(), chat.clone(), chat.clone());
     // F2 renames the focused row (`isRenameKey`), for chats the menu offers Rename on.
@@ -695,27 +703,13 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         // control whose own opacity is 0, as React's `opacity-0` button is not skipped.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground).opacity(if hovered { 1.0 } else { 0.0 }))
+        .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
         .on_press(move |s: &mut State| s.open_chat_dropdown(&more_row));
     let facts = crate::rail_live_view::chat_facts(s, chat);
-    // One keyed parent in both states, so revealing the actions keeps the focused "More
-    // actions" button's path and focus stays on it.
-    let actions = row().key("rail-chat-actions").gap(4.0).items_center();
-    let trailing = if hovered {
-        match crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
-            Some(popout) => actions.child(popout),
-            None => actions,
-        }
-        .child(more)
-    } else {
-        actions
-            .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail"))
-            .child(more.absolute(0.0, -2.0))
-    };
     // The stack's cutouts take the row's surface: the keycap, the hover wash, or the rail.
     // An open chat's cutouts take its keycap (`CUTOUT_CLASS`). The peek sits on the popover
     // (`RAIL_HOVER_PANEL_GROUND_CLASS`), so its ground and flattened wash are popover-based.
-    let surface = match (peek, open, hovered) {
+    let surface = |hovered: bool| match (peek, open, hovered) {
         (false, true, _) => c.rail_keycap_fill,
         (true, true, _) => c.keycap_fill,
         (false, false, true) => c.rail_row_hover_solid,
@@ -723,6 +717,28 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         (true, false, true) => peek_row_hover_solid(t),
         (true, false, false) => c.popover,
     };
+    // The trail keeps its place and goes invisible (`RailChatTrailSlot`), and the actions sit
+    // over its right end (`RailChatRowMore`, `right-3`). The same elements in both states keep
+    // the focused "More actions" button's path, so focus stays on it. Over the title, the
+    // pop-out sits on the hover wash, which the title's end fades into.
+    // The fade sits on this container, under the row's group: a control with its own `hover`
+    // is a hover group itself, so a glyph inside one would follow that control, not the row.
+    // `group_opacity` leaves the controls' own opacity alone, so Tab still reaches them.
+    let mut hover_actions =
+        row().key("rail-chat-hover-actions").gap(4.0).items_center().pin(None, Some(-2.0), Some(0.0), None).group_opacity(rest, 1.0);
+    if let Some(popout) = crate::thread_window::popout_button(t, &chat.session_id, chat.label()) {
+        let wash = surface(true);
+        hover_actions = hover_actions
+            .pl(16.0)
+            .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, wash.alpha(0.0)), (0.25, wash), (1.0, wash)])
+            .child(popout);
+    }
+    let trailing = row()
+        .key("rail-chat-actions")
+        .gap(4.0)
+        .items_center()
+        .child(ui::shell::rail_chat_trail(t, facts.state, &facts.age).key("rail-chat-trail").group_opacity(trail_rest, 0.0))
+        .child(hover_actions.child(more));
     // The open chat sits on the keycap (`RailChatRow` `open`): the Rail keycap on the Rail,
     // the plain one in the peek. In the peek, the chat whose rail icon the pointer is on takes
     // the hover fill too.
@@ -731,7 +747,7 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
     let e = row()
         .fill(if open {
             keycap_fill
-        } else if peek && hovered {
+        } else if peek && shown {
             c.row_hover
         } else {
             rune::Color::TRANSPARENT
@@ -751,7 +767,8 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(crate::rail_live_view::chat_icon(s, t, chat, surface, 12.0, false))
+        .hover_group()
+        .child(crate::rail_live_view::chat_icon(s, t, chat, ui::shell::Cutout { rest: surface(shown), hovered: Some(surface(true)) }, 12.0, false))
         .child(
             // `fade-end` (`menus.md`): a long title fades over its last 24 px instead of
             // ending in "…", so two similar titles stay readable.
@@ -764,14 +781,20 @@ fn chat_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, peek: bool) 
                 .min_w(0.0)
                 .grow(1.0),
         )
-        .child(trailing)
-        .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
+        .child(trailing);
+    // The peek links its rows to the collapsed rail's icons through the stored hover.
+    let e = if peek {
+        e.on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| {
             if on {
                 s.rail.hovered_chat = Some(hover_id.clone());
             } else if s.rail.hovered_chat.as_deref() == Some(&hover_id) {
                 s.rail.hovered_chat = None;
             }
         })
+    } else {
+        e
+    };
+    let e = e
         // React's row is `group/rail-chat` + `focus-within`: its "More actions" and pop-out
         // show while the row or one of them has keyboard focus, not only under the pointer.
         .on_focus_within_change(move |s: &mut State, within: bool, _tx: &mut Tx| {

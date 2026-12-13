@@ -199,10 +199,19 @@ impl State {
     /// `foldEntries`: a chat continued after an agent switch is one row. The edge is the
     /// host's, or the index's while the host's has not landed yet.
     pub(crate) fn fold_switched<'a>(&self, chats: Vec<&'a Chat>) -> Vec<Cow<'a, Chat>> {
+        // One pass over the index instead of a scan per chat: each rail build folds every project.
+        let mut continued: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+        for entry in self.chat.acp.session_index.iter().chain(&self.rail.listed) {
+            if let Some(id) = entry.get("id").and_then(Value::as_str)
+                && let std::collections::hash_map::Entry::Vacant(slot) = continued.entry(id)
+            {
+                slot.insert(entry.get("continuedFrom").and_then(Value::as_str).unwrap_or_default());
+            }
+        }
         model::chats::fold_chains(chats, |c| {
             c.continued_from.clone().filter(|from| !from.is_empty()).or_else(|| {
-                let from = self.index_entry(&c.session_id)?.get("continuedFrom")?.as_str()?;
-                (!from.is_empty()).then(|| from.to_owned())
+                let from = continued.get(c.session_id.as_str())?;
+                (!from.is_empty()).then(|| (*from).to_owned())
             })
         })
     }

@@ -84,9 +84,12 @@ fn a_listed_chat_shows_its_project_and_title() {
 fn the_row_button_opens_a_named_window_and_a_block_offers_a_tab() {
     let mut s = booted();
     s.apply(listed("chat-0", "Chat 0", "p-a"));
-    s.rail.hovered_chat = Some("chat-0".into());
     let mut rt = show(s);
     assert!(present(&rt, "rail-chat-popout-chat-0"));
+    // The pointer on the row lights its hover group, which shows the pop-out.
+    let (x, y) = rt.find("rail-chat-popout-chat-0").expect("the pop-out");
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
     tap(&mut rt, "rail-chat-popout-chat-0");
     let opened = take_opens();
     assert_eq!(opened.len(), 1);

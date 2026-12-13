@@ -54,6 +54,9 @@ pub struct CanvasHost {
     /// Projects last reported visible to `Canvases::set_visible`.
     reported_visible: BTreeSet<String>,
     last_theme: Option<Value>,
+    /// The `Tokens` the last poll compared `last_theme` against, by address: the poll formats
+    /// the payload again only when the window's tokens change.
+    last_tokens: Option<usize>,
     opening_project: BTreeSet<String>,
     next_slice_id: u64,
     slices: BTreeMap<u64, PendingSlice>,
@@ -402,11 +405,15 @@ impl State {
         }
 
         // Sync theme token changes to ready editors without reloading.
-        let tokens = theme_tokens(self.tokens());
-        if self.canvas_host.last_theme.as_ref() != Some(&tokens) {
-            self.canvas_host.last_theme = Some(tokens.clone());
-            self.canvases.facts.theme = Some(tokens);
-            self.canvases.push_theme_all();
+        let current = std::ptr::from_ref(self.tokens()) as usize;
+        if self.canvas_host.last_tokens != Some(current) {
+            self.canvas_host.last_tokens = Some(current);
+            let tokens = theme_tokens(self.tokens());
+            if self.canvas_host.last_theme.as_ref() != Some(&tokens) {
+                self.canvas_host.last_theme = Some(tokens.clone());
+                self.canvases.facts.theme = Some(tokens);
+                self.canvases.push_theme_all();
+            }
         }
 
         // Drain editor messages and platform actions.

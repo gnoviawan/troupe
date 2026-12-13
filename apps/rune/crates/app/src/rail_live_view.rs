@@ -69,12 +69,12 @@ pub(crate) fn project_label(project: &Project, active: bool, crashed: bool) -> S
 /// A chat row's 14 px icon box (`RailChatIcon`, `RailChatAgents`): the one agent's 12 px glyph,
 /// or the stack of a chat that ran with two or more. `cutout` is the row's surface; `phone`
 /// draws the stack's "+N" at the phone's 15 px.
-pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune::Color, size: f32, phone: bool) -> El {
+pub(crate) fn chat_icon(s: &State, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool) -> El {
     chat_icon_in(s, t, chat, cutout, size, phone, false)
 }
 
 /// [`chat_icon`]; `collapsed` (the collapsed rail) drops a big stack's "+N".
-pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: rune::Color, size: f32, phone: bool, collapsed: bool) -> El {
+pub(crate) fn chat_icon_in(s: &State, t: &'static Tokens, chat: &Chat, cutout: impl Into<ui::shell::Cutout>, size: f32, phone: bool, collapsed: bool) -> El {
     let agents = s.row_agents(chat);
     if agents.len() < 2 {
         let data = crate::agent_icons::chat_data(s, &chat.session_id);
