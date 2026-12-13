@@ -27,7 +27,8 @@ struct Source {
 }
 
 /// A session's rows, the timeline ids its enter tracking reads, and the version the virtual
-/// list takes for them.
+/// list takes for their keys.
+#[derive(Clone)]
 pub(super) struct Listed {
     pub rows: Rc<Vec<Row>>,
     pub enter: Rc<Vec<String>>,
@@ -40,7 +41,7 @@ struct Stamps {
 }
 
 thread_local! {
-    static LISTS: RefCell<HashMap<String, (Source, Rc<Vec<Row>>, Rc<Vec<String>>)>> = RefCell::new(HashMap::new());
+    static LISTS: RefCell<HashMap<String, (Source, Listed)>> = RefCell::new(HashMap::new());
     static STAMPS: RefCell<HashMap<String, Stamps>> = RefCell::new(HashMap::new());
 }
 
@@ -61,22 +62,23 @@ pub(super) fn listed(
         active,
         worktree,
     };
-    let version = crate::markdown::probe::hash_of(&(session, source));
-    let held = LISTS.with_borrow(|lists| {
-        lists.get(session).filter(|(from, _, _)| *from == source).map(|(_, rows, enter)| (rows.clone(), enter.clone()))
-    });
-    let (rows, enter) = held.unwrap_or_else(|| {
-        let rows = Rc::new(rows());
+    let held = LISTS.with_borrow(|lists| lists.get(session).filter(|(from, _)| *from == source).map(|(_, listed)| listed.clone()));
+    held.unwrap_or_else(|| {
+        let rows = rows();
         let enter = Rc::new(enter(rows.as_slice()));
+        // The version follows the keys alone: a streaming token rewrites a row, not the list's
+        // keys, so layout does not read them again for it.
+        let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+        let version = crate::markdown::probe::hash_of(&(session, keys));
+        let listed = Listed { rows: Rc::new(rows), enter, version };
         LISTS.with_borrow_mut(|lists| {
             if lists.len() >= SESSIONS && !lists.contains_key(session) {
                 lists.clear();
             }
-            lists.insert(session.to_owned(), (source, rows.clone(), enter.clone()));
+            lists.insert(session.to_owned(), (source, listed.clone()));
         });
-        (rows, enter)
-    });
-    Listed { rows, enter, version }
+        listed
+    })
 }
 
 /// The digest of what a row draws from message `index` of `session`: kept until the messages
