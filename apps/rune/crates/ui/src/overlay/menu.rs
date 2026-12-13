@@ -4,8 +4,9 @@
 //! labels, 0.5 px separators, shortcuts at the row end and submenus.
 //!
 //! Up and Down move between rows and wrap, Home and End jump, typing selects by name, Return
-//! and Space pick (Rune's `focus_group` on a `menu`). Escape and a press outside close the top
-//! menu only; focus returns to the trigger.
+//! and Space pick (Rune's `focus_group` on a `menu`). Right on a row with a submenu opens it,
+//! as Radix's `SubTrigger` does. Escape and a press outside close the top menu only; focus
+//! returns to the trigger.
 
 use rune::{El, PointerPress, col, el, icon, row, text};
 use theme::Tokens;
@@ -35,7 +36,8 @@ pub struct MenuItem {
     destructive: bool,
     disabled: bool,
     submenu: Option<Box<Menu>>,
-    select: Option<Box<dyn FnOnce(El) -> El>>,
+    /// Binds the row's pick; `true` when the row opens a submenu, so Right picks it too.
+    select: Option<Box<dyn FnOnce(El, bool) -> El>>,
     help: Option<String>,
     description: Option<String>,
 }
@@ -113,13 +115,28 @@ impl MenuItem {
         self.submenu = Some(Box::new(menu));
         self
     }
-    pub fn on_select<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
-        self.select = Some(Box::new(move |e: El| e.on_press(f)));
-        self
+    pub fn on_select<S: 'static>(self, f: impl Fn(&mut S) + 'static) -> Self {
+        self.on_select_tx(move |s: &mut S, _: &mut rune::Tx| f(s))
     }
     /// `on_select` with the frame's `Tx`, for a row that copies or moves focus.
     pub fn on_select_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut rune::Tx) + 'static) -> Self {
-        self.select = Some(Box::new(move |e: El| e.on_press(f)));
+        let f = std::rc::Rc::new(f);
+        self.select = Some(Box::new(move |e: El, opens: bool| {
+            let e = if opens {
+                let open = f.clone();
+                e.chain_on_key(move |s: &mut S, k: &rune::KeyEvent, tx: &mut rune::Tx| {
+                    let plain = !k.mods.shift && !k.mods.cmd && !k.mods.ctrl && !k.mods.alt;
+                    if k.key == rune::Key::Right && plain {
+                        open(s, tx);
+                        return true;
+                    }
+                    false
+                })
+            } else {
+                e
+            };
+            e.on_press(move |s: &mut S, tx: &mut rune::Tx| f(s, tx))
+        }));
         self
     }
 
@@ -195,6 +212,7 @@ impl MenuItem {
         if let Some(s) = self.badge {
             e = e.child(text(s).key("badge").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0));
         }
+        let opens = self.submenu.is_some();
         if let Some(sub) = self.submenu {
             let chevron = theme::icons::named("ChevronRight").expect("bundled icon");
             e = e.expanded(sub.open).child(row().key("chevron").pl(16.0).a11y_hidden().child(icon(chevron, 14.0).color(c.muted_foreground)));
@@ -213,7 +231,7 @@ impl MenuItem {
             return e.opacity(0.5);
         }
         match self.select {
-            Some(select) => select(e),
+            Some(select) => select(e, opens),
             None => e,
         }
     }

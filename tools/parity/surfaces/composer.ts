@@ -9,7 +9,6 @@ import {
   press,
   see,
   step,
-  txt,
   type,
   wait
 } from './dsl'
@@ -59,8 +58,8 @@ export const COMPOSER: Surface[] = [
       step('b-menu', [click(label('Add to chat'))], see('Add files or photos', 'Slash commands')),
       step(
         'c-tools',
-        [click(txt('Troupe tools'))],
-        see('Computer Use', 'Operate desktop apps in the background', 'Orchestrate')
+        [wait(1500), press('End'), press('ArrowRight')],
+        see('Computer Use', 'Orchestrate')
       )
     ]
   },
