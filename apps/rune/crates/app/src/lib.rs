@@ -308,6 +308,9 @@ mod phone_terminal_sheet;
 mod phone_terminals;
 #[cfg(test)]
 mod plan_motion_tests;
+#[cfg(test)]
+mod poll_idle_tests;
+mod poll_probe;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -1005,159 +1008,273 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
+    crate::poll_probe::mark("hold");
     let mut changed = state.toasts.expire(now);
+    crate::poll_probe::mark("expire");
     state.sweep_fs_reloads();
+    crate::poll_probe::mark("sweep_fs_reloads");
     for _ in 0..ui::overlay::history::take_back_presses() {
         changed |= state.close_top();
+        crate::poll_probe::mark("close_top");
     }
     changed |= state.pump(now);
+    crate::poll_probe::mark("pump");
     changed |= state.host_switcher_tick();
+    crate::poll_probe::mark("host_switcher_tick");
     changed |= state.worktree_autoname();
+    crate::poll_probe::mark("worktree_autoname");
     let next_worktrees = state.worktree_reconcile_tick(now);
+    crate::poll_probe::mark("worktree_reconcile_tick");
     changed |= state.pump_viewers();
+    crate::poll_probe::mark("pump_viewers");
     state.sync_terminal_close_setting();
+    crate::poll_probe::mark("sync_terminal_close_setting");
     changed |= state.pump_terminals(now);
+    crate::poll_probe::mark("pump_terminals");
     let (connection_changed, next_connection) = state.connection_tick();
+    crate::poll_probe::mark("connection_tick");
     changed |= connection_changed;
     let (qr_changed, next_qr) = state.strip_qr_tick();
+    crate::poll_probe::mark("strip_qr_tick");
     changed |= qr_changed;
     state.refocus_after_close(tx);
+    crate::poll_probe::mark("refocus_after_close");
     state.focus_new_terminal(tx);
+    crate::poll_probe::mark("focus_new_terminal");
     changed |= state.blink_flipped();
+    crate::poll_probe::mark("blink_flipped");
     state.sync_chats();
+    crate::poll_probe::mark("sync_chats");
     changed |= state.close_gone_chat_overlays();
+    crate::poll_probe::mark("close_gone_chat_overlays");
     // Before `sync_new_chat`, so the launcher New chat opened gets its focus this poll.
     changed |= state.run_workspace_requests();
+    crate::poll_probe::mark("run_workspace_requests");
     state.sync_new_chat(tx);
+    crate::poll_probe::mark("sync_new_chat");
     state.launcher_warm();
+    crate::poll_probe::mark("launcher_warm");
     state.selector_rejected_tick();
+    crate::poll_probe::mark("selector_rejected_tick");
     state.link_previews_tick();
+    crate::poll_probe::mark("link_previews_tick");
     state.project_icons_tick();
+    crate::poll_probe::mark("project_icons_tick");
     state.mcp_icons_tick();
+    crate::poll_probe::mark("mcp_icons_tick");
     state.read_agents();
+    crate::poll_probe::mark("read_agents");
     let (mention_search_changed, next_mention_search) = state.mention_search_tick();
+    crate::poll_probe::mark("mention_search_tick");
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
+    crate::poll_probe::mark("custom_agent_icon_tick");
     state.subagents_tick();
+    crate::poll_probe::mark("subagents_tick");
     state.sync_subagent_sheet();
+    crate::poll_probe::mark("sync_subagent_sheet");
     state.approval_guard_tick(tx.window_visible());
+    crate::poll_probe::mark("approval_guard_tick");
     state.agent_auth_tick(tx);
+    crate::poll_probe::mark("agent_auth_tick");
     changed |= state.chat_tick(tx);
+    crate::poll_probe::mark("chat_tick");
     changed |= state.message_sheet_tick(now);
+    crate::poll_probe::mark("message_sheet_tick");
     changed |= state.copy_ticks_tick(now);
+    crate::poll_probe::mark("copy_ticks_tick");
     changed |= state.github_branch_copy_tick();
+    crate::poll_probe::mark("github_branch_copy_tick");
     state.note_composer_focus(tx.focused());
+    crate::poll_probe::mark("note_composer_focus");
     state.notes_tick();
+    crate::poll_probe::mark("notes_tick");
     changed |= state.poll_note_jump(tx);
+    crate::poll_probe::mark("poll_note_jump");
     state.settings_rescroll_tick(tx);
+    crate::poll_probe::mark("settings_rescroll_tick");
     let focused = tx.focused().map(str::to_owned);
     // The text field menu holds the keyboard while it is open: an inline rename or create
     // or a frontmatter draft it opened over is not blurred, as with the workspace rename below.
     if !ui::overlay::text_menu::is_open() {
         changed |= state.chat_rename_blur_tick(focused.as_deref());
+        crate::poll_probe::mark("chat_rename_blur_tick");
         changed |= state.explorer_name_blur(focused.as_deref());
+        crate::poll_probe::mark("explorer_name_blur");
         changed |= state.editors.frontmatter_blur(focused.as_deref());
+        crate::poll_probe::mark("frontmatter_blur");
     }
     changed |= state.composer_fold_tick(focused.as_deref(), tx);
+    crate::poll_probe::mark("composer_fold_tick");
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
+    crate::poll_probe::mark("selector_flyout_focus_tick");
     changed |= state.drain_attachments();
+    crate::poll_probe::mark("drain_attachments");
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
         state.refocus_field_quietly(&host, tx);
+        crate::poll_probe::mark("refocus_field_quietly");
     }
     changed |= state.new_project_tick();
+    crate::poll_probe::mark("new_project_tick");
     state.new_project_flush();
+    crate::poll_probe::mark("new_project_flush");
     let next_picker = state.folder_picker_tick(now);
+    crate::poll_probe::mark("folder_picker_tick");
     state.attach_tick();
+    crate::poll_probe::mark("attach_tick");
     state.prune_thumbs();
+    crate::poll_probe::mark("prune_thumbs");
     let (notified, next_notify) = state.notify_tick(now, tx.window_visible());
+    crate::poll_probe::mark("notify_tick");
     changed |= notified;
     let (push_changed, next_push) = state.push_tick(now);
+    crate::poll_probe::mark("push_tick");
     changed |= push_changed;
     if let Some(at) = next_push {
         tx.wake_at(at);
     }
     let (lifecycle, next_lifecycle) = state.lifecycle_tick(now);
+    crate::poll_probe::mark("lifecycle_tick");
     changed |= lifecycle;
     let (retried, next_retry) = state.fire_retries(now);
+    crate::poll_probe::mark("fire_retries");
     let (waited, next_wait) = state.fire_readvertise_waits(now);
+    crate::poll_probe::mark("fire_readvertise_waits");
     let (gave_up, next_arm) = state.expire_pending_arms(now);
+    crate::poll_probe::mark("expire_pending_arms");
     changed |= retried | waited | gave_up;
     // After `pump`, so a ticket that came in this poll starts its wait now.
     let (consent_armed, next_consent) = state.consent_arm_tick(now);
+    crate::poll_probe::mark("consent_arm_tick");
     changed |= consent_armed;
     state.editors.now = editor_host::epoch_ms();
     changed |= state.editors.expire_saved_flash();
+    crate::poll_probe::mark("expire_saved_flash");
     if let Some(wait) = state.editors.saved_flash_wait() {
         tx.wake_at(now + wait);
     }
     state.sync_drafts(now);
+    crate::poll_probe::mark("sync_drafts");
     // A tab closed this frame (Discard, Don't Save) drops its file before auto save looks.
     state.sync_editors();
+    crate::poll_probe::mark("sync_editors");
     state.auto_save_tick(now);
+    crate::poll_probe::mark("auto_save_tick");
     state.drop_unshown_launcher_reads();
+    crate::poll_probe::mark("drop_unshown_launcher_reads");
     let next_saved_draft = state.composer_drafts_tick();
+    crate::poll_probe::mark("composer_drafts_tick");
     let next_explorer = state.sync_explorer();
+    crate::poll_probe::mark("sync_explorer");
     let next_fs = state.sync_fs_watch();
+    crate::poll_probe::mark("sync_fs_watch");
     let next_git = state.git_tick();
+    crate::poll_probe::mark("git_tick");
     let (tables_changed, next_changes) = state.chat_changes_tick();
+    crate::poll_probe::mark("chat_changes_tick");
     changed |= tables_changed;
     changed |= state.github_reap_owner();
+    crate::poll_probe::mark("github_reap_owner");
     let next_github = state.github_tick();
+    crate::poll_probe::mark("github_tick");
     let next_mcp = state.mcp_tick(now);
+    crate::poll_probe::mark("mcp_tick");
     let next_catalog = state.catalog_tick(now);
+    crate::poll_probe::mark("catalog_tick");
     let next_troupe_mcp = state.troupe_mcp_tick(now);
+    crate::poll_probe::mark("troupe_mcp_tick");
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
+    crate::poll_probe::mark("troupe_connect_tick");
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
+    crate::poll_probe::mark("remote_access_tick");
     changed |= remote_access_changed;
     let next_accounts = state.accounts_tick(now);
+    crate::poll_probe::mark("accounts_tick");
     let next_codex_auth = state.codex_auth_tick(now);
+    crate::poll_probe::mark("codex_auth_tick");
     let next_chips = state.account_chips_tick(now);
+    crate::poll_probe::mark("account_chips_tick");
     let next_limits = state.limits_tick(now);
+    crate::poll_probe::mark("limits_tick");
     let (target_ended, next_target) = state.settings_target_tick(now);
+    crate::poll_probe::mark("settings_target_tick");
     changed |= target_ended;
     let (clock_changed, next_clock) = state.subagent_clock_tick(now, tx.window_visible());
+    crate::poll_probe::mark("subagent_clock_tick");
     changed |= clock_changed;
     let next_compact = state.compact_tick(now);
+    crate::poll_probe::mark("compact_tick");
     let next_launch_hold = state.launch_holds_tick(now);
+    crate::poll_probe::mark("launch_holds_tick");
     let next_selector = state.selector_tick(now);
+    crate::poll_probe::mark("selector_tick");
     let next_agents = state.agents_tick(now);
+    crate::poll_probe::mark("agents_tick");
     let next_sheet = state.model_sheet_tick(now);
+    crate::poll_probe::mark("model_sheet_tick");
     let next_completion = state.pump_command_editors(tx);
+    crate::poll_probe::mark("pump_command_editors");
     state.history_tick();
+    crate::poll_probe::mark("history_tick");
     let next_first_run = state.first_run_tick(now);
+    crate::poll_probe::mark("first_run_tick");
     let (device_trust_changed, next_device_trust) = state.device_trust_tick(now, tx);
+    crate::poll_probe::mark("device_trust_tick");
     changed |= device_trust_changed;
     state.bug_report_tick(tx);
+    crate::poll_probe::mark("bug_report_tick");
     changed |= state.about_tick(tx);
+    crate::poll_probe::mark("about_tick");
     if state.route == Route::Snapshots {
         state.load_snapshots();
+        crate::poll_probe::mark("load_snapshots");
     }
     let next_automation = state.automations_tick(now);
+    crate::poll_probe::mark("automations_tick");
     let next_suggestion = state.suggestions_tick(now);
+    crate::poll_probe::mark("suggestions_tick");
     changed |= state.chat_route_tick();
+    crate::poll_probe::mark("chat_route_tick");
     changed |= state.seed_open_mcp_schema();
+    crate::poll_probe::mark("seed_open_mcp_schema");
     let next_preview = state.automation_editor_tick(now);
+    crate::poll_probe::mark("automation_editor_tick");
     let next_runs_preview = state.schedule_preview_tick(now);
+    crate::poll_probe::mark("schedule_preview_tick");
     changed |= state.terminal_sheet_tick();
+    crate::poll_probe::mark("terminal_sheet_tick");
     let (canvas_changed, next_canvas) = state.pump_canvases(tx);
+    crate::poll_probe::mark("pump_canvases");
     changed |= canvas_changed;
     changed |= state.pump_browsers(tx);
+    crate::poll_probe::mark("pump_browsers");
     state.pump_editor_images();
+    crate::poll_probe::mark("pump_editor_images");
     state.pump_chat_images();
+    crate::poll_probe::mark("pump_chat_images");
     changed |= state.chat.clips.playback_tick();
+    crate::poll_probe::mark("playback_tick");
     let next_html_preview = state.pump_html_previews(now);
+    crate::poll_probe::mark("pump_html_previews");
     let next_terminal_layout = state.terminal_layout_tick();
+    crate::poll_probe::mark("terminal_layout_tick");
     let (live_changed, next_live) = state.rail_live_tick(now);
+    crate::poll_probe::mark("rail_live_tick");
     let (drag_changed, next_drag_lift) = crate::rail_project_drag::tick(state, now);
+    crate::poll_probe::mark("rail_project_drag::tick");
     changed |= drag_changed;
     let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
+    crate::poll_probe::mark("rail_peek_tick");
     changed |= peek_changed;
     state.rail_read_marker();
+    crate::poll_probe::mark("rail_read_marker");
     state.end_unseen_history();
+    crate::poll_probe::mark("end_unseen_history");
     let next_read = state.rail_read_tick(now);
+    crate::poll_probe::mark("rail_read_tick");
     changed |= live_changed;
     let waits = [
         next_saved_draft,
@@ -1220,11 +1337,15 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The text field menu holds the keyboard while it is open; the rename it opened over stays.
     if !ui::overlay::text_menu::is_open() {
         changed |= state.workspace.sync_rename_focus(focused.as_deref());
+        crate::poll_probe::mark("sync_rename_focus");
     }
     state.workspace.reveal_active_tabs(tx);
+    crate::poll_probe::mark("reveal_active_tabs");
     state.persist_workspace();
+    crate::poll_probe::mark("persist_workspace");
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
+    crate::poll_probe::mark("chat_route_sync");
     changed
 }
 
