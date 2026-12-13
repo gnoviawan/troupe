@@ -589,7 +589,9 @@ impl State {
             return None;
         }
         let now_ms = self.now * 1000.0;
-        let due: Vec<String> = {
+        let due: Vec<String> = if !self.git.due.iter().any(|(_, at)| *at <= now_ms) {
+            Vec::new()
+        } else {
             let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.git.due).into_iter().partition(|(_, at)| *at <= now_ms);
             self.git.due = later;
             ready.into_iter().map(|(cwd, _)| cwd).collect()

@@ -391,8 +391,8 @@ impl State {
         let now_ms = epoch_ms();
 
         // Sync visibility changes detected during the last view pass.
-        let shown = self.canvas_host.shown_now.borrow().clone();
-        if shown != self.canvas_host.reported_visible {
+        if *self.canvas_host.shown_now.borrow() != self.canvas_host.reported_visible {
+            let shown = self.canvas_host.shown_now.borrow().clone();
             let prev = std::mem::replace(&mut self.canvas_host.reported_visible, shown.clone());
             for id in prev.difference(&shown) {
                 self.canvases.set_visible(id, false);
