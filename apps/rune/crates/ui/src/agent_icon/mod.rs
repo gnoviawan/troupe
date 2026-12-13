@@ -649,14 +649,16 @@ impl AgentIcons {
         if let Some((raw, cache)) = resolved.svg.as_ref().zip(self.cache.as_ref()) {
             if let Some(prepared) = self.prepared_bytes(raw, resolved.brand_color.as_ref(), fallback_colour, dark, scale) {
                 let image = cache.svg(prepared, size, scale);
-                if image.is_ready() && image.error().is_none() {
+                // One read: a decode finishing between two would leave a fallback nobody follows.
+                let ready = image.is_ready();
+                if ready && image.error().is_none() {
                     return el()
                         .size(size, size)
                         .shrink()
                         .a11y_hidden()
                         .pixels_fit(image.pixels(), SurfaceFit::Fit);
                 }
-                if !image.is_ready() {
+                if !ready {
                     self.track_pending(&image);
                 }
                 return el()
