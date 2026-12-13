@@ -13,7 +13,7 @@ const CHAT: &str = "chat-1";
 
 fn note_reads(rt: &Runtime<State>) -> Vec<u64> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -62,7 +62,7 @@ fn unreadable() -> Runtime<State> {
     let reads = note_reads(&rt);
     assert_eq!(reads.len(), 1, "opening the chat reads its notes once");
     reply(&mut rt, reads[0], Err(failed()));
-    assert!(rt.state.chat.notes.is_unreadable(CHAT));
+    assert!(rt.state.session.chat.notes.is_unreadable(CHAT));
     tick(&mut rt);
     tick(&mut rt);
     assert_eq!(note_reads(&rt).len(), 1, "the open chat does not re-read every poll");
@@ -78,7 +78,7 @@ fn a_send_with_note_pills_reads_an_unreadable_record_again() {
     assert!(ready, "the send is not blocked, as in React");
     let reads = note_reads(&rt);
     assert_eq!(reads.len(), 2, "the failed read is retried");
-    assert!(!rt.state.chat.notes.is_unreadable(CHAT));
+    assert!(!rt.state.session.chat.notes.is_unreadable(CHAT));
     reply(&mut rt, reads[1], Ok(record()));
     assert_eq!(rt.state.notes_of(CHAT).iter().map(|n| n.comment.as_str()).collect::<Vec<_>>(), ["keep me"]);
     assert!(rt.state.notes_ready_for(CHAT, &pill), "the read record resolves the pill");
@@ -91,14 +91,14 @@ fn a_send_with_note_pills_reads_an_unreadable_record_again() {
 fn reopening_the_chat_reads_an_unreadable_record_again() {
     let mut rt = unreadable();
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
         true
     });
     tick(&mut rt);
     assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT));
     assert_eq!(note_reads(&rt).len(), 1, "a hidden chat is not read");
-    let tab = rt.state.workspace.tree().active_pane_id.clone();
-    let chat_tab = model::workspace::find_leaf(rt.state.workspace.root(), &tab)
+    let tab = rt.state.session.workspace.tree().active_pane_id.clone();
+    let chat_tab = model::workspace::find_leaf(rt.state.session.workspace.root(), &tab)
         .and_then(|leaf| {
             leaf.tabs.iter().find_map(|t| match t {
                 model::workspace::Tab::AgentChat { session_id, .. } if session_id == CHAT => Some(t.id().to_owned()),
@@ -107,7 +107,7 @@ fn reopening_the_chat_reads_an_unreadable_record_again() {
         })
         .expect("chat-1's tab");
     rt.update_if(move |s, _| {
-        s.workspace.step(model::workspace::Event::SetActiveTab(tab, chat_tab));
+        s.session.workspace.step(model::workspace::Event::SetActiveTab(tab, chat_tab));
         true
     });
     tick(&mut rt);
@@ -115,7 +115,7 @@ fn reopening_the_chat_reads_an_unreadable_record_again() {
     let reads = note_reads(&rt);
     assert_eq!(reads.len(), 2, "opening the chat again retries its failed read");
     reply(&mut rt, reads[1], Ok(record()));
-    assert!(!rt.state.chat.notes.is_unreadable(CHAT));
+    assert!(!rt.state.session.chat.notes.is_unreadable(CHAT));
     assert_eq!(rt.state.notes_of(CHAT).len(), 1);
 }
 
@@ -125,8 +125,8 @@ fn a_saved_excerpt_marks_its_source_row() {
     let mut s = crate::tests::loaded();
     let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0,
         "blocks": [{ "type": "text", "text": "keep this" }] });
-    s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).expect("a message")]);
-    s.chat.notes.by_chat.insert(
+    s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).expect("a message")]);
+    s.session.chat.notes.by_chat.insert(
         CHAT.into(),
         vec![ThreadNote {
             id: "n1".into(),
@@ -150,8 +150,8 @@ fn a_refused_save_is_not_reported_written_so_select_mode_stays() {
     rt.update_if(|s, _| {
         let message = json!({ "id": "m1", "role": "agent", "streaming": false, "timestamp": 1.0, "seq": 1.0,
             "blocks": [{ "type": "text", "text": "keep this" }] });
-        s.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
-        s.chat.loaded.insert(CHAT.into());
+        s.session.chat.acp.messages.insert(CHAT.into(), vec![serde_json::from_value(message).unwrap()]);
+        s.session.chat.loaded.insert(CHAT.into());
         true
     });
     settle(&mut rt);
@@ -166,7 +166,7 @@ fn a_refused_save_is_not_reported_written_so_select_mode_stays() {
     hold(&mut rt);
     assert!(!rt.update_if(|s, tx| s.save_selection_note_written(tx)), "the unreadable record refused it");
     assert!(rt.state.notes_of(CHAT).is_empty());
-    assert!(rt.state.chat.selection.held.is_some(), "a refused write keeps the selection");
+    assert!(rt.state.session.chat.selection.held.is_some(), "a refused write keeps the selection");
     assert!(rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut still counts as handled");
 }
 
@@ -181,8 +181,8 @@ fn notes_panel(width: f64) -> Runtime<State> {
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     rt.update(|s, _| {
         s.install_new_chat(CHAT, "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
-        s.chat.notes.by_chat.insert(
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+        s.session.chat.notes.by_chat.insert(
             CHAT.into(),
             vec![ThreadNote {
                 id: "n1".into(),

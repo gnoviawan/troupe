@@ -22,7 +22,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 
 fn registry_calls(rt: &Runtime<State>) -> Vec<(u64, WsRequestType, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -171,8 +171,8 @@ fn an_approved_install_saves_the_registry_entry_react_writes_then_probes_it() {
     );
     store_reply(&mut rt, call, Ok(json!({ "revision": 5 })));
     assert!(matches!(rt.state.mcp_ui.install.flow, Flow::Probing { .. }), "{:?}", rt.state.mcp_ui.install.flow);
-    let server = rt.state.chat.acp.mcp_servers[0].clone();
-    let effect = model::acp::Effect::ProbeMcpServer { config: Default::default(), server, deletions: rt.state.chat.acp.mcp_deletions(&id) };
+    let server = rt.state.session.chat.acp.mcp_servers[0].clone();
+    let effect = model::acp::Effect::ProbeMcpServer { config: Default::default(), server, deletions: rt.state.session.chat.acp.mcp_deletions(&id) };
     edit(&mut rt, move |s| s.mcp_fetched(effect, Ok(json!({ "status": "connected", "tools": [{ "name": "a" }, { "name": "b" }] }))));
     assert!(matches!(&rt.state.mcp_ui.install.flow, Flow::Done { probe, .. } if probe.text() == "It responds and offers 2 tools."));
     tap(&mut rt, "done");

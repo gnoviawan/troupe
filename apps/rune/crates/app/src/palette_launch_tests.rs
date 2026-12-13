@@ -21,13 +21,13 @@ fn with_profiles() -> State {
             { "id": "plain", "name": "Plain", "shell": "", "args": [], "cwd": "", "env": {} }
         ]
     }))));
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s
 }
 
 /// The spawn requests sent so far: (call, payload).
 fn spawns(s: &State) -> Vec<(u64, Value)> {
-    s.terms
+    s.session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -47,7 +47,7 @@ fn spawned_name(s: &mut State, call: u64, id: &str) -> Option<String> {
         call,
         result: Ok(json!({ "id": id, "shell": "zsh", "cwd": "/w/alpha", "pid": 10, "cols": 80, "rows": 24, "claim": "c" })),
     });
-    s.terms.names.get(id).cloned()
+    s.session.terms.names.get(id).cloned()
 }
 
 fn desktop_host(s: &mut State) {
@@ -98,7 +98,7 @@ fn an_empty_profile_falls_back_to_the_default_shell_and_the_project_folder() {
 }
 
 fn project_with_a_secret(s: &mut State) {
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
     project.client.env_vars = Some(vec![
         EnvVar { key: "PATH".into(), value: "/opt/bin".into(), is_secret: None },
         EnvVar { key: "TOKEN".into(), value: "[REDACTED]".into(), is_secret: Some(true) },
@@ -117,7 +117,7 @@ fn a_launch_gets_the_loaded_secret_and_not_the_placeholder() {
         "an unloaded secret is not passed as the placeholder: {}",
         payload["env"]
     );
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s.project_secret_replied(
         SecretCall::Load { project_id: "p-a".into(), key: "TOKEN".into() },
         Ok(json!("raw-secret")),
@@ -126,7 +126,7 @@ fn a_launch_gets_the_loaded_secret_and_not_the_placeholder() {
     let payload = spawns(&s).remove(0).1;
     assert_eq!(payload["env"]["TOKEN"], "raw-secret", "a loaded secret is the keychain value");
     assert_eq!(payload["env"]["PATH"], "/opt/bin");
-    s.terms.sent.clear();
+    s.session.terms.sent.clear();
     s.run_command("terminal-profile-plain");
     let payload = spawns(&s).remove(0).1;
     assert_eq!(payload["env"]["TOKEN"], "raw-secret", "a profile terminal gets the same value");
@@ -207,7 +207,7 @@ fn a_failed_profile_says_it_could_not_open_the_profile() {
     spawn_fails(&mut s, call, "no such shell");
     assert_eq!(toast_titles(&s), ["Could not open Node dev"]);
     assert_eq!(toast_descriptions(&s), [Some("no such shell".to_owned())]);
-    assert!(s.terms.spawn_failures.is_empty(), "the failure is forgotten once shown");
+    assert!(s.session.terms.spawn_failures.is_empty(), "the failure is forgotten once shown");
 }
 
 #[test]

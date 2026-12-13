@@ -19,7 +19,7 @@ fn alpha_with_a_tab() -> State {
     s.agents_loaded(Some(json!([{ "id": "cfg-a", "name": "A", "command": "a" }])));
     s.last_agent_loaded(Some(json!({ "agentId": "cfg-a", "mode": "acp" })));
     s.install_new_chat("chat-1", "agent-1");
-    s.workspace
+    s.session.workspace
         .step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s
 }
@@ -32,11 +32,11 @@ fn shown(s: State) -> Runtime<State> {
 }
 
 fn pane(s: &State) -> String {
-    s.workspace.tree().active_pane_id.clone()
+    s.session.workspace.tree().active_pane_id.clone()
 }
 
 fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -111,7 +111,7 @@ fn the_plus_menus_new_terminal_asks_for_a_shell_in_that_pane() {
     let pane = pane(&rt.state);
     tap(&mut rt, &format!("new-tab-{pane}"));
     tap_label(&mut rt, "New terminal");
-    let panes: Vec<_> = rt.state.terms.sessions.spawning.values().map(|w| w.pane.clone()).collect();
+    let panes: Vec<_> = rt.state.session.terms.sessions.spawning.values().map(|w| w.pane.clone()).collect();
     assert_eq!(panes, [Some(pane)], "one spawn, for that pane");
 }
 
@@ -120,12 +120,12 @@ fn the_shortcut_toggles_the_launcher_and_escape_closes_it() {
     let mut s = alpha_with_a_tab();
     let pane = pane(&s);
     s.fire("newTerminal", &mut rune::Tx::default());
-    assert_eq!(s.workspace.launcher_pane(), Some(pane.as_str()));
+    assert_eq!(s.session.workspace.launcher_pane(), Some(pane.as_str()));
     s.fire("newTerminal", &mut rune::Tx::default());
-    assert_eq!(s.workspace.launcher_pane(), None, "the shortcut again closes it");
+    assert_eq!(s.session.workspace.launcher_pane(), None, "the shortcut again closes it");
     s.fire("newTerminal", &mut rune::Tx::default());
     assert!(s.close_launcher_overlay());
-    assert_eq!(s.workspace.launcher_pane(), None);
+    assert_eq!(s.session.workspace.launcher_pane(), None);
     assert!(started_nothing(&s));
 }
 
@@ -140,12 +140,12 @@ fn send_starts_the_agent_and_the_chat_lands_in_the_launchers_pane() {
     let spawned = calls(&s, WsRequestType::SpawnAgent);
     assert_eq!(spawned.len(), 1, "Send starts the agent");
     assert_eq!(spawned[0]["projectId"], "p-a");
-    assert_eq!(s.composer.launching.as_ref().and_then(|l| l.pane.clone()), Some(pane.clone()));
+    assert_eq!(s.session.composer.launching.as_ref().and_then(|l| l.pane.clone()), Some(pane.clone()));
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9" }))));
     s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
-    let leaf = model::workspace::find_leaf(s.workspace.root(), &pane).expect("the pane");
+    let leaf = model::workspace::find_leaf(s.session.workspace.root(), &pane).expect("the pane");
     assert_eq!(leaf.active_tab_id.as_deref(), Some("chat-chat-9"), "the chat's tab is active there");
-    assert_eq!(s.workspace.launcher_pane(), None, "the tab replaces the launcher");
+    assert_eq!(s.session.workspace.launcher_pane(), None, "the tab replaces the launcher");
 }
 
 #[test]
@@ -184,9 +184,9 @@ fn new_chat_in_another_project_waits_for_it_to_show() {
 fn a_new_chat_request_reports_a_change_so_the_frame_redraws() {
     let mut s = alpha_with_a_tab();
     let pane = pane(&s);
-    s.workspace.new_tab(ui::workspace::Request::NewChat { pane: pane.clone() });
+    s.session.workspace.new_tab(ui::workspace::Request::NewChat { pane: pane.clone() });
     assert!(s.run_workspace_requests(), "the poll redraws after a request");
-    assert_eq!(s.workspace.launcher_pane(), Some(pane.as_str()));
+    assert_eq!(s.session.workspace.launcher_pane(), Some(pane.as_str()));
     assert!(!s.run_workspace_requests(), "nothing asked, nothing to redraw");
 }
 
@@ -195,17 +195,17 @@ fn the_palette_opens_new_chat_and_new_quick_chat() {
     let mut s = alpha_with_a_tab();
     let pane = pane(&s);
     s.run_command("new-chat");
-    assert_eq!(s.workspace.launcher_pane(), Some(pane.as_str()));
+    assert_eq!(s.session.workspace.launcher_pane(), Some(pane.as_str()));
     s.run_command("new-quick-chat");
     assert_eq!(s.new_chat.quick, Some(QuickView::Launcher));
-    assert_eq!(s.workspace.launcher_pane(), None, "the quick view drops the project launcher");
+    assert_eq!(s.session.workspace.launcher_pane(), None, "the quick view drops the project launcher");
     assert!(started_nothing(&s));
 }
 
 /// The browser tab `open_browser_tab` focused, when it sits in `pane`.
 fn browser_tab_in(s: &State, pane: &str) -> Option<String> {
     let tab = s.browser.focused.clone()?;
-    let leaf = model::workspace::find_leaf(s.workspace.root(), pane)?;
+    let leaf = model::workspace::find_leaf(s.session.workspace.root(), pane)?;
     leaf.tabs
         .iter()
         .any(|t| matches!(t, model::workspace::Tab::Browser { browser_tab_id, .. } if *browser_tab_id == tab))
@@ -244,18 +244,18 @@ fn new_tab_requests_wait_for_a_project_switch_to_settle() {
     // Beta is selected, but its workspace has not come on screen yet.
     s.select_project("p-b");
     assert!(s.new_tab_spec().switching, "the tree on screen is still Alpha's");
-    s.workspace.new_tab(Request::NewChat { pane: pane.clone() });
-    s.workspace.new_tab(Request::NewTerminal { pane: pane.clone() });
-    s.workspace.new_tab(Request::NewBrowser { pane: pane.clone() });
+    s.session.workspace.new_tab(Request::NewChat { pane: pane.clone() });
+    s.session.workspace.new_tab(Request::NewTerminal { pane: pane.clone() });
+    s.session.workspace.new_tab(Request::NewBrowser { pane: pane.clone() });
     s.run_workspace_requests();
-    assert!(s.terms.sessions.spawning.is_empty(), "no terminal");
+    assert!(s.session.terms.sessions.spawning.is_empty(), "no terminal");
     assert_eq!(s.browser.focused, None, "no browser tab");
-    assert_eq!(s.workspace.launcher_pane(), None, "no launcher");
+    assert_eq!(s.session.workspace.launcher_pane(), None, "no launcher");
 }
 
 /// The call id of the newest `kind` request sent.
 fn last_call(s: &State, kind: WsRequestType) -> u64 {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .rev()
@@ -273,7 +273,7 @@ fn quick_launch_spawning() -> State {
     let host = Host::Launcher(QUICK.into());
     s.draft_mut(&host).edit.insert("hi");
     s.composer_send(&host);
-    assert!(s.composer.launching.is_some(), "Send starts the quick launch");
+    assert!(s.session.composer.launching.is_some(), "Send starts the quick launch");
     crate::launch_claim_tests::no_saved_picks(&mut s, "cfg-a");
     s
 }
@@ -283,12 +283,12 @@ fn a_quick_chat_starts_on_the_agents_saved_model() {
     let mut s = alpha_with_a_tab();
     s.open_new_quick_chat("test");
     // A cold quick launcher: no launcher has read the agent's saved picks.
-    s.chat.saved_picks.remove("cfg-a");
+    s.session.chat.saved_picks.remove("cfg-a");
     let host = Host::Launcher(QUICK.into());
     s.draft_mut(&host).edit.insert("hi");
-    let before = s.sync.sent.len();
+    let before = s.session.sync.sent.len();
     s.composer_send(&host);
-    let read = s.sync.sent[before..]
+    let read = s.session.sync.sent[before..]
         .iter()
         .find_map(|c| match c {
             Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
@@ -344,7 +344,7 @@ fn a_quick_launch_whose_session_fails_kills_its_agent_and_keeps_the_draft() {
     let error = troupe_protocol::ws::WsError { code: "CREATE_FAILED".into(), message: "no folder".into(), details: None };
     s.apply(client::ws::Output::Reply { call: create, result: Err(error) });
     assert_eq!(killed(&s), vec![json!("agent-q")], "the agent spawned for the chat is killed");
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     assert_eq!(s.new_chat.quick, Some(QuickView::Launcher), "the placeholder goes back to its launcher");
     assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some("hi".into()), "the draft stays");
     assert!(prompted(&s).is_empty());
@@ -364,13 +364,13 @@ fn a_quick_launch_picked_away_from_during_its_spawn_still_sends_the_first_prompt
     let spawn = last_call(&s, WsRequestType::SpawnAgent);
     s.select_project("p-b");
     assert_eq!(s.new_chat.quick, None, "a project leaves the quick view");
-    assert!(s.composer.launching.is_some(), "the launch goes on");
+    assert!(s.session.composer.launching.is_some(), "the launch goes on");
     reply(&mut s, spawn, json!({ "agentId": "agent-q" }));
     assert_eq!(calls(&s, WsRequestType::CreateSession), vec![json!({ "agentId": "agent-q", "kind": "quick", "mcpServers": [] })]);
     let create = last_call(&s, WsRequestType::CreateSession);
     reply(&mut s, create, json!({ "sessionId": "chat-q" }));
     assert_eq!(prompted(&s), vec![json!("chat-q")], "the first prompt goes to the new quick chat");
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     assert_eq!(s.new_chat.quick, None, "the chat opens from the rail, not over the project");
     assert!(killed(&s).is_empty(), "its agent keeps running");
     assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some(String::new()), "the draft was sent");
@@ -396,7 +396,7 @@ fn escape_over_a_starting_quick_chat_cancels_it_and_kills_the_spawned_agent() {
     let spawn = last_call(&s, WsRequestType::SpawnAgent);
     assert!(s.close_launcher_overlay(), "Escape calls the starting chat off");
     assert_eq!(s.new_chat.quick, None);
-    assert!(s.composer.launching.is_none(), "the quick launch is cancelled");
+    assert!(s.session.composer.launching.is_none(), "the quick launch is cancelled");
     reply(&mut s, spawn, json!({ "agentId": "agent-q" }));
     assert!(calls(&s, WsRequestType::CreateSession).is_empty(), "no chat is created");
     assert_eq!(killed(&s), vec![json!("agent-q")], "the agent it spawned is killed");
@@ -425,7 +425,7 @@ fn a_failed_quick_launch_goes_back_to_its_launcher_with_the_draft() {
         result: Err(troupe_protocol::ws::WsError { code: "SPAWN_FAILED".into(), message: "no".into(), details: None }),
     });
     assert_eq!(s.new_chat.quick, Some(QuickView::Launcher));
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     assert_eq!(s.draft(&Host::Launcher(QUICK.into())).map(|d| d.edit.text.clone()), Some("hi".into()));
 }
 
@@ -446,7 +446,7 @@ fn a_cancelled_quick_launchs_late_reply_does_not_start_the_next_launch() {
     let mut s = quick_launch_spawning();
     let stale = last_call(&s, WsRequestType::SpawnAgent);
     assert!(s.close_launcher_overlay(), "Escape closes the starting chat and cancels the launch");
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     s.open_new_quick_chat("again");
     s.composer_send(&Host::Launcher(QUICK.into()));
     let fresh = last_call(&s, WsRequestType::SpawnAgent);
@@ -500,22 +500,22 @@ fn the_phone_header_and_more_sheet_read_as_a_quick_chat() {
 #[test]
 fn onboarding_with_an_agent_and_no_project_lands_on_the_quick_chat_launcher() {
     let mut s = alpha_with_a_tab();
-    let sent = s.sync.sent.len();
+    let sent = s.session.sync.sent.len();
     s.first_run.agent = Some("cfg-a".into());
     s.finish_onboarding(None);
     assert_eq!(s.new_chat.quick, Some(QuickView::Launcher), "the quick chat launcher shows");
     assert!(calls(&s, WsRequestType::SpawnAgent).is_empty(), "no agent starts before Send");
     assert!(calls(&s, WsRequestType::CreateSession).is_empty(), "no empty chat");
-    assert!(s.sync.sent.len() > sent, "completion is recorded");
+    assert!(s.session.sync.sent.len() > sent, "completion is recorded");
 }
 
 #[test]
 fn onboarding_with_a_project_lands_on_its_new_chat_launcher() {
     let mut s = alpha_with_a_tab();
-    let project = s.workspace.project().expect("alpha shows").to_owned();
+    let project = s.session.workspace.project().expect("alpha shows").to_owned();
     s.first_run.agent = Some("cfg-a".into());
     s.finish_onboarding(Some(project));
     assert_eq!(s.new_chat.quick, None);
-    assert_eq!(s.workspace.launcher_pane(), Some(pane(&s).as_str()), "the launcher covers the active pane");
+    assert_eq!(s.session.workspace.launcher_pane(), Some(pane(&s).as_str()), "the launcher covers the active pane");
     assert!(calls(&s, WsRequestType::SpawnAgent).is_empty(), "no agent starts before Send");
 }
