@@ -309,6 +309,8 @@ mod phone_terminal_sheet;
 mod phone_terminals;
 #[cfg(test)]
 mod plan_motion_tests;
+#[cfg(test)]
+mod poll_idle_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]

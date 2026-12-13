@@ -365,7 +365,7 @@ impl State {
     pub(crate) fn sync_canvas_slots(&self, cx: &Cx<State>, phone: bool, covered_by_overlay: bool) {
         let mut shown = BTreeSet::new();
         let mut rects = BTreeMap::new();
-        if !phone && self.session.workspace.record().is_some() {
+        if !phone && self.session.workspace.ready {
             let tree = self.session.workspace.tree();
             let fullscreen = tree.fullscreen_pane_id.as_deref();
             for leaf in model::workspace::leaves(self.session.workspace.root()) {
@@ -391,8 +391,8 @@ impl State {
         let now_ms = epoch_ms();
 
         // Sync visibility changes detected during the last view pass.
-        let shown = self.session.canvas_host.shown_now.borrow().clone();
-        if shown != self.session.canvas_host.reported_visible {
+        if *self.session.canvas_host.shown_now.borrow() != self.session.canvas_host.reported_visible {
+            let shown = self.session.canvas_host.shown_now.borrow().clone();
             let prev = std::mem::replace(&mut self.session.canvas_host.reported_visible, shown.clone());
             for id in prev.difference(&shown) {
                 self.session.canvases.set_visible(id, false);
