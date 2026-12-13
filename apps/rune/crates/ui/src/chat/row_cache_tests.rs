@@ -121,7 +121,7 @@ fn tap(rt: &mut Runtime<S>, key: &str) {
 }
 
 fn no_stale_rows() {
-    assert_eq!(rune::region_warnings(), Vec::<String>::new());
+    assert_eq!(rune::memo::region_warnings(), Vec::<String>::new());
 }
 
 #[test]
