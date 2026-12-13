@@ -215,6 +215,8 @@ pub(crate) enum Pending {
     DeviceTrust(crate::device_trust::DeviceTrustCall),
     /// Remote access > Web address set to Off while an address runs (`listeners_set_tunnel`).
     StopTunnel,
+    /// Remote access > Same Wi-Fi (`listeners_set_lan`).
+    SetLan,
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -1099,6 +1101,7 @@ impl State {
             }
             Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::StopTunnel => self.tunnel_stopped(result),
+            Pending::SetLan => self.lan_set_replied(result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
             }

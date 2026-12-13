@@ -372,6 +372,9 @@ mod settings_troupe_connect_session_tests;
 #[cfg(test)]
 mod settings_troupe_connect_tests;
 mod settings_troupe_connect_view;
+mod settings_lan;
+#[cfg(test)]
+mod settings_lan_tests;
 mod settings_mcp;
 mod settings_mcp_dialog;
 mod settings_mcp_json;

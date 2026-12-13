@@ -3,8 +3,8 @@
 //! (D7). The Web address row is the old Tunnel address card (`settings_tunnel` keeps its
 //! state and requests); saving while an address runs restarts only the address.
 //!
-//! Same Wi-Fi is not drawn: the host does not report a LAN listener on `/server/tunnel/status`,
-//! and nothing on the page could turn one on (spec section 11).
+//! Same Wi-Fi follows Web address on the desktop (`settings_lan`): its state comes from the
+//! host-local share read and its switch sends `listeners_set_lan`.
 
 use model::device_trust::RemotePolicy;
 use model::remote_access::{anchor, copy, fill};
@@ -183,6 +183,24 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if has_below { col().key("remote-access-web-address-row").w_full().child(top).child(below) } else { top }
 }
 
+/// Same Wi-Fi (React `ConnectionGroup` `lan`): the description names the LAN address while it
+/// runs; a failed change shows under the row until it is tried again.
+fn lan_row(s: &State, t: &'static Tokens) -> El {
+    let lan = &s.about.tunnel.lan;
+    let on = lan.on();
+    let line = match &lan.url {
+        Some(url) => fill("connection.lan.description", &[("lanUrl", url)]),
+        None => copy("connection.lan.descriptionOff").to_owned(),
+    };
+    let mut lines = vec![muted(t, line)];
+    if let Some(error) = &lan.error {
+        lines.push(toned_notice(t, "remote-access-lan-error", Tone::Danger, error).role("alert"));
+    }
+    let toggle = ui::Switch::new(on).label(copy("connection.lan")).disabled(lan.saving).build(t).key("remote-access-lan-switch");
+    let toggle = if lan.saving { toggle } else { toggle.on_press(move |s: &mut State| s.set_lan(!on)) };
+    row_with(s, t, anchor::LAN, copy("connection.lan"), None, lines, Some(toggle))
+}
+
 /// Section 6: How devices connect.
 pub(crate) fn connection(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let title = copy("connection.title");
@@ -191,6 +209,9 @@ pub(crate) fn connection(s: &State, t: &'static Tokens, phone: bool, layer: &mut
         let notice = toned_notice(t, "remote-access-connection-admin-off", Tone::Info, copy("conflict.adminOff"));
         return described(t, anchor::CONNECTION, title, description, vec![], vec![notice]);
     }
-    let rows = vec![e2ee_row(s, t), web_address_row(s, t, phone, layer)];
+    let mut rows = vec![e2ee_row(s, t), web_address_row(s, t, phone, layer)];
+    if s.lan_row_shown() {
+        rows.push(lan_row(s, t));
+    }
     described(t, anchor::CONNECTION, title, description, vec![], vec![card(t, "remote-access-connection-card", rows)])
 }

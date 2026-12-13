@@ -43,6 +43,8 @@ pub struct TunnelUi {
     pub can_turn_off: bool,
     /// Off is picked while an address runs; Save stops it.
     pub off_picked: bool,
+    /// Same Wi-Fi: the host's LAN listener (`settings_lan`).
+    pub lan: crate::settings_lan::LanUi,
 }
 /// Index of "Troupe Connect address (stable)" in the tunnel address select.
 pub const MANAGED: usize = 3;
@@ -248,6 +250,8 @@ impl State {
             self.about.tunnel.host_writes_read = true;
             if writes_fresh { self.device_trust_host_writes_updated(host_writes); }
             if result.is_err() { log::warn!("[TunnelAddress] share read failed"); return; }
+            // The full status carries the LAN listener (Same Wi-Fi).
+            if let Ok(data) = result.as_ref() { self.about.tunnel.lan.read_status(data); }
         }
         let data = match result {
             Ok(data) => data,
