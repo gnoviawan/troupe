@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// Prints the raw, gzip and Brotli size of a troupe-web bundle's app_bg.wasm and app.js, and
-// appends the same table to the GitHub job summary when one is set.
+// Writes Brotli and gzip copies of a troupe-web bundle's app_bg.wasm and app.js beside them
+// (<file>.br, <file>.gz), so the server can send them as they are instead of compressing per
+// request. Prints the raw, gzip and Brotli sizes and appends the table to the GitHub job
+// summary when one is set.
 //   node scripts/rune/web-size.mjs <bundle dir>
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -30,8 +32,11 @@ export async function compress(bytes) {
 export async function measure(dir) {
   return Promise.all(
     FILES.map(async (name) => {
-      const bytes = readFileSync(join(dir, name))
+      const path = join(dir, name)
+      const bytes = readFileSync(path)
       const { br, gz } = await compress(bytes)
+      writeFileSync(`${path}.br`, br)
+      writeFileSync(`${path}.gz`, gz)
       return { name, raw: bytes.length, gz: gz.length, br: br.length }
     })
   )

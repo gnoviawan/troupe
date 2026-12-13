@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the troupe-web bundle (app.js, app_bg.wasm, index.html, Inter faces) into <out dir>
-# with the pinned Rune checkout's scripts/web-build.sh, then prints its size (web-size.mjs).
+# with the pinned Rune checkout's scripts/web-build.sh and optimizes the wasm with wasm-opt.
+# web-size.mjs then writes Brotli and gzip copies of app_bg.wasm and app.js beside them (for the
+# server to send as they are) and prints their sizes.
 # Every workflow that ships the bundle calls this script, so they all build it the same way.
 # Needs the wasm32 target and a wasm-bindgen CLI at the version in apps/rune/Cargo.lock.
 #   scripts/rune/web-bundle.sh <out dir>

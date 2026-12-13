@@ -24,7 +24,7 @@ test('compress returns Brotli and gzip that decode to the input', async () => {
   assert.ok(br.length < 100 && gz.length < 100)
 })
 
-test('measure reports raw sizes of app_bg.wasm and app.js, compressed smaller', async () => {
+test('measure writes .br and .gz sidecars that decode to app_bg.wasm and app.js', async () => {
   const dir = bundle()
   try {
     const rows = await measure(dir)
@@ -35,7 +35,15 @@ test('measure reports raw sizes of app_bg.wasm and app.js, compressed smaller', 
         ['app.js', 900]
       ]
     )
-    for (const r of rows) assert.ok(r.br < r.raw && r.gz < r.raw, `${r.name} compresses`)
+    for (const r of rows) {
+      const bytes = readFileSync(join(dir, r.name))
+      const br = readFileSync(join(dir, `${r.name}.br`))
+      const gz = readFileSync(join(dir, `${r.name}.gz`))
+      assert.deepEqual([br.length, gz.length], [r.br, r.gz])
+      assert.deepEqual(zlib.brotliDecompressSync(br), bytes)
+      assert.deepEqual(zlib.gunzipSync(gz), bytes)
+      assert.ok(r.br < r.raw && r.gz < r.raw, `${r.name} compresses`)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
