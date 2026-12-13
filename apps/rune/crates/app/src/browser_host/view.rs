@@ -215,7 +215,7 @@ impl State {
     pub(crate) fn sync_browser_panes(&self, _cx: &Cx<State>, phone: bool) {
         *self.browser.phone_now.borrow_mut() = phone;
         let mut visible = BTreeSet::new();
-        if self.session.workspace.record().is_some() {
+        if self.session.workspace.ready {
             let tree = self.session.workspace.tree();
             let fullscreen = tree.fullscreen_pane_id.as_deref();
             for leaf in model::workspace::leaves(self.session.workspace.root()) {
@@ -260,7 +260,7 @@ impl State {
         }
 
         // Reconcile open workspace browser tabs: ensure entries exist and close removed tabs.
-        if self.session.workspace.record().is_some() {
+        if self.session.workspace.ready {
             let mut open_tabs = BTreeSet::new();
             for leaf in model::workspace::leaves(self.session.workspace.root()) {
                 for tab in &leaf.tabs {
