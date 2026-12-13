@@ -17,10 +17,19 @@ rune_root=$(node -e "
   const path = require('node:path');
   console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
 ")
+bash "$here/install-binaryen.sh"
 # wasm SIMD: Rune's glyph coverage takes its 128-bit lane path and LLVM vectorizes the CPU
 # canvas's pixel loops. Browsers without it (Safari before 16.4, Chrome before 91) can't load
 # the module. web-build.sh appends its own flags to RUSTFLAGS.
+# Size first: opt-level z and fat LTO, except the paint crates apps/rune/Cargo.toml keeps at 3.
+# web-build.sh defaults to s and thin LTO and keeps what the caller sets.
+CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z} \
+CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-fat} \
 RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
   bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
+# The pinned wasm-opt instead of web-build.sh's --opt, which lists features without SIMD. With
+# no feature flags, wasm-opt takes them (SIMD included) from the module's target_features section.
+wasm-opt -Oz "$out/app_bg.wasm" -o "$out/app_bg.opt.wasm"
+mv "$out/app_bg.opt.wasm" "$out/app_bg.wasm"
 cp crates/web/index.html "$out/"
 node "$here/web-size.mjs" "$out"

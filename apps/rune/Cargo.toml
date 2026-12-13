@@ -24,6 +24,18 @@ serde_json = "1"
 # web-build.sh wants the CLI at this workspace's resolved version.
 wasm-bindgen = "=0.2.129"
 
+# The web bundle builds at opt-level z (scripts/rune/web-bundle.sh). The crates that cover
+# glyphs and paths for the browser's CPU canvas stay at 3, where their loops run fastest.
+# Native release builds are at 3 already, so these change only the web bundle.
+[profile.release.package.rune-text]
+opt-level = 3
+
+[profile.release.package.rune-paint]
+opt-level = 3
+
+[profile.release.package.zeno]
+opt-level = 3
+
 # The crates Rune patches in its own workspace (Rune's AGENTS.md, `vendor/`): a
 # dependency's `[patch]` never reaches the workspace that depends on it, so apps
 # that build Rune patch the same nine crates against the pinned rev. Patch winit
