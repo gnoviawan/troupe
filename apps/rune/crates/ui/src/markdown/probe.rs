@@ -191,7 +191,8 @@ fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
 }
 
 /// The subtree `build` returns, reused while `inputs` hold and `hooks` still answer as they did
-/// for its last build. `id` names the subtree among its siblings' memos and must be the key
+/// for its last build. The check asks `hooks` again through [`recording`], so inside an enclosing
+/// build a reused subtree's answers join the enclosing subtree's probes as a built one's do. `id` names the subtree among its siblings' memos and must be the key
 /// `build` gives its root; `entry` names it on this thread across commits. `inputs` must cover
 /// everything else the build reads, and everything its handlers capture.
 pub(crate) fn cached<S>(id: String, entry: String, inputs: impl Hash, hooks: &Hooks<S>, build: impl FnOnce() -> El) -> El {

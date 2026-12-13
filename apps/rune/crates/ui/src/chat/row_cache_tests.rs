@@ -163,6 +163,23 @@ fn a_picture_that_lands_builds_its_row_again() {
 }
 
 #[test]
+fn a_picture_landing_in_a_settled_segment_of_a_paused_stream_builds_its_row_again() {
+    let text = |tail: &str| format!("![shot](https://img.test/shot.png)\n\n```\nx\n```\n\n{tail}");
+    let mut reply = message("a1", "agent", &text("Tail"), 2.0);
+    reply.streaming = true;
+    let mut rt = open(S::default(), vec![message("u1", "user", "Show me", 1.0), reply], Vec::new());
+    assert_eq!(
+        builds_after(&mut rt, |s| s.acp.messages.get_mut("c1").unwrap()[1].blocks = vec![json!({ "type": "text", "text": text("Tail grows") })]),
+        1,
+        "a token builds the row and reuses the settled segment holding the picture",
+    );
+    assert!(texts(&rt).contains(&"shot".to_owned()));
+    assert_eq!(builds_after(&mut rt, |s| s.picture = Some(picture())), 2, "the row and its picture's segment build again");
+    assert!(!texts(&rt).contains(&"shot".to_owned()), "the picture replaced the alt text");
+    no_stale_rows();
+}
+
+#[test]
 fn a_theme_switch_builds_every_message_row_in_the_new_colours() {
     let mut rt = chat(S::default());
     let ink = |rt: &Runtime<S>| rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Message 3")).and_then(|e| e.text_color);
