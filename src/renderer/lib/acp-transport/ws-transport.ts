@@ -4216,7 +4216,8 @@ export class WsAcpTransport implements AcpTransport {
     if (
       eventType === 'device.paired' ||
       eventType === 'device.approved' ||
-      eventType === 'device.revoked'
+      eventType === 'device.revoked' ||
+      eventType === 'device.enrolled'
     ) {
       this.emitLocal(eventType, evt.payload)
       return

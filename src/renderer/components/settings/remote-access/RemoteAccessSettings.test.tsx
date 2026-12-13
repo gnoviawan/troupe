@@ -69,6 +69,16 @@ vi.mock('@/hooks/use-host-remote-writes', async () => ({
     setAllowWrites: setWritesMock
   })
 }))
+vi.mock('@/hooks/use-host-device-approval', () => ({
+  useHostDeviceApproval: () => false,
+  useSetHostDeviceApproval: () => ({
+    supported: true,
+    saving: false,
+    error: null,
+    unavailableReason: null,
+    setRequireApproval: vi.fn()
+  })
+}))
 vi.mock('@/hooks/use-tunnel-address', () => ({
   useTunnelAddress: () => ({ ...tunnelRef.current, save: vi.fn(), retry: vi.fn() })
 }))

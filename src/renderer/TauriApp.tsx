@@ -51,6 +51,7 @@ import { useGitStatus } from './hooks/use-git-status'
 import { useGitStatusRefresh } from './hooks/use-git-status-refresh'
 import { useKeyboardShortcutsLoader } from './hooks/use-keyboard-shortcuts'
 import { useMenuUpdaterListener } from './hooks/use-menu-updater-listener'
+import { useNewDeviceNotice } from './hooks/use-new-device-notice'
 import { usePersistenceErrorToasts } from './hooks/use-persistence-error-toasts'
 import { usePreventFileDropNavigation } from './hooks/use-prevent-file-drop-navigation'
 import { useProjectGitBranch } from './hooks/use-project-git-branch'
@@ -151,6 +152,7 @@ function AppEffects(): null {
   useAutomationProposals()
   // Live device-trust events (device.paired approval codes, approvals, revocations). Both roots.
   useDeviceTrustEvents()
+  useNewDeviceNotice()
   useAcpMcp()
   usePreventFileDropNavigation()
   // Suppress the native webview context menu app-wide (BUBBLE phase) so

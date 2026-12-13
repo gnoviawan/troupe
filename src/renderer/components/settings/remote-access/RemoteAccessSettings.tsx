@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { SettingsSection, useSettingsSectionVisible } from '@/components/settings/SettingsLayout'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
 import { DEVICE_TRUST_COPY } from '@/hooks/use-device-trust'
+import { useHostDeviceApproval, useSetHostDeviceApproval } from '@/hooks/use-host-device-approval'
 import {
   useHostRemoteWrites,
   useSetHostRemoteWrites,
@@ -171,6 +172,8 @@ export function RemoteAccessSettings({
   const admitsWrites = useServerAdmitsRemoteWrites()
   const hostWrites = useHostRemoteWrites(visible)
   const writes = useSetHostRemoteWrites()
+  const requireApproval = useHostDeviceApproval(visible)
+  const approval = useSetHostDeviceApproval()
   const tunnel = useTunnelAddress(visible)
   const focus = useConflictFocus()
   const [addOpen, setAddOpen] = useState(false)
@@ -413,6 +416,17 @@ export function RemoteAccessSettings({
         writesError={writes.error}
         writesUnavailable={writes.unavailableReason}
         onWritesChange={(allow) => void writes.setAllowWrites(allow)}
+        approval={
+          approval.supported
+            ? {
+                value: requireApproval,
+                saving: approval.saving,
+                error: approval.error,
+                unavailableReason: approval.unavailableReason,
+                onChange: (require) => void approval.setRequireApproval(require)
+              }
+            : null
+        }
         login={login}
         onAddDevice={() => setAddOpen(true)}
         transport={transport}

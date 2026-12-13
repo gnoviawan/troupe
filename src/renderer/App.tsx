@@ -37,6 +37,7 @@ import { useExitCode } from './hooks/use-exit-code'
 import { useGitBranch } from './hooks/use-git-branch'
 import { useGitStatus } from './hooks/use-git-status'
 import { useGitStatusRefresh } from './hooks/use-git-status-refresh'
+import { useNewDeviceNotice } from './hooks/use-new-device-notice'
 import { useProjectGitBranch } from './hooks/use-project-git-branch'
 import { useProjectIcon } from './hooks/use-project-icon'
 import { useRemoteProjects } from './hooks/use-remote-projects'
@@ -226,6 +227,7 @@ function AppEffects(): null {
   useAutomationProposals()
   // Live device-trust events (device.paired approval codes, approvals, revocations). Both roots.
   useDeviceTrustEvents()
+  useNewDeviceNotice()
   useAcpMcp()
   usePreventFileDropNavigation()
   // Suppress the native browser context menu app-wide (BUBBLE phase) for web

@@ -134,6 +134,7 @@ function renderGroup(transport: FakeTransport, overrides: Partial<DevicesGroupPr
     writesSaving: false,
     writesError: null,
     onWritesChange: vi.fn(),
+    approval: null,
     login: 'ana-dev',
     onAddDevice: vi.fn(),
     transport,
@@ -424,6 +425,86 @@ describe('Remote access > Devices', () => {
         'Change this from Troupe on the host computer. Only Troupe running there can change it.'
       )
     ).toBeInTheDocument()
+  })
+
+  it('shows Require approval for new devices under the writes switch and toggles it', async () => {
+    const onChange = vi.fn()
+    renderGroup(fakeTransport([LAPTOP]), {
+      approval: { value: false, saving: false, error: null, unavailableReason: null, onChange }
+    })
+    const sw = await screen.findByRole('switch', { name: 'Require approval for new devices' })
+    expect(sw).not.toBeChecked()
+    expect(sw).toBeEnabled()
+    expect(sw).toHaveAccessibleDescription(
+      'Off: any device signed in to your Troupe Connect account gets full access. On: new devices wait until you approve them here or with troupe-server devices approve --code.'
+    )
+    const switches = screen.getAllByRole('switch').map((s) => s.getAttribute('id'))
+    expect(switches).toEqual([
+      'remote-access-device-writes-switch',
+      'remote-access-device-approval-switch'
+    ])
+    fireEvent.click(sw)
+    expect(onChange).toHaveBeenCalledWith(true)
+  })
+
+  it('hides the approval row where the setting is unreachable (desktop app)', async () => {
+    renderGroup(fakeTransport([LAPTOP]), { approval: null })
+    await screen.findByRole('switch', { name: 'Let my devices make changes' })
+    expect(screen.queryByRole('switch', { name: 'Require approval for new devices' })).toBeNull()
+  })
+
+  it('disables the approval switch while unknown, saving or unavailable, but not under an administrator view-only policy', async () => {
+    const row = {
+      value: true,
+      saving: false,
+      error: null,
+      unavailableReason: null,
+      onChange: vi.fn()
+    }
+    const name = { name: 'Require approval for new devices' }
+    const { rerender, props } = renderGroup(fakeTransport([LAPTOP]), { approval: row })
+    expect(await screen.findByRole('switch', name)).toBeChecked()
+    rerender(<DevicesGroup {...props} approval={{ ...row, value: null }} />)
+    expect(screen.getByRole('switch', name)).toBeDisabled()
+    rerender(<DevicesGroup {...props} approval={{ ...row, saving: true }} />)
+    expect(screen.getByRole('switch', name)).toBeDisabled()
+    rerender(<DevicesGroup {...props} remotePolicy="view-only" approval={row} />)
+    expect(screen.getByRole('switch', name)).toBeEnabled()
+    const reason =
+      'Change this from Troupe on the host computer. Only Troupe running there can change it.'
+    rerender(<DevicesGroup {...props} approval={{ ...row, unavailableReason: reason }} />)
+    expect(screen.getByRole('switch', name)).toBeDisabled()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+
+  it('shows a failed approval change as an alert', async () => {
+    renderGroup(fakeTransport([LAPTOP]), {
+      approval: {
+        value: false,
+        saving: false,
+        error: 'refused',
+        unavailableReason: null,
+        onChange: vi.fn()
+      }
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent('refused')
+  })
+
+  it('refreshes on device.enrolled', async () => {
+    const transport = fakeTransport([LAPTOP])
+    renderGroup(transport)
+    await screen.findByTestId(`device-row-${LAPTOP.id}`)
+    const calls = transport.listDevices.mock.calls.length
+    act(() =>
+      transport.emit('device.enrolled', {
+        deviceId: 'dev-new',
+        name: 'Pixel 9',
+        platform: 'Android',
+        access: 'full-control',
+        approval: 'approved'
+      })
+    )
+    await waitFor(() => expect(transport.listDevices.mock.calls.length).toBeGreaterThan(calls))
   })
 
   it('administrator off: the whole section is one notice', () => {

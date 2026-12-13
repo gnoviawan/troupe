@@ -110,3 +110,23 @@ export function ContinueToGithub({ url }: { url: string | null }): React.JSX.Ele
     </Button>
   )
 }
+
+/** A copy string with `backtick` spans drawn as inline code (a command to run). */
+export function CopyWithCode({ text }: { text: string }): React.JSX.Element {
+  return (
+    <>
+      {text.split('`').map((part, i) =>
+        i % 2 === 1 ? (
+          <code
+            key={part}
+            className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-foreground [overflow-wrap:anywhere]"
+          >
+            {part}
+          </code>
+        ) : (
+          part
+        )
+      )}
+    </>
+  )
+}

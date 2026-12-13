@@ -355,12 +355,15 @@ function attachDeviceTrustEvents(transport: Partial<AcpTransport>): () => void {
     bumpDeviceEventVersion()
   })
 
+  const offEnrolled = transport.onEvent('device.enrolled', bumpDeviceEventVersion)
+
   const entry = {
     count: 1,
     cleanup: () => {
       offPaired()
       offApproved()
       offRevoked()
+      offEnrolled()
     }
   }
   transportSubscriptions.set(key, entry)
@@ -375,7 +378,7 @@ function attachDeviceTrustEvents(transport: Partial<AcpTransport>): () => void {
 
 /**
  * Subscribe to live host device-trust events (`device.paired`, `device.approved`,
- * `device.revoked`) so pending approval codes are captured even before the user
+ * `device.revoked`, `device.enrolled`) so pending approval codes are captured even before the user
  * opens Settings → Paired devices. Mounted in both `App.tsx` and `TauriApp.tsx`.
  */
 export function useDeviceTrustEvents(transport?: Partial<AcpTransport>): void {

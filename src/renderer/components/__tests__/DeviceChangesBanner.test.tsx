@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DeviceChangesBanner } from '@/components/DeviceChangesBanner'
 import {
@@ -24,7 +24,7 @@ describe('DeviceChangesBanner', () => {
     expect(screen.queryByTestId('device-changes-banner')).toBeNull()
   })
 
-  it('shows view only for now with the code to show on the computer', async () => {
+  it('shows view only for now with the code, and the command a headless owner runs', async () => {
     render(<DeviceChangesBanner />)
     await act(async () => {
       await noteDeviceAuthenticated({
@@ -35,8 +35,17 @@ describe('DeviceChangesBanner', () => {
       })
     })
     const banner = screen.getByTestId('device-changes-banner')
-    expect(banner).toHaveTextContent('View only for now · show this code to make changes')
+    expect(banner).toHaveTextContent(
+      'View only for now · approve this code on another device to make changes'
+    )
     expect(banner).toHaveTextContent('482 913')
+    const headless = screen.getByTestId('device-changes-headless')
+    expect(headless).toHaveTextContent(
+      'Or run troupe-server devices approve --code 482913 on the computer.'
+    )
+    expect(within(headless).getByText('troupe-server devices approve --code 482913').tagName).toBe(
+      'CODE'
+    )
   })
 
   it('toasts once when the owner approved, then hides', async () => {
@@ -76,10 +85,13 @@ describe('DeviceChangesBanner', () => {
     })
     const banner = screen.getByTestId('device-changes-banner')
     expect(banner).toHaveTextContent('View only on HOME')
+    expect(screen.queryByTestId('device-changes-headless')).toBeNull()
     expect(requestChanges).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Make changes' }))
     await waitFor(() => expect(banner).toHaveTextContent('482 913'))
-    expect(banner).toHaveTextContent('View only for now · show this code to make changes')
+    expect(banner).toHaveTextContent(
+      'View only for now · approve this code on another device to make changes'
+    )
     expect(screen.queryByRole('button', { name: 'Make changes' })).toBeNull()
   })
 

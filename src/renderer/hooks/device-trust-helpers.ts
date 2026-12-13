@@ -46,7 +46,6 @@ export const DEVICE_TRUST_COPY = {
   changesApprove: 'Approve',
   changesDeny: 'Deny',
   changesCodePlaceholder: '6-digit code',
-  viewOnlyForNow: 'View only for now · show this code to make changes',
   makeChanges: 'Make changes',
   changesTooSoon: 'Wait a minute, then try again.',
   changesFailed: "Couldn't ask. Try again.",
@@ -56,7 +55,7 @@ export const DEVICE_TRUST_COPY = {
 /**
  * THIS device's status line while it is view only on a computer it opened
  * through Troupe Connect (everything but the open request, which shows
- * `viewOnlyForNow` and its code). Matches Rune's `changes_status_line`.
+ * `banner.viewOnly.requested` and its code). Matches Rune's `changes_status_line`.
  */
 export function formatChangesStatusLine(
   status: 'available' | 'asking' | 'refused',

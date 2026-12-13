@@ -23,10 +23,22 @@ import {
 } from '@/hooks/use-device-trust'
 import type { AcpTransport } from '@/lib/acp-transport'
 import type { ServerRemotePolicy } from '@/lib/tauri-runtime'
-import { ConflictReason, Tag } from './parts'
+import { ConflictReason, CopyWithCode, Tag } from './parts'
 import { fillCopy, REMOTE_ACCESS_ANCHORS, REMOTE_ACCESS_COPY } from './remote-access-copy'
 
 const WRITES_SWITCH_ID = 'remote-access-device-writes-switch'
+const APPROVAL_SWITCH_ID = 'remote-access-device-approval-switch'
+
+/** "Require approval for new devices": the host setting and how this client may change it. */
+export interface DeviceApprovalRow {
+  /** `null` while unknown. */
+  value: boolean | null
+  saving: boolean
+  error: string | null
+  /** Why this client can't change it (a browser without host proof). */
+  unavailableReason: string | null
+  onChange: (require: boolean) => void
+}
 
 export interface DevicesGroupProps {
   enabled: boolean
@@ -38,6 +50,8 @@ export interface DevicesGroupProps {
   /** Why this client can't change the host switch (a browser without host proof). */
   writesUnavailable?: string | null
   onWritesChange: (allow: boolean) => void
+  /** `null` hides the row: this client cannot reach the setting (the desktop app). */
+  approval: DeviceApprovalRow | null
   /** The Connect login, for "Signed in as @{login}". */
   login: string | null
   onAddDevice: () => void
@@ -247,6 +261,37 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
             )}
           </div>
 
+          {props.approval && (
+            <div id={REMOTE_ACCESS_ANCHORS.deviceApproval} className="scroll-mt-4">
+              <SettingsRow
+                htmlFor={APPROVAL_SWITCH_ID}
+                label={REMOTE_ACCESS_COPY['devices.approval']}
+                description={
+                  <CopyWithCode text={REMOTE_ACCESS_COPY['devices.approval.description']} />
+                }
+                layout="inline"
+              >
+                <Switch
+                  id={APPROVAL_SWITCH_ID}
+                  aria-describedby={settingsDescriptionId(APPROVAL_SWITCH_ID)}
+                  checked={props.approval.value === true}
+                  disabled={
+                    Boolean(props.approval.unavailableReason) ||
+                    props.remotePolicy === 'unresolved' ||
+                    props.approval.value === null ||
+                    props.approval.saving
+                  }
+                  onCheckedChange={props.approval.onChange}
+                />
+              </SettingsRow>
+              {props.approval.unavailableReason && (
+                <div className="-mt-2 flex flex-col px-4 pb-3">
+                  <ConflictReason reason={props.approval.unavailableReason} />
+                </div>
+              )}
+            </div>
+          )}
+
           {requests.map((device) => {
             const liveCode = pendingApprovalCodes[device.id] ?? null
             const manual = manualCodes[device.id] ?? ''
@@ -449,6 +494,11 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
             {props.writesError}
           </SettingsNotice>
         )}
+        {props.approval?.error && (
+          <SettingsNotice tone="danger" role="alert">
+            {props.approval.error}
+          </SettingsNotice>
+        )}
       </SettingsGroup>
 
       <ConfirmDialog
@@ -500,4 +550,4 @@ export function DevicesGroup(props: DevicesGroupProps): React.JSX.Element {
   )
 }
 
-export { WRITES_SWITCH_ID }
+export { APPROVAL_SWITCH_ID, WRITES_SWITCH_ID }

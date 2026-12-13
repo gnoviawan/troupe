@@ -12,7 +12,7 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { formatDeviceLastSeen } from '@/hooks/use-device-trust'
 import type { FleetHostRecord, PendingHeadlessHostRequest } from '@/lib/troupe-connect/client'
-import { Lamp, Tag } from './parts'
+import { CopyWithCode, Lamp, Tag } from './parts'
 import { fillCopy, REMOTE_ACCESS_ANCHORS, REMOTE_ACCESS_COPY } from './remote-access-copy'
 
 /** This computer first and once, then online A–Z, then offline A–Z (spec section 2.3, Section 5). */
@@ -49,7 +49,6 @@ export function ComputersGroup(props: ComputersGroupProps): React.JSX.Element {
   const [codes, setCodes] = useState<Record<string, string>>({})
   const ordered = orderComputers(props.hosts, props.thisHostId)
   const onlyThis = ordered.every((h) => h.hostId === props.thisHostId)
-  const empty = fillCopy('computers.empty', { login: props.login }).split('`')
 
   return (
     <SettingsGroup
@@ -174,18 +173,7 @@ export function ComputersGroup(props: ComputersGroupProps): React.JSX.Element {
         })}
         {onlyThis && (
           <p className="px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-            {empty.map((part, i) =>
-              i % 2 === 1 ? (
-                <code
-                  key={part}
-                  className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-foreground"
-                >
-                  {part}
-                </code>
-              ) : (
-                part
-              )
-            )}
+            <CopyWithCode text={fillCopy('computers.empty', { login: props.login })} />
           </p>
         )}
       </SettingsCard>
