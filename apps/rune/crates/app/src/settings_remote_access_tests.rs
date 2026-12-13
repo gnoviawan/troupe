@@ -110,10 +110,11 @@ fn status_card_not_set_up_holds_the_single_set_up_action() {
     assert_eq!(status_title(&rt), "Remote access is off");
     assert!(shows(&rt, "Set it up once, then open this computer from any phone or browser."));
     assert!(present(&rt, "remote-access-set-up"));
-    // Signed out, Set up starts the GitHub sign-in (the guided flow is N2).
-    let before = rt.state.troupe_connect.sent_control.len();
+    // Set up opens the guided flow (N2) at its first step.
     tap(&mut rt, "remote-access-set-up");
-    assert!(rt.state.troupe_connect.sent_control.len() > before, "the GitHub sign-in starts");
+    assert!(rt.state.overlays.is_open(crate::remote_access_setup::KEY));
+    assert!(present(&rt, "remote-access-setup-dialog"));
+    assert!(shows(&rt, "Step 1 of 3"));
 }
 
 #[test]

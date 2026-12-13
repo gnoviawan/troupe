@@ -1,5 +1,6 @@
 //! Host switcher trigger, popover, and remove confirmation dialog (`HostSwitcher.tsx`).
 
+use model::remote_access::copy;
 use model::remote_cache::LOCAL_HOST_ID;
 use rune::{Align, Color, El, Key, KeyEvent, Side, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
@@ -11,8 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::host_switcher::{
-    DRAWER_TRIGGER_KEY, DisplayHost, HostReachability, KEY, OFFLINE_TRIGGER_KEY, REMOVE_CONFIRM,
-    TRIGGER_KEY,
+    DRAWER_TRIGGER_KEY, DisplayHost, HostTag, KEY, OFFLINE_TRIGGER_KEY, REMOVE_CONFIRM, TRIGGER_KEY,
 };
 use crate::offline_host_view::offline_chats_section;
 
@@ -22,15 +22,6 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 fn host_icon(is_local: bool) -> &'static rune::Icon {
     if is_local { glyph("Monitor") } else { glyph("Server") }
-}
-
-fn status_dot_color(t: &Tokens, status: HostReachability) -> Color {
-    match status {
-        HostReachability::Online => t.colors.connection,
-        HostReachability::Reconnecting => t.colors.warning,
-        HostReachability::Offline => t.colors.muted_foreground,
-        HostReachability::Unknown => t.colors.muted_foreground.alpha(0.6),
-    }
 }
 
 /// Tool-strip button (`ShellToolStrip` slot above the connection lamp).
@@ -147,7 +138,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .justify_between()
         .gap(8.0)
         .child(
-            text("Hosts")
+            text(copy("picker.title"))
                 .font(sans(12.0, 500.0, 16.0))
                 .color(c.muted_foreground)
                 .role("heading"),
@@ -166,7 +157,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .label("Saved hosts")
         .w_full()
         .gap(2.0)
-        .children(visible.iter().map(|host| host_row(s, t, host, active_id, now_ms)));
+        .children(visible.iter().map(|host| host_row(s, t, phone, host, active_id, now_ms)));
 
     let mut scroll_content = col().w_full().gap(8.0).child(visible_list);
 
@@ -215,7 +206,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                         .label("Archived hosts")
                         .w_full()
                         .gap(2.0)
-                        .children(archived.iter().map(|host| host_row(s, t, host, active_id, now_ms))),
+                        .children(archived.iter().map(|host| host_row(s, t, phone, host, active_id, now_ms))),
                 ),
         );
     }
@@ -253,14 +244,14 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .child(scroll_content),
         )
-        .child(add_host_section(s, t));
+        .child(add_host_section(s, t, phone));
 
     let width = if phone { 304.0 } else { 320.0 };
     let anchor_key = s.host_switcher.anchor.as_str();
     let panel = col()
         .key("host-switcher-content")
         .role("dialog")
-        .label("Hosts")
+        .label(copy("picker.title"))
         .w(width)
         .padding(9.0)
         .radius(8.0)
@@ -280,6 +271,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
 fn host_row(
     s: &State,
     t: &'static Tokens,
+    phone: bool,
     host: &DisplayHost,
     active_id: &str,
     now_ms: u64,
@@ -301,15 +293,17 @@ fn host_row(
             .truncate()
             .min_w(0.0),
     );
-    if is_active {
+    // One name with its tag (spec section 5.1); the picked row stays neutral, with no tick.
+    if let Some(tag) = host.tag {
+        let words = match tag {
+            HostTag::ThisComputer => copy("thisComputer.tag"),
+            HostTag::ThisWindow => copy("picker.thisWindow"),
+        };
+        name_row = name_row.child(crate::settings_remote_access_view::tag(t, format!("host-tag-{}", host.id), words));
+    }
+    if host.e2ee_only {
         name_row = name_row.child(
-            row()
-                .key(format!("host-active-{}", host.id))
-                .px(4.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(c.foreground.alpha(0.1))
-                .child(text("Active").font(sans(10.0, 500.0, 14.0)).color(c.foreground)),
+            icon(glyph("Lock"), 10.0).key(format!("host-lock-{}", host.id)).color(c.muted_foreground).label(copy("computers.lock")),
         );
     }
 
@@ -318,12 +312,7 @@ fn host_row(
         .mt(2.0)
         .items_center()
         .gap(6.0)
-        .child(
-            el().size(6.0, 6.0)
-                .radius(3.0)
-                .fill(status_dot_color(t, host.status))
-                .a11y_hidden(),
-        )
+        .children(crate::settings_remote_access_view::lamp(t, host.status.lamp()))
         .child(
             text(status_text)
                 .font(sans(12.0, 400.0, 16.0))
@@ -340,6 +329,7 @@ fn host_row(
         .focus_selected(is_active)
         .grow(1.0)
         .min_w(0.0)
+        .min_h(if phone { 44.0 } else { 0.0 })
         .px(4.0)
         .py(4.0)
         .gap(8.0)
@@ -486,14 +476,14 @@ fn rename_row(s: &State, t: &Tokens, current_name: &str) -> El {
     )
 }
 
-fn add_host_section(s: &State, t: &Tokens) -> El {
+fn add_host_section(s: &State, t: &Tokens, phone: bool) -> El {
     let c = &t.colors;
     let trigger = row()
         .key("host-add-button")
         .role("button")
         .label("Add host")
         .w_full()
-        .h(32.0)
+        .h(if phone { 44.0 } else { 32.0 })
         .px(8.0)
         .gap(8.0)
         .items_center()
@@ -587,5 +577,26 @@ fn add_host_section(s: &State, t: &Tokens) -> El {
         section = section.child(form);
     }
 
-    section
+    // The way to this computer's Remote access page (spec section 6).
+    section.child(
+        row()
+            .key("host-remote-access-settings")
+            .role("button")
+            .label(copy("popover.settings"))
+            .w_full()
+            .h(if phone { 44.0 } else { 32.0 })
+            .px(8.0)
+            .gap(8.0)
+            .items_center()
+            .radius(8.0)
+            .hover(c.foreground.alpha(0.06))
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .child(icon(glyph("Settings"), 14.0).color(c.muted_foreground).a11y_hidden())
+            .child(text(copy("popover.settings")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+            .on_press(|s: &mut State| {
+                s.close(KEY);
+                s.open_settings(Some(crate::settings_remote_access::PAGE));
+            }),
+    )
 }

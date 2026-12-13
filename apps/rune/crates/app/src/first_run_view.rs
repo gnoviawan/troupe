@@ -112,6 +112,11 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         };
         return page(t, "setup-wizard").justify_center().child(body);
     };
+    // The answers passed the dry run: the last card replaces the form (#2840 D15).
+    if w.phone_card {
+        let card = crate::remote_access_setup_view::first_run_phone_card(s, t);
+        return page(t, "setup-wizard").child(col().w_full().grow(1.0).items_center().justify_center().child(card));
+    }
     let errs = &w.errors;
     let err = |key: &str| errs.get(key).map(|m| error(t, m));
     let host_index = setup::HOSTS.iter().position(|(v, _)| *v == a.host).unwrap_or(0);
@@ -198,32 +203,6 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
             Some(hint(t, "The part after the colon in the address — like :8080. The default works for most people.")),
             err("port"),
         ]));
-    if a.host == setup::ALL {
-        form = form.child(
-            row()
-                .w_full()
-                .gap(16.0)
-                .justify_between()
-                .child(
-                    col().grow(1.0).min_w(0.0).gap(6.0).children(
-                        [
-                            Some(label(t, "Let other devices make changes")),
-                            Some(hint(t, if s.remote_policy_message().is_empty() { "When off, other devices can watch terminals and browse files but can't type or edit." } else { s.remote_policy_message() })),
-                            err("allowRemoteWrites"),
-                        ]
-                        .into_iter()
-                        .flatten(),
-                    ),
-                )
-                .child(
-                    ui::Switch::new(a.allow_remote_writes)
-                        .disabled(!s.remote_writes_allowed())
-                        .label("Let other devices make changes")
-                        .build(t)
-                        .on_press(|s: &mut State| s.wizard_toggle_remote()),
-                ),
-        );
-    }
     form = form.child(group(vec![
         Some(label(t, "Updates")),
         Some(channels),

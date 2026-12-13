@@ -28,6 +28,7 @@ pub struct Dialog {
     kind: DialogKind,
     title: String,
     title_icon: Option<El>,
+    eyebrow: Option<El>,
     description: Option<String>,
     body: Vec<El>,
     footer: Vec<El>,
@@ -43,6 +44,7 @@ impl Dialog {
             kind: DialogKind::Dialog,
             title: title.into(),
             title_icon: None,
+            eyebrow: None,
             description: None,
             body: Vec::new(),
             footer: Vec::new(),
@@ -58,6 +60,11 @@ impl Dialog {
     /// A glyph before the title, as `DialogTitle`'s flex row carries (the bug report's).
     pub fn title_icon(mut self, icon: El) -> Self {
         self.title_icon = Some(icon);
+        self
+    }
+    /// A line above the title (a step line such as "Step 1 of 3"). It keeps clear of the ✕.
+    pub fn eyebrow(mut self, e: El) -> Self {
+        self.eyebrow = Some(e);
         self
     }
     pub fn description(mut self, d: impl Into<String>) -> Self {
@@ -103,7 +110,11 @@ impl Dialog {
         } else {
             title
         };
-        let mut header = col().key("header").w_full().gap(gap).child(title);
+        let mut header = col().key("header").w_full().gap(gap);
+        if let Some(eyebrow) = self.eyebrow {
+            header = header.child(row().key("eyebrow").w_full().pr(32.0).child(eyebrow));
+        }
+        header = header.child(title);
         if let Some(d) = &self.description {
             header = header.child(text(d.clone()).key("description").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap());
         }

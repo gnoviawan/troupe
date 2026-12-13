@@ -4156,6 +4156,38 @@ describe('Remote access copy and status parity (React, Rune)', () => {
       expect(readFileSync(RUNE_REMOTE_ACCESS, 'utf-8')).toContain('status-vectors.json')
     }
   )
+
+  // #2840 R2 + N2: the setup flow, the first-run phone card and the host
+  // picker draw every key they added, in both clients.
+  const RUNE_APP = join(ROOT, 'apps', 'rune', 'crates', 'app', 'src')
+  it.skipIf(!existsSync(join(RUNE_APP, 'remote_access_setup_view.rs')))(
+    'Rune draws every setup flow, first-run and picker key React added',
+    async () => {
+      const { REMOTE_ACCESS_COPY } = await import(
+        '../../components/settings/remote-access/remote-access-copy'
+      )
+      // The tool-strip popover is React desktop only (spec section 7): Rune
+      // reaches its actions from the status card.
+      const reactOnly = new Set(['popover.writes.description'])
+      const added = Object.keys(REMOTE_ACCESS_COPY).filter(
+        (key) =>
+          (key.startsWith('setup.') ||
+            key.startsWith('firstRun.phone.') ||
+            key.startsWith('picker.') ||
+            key.startsWith('popover.')) &&
+          !reactOnly.has(key)
+      )
+      expect(added).toHaveLength(31)
+      const rune = ['remote_access_setup_view.rs', 'host_switcher_view.rs']
+        .map((file) => readFileSync(join(RUNE_APP, file), 'utf-8'))
+        .join('\n')
+      for (const key of added) expect(rune, key).toContain(`"${key}"`)
+      // The flow's QR is the Connect host link, never a pairing code.
+      const view = readFileSync(join(RUNE_APP, 'remote_access_setup_view.rs'), 'utf-8')
+      expect(view).toContain('remote_access_host_link()')
+      expect(view).not.toContain('pairing_panel')
+    }
+  )
 })
 
 describe('Device trust parity (desktop, web, shared-live, standalone server)', () => {

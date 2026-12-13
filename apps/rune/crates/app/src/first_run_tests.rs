@@ -41,6 +41,9 @@ fn a_server_in_setup_mode_shows_the_wizard_and_the_answers_go_through_its_dry_ru
     assert_eq!(ask, Ask::Validate);
     assert_eq!(request.body.as_ref().unwrap()["port"], json!(8195), "a whole number, as the server's u16 takes it");
     s.first_run_replied(Ask::Validate, Ok(json!({ "ok": true, "fieldErrors": {} })));
+    assert!(s.first_run.wizard.phone_card, "first run ends on Open Troupe from your phone");
+    assert_eq!(s.first_run.sent.last().unwrap().0, Ask::Validate, "nothing applies before the card is answered");
+    s.first_run_finish(false);
     assert_eq!(s.first_run.sent.last().unwrap().0, Ask::Apply);
     s.first_run_replied(Ask::Apply, Ok(json!({ "ok": true, "host": "0.0.0.0", "port": 8195, "webAuthToken": "secret" })));
     let applied = s.first_run.wizard.applied.clone().expect("applied");
@@ -258,6 +261,7 @@ fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
         })
     );
 
+    // First run validates with devices view only; its last card decides writes (#2840 D15).
     let mut unresolved = loaded_writable_wizard(None);
     let answers = unresolved.first_run.wizard.answers.as_ref().expect("unresolved answers");
     assert_eq!(answers.host, "0.0.0.0");
@@ -269,7 +273,7 @@ fn resolved_policy_coerces_the_wizard_display_and_literal_submitted_payload() {
             "port": 8080,
             "sessionsDir": "/s",
             "projectsFile": "/p.json",
-            "allowRemoteWrites": true,
+            "allowRemoteWrites": false,
             "updateChannel": "stable",
             "updateIntervalSecs": 21600
         })
@@ -423,4 +427,86 @@ fn a_right_click_on_the_port_keeps_its_error_and_typing_clears_it() {
     rt.frame(0.080);
     assert!(!rt.state.first_run.wizard.errors.contains_key("port"), "a change clears it");
     ui::overlay::text_menu::close();
+}
+
+fn apply_body(s: &State) -> serde_json::Value {
+    s.first_run
+        .sent
+        .iter()
+        .rev()
+        .find(|(ask, _)| *ask == Ask::Apply)
+        .and_then(|(_, request)| request.body.clone())
+        .expect("the apply payload")
+}
+
+fn at_phone_card(policy: Option<&str>) -> State {
+    let mut s = loaded_writable_wizard(policy);
+    s.submit_wizard();
+    s.first_run_replied(Ask::Validate, Ok(json!({ "ok": true, "fieldErrors": {} })));
+    s
+}
+
+/// #2840 D15: "Open Troupe from your phone" replaces the writes switch. Set up lets devices make
+/// changes and lands on the setup flow; Not now keeps them view only.
+#[test]
+fn the_phone_card_decides_remote_writes_and_the_landing() {
+    let mut set_up = at_phone_card(Some("unrestricted"));
+    assert!(set_up.first_run.wizard.phone_card);
+    set_up.first_run_finish(true);
+    assert_eq!(apply_body(&set_up)["allowRemoteWrites"], json!(true));
+    assert!(set_up.first_run.wizard.open_remote_setup);
+    assert_eq!(
+        crate::remote_access_setup::landing_url("http://10.0.0.2:8195/#token=abc".into(), set_up.first_run.wizard.open_remote_setup),
+        "http://10.0.0.2:8195/#token=abc&setup=remote-access"
+    );
+
+    let mut not_now = at_phone_card(Some("unrestricted"));
+    not_now.first_run_finish(false);
+    assert_eq!(apply_body(&not_now)["allowRemoteWrites"], json!(false));
+    assert!(!not_now.first_run.wizard.open_remote_setup);
+
+    // A view-only administrator policy keeps devices view only even after Set up.
+    let mut view_only = at_phone_card(Some("view-only"));
+    view_only.first_run_finish(true);
+    assert_eq!(apply_body(&view_only)["allowRemoteWrites"], json!(false));
+}
+
+#[test]
+fn an_administrator_off_policy_skips_the_phone_card() {
+    let s = at_phone_card(Some("off"));
+    assert!(!s.first_run.wizard.phone_card);
+    assert_eq!(s.first_run.sent.last().unwrap().0, Ask::Apply);
+    assert_eq!(apply_body(&s)["allowRemoteWrites"], json!(false));
+}
+
+#[test]
+fn a_refused_apply_from_the_phone_card_returns_to_the_form() {
+    let mut s = at_phone_card(Some("unrestricted"));
+    s.first_run_finish(true);
+    s.first_run_replied(Ask::Apply, Ok(json!({ "ok": false, "fieldErrors": { "port": "In use" } })));
+    assert!(!s.first_run.wizard.phone_card);
+    assert_eq!(s.first_run.wizard.errors.get("port").map(String::as_str), Some("In use"));
+}
+
+#[test]
+fn the_wizard_has_no_writes_switch_and_the_card_draws_in_its_place() {
+    let mut s = loaded_writable_wizard(Some("unrestricted"));
+    s.first_run.gate = Gate::Setup;
+    let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    let painted: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(!painted.iter().any(|t| t == "Let other devices make changes"));
+    rt.update_if(|s, _| {
+        s.first_run.wizard.phone_card = true;
+        true
+    });
+    rt.frame(0.016);
+    assert!(crate::tests::present(&rt, "first-run-phone-card"));
+    let painted: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for words in ["Open Troupe from your phone", "Takes a minute. You can do it later in Settings.", "Set up", "Not now"] {
+        assert!(painted.iter().any(|t| t == words), "{words}");
+    }
+    crate::tests::tap(&mut rt, "first-run-phone-set-up");
+    assert!(rt.state.first_run.wizard.open_remote_setup);
+    assert_eq!(rt.state.first_run.sent.last().unwrap().0, Ask::Apply);
 }

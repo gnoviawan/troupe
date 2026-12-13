@@ -70,6 +70,11 @@ pub struct Wizard {
     pub submitting: bool,
     pub advanced: bool,
     pub applied: Option<Applied>,
+    /// The answers passed the dry run and the last card, "Open Troupe from your phone", shows
+    /// (#2840 D15); it decides remote writes in place of the old switch.
+    pub phone_card: bool,
+    /// The card's Set up: the new origin opens "Set up remote access" (`#setup=remote-access`).
+    pub open_remote_setup: bool,
     pub slow: bool,
     /// When the restart handoff polls next, and when it began.
     poll_at: Option<f64>,
@@ -268,6 +273,7 @@ impl State {
                 {
                     self.first_run.wizard.poll_at = None;
                     let url = setup::restart_landing_url(&applied.host, applied.port, applied.token.as_deref(), &page::host(), &page::path());
+                    let url = crate::remote_access_setup::landing_url(url, self.first_run.wizard.open_remote_setup);
                     log::info!("[first-run] the server is back on {}:{}; going there", applied.host, applied.port);
                     page::go(&url);
                 }
@@ -523,20 +529,14 @@ impl State {
         self.wizard_edited("updateChannel");
     }
 
-    pub(crate) fn wizard_toggle_remote(&mut self) {
-        if !self.remote_writes_allowed() { return; }
-        if let Some(a) = self.first_run.wizard.answers.as_mut() {
-            a.allow_remote_writes = !a.allow_remote_writes;
-        }
-        self.wizard_edited("allowRemoteWrites");
-    }
-
-    /// Start Troupe (`handleSubmit`): the port check here, then the server's dry run.
+    /// Start Troupe (`handleSubmit`): the port check here, then the server's dry run. First run
+    /// decides writes on its last card; until then devices view only.
     pub(crate) fn submit_wizard(&mut self) {
         if self.first_run.wizard.submitting {
             return;
         }
-        let Some(answers) = self.wizard_answers() else { return };
+        let Some(mut answers) = self.wizard_answers() else { return };
+        answers.allow_remote_writes = false;
         let w = &mut self.first_run.wizard;
         w.form_error = None;
         if let Some(error) = answers.port_error() {
@@ -560,10 +560,30 @@ impl State {
                 w.errors = field_error(&verdict["fieldErrors"]);
             }
             Ok(_) => {
-                let body = self.wizard_answers().map(|a| a.to_request());
-                self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body, command_id: None });
+                // First run ends on "Open Troupe from your phone" unless the administrator
+                // turned remote access off.
+                if self.first_run.remote_policy.as_deref() != Some("off") {
+                    w.submitting = false;
+                    w.phone_card = true;
+                    log::info!("[first-run] the answers passed the dry run; showing Open Troupe from your phone");
+                    return;
+                }
+                self.first_run_apply(false);
             }
         }
+    }
+
+    /// Apply the answers (`applyAnswers`). `writes` is the last card's Set up; CLI parity keeps
+    /// remote writes off on a loopback bind and under a policy that refuses them.
+    pub(crate) fn first_run_apply(&mut self, writes: bool) {
+        let Some(mut answers) = self.wizard_answers() else { return };
+        // A confirmed policy other than unrestricted locks writes off (`submittable`).
+        let locked = !matches!(self.first_run.remote_policy.as_deref(), None | Some("unresolved" | "unrestricted"));
+        answers.allow_remote_writes = writes && answers.host == setup::ALL && !locked;
+        self.first_run.wizard.submitting = true;
+        self.first_run.wizard.form_error = None;
+        let body = Some(answers.to_request());
+        self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body, command_id: None });
     }
 
     pub(crate) fn apply_replied(&mut self, result: Result<Value, HttpError>) {
@@ -583,8 +603,13 @@ impl State {
                     }
                 };
                 w.form_error = Some(if message.is_empty() { "The server rejected these settings. Try again.".into() } else { message });
+                // A refused apply goes back to the form with its errors.
+                w.phone_card = false;
             }
-            Ok(reply) if reply["ok"] == json!(false) => w.errors = field_error(&reply["fieldErrors"]),
+            Ok(reply) if reply["ok"] == json!(false) => {
+                w.errors = field_error(&reply["fieldErrors"]);
+                w.phone_card = false;
+            }
             Ok(reply) => {
                 let applied = Applied {
                     host: reply["host"].as_str().unwrap_or(setup::LOOPBACK).to_owned(),

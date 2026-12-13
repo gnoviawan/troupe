@@ -8,11 +8,12 @@ use std::collections::BTreeMap;
 use client::link::Status;
 #[cfg(not(target_arch = "wasm32"))]
 use model::remote::last_successful_route_url;
-use model::remote::{SavedHost, saved_host_last_seen_at};
+use model::remote::SavedHost;
 use model::remote_cache::{
     LOCAL_HOST_ID, LOCAL_HOST_LABEL, OfflineCachedChat, format_relative_time_ms,
     parse_connect_host_url,
 };
+use model::remote_access;
 use model::setup::AuthGate;
 use rune::TextEdit;
 
@@ -41,22 +42,51 @@ pub enum HostReachability {
 }
 
 impl HostReachability {
+    /// The status word from the one vocabulary (#2840 spec section 5.2, React `statusMeta`).
+    /// The route is never part of it; a saved host nothing has checked yet shows only when it was
+    /// last seen.
     #[must_use]
     pub fn status_label(self, last_seen_at: Option<u64>, now_ms: u64) -> String {
-        let seen = last_seen_at.map(|ts| format_relative_time_ms(ts, now_ms));
+        let seen = last_seen_at.map(|ts| format_relative_time_ms(ts, now_ms)).filter(|rel| !rel.is_empty());
+        let last_seen = |rel: &str| remote_access::fill("devices.lastSeen", &[("rel", rel)]);
         match self {
-            Self::Online => "Online".to_owned(),
-            Self::Reconnecting => "Reconnecting…".to_owned(),
-            Self::Offline => match seen {
-                Some(rel) if !rel.is_empty() => format!("Offline · Last seen {rel}"),
-                _ => "Offline".to_owned(),
-            },
-            Self::Unknown => match seen {
-                Some(rel) if !rel.is_empty() => format!("Last seen {rel}"),
-                _ => "Saved".to_owned(),
-            },
+            Self::Online => remote_access::Status::Online.word().to_owned(),
+            Self::Reconnecting => remote_access::Status::Connecting.word().to_owned(),
+            Self::Offline => {
+                let word = remote_access::Status::Offline.word();
+                seen.map_or_else(|| word.to_owned(), |rel| format!("{word} · {}", last_seen(&rel)))
+            }
+            Self::Unknown => seen.map_or_else(|| "Saved".to_owned(), |rel| last_seen(&rel)),
         }
     }
+
+    /// The lamp beside the word (`docs/design/status.md`).
+    #[must_use]
+    pub fn lamp(self) -> remote_access::Lamp {
+        match self {
+            Self::Online => remote_access::Status::Online.lamp(),
+            Self::Reconnecting => remote_access::Status::Connecting.lamp(),
+            Self::Offline | Self::Unknown => remote_access::Lamp::Muted,
+        }
+    }
+
+    /// Online and connecting computers sort before offline ones (spec section 6).
+    #[must_use]
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Online | Self::Reconnecting => 0,
+            Self::Offline | Self::Unknown => 1,
+        }
+    }
+}
+
+/// The tag after a picker row's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostTag {
+    /// The desktop's own row, once it has its one name.
+    ThisComputer,
+    /// The host serving this web page.
+    ThisWindow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +97,9 @@ pub struct DisplayHost {
     pub archived: bool,
     pub last_seen_at: Option<u64>,
     pub status: HostReachability,
+    pub tag: Option<HostTag>,
+    /// End-to-end encrypted only: a lock after the name (spec section 6).
+    pub e2ee_only: bool,
 }
 
 pub struct HostSwitcherUi {
@@ -91,6 +124,8 @@ pub struct HostSwitcherUi {
     pub offline_reconnecting: bool,
     pub host_statuses: BTreeMap<String, HostReachability>,
     pub now_override: Option<u64>,
+    /// When the open picker re-reads the Troupe Connect fleet next (app clock).
+    pub fleet_refresh_at: Option<f64>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) removal_inbox:
         std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<Result<String, String>>>>,
@@ -131,6 +166,7 @@ impl Default for HostSwitcherUi {
             offline_reconnecting: false,
             host_statuses: BTreeMap::new(),
             now_override: None,
+            fleet_refresh_at: None,
             #[cfg(target_arch = "wasm32")]
             removal_inbox: std::rc::Rc::new(std::cell::RefCell::new(
                 std::collections::VecDeque::new(),
@@ -151,7 +187,7 @@ impl Default for HostSwitcherUi {
     }
 }
 
-fn current_origin_label(server: &str) -> String {
+pub(crate) fn current_origin_label(server: &str) -> String {
     if let Ok(parsed) = url::Url::parse(server)
         && let Some(host) = parsed.host_str()
     {
@@ -195,6 +231,10 @@ impl State {
                 }
             };
         }
+        // Troupe Connect knows whether the account's computers are online.
+        if let Some(fleet) = self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == host_id) {
+            return if fleet.online { HostReachability::Online } else { HostReachability::Offline };
+        }
         HostReachability::Unknown
     }
 
@@ -212,62 +252,6 @@ impl State {
             return None;
         }
         self.troupe_connect.model.host_status.as_ref().map(|h| h.host_id.clone())
-    }
-
-    /// Visible and archived host rows matching React's `HostSwitcher`:
-    /// desktop lists `"This computer"` first above saved remote hosts. A saved copy of this
-    /// computer's own Connect record is left out: it would list this PC twice and route it to
-    /// itself through the relay (#2840).
-    #[must_use]
-    pub fn host_switcher_display_hosts(&self) -> (Vec<DisplayHost>, Vec<DisplayHost>) {
-        let mut visible = Vec::new();
-        let mut archived = Vec::new();
-        let desktop = self.host_switcher.is_desktop;
-        let active_id = self.host_switcher.active_host_id.as_str();
-
-        if desktop {
-            visible.push(DisplayHost {
-                id: LOCAL_HOST_ID.to_owned(),
-                display_name: LOCAL_HOST_LABEL.to_owned(),
-                is_local: true,
-                archived: false,
-                last_seen_at: None,
-                status: self.resolve_host_reachability(LOCAL_HOST_ID, true),
-            });
-        }
-
-        let this_host_id = self.this_desktop_host_id();
-        for host in self.remote_hosts.hosts() {
-            if this_host_id.as_deref() == Some(host.id.as_str()) {
-                continue;
-            }
-            let item = DisplayHost {
-                id: host.id.clone(),
-                display_name: host.display_name.clone(),
-                is_local: false,
-                archived: host.archived,
-                last_seen_at: saved_host_last_seen_at(&host),
-                status: self.resolve_host_reachability(&host.id, false),
-            };
-            if host.archived {
-                archived.push(item);
-            } else {
-                visible.push(item);
-            }
-        }
-
-        if !desktop && visible.is_empty() && active_id == LOCAL_HOST_ID {
-            visible.push(DisplayHost {
-                id: LOCAL_HOST_ID.to_owned(),
-                display_name: current_origin_label(&self.server),
-                is_local: true,
-                archived: false,
-                last_seen_at: None,
-                status: self.resolve_host_reachability(LOCAL_HOST_ID, false),
-            });
-        }
-
-        (visible, archived)
     }
 
     #[must_use]
@@ -347,9 +331,11 @@ impl State {
         }
         self.host_switcher.anchor = anchor.to_owned();
         self.overlays.open(KEY);
+        self.host_switcher_opened();
     }
 
     pub(crate) fn host_switcher_closed(&mut self) {
+        self.host_switcher.fleet_refresh_at = None;
         self.host_switcher.renaming_id = None;
         self.host_switcher.rename_error = None;
         self.host_switcher.action_error = None;

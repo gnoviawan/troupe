@@ -7,7 +7,8 @@
 //! `src/shared/remote-access/status-vectors.json`, which the TS tests read too.
 //!
 //! Placeholders are `{name}`, `{login}`, `{url}`, `{lanUrl}`, `{n}`, `{max}`, `{device}`,
-//! `{code}`, `{platform}`, `{rel}`, `{server}` and `{hostId}`; fill them with [`fill`].
+//! `{code}`, `{platform}`, `{rel}`, `{server}`, `{hostId}` and `{app}` (the Troupe Connect app
+//! address without its scheme); fill them with [`fill`].
 
 /// The page id (`REMOTE_ACCESS_PAGE_ID`).
 pub const PAGE: &str = "remote-access";
@@ -184,6 +185,38 @@ pub const REMOTE_ACCESS_COPY: &[(&str, &str)] = &[
     ("advanced.save", "Save"),
     ("about.whoCanConnect", "Who can connect"),
     ("about.whoCanConnect.description", "Devices and access are in Remote access."),
+    ("setup.stepLine", "Step {n} of 3"),
+    ("setup.notNow", "Not now"),
+    ("setup.signIn.title", "Open {name} from anywhere"),
+    ("setup.signIn.body", "Sign in with GitHub to reach this computer from your phone or another computer. Traffic between them is end-to-end encrypted."),
+    ("setup.signIn.action", "Sign in with GitHub"),
+    ("setup.signIn.ownServer", "I run my own Troupe Connect server"),
+    ("setup.signIn.linking", "Linking {name}…"),
+    ("setup.signIn.linkError", "Couldn't link {name}. Try again."),
+    ("setup.signIn.limit", "Disconnect one to link {name}, or upgrade to Pro."),
+    ("setup.signIn.disconnect", "Disconnect"),
+    ("setup.access.title", "What can your devices do?"),
+    ("setup.access.name", "Computer name"),
+    ("setup.access.changes.description", "Prompt agents, run commands and edit files. You approve each new device once."),
+    ("setup.access.viewOnly.description", "Watch chats and terminals, and browse files."),
+    ("setup.access.continue", "Continue"),
+    ("setup.open.title", "Open {name} on your phone"),
+    ("setup.open.step1", "Scan the code, or go to {app}."),
+    ("setup.open.step2", "Sign in as @{login}."),
+    ("setup.open.step3", "Tap {name}."),
+    ("setup.open.waiting", "Waiting for a device…"),
+    ("setup.open.connecting", "The code shows once Troupe Connect reaches this computer."),
+    ("setup.open.connected", "{device} connected"),
+    ("setup.open.approve", "Does {device} show {code}?"),
+    ("setup.open.later", "I'll do this later"),
+    ("popover.writes.description", "Applies right away."),
+    ("popover.settings", "Remote access settings"),
+    ("firstRun.phone.title", "Open Troupe from your phone"),
+    ("firstRun.phone.body", "Takes a minute. You can do it later in Settings."),
+    ("firstRun.phone.setUp", "Set up"),
+    ("firstRun.phone.notNow", "Not now"),
+    ("picker.title", "Computers"),
+    ("picker.thisWindow", "This window"),
 ];
 
 /// The string for `key`. Panics on an unknown key: a typo is a bug, caught by any test that

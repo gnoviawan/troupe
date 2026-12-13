@@ -184,6 +184,7 @@ mod file_link;
 #[cfg(test)]
 mod file_link_tests;
 mod host_switcher;
+mod host_switcher_picker;
 #[cfg(test)]
 mod host_switcher_tests;
 mod host_switcher_view;
@@ -375,6 +376,10 @@ mod settings_mcp;
 mod settings_mcp_dialog;
 mod settings_mcp_json;
 mod settings_pages;
+mod remote_access_setup;
+#[cfg(test)]
+mod remote_access_setup_tests;
+mod remote_access_setup_view;
 mod settings_remote_access;
 mod settings_remote_access_connection_view;
 mod settings_remote_access_devices_view;
@@ -618,6 +623,8 @@ pub struct State {
     pub troupe_connect: settings_troupe_connect::TroupeConnectUi,
     /// Settings → Remote access: the Add a device sheet, the Change pulse and the refresh clock.
     pub remote_access: settings_remote_access::RemoteAccessUi,
+    /// "Set up remote access", the guided flow (#2840 spec section 3).
+    pub remote_access_setup: remote_access_setup::SetupUi,
     /// Settings → Troupe MCP: the host's status, its refresh and the copy labels.
     pub troupe_mcp: settings_troupe_mcp::TroupeMcpUi,
     /// The browser-auth paste-back and device-code prompts.
@@ -777,6 +784,7 @@ impl Default for State {
             comu_perms: settings_comu::PermissionsUi::default(),
             troupe_connect: settings_troupe_connect::TroupeConnectUi::default(),
             remote_access: settings_remote_access::RemoteAccessUi::default(),
+            remote_access_setup: remote_access_setup::SetupUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             sync: sync::Sync::default(),
@@ -947,6 +955,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.waker = Some(wake.clone());
     let launch_hash = LAUNCH.get().map_or("", |l| l.hash.as_str());
     let cleaned_hash = state.troupe_connect_boot(launch_hash);
+    // First run's `#setup=remote-access` landing opens "Set up remote access" once live.
+    let cleaned_hash = state.remote_access_setup_boot(&cleaned_hash);
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&cleaned_hash);
         state.push_start(&launch.search);

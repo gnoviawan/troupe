@@ -129,15 +129,15 @@ fn two_hosts_render_with_active_marked_and_statuses() {
     tap(&mut rt, TRIGGER_KEY);
 
     let painted = texts(&rt);
-    assert!(painted.iter().any(|t| t == "Hosts"));
+    assert!(painted.iter().any(|t| t == "Computers"));
     assert!(painted.iter().any(|t| t == "Home Studio"));
     assert!(painted.iter().any(|t| t == "Cloud Box"));
-    assert!(painted.iter().any(|t| t == "Active"));
+    // #2840 spec 6: the picked row is neutral, with no "Active" tag.
+    assert!(!painted.iter().any(|t| t == "Active"));
     assert!(painted.iter().any(|t| t == "Online"));
     assert!(painted.iter().any(|t| t == "Last seen 5m"));
     assert!(painted.iter().any(|t| t == "Add host"));
-    assert!(present(&rt, "host-active-host-alpha"));
-    assert!(!present(&rt, "host-active-host-beta"));
+    assert!(painted.iter().any(|t| t == "Remote access settings"));
     assert!(!present(&rt, "host-row-local"), "web hides desktop local row when saved hosts exist");
 }
 
@@ -150,7 +150,6 @@ fn desktop_shows_this_computer_first_above_saved_hosts() {
 
     let painted = texts(&rt);
     assert!(painted.iter().any(|t| t == LOCAL_HOST_LABEL));
-    assert!(present(&rt, "host-active-local"));
     assert!(present(&rt, "host-row-local"));
     assert!(present(&rt, "host-row-host-alpha"));
     assert!(present(&rt, "host-row-host-beta"));
@@ -158,12 +157,13 @@ fn desktop_shows_this_computer_first_above_saved_hosts() {
     let local_y = rect_y(&rt, "host-row-local");
     let alpha_y = rect_y(&rt, "host-row-host-alpha");
     let beta_y = rect_y(&rt, "host-row-host-beta");
-    assert!(local_y < alpha_y, "This computer must render before Home Studio");
-    assert!(alpha_y < beta_y, "Home Studio must render before Cloud Box");
+    // #2840 spec 6: this computer, then A–Z within the same status.
+    assert!(local_y < beta_y, "This computer must render before Cloud Box");
+    assert!(beta_y < alpha_y, "Cloud Box must render before Home Studio");
 
     let (visible, _) = rt.state.host_switcher_display_hosts();
     let names: Vec<&str> = visible.iter().map(|h| h.display_name.as_str()).collect();
-    assert_eq!(names, vec!["This computer", "Home Studio", "Cloud Box"]);
+    assert_eq!(names, vec!["This computer", "Cloud Box", "Home Studio"]);
 }
 
 /// #2840: this PC's own Connect record saved as a remote host is not listed a second time.
@@ -177,8 +177,14 @@ fn desktop_lists_this_computer_once_even_when_saved_as_a_remote_host() {
     let ids: Vec<&str> = visible.iter().chain(archived.iter()).map(|h| h.id.as_str()).collect();
     assert_eq!(ids, vec![LOCAL_HOST_ID, "host-beta"]);
 
-    // A browser has no "This computer" row, so it keeps every saved host.
+    // A browser on the host serving the page lists it once, as "This window".
     s.host_switcher.is_desktop = false;
+    let (visible, _) = s.host_switcher_display_hosts();
+    let ids: Vec<&str> = visible.iter().map(|h| h.id.as_str()).collect();
+    assert_eq!(ids, vec![LOCAL_HOST_ID, "host-beta"]);
+    assert_eq!(visible[0].tag, Some(crate::host_switcher::HostTag::ThisWindow));
+    // On another computer the browser keeps every saved host.
+    s.host_switcher.active_host_id = "host-beta".into();
     let (visible, _) = s.host_switcher_display_hosts();
     assert!(visible.iter().any(|h| h.id == "host-alpha"));
 }
@@ -989,4 +995,79 @@ fn archive_error_renders_above_the_host_list_and_clears_when_an_archive_starts()
 
     crate::remote_hosts::store::override_file(None);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// #2840 spec 6: this computer once under its one name with a tag and a lock, then online A–Z,
+/// then offline A–Z, with the status words of the shared vocabulary.
+#[test]
+fn picker_rows_use_the_one_name_tag_order_and_status_words() {
+    use crate::host_switcher::HostTag;
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
+    status.display_name = "HOME".into();
+    status.e2ee_only = true;
+    s.troupe_connect.model.host_status = Some(status);
+    let mut alpha = crate::settings_troupe_connect_tests::fleet_host("host-alpha");
+    alpha.online = false;
+    alpha.last_seen_at_ms = NOW - 60_000;
+    let mut beta = crate::settings_troupe_connect_tests::fleet_host("host-beta");
+    beta.e2ee_only = true;
+    s.troupe_connect.model.fleet_hosts = vec![alpha, beta];
+
+    let (visible, _) = s.host_switcher_display_hosts();
+    let rows: Vec<(&str, Option<HostTag>, bool)> = visible.iter().map(|h| (h.display_name.as_str(), h.tag, h.e2ee_only)).collect();
+    assert_eq!(
+        rows,
+        vec![("HOME", Some(HostTag::ThisComputer), true), ("Cloud Box", None, true), ("Home Studio", None, false)],
+        "the local row, then online, then offline"
+    );
+    assert_eq!(visible[1].status, HostReachability::Online);
+    assert_eq!(visible[2].status, HostReachability::Offline);
+    assert_eq!(visible[2].status.status_label(visible[2].last_seen_at, NOW), "Offline · Last seen 1m", "the fleet's newer last seen wins");
+    assert_eq!(HostReachability::Reconnecting.status_label(None, NOW), "Connecting");
+    assert_eq!(HostReachability::Unknown.status_label(None, NOW), "Saved");
+
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    let painted = texts(&rt);
+    assert!(painted.iter().any(|t| t == "HOME"));
+    assert!(painted.iter().any(|t| t == "This computer"), "the tag");
+    assert!(present(&rt, "host-tag-local"));
+    assert!(present(&rt, "host-lock-local"));
+    assert!(present(&rt, "host-lock-host-beta"));
+    assert!(!present(&rt, "host-lock-host-alpha"));
+    assert!(painted.iter().any(|t| t == "Offline · Last seen 1m"));
+}
+
+/// #2840 D11: a saved copy of this computer is deleted from saved hosts when the picker opens.
+#[test]
+fn opening_the_picker_deletes_a_saved_copy_of_this_computer() {
+    let root = std::env::temp_dir().join(format!("troupe-2840-drop-self-{}", std::process::id()));
+    crate::remote_hosts::store::override_file(Some(root.join("remote").join("client.json")));
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
+    status.host_id = "host-alpha".into();
+    s.troupe_connect.model.host_status = Some(status);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+
+    tap(&mut rt, TRIGGER_KEY);
+    let ids: Vec<String> = rt.state.remote_hosts.hosts().into_iter().map(|h| h.id).collect();
+    assert_eq!(ids, vec!["host-beta".to_owned()]);
+    let saved: Vec<String> = crate::remote_hosts::load().hosts().into_iter().map(|h| h.id).collect();
+    assert_eq!(saved, vec!["host-beta".to_owned()], "the deletion is saved");
+    assert!(rt.state.host_switcher.fleet_refresh_at.is_some(), "the open picker reads the fleet on its clock");
+
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn remote_access_settings_row_opens_the_page() {
+    let (s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    tap(&mut rt, TRIGGER_KEY);
+    tap(&mut rt, "host-remote-access-settings");
+    assert!(!rt.state.overlays.is_open(crate::host_switcher::KEY));
+    assert!(rt.state.overlays.is_open(crate::settings_view::APP));
+    assert_eq!(rt.state.settings_ui.page, Some(crate::settings_remote_access::PAGE));
 }

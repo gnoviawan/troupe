@@ -110,6 +110,11 @@ impl State {
                 next.push(until);
             }
         }
+        let (setup_changed, setup_next) = self.remote_access_setup_tick(now);
+        changed |= setup_changed;
+        next.extend(setup_next);
+        // The open host picker's 30 s fleet read (its words come from the same vocabulary).
+        next.extend(self.host_switcher_fleet_tick(now));
         if self.remote_access_open() {
             if now >= self.remote_access.next_refresh {
                 self.remote_access_refresh();
@@ -150,16 +155,9 @@ impl State {
         self.remote_access.pulse.is_some_and(|(k, until)| k == key && until > self.now)
     }
 
-    /// The status card's "Set up remote access". The guided flow (N2) is not built yet, so
-    /// the card does its first step directly: sign in, then link this computer.
+    /// The status card's "Set up remote access" opens the guided flow (spec 3.1).
     pub(crate) fn remote_access_set_up(&mut self) {
-        if self.troupe_connect.model.session.is_none() {
-            log::info!("[remote-access] set up: signing in");
-            self.troupe_connect_sign_in_oauth();
-        } else {
-            log::info!("[remote-access] set up: linking this computer");
-            self.troupe_connect_link();
-        }
+        self.remote_access_setup_open(crate::remote_access_setup::Source::StatusCard, None);
     }
 
     /// Account's Cancel while the browser sign-in is out.
@@ -209,16 +207,18 @@ impl State {
     /// once this computer is linked.
     pub(crate) fn remote_access_host_link(&self) -> Option<String> {
         let status = self.troupe_connect.model.host_status.as_ref().filter(|s| s.linked)?;
-        // The Connect server's advertised web app origin, else the hosted one (React `appUrl`).
-        let app = self
-            .troupe_connect
+        Some(format!("{}/c/{}", self.remote_access_app_url(), status.host_id))
+    }
+
+    /// The Connect server's advertised web app origin, else the hosted one (React `appUrl`).
+    pub(crate) fn remote_access_app_url(&self) -> &str {
+        self.troupe_connect
             .model
             .meta
             .as_ref()
             .map(|meta| meta.app_public_url.trim_end_matches('/'))
             .filter(|url| !url.is_empty())
-            .unwrap_or(DEFAULT_APP_URL);
-        Some(format!("{app}/c/{}", status.host_id))
+            .unwrap_or(DEFAULT_APP_URL)
     }
 
     /// The sheet's Copy: the host link on the clipboard.
@@ -332,16 +332,22 @@ impl State {
             signed_in: m.session.is_some(),
             linked: status.is_some_and(|s| s.linked),
             relay_connected: status.is_some_and(|s| s.relay_connected),
-            // A quota error, else (React) a signed-in, unlinked account already at its limit.
-            limit: m.quota_exceeded.as_ref().map(|q| (q.active_hosts, q.max_hosts)).or_else(|| {
-                let linked = status.is_some_and(|s| s.linked);
-                m.entitlement
-                    .as_ref()
-                    .filter(|e| m.session.is_some() && !linked && e.active_hosts >= e.max_hosts)
-                    .map(|e| (e.active_hosts, e.max_hosts))
-            }),
+            limit: self.remote_access_limit(),
             writes: self.troupe_connect.notice_host_writes == Some(true),
             web_url,
+        })
+    }
+
+    /// The account is at its computer limit and this computer isn't linked: a quota error,
+    /// else (React) a signed-in, unlinked account already at its limit. `(n, max)`.
+    pub(crate) fn remote_access_limit(&self) -> Option<(u32, u32)> {
+        let m = &self.troupe_connect.model;
+        m.quota_exceeded.as_ref().map(|q| (q.active_hosts, q.max_hosts)).or_else(|| {
+            let linked = m.host_status.as_ref().is_some_and(|s| s.linked);
+            m.entitlement
+                .as_ref()
+                .filter(|e| m.session.is_some() && !linked && e.active_hosts >= e.max_hosts)
+                .map(|e| (e.active_hosts, e.max_hosts))
         })
     }
 

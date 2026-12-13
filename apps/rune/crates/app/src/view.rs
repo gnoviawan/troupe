@@ -229,6 +229,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::automations_view::dialogs(s, t, layer);
     crate::automation_editor_view::dialogs(s, t, layer);
     crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
+    // "Set up remote access" draws over Settings, where its status card opens it.
+    crate::remote_access_setup_view::dialog(s, t, phone, layer);
     // Above Project settings: a folder change saved there can come back busy.
     crate::project_busy::layer(s, t, layer);
     crate::new_project_view::build_picker(s, t, phone, window.1, layer);
