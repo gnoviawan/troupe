@@ -13,9 +13,9 @@ fn project(id: &str, path: &str) -> Project {
 }
 
 fn activate(s: &mut State, id: &str, path: &str) {
-    s.projects.store.projects.retain(|p| p.id != id);
-    s.projects.store.projects.push(project(id, path));
-    s.projects.store.active_project_id = id.into();
+    s.session.projects.store.projects.retain(|p| p.id != id);
+    s.session.projects.store.projects.push(project(id, path));
+    s.session.projects.store.active_project_id = id.into();
 }
 
 fn file(path: &str, dir: bool) -> Entry {
@@ -29,25 +29,25 @@ fn file(path: &str, dir: bool) -> Entry {
 
 /// Root `/w/alpha` with `src/` open.
 fn tree(s: &mut State) {
-    s.explorer.step(Tree::Root(Some("/w/alpha".into())));
-    s.explorer.step(Tree::Listed {
+    s.session.explorer.step(Tree::Root(Some("/w/alpha".into())));
+    s.session.explorer.step(Tree::Listed {
         dir: "/w/alpha".into(),
         result: Ok(vec![
             file("/w/alpha/src", true),
             file("/w/alpha/a.rs", false),
         ]),
     });
-    s.explorer.step(Tree::Press("/w/alpha/src".into()));
-    s.explorer.step(Tree::Listed {
+    s.session.explorer.step(Tree::Press("/w/alpha/src".into()));
+    s.session.explorer.step(Tree::Listed {
         dir: "/w/alpha/src".into(),
         result: Ok(vec![file("/w/alpha/src/b.rs", false)]),
     });
-    s.explorer.effects.clear();
+    s.session.explorer.effects.clear();
 }
 
 fn open_clean(s: &mut State, path: &str, text: &str, modified_at: f64) {
-    s.editors.open(path, None);
-    s.editors.step(Event::Loaded {
+    s.session.editors.open(path, None);
+    s.session.editors.step(Event::Loaded {
         path: path.into(),
         result: Ok(Read {
             content: text.into(),
@@ -55,7 +55,7 @@ fn open_clean(s: &mut State, path: &str, text: &str, modified_at: f64) {
             content_hash: None,
         }),
     });
-    s.editors.effects.clear();
+    s.session.editors.effects.clear();
 }
 
 fn delta(paths: &[&str]) -> Output {
@@ -67,7 +67,7 @@ fn delta(paths: &[&str]) -> Output {
 }
 
 fn watches(s: &State) -> Vec<(&WsWatchName, &str)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -96,13 +96,13 @@ fn the_active_project_is_watched_and_a_switch_moves_the_watch() {
     activate(&mut s, "p-b", "/w/beta");
     s.sync_fs_watch();
     assert!(watches(&s).contains(&(&WsWatchName::Fs, "p-a")));
-    assert!(s.sync.sent.iter().any(
+    assert!(s.session.sync.sent.iter().any(
         |c| matches!(c, Command::Unwatch { watch: WsWatchName::Fs, scope } if scope == "p-a")
     ));
     assert_eq!(watches(&s).last().copied(), Some((&WsWatchName::Fs, "p-b")));
-    s.projects.store.active_project_id.clear();
+    s.session.projects.store.active_project_id.clear();
     s.sync_fs_watch();
-    assert!(s.sync.sent.iter().any(
+    assert!(s.session.sync.sent.iter().any(
         |c| matches!(c, Command::Unwatch { watch: WsWatchName::Fs, scope } if scope == "p-b")
     ));
 }
@@ -116,32 +116,32 @@ fn a_change_in_an_open_folder_relists_that_folder_after_300ms_and_git_after_1s()
     s.now = 10.0;
     s.apply(delta(&["/w/alpha/src/b.rs", "/tmp/other.txt"]));
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha/src"),
+        s.session.explorer.tree.listings.get("/w/alpha/src"),
         Some(Listing::Ready(_))
     ));
     assert_eq!(s.sync_fs_watch(), Some(10.3));
-    assert!(s.git.unsent.is_empty(), "git waits out its own debounce");
+    assert!(s.session.git.unsent.is_empty(), "git waits out its own debounce");
     s.now = 10.3;
     s.sync_fs_watch();
     assert!(
         matches!(
-            s.explorer.tree.listings.get("/w/alpha/src"),
+            s.session.explorer.tree.listings.get("/w/alpha/src"),
             Some(Listing::Ready(entries)) if entries.len() == 1
         ),
         "the open folder re-lists; the read fails and keeps the entries it had"
     );
     assert!(
         matches!(
-            s.explorer.tree.listings.get("/w/alpha"),
+            s.session.explorer.tree.listings.get("/w/alpha"),
             Some(Listing::Ready(_))
         ),
         "the root was not the changed folder"
     );
-    assert!(s.git.unsent.is_empty());
+    assert!(s.session.git.unsent.is_empty());
     s.now = 11.0;
     s.sync_fs_watch();
     let paths: Vec<&str> = s
-        .git
+        .session.git
         .unsent
         .iter()
         .map(|(_, req)| req.path.as_str())
@@ -154,21 +154,21 @@ fn a_collapsed_folder_is_not_relisted() {
     let mut s = State::default();
     activate(&mut s, "p-a", "/w/alpha");
     s.sync_fs_watch();
-    s.explorer.step(Tree::Root(Some("/w/alpha".into())));
-    s.explorer.step(Tree::Listed {
+    s.session.explorer.step(Tree::Root(Some("/w/alpha".into())));
+    s.session.explorer.step(Tree::Listed {
         dir: "/w/alpha".into(),
         result: Ok(vec![file("/w/alpha/src", true)]),
     });
-    s.explorer.effects.clear();
+    s.session.explorer.effects.clear();
     s.now = 10.0;
     s.apply(delta(&["/w/alpha/src/b.rs"]));
     s.now = 11.0;
     s.sync_fs_watch();
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha"),
+        s.session.explorer.tree.listings.get("/w/alpha"),
         Some(Listing::Ready(_))
     ));
-    assert!(s.explorer.tree.listings.get("/w/alpha/src").is_none());
+    assert!(s.session.explorer.tree.listings.get("/w/alpha/src").is_none());
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
     tree(&mut s);
     open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
     open_clean(&mut s, "/w/alpha/src/b.rs", "disk", 1.0);
-    s.editors.key(
+    s.session.editors.key(
         "/w/alpha/src/b.rs",
         &KeyEvent {
             key: Key::Text("x".into()),
@@ -188,10 +188,10 @@ fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
     );
     s.now = 20.0;
     s.apply(delta(&["/w/alpha/a.rs", "/w/alpha/src/b.rs"]));
-    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs".to_owned()]);
-    assert_eq!(s.editors.docs.docs["/w/alpha/a.rs"].editor.text(), "disk");
+    assert_eq!(s.session.fs_watch.reads, ["/w/alpha/a.rs".to_owned()]);
+    assert_eq!(s.session.editors.docs.docs["/w/alpha/a.rs"].editor.text(), "disk");
     assert!(matches!(
-        s.editors.docs.docs["/w/alpha/a.rs"].load,
+        s.session.editors.docs.docs["/w/alpha/a.rs"].load,
         model::editor::Load::Ready
     ));
     let toast = s
@@ -206,13 +206,13 @@ fn a_clean_editor_reloads_and_a_dirty_one_toasts_reload() {
     );
     let id = toast.id;
     assert_eq!(
-        s.editors.docs.docs["/w/alpha/src/b.rs"].editor.text(),
+        s.session.editors.docs.docs["/w/alpha/src/b.rs"].editor.text(),
         "xdisk"
     );
     s.fs_watch_action(id);
     assert!(s.toasts.visible().iter().all(|t| t.id != id));
     assert!(matches!(
-        s.editors.docs.docs["/w/alpha/src/b.rs"].load,
+        s.session.editors.docs.docs["/w/alpha/src/b.rs"].load,
         model::editor::Load::Unavailable(_)
     ));
 }
@@ -223,7 +223,7 @@ fn a_closed_reload_toast_does_not_block_the_next_change() {
     activate(&mut s, "p-a", "/w/alpha");
     s.sync_fs_watch();
     open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
-    s.editors.key(
+    s.session.editors.key(
         "/w/alpha/a.rs",
         &KeyEvent {
             key: Key::Text("x".into()),
@@ -249,7 +249,7 @@ fn our_own_save_and_a_just_written_text_file_do_not_reload() {
     s.now = 5.0;
     s.note_self_save("/w/alpha/a.rs");
     s.apply(delta(&["/w/alpha/a.rs"]));
-    assert!(s.fs_watch.reads.is_empty());
+    assert!(s.session.fs_watch.reads.is_empty());
     assert!(s.toasts.visible().is_empty());
 
     let mut s = State::default();
@@ -264,7 +264,7 @@ fn our_own_save_and_a_just_written_text_file_do_not_reload() {
     s.now = 5.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
     assert!(
-        s.fs_watch.reads.is_empty(),
+        s.session.fs_watch.reads.is_empty(),
         "a text file modified in the last 2s stays"
     );
 }
@@ -285,7 +285,7 @@ fn a_later_state_lists_the_open_folders_again_without_closing_them() {
     s.now = 5.0;
     s.sync_fs_watch();
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha"),
+        s.session.explorer.tree.listings.get("/w/alpha"),
         Some(Listing::Ready(_))
     ));
     s.apply(state());
@@ -294,14 +294,14 @@ fn a_later_state_lists_the_open_folders_again_without_closing_them() {
     // The re-list's read fails (no host answers), and a refresh that fails keeps the folder
     // open on the entries it had, as React's `refreshDirectory` does.
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha"),
+        s.session.explorer.tree.listings.get("/w/alpha"),
         Some(Listing::Ready(entries)) if entries.len() == 2
     ));
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha/src"),
+        s.session.explorer.tree.listings.get("/w/alpha/src"),
         Some(Listing::Ready(entries)) if entries.len() == 1
     ));
-    assert!(s.explorer.tree.open.contains("/w/alpha/src"), "the folder stays open");
+    assert!(s.session.explorer.tree.open.contains("/w/alpha/src"), "the folder stays open");
 }
 
 #[test]
@@ -315,14 +315,14 @@ fn an_ended_watch_rearms_and_a_refusal_does_too() {
         scope: "p-a".into(),
         delta: json!({ "ended": true, "reason": "gone" }),
     });
-    assert!(s.sync.sent.iter().any(
+    assert!(s.session.sync.sent.iter().any(
         |c| matches!(c, Command::Unwatch { watch: WsWatchName::Fs, scope } if scope == "p-a")
     ));
     assert_eq!(s.sync_fs_watch(), Some(3.0));
     s.now = 3.0;
     s.sync_fs_watch();
     let armed = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a"))
@@ -339,7 +339,7 @@ fn an_ended_watch_rearms_and_a_refusal_does_too() {
         },
     });
     assert!(
-        s.sync
+        s.session.sync
             .sent
             .iter()
             .filter(|c| matches!(
@@ -373,7 +373,7 @@ fn a_watch_that_keeps_ending_stops_after_three_rearms() {
     }
     s.apply(ended());
     let count = |s: &State| {
-        s.sync.sent.iter().filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a")).count()
+        s.session.sync.sent.iter().filter(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-a")).count()
     };
     let stopped = count(&s);
     assert_eq!(stopped, 4, "the first watch plus three re-arms");
@@ -383,7 +383,7 @@ fn a_watch_that_keeps_ending_stops_after_three_rearms() {
     assert_eq!(count(&s), stopped, "giving up stays given up");
     activate(&mut s, "p-b", "/w/beta");
     s.sync_fs_watch();
-    assert!(s.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-b")));
+    assert!(s.session.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Fs, scope } if scope == "p-b")));
 }
 
 #[test]
@@ -399,15 +399,15 @@ fn a_backslash_path_matches_the_open_folder_and_the_editor() {
         scope: "p-a".into(),
         delta: json!({ "root": "\\w\\alpha", "paths": ["\\w\\alpha\\src\\b.rs", "\\w\\alpha\\a.rs"] }),
     });
-    assert_eq!(s.fs_watch.reads, vec!["/w/alpha/a.rs".to_owned()]);
+    assert_eq!(s.session.fs_watch.reads, vec!["/w/alpha/a.rs".to_owned()]);
     s.now = 8.3;
     s.sync_fs_watch();
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha/src"),
+        s.session.explorer.tree.listings.get("/w/alpha/src"),
         Some(Listing::Ready(entries)) if entries.len() == 1
     ));
     assert!(
-        matches!(s.explorer.tree.listings.get("/w/alpha"), Some(Listing::Ready(entries)) if entries.len() == 2),
+        matches!(s.session.explorer.tree.listings.get("/w/alpha"), Some(Listing::Ready(entries)) if entries.len() == 2),
         "a.rs sits in the root: both re-list, and a failed read keeps what they had"
     );
 }
@@ -427,12 +427,12 @@ fn a_delta_for_another_project_is_ignored() {
     });
     s.now = 20.0;
     s.sync_fs_watch();
-    assert!(s.fs_watch.reads.is_empty());
+    assert!(s.session.fs_watch.reads.is_empty());
     assert!(matches!(
-        s.explorer.tree.listings.get("/w/alpha"),
+        s.session.explorer.tree.listings.get("/w/alpha"),
         Some(Listing::Ready(_))
     ));
-    assert!(s.git.unsent.is_empty());
+    assert!(s.session.git.unsent.is_empty());
 }
 
 #[test]
@@ -441,7 +441,7 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
     activate(&mut s, "p-a", "/w/alpha");
     s.sync_fs_watch();
     open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
-    s.editors.key(
+    s.session.editors.key(
         "/w/alpha/a.rs",
         &KeyEvent {
             key: Key::Text("x".into()),
@@ -451,7 +451,7 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
     s.now = 20.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
     read_at_its_hash(&mut s, "/w/alpha/a.rs");
-    s.editors.save("/w/alpha/a.rs");
+    s.session.editors.save("/w/alpha/a.rs");
     s.run_editor_effects();
     s.editor_fetched(
         crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
@@ -473,15 +473,15 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
     // Overwrite writes the buffer with no precondition.
     s.fs_watch_cancel(id);
     assert!(s.toasts.visible().iter().all(|t| t.id != id));
-    let doc = &s.editors.docs.docs["/w/alpha/a.rs"];
+    let doc = &s.session.editors.docs.docs["/w/alpha/a.rs"];
     assert_eq!((doc.saving.as_deref(), doc.external_conflict), (Some("xdisk"), false));
     assert_eq!(
-        s.editor_host.writes.iter().map(|(_, content, expected)| (content.as_str(), expected.is_some())).collect::<Vec<_>>(),
+        s.session.editor_host.writes.iter().map(|(_, content, expected)| (content.as_str(), expected.is_some())).collect::<Vec<_>>(),
         [("xdisk", true), ("xdisk", false)],
         "the save carried the hash it was read at; Overwrite carries none"
     );
     s.editor_fetched(crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() }, Ok(serde_json::Value::Null));
-    assert!(!s.editors.docs.docs["/w/alpha/a.rs"].is_dirty());
+    assert!(!s.session.editors.docs.docs["/w/alpha/a.rs"].is_dirty());
     assert!(!s.toasts.visible().iter().any(|t| t.title == "a.rs saved"), "React's Overwrite toasts nothing");
 }
 
@@ -489,14 +489,14 @@ fn a_refused_save_replaces_the_reload_toast_with_one_offering_overwrite_and_relo
 fn reload_on_a_refused_saves_notice_reads_the_disk_version() {
     let mut s = State::default();
     open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
-    s.editors.key(
+    s.session.editors.key(
         "/w/alpha/a.rs",
         &KeyEvent {
             key: Key::Text("x".into()),
             mods: Mods::default(),
         },
     );
-    s.editors.save("/w/alpha/a.rs");
+    s.session.editors.save("/w/alpha/a.rs");
     s.run_editor_effects();
     s.editor_fetched(
         crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
@@ -504,7 +504,7 @@ fn reload_on_a_refused_saves_notice_reads_the_disk_version() {
     );
     let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("notice").id;
     s.fs_watch_action(id);
-    let doc = &s.editors.docs.docs["/w/alpha/a.rs"];
+    let doc = &s.session.editors.docs.docs["/w/alpha/a.rs"];
     assert!(!doc.external_conflict);
     assert_ne!(doc.load, model::editor::Load::Ready, "the disk version is read again");
 }
@@ -516,29 +516,29 @@ fn a_change_during_a_git_write_refreshes_git_once_the_write_settles() {
     s.sync_fs_watch();
     tree(&mut s);
     s.now = 10.0;
-    s.git.mutating = true;
+    s.session.git.mutating = true;
     s.apply(delta(&["/w/alpha/src/b.rs"]));
     s.now = 11.0;
     s.sync_fs_watch();
-    assert!(s.git.unsent.is_empty(), "no read races the write for the index lock");
-    s.git.mutating = false;
+    assert!(s.session.git.unsent.is_empty(), "no read races the write for the index lock");
+    s.session.git.mutating = false;
     s.sync_fs_watch();
-    let paths: Vec<&str> = s.git.unsent.iter().map(|(_, req)| req.path.as_str()).collect();
+    let paths: Vec<&str> = s.session.git.unsent.iter().map(|(_, req)| req.path.as_str()).collect();
     assert_eq!(paths, vec!["/git/status"], "{paths:?}");
 }
 
 /// `path` as read with the host's hash of "disk", so a save carries it as its precondition.
 fn read_at_its_hash(s: &mut State, path: &str) {
-    s.editors.docs.docs.get_mut(path).expect("open").hash = Some(model::editor::sha256_hex("disk"));
+    s.session.editors.docs.docs.get_mut(path).expect("open").hash = Some(model::editor::sha256_hex("disk"));
 }
 
 #[test]
 fn the_overwrite_button_on_the_refused_saves_toast_overwrites() {
     let mut s = crate::tests::loaded();
     open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
-    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    s.session.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
     read_at_its_hash(&mut s, "/w/alpha/a.rs");
-    s.editors.save("/w/alpha/a.rs");
+    s.session.editors.save("/w/alpha/a.rs");
     s.run_editor_effects();
     s.editor_fetched(
         crate::host::Fetch::FileWrite { path: "/w/alpha/a.rs".into(), content: "xdisk".into() },
@@ -553,7 +553,7 @@ fn the_overwrite_button_on_the_refused_saves_toast_overwrites() {
     rt.pointer_up(x + w / 2.0, y + h / 2.0);
     rt.frame(0.05);
     rt.frame(0.1);
-    assert_eq!(rt.state.editor_host.writes.last().map(|(_, c, e)| (c.as_str(), e.clone())), Some(("xdisk", None)));
+    assert_eq!(rt.state.session.editor_host.writes.last().map(|(_, c, e)| (c.as_str(), e.clone())), Some(("xdisk", None)));
     assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "File changed externally"), "the notice closes");
 }
 
@@ -568,22 +568,22 @@ fn overwrite_on_a_clean_buffer_sends_nothing_so_a_change_right_after_reloads() {
     s.toast_save_conflict("/w/alpha/a.rs");
     let id = s.toasts.visible().iter().find(|t| t.title == "File changed externally").expect("notice").id;
     s.fs_watch_cancel(id);
-    assert!(s.editor_host.writes.is_empty(), "a clean buffer has nothing to write");
+    assert!(s.session.editor_host.writes.is_empty(), "a clean buffer has nothing to write");
 
     s.now = 21.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
-    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs".to_owned()], "no write was sent, so this change is not ours");
+    assert_eq!(s.session.fs_watch.reads, ["/w/alpha/a.rs".to_owned()], "no write was sent, so this change is not ours");
     s.editor_fetched(
         crate::host::Fetch::FileRefresh("/w/alpha/a.rs".into()),
         Ok(json!({ "content": "external", "contentHash": model::editor::sha256_hex("external") })),
     );
-    assert_eq!(s.editors.docs.docs["/w/alpha/a.rs"].editor.text(), "external");
+    assert_eq!(s.session.editors.docs.docs["/w/alpha/a.rs"].editor.text(), "external");
 
-    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
-    s.editors.save("/w/alpha/a.rs");
+    s.session.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    s.session.editors.save("/w/alpha/a.rs");
     s.run_editor_effects();
     assert_eq!(
-        s.editor_host.writes,
+        s.session.editor_host.writes,
         [("/w/alpha/a.rs".to_owned(), "xexternal".to_owned(), Some(model::editor::sha256_hex("external")))],
         "the next save keeps the external text and is checked against it"
     );
@@ -593,7 +593,7 @@ const CANVAS_DOC: &str = "/w/alpha/design.figcraft";
 
 /// Alpha's canvas mounted on `CANVAS_DOC` (mount 1), ready, holding an unsaved edit.
 fn ready_canvas(s: &mut State) {
-    let c = &mut s.canvases;
+    let c = &mut s.session.canvases;
     c.facts.in_process = true;
     c.open("p-a", CANVAS_DOC, false, 0.0);
     let _ = c.take_effects();
@@ -621,11 +621,11 @@ fn ready_canvas(s: &mut State) {
     );
     let _ = c.take_effects();
     assert!(matches!(c.session("p-a").unwrap().phase, ui::canvas::Phase::Ready { .. }));
-    s.canvas_host.posts.clear();
+    s.session.canvas_host.posts.clear();
 }
 
 fn disk_checks(s: &State) -> Vec<serde_json::Value> {
-    s.canvas_host
+    s.session.canvas_host
         .posts
         .iter()
         .filter(|(route, _)| *route == "/canvas/disk-changed")
@@ -696,7 +696,7 @@ fn a_changed_canvas_with_unsaved_edits_keeps_them_and_asks() {
         disk(),
         Ok(json!({ "kind": "conflict", "view": { "dirty": true, "contentVersion": "2", "savedVersion": "1", "saveError": null, "conflict": { "diskHash": "h", "version": "2" } } })),
     );
-    assert!(s.canvases.session("p-a").unwrap().conflict.is_some(), "the conflict bar shows");
+    assert!(s.session.canvases.session("p-a").unwrap().conflict.is_some(), "the conflict bar shows");
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert_eq!(titles, ["design.figcraft changed on disk"]);
 }
@@ -708,8 +708,8 @@ fn a_watcher_event_that_arrives_before_the_saves_reply_does_not_mark_it_ours_aga
     s.sync_fs_watch();
     open_clean(&mut s, "/w/alpha/a.rs", "disk", 1.0);
     s.now = 10.0;
-    s.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
-    s.editors.save("/w/alpha/a.rs");
+    s.session.editors.key("/w/alpha/a.rs", &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    s.session.editors.save("/w/alpha/a.rs");
     s.run_editor_effects();
 
     s.now = 10.5;
@@ -721,5 +721,5 @@ fn a_watcher_event_that_arrives_before_the_saves_reply_does_not_mark_it_ours_aga
 
     s.now = 11.0;
     s.apply(delta(&["/w/alpha/a.rs"]));
-    assert_eq!(s.fs_watch.reads, ["/w/alpha/a.rs"], "a real change after the reply is not swallowed");
+    assert_eq!(s.session.fs_watch.reads, ["/w/alpha/a.rs"], "a real change after the reply is not swallowed");
 }

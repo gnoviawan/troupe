@@ -131,7 +131,7 @@ fn app(reduced: bool) -> Runtime<State> {
     s.apply(Output::Reply { call: 8, result: Ok(None) });
     s.apply(Output::Reply { call: 9, result: Ok(None) });
     s.install_new_chat(CHAT, "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
     let mut slot = Some(s);
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = App::new(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));

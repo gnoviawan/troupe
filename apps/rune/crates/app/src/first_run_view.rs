@@ -648,7 +648,7 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
             )
     };
     // A project created from this step is the pick (`PickedProject`); Continue lands in it.
-    let picked = s.first_run.project.as_ref().and_then(|id| s.projects.store.projects.iter().find(|p| &p.id == id));
+    let picked = s.first_run.project.as_ref().and_then(|id| s.session.projects.store.projects.iter().find(|p| &p.id == id));
     let choices = match picked {
         Some(project) => row()
             .key("onboarding-picked")

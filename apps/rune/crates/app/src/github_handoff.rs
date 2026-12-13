@@ -107,11 +107,11 @@ pub struct LinkedChat {
 impl State {
     /// The project's links as this client holds them.
     pub(crate) fn github_links(&self, project: &str) -> &[ChatLink] {
-        self.github.handoff.links.get(project).map_or(&[], Vec::as_slice)
+        self.session.github.handoff.links.get(project).map_or(&[], Vec::as_slice)
     }
 
     fn chat_exists(&self, session_id: &str) -> bool {
-        self.chats.get(session_id).is_some() || self.chat.acp.sessions.contains_key(session_id)
+        self.session.chats.get(session_id).is_some() || self.session.chat.acp.sessions.contains_key(session_id)
     }
 
     /// `useGithubLinkedChats`: the chats started from `item_id`, newest first; chats that were
@@ -122,8 +122,8 @@ impl State {
             .filter(|l| self.chat_exists(&l.session_id))
             .map(|l| LinkedChat {
                 link: l.clone(),
-                title: self.chats.get(&l.session_id).map(|c| c.label().to_owned()).unwrap_or_default(),
-                running: ui::chat::turn_active(&self.chat.acp, &l.session_id),
+                title: self.session.chats.get(&l.session_id).map(|c| c.label().to_owned()).unwrap_or_default(),
+                running: ui::chat::turn_active(&self.session.chat.acp, &l.session_id),
             })
             .collect()
     }
@@ -131,16 +131,16 @@ impl State {
     /// Reads the project's links once (`hydrateGithubChatLinks`); a failed read is tried again
     /// on the next call.
     pub(crate) fn github_hydrate_links(&mut self, project: &str) {
-        if self.github.handoff.hydration.contains_key(project) {
+        if self.session.github.handoff.hydration.contains_key(project) {
             return;
         }
-        self.github.handoff.hydration.insert(project.to_owned(), Hydration::Reading);
+        self.session.github.handoff.hydration.insert(project.to_owned(), Hydration::Reading);
         let key = self.device_key(&links_key(project));
         self.call(troupe_protocol::ws::WsRequestType::StoreRead, json!({ "key": key }), crate::sync::Pending::GithubLinks(LinksCall::Read(project.to_owned())));
     }
 
     fn links_read(&self, project: &str) -> bool {
-        self.github.handoff.hydration.get(project) == Some(&Hydration::Read)
+        self.session.github.handoff.hydration.get(project) == Some(&Hydration::Read)
     }
 
     pub(crate) fn github_links_replied(&mut self, call: LinksCall, result: Result<Option<Value>, WsError>) {
@@ -148,12 +148,12 @@ impl State {
             LinksCall::Write(project) => {
                 match result {
                     Ok(_) => {
-                        self.github.handoff.rewritten.remove(&project);
+                        self.session.github.handoff.rewritten.remove(&project);
                         log::info!("[github] chat links saved");
                     }
                     // One more try with the list as it is now; a second failure is left to the
                     // next link change, which writes the whole list again.
-                    Err(e) if self.github.handoff.rewritten.insert(project.clone()) => {
+                    Err(e) if self.session.github.handoff.rewritten.insert(project.clone()) => {
                         log::warn!("[github] saving the chat links failed: {}; trying again", e.code);
                         self.github_write_links(&project);
                     }
@@ -173,16 +173,16 @@ impl State {
                 let merged = ho::merge_hydrated(persisted, &live);
                 log::info!("[github] {} chat links read", merged.len());
                 self.set_links(&project, merged);
-                self.github.handoff.hydration.insert(project.clone(), Hydration::Read);
+                self.session.github.handoff.hydration.insert(project.clone(), Hydration::Read);
             }
             Err(e) => {
                 log::warn!("[github] reading the chat links failed: {}", e.code);
-                self.github.handoff.hydration.remove(&project);
+                self.session.github.handoff.hydration.remove(&project);
             }
         }
-        let waiting = self.github.handoff.wait.clone().filter(|w| w.project == project && !w.base);
+        let waiting = self.session.github.handoff.wait.clone().filter(|w| w.project == project && !w.base);
         if let Some(w) = waiting {
-            self.github.handoff.wait = None;
+            self.session.github.handoff.wait = None;
             if self.links_read(&project) {
                 self.github_handoff_go(&w.project, &w.at, w.action, w.work);
             } else {
@@ -195,10 +195,10 @@ impl State {
     fn set_links(&mut self, project: &str, links: Vec<ChatLink>) {
         for link in &links {
             if let Some(guard) = link.guard() {
-                self.chat.acp.book.read_only_guards.insert(link.session_id.clone(), guard);
+                self.session.chat.acp.book.read_only_guards.insert(link.session_id.clone(), guard);
             }
         }
-        self.github.handoff.links.insert(project.to_owned(), links);
+        self.session.github.handoff.links.insert(project.to_owned(), links);
     }
 
     /// The store's `link`: held, then the whole list written.
@@ -216,14 +216,14 @@ impl State {
     /// A chat deleted from the rail: its links go (`unlink`), so it never lists again.
     pub(crate) fn github_unlink_chat(&mut self, session_id: &str) {
         let projects: Vec<String> = self
-            .github
+            .session.github
             .handoff
             .links
             .iter()
             .filter(|(_, links)| links.iter().any(|l| l.session_id == session_id))
             .map(|(p, _)| p.clone())
             .collect();
-        self.chat.acp.book.read_only_guards.remove(session_id);
+        self.session.chat.acp.book.read_only_guards.remove(session_id);
         for project in projects {
             let next = ho::unlink(self.github_links(&project), session_id);
             self.set_links(&project, next);
@@ -233,16 +233,16 @@ impl State {
 
     /// The hand-off running for the item tab `key`, for the bar's spinner.
     pub fn github_handoff_running(&self, key: &str) -> Option<Action> {
-        if let Some(w) = &self.github.handoff.wait {
+        if let Some(w) = &self.session.github.handoff.wait {
             return (model::github::item_key(&w.at.cwd, w.at.repo, w.at.number) == key).then_some(w.action);
         }
-        let h = self.composer.launching.as_ref()?.handoff.as_ref()?;
+        let h = self.session.composer.launching.as_ref()?.handoff.as_ref()?;
         (h.item_key == key).then_some(h.link.action)
     }
 
     /// Whether a hand-off or another launch is under way: the bar's buttons are off.
     pub fn github_handoff_busy(&self) -> bool {
-        self.github.handoff.wait.is_some() || self.composer.launching.is_some()
+        self.session.github.handoff.wait.is_some() || self.session.composer.launching.is_some()
     }
 
     /// The bar's button: Resolve comments opens its thread picker first; Fix CI takes the
@@ -270,7 +270,7 @@ impl State {
         log::info!("[github] hand-off {action:?} started");
         if !self.links_read(&project) {
             // Before any link is written: a write replaces the persisted list.
-            self.github.handoff.wait = Some(Wait { project: project.clone(), at: at.clone(), action, base: false, work });
+            self.session.github.handoff.wait = Some(Wait { project: project.clone(), at: at.clone(), action, base: false, work });
             self.github_hydrate_links(&project);
             return;
         }
@@ -278,7 +278,7 @@ impl State {
     }
 
     fn github_handoff_go(&mut self, project: &str, at: &ItemRef, action: Action, work: Option<crate::github_handoff_pr::PrWork>) {
-        let Some(detail) = self.github.cache.item(at).and_then(|r| r.data.clone()) else {
+        let Some(detail) = self.session.github.cache.item(at).and_then(|r| r.data.clone()) else {
             return log::warn!("[github] hand-off {action:?} has no item loaded");
         };
         let item_id = ho::item_identity(&detail.repo, at.number);
@@ -292,7 +292,7 @@ impl State {
             log::info!("[github] hand-off {action:?} reopened its chat");
             return self.open_chat(&session);
         }
-        if self.composer.agents.is_empty() {
+        if self.session.composer.agents.is_empty() {
             log::warn!("[github] hand-off {action:?} has no configured agent");
             return self.toast_error("Set up an agent first", "Pick an agent for a new chat, then try again.");
         }
@@ -300,7 +300,7 @@ impl State {
             return self.handoff_launch(project, at, &detail, action, None, None);
         }
         let Some(root) = self.project_by_id(project).and_then(|p| p.path.clone()) else { return };
-        self.github.handoff.wait = Some(Wait { project: project.to_owned(), at: at.clone(), action, base: true, work });
+        self.session.github.handoff.wait = Some(Wait { project: project.to_owned(), at: at.clone(), action, base: true, work });
         let request = HttpRequest {
             method: Method::Post,
             path: "/worktree/resolve-base-branch".into(),
@@ -312,13 +312,13 @@ impl State {
 
     /// The project's default branch for a Start's new worktree.
     pub(crate) fn github_handoff_base(&mut self, result: Result<Value, HttpError>) {
-        let Some(w) = self.github.handoff.wait.take().filter(|w| w.base) else { return };
+        let Some(w) = self.session.github.handoff.wait.take().filter(|w| w.base) else { return };
         let base = result.and_then(client::http::decode::<model::worktrees::BaseInfo>);
         let Ok(info) = base else {
             log::error!("[github] hand-off {:?} could not resolve a base branch", w.action);
             return self.toast_error("Couldn't find the project's default branch for a new worktree", "");
         };
-        let Some(detail) = self.github.cache.item(&w.at).and_then(|r| r.data.clone()) else { return };
+        let Some(detail) = self.session.github.cache.item(&w.at).and_then(|r| r.data.clone()) else { return };
         self.handoff_launch(&w.project, &w.at, &detail, w.action, Some(info.default_base), w.work);
     }
 
@@ -333,8 +333,8 @@ impl State {
         base: Option<String>,
         work: Option<crate::github_handoff_pr::PrWork>,
     ) {
-        let picked = self.composer.picked.clone();
-        let agents = &self.composer.agents;
+        let picked = self.session.composer.picked.clone();
+        let agents = &self.session.composer.agents;
         let Some((config_id, config)) = picked
             .and_then(|id| agents.iter().find(|a| a.id == id))
             .or_else(|| agents.first())
@@ -368,16 +368,16 @@ impl State {
             config_id,
             cwd: if base.is_some() { root.clone() } else { at.cwd.clone() },
             send: Send::Text { text: first.unwrap_or_default() },
-            pane: Some(self.workspace.tree().active_pane_id.clone()),
+            pane: Some(self.session.workspace.tree().active_pane_id.clone()),
             spawn: json!({ "config": config, "projectId": project }),
             worktree_progress: None,
             worktree: None,
             handoff: Some(Box::new(handoff)),
             replaces: None,
         };
-        self.composer.launch_chats = None;
-        self.composer.launching = Some(launch);
-        self.composer.launch_seq += 1;
+        self.session.composer.launch_chats = None;
+        self.session.composer.launching = Some(launch);
+        self.session.composer.launch_seq += 1;
         match base {
             Some(base) => {
                 // Fix CI and Resolve comments move onto the PR head, so their branch never shows.
@@ -392,8 +392,8 @@ impl State {
     /// turn goes in.
     pub(crate) fn handoff_opened(&mut self, session_id: String, launch: crate::launch::Launch, handoff: HandoffLaunch) {
         let project = launch.project_id.clone();
-        self.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
-        self.composer
+        self.session.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));
+        self.session.composer
             .launched
             .insert(session_id.clone(), crate::composer::Launched { project_id: project.clone(), cwd: launch.cwd.clone() });
         let mut link = handoff.link;
@@ -402,8 +402,8 @@ impl State {
         let action = link.action;
         // Linked before the first turn goes, so the turn carries the read-only guard.
         self.github_link(&project, link);
-        if self.workspace.project() == Some(project.as_str()) {
-            self.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
+        if self.session.workspace.project() == Some(project.as_str()) {
+            self.session.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
         } else {
             self.open_chat(&session_id);
         }
@@ -424,7 +424,7 @@ impl State {
     /// Sign in (`openGithubSignInTerminal`): a terminal in the project's working copy, then
     /// the login command typed into its shell once it prints its prompt.
     pub fn github_sign_in(&mut self, login_command: &str) {
-        if matches!(self.github.handoff.sign_in, Some(SignIn::Spawning { .. })) {
+        if matches!(self.session.github.handoff.sign_in, Some(SignIn::Spawning { .. })) {
             return log::info!("[github] the sign-in terminal is already opening");
         }
         if !ho::login_command_ok(login_command) {
@@ -437,7 +437,7 @@ impl State {
         match self.spawn_terminal_in(None, cwd) {
             Some(call) => {
                 log::info!("[github] opening the sign-in terminal");
-                self.github.handoff.sign_in = Some(SignIn::Spawning { call, command: login_command.to_owned() });
+                self.session.github.handoff.sign_in = Some(SignIn::Spawning { call, command: login_command.to_owned() });
             }
             None => self.toast_error(SIGN_IN_FAILED, ""),
         }
@@ -445,10 +445,10 @@ impl State {
 
     /// Whether `call` is the sign-in terminal's spawn: its failure says so.
     pub(crate) fn github_sign_in_spawn_failed(&mut self, call: CallId) -> bool {
-        if !matches!(&self.github.handoff.sign_in, Some(SignIn::Spawning { call: c, .. }) if *c == call) {
+        if !matches!(&self.session.github.handoff.sign_in, Some(SignIn::Spawning { call: c, .. }) if *c == call) {
             return false;
         }
-        self.github.handoff.sign_in = None;
+        self.session.github.handoff.sign_in = None;
         log::warn!("[github] the sign-in terminal did not open");
         self.toast_error(SIGN_IN_FAILED, "");
         true
@@ -456,24 +456,24 @@ impl State {
 
     /// A terminal spawned: the sign-in one takes its name and waits for its shell.
     pub(crate) fn github_sign_in_spawned(&mut self, call: CallId, terminal: &str) {
-        let Some(SignIn::Spawning { call: c, command }) = self.github.handoff.sign_in.clone() else { return };
+        let Some(SignIn::Spawning { call: c, command }) = self.session.github.handoff.sign_in.clone() else { return };
         if c != call {
             return;
         }
-        self.terms.names.insert(terminal.to_owned(), SIGN_IN_TAB.to_owned());
-        self.github.handoff.sign_in = Some(SignIn::Typing { terminal: terminal.to_owned(), command, since: self.now });
+        self.session.terms.names.insert(terminal.to_owned(), SIGN_IN_TAB.to_owned());
+        self.session.github.handoff.sign_in = Some(SignIn::Typing { terminal: terminal.to_owned(), command, since: self.now });
     }
 
     /// Terminal `id` printed: the sign-in shell is ready for its command.
     pub(crate) fn github_sign_in_output(&mut self, id: &str) {
-        if matches!(&self.github.handoff.sign_in, Some(SignIn::Typing { terminal, .. }) if terminal == id) {
+        if matches!(&self.session.github.handoff.sign_in, Some(SignIn::Typing { terminal, .. }) if terminal == id) {
             self.github_sign_in_type();
         }
     }
 
     /// Types the command once its shell printed or the wait ran out; when to look again.
     pub(crate) fn github_sign_in_tick(&mut self) -> Option<f64> {
-        let Some(SignIn::Typing { since, .. }) = &self.github.handoff.sign_in else { return None };
+        let Some(SignIn::Typing { since, .. }) = &self.session.github.handoff.sign_in else { return None };
         let due = since + SHELL_READY_SECS;
         if self.now < due {
             return Some(due);
@@ -483,7 +483,7 @@ impl State {
     }
 
     fn github_sign_in_type(&mut self) {
-        let Some(SignIn::Typing { terminal, command, .. }) = self.github.handoff.sign_in.take() else { return };
+        let Some(SignIn::Typing { terminal, command, .. }) = self.session.github.handoff.sign_in.take() else { return };
         log::info!("[github] typing the login command into the sign-in terminal");
         self.terminal_write(&terminal, &format!("{command}\r"));
     }

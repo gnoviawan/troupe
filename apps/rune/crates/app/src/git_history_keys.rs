@@ -31,7 +31,7 @@ impl State {
     pub(crate) fn history_select(&mut self, cwd: &str, hash: &str, tx: &mut Tx) {
         let hidden = self.history_filters(cwd).detail_hidden;
         self.select_commit(cwd, hash);
-        self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = hidden;
+        self.session.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = hidden;
         tx.scroll_into_view(row_key(hash));
     }
 
@@ -42,7 +42,7 @@ impl State {
         if visible.is_empty() {
             return false;
         }
-        let selected = self.history.selected.get(cwd);
+        let selected = self.session.history.selected.get(cwd);
         let next = match visible.iter().position(|h| Some(h) == selected) {
             None => 0,
             Some(at) => at.saturating_add_signed(delta).min(visible.len() - 1),
@@ -54,7 +54,7 @@ impl State {
 
     /// `openFirstFile`: the first changed file of `hash`, once its detail has loaded.
     pub(crate) fn history_open_first_file(&mut self, cwd: &str, hash: &str) {
-        let first = match self.history.details.get(&(cwd.to_owned(), hash.to_owned())) {
+        let first = match self.session.history.details.get(&(cwd.to_owned(), hash.to_owned())) {
             Some(Read::Ready(detail)) => detail.files.first().cloned(),
             _ => None,
         };
@@ -74,7 +74,7 @@ impl State {
     /// `onSelectCommit`: a parent in the loaded log is selected; one outside it is not there
     /// to select, and a toast says so.
     pub(crate) fn history_pick_commit(&mut self, cwd: &str, hash: &str, tx: &mut Tx) {
-        let loaded = matches!(self.history.log.get(cwd), Some(Read::Ready(commits)) if commits.iter().any(|c| c.hash == hash));
+        let loaded = matches!(self.session.history.log.get(cwd), Some(Read::Ready(commits)) if commits.iter().any(|c| c.hash == hash));
         if loaded {
             self.history_select(cwd, hash, tx);
         } else {
@@ -86,7 +86,7 @@ impl State {
     /// `handleListKeyDown` and the tab's `handleKeyDown`, from the commit list. True when the
     /// key was the list's.
     pub(crate) fn history_list_key(&mut self, cwd: &str, key: &KeyEvent, tx: &mut Tx) -> bool {
-        let selected = self.history.selected.get(cwd).cloned();
+        let selected = self.session.history.selected.get(cwd).cloned();
         match &key.key {
             Key::Down => self.history_move(cwd, 1, tx),
             Key::Up => self.history_move(cwd, -1, tx),
@@ -105,7 +105,7 @@ impl State {
                 true
             }
             Key::Escape if !self.history_filters(cwd).detail_hidden => {
-                self.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = true;
+                self.session.history.filters.entry(cwd.to_owned()).or_default().detail_hidden = true;
                 true
             }
             Key::Text(t) if t == "/" && !key.mods.cmd => {
@@ -122,7 +122,7 @@ impl State {
     pub(crate) fn history_filter_key(&mut self, cwd: &str, tab_id: &str, key: &KeyEvent, tx: &mut Tx) -> bool {
         match key.key {
             Key::Escape => {
-                let filters = self.history.filters.entry(cwd.to_owned()).or_default();
+                let filters = self.session.history.filters.entry(cwd.to_owned()).or_default();
                 if filters.query.text.is_empty() {
                     tx.focus(list_key(tab_id), true);
                 } else {
@@ -132,7 +132,7 @@ impl State {
             }
             Key::Down | Key::Enter => {
                 let visible: Vec<String> = self.visible_commits(cwd).iter().map(|c| c.hash.clone()).collect();
-                let selected = self.history.selected.get(cwd);
+                let selected = self.session.history.selected.get(cwd);
                 if let Some(first) = visible.first()
                     && !visible.iter().any(|h| Some(h) == selected)
                 {

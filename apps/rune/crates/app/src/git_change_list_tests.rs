@@ -70,8 +70,8 @@ fn header_text(rt: &Runtime<State>, needle: &str) -> bool {
 /// The paths of the writes to `route` in flight, answering each until none is left.
 fn written(rt: &mut Runtime<State>, route: &str) -> Vec<String> {
     let mut paths = Vec::new();
-    while !rt.state.git.unsent.is_empty() {
-        let calls = std::mem::take(&mut rt.state.git.unsent);
+    while !rt.state.session.git.unsent.is_empty() {
+        let calls = std::mem::take(&mut rt.state.session.git.unsent);
         for (task, request) in calls {
             if request.path == route {
                 paths.push(request.body.as_ref().and_then(|b| b["path"].as_str()).unwrap_or_default().to_owned());
@@ -90,8 +90,8 @@ fn shift_click_selects_a_range_and_the_header_counts_it() {
     tap(&mut rt, "git-unstaged-a.rs");
     click(&mut rt, "git-unstaged-c.rs", shift());
     assert!(header_text(&rt, "\u{b7} 3 selected"), "the Changes header counts the selection");
-    assert_eq!(rt.state.git.cache.selected_file.as_deref(), Some("c.rs"), "the selected file follows the last row clicked");
-    let diff_tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
+    assert_eq!(rt.state.session.git.cache.selected_file.as_deref(), Some("c.rs"), "the selected file follows the last row clicked");
+    let diff_tabs: Vec<String> = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|l| l.tabs.iter())
         .filter_map(|t| match t {
@@ -164,7 +164,7 @@ fn a_selected_rows_discard_names_the_whole_selection() {
     tap(&mut rt, "git-unstaged-b.rs");
     click(&mut rt, "git-unstaged-d.rs", cmd());
     tap(&mut rt, "git-discard-d.rs");
-    assert_eq!(rt.state.git.discard, ["b.rs", "d.rs"], "the confirm names the selection");
+    assert_eq!(rt.state.session.git.discard, ["b.rs", "d.rs"], "the confirm names the selection");
     rt.state.git_confirm_discard();
     assert_eq!(written(&mut rt, "/git/discard"), ["b.rs", "d.rs"]);
     frames(&mut rt);
@@ -177,7 +177,7 @@ fn a_failed_stage_keeps_the_selection() {
     tap(&mut rt, "git-unstaged-a.rs");
     click(&mut rt, "git-unstaged-b.rs", shift());
     tap(&mut rt, "git-stage-a.rs");
-    let calls = std::mem::take(&mut rt.state.git.unsent);
+    let calls = std::mem::take(&mut rt.state.session.git.unsent);
     for (task, request) in calls {
         let reply = if request.path == "/git/stage" { Err(client::http::HttpError::Network("lost".into())) } else { Ok(status(&request.path)) };
         rt.state.git_replied(task, reply);
@@ -192,7 +192,7 @@ fn the_side_panel_and_a_git_tab_keep_selections_of_their_own() {
     let mut rt = changes();
     tap(&mut rt, "git-unstaged-a.rs");
     click(&mut rt, "git-unstaged-b.rs", shift());
-    rt.state.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
+    rt.state.session.workspace.step(model::workspace::Event::AddGitTab("/w/alpha".into(), None));
     frames(&mut rt);
     // A plain click in the Git tab selects there, and leaves the panel's selection alone.
     tap(&mut rt, "git-tab-unstaged-c.rs");
@@ -203,8 +203,8 @@ fn the_side_panel_and_a_git_tab_keep_selections_of_their_own() {
 /// Answers `/git/unstage` of `fail` with an error and `/git/status` with `after`.
 fn settle_unstage(rt: &mut Runtime<State>, fail: &str, after: Value) -> Vec<String> {
     let mut sent = Vec::new();
-    while !rt.state.git.unsent.is_empty() {
-        let calls = std::mem::take(&mut rt.state.git.unsent);
+    while !rt.state.session.git.unsent.is_empty() {
+        let calls = std::mem::take(&mut rt.state.session.git.unsent);
         for (task, request) in calls {
             let path = request.body.as_ref().and_then(|b| b["path"].as_str()).unwrap_or_default().to_owned();
             let reply = match request.path.as_str() {

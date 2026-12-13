@@ -44,10 +44,10 @@ fn history() -> (Runtime<State>, String) {
         rt.state.apply(read_reply(call, Value::Null));
     }
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddGitHistoryTab(CWD.into(), None));
+        s.session.workspace.step(model::workspace::Event::AddGitHistoryTab(CWD.into(), None));
         s.history_tick();
-        let at = s.history.unsent.iter().position(|(path, _)| path == "/git/log").expect("a log read");
-        let (_, tag) = s.history.unsent.remove(at);
+        let at = s.session.history.unsent.iter().position(|(path, _)| path == "/git/log").expect("a log read");
+        let (_, tag) = s.session.history.unsent.remove(at);
         let log = json!([commit(A, &[B], "Ada", "link the guide"), commit(B, &[C], "Bo", "add utils"), commit(C, &[OUTSIDE], "Ada", "first")]);
         s.history_replied(tag, Ok(log));
         s.history_tick();
@@ -56,7 +56,7 @@ fn history() -> (Runtime<State>, String) {
     frames(&mut rt);
     let id = rt
         .state
-        .workspace
+        .session.workspace
         .root()
         .clone();
     let id = model::workspace::leaves(&id)
@@ -71,7 +71,7 @@ fn history() -> (Runtime<State>, String) {
 }
 
 fn selected(rt: &Runtime<State>) -> Option<&str> {
-    rt.state.history.selected.get(CWD).map(String::as_str)
+    rt.state.session.history.selected.get(CWD).map(String::as_str)
 }
 
 fn focused(rt: &Runtime<State>) -> Option<String> {
@@ -95,12 +95,12 @@ fn cmd() -> Mods {
 fn answer_detail(rt: &mut Runtime<State>, hash: &str) {
     let at = rt
         .state
-        .history
+        .session.history
         .unsent
         .iter()
         .position(|(_, tag)| matches!(tag, HistoryFetch::Detail { hash: h, .. } if h == hash))
         .expect("a detail read");
-    let (_, tag) = rt.state.history.unsent.remove(at);
+    let (_, tag) = rt.state.session.history.unsent.remove(at);
     let detail = json!({ "hash": hash, "authorEmail": "a@x", "message": "m", "files": [{ "path": "src/lib.rs", "status": "M", "added": 1, "removed": 0 }], "filesTruncated": false });
     rt.update_if(|s, _| {
         s.history_replied(tag, Ok(detail));
@@ -110,7 +110,7 @@ fn answer_detail(rt: &mut Runtime<State>, hash: &str) {
 }
 
 fn commit_diff_tabs(rt: &Runtime<State>) -> Vec<String> {
-    model::workspace::leaves(rt.state.workspace.root())
+    model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|l| l.tabs.iter())
         .filter_map(|t| match t {
@@ -237,7 +237,7 @@ fn a_parent_link_selects_a_loaded_parent_or_says_it_is_outside_the_history() {
     tap(&mut rt, &format!("git-parent-{OUTSIDE}"));
     assert_eq!(selected(&rt), Some(C), "a parent outside the log is not selected");
     assert!(toasts(&rt).contains(&OUTSIDE_HISTORY.to_owned()), "{:?}", toasts(&rt));
-    assert!(matches!(rt.state.history.log.get(CWD), Some(Read::Ready(_))));
+    assert!(matches!(rt.state.session.history.log.get(CWD), Some(Read::Ready(_))));
 }
 
 #[test]

@@ -34,7 +34,7 @@ fn err(code: &str, message: &str) -> WsError {
 }
 
 fn payload_reads(s: &State) -> Vec<WsRequestType> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|command| match command {
@@ -75,7 +75,7 @@ fn a_missing_page_route_reads_the_full_transcript_once() {
             vec![WsRequestType::GetSessionPayload],
             "{code} falls back to the full transcript"
         );
-        assert!(!s.chat.acp.older_failed(session), "{code} has not failed yet");
+        assert!(!s.session.chat.acp.older_failed(session), "{code} has not failed yet");
 
         let before = payload_reads(&s);
         s.history_payload_read(
@@ -84,7 +84,7 @@ fn a_missing_page_route_reads_the_full_transcript_once() {
             Err(err("unsupported", "persisted history is unavailable")),
         );
         assert_eq!(payload_reads(&s), before, "{code} does not send the full read again");
-        assert!(s.chat.acp.older_failed(session), "{code} keeps the failed full read");
+        assert!(s.session.chat.acp.older_failed(session), "{code} keeps the failed full read");
     }
 }
 
@@ -98,7 +98,7 @@ fn a_failed_page_read_stays_an_error() {
         Err(err("unsupported", "failed to read session payload page")),
     );
     assert_eq!(payload_reads(&s), before);
-    assert!(s.chat.acp.older_failed("sess-fail"));
+    assert!(s.session.chat.acp.older_failed("sess-fail"));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn a_forbidden_reply_that_is_not_a_missing_route_stays_an_error() {
     let before = payload_reads(&s);
     s.history_payload_read(older("sess-deny"), true, Err(err("forbidden", "not allowed")));
     assert_eq!(payload_reads(&s), before);
-    assert!(s.chat.acp.older_failed("sess-deny"));
+    assert!(s.session.chat.acp.older_failed("sess-deny"));
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn paginated_history_page_never_overwrites_cached_full_transcript() {
             1_700_000_000_000,
         )
         .unwrap();
-    s.remote_host = Some(host);
+    s.session.remote_host = Some(host);
 
     let full_payload = json!({
         "metadata": {
