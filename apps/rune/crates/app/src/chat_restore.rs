@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::types::SessionStatus;
 use model::acp::{Effect, Event, OpenHistoryRequest};
-use model::workspace::Tab;
+use model::workspace::{PaneNode, Tab};
 use rune::{El, col, text};
 use theme::Tokens;
 use ui::type_::sans;
@@ -32,6 +32,24 @@ pub(crate) fn is_request(request: u64) -> bool {
     (REQUEST_BASE..REQUEST_BASE + (1 << 32)).contains(&request)
 }
 
+/// Calls `f` with the session of each chat tab under `node`, pane by pane in tree order.
+fn each_chat_tab(node: &PaneNode, f: &mut impl FnMut(&str)) {
+    match node {
+        PaneNode::Leaf(leaf) => {
+            for tab in &leaf.tabs {
+                if let Tab::AgentChat { session_id, .. } = tab {
+                    f(session_id);
+                }
+            }
+        }
+        PaneNode::Split(split) => {
+            for child in &split.children {
+                each_chat_tab(child, f);
+            }
+        }
+    }
+}
+
 /// Why a request was opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Why {
@@ -52,6 +70,9 @@ pub struct ChatRestore {
     /// The chats open in any tree at the last sync, parked projects' included, so a closed
     /// tab is told apart from one a project switch hid.
     open: BTreeSet<String>,
+    /// The sessions `open` was collected from, in tree order: while the tabs walk the same,
+    /// `open` holds and the sync is skipped.
+    walked: Vec<String>,
     /// Resumable stopped chats whose draft was empty at the last render (`draftEmptyRef`):
     /// the first user edit or paste into one starts its resume.
     empty_drafts: RefCell<BTreeSet<String>>,
@@ -92,16 +113,39 @@ impl State {
 
     /// The open chat tabs' sessions, the quick chat view's chat among them.
     pub(crate) fn open_chat_tabs(&self) -> Vec<String> {
-        model::workspace::leaves(self.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| leaf.tabs.iter().cloned())
-            .chain(self.quick_chat_tab())
-            .filter_map(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id),
-                _ => None,
-            })
-            .chain(self.thread_window_session())
-            .collect()
+        let mut tabs = Vec::new();
+        self.each_open_chat(false, &mut |session: &str| tabs.push(session.to_owned()));
+        tabs
+    }
+
+    /// Calls `f` with each open chat tab's session in tree order: the tree on screen, every
+    /// parked project's tree when `parked`, then the quick chat view's chat and the thread
+    /// window's.
+    fn each_open_chat(&self, parked: bool, f: &mut impl FnMut(&str)) {
+        each_chat_tab(self.workspace.root(), f);
+        if parked {
+            for tree in self.workspace.store.parked_trees.values() {
+                each_chat_tab(&tree.root, f);
+            }
+        }
+        if let Some(crate::new_chat::QuickView::Chat(session)) = &self.new_chat.quick {
+            f(session);
+        }
+        if let Some(session) = self.thread_window_session() {
+            f(&session);
+        }
+    }
+
+    /// Whether [`Self::each_open_chat`] visits exactly `sessions`, in order, so a poll can tell
+    /// the open chats did not move without collecting them.
+    pub(crate) fn open_chats_are(&self, parked: bool, sessions: &[String]) -> bool {
+        let mut at = 0;
+        let mut same = true;
+        self.each_open_chat(parked, &mut |session: &str| {
+            same &= sessions.get(at).is_some_and(|s| s == session);
+            at += 1;
+        });
+        same && at == sessions.len()
     }
 
     /// `useChatRehydrate`'s effect for each open chat tab the last view build drew
@@ -110,9 +154,8 @@ impl State {
     /// tab whose chat is missing or errored reopens from history, once per attempt; a chat
     /// that lands `active` resets the attempt, so a later crash reopens it again.
     pub(crate) fn restore_shown_chats(&mut self, tabs: &[String]) {
-        let drawn = self.drawn_chats();
         for session in tabs {
-            if !drawn.contains(session) || self.chat.restore.errors.contains_key(session) {
+            if !self.chat.drawn.borrow().contains(session) || self.chat.restore.errors.contains_key(session) {
                 continue;
             }
             match self.chat.acp.sessions.get(session).map(|x| &x.status) {
@@ -134,17 +177,11 @@ impl State {
     /// Every open chat tab's session: the tree on screen, every parked project's tree (it
     /// stays mounted, `useMountedProjectIds`) and the quick chat view.
     pub(crate) fn chats_open_anywhere(&self) -> BTreeSet<String> {
-        std::iter::once(self.workspace.root())
-            .chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root))
-            .flat_map(model::workspace::leaves)
-            .flat_map(|leaf| leaf.tabs.iter().cloned())
-            .chain(self.quick_chat_tab())
-            .filter_map(|tab| match tab {
-                Tab::AgentChat { session_id, .. } => Some(session_id),
-                _ => None,
-            })
-            .chain(self.thread_window_session())
-            .collect()
+        let mut open = BTreeSet::new();
+        self.each_open_chat(true, &mut |session: &str| {
+            open.insert(session.to_owned());
+        });
+        open
     }
 
     /// Closed chat tabs drop their restore (the panel unmounts): no watchdog fires for them,
@@ -152,7 +189,13 @@ impl State {
     /// tab a project switch parked stays open and keeps its restore. The model's open itself
     /// runs on, as React's store open does after the panel's `cancelled` flag is set.
     pub(crate) fn forget_closed_restores(&mut self) {
-        let open = self.chats_open_anywhere();
+        if self.open_chats_are(true, &self.chat.restore.walked) {
+            return;
+        }
+        let mut walked = Vec::new();
+        self.each_open_chat(true, &mut |session: &str| walked.push(session.to_owned()));
+        let open = walked.iter().cloned().collect();
+        self.chat.restore.walked = walked;
         let before = std::mem::replace(&mut self.chat.restore.open, open);
         let closed: Vec<String> = before.difference(&self.chat.restore.open).cloned().collect();
         for session in &closed {

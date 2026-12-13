@@ -733,10 +733,10 @@ impl State {
         let revision = self.git.cache.diff_revision();
         let rebuild = self.git.diffs_seen != Some(revision);
         self.git.diffs_seen = Some(revision);
-        let Some(root) = self.workspace.ready.then(|| self.workspace.root().clone()) else {
+        let Some(root) = self.workspace.ready.then(|| self.workspace.root()) else {
             return;
         };
-        let tabs: Vec<(String, String, String, bool)> = model::workspace::leaves(&root)
+        let tabs: Vec<(String, String, String, bool)> = model::workspace::leaves(root)
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .filter_map(|tab| match tab {

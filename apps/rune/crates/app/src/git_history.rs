@@ -226,10 +226,16 @@ impl State {
         {
             self.refresh_head(&cwd);
         }
-        let Some(root) = self.workspace.ready.then(|| self.workspace.root().clone()) else {
+        if !self.workspace.ready {
             return;
-        };
-        for tab in model::workspace::leaves(&root).into_iter().flat_map(|l| l.tabs.iter()) {
+        }
+        let tabs: Vec<Tab> = model::workspace::leaves(self.workspace.root())
+            .into_iter()
+            .flat_map(|l| l.tabs.iter())
+            .filter(|tab| matches!(tab, Tab::GitHistory { .. } | Tab::CommitDiff { .. }))
+            .cloned()
+            .collect();
+        for tab in &tabs {
             match tab {
                 Tab::GitHistory { cwd, .. } if !self.history.log.contains_key(cwd) => self.refresh_log(cwd),
                 Tab::GitHistory { cwd, .. } if !self.history.selected.contains_key(cwd) => {
@@ -332,11 +338,11 @@ impl State {
     /// filter, the author pick and the details toggle in `GitHistoryView`, so a remount starts
     /// with the pane open; `detail_hidden` must not outlive the tab that set it.
     fn prune_history_filters(&mut self) {
-        let Some(root) = self.workspace.ready.then(|| self.workspace.root().clone()) else {
+        if !self.workspace.ready {
             self.history.filters.clear();
             return;
-        };
-        let open: HashSet<&str> = model::workspace::leaves(&root)
+        }
+        let open: HashSet<&str> = model::workspace::leaves(self.workspace.root())
             .into_iter()
             .flat_map(|l| l.tabs.iter())
             .filter_map(|tab| match tab {

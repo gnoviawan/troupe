@@ -59,6 +59,9 @@ pub struct ChatUi {
     pub reader: ui::chat::Reader,
     /// Sessions whose payload was asked for (loaded or not).
     pub(crate) requested: BTreeSet<String>,
+    /// The open chat tabs at the last `sync_chats` (`open_chat_tabs`), kept while they walk
+    /// the same.
+    open_tabs: Vec<String>,
     /// Sessions whose payload is in.
     pub loaded: BTreeSet<String>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.
@@ -242,14 +245,23 @@ impl State {
             self.add_chat_tab(&session);
         }
         self.open_deferred_terminal();
-        let tabs = self.open_chat_tabs();
+        if !self.open_chats_are(false, &self.chat.open_tabs) {
+            self.chat.open_tabs = self.open_chat_tabs();
+        }
+        let tabs = &self.chat.open_tabs;
         // The model remaps a switched chat's tab only when it knows the tab is open.
-        self.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
+        let book = &mut self.chat.acp.book.open_chat_tabs;
+        if !(tabs.iter().all(|tab| book.contains(tab)) && book.iter().all(|open| tabs.contains(open))) {
+            *book = tabs.iter().cloned().collect();
+        }
         self.forget_closed_restores();
         // A closed chat's cancel-then-switch has no composer left to arm.
+        let tabs = &self.chat.open_tabs;
         self.chat.pending_arm.retain(|session, _| tabs.contains(session));
         if self.host.is_some() {
+            let tabs = std::mem::take(&mut self.chat.open_tabs);
             self.restore_shown_chats(&tabs);
+            self.chat.open_tabs = tabs;
         }
     }
 
