@@ -385,7 +385,7 @@ fn join_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         .iter()
         .map(|req| {
             let id = req.request_id.clone();
-            let edit = s.troupe_connect.approval_codes.get(&id).unwrap_or(&s.composer.empty.edit);
+            let edit = s.troupe_connect.approval_codes.get(&id).unwrap_or(&s.session.composer.empty.edit);
             let code_ok = edit.text.trim().len() == 6;
             let input = ui::panel_field(t, edit, &format!("Verification code for {}", req.display_name), phone)
                 .h(if phone { 44.0 } else { 28.0 })

@@ -52,7 +52,7 @@ mod native_store {
         store::override_file(Some(file.clone()));
         let joined = std::thread::spawn(|| {
             let mut state = crate::State::default();
-            state.server = "http://127.0.0.1:8190".into();
+            state.session.server = "http://127.0.0.1:8190".into();
             state.remote_authenticated(&client::ws::AuthenticatedReply {
                 host: Some(super::auth_host()),
                 routes: Some(vec![super::lan()]),
@@ -92,7 +92,7 @@ fn lan() -> Route {
 #[test]
 fn an_authenticated_reply_pins_the_host_and_routes_changed_only_updates_that_host() {
     let mut state = State::default();
-    state.server = "http://127.0.0.1:8190".into();
+    state.session.server = "http://127.0.0.1:8190".into();
     state.remote_authenticated(&client::ws::AuthenticatedReply {
         host: Some(auth_host()),
         routes: Some(vec![lan()]),
@@ -103,7 +103,7 @@ fn an_authenticated_reply_pins_the_host_and_routes_changed_only_updates_that_hos
     let saved = state.remote_hosts.get("host-1", now).expect("host saved");
     assert_eq!(saved.public_spki, "spki-1");
     assert_eq!(saved.routes.iter().map(|route| route.url.as_str()).collect::<Vec<_>>(), vec!["http://192.168.1.20:8080"]);
-    assert_eq!(state.remote_host.as_ref().unwrap().id, "host-1");
+    assert_eq!(state.session.remote_host.as_ref().unwrap().id, "host-1");
     assert_eq!(saved.network_hints.len(), 1);
 
     state.remote_routes_changed(&WsEvent {
@@ -115,7 +115,7 @@ fn an_authenticated_reply_pins_the_host_and_routes_changed_only_updates_that_hos
     let saved = state.remote_hosts.get("host-1", crate::ids::now_ms() as u64).unwrap();
     assert!(saved.routes.iter().any(|route| route.url == "https://tunnel.example.com"));
 
-    state.remote_host = None;
+    state.session.remote_host = None;
     state.remote_routes_changed(&WsEvent {
         sid: None,
         seq: 0,

@@ -361,7 +361,7 @@ fn desktop_off_stops_a_running_address_over_the_host_local_socket() {
     let before = s.about.sent.len();
     s.save_tunnel();
     assert_eq!(s.about.sent.len(), before, "Off is not a /server/tunnel save");
-    let stop = s.sync.sent.iter().any(|c| {
+    let stop = s.session.sync.sent.iter().any(|c| {
         matches!(c, client::ws::Command::Call { kind: troupe_protocol::ws::WsRequestType::ListenersSetTunnel, payload, .. } if *payload == json!({"enabled": false}))
     });
     assert!(stop, "listeners_set_tunnel {{enabled: false}} sent");

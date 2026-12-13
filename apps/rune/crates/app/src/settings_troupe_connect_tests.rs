@@ -499,11 +499,11 @@ fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicat
     s.composer_send(&host_a);
 
     assert!(
-        s.composer.launching.is_some(),
+        s.session.composer.launching.is_some(),
         "launching locks immediately while repo prep runs"
     );
     assert!(s.composer_locked(&host_a));
-    let seq = s.composer.launch_seq;
+    let seq = s.session.composer.launch_seq;
 
     // Duplicate Send while repo prep is pending is blocked and emits no duplicate token request.
     let control_count = s.troupe_connect.sent_control.len();
@@ -545,7 +545,7 @@ fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicat
         })),
     );
     assert_eq!(
-        s.composer.launching.as_ref().map(|l| l.project_id.as_str()),
+        s.session.composer.launching.as_ref().map(|l| l.project_id.as_str()),
         Some("p-a")
     );
 
@@ -564,7 +564,7 @@ fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicat
         calls(&s, WsRequestType::SpawnAgent).is_empty(),
         "must not spawn before p-new is listed and its workspace activates"
     );
-    assert_eq!(s.sync.select_when_listed.as_deref(), Some("p-new"));
+    assert_eq!(s.session.sync.select_when_listed.as_deref(), Some("p-new"));
 
     // 4. Projects watch delivers p-new -> triggers ReadWorkspace("p-new") + ReadTerminals("p-new").
     s.apply(Output::WatchState {
@@ -594,7 +594,7 @@ fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicat
     s.apply(read_reply(term_read_call, Value::Null));
 
     // 5. Workspace for p-new is now active -> SpawnAgent fires automatically for p-new!
-    assert_eq!(s.workspace.project(), Some("p-new"));
+    assert_eq!(s.session.workspace.project(), Some("p-new"));
     let spawns = calls(&s, WsRequestType::SpawnAgent);
     assert_eq!(spawns.len(), 1);
     assert_eq!(spawns[0].1["projectId"], json!("p-new"));
@@ -621,7 +621,7 @@ fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicat
         prompts[0].1["content"][0]["text"],
         json!("scaffold the API endpoint")
     );
-    let tabs_in_new: Vec<String> = model::workspace::leaves(s.workspace.root())
+    let tabs_in_new: Vec<String> = model::workspace::leaves(s.session.workspace.root())
         .iter()
         .flat_map(|l| l.tabs.iter())
         .filter_map(|t| match t {
@@ -640,17 +640,17 @@ fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpo
         "chat-old",
         json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }),
     );
-    s.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
-    s.composer.launched.insert(
+    s.session.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
+    s.session.composer.launched.insert(
         "chat-old".into(),
         crate::composer::Launched {
             project_id: "p-a".into(),
             cwd: "/w/alpha".into(),
         },
     );
-    s.workspace
+    s.session.workspace
         .step(model::workspace::Event::AddAgentChatTab("chat-old".into(), None));
-    s.chat
+    s.session.chat
         .start_morph
         .borrow_mut()
         .insert("chat-old".into(), Morph::Start);
@@ -660,7 +660,7 @@ fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpo
     s.draft_mut(&chat_host).edit = TextEdit::new("hello beta");
     s.composer_send(&chat_host);
 
-    let seq = s.composer.launch_seq;
+    let seq = s.session.composer.launch_seq;
     assert!(s.restart_pending("chat-old"));
     // p-b is already listed in showing_alpha!
     s.troupe_connect_fetched(
@@ -696,8 +696,8 @@ fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpo
         json!({ "sessionId": "chat-beta" }),
     );
 
-    assert_eq!(s.workspace.project(), Some("p-b"));
-    let active_tabs: Vec<String> = model::workspace::leaves(s.workspace.root())
+    assert_eq!(s.session.workspace.project(), Some("p-b"));
+    let active_tabs: Vec<String> = model::workspace::leaves(s.session.workspace.root())
         .iter()
         .flat_map(|l| l.tabs.iter())
         .filter_map(|t| match t {
@@ -710,7 +710,7 @@ fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpo
 
     // Switch back to p-a and verify chat-old was removed from p-a's parked tree too!
     s.select_project("p-a");
-    let parked_a_tabs: Vec<String> = model::workspace::leaves(s.workspace.root())
+    let parked_a_tabs: Vec<String> = model::workspace::leaves(s.session.workspace.root())
         .iter()
         .flat_map(|l| l.tabs.iter())
         .filter_map(|t| match t {
@@ -792,11 +792,11 @@ fn empty_chat_first_send_replaces_across_projects_and_cross_host_enrolls_via_dpo
         Ok(json!({ "grant": "connect_grant_jwt_1" })),
     );
     assert_eq!(
-        s.remote_host.as_ref().map(|h| h.id.as_str()),
+        s.session.remote_host.as_ref().map(|h| h.id.as_str()),
         Some("host-remote-2")
     );
     assert_eq!(
-        s.server,
+        s.session.server,
         "https://connect.usetroupe.dev/v1/relay/host-remote-2"
     );
     let cfg = s.first_run.config.clone().expect("remote config built");
@@ -954,7 +954,7 @@ fn oauth_poll_reply_landing_after_the_deadline_times_out_instead_of_signing_in()
 }
 
 fn pick_new_worktree_on_alpha(s: &mut crate::State, base: &str) {
-    s.worktrees.picks.insert(
+    s.session.worktrees.picks.insert(
         "p-a".into(),
         crate::worktree_launch::LaunchPick {
             touched: true,
@@ -1027,13 +1027,13 @@ fn an_empty_chat_first_send_into_a_target_repo_bases_its_worktree_on_the_repo_de
         "chat-old",
         json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }),
     );
-    s.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
-    s.composer.launched.insert(
+    s.session.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
+    s.session.composer.launched.insert(
         "chat-old".into(),
         crate::composer::Launched { project_id: "p-a".into(), cwd: "/w/alpha".into() },
     );
-    s.chat.start_morph.borrow_mut().insert("chat-old".into(), Morph::Start);
-    s.worktrees.start_picks.insert(
+    s.session.chat.start_morph.borrow_mut().insert("chat-old".into(), Morph::Start);
+    s.session.worktrees.start_picks.insert(
         "chat-old".into(),
         crate::chat_start_pick::StartPick {
             mode: ui::composer::view::Mode::New,
@@ -1059,12 +1059,12 @@ fn a_failed_repo_download_keeps_the_empty_chat_draft_its_attachments_and_target_
         "chat-old",
         json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }),
     );
-    s.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
-    s.composer.launched.insert(
+    s.session.composer.namespaces.insert("chat-old".into(), "config:cfg-a".into());
+    s.session.composer.launched.insert(
         "chat-old".into(),
         crate::composer::Launched { project_id: "p-a".into(), cwd: "/w/alpha".into() },
     );
-    s.chat.start_morph.borrow_mut().insert("chat-old".into(), Morph::Start);
+    s.session.chat.start_morph.borrow_mut().insert("chat-old".into(), Morph::Start);
     s.troupe_connect.model.composer_target_repo = Some(sample_repo("acme/beta"));
     let chat_host = Host::Chat("chat-old".into());
     {
@@ -1080,8 +1080,8 @@ fn a_failed_repo_download_keeps_the_empty_chat_draft_its_attachments_and_target_
         });
     }
     s.composer_send(&chat_host);
-    let seq = s.composer.launch_seq;
-    assert!(s.composer.launching.is_some());
+    let seq = s.session.composer.launch_seq;
+    assert!(s.session.composer.launching.is_some());
 
     s.troupe_connect_fetched(
         ConnectFetch::EnsureRepoLaunch { seq },
@@ -1092,7 +1092,7 @@ fn a_failed_repo_download_keeps_the_empty_chat_draft_its_attachments_and_target_
         }),
     );
 
-    assert!(s.composer.launching.is_none(), "nothing opened");
+    assert!(s.session.composer.launching.is_none(), "nothing opened");
     let draft = s.draft(&chat_host).expect("the empty chat's draft");
     assert_eq!(draft.edit.text, "hello beta");
     assert_eq!(draft.attachments.len(), 1, "the attachment stays with the draft");
@@ -1124,7 +1124,7 @@ pub(crate) fn arrived_with(s: &mut crate::State, intent: crate::settings_troupe_
 }
 
 fn without_folder(s: &mut crate::State, ids: &[&str]) {
-    for p in s.projects.store.projects.iter_mut().filter(|p| ids.contains(&p.id.as_str())) {
+    for p in s.session.projects.store.projects.iter_mut().filter(|p| ids.contains(&p.id.as_str())) {
         p.path = None;
     }
 }
@@ -1141,7 +1141,7 @@ fn an_expired_cross_computer_launch_puts_its_prompt_back_in_the_launcher() {
     let (changed, _) = s.troupe_connect_cross_host_tick(200.0);
     assert!(changed);
     assert!(s.troupe_connect.cross_host_intent.is_none());
-    assert!(s.composer.launching.is_none(), "an expired launch starts nothing");
+    assert!(s.session.composer.launching.is_none(), "an expired launch starts nothing");
     assert_eq!(launcher_text(&s, "p-a"), "ship the release notes", "the prompt was kept");
 }
 
@@ -1193,7 +1193,7 @@ fn a_cross_computer_launch_runs_in_the_first_project_with_a_folder_using_its_own
     without_folder(&mut s, &["p-a"]);
     arrived_with(&mut s, intent_here("fix the build", None, 1.0e9));
     s.troupe_connect_cross_host_tick(10.0);
-    let launch = s.composer.launching.as_ref().expect("launch started");
+    let launch = s.session.composer.launching.as_ref().expect("launch started");
     assert_eq!(
         (launch.project_id.as_str(), launch.cwd.as_str()),
         ("p-b", "/w/beta"),
@@ -1208,7 +1208,7 @@ fn a_cross_computer_launch_with_no_project_folder_aborts_and_keeps_the_prompt() 
     without_folder(&mut s, &["p-a", "p-b", "p-c"]);
     arrived_with(&mut s, intent_here("fix the build", None, 1.0e9));
     s.troupe_connect_cross_host_tick(10.0);
-    assert!(s.composer.launching.is_none(), "no quick chat starts in place of a folder");
+    assert!(s.session.composer.launching.is_none(), "no quick chat starts in place of a folder");
     assert!(calls(&s, WsRequestType::SpawnAgent).is_empty());
     assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "fix the build");
 }
@@ -1218,7 +1218,7 @@ fn a_cross_computer_launch_whose_repo_download_fails_puts_its_prompt_back() {
     let mut s = ready();
     arrived_with(&mut s, intent_here("scaffold the API", Some(sample_repo("acme/new-service")), 1.0e9));
     s.troupe_connect_cross_host_tick(10.0);
-    let seq = s.composer.launch_seq;
+    let seq = s.session.composer.launch_seq;
     assert!(s.troupe_connect.pending_repo_prep.is_some());
     s.troupe_connect_fetched(
         ConnectFetch::EnsureRepoLaunch { seq },
@@ -1228,7 +1228,7 @@ fn a_cross_computer_launch_whose_repo_download_fails_puts_its_prompt_back() {
             message: "git clone failed".into(),
         }),
     );
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     assert_eq!(
         launcher_text(&s, "p-a"),
         "",
@@ -1250,7 +1250,7 @@ fn an_expired_repository_launch_never_lands_in_the_fallback_project_launcher() {
         intent_here("scaffold the API", Some(sample_repo("acme/new-service")), 120.0),
     );
     s.troupe_connect_cross_host_tick(200.0);
-    assert!(s.composer.launching.is_none(), "an expired launch starts nothing");
+    assert!(s.session.composer.launching.is_none(), "an expired launch starts nothing");
     assert_eq!(launcher_text(&s, "p-a"), "");
     assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "scaffold the API");
 }
@@ -1276,7 +1276,7 @@ fn the_ensure_repo_request_outlasts_the_host_clone_budget() {
 pub(crate) fn on_relay_of(s: &mut crate::State, e2ee_only: bool) {
     with_remote_fleet_target(s);
     s.troupe_connect.model.fleet_hosts[0].e2ee_only = e2ee_only;
-    s.remote_host = Some(model::remote::SavedHost {
+    s.session.remote_host = Some(model::remote::SavedHost {
         id: "host-remote-3".into(),
         display_name: "Remote Box".into(),
         custom_display_name: false,
@@ -1292,7 +1292,7 @@ pub(crate) fn on_relay_of(s: &mut crate::State, e2ee_only: bool) {
         credentials: None,
         network_hints: Vec::new(),
     });
-    s.server = "https://connect.usetroupe.dev/v1/relay/host-remote-3".into();
+    s.session.server = "https://connect.usetroupe.dev/v1/relay/host-remote-3".into();
 }
 
 #[test]
@@ -1301,7 +1301,7 @@ fn workspace_http_never_goes_in_plaintext_to_an_e2ee_only_relay() {
     on_relay_of(&mut s, true);
     assert!(s.relay_refuses_plaintext());
     s.connect(crate::host::Host::quiet());
-    let host = s.host.as_mut().expect("host");
+    let host = s.session.host.as_mut().expect("host");
     let _ = host.fetched();
     host.request(client::http::HttpRequest::get("/health"), crate::host::Fetch::HostHealth);
     host.request(
@@ -1326,7 +1326,7 @@ fn a_saved_relay_host_the_fleet_does_not_list_yet_is_asked_before_workspace_http
     s.troupe_connect.model.fleet_hosts.clear();
     assert_eq!(s.relay_plaintext_http(), crate::host_plaintext::PlaintextHttp::Unknown);
     s.connect(crate::host::Host::quiet());
-    let host = s.host.as_mut().expect("host");
+    let host = s.session.host.as_mut().expect("host");
     let _ = host.fetched();
     host.request(
         client::http::HttpRequest::get("/connect/status"),
@@ -1359,7 +1359,7 @@ fn a_relay_that_forwards_plaintext_http_still_gets_workspace_http() {
         "a fleet listing is not lasting evidence: the relay is asked, and its answer lapses"
     );
     s.connect(crate::host::Host::quiet());
-    let host = s.host.as_mut().expect("host");
+    let host = s.session.host.as_mut().expect("host");
     let _ = host.fetched();
     host.request(
         client::http::HttpRequest::get("/connect/status"),
@@ -1436,7 +1436,7 @@ fn e2ee_only_turned_on_in_a_fleet_refresh_keeps_workspace_http_off_the_live_rela
     let mut s = loaded();
     on_relay_of(&mut s, false);
     s.connect(crate::host::Host::quiet());
-    let _ = s.host.as_mut().expect("host").fetched();
+    let _ = s.session.host.as_mut().expect("host").fetched();
 
     let mut listed = s.troupe_connect.model.fleet_hosts[0].clone();
     listed.e2ee_only = true;
@@ -1450,7 +1450,7 @@ fn e2ee_only_turned_on_in_a_fleet_refresh_keeps_workspace_http_off_the_live_rela
     let generation = s.troupe_connect.model.sign_in_generation;
     s.troupe_connect_control_replied(ConnectControlAsk::Fleet { connect_url, seq: s.troupe_connect.fleet_seq, generation }, Ok(fleet));
 
-    let host = s.host.as_mut().expect("host");
+    let host = s.session.host.as_mut().expect("host");
     host.request(
         client::http::HttpRequest::get("/connect/status"),
         crate::host::Fetch::TroupeConnect(ConnectFetch::HostStatus),

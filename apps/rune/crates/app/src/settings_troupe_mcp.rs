@@ -94,7 +94,7 @@ impl State {
     fn troupe_mcp_send(&mut self, request: HttpRequest, tag: McpFetch) {
         #[cfg(test)]
         self.troupe_mcp.sent.push((request.path.clone(), request.body.clone()));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, Fetch::TroupeMcp(tag));
         }
     }
@@ -232,7 +232,7 @@ fn quiet(t: &Tokens, words: impl Into<String>) -> El {
 
 fn endpoint(s: &State, t: &'static Tokens, status: &Status, unreachable: bool) -> El {
     let c = &t.colors;
-    let url = words::endpoint_url(status, &s.server);
+    let url = words::endpoint_url(status, &s.session.server);
     let listening = !unreachable && status.enabled && url.is_some();
     let failed = if status.same_computer { status.local.as_ref().and_then(|l| l.error.clone()) } else { None };
     let state_words = if unreachable { "Server unreachable" } else { words::listening_words(status) };
@@ -366,7 +366,7 @@ fn connect(s: &State, t: &'static Tokens, status: &Status) -> El {
     let c = &t.colors;
     // No prompt while off: it would point an AI at a listener that is not running.
     let command = if status.enabled && status.same_computer { status.local.as_ref().and_then(|l| l.helper_command.clone()) } else { None };
-    let url = if status.enabled { words::endpoint_url(status, &s.server) } else { None };
+    let url = if status.enabled { words::endpoint_url(status, &s.session.server) } else { None };
     let prompt = match (&command, &url) {
         (Some(command), _) => Some(words::connect_prompt(&Target::Local(command))),
         (None, Some(url)) => Some(words::connect_prompt(&Target::Remote(url))),

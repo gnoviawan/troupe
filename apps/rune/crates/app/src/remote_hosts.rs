@@ -798,12 +798,12 @@ impl State {
                 }
                 self.host_switcher.offline_reconnecting = false;
                 self.host_switcher.blocked_route_reason = None;
-                self.remote_host = Some(current.clone());
+                self.session.remote_host = Some(current.clone());
                 save_host(&self.remote_hosts, &current);
             }
             Err(e) => {
                 log::warn!("[remote] {e}");
-                self.remote_host = None;
+                self.session.remote_host = None;
             }
         }
     }
@@ -817,19 +817,19 @@ impl State {
             log::warn!("[remote] unreadable routes.changed event");
             return;
         };
-        let Some(host) = self.remote_host.as_ref().map(|host| host.id.clone()) else {
+        let Some(host) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
             return;
         };
         let now = crate::ids::now_ms() as u64;
         if let Some(updated) = self.remote_hosts.merge_routes(&host, &changed.routes, now) {
-            self.remote_host = Some(updated.clone());
+            self.session.remote_host = Some(updated.clone());
             save_host(&self.remote_hosts, &updated);
         }
     }
 
     /// Cache the active remote host's chat summaries so they stay readable when offline.
     pub(crate) fn cache_listed_chats(&mut self) {
-        let Some(host_id) = self.remote_host.as_ref().map(|host| host.id.clone()) else {
+        let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
             return;
         };
         if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
@@ -872,7 +872,7 @@ impl State {
         if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some() {
             return;
         }
-        let Some(host_id) = self.remote_host.as_ref().map(|host| host.id.clone()) else {
+        let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
             return;
         };
         if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
@@ -931,7 +931,7 @@ impl State {
             public_spki: host.public_spki.clone(),
             routes,
             page_protocol: page_protocol(),
-            last_successful_url: model::remote::last_successful_route_url(&host, self.remote_epoch.current()),
+            last_successful_url: model::remote::last_successful_route_url(&host, self.session.remote_epoch.current()),
             authenticate_payload,
         })
     }

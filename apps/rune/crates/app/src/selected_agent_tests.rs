@@ -12,11 +12,11 @@ use crate::new_chat::QUICK;
 use crate::tests::{read_reply, showing_alpha};
 
 fn selected(s: &State) -> Option<&str> {
-    s.chat.acp.selected_agent_config_id.as_deref()
+    s.session.chat.acp.selected_agent_config_id.as_deref()
 }
 
 fn set_alpha_folder(s: &mut State, path: Option<&str>) {
-    s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").path = path.map(str::to_owned);
+    s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha").path = path.map(str::to_owned);
 }
 
 /// Alpha shown with no folder, two agents read and cfg-b the saved pick: nothing selected.
@@ -35,7 +35,7 @@ fn folderless_alpha() -> State {
 fn a_quick_chat_launcher_on_screen_selects_its_agent() {
     let mut s = folderless_alpha();
     s.open_new_quick_chat("test");
-    s.composer.attach.shown.borrow_mut().push(Host::Launcher(QUICK.into()));
+    s.session.composer.attach.shown.borrow_mut().push(Host::Launcher(QUICK.into()));
     s.launcher_warm();
     assert_eq!(selected(&s), Some("cfg-b"), "the quick launcher's agent is selected");
 }
@@ -43,7 +43,7 @@ fn a_quick_chat_launcher_on_screen_selects_its_agent() {
 #[test]
 fn a_project_launcher_selects_its_agent_once_the_project_has_a_folder() {
     let mut s = folderless_alpha();
-    s.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
+    s.session.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
     s.launcher_warm();
     assert_eq!(selected(&s), None, "a launcher with no folder to warm in selects nothing");
     set_alpha_folder(&mut s, Some("/w/alpha"));
@@ -57,7 +57,7 @@ fn a_project_launcher_selects_its_agent_once_the_project_has_a_folder() {
 #[test]
 fn the_launchers_selected_agent_follows_a_new_pick_and_is_not_re_selected_otherwise() {
     let mut s = folderless_alpha();
-    s.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
+    s.session.composer.attach.shown.borrow_mut().push(Host::Launcher("p-a".into()));
     set_alpha_folder(&mut s, Some("/w/alpha"));
     s.launcher_warm();
     assert_eq!(selected(&s), Some("cfg-b"), "the saved pick is selected");
@@ -68,9 +68,9 @@ fn the_launchers_selected_agent_follows_a_new_pick_and_is_not_re_selected_otherw
     assert_eq!(selected(&s), Some("cfg-a"), "an unchanged shown agent is not selected again");
 
     // A new pick changes the shown agent, so the next poll selects it.
-    s.composer.picked = Some("cfg-a".into());
+    s.session.composer.picked = Some("cfg-a".into());
     s.launcher_warm();
-    s.composer.picked = Some("cfg-b".into());
+    s.session.composer.picked = Some("cfg-b".into());
     s.launcher_warm();
     assert_eq!(selected(&s), Some("cfg-b"), "a new pick is selected on the next warm");
 }
@@ -84,7 +84,7 @@ fn an_agent_set_up_before_the_list_is_read_leaves_the_selection_to_the_read() {
     s.apply(read_reply(8, Value::Null));
     s.apply(read_reply(9, Value::Null));
     s.last_agent_loaded(None);
-    s.composer.selector.acp_catalog = Some(json!({ "agents": [
+    s.session.composer.selector.acp_catalog = Some(json!({ "agents": [
         { "id": "gemini", "name": "Gemini", "status": "ready", "installed": { "command": "gemini", "args": ["--acp"] } }
     ]}));
     let host = Host::Launcher("p-a".into());
@@ -95,7 +95,7 @@ fn an_agent_set_up_before_the_list_is_read_leaves_the_selection_to_the_read() {
 
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     let call = s
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
