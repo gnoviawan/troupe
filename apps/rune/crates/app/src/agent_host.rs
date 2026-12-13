@@ -74,13 +74,13 @@ impl State {
             // row and GitHub links go only when the host confirms a delete
             // (`session_command_settled`), never on an index reload's close.
             Effect::CloseChatTab { session_id } => {
-                let roots = std::iter::once(self.workspace.root()).chain(self.workspace.store.parked_trees.values().map(|tree| &tree.root));
+                let roots = std::iter::once(self.session.workspace.root()).chain(self.session.workspace.store.parked_trees.values().map(|tree| &tree.root));
                 let tab = roots.flat_map(model::workspace::leaves).flat_map(|leaf| leaf.tabs.iter()).find_map(|tab| match tab {
                     model::workspace::Tab::AgentChat { id, session_id: shown, .. } if shown == session_id => Some(id.clone()),
                     _ => None,
                 });
                 if let Some(tab) = tab {
-                    self.workspace.step(model::workspace::Event::RemoveTab(tab));
+                    self.session.workspace.step(model::workspace::Event::RemoveTab(tab));
                 }
                 return None;
             }
@@ -123,7 +123,7 @@ impl State {
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
                 self.move_session_card(from, to);
-                self.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
+                self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
                 return None;
             }
             Effect::DeleteSessionTempFiles { session_id } => {
@@ -133,7 +133,7 @@ impl State {
                 return None;
             }
             Effect::RevealChatTab { session_id } => {
-                self.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), None));
+                self.session.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), None));
                 return None;
             }
             Effect::Toast { level, message, detail } => {
@@ -176,7 +176,7 @@ impl State {
                 if let Effect::DeleteSessionPayload { session_id } = &effect
                     && self.settle_delete(session_id)
                 {
-                    self.chats.remove(session_id);
+                    self.session.chats.remove(session_id);
                     self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }

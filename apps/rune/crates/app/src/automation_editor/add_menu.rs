@@ -48,7 +48,7 @@ fn list_height(groups: &[(Group, Vec<NodeKind>)], phone: bool) -> f32 {
 
 fn search_lens(s: &mut State) -> &mut rune::TextEdit {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")

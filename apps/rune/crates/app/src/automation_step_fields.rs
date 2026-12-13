@@ -36,7 +36,7 @@ pub struct StepFields {
 
 fn edits(s: &mut State) -> &mut StepFields {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")
@@ -319,7 +319,7 @@ pub fn agent_limits(t: &'static Tokens, step: &StepFields) -> El {
 
 fn reload(s: &mut State) {
     let id = s
-        .automations
+        .session.automations
         .editor
         .as_ref()
         .and_then(|editor| editor.inspected.clone())
@@ -373,7 +373,7 @@ pub fn mcp_arguments(
             .key(format!("automation-mcp-arg-{index}-remove"))
             .on_press(move |s: &mut State| {
                 let id = s
-                    .automations
+                    .session.automations
                     .editor
                     .as_ref()
                     .and_then(|editor| editor.inspected.clone())
@@ -421,7 +421,7 @@ pub fn mcp_arguments(
         .key("automation-mcp-arg-add")
         .on_press(|s: &mut State| {
             let id = s
-                .automations
+                .session.automations
                 .editor
                 .as_ref()
                 .and_then(|editor| editor.inspected.clone())

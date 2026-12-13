@@ -233,8 +233,8 @@ impl State {
     /// The project of an Automations tab in the visible workspace, when it is the active one.
     fn automations_project(&self) -> Option<String> {
         let active = self.active_project()?.id.clone();
-        self.workspace.record()?;
-        let open = model::workspace::leaves(self.workspace.root())
+        self.session.workspace.record()?;
+        let open = model::workspace::leaves(self.session.workspace.root())
             .into_iter()
             .flat_map(|leaf| leaf.tabs.iter())
             .any(|tab| matches!(tab, Tab::Automations { project_id, .. } if *project_id == active));
@@ -254,15 +254,15 @@ impl State {
             body: route.body,
             command_id: None,
         };
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => host.request(request, Fetch::Automation(tag)),
-            None => self.automations.unsent.push((tag, request)),
+            None => self.session.automations.unsent.push((tag, request)),
         }
     }
 
     fn load_list(&mut self, project: &str) {
-        let request = self.automations.next();
-        self.automations.list.start(project, request);
+        let request = self.session.automations.next();
+        self.session.automations.list.start(project, request);
         self.automation_send(
             Call::List {
                 project_id: project.to_owned(),
@@ -275,8 +275,8 @@ impl State {
     }
 
     fn load_detail(&mut self, id: &str) {
-        let request = self.automations.next();
-        self.automations.detail.start(id, request);
+        let request = self.session.automations.next();
+        self.session.automations.detail.start(id, request);
         self.automation_send(
             Call::Get { id: id.to_owned() },
             AutoFetch::Detail {
@@ -288,8 +288,8 @@ impl State {
     }
 
     fn load_runs(&mut self, id: &str) {
-        let request = self.automations.next();
-        self.automations.runs.start(id, request);
+        let request = self.session.automations.next();
+        self.session.automations.runs.start(id, request);
         self.automation_send(
             Call::ListRuns {
                 id: id.to_owned(),
@@ -303,8 +303,8 @@ impl State {
     }
 
     fn load_steps(&mut self, run_id: &str) {
-        let request = self.automations.next();
-        self.automations.steps.start(run_id, request);
+        let request = self.session.automations.next();
+        self.session.automations.steps.start(run_id, request);
         self.automation_send(
             Call::RunSteps {
                 run_id: run_id.to_owned(),
@@ -318,10 +318,10 @@ impl State {
 
     /// `reloadAll`: the list, the detail and its runs.
     pub(crate) fn automations_reload(&mut self) {
-        if let Some(project) = self.automations.project.clone() {
+        if let Some(project) = self.session.automations.project.clone() {
             self.load_list(&project);
         }
-        if let Some(id) = self.automations.detail.key.clone() {
+        if let Some(id) = self.session.automations.detail.key.clone() {
             self.load_detail(&id);
         }
     }
@@ -329,8 +329,8 @@ impl State {
     /// Keeps the reads current; the time of the next poll, if one is due.
     pub(crate) fn automations_tick(&mut self, now: f64) -> Option<f64> {
         let project = self.automations_project();
-        if project != self.automations.project {
-            let ui = &mut self.automations;
+        if project != self.session.automations.project {
+            let ui = &mut self.session.automations;
             ui.project = project.clone();
             ui.chosen = None;
             ui.run_id = None;
@@ -347,84 +347,84 @@ impl State {
             }
         }
         project.as_ref()?;
-        let selected = self.automations.selected().map(str::to_owned);
-        if selected != self.automations.detail.key {
-            self.automations.run_id = None;
-            self.automations.editing = None;
-            self.automations.editor = None;
-            self.automations.diagram = FlowState::default();
+        let selected = self.session.automations.selected().map(str::to_owned);
+        if selected != self.session.automations.detail.key {
+            self.session.automations.run_id = None;
+            self.session.automations.editing = None;
+            self.session.automations.editor = None;
+            self.session.automations.diagram = FlowState::default();
             match &selected {
                 Some(id) => self.load_detail(id),
                 None => {
-                    self.automations.detail = Query::default();
-                    self.automations.runs = Query::default();
+                    self.session.automations.detail = Query::default();
+                    self.session.automations.runs = Query::default();
                 }
             }
         }
-        if let Some(run_id) = self.automations.run_id.clone()
-            && self.automations.steps.key.as_deref() != Some(&run_id)
+        if let Some(run_id) = self.session.automations.run_id.clone()
+            && self.session.automations.steps.key.as_deref() != Some(&run_id)
         {
-            self.automations.run_flow = FlowState::default();
+            self.session.automations.run_flow = FlowState::default();
             self.load_steps(&run_id);
-            self.automations.next_poll = now + RUNNING_POLL;
+            self.session.automations.next_poll = now + RUNNING_POLL;
         }
         self.mark_seen();
         self.follow_park();
         let working = self
-            .automations
+            .session.automations
             .open_run()
             .is_some_and(|r| r.status == RunStatus::Running && r.parked.is_none());
         if !working {
             return None;
         }
-        if now >= self.automations.next_poll && !self.automations.steps.pending {
+        if now >= self.session.automations.next_poll && !self.session.automations.steps.pending {
             // The run's status rides on the runs list, which the host's change event would
             // refresh; read it with the steps so a run that ends shows it.
             if let (Some(run_id), Some(id)) = (
-                self.automations.run_id.clone(),
-                self.automations.detail.key.clone(),
+                self.session.automations.run_id.clone(),
+                self.session.automations.detail.key.clone(),
             ) {
                 self.load_steps(&run_id);
                 self.load_runs(&id);
             }
-            self.automations.next_poll = now + RUNNING_POLL;
+            self.session.automations.next_poll = now + RUNNING_POLL;
         }
-        Some(self.automations.next_poll)
+        Some(self.session.automations.next_poll)
     }
 
     /// A park that begins while the run is open, or the park it opens on, brings its step into
     /// the inspector, in the iteration that waits.
     fn follow_park(&mut self) {
-        let Some(run) = self.automations.open_run() else {
+        let Some(run) = self.session.automations.open_run() else {
             return;
         };
         let key = model::automations::inspect::park_key(run);
-        if key == self.automations.park {
+        if key == self.session.automations.park {
             return;
         }
         let looped = key.as_ref().and_then(|(node, _)| {
             let steps = self
-                .automations
+                .session.automations
                 .steps
                 .of(&run.id)
                 .map_or(&[][..], Vec::as_slice);
-            model::automations::run::overlay(run, steps, &self.automations.picks)
+            model::automations::run::overlay(run, steps, &self.session.automations.picks)
                 .loop_of
                 .get(node)
                 .cloned()
         });
-        self.automations.park = key.clone();
+        self.session.automations.park = key.clone();
         if let Some((node, iteration)) = key {
-            self.automations.inspected = Some(node);
+            self.session.automations.inspected = Some(node);
             if let (Some(loop_id), Some(iteration)) = (looped, iteration) {
-                self.automations.picks.insert(loop_id, iteration);
+                self.session.automations.picks.insert(loop_id, iteration);
             }
         }
     }
 
     /// The runs list is on screen: its failures count as seen.
     fn mark_seen(&mut self) {
-        let ui = &self.automations;
+        let ui = &self.session.automations;
         if ui.run_id.is_some() || ui.editing.is_some() {
             return;
         }
@@ -438,14 +438,14 @@ impl State {
         if unseen == 0 || ui.seen == Some((id.clone(), unseen)) {
             return;
         }
-        self.automations.seen = Some((id.clone(), unseen));
+        self.session.automations.seen = Some((id.clone(), unseen));
         self.automation_send(Call::MarkSeen { id }, AutoFetch::Act(Act::Seen));
     }
 
     /// `automation_changed`; none means a change may have been missed, so everything shown
     /// is read again.
     pub(crate) fn automation_changed(&mut self, change: Option<Changed>) {
-        let ui = &self.automations;
+        let ui = &self.session.automations;
         let project_hit = change
             .as_ref()
             .is_none_or(|c| ui.project.as_deref() == Some(c.project_id.as_str()));
@@ -455,14 +455,14 @@ impl State {
         if project_hit && let Some(project) = ui.project.clone() {
             self.load_list(&project);
         }
-        if let (Some(change), Some(editor)) = (&change, &mut self.automations.editor)
+        if let (Some(change), Some(editor)) = (&change, &mut self.session.automations.editor)
             && change.automation_id.as_deref() == Some(editor.draft.base.id.as_str())
         {
             editor.by = change.proposed_by.clone();
         }
-        if detail_hit && let Some(id) = self.automations.detail.key.clone() {
+        if detail_hit && let Some(id) = self.session.automations.detail.key.clone() {
             self.load_detail(&id);
-            if let Some(run_id) = self.automations.run_id.clone() {
+            if let Some(run_id) = self.session.automations.run_id.clone() {
                 self.load_steps(&run_id);
             }
         }
@@ -470,7 +470,7 @@ impl State {
 
     /// A reply from the automation routes.
     pub(crate) fn automation_replied(&mut self, tag: AutoFetch, result: Result<Value, HttpError>) {
-        let ui = &mut self.automations;
+        let ui = &mut self.session.automations;
         match tag {
             AutoFetch::List { project, request } => {
                 if ui.list.key.as_deref() == Some(&project) {
@@ -509,8 +509,8 @@ impl State {
     fn automation_acted(&mut self, act: Act, result: Result<Value, HttpError>) {
         if let Act::Decide(run_id, approved) = &act {
             // Only the reply to the decision in flight frees the card.
-            if self.automations.deciding.as_ref() == Some(&(run_id.clone(), *approved)) {
-                self.automations.deciding = None;
+            if self.session.automations.deciding.as_ref() == Some(&(run_id.clone(), *approved)) {
+                self.session.automations.deciding = None;
             }
             match result {
                 Err(e) => {
@@ -533,16 +533,16 @@ impl State {
                 }
             }
             // `onDecided`: the steps again, then everything shown.
-            if let Some(run_id) = self.automations.run_id.clone() {
+            if let Some(run_id) = self.session.automations.run_id.clone() {
                 self.load_steps(&run_id);
             }
             self.automations_reload();
             return;
         }
         if act == Act::Cancel {
-            self.automations.cancelling = false;
-        } else if self.automations.busy.as_ref() == Some(&act) {
-            self.automations.busy = None;
+            self.session.automations.cancelling = false;
+        } else if self.session.automations.busy.as_ref() == Some(&act) {
+            self.session.automations.busy = None;
         }
         match (&act, result) {
             (Act::Seen, Err(e)) => log::warn!("[automations] mark_seen failed: {}", message(e)),
@@ -568,19 +568,19 @@ impl State {
             (Act::Delete, Ok(_)) => {
                 log::info!(
                     "[automations] deleted automation={:?}",
-                    self.automations.detail.key
+                    self.session.automations.detail.key
                 );
-                self.automations.chosen = None;
-                self.automations.run_id = None;
+                self.session.automations.chosen = None;
+                self.session.automations.run_id = None;
             }
             (Act::Approve, Ok(_)) => log::info!(
                 "[automations] approved automation={:?}",
-                self.automations.detail.key
+                self.session.automations.detail.key
             ),
             _ => {}
         }
         if act == Act::Cancel {
-            if let Some(id) = self.automations.detail.key.clone() {
+            if let Some(id) = self.session.automations.detail.key.clone() {
                 self.load_runs(&id);
             }
             return;
@@ -597,50 +597,50 @@ impl State {
             return;
         };
         self.leave_quick_view("open-automations");
-        self.workspace
+        self.session.workspace
             .step(model::workspace::Event::AddAutomationsTab(id, None));
     }
 
     // The detail's and the run view's actions.
 
     pub fn automation_select(&mut self, id: Option<String>) {
-        self.automations.chosen = id;
-        self.automations.run_id = None;
+        self.session.automations.chosen = id;
+        self.session.automations.run_id = None;
     }
 
     pub fn automation_open_run(&mut self, run_id: String) {
-        self.automations.inspected = None;
-        self.automations.output_folded = None;
-        self.automations.park = None;
-        self.automations.deciding = None;
-        self.automations.picks.clear();
-        self.automations.steps_closed = false;
-        self.automations.run_id = Some(run_id);
+        self.session.automations.inspected = None;
+        self.session.automations.output_folded = None;
+        self.session.automations.park = None;
+        self.session.automations.deciding = None;
+        self.session.automations.picks.clear();
+        self.session.automations.steps_closed = false;
+        self.session.automations.run_id = Some(run_id);
     }
 
     pub fn automation_close_run(&mut self) {
-        self.automations.run_id = None;
+        self.session.automations.run_id = None;
     }
 
     fn act(&mut self, act: Act, call: Call) {
-        self.automations.busy = Some(act.clone());
+        self.session.automations.busy = Some(act.clone());
         self.automation_send(call, AutoFetch::Act(act));
     }
 
     pub fn automation_set_enabled(&mut self, enabled: bool) {
-        if let Some(id) = self.automations.detail.key.clone() {
+        if let Some(id) = self.session.automations.detail.key.clone() {
             self.act(Act::Enable, Call::SetEnabled { id, enabled });
         }
     }
 
     pub fn automation_run_now(&mut self) {
-        if let Some(id) = self.automations.detail.key.clone() {
+        if let Some(id) = self.session.automations.detail.key.clone() {
             self.act(Act::RunNow, Call::RunNow { id });
         }
     }
 
     pub fn automation_approve(&mut self) {
-        let Some(detail) = self.automations.detail.data.as_ref() else {
+        let Some(detail) = self.session.automations.detail.data.as_ref() else {
             return;
         };
         let (id, revision) = (detail.automation.id.clone(), detail.automation.revision);
@@ -648,39 +648,39 @@ impl State {
     }
 
     pub fn automation_ask_delete(&mut self) {
-        let Some(detail) = self.automations.detail.data.as_ref() else {
+        let Some(detail) = self.session.automations.detail.data.as_ref() else {
             return;
         };
-        self.automations.deleting =
+        self.session.automations.deleting =
             Some((detail.automation.id.clone(), detail.automation.name.clone()));
         self.overlays.open(DELETE_CONFIRM);
     }
 
     pub fn automation_cancel_delete(&mut self) {
-        self.automations.deleting = None;
+        self.session.automations.deleting = None;
         self.close(DELETE_CONFIRM);
     }
 
     pub fn automation_confirm_delete(&mut self) {
         self.close(DELETE_CONFIRM);
-        if let Some((id, _)) = self.automations.deleting.take() {
+        if let Some((id, _)) = self.session.automations.deleting.take() {
             self.act(Act::Delete, Call::Remove { id });
         }
     }
 
     /// Opens a step, or the trigger, in the run inspector; none closes it.
     pub fn automation_inspect_step(&mut self, id: Option<String>) {
-        self.automations.inspected = id;
+        self.session.automations.inspected = id;
     }
 
     /// The iteration picker: the loop's steps show iteration `iteration`.
     pub fn automation_pick(&mut self, loop_id: String, iteration: u64) {
-        self.automations.picks.insert(loop_id, iteration);
+        self.session.automations.picks.insert(loop_id, iteration);
     }
 
     /// The output's fold toggle for the inspected step.
     pub fn automation_toggle_output(&mut self) {
-        let ui = &mut self.automations;
+        let ui = &mut self.session.automations;
         ui.output_folded = if ui.output_folded.is_some() && ui.output_folded == ui.inspected {
             None
         } else {
@@ -690,7 +690,7 @@ impl State {
 
     /// Copy: the inspected step's whole output, built only now.
     pub fn automation_copy_output(&mut self, tx: &mut rune::Tx) {
-        let ui = &self.automations;
+        let ui = &self.session.automations;
         let (Some(run), Some(id)) = (ui.open_run(), ui.inspected.as_deref()) else {
             return;
         };
@@ -715,10 +715,10 @@ impl State {
     /// The approval card's Approve or Reject, with React's gates: a read-only server, a
     /// decision in flight, and for Approve a message still loading, all refuse.
     pub fn automation_decide(&mut self, approved: bool) {
-        if !self.writes_admitted() || self.automations.deciding.is_some() {
+        if !self.writes_admitted() || self.session.automations.deciding.is_some() {
             return;
         }
-        let Some(run) = self.automations.open_run() else {
+        let Some(run) = self.session.automations.open_run() else {
             return;
         };
         let Some((node_id, _)) = model::automations::inspect::park_key(run) else {
@@ -726,13 +726,13 @@ impl State {
         };
         let message = model::automations::inspect::approval_message(
             run,
-            self.automations.steps.of(&run.id).map(Vec::as_slice),
+            self.session.automations.steps.of(&run.id).map(Vec::as_slice),
         );
         if approved && message.is_none() {
             return;
         }
         let run_id = run.id.clone();
-        self.automations.deciding = Some((run_id.clone(), approved));
+        self.session.automations.deciding = Some((run_id.clone(), approved));
         self.automation_send(
             Call::DecideApproval {
                 run_id: run_id.clone(),
@@ -745,16 +745,16 @@ impl State {
 
     /// The approval card's "Try again" after its message failed to load.
     pub fn automation_retry_steps(&mut self) {
-        if let Some(run_id) = self.automations.run_id.clone() {
+        if let Some(run_id) = self.session.automations.run_id.clone() {
             self.load_steps(&run_id);
         }
     }
 
     pub fn automation_cancel_run(&mut self) {
-        let Some(run_id) = self.automations.run_id.clone() else {
+        let Some(run_id) = self.session.automations.run_id.clone() else {
             return;
         };
-        self.automations.cancelling = true;
+        self.session.automations.cancelling = true;
         self.automation_send(Call::CancelRun { run_id }, AutoFetch::Act(Act::Cancel));
     }
 }

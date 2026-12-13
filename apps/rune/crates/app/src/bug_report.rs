@@ -195,7 +195,7 @@ impl State {
     fn bug_send(&mut self, step: Step, request: HttpRequest) {
         #[cfg(test)]
         self.bug.sent.push((step.clone(), request.clone()));
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.request(request, crate::host::Fetch::BugReport(step));
         }
     }

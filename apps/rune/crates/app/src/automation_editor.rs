@@ -144,18 +144,18 @@ fn message(error: &HttpError) -> (String, Option<String>) {
 
 impl State {
     pub fn automation_edit(&mut self) {
-        let Some(detail) = self.automations.detail.data.clone() else {
+        let Some(detail) = self.session.automations.detail.data.clone() else {
             return;
         };
         log::info!("[automations] editing {}", detail.automation.id);
-        self.automations.chosen = Some(detail.automation.id.clone());
-        self.automations.editing = Some(detail.automation.id.clone());
-        self.automations.editor = Some(EditorUi::new(&detail));
+        self.session.automations.chosen = Some(detail.automation.id.clone());
+        self.session.automations.editing = Some(detail.automation.id.clone());
+        self.session.automations.editor = Some(EditorUi::new(&detail));
     }
 
     /// Close; with unsaved edits, after the discard confirm.
     pub fn automation_close_editor(&mut self) {
-        let Some(editor) = &self.automations.editor else {
+        let Some(editor) = &self.session.automations.editor else {
             return;
         };
         if editor.saving {
@@ -164,15 +164,15 @@ impl State {
         if editor.draft.dirty() {
             self.overlays.open(DISCARD_CONFIRM);
         } else {
-            self.automations.editing = None;
-            self.automations.editor = None;
+            self.session.automations.editing = None;
+            self.session.automations.editor = None;
         }
     }
 
     pub fn automation_discard_and_close(&mut self) {
         self.close(DISCARD_CONFIRM);
-        self.automations.editing = None;
-        self.automations.editor = None;
+        self.session.automations.editing = None;
+        self.session.automations.editor = None;
     }
 
     /// Applies a gesture; says why when it cannot.
@@ -219,7 +219,7 @@ impl State {
 
     fn edit_history(&mut self, action: Action) {
         let now = self.now;
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.saving {
@@ -237,7 +237,7 @@ impl State {
 
     /// The canvas in edit mode.
     pub fn automation_flow_event(&mut self, event: FlowEvent) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let (graph, layout) = (editor.draft.doc.graph.clone(), editor.draft.layout.clone());
@@ -280,7 +280,7 @@ impl State {
 
     pub fn automation_inspect(&mut self, card: Option<String>) {
         let id = card.as_deref().unwrap_or("");
-        let mcp = self.automations.editor.as_ref().and_then(|editor| {
+        let mcp = self.session.automations.editor.as_ref().and_then(|editor| {
             match &editor.draft.doc.graph.node(id)?.spec {
                 NodeSpec::McpTool {
                     server_id, tool, ..
@@ -290,12 +290,12 @@ impl State {
         });
         let schema = mcp.as_ref().and_then(|(server_id, tool)| {
             crate::automation_step_fields::tool_input_schema(
-                &self.chat.acp.mcp_tools,
+                &self.session.chat.acp.mcp_tools,
                 server_id,
                 tool,
             )
         });
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.inspected != card {
@@ -402,7 +402,7 @@ impl State {
 
     /// The schema JSON box shows the spec after a kind change, Add field, or undo.
     pub(crate) fn sync_inspected_schema_json(&mut self, id: &str) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.inspected.as_deref() != Some(id) {
@@ -417,7 +417,7 @@ impl State {
     /// Deletes the selected cards or edge (`removeSelected`); React's editor asks nothing
     /// (Undo brings it back), and the trigger stays.
     pub fn automation_delete_selected(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         if editor.saving {
@@ -443,7 +443,7 @@ impl State {
         };
         let (ops, patch) = remove_gesture(&graph, &layout, &nodes, &edges);
         if !ops.is_empty() && self.edit_apply(ops, patch) {
-            if let Some(editor) = self.automations.editor.as_mut() {
+            if let Some(editor) = self.session.automations.editor.as_mut() {
                 editor.flow.selection = None;
             }
             self.automation_inspect(None);
@@ -455,7 +455,7 @@ impl State {
     /// The tool list can arrive after the card is open. The form then uses the
     /// schema, so the rows have to exist before the next paint.
     pub(crate) fn seed_open_mcp_schema(&mut self) -> bool {
-        let Some((server_id, tool)) = self.automations.editor.as_ref().and_then(|editor| {
+        let Some((server_id, tool)) = self.session.automations.editor.as_ref().and_then(|editor| {
             let id = editor.inspected.as_deref()?;
             match &editor.draft.doc.graph.node(id)?.spec {
                 NodeSpec::McpTool { server_id, tool, .. } => {
@@ -467,13 +467,13 @@ impl State {
             return false;
         };
         let Some(schema) = crate::automation_step_fields::tool_input_schema(
-            &self.chat.acp.mcp_tools,
+            &self.session.chat.acp.mcp_tools,
             &server_id,
             &tool,
         ) else {
             return false;
         };
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return false;
         };
         let before = editor.step.args.len();
@@ -483,7 +483,7 @@ impl State {
 
     /// Sends the dry run once the gestures settle.
     pub(crate) fn automation_editor_tick(&mut self, now: f64) -> Option<f64> {
-        let editor = self.automations.editor.as_mut()?;
+        let editor = self.session.automations.editor.as_mut()?;
         let (rev, due) = editor.preview_due?;
         if rev != editor.draft.pending_rev {
             editor.preview_due = None;
@@ -509,7 +509,7 @@ impl State {
 
     pub fn automation_save(&mut self) {
         self.automation_commit_fields();
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         if editor.saving || !editor.draft.dirty() {
@@ -538,7 +538,7 @@ impl State {
     }
 
     pub fn automation_editor_approve(&mut self) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         editor.approving = true;
@@ -548,7 +548,7 @@ impl State {
 
     /// The positions this draft moved, onto `head`'s layout.
     fn save_layout(&mut self, head: &Automation) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let changed = draft::changed_positions(&editor.draft.base.layout, &editor.draft.layout);
@@ -570,7 +570,7 @@ impl State {
     }
 
     fn edit_saved(&mut self, automation: Automation, requeue: Option<LayoutPatch>) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         let issues = editor.draft.issues.clone();
@@ -588,7 +588,7 @@ impl State {
     }
 
     fn rebase(&mut self) {
-        let Some(editor) = self.automations.editor.as_ref() else {
+        let Some(editor) = self.session.automations.editor.as_ref() else {
             return;
         };
         let id = editor.draft.base.id.clone();
@@ -603,7 +603,7 @@ impl State {
     /// Sends a call for the open editor's automation; its reply names that automation.
     fn edit_send(&mut self, call: Call, fetch: EditFetch) {
         let Some(id) = self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .map(|e| e.draft.base.id.clone())
@@ -622,7 +622,7 @@ impl State {
         result: Result<Value, HttpError>,
     ) {
         let open = self
-            .automations
+            .session.automations
             .editor
             .as_ref()
             .map(|e| e.draft.base.id.as_str());
@@ -633,7 +633,7 @@ impl State {
         match tag {
             EditFetch::Preview { pending_rev } => {
                 let current = self
-                    .automations
+                    .session.automations
                     .editor
                     .as_ref()
                     .is_some_and(|e| e.draft.pending_rev == pending_rev && !e.saving);
@@ -643,7 +643,7 @@ impl State {
                 match result {
                     Ok(data) => match serde_json::from_value::<Detail>(data) {
                         Ok(detail) => {
-                            let editor = self.automations.editor.as_mut().expect("editor");
+                            let editor = self.session.automations.editor.as_mut().expect("editor");
                             if detail.automation.graph != editor.draft.doc.graph {
                                 log::warn!("[automations] local op mirror drifted from the host");
                             }
@@ -666,7 +666,7 @@ impl State {
                             self.rebase();
                         } else {
                             log::warn!("[automations] dry run refused: {text}");
-                            let editor = self.automations.editor.as_mut().expect("editor");
+                            let editor = self.session.automations.editor.as_mut().expect("editor");
                             editor.refusal = Some((pending_rev, text));
                         }
                     }
@@ -675,7 +675,7 @@ impl State {
             EditFetch::Save => match result {
                 Ok(data) => match serde_json::from_value::<ApplyOpsResult>(data) {
                     Ok(saved) => {
-                        if let Some(editor) = self.automations.editor.as_mut() {
+                        if let Some(editor) = self.session.automations.editor.as_mut() {
                             editor.draft.issues = saved.issues.clone();
                         }
                         self.save_layout(&saved.automation);
@@ -685,7 +685,7 @@ impl State {
                 Err(e) => {
                     let (text, code) = message(&e);
                     if code.as_deref() == Some("revision_conflict") {
-                        if let Some(editor) = self.automations.editor.as_mut() {
+                        if let Some(editor) = self.session.automations.editor.as_mut() {
                             editor.saving = false;
                         }
                         self.rebase();
@@ -701,7 +701,7 @@ impl State {
                         self.edit_failed(&format!("Could not load the latest version: {e}"))
                     }
                     (AfterHead::Rebase, Ok(head)) => {
-                        let editor = self.automations.editor.as_mut().expect("editor");
+                        let editor = self.session.automations.editor.as_mut().expect("editor");
                         let by = editor.by.clone();
                         editor.saving = false;
                         editor.draft = draft::reduce(
@@ -715,12 +715,12 @@ impl State {
                     }
                     (AfterHead::SaveLayout, Ok(head)) => {
                         let base = self
-                            .automations
+                            .session.automations
                             .editor
                             .as_ref()
                             .map(|e| e.draft.base.revision);
                         if Some(head.automation.revision) != base {
-                            if let Some(editor) = self.automations.editor.as_mut() {
+                            if let Some(editor) = self.session.automations.editor.as_mut() {
                                 editor.saving = false;
                             }
                             self.rebase();
@@ -740,7 +740,7 @@ impl State {
                 }
             }
             EditFetch::Approve => {
-                if let Some(editor) = self.automations.editor.as_mut() {
+                if let Some(editor) = self.session.automations.editor.as_mut() {
                     editor.approving = false;
                 }
                 if let Err(e) = result {
@@ -752,7 +752,7 @@ impl State {
     }
 
     fn edit_failed(&mut self, text: &str) {
-        if let Some(editor) = self.automations.editor.as_mut() {
+        if let Some(editor) = self.session.automations.editor.as_mut() {
             editor.saving = false;
         }
         self.toast_error(text, "");
