@@ -12,8 +12,8 @@ use crate::{State, view};
 #[derive(Default)]
 struct Polls {
     changed: Vec<Option<&'static str>>,
-    allocations: Vec<u64>,
-    ticks: BTreeMap<&'static str, u64>,
+    nanos: Vec<u128>,
+    ticks: BTreeMap<&'static str, u128>,
     waits: Vec<(usize, f64)>,
 }
 
@@ -23,14 +23,14 @@ thread_local! {
 
 fn counted_poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     poll_probe::take();
-    let before = poll_probe::allocations();
+    let start = std::time::Instant::now();
     let changed = crate::poll(s, now, tx);
-    let allocations = poll_probe::allocations() - before;
+    let nanos = start.elapsed().as_nanos();
     let probe: Probe = poll_probe::take();
     POLLS.with(|polls| {
         let mut polls = polls.borrow_mut();
         polls.changed.push(changed.then_some(probe.first_changed.unwrap_or("?")));
-        polls.allocations.push(allocations);
+        polls.nanos.push(nanos);
         for (name, n) in probe.ticks {
             *polls.ticks.entry(name).or_default() += n;
         }
@@ -55,7 +55,7 @@ fn idle_chat() -> Runtime<State> {
 }
 
 #[test]
-fn an_idle_frame_changes_nothing_and_allocates_little() {
+fn an_idle_frame_changes_nothing() {
     let mut rt = idle_chat();
     for _ in 0..120 {
         rt.frame(0.016);
@@ -68,15 +68,15 @@ fn an_idle_frame_changes_nothing_and_allocates_little() {
     let mut ranked: Vec<_> = polls.ticks.iter().filter(|(_, n)| **n > 0).collect();
     ranked.sort_by(|a, b| b.1.cmp(a.1));
     let mut report = format!(
-        "poll-idle: {} polls, changed by {:?}, allocations per poll {:?}, waits {:?}, next wake {:?}\n",
+        "poll-idle: {} polls, changed by {:?}, ns per poll {:?}, waits {:?}, next wake {:?}\n",
         polls.changed.len(),
         polls.changed,
-        polls.allocations,
+        polls.nanos,
         polls.waits,
         rt.next_wake()
     );
     for (name, n) in ranked {
-        report.push_str(&format!("poll-idle tick {name}: {n}\n"));
+        report.push_str(&format!("poll-idle tick {name}: {} us\n", n / 1000));
     }
     let _ = std::io::stderr().write_all(report.as_bytes());
 }
