@@ -38,7 +38,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 
 /// The terminal tabs of every pane, in pane then tab order (`paneTabs`).
 pub fn rows(s: &State) -> Vec<TerminalRow> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| {
             leaf.tabs.iter().filter_map(move |tab| match tab {
@@ -55,8 +55,8 @@ pub fn rows(s: &State) -> Vec<TerminalRow> {
 
 /// The active pane's active tab (`activeTabId`).
 fn active_tab(s: &State) -> Option<String> {
-    let pane = &s.workspace.tree().active_pane_id;
-    model::workspace::leaves(s.workspace.root())
+    let pane = &s.session.workspace.tree().active_pane_id;
+    model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .find(|leaf| leaf.id == *pane)
         .and_then(|leaf| leaf.active_tab_id.clone())
@@ -87,7 +87,7 @@ pub fn list(s: &State, t: &'static Tokens) -> El {
 
 fn terminal_row(s: &State, t: &'static Tokens, r: &TerminalRow, active: bool) -> El {
     let c = &t.colors;
-    let name = s.terms.names.get(&r.terminal).cloned();
+    let name = s.session.terms.names.get(&r.terminal).cloned();
     let spoken = name.clone().unwrap_or_else(|| "terminal".to_owned());
     let shown = name.unwrap_or_else(|| "Terminal".to_owned());
     let (pane, tab) = (r.pane.clone(), r.tab.clone());
@@ -156,7 +156,7 @@ impl State {
     /// The ☰ button: the drawer opens on the active tab's section (`sectionForTab`): a
     /// terminal's is Terminals, an editor, diff, browser or canvas tab's is Editors.
     pub(crate) fn open_drawer(&mut self) {
-        let active = model::workspace::query(&self.workspace.store, model::workspace::Query::GetActiveTab);
+        let active = model::workspace::query(&self.session.workspace.store, model::workspace::Query::GetActiveTab);
         self.phone.section = match active {
             model::workspace::Reply::Tab(Some(Tab::Terminal { .. })) => Section::Terminals,
             model::workspace::Reply::Tab(Some(ref tab)) if crate::phone_editors::is_editor_kind(tab) => Section::Editors,
@@ -174,10 +174,10 @@ impl State {
         // Snapshots over the workspace would keep hiding it too.
         self.route = crate::Route::Workspace;
         // A fullscreen pane would keep the active pane on itself.
-        if self.workspace.tree().fullscreen_pane_id.as_deref().is_some_and(|full| full != pane) {
-            self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+        if self.session.workspace.tree().fullscreen_pane_id.as_deref().is_some_and(|full| full != pane) {
+            self.session.workspace.step(model::workspace::Event::ClearFullscreenPane);
         }
-        self.workspace.select(pane, tab);
+        self.session.workspace.select(pane, tab);
         self.close(DRAWER);
     }
 
@@ -188,8 +188,8 @@ impl State {
         self.drawer_end_rename(true);
         log::info!("[phone] closing a terminal from the drawer");
         self.sync_terminal_close_setting();
-        self.workspace.close(tab);
-        if self.workspace.confirm_terminal.is_some() {
+        self.session.workspace.close(tab);
+        if self.session.workspace.confirm_terminal.is_some() {
             // Before the confirm takes its place on the stack: closing the drawer closes what
             // opened above it.
             self.close(DRAWER);
@@ -220,7 +220,7 @@ impl State {
         let Some((terminal, edit)) = self.phone.rename.take() else { return };
         let name = edit.text.trim();
         if commit && !name.is_empty() && !terminal.is_empty() {
-            self.terms.names.insert(terminal, name.to_owned());
+            self.session.terms.names.insert(terminal, name.to_owned());
         }
     }
 
@@ -245,11 +245,11 @@ impl State {
         self.leave_ssh_workspace_if_open();
         self.leave_quick_view("drawer-git-history");
         // A fullscreen pane would keep the active pane on itself, as a terminal row avoids.
-        if self.workspace.tree().fullscreen_pane_id.is_some() {
-            self.workspace.step(model::workspace::Event::ClearFullscreenPane);
+        if self.session.workspace.tree().fullscreen_pane_id.is_some() {
+            self.session.workspace.step(model::workspace::Event::ClearFullscreenPane);
         }
         log::info!("[phone] opening git history");
-        self.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd, None));
+        self.session.workspace.step(model::workspace::Event::AddGitHistoryTab(cwd, None));
         self.route = crate::Route::Workspace;
     }
 }

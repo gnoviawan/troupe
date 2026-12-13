@@ -45,7 +45,7 @@ impl State {
     }
 
     pub(crate) fn current_host_id(&self) -> Option<String> {
-        self.remote_host.as_ref().map(|h| h.id.clone())
+        self.session.remote_host.as_ref().map(|h| h.id.clone())
     }
 
     pub(crate) fn push_start(&mut self, search: &str) {

@@ -91,12 +91,12 @@ fn the_project_count_shows_only_requests_past_the_drawn_rows_and_opens_one() {
     assert!(!present(&rt, "project-needs-you-p-a"), "every request is on a row now");
     tap(&mut rt, "rail-show-more-p-a");
     tap(&mut rt, "project-needs-you-p-a");
-    let opened = rt.state.workspace.record().is_some_and(|_| {
-        model::workspace::leaves(rt.state.workspace.root())
+    let opened = rt.state.session.workspace.record().is_some_and(|_| {
+        model::workspace::leaves(rt.state.session.workspace.root())
             .iter()
             .any(|l| l.tabs.iter().any(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "chat-6")))
     });
-    assert!(opened || rt.state.chat.open_when_shown == Some(("p-a".into(), "chat-6".into())), "the hidden request opens");
+    assert!(opened || rt.state.session.chat.open_when_shown == Some(("p-a".into(), "chat-6".into())), "the hidden request opens");
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn a_folded_list_keeps_the_whole_count() {
 #[test]
 fn a_working_chat_spins_the_project_and_a_lost_terminal_marks_it_crashed() {
     let mut s = seeded(1, json!({ "chat-0": record(true, false, false) }));
-    s.terms.sessions.sessions.insert(
+    s.session.terms.sessions.sessions.insert(
         "pty-1".into(),
         model::terminal::Session {
             id: "pty-1".into(),
@@ -136,7 +136,7 @@ fn a_working_chat_spins_the_project_and_a_lost_terminal_marks_it_crashed() {
 #[test]
 fn terminal_output_spins_its_project_for_two_seconds() {
     let mut s = seeded(0, json!({}));
-    s.terms.sessions.sessions.insert(
+    s.session.terms.sessions.sessions.insert(
         "pty-2".into(),
         model::terminal::Session {
             id: "pty-2".into(),
@@ -162,7 +162,7 @@ fn terminal_output_spins_its_project_for_two_seconds() {
 #[test]
 fn a_multi_agent_chat_shows_its_stack_and_count() {
     let mut s = seeded(2, json!({}));
-    s.chat.acp.session_index = vec![
+    s.session.chat.acp.session_index = vec![
         json!({ "id": "chat-0", "title": "Chat 0", "agents": ["a", "a", "b", "c"], "startedBy": "chat-1" }),
         json!({ "id": "chat-1", "title": "Planner" }),
     ]
@@ -183,8 +183,8 @@ fn the_list_follows_the_projects_worktree_pick() {
         { "sessionId": "root", "projectId": "p-a", "title": "Root", "lastActivityAt": 3.0, "cwd": "/w/alpha" },
         { "sessionId": "wt", "projectId": "p-a", "title": "Tree", "lastActivityAt": 2.0, "cwd": "/w/alpha/.termul/worktrees/feat" }
     ]);
-    s.chats.replace(serde_json::from_value(chats).unwrap());
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
+    s.session.chats.replace(serde_json::from_value(chats).unwrap());
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").unwrap();
     project.client.worktrees = Some(vec![model::prefs::Worktree {
         id: "w1".into(),
         name: "feat".into(),
@@ -193,7 +193,7 @@ fn the_list_follows_the_projects_worktree_pick() {
         created_at: String::new(),
         outside_project_root: None,
     }]);
-    let project = s.projects.store.projects.iter().find(|p| p.id == "p-a").unwrap().clone();
+    let project = s.session.projects.store.projects.iter().find(|p| p.id == "p-a").unwrap().clone();
     let ids = |s: &State| s.rail_project_chats(&project).iter().map(|c| c.session_id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&s), ["root", "wt"]);
     s.layout.record.worktree_pick_by_project.insert("p-a".into(), "/w/alpha/.termul/worktrees/feat".into());
@@ -221,6 +221,6 @@ fn a_needs_you_press_leaves_snapshots_and_waits_for_a_project_still_loading() {
     s.route = crate::Route::Snapshots;
     s.open_needs_you("p-a", Some("chat-9"));
     assert_eq!(s.route, crate::Route::Workspace);
-    assert_eq!(s.chat.open_when_shown, Some(("p-a".into(), "chat-9".into())));
+    assert_eq!(s.session.chat.open_when_shown, Some(("p-a".into(), "chat-9".into())));
     assert_eq!(s.active_project().map(|p| p.id.as_str()), Some("p-a"));
 }

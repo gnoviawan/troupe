@@ -24,8 +24,8 @@ pub(crate) fn preview_ids(s: &State) -> PreviewIds {
     };
     match &drag.subject {
         Subject::Project { group, .. } => {
-            let projects = &s.projects.store.projects;
-            let groups = &s.projects.store.groups;
+            let projects = &s.session.projects.store.projects;
+            let groups = &s.session.projects.store.groups;
             if drag.collapsed {
                 PreviewIds {
                     flat: visible_projects(projects, groups, true).into_iter().map(|p| p.id).collect(),
@@ -41,7 +41,7 @@ pub(crate) fn preview_ids(s: &State) -> PreviewIds {
             }
         }
         Subject::Group { .. } => PreviewIds {
-            groups: s.projects.store.groups.iter().map(|g| g.id.clone()).collect(),
+            groups: s.session.projects.store.groups.iter().map(|g| g.id.clone()).collect(),
             ..PreviewIds::default()
         },
     }

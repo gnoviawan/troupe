@@ -35,14 +35,14 @@ fn the_live_relay_route_carries_the_header_and_other_routes_do_not() {
     on_relay_of(&mut s, false);
     s.connect(crate::host::Host::quiet());
     assert_eq!(
-        s.host.as_ref().expect("host").relay_auth(),
+        s.session.host.as_ref().expect("host").relay_auth(),
         Some(&(RELAY_CONNECT_AUTH_HEADER.to_owned(), "Bearer tok_1".to_owned())),
         "relay HTTP and its /health probe authenticate to the edge"
     );
 
     // Signing out removes it from the live route.
     s.troupe_connect_clear_session_state();
-    assert_eq!(s.host.as_ref().expect("host").relay_auth(), None);
+    assert_eq!(s.session.host.as_ref().expect("host").relay_auth(), None);
 
     // A session from another issuer never reaches the relay.
     let mut s = loaded();
@@ -51,12 +51,12 @@ fn the_live_relay_route_carries_the_header_and_other_routes_do_not() {
     other.connect_url = "https://self.example.com".into();
     s.troupe_connect.model.session = Some(other);
     s.connect(crate::host::Host::quiet());
-    assert_eq!(s.host.as_ref().expect("host").relay_auth(), None);
+    assert_eq!(s.session.host.as_ref().expect("host").relay_auth(), None);
 
     // A direct route of the same host is not a relay: no header.
     let mut s = loaded();
     on_relay_of(&mut s, false);
-    s.server = "https://box.tailnet.example:4000".into();
+    s.session.server = "https://box.tailnet.example:4000".into();
     s.connect(crate::host::Host::quiet());
-    assert_eq!(s.host.as_ref().expect("host").relay_auth(), None);
+    assert_eq!(s.session.host.as_ref().expect("host").relay_auth(), None);
 }

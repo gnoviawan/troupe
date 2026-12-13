@@ -27,11 +27,11 @@ fn scene_project(id: &str, name: &str, archived: bool) -> Project {
 }
 
 fn scene_shell(s: &mut State, projects: Vec<Project>) {
-    s.status = Status::Live;
+    s.session.status = Status::Live;
     s.layout.status = shell_layout::Status::Ready;
-    s.projects.store.projects = projects;
-    s.projects.store.active_project_id = "alpha".into();
-    s.projects.store.is_loaded = true;
+    s.session.projects.store.projects = projects;
+    s.session.projects.store.active_project_id = "alpha".into();
+    s.session.projects.store.is_loaded = true;
 }
 
 /// `--scene rail-archived`: two active projects and one archived project, with the section open.
@@ -50,7 +50,7 @@ pub fn archived_scene(s: &mut State) {
 /// `--scene rail-empty`: the first-run guidance in an empty project rail.
 pub fn empty_scene(s: &mut State) {
     scene_shell(s, Vec::new());
-    s.projects.store.active_project_id.clear();
+    s.session.projects.store.active_project_id.clear();
 }
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -83,14 +83,14 @@ pub fn empty_projects(t: &'static Tokens) -> El {
 /// What belongs after the active project rows: the empty guidance when the registry has no
 /// projects at all, otherwise the archived section when it has archived rows.
 pub fn projects_tail(s: &State, t: &'static Tokens) -> El {
-    if s.status != Status::Live || !s.projects.store.is_loaded {
+    if s.session.status != Status::Live || !s.session.projects.store.is_loaded {
         return el();
     }
-    if s.projects.store.projects.is_empty() {
+    if s.session.projects.store.projects.is_empty() {
         return empty_projects(t);
     }
     let archived = s
-        .projects
+        .session.projects
         .store
         .projects
         .iter()

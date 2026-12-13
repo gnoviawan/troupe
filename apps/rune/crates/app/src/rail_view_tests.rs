@@ -240,7 +240,7 @@ fn with_rows(chats: Vec<serde_json::Value>) -> Runtime<State> {
 
 /// Project p-a's row for `session_id`, as the rail lists it.
 fn project_row(rt: &Runtime<State>, session_id: &str) -> model::chats::Chat {
-    let project = rt.state.projects.store.projects.iter().find(|p| p.id == "p-a").expect("project p-a");
+    let project = rt.state.session.projects.store.projects.iter().find(|p| p.id == "p-a").expect("project p-a");
     rt.state.rail_project_chats(project).into_iter().find(|c| c.session_id == session_id).expect("the row").into_owned()
 }
 
@@ -266,7 +266,7 @@ fn a_live_switch_folds_before_the_host_list_has_the_edge() {
     assert_eq!(listed(&rt), 2);
     rt.update_if(|s, _| {
         let serde_json::Value::Object(row) = json!({ "id": "chat-1", "projectId": "p-a", "continuedFrom": "chat-0" }) else { unreachable!() };
-        s.chat.acp.session_index.push(row);
+        s.session.chat.acp.session_index.push(row);
         true
     });
     rt.frame(0.016);

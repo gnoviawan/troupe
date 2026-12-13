@@ -27,10 +27,10 @@ fn glyph(name: &str) -> &'static rune::Icon {
 /// The terminal tab the phone shows: its tab id and its PTY. None under a quick chat view or
 /// the launcher, which cover the workspace.
 pub(crate) fn shown_terminal(s: &State) -> Option<(String, String)> {
-    if s.new_chat.quick.is_some() || s.workspace.tree().agent_launcher_pane_id.is_some() {
+    if s.new_chat.quick.is_some() || s.session.workspace.tree().agent_launcher_pane_id.is_some() {
         return None;
     }
-    match model::workspace::query(&s.workspace.store, Query::GetActiveTab) {
+    match model::workspace::query(&s.session.workspace.store, Query::GetActiveTab) {
         Reply::Tab(Some(Tab::Terminal { id, terminal_id })) => Some((id, terminal_id)),
         _ => None,
     }
@@ -47,7 +47,7 @@ pub(crate) fn more_button(s: &State, t: &'static Tokens) -> El {
 
 /// `terminalName`: the terminal's name, else "Terminal".
 fn terminal_name(s: &State, terminal: &str) -> String {
-    s.terms.names.get(terminal).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| "Terminal".to_owned())
+    s.session.terms.names.get(terminal).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| "Terminal".to_owned())
 }
 
 /// The sheet, while a terminal shows (React renders it only over a terminal tab).
@@ -57,7 +57,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
     let name = terminal_name(s, &terminal);
     let mut rows: Vec<El> = Vec::new();
     // Only once a command has exited: before that there is nothing to say.
-    if let Some(code) = s.terms.sessions.get(&terminal).and_then(|x| x.last_exit_code) {
+    if let Some(code) = s.session.terms.sessions.get(&terminal).and_then(|x| x.last_exit_code) {
         // `SHEET_SUBTITLE_CLASS_NAME` (`text-xs`) is 15/24 on a touch phone (the phone text floor).
         rows.push(
             rune::row().key("terminal-sheet-exit-code").w_full().justify_center().pb(8.0).child(
@@ -195,7 +195,7 @@ impl State {
     pub(crate) fn close_terminal_tab(&mut self, tab: &str) {
         log::info!("[phone] closing a terminal from its actions sheet");
         self.sync_terminal_close_setting();
-        self.workspace.close(tab);
+        self.session.workspace.close(tab);
         self.sync_terminal_close_setting();
     }
 }
