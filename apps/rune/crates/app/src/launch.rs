@@ -673,7 +673,7 @@ impl State {
 
     /// Holds a new chat's first prompt while its picks are applied; returns the hold's request.
     fn hold_launch(&mut self, session_id: &str) -> u64 {
-        let ui = &mut self.composer;
+        let ui = &mut self.session.composer;
         ui.launch_hold_seq += 1;
         let request = LAUNCH_HOLD_BASE + ui.launch_hold_seq;
         ui.launch_holds.insert(request, LaunchHold { session_id: session_id.to_owned(), send: None, since: self.now, awaiting: None });

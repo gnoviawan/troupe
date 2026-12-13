@@ -336,7 +336,7 @@ impl State {
             },
             Output::Reply { call, result } if self.terms.sessions.restoring.contains_key(&call) => self.terminal_restored(call, result),
             Output::Reply { result: Err(e), .. } => log::warn!("[term] request failed: {} {}", e.code, e.message),
-            Output::Status(status) => self.connection.note_terminal(&status, self.now),
+            Output::Status(status) => self.session.connection.note_terminal(&status, self.now),
             Output::Reply { .. } | Output::Data { .. } | Output::Replay { .. } => {}
             Output::Attached(attached) => log::info!("[term] attached {} (pid {})", attached.id, attached.pid),
             Output::Lost { terminal_id, error } => {
@@ -452,10 +452,10 @@ impl State {
             let Some(host) = &mut self.terms.host else { return };
             host.open(id, cols, rows, scrollback)
         };
-        self.terms.views.insert(id.to_owned(), self.terminal_view(cells));
+        self.session.terms.views.insert(id.to_owned(), self.terminal_view(cells));
         log::info!("[term] {id} attached with {scrollback} lines of scrollback; screen reader {}", if screen_reader { "on" } else { "off" });
         self.terms.opened += 1;
-        self.terms.names.insert(id.to_owned(), format!("Terminal {}", self.terms.opened));
+        self.session.terms.names.insert(id.to_owned(), format!("Terminal {}", self.session.terms.opened));
         self.terms.send(Command::Attach { terminal_id: id.to_owned(), claim: claim.to_owned(), log_epoch: None, last_seq: 0 });
     }
 

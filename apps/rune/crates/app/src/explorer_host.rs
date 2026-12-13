@@ -382,8 +382,8 @@ impl State {
     /// Sends each rename on hold once no write at or under its path is in flight.
     pub(crate) fn send_renames(&mut self) {
         let mut ready = Vec::new();
-        for hold in &mut self.editor_host.renames {
-            let writing = self.editors.docs.docs.values().any(|doc| doc.saving.is_some() && under(&doc.path, &hold.from).is_some());
+        for hold in &mut self.session.editor_host.renames {
+            let writing = self.session.editors.docs.docs.values().any(|doc| doc.saving.is_some() && under(&doc.path, &hold.from).is_some());
             if !hold.sent && !writing {
                 hold.sent = true;
                 ready.push(Op::Rename { from: hold.from.clone(), to: hold.to.clone() });

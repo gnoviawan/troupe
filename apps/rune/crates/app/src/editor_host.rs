@@ -378,10 +378,10 @@ impl State {
     fn write_file(&mut self, project: String, path: String, content: String, expected: Option<String>, asked: bool) {
         // A save the user or the app asks for now speaks for itself.
         self.editor_host.quiet.remove(&path);
-        if let Some(hold) = self.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
+        if let Some(hold) = self.session.editor_host.renames.iter_mut().find(|h| crate::explorer_host::under(&path, &h.from).is_some()) {
             log::info!("[editor] the save of {path} waits for the rename of {}", hold.from);
-            if let Some(doc) = self.editors.docs.docs.get_mut(&path)
-                && project == self.workspace.store.active_project_id
+            if let Some(doc) = self.session.editors.docs.docs.get_mut(&path)
+                && project == self.session.workspace.store.active_project_id
             {
                 doc.saving = None;
             }
@@ -500,16 +500,16 @@ impl State {
     /// Copies drafts that rested [`DRAFT_DEBOUNCE`], or every one when `forced`.
     fn copy_drafts(&mut self, now: f64, forced: bool) {
         let mut changed = false;
-        for (path, doc) in &self.editors.docs.docs {
+        for (path, doc) in &self.session.editors.docs.docs {
             let revision = doc.editor.revision();
-            let entry = self.editor_host.drafted.entry(path.clone()).or_insert((revision, now, true));
+            let entry = self.session.editor_host.drafted.entry(path.clone()).or_insert((revision, now, true));
             if entry.0 != revision {
                 *entry = (revision, now, false);
             }
-            let Some(file) = self.workspace.files.open.iter_mut().find(|f| &f.file_path == path) else {
+            let Some(file) = self.session.workspace.files.open.iter_mut().find(|f| &f.file_path == path) else {
                 continue;
             };
-            let preview = self.editors.previewing(path);
+            let preview = self.session.editors.previewing(path);
             if (ui::editor::is_markdown(path) || ui::editor::is_svg(path)) && (file.view_mode != ViewMode::Code) != preview {
                 file.view_mode = if preview { ViewMode::Preview } else { ViewMode::Code };
                 changed = true;

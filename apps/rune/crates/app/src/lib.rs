@@ -183,6 +183,7 @@ mod workspace_restore_tests;
 mod file_link;
 #[cfg(test)]
 mod file_link_tests;
+mod host_session;
 mod host_switcher;
 mod host_switcher_picker;
 #[cfg(test)]
@@ -468,6 +469,7 @@ mod worktrees_view;
 
 use client::Config;
 use client::link::Status;
+use host_session::HostSession;
 use model::chats::Chats;
 use model::{projects, shell_layout, shortcuts};
 use rune::{AppSpec, FontSmoothing, KeyEvent, Tx, Waker};
@@ -544,18 +546,12 @@ pub const DRAWER: &str = "rail-drawer";
 pub use remote_hosts::install_dir as install_remote_hosts_dir;
 
 pub struct State {
-    pub(crate) host: Option<Host>,
-    pub(crate) device_id: String,
-    pub(crate) server: String,
-    pub status: Status,
-    /// The tool strip's connection lamp: both sockets, and the offline probe.
-    pub(crate) connection: connection::Book,
+    pub(crate) session: HostSession,
     /// The "Open in Troupe browser" menu: the URL and where it was asked for.
     pub link_menu: Option<(String, rune::PointerPress)>,
     /// The tool strip terminal button's shell menu.
     pub strip_menu: Option<rune::PointerPress>,
     pub(crate) strip_qr: strip_qr::StripQr,
-    pub projects: projects::Model,
     pub layout: shell_layout::State,
     pub overlays: Overlays,
     pub route: Route,
@@ -566,9 +562,6 @@ pub struct State {
     pub preview: Option<&'static str>,
     /// The rail or side panel width while its edge is dragged; committed on release.
     pub drag_width: Option<(Edge, f64)>,
-    pub chats: Chats,
-    /// The last chat-list read failed, and no list is loaded. A thread window offers Try again.
-    pub(crate) chats_list_error: bool,
     /// Toast id and session after the browser blocked a pop-up. The action opens a tab.
     pub(crate) popout_blocked: std::collections::BTreeMap<u64, String>,
     pub shortcuts: shortcuts::State,
@@ -583,39 +576,14 @@ pub struct State {
     pub phone: phone::PhoneUi,
     /// `settings/app` `uiZoomLevel`.
     pub zoom: ui::Zoom,
-    /// The visible project's panes and tabs.
-    pub workspace: Workspace,
-    /// The chats the workspace shows: their transcripts and the transcript's own UI state.
-    pub chat: chat::ChatUi,
-    /// The composers' drafts and what their menus list.
-    pub composer: composer::ComposerUi,
     /// Agent logos, their overlay catalog and async raster cache.
     pub agent_icons: ui::agent_icon::AgentIcons,
     /// The quick chat view and a New chat waiting for its project to show.
     pub new_chat: new_chat::NewChatUi,
-    /// The terminals: their link, sessions and cells.
-    pub terms: terminal::TerminalUi,
-    /// The open text files and their editor tabs.
-    pub editors: ui::editor::Editors,
-    pub viewers: ui::viewers::Viewers,
-    pub(crate) editor_host: editor_host::EditorHost,
-    pub explorer: ui::explorer::Explorer,
-    pub(crate) explorer_host: explorer_host::ExplorerHost,
-    pub(crate) fs_watch: fs_watch::FsWatch,
-    /// The git cache and the Changes panel's own state.
-    pub git: git::GitUi,
-    /// The git history reads and the History tab's own state.
-    pub history: git_history::HistoryUi,
-    /// The GitHub cache and the area's own state.
-    pub github: github::GithubUi,
     /// The shared `settings/app` record.
     pub settings: model::settings::State,
     /// The Settings window: which one is open, its page and its own fields.
     pub settings_ui: settings_view::SettingsUi,
-    /// The project settings window's draft and its own fields.
-    pub project_ui: project_settings::ProjectSettingsUi,
-    /// Keychain calls for project environment secrets.
-    pub(crate) secrets: project_secrets::Gate,
     /// The MCP servers page, its dialogs and the host side of the registry.
     pub mcp_ui: settings_mcp::McpUi,
     /// Resolved MCP server icons (`POST /mcp-servers/icons`).
@@ -643,42 +611,20 @@ pub struct State {
     pub host_switcher: host_switcher::HostSwitcherUi,
     pub device_security: client::device::DeviceSecurityState,
     pub device_trust: device_trust::DeviceTrustUi,
-    pub(crate) remote_host: Option<model::remote::SavedHost>,
-    pub(crate) remote_epoch: model::remote::ConnectivityEpoch,
-    pub(crate) sync: sync::Sync,
     /// The Report a Bug dialog.
     pub bug: bug_report::BugReportUi,
     /// Settings → About: the web client's server settings and the log copy.
     pub about: settings_server::AboutUi,
     /// The web client's setup wizard, token screen and first-run onboarding.
     pub first_run: first_run::FirstRun,
-    /// The snapshots page, its dialogs and `model::snapshots`.
-    pub snapshots: snapshots::SnapshotsUi,
     /// SSH in the desktop app: `model::ssh`, its forms, explorers and confirms.
     pub ssh: ssh::SshUi,
-    /// The Automations tab's reads, selection and canvases.
-    pub automations: automations::AutomationsUi,
-    /// The design canvases (FigCraft): per-project sessions, persistence and gateway.
-    pub canvases: ui::canvas::Canvases,
-    pub(crate) canvas_host: canvas_host::CanvasHost,
     /// The server-hosted browser panes: sessions, screencast pixels and agent control state.
     pub browser: browser_host::BrowserUi,
-    /// Pictures for the Markdown editor preview's images.
-    pub(crate) editor_images: Option<std::rc::Rc<editor_images::EditorImages>>,
-    /// The HTML files' preview sessions.
-    pub(crate) html_previews: html_preview_host::HtmlPreviews,
-    /// The New Worktree dialog and the worktree progress ops.
-    pub worktrees: worktrees::WorktreesUi,
-    /// Busy refusals waiting for the user (`ProjectBusyDialog`).
-    pub busy: project_busy::BusyUi,
     /// System notifications: what was seen, the timers and the clicks.
     pub notify: notify::NotifyUi,
     /// Web Push subscription state, notification privacy preference, and launch deep link.
     pub push: push::PushUi,
-    /// The chat's agent-control strips and automation suggestion cards.
-    pub(crate) strips: chat_strips::StripsUi,
-    /// The web client's `#/c/<id>` chat route.
-    pub(crate) chat_route: chat_route::ChatRouteUi,
     /// The Import chats dialog.
     pub import_ui: import_chats::ImportChatsUi,
     /// The desktop What's New check and modal.
@@ -718,32 +664,62 @@ impl Default for State {
             }
         }
         let mut state = State {
+            session: HostSession {
+                host: None,
+                device_id: launch
+                    .config
+                    .as_ref()
+                    .map(|c| c.device_id.clone())
+                    .unwrap_or_default(),
+                server: launch
+                    .config
+                    .as_ref()
+                    .map(|c| c.base_url.clone())
+                    .unwrap_or_default(),
+                status: Status::Stopped,
+                connection: connection::Book::default(),
+                remote_host: None,
+                remote_epoch: model::remote::ConnectivityEpoch::new(
+                    launch.config.as_ref().map_or(1, |config| config.seed),
+                ),
+                sync: sync::Sync::default(),
+                projects: projects::Model::default(),
+                chats: Chats::default(),
+                chats_list_error: false,
+                workspace: Workspace::new(Box::new(Uuids::new(seed()))),
+                terms: terminal::TerminalUi::default(),
+                chat: chat::ChatUi::default(),
+                composer: composer::ComposerUi::default(),
+                strips: chat_strips::StripsUi::default(),
+                chat_route: chat_route::ChatRouteUi::default(),
+                editors: ui::editor::Editors::default(),
+                viewers: ui::viewers::Viewers::default(),
+                editor_host: editor_host::EditorHost::default(),
+                explorer: ui::explorer::Explorer::default(),
+                explorer_host: explorer_host::ExplorerHost::default(),
+                fs_watch: fs_watch::FsWatch::default(),
+                editor_images: None,
+                html_previews: html_preview_host::HtmlPreviews::default(),
+                canvases: ui::canvas::Canvases::default(),
+                canvas_host: canvas_host::CanvasHost::default(),
+                git: git::GitUi::default(),
+                history: git_history::HistoryUi::default(),
+                github: github::GithubUi::default(),
+                automations: automations::AutomationsUi::default(),
+                worktrees: worktrees::WorktreesUi::default(),
+                busy: project_busy::BusyUi::default(),
+                secrets: project_secrets::Gate::default(),
+                project_ui: project_settings::ProjectSettingsUi::default(),
+                snapshots: snapshots::SnapshotsUi::default(),
+            },
             remote_hosts,
             offline_chats: remote_hosts::load_offline_chats(),
             host_switcher,
             device_security: launch.device_security,
             device_trust: device_trust::DeviceTrustUi::default(),
-            remote_host: None,
-            remote_epoch: model::remote::ConnectivityEpoch::new(
-                launch.config.as_ref().map_or(1, |config| config.seed),
-            ),
-            host: None,
-            device_id: launch
-                .config
-                .as_ref()
-                .map(|c| c.device_id.clone())
-                .unwrap_or_default(),
-            server: launch
-                .config
-                .as_ref()
-                .map(|c| c.base_url.clone())
-                .unwrap_or_default(),
-            status: Status::Stopped,
-            connection: connection::Book::default(),
             link_menu: None,
             strip_menu: None,
             strip_qr: strip_qr::StripQr::default(),
-            projects: projects::Model::default(),
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
             route: launch.route,
@@ -751,8 +727,6 @@ impl Default for State {
             dark: true,
             preview: None,
             drag_width: None,
-            chats: Chats::default(),
-            chats_list_error: false,
             popout_blocked: std::collections::BTreeMap::new(),
             shortcuts: shortcuts::State::new(keys::platform()),
             toasts: Toasts::default(),
@@ -764,25 +738,10 @@ impl Default for State {
             keys: keys::KeysUi::default(),
             phone: phone::PhoneUi::default(),
             zoom: ui::Zoom::DEFAULT,
-            workspace: Workspace::new(Box::new(Uuids::new(seed()))),
-            chat: chat::ChatUi::default(),
-            composer: composer::ComposerUi::default(),
             agent_icons: ui::agent_icon::AgentIcons::default(),
             new_chat: new_chat::NewChatUi::default(),
-            terms: terminal::TerminalUi::default(),
-            editors: ui::editor::Editors::default(),
-            viewers: ui::viewers::Viewers::default(),
-            editor_host: editor_host::EditorHost::default(),
-            explorer: ui::explorer::Explorer::default(),
-            explorer_host: explorer_host::ExplorerHost::default(),
-            fs_watch: fs_watch::FsWatch::default(),
-            git: git::GitUi::default(),
-            history: git_history::HistoryUi::default(),
-            github: github::GithubUi::default(),
             settings: model::settings::State::default(),
             settings_ui: settings_view::SettingsUi::default(),
-            project_ui: project_settings::ProjectSettingsUi::default(),
-            secrets: project_secrets::Gate::default(),
             mcp_ui: settings_mcp::McpUi::default(),
             mcp_icons: mcp_icons::Icons::default(),
             subagents_ui: settings_subagents::SubagentsUi::default(),
@@ -796,24 +755,13 @@ impl Default for State {
             remote_access_setup: remote_access_setup::SetupUi::default(),
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
-            sync: sync::Sync::default(),
             bug: bug_report::BugReportUi::default(),
             about: settings_server::AboutUi::default(),
             first_run: first_run::FirstRun::default(),
-            snapshots: snapshots::SnapshotsUi::default(),
             ssh: ssh::SshUi::default(),
-            automations: automations::AutomationsUi::default(),
-            canvases: ui::canvas::Canvases::default(),
-            canvas_host: canvas_host::CanvasHost::default(),
             browser: browser_host::BrowserUi::default(),
-            editor_images: None,
-            html_previews: html_preview_host::HtmlPreviews::default(),
-            worktrees: worktrees::WorktreesUi::default(),
-            busy: project_busy::BusyUi::default(),
             notify: notify::NotifyUi::default(),
             push: push::PushUi::default(),
-            strips: chat_strips::StripsUi::default(),
-            chat_route: chat_route::ChatRouteUi::default(),
             import_ui: import_chats::ImportChatsUi::default(),
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),

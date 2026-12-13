@@ -231,8 +231,8 @@ impl State {
     pub(crate) fn fetch_dialog_branches(&mut self) {
         self.worktrees.branch_reads += 1;
         let request = self.worktrees.branch_reads;
-        let Some(d) = &mut self.worktrees.dialog else { return };
-        let Some(path) = self.projects.store.projects.iter().find(|p| p.id == d.project).and_then(|p| p.path.clone()) else { return };
+        let Some(d) = &mut self.session.worktrees.dialog else { return };
+        let Some(path) = self.session.projects.store.projects.iter().find(|p| p.id == d.project).and_then(|p| p.path.clone()) else { return };
         d.branches_request = request;
         d.branches_loading = true;
         d.branches_failed = false;

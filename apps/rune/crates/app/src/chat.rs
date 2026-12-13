@@ -490,7 +490,7 @@ impl State {
                 }
                 Effect::StartOneShotTimer { delay_ms, oneshot, cleanup } => {
                     let timer = Effect::StartOneShotTimer { delay_ms, oneshot, cleanup };
-                    self.chat.oneshot_timers.push((self.now + delay_ms / 1000.0, timer));
+                    self.session.chat.oneshot_timers.push((self.now + delay_ms / 1000.0, timer));
                 }
                 // A terminal assist's answer goes to its card, never to the composer.
                 Effect::ActionResolved { request, value } if crate::term_menu::is_assist_request(request) => {
@@ -512,10 +512,10 @@ impl State {
                     self.toast_error("Could not send your message", &message);
                 }
                 Effect::RetryQueueAfter { session_id, delay_ms, generation } => {
-                    self.chat.retries.push((self.now + delay_ms / 1000.0, session_id, generation));
+                    self.session.chat.retries.push((self.now + delay_ms / 1000.0, session_id, generation));
                 }
                 Effect::PromptResendAfter { session_id, delay_ms, generation } => {
-                    self.chat.prompt_resends.push((self.now + delay_ms / 1000.0, session_id, generation));
+                    self.session.chat.prompt_resends.push((self.now + delay_ms / 1000.0, session_id, generation));
                 }
                 Effect::Answer(answer) => self.send_answer(answer),
                 Effect::PersistComposerOptions { config_id, patch } => self.save_picks(config_id, patch),
@@ -643,8 +643,8 @@ impl State {
 
     /// Lets the reader see `session`'s plan as it stands, so a new plan opens (`PlanPanel`).
     fn note_plan(&mut self, session: &str) {
-        let plan = self.chat.acp.plans.get(session).map(Vec::as_slice);
-        self.chat.reader.note_plan(session, plan);
+        let plan = self.session.chat.acp.plans.get(session).map(Vec::as_slice);
+        self.session.chat.reader.note_plan(session, plan);
     }
 
     /// Whether `session`'s plan card shows folded, as the view draws it; `None` with no plan.

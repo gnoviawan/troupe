@@ -788,7 +788,7 @@ impl State {
             Ok(host) => {
                 let current = self
                     .remote_hosts
-                    .record_route_success(&host.id, &self.server, self.remote_epoch.current(), now)
+                    .record_route_success(&host.id, &self.session.server, self.session.remote_epoch.current(), now)
                     .unwrap_or(host);
                 if !self.host_switcher.is_local_supervised
                     && (self.host_switcher.active_host_id == LOCAL_HOST_ID
@@ -837,7 +837,7 @@ impl State {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut updates = Vec::new();
-        for chat in &self.chats.list {
+        for chat in &self.session.chats.list {
             let updated_at = (chat.last_activity_at.is_finite() && chat.last_activity_at > 0.0)
                 .then_some(chat.last_activity_at as u64);
             let entry = OfflineCachedChat {

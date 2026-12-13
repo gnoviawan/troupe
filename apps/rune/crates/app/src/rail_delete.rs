@@ -56,7 +56,7 @@ impl State {
         // rows stand in only while the members resolve and each delete reads its agent; then
         // the index goes back, so a chat it never had cannot linger in it (import reads it).
         let saved = self.chat.acp.session_index.clone();
-        self.chat.acp.adopt_listed_index(&self.rail.listed);
+        self.session.chat.acp.adopt_listed_index(&self.rail.listed);
         let ids = match scope {
             DeleteScope::Conversation => self.chat.acp.conversation_delete_ids(session_id),
             DeleteScope::Quick | DeleteScope::Older => vec![session_id.to_owned()],

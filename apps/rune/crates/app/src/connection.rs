@@ -260,12 +260,12 @@ impl State {
         if self.connection.probing {
             return;
         }
-        let Some(host) = &mut self.host else {
+        let Some(host) = &mut self.session.host else {
             log::warn!("[connection] no server link to probe");
             return;
         };
-        self.connection.probing = true;
-        self.connection.probe_due = None;
+        self.session.connection.probing = true;
+        self.session.connection.probe_due = None;
         host.fetch("/health".into(), crate::host::Fetch::HostHealth);
     }
 

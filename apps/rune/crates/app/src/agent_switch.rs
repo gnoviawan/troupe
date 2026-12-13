@@ -111,7 +111,7 @@ impl State {
                 self.close_agent_menu(host, tx);
                 log::info!("[composer] chat {session} stops its turn to switch to {config}");
                 self.acp_step(Event::CancelPrompt(session.clone()));
-                self.chat.pending_arm.insert(session, (config, self.now + TURN_CLEAR_TIMEOUT_S));
+                self.session.chat.pending_arm.insert(session, (config, self.now + TURN_CLEAR_TIMEOUT_S));
                 self.arm_when_turn_cleared();
             }
         }

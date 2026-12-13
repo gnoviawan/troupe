@@ -65,7 +65,7 @@ impl State {
         if self.settings_ui.shells.is_some() {
             return;
         }
-        let Some(host) = &mut self.host else {
+        let Some(host) = &mut self.session.host else {
             return;
         };
         self.settings_ui.shells = Some(Vec::new());

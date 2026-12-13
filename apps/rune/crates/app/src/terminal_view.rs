@@ -139,9 +139,9 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
         .w(200.0)
         .px(8.0)
         .py(3.0)
-        .on_edit_menu(move |s: &mut State| match s.terms.views.get_mut(&edited).and_then(|v| v.find.as_mut()) {
+        .on_edit_menu(move |s: &mut State| match s.session.terms.views.get_mut(&edited).and_then(|v| v.find.as_mut()) {
             Some(find) => &mut find.edit,
-            None => &mut s.terms.spare_edit,
+            None => &mut s.session.terms.spare_edit,
         })
         .on_submit(move |s: &mut State, _tx| s.terminal_find_step(&submit, true))
         .on_key(move |s: &mut State, key, tx| match key.key {

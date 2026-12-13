@@ -508,13 +508,13 @@ impl State {
         }
         self.troupe_connect.waiting_workspace_launch = None;
         let mut is_replacement = false;
-        if let Some(launch) = self.composer.launching.as_mut() {
+        if let Some(launch) = self.session.composer.launching.as_mut() {
             is_replacement = launch.replaces.is_some();
             if launch.pane.is_none() && !is_replacement {
                 launch.pane = Some(
-                    self.workspace
+                    self.session.workspace
                         .launcher_pane()
-                        .map_or_else(|| self.workspace.tree().active_pane_id.clone(), str::to_owned),
+                        .map_or_else(|| self.session.workspace.tree().active_pane_id.clone(), str::to_owned),
                 );
             }
         }

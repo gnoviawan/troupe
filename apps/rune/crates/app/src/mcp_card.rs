@@ -99,8 +99,8 @@ impl State {
     /// Keeps a form per waiting request, and its reviewed baseline: a newly planned launch
     /// takes the answers it was planned from; a request without one has none.
     pub(crate) fn mcp_cards_sync(&mut self) {
-        let pending = &self.chat.acp.pending_mcp_installs;
-        let cards = &mut self.chat.mcp_cards;
+        let pending = &self.session.chat.acp.pending_mcp_installs;
+        let cards = &mut self.session.chat.mcp_cards;
         cards.retain(|id, _| pending.contains_key(id));
         for (id, install) in pending {
             let fields = fields_of(install);

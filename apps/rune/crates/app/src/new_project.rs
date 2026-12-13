@@ -327,7 +327,7 @@ impl State {
     /// Sends the calls runs held while there was no server link (Create before the setup or
     /// token screen connected).
     pub(crate) fn new_project_flush(&mut self) {
-        let Some(host) = &mut self.host else { return };
+        let Some(host) = &mut self.session.host else { return };
         for run in &mut self.new_project.runs {
             if let Some(request) = run.held.take() {
                 host.request(request, Fetch::NewProject(run.id));
@@ -566,7 +566,7 @@ impl State {
     /// The projects watch listed registrations group imports wait on.
     pub(crate) fn group_imports_listed(&mut self) {
         for (project, (_, _, _, _, listed)) in &mut self.new_project.group_imports {
-            if self.projects.store.projects.iter().any(|p| p.id == *project) {
+            if self.session.projects.store.projects.iter().any(|p| p.id == *project) {
                 *listed = true;
             }
         }

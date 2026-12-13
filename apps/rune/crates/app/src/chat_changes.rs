@@ -175,7 +175,7 @@ impl State {
     /// Times the visible chat's first Git read; returns when its skeleton is due to show.
     fn time_first_read(&mut self, session: &str) -> Option<f64> {
         let first = self.chat_changes(session).is_some_and(|v| v.first_read);
-        let ui = &mut self.chat.changes;
+        let ui = &mut self.session.chat.changes;
         if !first {
             ui.first_read_since.remove(session);
             return None;

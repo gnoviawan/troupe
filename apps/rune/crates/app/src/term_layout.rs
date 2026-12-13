@@ -123,7 +123,7 @@ impl State {
             return None;
         }
         if !self.terms.layouts.contains_key(&project) {
-            let sync = self.terms.layout_sync.get_mut(&project)?;
+            let sync = self.session.terms.layout_sync.get_mut(&project)?;
             let (at, tries) = sync.unread?;
             if self.now < at {
                 return Some(at);

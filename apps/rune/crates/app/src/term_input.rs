@@ -28,14 +28,14 @@ impl State {
     /// equal events.
     fn mouse_report(&mut self, id: &str, button: Button, action: Action, at: (f32, f32), mods: rune::Mods) -> Option<String> {
         let m = self.terms.metrics();
-        let view = self.terms.views.get(id)?;
+        let view = self.session.terms.views.get(id)?;
         let term = view.cells.lock().ok()?;
         if term.modes().mouse == MouseProtocol::None {
             return None;
         }
         let (col, row) = cell(&term, m.cell_w, m.cell_h, at.0, at.1);
         let event = MouseEvent { button, action, col, row, shift: mods.shift, alt: mods.alt, ctrl: mods.ctrl };
-        let last = &mut self.terms.last_mouse;
+        let last = &mut self.session.terms.last_mouse;
         if action == Action::Move && last.as_ref().is_some_and(|(lid, e)| lid == id && *e == event) {
             return None;
         }

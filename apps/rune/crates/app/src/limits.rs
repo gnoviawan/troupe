@@ -475,7 +475,7 @@ impl State {
     /// The host answered a `set_*_resume`.
     pub(crate) fn limit_resume_answered(&mut self, call: ResumeCall, result: Result<Option<Value>, WsError>) {
         let ResumeCall { provider, session, at, turn, cancel } = call;
-        let ui = &mut self.composer.limits;
+        let ui = &mut self.session.composer.limits;
         let owns = |ui: &LimitsUi| at.is_some_and(|at| ui.resume.get(&session).is_some_and(|r| r.at == at && r.turn == turn));
         match (at, result) {
             (Some(_), Err(e)) => {
@@ -489,7 +489,7 @@ impl State {
             }
             (Some(_), Ok(_)) => {
                 // A newer turn started while the schedule was on its way: drop it again.
-                let current = self.chat.acp.sessions.get(&session).and_then(|s| s.open_turn_id.clone());
+                let current = self.session.chat.acp.sessions.get(&session).and_then(|s| s.open_turn_id.clone());
                 if provider != Provider::Claude && owns(ui) && lim::turn_replaced(turn.as_deref(), current.as_deref()) {
                     self.limit_resume(provider, &session, None);
                 }

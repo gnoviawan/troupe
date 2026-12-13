@@ -355,14 +355,14 @@ impl State {
 
     /// Applies one git event and carries out its effects.
     pub(crate) fn git_step(&mut self, event: Event) -> Option<TaskId> {
-        let step = git::step(&mut self.git.cache, event, self.now * 1000.0);
+        let step = git::step(&mut self.session.git.cache, event, self.now * 1000.0);
         self.run_git(step.effects);
         step.task
     }
 
     /// Starts an action whose settle runs `then`; returns the task it started, when it did.
     fn git_action(&mut self, event: Event, then: Then) -> Option<TaskId> {
-        let step = git::step(&mut self.git.cache, event, self.now * 1000.0);
+        let step = git::step(&mut self.session.git.cache, event, self.now * 1000.0);
         if let Some(task) = step.task {
             self.git.then.insert(task, then);
         }
@@ -654,7 +654,7 @@ impl State {
             if read.is_some_and(|at| self.now - at < POLL_SECS) {
                 continue;
             }
-            self.git.tab_reads.insert(cwd.clone(), self.now);
+            self.session.git.tab_reads.insert(cwd.clone(), self.now);
             if read.is_none() {
                 self.git_step(Event::FetchStashes(cwd.clone()));
                 self.git_step(Event::FetchBranches(cwd.clone()));
@@ -760,7 +760,7 @@ impl State {
                     let current = self.git.diff_views.get(&id).is_some_and(|diff| diff.text.as_str() == text);
                     if !current {
                         let text = text.to_owned();
-                        self.git.diff_views.insert(id, WorkingDiffView::new(text, &path, self.git.diff_mode.mode));
+                        self.session.git.diff_views.insert(id, WorkingDiffView::new(text, &path, self.session.git.diff_mode.mode));
                     }
                 }
                 Some(_) => {}

@@ -664,11 +664,11 @@ impl State {
 
     /// Drops the pictures of attachments no draft holds any more.
     pub(crate) fn prune_thumbs(&mut self) {
-        let attach = &mut self.composer.attach;
+        let attach = &mut self.session.composer.attach;
         if attach.thumbs.is_empty() {
             return;
         }
-        let drafts = &self.composer.drafts;
+        let drafts = &self.session.composer.drafts;
         attach.thumbs.retain(|id, _| drafts.values().any(|d| d.attachments.iter().any(|a| a.id() == id)));
     }
 

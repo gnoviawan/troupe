@@ -134,7 +134,7 @@ impl State {
         }
         let key = model::acp::State::prepare_key(agent, &cwd);
         let status = self.chat.acp.prepare_status(agent, &cwd);
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         if status.prepared || status.error.is_some() {
             self.subagents_ui.preparing.remove(&key);
             return true;

@@ -140,7 +140,7 @@ impl State {
                 return None;
             }
             Effect::WaitForReadvertisedOptions { delay_ms, run, .. } => {
-                self.chat.readvertise.push((self.now + delay_ms / 1000.0, *run));
+                self.session.chat.readvertise.push((self.now + delay_ms / 1000.0, *run));
                 return None;
             }
             _ => return Some(effect),

@@ -177,7 +177,7 @@ impl State {
 
     /// Applies a gesture; says why when it cannot.
     pub(crate) fn edit_apply(&mut self, ops: Vec<Op>, layout: LayoutPatch) -> bool {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return false;
         };
         if editor.saving {
@@ -316,7 +316,7 @@ impl State {
 
     /// The inspector's text into the draft, as one `update_node` or `set_trigger`.
     pub fn automation_commit_fields(&mut self) {
-        let Some(editor) = self.automations.editor.as_mut() else {
+        let Some(editor) = self.session.automations.editor.as_mut() else {
             return;
         };
         let id = editor.fields.card.clone();
@@ -380,7 +380,7 @@ impl State {
         let schema = match &spec {
             NodeSpec::McpTool { server_id, tool, .. } => {
                 crate::automation_step_fields::tool_input_schema(
-                    &self.chat.acp.mcp_tools,
+                    &self.session.chat.acp.mcp_tools,
                     server_id,
                     tool,
                 )

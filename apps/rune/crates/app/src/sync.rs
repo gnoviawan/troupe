@@ -731,7 +731,7 @@ impl State {
                 }
                 let previous = self.status.clone();
                 let became_live = status == Status::Live && previous != Status::Live;
-                self.connection.note_control(&status, self.now);
+                self.session.connection.note_control(&status, self.now);
                 self.status = status;
                 self.host_switcher_status_changed(&self.status.clone());
                 self.note_link_status(&previous);

@@ -430,7 +430,7 @@ impl State {
             }
             StripFetch::Match { session, project, message } => match result.map_err(|e| short(&e)).and_then(|v| suggestion::parse_match(&v).map_err(str::to_owned)) {
                 Ok(hit) => {
-                    if self.strips.offers.matched(&session, &project, &message, hit, &self.strips.snoozes, crate::ids::now_ms()) {
+                    if self.session.strips.offers.matched(&session, &project, &message, hit, &self.session.strips.snoozes, crate::ids::now_ms()) {
                         log::info!("[automations.suggestions] a chat offers a suggestion");
                     }
                 }

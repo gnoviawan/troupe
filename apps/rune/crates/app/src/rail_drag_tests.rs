@@ -182,7 +182,7 @@ fn escape_a_drop_outside_the_panes_or_a_fullscreen_pane_places_nothing_and_opens
     let right = at(&rt, &format!("pane-content-{pane}"), 0.9, 0.5);
     drag(&mut rt, "rail-chat-chat-2", right, |_| {});
     rt.update_if(|s, _| {
-        s.workspace.toggle_fullscreen(&first_pane_of(s));
+        s.session.workspace.toggle_fullscreen(&first_pane_of(s));
         true
     });
     settle(&mut rt);

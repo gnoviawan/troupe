@@ -209,7 +209,7 @@ impl State {
         // Only a browser prompt keeps its mark: any other prompt kind lets a later browser
         // prompt for the same URL open again.
         self.agent_auth.auto_opened.retain(|agent_id, _| {
-            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+            self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
         });
         let mut due = Vec::new();
         for (agent_id, prompt) in &self.chat.acp.pending_sign_in {
@@ -267,11 +267,11 @@ impl State {
     /// Drop prompt-local input once the model no longer shows that prompt.
     pub(crate) fn agent_auth_prune(&mut self) {
         self.agent_auth.browsers.retain(|agent_id, _| {
-            self.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
+            self.session.chat.acp.pending_sign_in.get(agent_id).and_then(|prompt| prompt.get("kind")).and_then(Value::as_str) == Some("browser")
         });
         self.agent_auth.accepted.retain(|key| {
             let Some((agent_id, request_id)) = key.split_once('\0') else { return false };
-            self.chat.acp.pending_sign_in.get(agent_id).is_some_and(|prompt| {
+            self.session.chat.acp.pending_sign_in.get(agent_id).is_some_and(|prompt| {
                 prompt.get("kind").and_then(Value::as_str) == Some("elicitation") && prompt.get("requestId").and_then(Value::as_str) == Some(request_id)
             })
         });

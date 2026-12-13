@@ -90,9 +90,9 @@ impl State {
             Step::Fail(failure) => return self.toast_error(&file_links::message(raw, failure), ""),
         };
         // The host's answers go on through the chat's file link probe.
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => {
-                self.chat.file_links.insert(request, (raw.to_owned(), probe));
+                self.session.chat.file_links.insert(request, (raw.to_owned(), probe));
                 host.fetch(url, Fetch::FileLink(request));
             }
             None => {

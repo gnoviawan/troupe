@@ -139,7 +139,7 @@ impl State {
     fn sheet_compact(&mut self, host: &Host) {
         let Host::Chat(session) = host else { return };
         let signals = self.sheet_compact_signals(session);
-        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !self.composer.model_sheet.compact.request(self.now, signals) {
+        if self.sheet_compact_view(host).is_none_or(|k| k.blocked) || !self.session.composer.model_sheet.compact.request(self.now, signals) {
             return;
         }
         log::info!("[composer] compact requested from the model sheet");

@@ -76,7 +76,7 @@ impl State {
 
     /// A save this client sent. The next watch of this path within 3 s is ours.
     pub(crate) fn note_self_save(&mut self, path: &str) {
-        self.fs_watch.saved.insert(path.to_owned(), self.now);
+        self.session.fs_watch.saved.insert(path.to_owned(), self.now);
     }
 
     /// The write's reply: holds the mark for its watcher event, but only while the send's mark
@@ -84,14 +84,14 @@ impl State {
     /// swallow a real external change (`noteSelfSave` once per write).
     pub(crate) fn renew_self_save(&mut self, path: &str) {
         let want = slash(path);
-        if let Some((_, at)) = self.fs_watch.saved.iter_mut().find(|(key, _)| slash(key) == want) {
+        if let Some((_, at)) = self.session.fs_watch.saved.iter_mut().find(|(key, _)| slash(key) == want) {
             *at = self.now;
         }
     }
 
     /// Drops reload toasts that the user closed or that expired, so the next change can toast.
     pub(crate) fn sweep_fs_reloads(&mut self) {
-        self.fs_watch.reloads.retain(|id, _| self.toasts.contains(*id));
+        self.session.fs_watch.reloads.retain(|id, _| self.toasts.contains(*id));
     }
 
     /// The close button on a reload toast: forget it without reloading the file.
@@ -363,9 +363,9 @@ impl State {
     /// Our own canvas writes reach here too; the host tells them apart by content hash.
     fn schedule_canvas(&mut self, path: &str) {
         let due = self.now + CANVAS_SETTLE;
-        for session in self.canvases.sessions.values() {
+        for session in self.session.canvases.sessions.values() {
             if ui::canvas::same_doc(&session.doc_path, path) {
-                self.fs_watch.canvas.insert(session.project_id.clone(), due);
+                self.session.fs_watch.canvas.insert(session.project_id.clone(), due);
             }
         }
     }

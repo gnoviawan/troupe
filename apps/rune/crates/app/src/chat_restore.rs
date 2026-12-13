@@ -176,7 +176,7 @@ impl State {
     pub(crate) fn restore_chat(&mut self, session_id: &str) {
         self.chat.requested.insert(session_id.to_owned());
         self.chat.restore.errors.remove(session_id);
-        self.chat.restore.started.insert(session_id.to_owned(), self.now);
+        self.session.chat.restore.started.insert(session_id.to_owned(), self.now);
         let request = self.open_request(Why::Restore(session_id.to_owned()));
         log::info!("[chat] restore a chat tab");
         self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
@@ -242,8 +242,8 @@ impl State {
     /// The restore watchdog: a restore still without its chat after
     /// [`RESTORE_WATCHDOG_S`] shows Retry. Returns whether it fired and when it is next due.
     pub(crate) fn restore_tick(&mut self, now: f64) -> (bool, Option<f64>) {
-        let restore = &mut self.chat.restore;
-        let sessions = &self.chat.acp.sessions;
+        let restore = &mut self.session.chat.restore;
+        let sessions = &self.session.chat.acp.sessions;
         restore.started.retain(|id, _| !sessions.contains_key(id));
         let due: Vec<String> =
             restore.started.iter().filter(|(_, at)| now - **at >= RESTORE_WATCHDOG_S).map(|(id, _)| id.clone()).collect();

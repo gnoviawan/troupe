@@ -40,7 +40,7 @@ fn the_desktop_strip_opens_a_browser_tab_and_hides_the_lamp() {
     assert!(present(&rt, "tool-strip-browser"), "New browser tab");
     assert!(!present(&rt, "connection-lamp"), "the desktop app hides the lamp");
     rt.update(|s, _| {
-        s.connection.note_control(&Status::HostOffline, s.now);
+        s.session.connection.note_control(&Status::HostOffline, s.now);
         s.retry_host_offline();
     });
     tap(&mut rt, "tool-strip-browser");

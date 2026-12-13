@@ -285,6 +285,7 @@ impl State {
     pub(crate) fn saved_draft_read_seq(&mut self, host: Host, seq: Option<u64>, result: Result<Option<Value>, WsError>) {
         let locked = self.restart_locked(&host);
         let Some(saved) = self
+            .session
             .composer
             .saved
             .by_host

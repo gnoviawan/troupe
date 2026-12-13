@@ -115,9 +115,9 @@ impl State {
         let mut console_polls = Vec::new();
         let paths: Vec<String> = self.html_previews.previews.keys().cloned().collect();
         for path in paths {
-            let Some(doc) = self.editors.docs.docs.get(&path) else { continue };
+            let Some(doc) = self.session.editors.docs.docs.get(&path) else { continue };
             let v = version(doc);
-            let Some(preview) = self.html_previews.previews.get_mut(&path) else { continue };
+            let Some(preview) = self.session.html_previews.previews.get_mut(&path) else { continue };
             let preview_tab = preview.tab.clone();
             let (effects, wait) = preview.session.tick(now * 1000.0, v, || doc.editor.rope().to_string());
             if let Some(ms) = wait {

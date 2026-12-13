@@ -366,7 +366,7 @@ impl State {
                     .arm_picks
                     .insert(session.clone(), pick);
                 self.acp_step(Event::CancelPrompt(session.clone()));
-                self.chat.pending_arm.insert(
+                self.session.chat.pending_arm.insert(
                     session.clone(),
                     (
                         config_id,
@@ -1023,8 +1023,8 @@ impl State {
         if self.composer.selector.acp_catalog_asked {
             return;
         }
-        if let Some(host) = &mut self.host {
-            self.composer.selector.acp_catalog_asked = true;
+        if let Some(host) = &mut self.session.host {
+            self.session.composer.selector.acp_catalog_asked = true;
             host.fetch("/acp/catalog".to_owned(), crate::host::Fetch::AcpCatalog);
         }
     }
@@ -1066,7 +1066,7 @@ impl State {
                 }
                 Err(e) => {
                     log::warn!("[composer] reading the favorite models failed: {}", e.code);
-                    let ui = &mut self.composer.selector;
+                    let ui = &mut self.session.composer.selector;
                     ui.favorites_asked = false;
                     ui.favorites_retry_at = Some(self.now + FAVORITES_RETRY_S);
                 }

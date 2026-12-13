@@ -93,7 +93,7 @@ impl State {
         if self.host.is_none() || !self.projects.store.is_loaded {
             return;
         }
-        let due = due(&self.projects.store.projects, &mut self.rail.icon_attempts, ids::now_ms());
+        let due = due(&self.session.projects.store.projects, &mut self.rail.icon_attempts, ids::now_ms());
         let Some(host) = &mut self.host else {
             return;
         };

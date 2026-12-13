@@ -58,8 +58,8 @@ impl State {
         let turned_on = on && !self.editor_host.auto.on;
         self.editor_host.auto.on = on;
         let held = self.editor_host.held_in(&self.workspace.store.active_project_id);
-        let docs = &self.editors.docs.docs;
-        let auto = &mut self.editor_host.auto;
+        let docs = &self.session.editors.docs.docs;
+        let auto = &mut self.session.editor_host.auto;
         auto.timers.retain(|path, _| docs.contains_key(path));
         auto.writing.retain(|path| docs.contains_key(path));
         auto.failed.retain(|path| docs.contains_key(path));
