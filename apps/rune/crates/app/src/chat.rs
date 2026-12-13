@@ -214,13 +214,13 @@ impl State {
         // The host's chat list, else the live chat's own project (`sessionProjectId`): a chat
         // the list has not caught up with yet still opens in its project.
         let project = self
-            .chats
+            .session.chats
             .get(session_id)
             .and_then(|c| c.project().map(str::to_owned))
-            .or_else(|| self.chat.acp.session_project_id(session_id).map(str::to_owned));
+            .or_else(|| self.session.chat.acp.session_project_id(session_id).map(str::to_owned));
         match project {
-            Some(project) if self.workspace.project() != Some(project.as_str()) => {
-                self.chat.open_when_shown = Some((project.clone(), session_id.to_owned()));
+            Some(project) if self.session.workspace.project() != Some(project.as_str()) => {
+                self.session.chat.open_when_shown = Some((project.clone(), session_id.to_owned()));
                 self.select_project(&project);
             }
             _ => self.add_chat_tab(session_id),
@@ -229,26 +229,26 @@ impl State {
 
     fn add_chat_tab(&mut self, session_id: &str) {
         log::info!("[chat] open {session_id}");
-        self.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));
+        self.session.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));
     }
 
     /// Opens a deferred chat once its project shows, and loads every chat tab not loaded yet.
     pub(crate) fn sync_chats(&mut self) {
-        if let Some((project, _)) = &self.chat.open_when_shown
-            && self.workspace.project() == Some(project.as_str())
-            && self.workspace.record().is_some()
-            && let Some((_, session)) = self.chat.open_when_shown.take()
+        if let Some((project, _)) = &self.session.chat.open_when_shown
+            && self.session.workspace.project() == Some(project.as_str())
+            && self.session.workspace.record().is_some()
+            && let Some((_, session)) = self.session.chat.open_when_shown.take()
         {
             self.add_chat_tab(&session);
         }
         self.open_deferred_terminal();
         let tabs = self.open_chat_tabs();
         // The model remaps a switched chat's tab only when it knows the tab is open.
-        self.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
+        self.session.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
         self.forget_closed_restores();
         // A closed chat's cancel-then-switch has no composer left to arm.
-        self.chat.pending_arm.retain(|session, _| tabs.contains(session));
-        if self.host.is_some() {
+        self.session.chat.pending_arm.retain(|session, _| tabs.contains(session));
+        if self.session.host.is_some() {
             self.restore_shown_chats(&tabs);
         }
     }
@@ -263,7 +263,7 @@ impl State {
             }
             Err(e) => {
                 log::warn!("[chat] reading the history of {session_id} failed: {}: {}", e.code, e.message);
-                self.chat.requested.remove(&session_id);
+                self.session.chat.requested.remove(&session_id);
                 return;
             }
         };
@@ -284,12 +284,12 @@ impl State {
         let meta = payload.get("metadata").cloned().unwrap_or(Value::Null);
         let text = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_owned);
         if let Some(ns) = text("stableAgentNamespace") {
-            self.composer.namespaces.insert(session_id.clone(), ns);
+            self.session.composer.namespaces.insert(session_id.clone(), ns);
         }
         log::info!("[chat] history of {session_id}: {} messages, {} tool calls", messages.len(), tools.len());
         // A transcript that arrives whole shows in its final state, not row by row.
         if !messages.is_empty() || !tools.is_empty() {
-            self.chat.motion.loaded();
+            self.session.chat.motion.loaded();
         }
         let session = Session {
             id: session_id.clone(),
@@ -311,14 +311,14 @@ impl State {
                 .collect(),
         };
         self.index_chat(&session_id, &meta);
-        let acp = &mut self.chat.acp;
+        let acp = &mut self.session.chat.acp;
         acp.sessions.insert(session_id.clone(), session);
         acp.messages.insert(session_id.clone(), messages);
         acp.tool_calls.insert(session_id.clone(), tools);
         let watermark = match serde_json::from_value::<HistoryPayload>(payload) {
             Ok(history) => {
                 self.acp_step(Event::NoteHistoryWatermark(session_id.clone(), history));
-                self.chat.acp.book.history_watermarks.get(&session_id).copied().unwrap_or(0.0)
+                self.session.chat.acp.book.history_watermarks.get(&session_id).copied().unwrap_or(0.0)
             }
             Err(e) => {
                 log::warn!("[chat] history of {session_id} has no readable watermark: {e}");
@@ -326,7 +326,7 @@ impl State {
             }
         };
         self.note_plan(&session_id);
-        self.chat.loaded.insert(session_id.clone());
+        self.session.chat.loaded.insert(session_id.clone());
         let cursor = Cursor { last_seq: watermark as u64, head_seq: watermark as u64, ..Cursor::default() };
         self.send(Command::Subscribe { session_id, cursor });
     }
@@ -334,8 +334,8 @@ impl State {
     /// A session the model created holds its transcript already: follow its log from the
     /// start instead of reading its history.
     pub(crate) fn follow_session(&mut self, session_id: &str) {
-        self.chat.requested.insert(session_id.to_owned());
-        if self.chat.loaded.insert(session_id.to_owned()) {
+        self.session.chat.requested.insert(session_id.to_owned());
+        if self.session.chat.loaded.insert(session_id.to_owned()) {
             log::info!("[chat] following {session_id}");
             self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor: Cursor::default() });
         }
@@ -344,7 +344,7 @@ impl State {
     /// The index row the model reads a chat's agent config from (`useCurrentAgentConfigId`'s
     /// index fallback), for a chat the app installed itself.
     fn index_chat(&mut self, session_id: &str, meta: &Value) {
-        let index = &mut self.chat.acp.session_index;
+        let index = &mut self.session.chat.acp.session_index;
         let at = index.iter().position(|e| e.get("id").and_then(Value::as_str) == Some(session_id));
         // A row the index already has (an index reload's) keeps its fields and gains the
         // ones it lacks, so the chat's agent config is never lost to an earlier row.
@@ -405,7 +405,7 @@ impl State {
     }
 
     pub(crate) fn install_chat(&mut self, session_id: &str, meta: Value) {
-        self.chat.requested.insert(session_id.to_owned());
+        self.session.chat.requested.insert(session_id.to_owned());
         let payload = json!({ "messages": [], "toolCalls": [], "metadata": meta });
         self.chat_payload(session_id.to_owned(), Ok(Some(payload)));
     }
@@ -417,12 +417,12 @@ impl State {
             return;
         }
         let Some(session) = event.sid.as_deref() else { return };
-        if !self.chat.loaded.contains(session) && !self.chat.oneshot_sessions.contains(session) {
+        if !self.session.chat.loaded.contains(session) && !self.session.chat.oneshot_sessions.contains(session) {
             return;
         }
         match to_event(&event) {
             Some(Ok(e)) => {
-                self.chat.motion.note();
+                self.session.chat.motion.note();
                 // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
                 let plan = matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate);
                 let before = if plan { self.plan_fold(session) } else { None };
@@ -434,7 +434,7 @@ impl State {
                     if let (Some(was), Some(now)) = (before, self.plan_fold(session))
                         && was != now
                     {
-                        self.chat.motion.fold(!now);
+                        self.session.chat.motion.fold(!now);
                     }
                 }
             }
@@ -447,19 +447,19 @@ impl State {
     pub fn acp_step(&mut self, event: Event) {
         let mut ids = Uuid;
         let mut env = Env { now: crate::ids::now_ms(), ids: &mut ids, server_history: true };
-        for effect in acp::step(&mut self.chat.acp, event, &mut env) {
+        for effect in acp::step(&mut self.session.chat.acp, event, &mut env) {
             match effect {
                 Effect::Log { level, source, message } => match level {
                     model::Level::Warn | model::Level::Error => log::warn!("[{source}] {message}"),
                     _ => log::info!("[{source}] {message}"),
                 },
-                Effect::EndTurn(end) => self.chat.deferred.push(Event::TurnEnd(end)),
+                Effect::EndTurn(end) => self.session.chat.deferred.push(Event::TurnEnd(end)),
                 Effect::PersistSession { session_id } => {
                     self.persist_offline_cached_chat(&session_id);
                 }
                 Effect::DispatchPrompt { agent_id, session_id, turn_id, blocks, display_blocks } => {
                     self.follow_oneshot_session(&session_id);
-                    if let Some(notice) = self.composer.limits.notice_send.as_mut() {
+                    if let Some(notice) = self.session.composer.limits.notice_send.as_mut() {
                         notice.turn = Some(turn_id.clone());
                     }
                     self.dispatch_prompt(agent_id, session_id, turn_id, blocks, display_blocks)
@@ -500,15 +500,15 @@ impl State {
                     self.terminal_assist_settled(request, Err(message));
                 }
                 // A limit switch's notice warns on its own ("The chat moved to the new account").
-                Effect::ActionRejected { .. } if self.composer.limits.notice_send.is_some() => {
-                    if let Some(notice) = self.composer.limits.notice_send.as_mut() {
+                Effect::ActionRejected { .. } if self.session.composer.limits.notice_send.is_some() => {
+                    if let Some(notice) = self.session.composer.limits.notice_send.as_mut() {
                         notice.rejected = true;
                     }
                 }
                 Effect::ActionRejected { message, request }
                     if self.accounts_ui.auth_rejection || self.agent_auth.response_rejection || self.mcp_rejected(&message) || self.resume_rejected(request) => {}
                 Effect::ActionRejected { message, .. } => {
-                    self.composer.rejected = true;
+                    self.session.composer.rejected = true;
                     self.toast_error("Could not send your message", &message);
                 }
                 Effect::RetryQueueAfter { session_id, delay_ms, generation } => {
@@ -535,7 +535,7 @@ impl State {
                 Effect::PersistModelCatalog { config_id, catalog } => self.persist_model_catalog(config_id, catalog),
                 Effect::ActionResolved { request, .. } if self.is_launch_hold(request) => self.launch_hold_released(request),
                 Effect::ActionResolved { request, value } if crate::launch::is_launch_claim(request) => {
-                    self.composer.launch_claim = Some(value.as_str().map(str::to_owned));
+                    self.session.composer.launch_claim = Some(value.as_str().map(str::to_owned));
                 }
                 Effect::ActionResolved { request, .. } if self.is_resume(request) => self.resume_settled(request),
                 other => {
@@ -582,14 +582,14 @@ impl State {
     /// one is due.
     pub(crate) fn fire_retries(&mut self, now: f64) -> (bool, Option<f64>) {
         let (due, waiting): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.chat.retries).into_iter().partition(|r| r.0 <= now);
-        self.chat.retries = waiting;
+            std::mem::take(&mut self.session.chat.retries).into_iter().partition(|r| r.0 <= now);
+        self.session.chat.retries = waiting;
         let (resends, waiting_resends): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.chat.prompt_resends).into_iter().partition(|r| r.0 <= now);
-        self.chat.prompt_resends = waiting_resends;
+            std::mem::take(&mut self.session.chat.prompt_resends).into_iter().partition(|r| r.0 <= now);
+        self.session.chat.prompt_resends = waiting_resends;
         let (timers, later): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.chat.oneshot_timers).into_iter().partition(|t| t.0 <= now);
-        self.chat.oneshot_timers = later;
+            std::mem::take(&mut self.session.chat.oneshot_timers).into_iter().partition(|t| t.0 <= now);
+        self.session.chat.oneshot_timers = later;
         let fired = !due.is_empty() || !resends.is_empty() || !timers.is_empty();
         for (_, session_id, generation) in due {
             self.acp_step(Event::QueueRetryDue(session_id, generation));
@@ -602,11 +602,11 @@ impl State {
         }
         self.sweep_oneshot_sessions();
         let (restore_fired, next_restore) = self.restore_tick(now);
-        let next_retry = self.chat.retries.iter().map(|r| r.0);
-        let next_resend = self.chat.prompt_resends.iter().map(|r| r.0);
+        let next_retry = self.session.chat.retries.iter().map(|r| r.0);
+        let next_resend = self.session.chat.prompt_resends.iter().map(|r| r.0);
         let next = next_retry
             .chain(next_resend)
-            .chain(self.chat.oneshot_timers.iter().map(|t| t.0))
+            .chain(self.session.chat.oneshot_timers.iter().map(|t| t.0))
             .chain(next_restore)
             .reduce(f64::min);
         (fired || restore_fired, next)
@@ -615,17 +615,17 @@ impl State {
     /// A temporary one-shot session about to get its prompt: follow its events, as the web
     /// transport's `sendPrompt` subscribes first.
     fn follow_oneshot_session(&mut self, session_id: &str) {
-        if self.chat.loaded.contains(session_id) || !self.chat.acp.is_ephemeral_session(session_id) {
+        if self.session.chat.loaded.contains(session_id) || !self.session.chat.acp.is_ephemeral_session(session_id) {
             return;
         }
-        if self.chat.oneshot_sessions.insert(session_id.to_owned()) {
+        if self.session.chat.oneshot_sessions.insert(session_id.to_owned()) {
             self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor: Cursor::default() });
         }
     }
 
     /// A one-shot session the model disposed (or gave up disposing): stop following it.
     pub(crate) fn forget_oneshot_session(&mut self, session_id: &str) {
-        if self.chat.oneshot_sessions.remove(session_id) {
+        if self.session.chat.oneshot_sessions.remove(session_id) {
             self.send(Command::Unsubscribe { session_id: session_id.to_owned() });
         }
     }
@@ -635,7 +635,7 @@ impl State {
     /// a subscription behind.
     fn sweep_oneshot_sessions(&mut self) {
         let gone: Vec<String> =
-            self.chat.oneshot_sessions.iter().filter(|id| !self.chat.acp.is_ephemeral_session(id)).cloned().collect();
+            self.session.chat.oneshot_sessions.iter().filter(|id| !self.session.chat.acp.is_ephemeral_session(id)).cloned().collect();
         for session_id in gone {
             self.forget_oneshot_session(&session_id);
         }
@@ -649,13 +649,13 @@ impl State {
 
     /// Whether `session`'s plan card shows folded, as the view draws it; `None` with no plan.
     fn plan_fold(&self, session: &str) -> Option<bool> {
-        let entries = self.chat.acp.plans.get(session).filter(|e| !e.is_empty())?;
-        Some(self.chat.reader.plan_collapsed(session, ui::chat::plan::is_settled(entries), self.chat.motion.phone()))
+        let entries = self.session.chat.acp.plans.get(session).filter(|e| !e.is_empty())?;
+        Some(self.session.chat.reader.plan_collapsed(session, ui::chat::plan::is_settled(entries), self.session.chat.motion.phone()))
     }
 
     /// Runs the turn ends the events of this pump asked for.
     pub(crate) fn flush_chat(&mut self) -> bool {
-        let deferred = std::mem::take(&mut self.chat.deferred);
+        let deferred = std::mem::take(&mut self.session.chat.deferred);
         let changed = !deferred.is_empty();
         for event in deferred {
             self.acp_step(event);
@@ -668,7 +668,7 @@ impl State {
     pub(crate) fn chat_tick(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.flush_chat();
         let t = self.tokens();
-        self.chat.motion.commit(tx, |opening| ui::chat::plan::disclosure_curve(t, opening));
+        self.session.chat.motion.commit(tx, |opening| ui::chat::plan::disclosure_curve(t, opening));
         changed
     }
 }
@@ -684,19 +684,19 @@ impl State {
     /// The full-window table's overlay is gone (closed, popped by Back or the stack): drop the
     /// table and the chat it came from.
     pub(crate) fn table_zoom_closed(&mut self) {
-        self.chat.zoomed_table = None;
-        self.chat.zoomed_session = None;
-        if self.chat.table_download.as_ref().is_some_and(|menu| menu.table.key == "table-zoom-download") {
-            self.chat.table_download = None;
+        self.session.chat.zoomed_table = None;
+        self.session.chat.zoomed_session = None;
+        if self.session.chat.table_download.as_ref().is_some_and(|menu| menu.table.key == "table-zoom-download") {
+            self.session.chat.table_download = None;
         }
     }
 
     /// Each frame: drop Copy ticks whose 1.5 seconds are up, so the wake that reaches their
     /// deadline commits the frame that turns them back to Copy (`useMessageCopy`).
     pub(crate) fn copy_ticks_tick(&mut self, now: f64) -> bool {
-        let before = self.chat.copy_ticks.len();
-        self.chat.copy_ticks.retain(|_, until| *until > now);
-        self.chat.copy_ticks.len() != before
+        let before = self.session.chat.copy_ticks.len();
+        self.session.chat.copy_ticks.retain(|_, until| *until > now);
+        self.session.chat.copy_ticks.len() != before
     }
 
     /// The chat the main view shows: a thread window's own chat, else an open quick chat, else
@@ -722,29 +722,29 @@ impl State {
     /// dirty frame (#2479).
     pub(crate) fn table_zoom_tick(&mut self) -> bool {
         let zoom_open = self.overlays.is_open(ui::markdown::TABLE_ZOOM);
-        if !zoom_open && self.chat.zoomed_table.is_none() && self.chat.zoomed_session.is_none() && self.chat.table_download.is_none() && self.chat.mermaid_download.is_none() {
+        if !zoom_open && self.session.chat.zoomed_table.is_none() && self.session.chat.zoomed_session.is_none() && self.session.chat.table_download.is_none() && self.session.chat.mermaid_download.is_none() {
             return false;
         }
         let shown = self.shown_chat_session();
         let mut changed = false;
-        if self.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+        if self.session.chat.table_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
             log::info!("[chat] table download menu closed: its chat is no longer shown");
-            self.chat.table_download = None;
+            self.session.chat.table_download = None;
             changed = true;
         }
-        if self.chat.mermaid_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
+        if self.session.chat.mermaid_download.as_ref().is_some_and(|menu| menu.session.as_ref() != shown.as_ref()) {
             log::info!("[chat] diagram download menu closed: its chat is no longer shown");
-            self.chat.mermaid_download = None;
+            self.session.chat.mermaid_download = None;
             changed = true;
         }
         if !zoom_open {
-            if self.chat.zoomed_table.is_some() || self.chat.zoomed_session.is_some() {
+            if self.session.chat.zoomed_table.is_some() || self.session.chat.zoomed_session.is_some() {
                 self.table_zoom_closed();
                 changed = true;
             }
             return changed;
         }
-        if self.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
+        if self.session.chat.zoomed_session.as_ref().is_some_and(|z| Some(z) != shown.as_ref()) {
             log::info!("[chat] full-window table closed: its chat is no longer shown");
             self.close_table_zoom();
             changed = true;

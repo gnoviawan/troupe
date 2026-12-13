@@ -18,7 +18,7 @@ fn chat(meta: Value, size: (f32, f32)) -> Runtime<State> {
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_chat("chat-1", meta.clone());
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);

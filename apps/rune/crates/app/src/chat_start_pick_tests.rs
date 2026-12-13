@@ -28,7 +28,7 @@ fn empty_chat(cwd: &str) -> State {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let project = s.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
+    let project = s.session.projects.store.projects.iter_mut().find(|p| p.id == "p-a").expect("alpha");
     project.client.is_git_repo = Some(true);
     project.client.git_branch = Some("main".into());
     project.client.worktrees = Some(vec![Worktree {
@@ -41,10 +41,10 @@ fn empty_chat(cwd: &str) -> State {
     }]);
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }])));
     s.install_chat("chat-1", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": cwd }));
-    s.composer.namespaces.insert("chat-1".into(), "config:cfg".into());
-    s.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd: cwd.into() });
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-    s.chat.start_morph.borrow_mut().insert("chat-1".into(), Morph::Start);
+    s.session.composer.namespaces.insert("chat-1".into(), "config:cfg".into());
+    s.session.composer.launched.insert("chat-1".into(), crate::composer::Launched { project_id: "p-a".into(), cwd: cwd.into() });
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.chat.start_morph.borrow_mut().insert("chat-1".into(), Morph::Start);
     s
 }
 
@@ -65,7 +65,7 @@ fn calls(s: &State, kind: WsRequestType) -> Vec<Value> {
 }
 
 fn calls_with_id(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -76,7 +76,7 @@ fn calls_with_id(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
 }
 
 fn chat_tabs(s: &State) -> Vec<String> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -99,7 +99,7 @@ fn branches(s: &mut State) {
 
 /// The agent's saved choice: a New worktree off `base`.
 fn saved_new(s: &mut State, base: &str) {
-    s.chat.saved_picks.insert("cfg".into(), crate::controls::SavedPicks::Read(json!({ "isolationMode": "worktree", "baseBranch": base })));
+    s.session.chat.saved_picks.insert("cfg".into(), crate::controls::SavedPicks::Read(json!({ "isolationMode": "worktree", "baseBranch": base })));
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn the_strip_starts_where_the_chat_runs() {
     let w = strip(&s);
     assert_eq!((w.mode, w.existing.as_deref()), (Mode::Existing, Some("wt-1")), "a worktree chat: that worktree");
     let s = empty_chat("/w/alpha");
-    s.chat.start_morph.borrow_mut().insert("chat-1".into(), Morph::Done);
+    s.session.chat.start_morph.borrow_mut().insert("chat-1".into(), Morph::Done);
     assert!(matches!(s.foot(&host()), Foot::Chat { .. }), "a working chat keeps the read-only label");
 }
 
@@ -122,7 +122,7 @@ fn picking_where_the_chat_already_runs_sends_in_place() {
     send(&mut s);
     assert_eq!(calls(&s, WsRequestType::SendPrompt).len(), 1, "the prompt goes to the chat");
     assert!(calls(&s, WsRequestType::SpawnAgent).is_empty(), "nothing starts again");
-    assert!(s.worktrees.start_picks.is_empty(), "the pick is done with");
+    assert!(s.session.worktrees.start_picks.is_empty(), "the pick is done with");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn an_existing_worktree_pick_starts_the_chat_there_and_takes_its_tab() {
     let spawned = calls(&s, WsRequestType::SpawnAgent);
     assert_eq!(spawned.len(), 1, "the same agent starts again");
     assert_eq!(spawned[0]["config"]["configId"], "cfg");
-    assert_eq!(s.composer.launching.as_ref().map(|l| l.cwd.as_str()), Some(FEAT), "in the picked worktree");
+    assert_eq!(s.session.composer.launching.as_ref().map(|l| l.cwd.as_str()), Some(FEAT), "in the picked worktree");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays until the chat opens");
 
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
@@ -176,7 +176,7 @@ fn an_empty_chat_another_client_sent_to_is_kept() {
 #[test]
 fn a_cancelled_restart_does_not_keep_the_on_screen_picks() {
     let mut s = empty_chat("/w/alpha");
-    s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.insert(
+    s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.insert(
         "models".into(),
         json!({
             "currentModelId": "opus",
@@ -185,10 +185,10 @@ fn a_cancelled_restart_does_not_keep_the_on_screen_picks() {
     );
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     send(&mut s);
-    assert!(s.composer.restart_shown.contains_key("chat-1"), "the restart stored the chip's model");
+    assert!(s.session.composer.restart_shown.contains_key("chat-1"), "the restart stored the chip's model");
     s.cancel_launch("test");
-    assert!(s.composer.restart_shown.is_empty(), "cancel drops those picks");
-    s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.remove("models");
+    assert!(s.session.composer.restart_shown.is_empty(), "cancel drops those picks");
+    s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest.remove("models");
     send(&mut s);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2" }))));
     s.launch_created(
@@ -212,7 +212,7 @@ fn a_cancelled_restart_does_not_keep_the_on_screen_picks() {
 #[test]
 fn a_restart_applies_the_options_the_empty_chat_shows() {
     let mut s = empty_chat("/w/alpha");
-    let rest = &mut s.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
+    let rest = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the empty chat").rest;
     rest.insert(
         "models".into(),
         json!({
@@ -284,7 +284,7 @@ fn a_restart_applies_the_options_the_empty_chat_shows() {
     s.apply(client::ws::Output::Reply { call, result: Ok(Some(json!({}))) });
     s.flush_chat();
     assert_eq!(calls(&s, WsRequestType::SendPrompt).len(), 1, "then the message goes");
-    assert!(s.composer.restart_shown.is_empty(), "the on-screen picks are used once");
+    assert!(s.session.composer.restart_shown.is_empty(), "the on-screen picks are used once");
 }
 
 #[test]
@@ -298,9 +298,9 @@ fn a_new_worktree_needs_a_base_then_is_made_first() {
     assert_eq!(strip(&s).base.as_deref(), Some("main"), "the default base fills the pick once it is read");
     branches(&mut s);
     send(&mut s);
-    let c = s.worktrees.launch.clone().expect("the worktree is made first");
+    let c = s.session.worktrees.launch.clone().expect("the worktree is made first");
     assert_eq!((c.root.as_str(), c.base.as_str()), ("/w/alpha", "main"));
-    assert_eq!(s.composer.launching.as_ref().and_then(|l| l.replaces.as_deref()), Some("chat-1"));
+    assert_eq!(s.session.composer.launching.as_ref().and_then(|l| l.replaces.as_deref()), Some("chat-1"));
 }
 
 /// While the empty chat starts again elsewhere, it takes no other send and its pick holds: the
@@ -327,12 +327,12 @@ fn a_restored_base_that_is_gone_waits_for_the_branches_and_takes_the_default() {
     saved_new(&mut s, "gone");
     assert_eq!((strip(&s).mode, strip(&s).base.as_deref()), (Mode::New, Some("gone")), "the saved choice shows until the list is read");
     send(&mut s);
-    assert!(s.worktrees.launch.is_none() && s.composer.launching.is_none(), "nothing is made before the branch list");
+    assert!(s.session.worktrees.launch.is_none() && s.session.composer.launching.is_none(), "nothing is made before the branch list");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
     base_info(&mut s);
-    assert!(s.worktrees.launch.is_none());
+    assert!(s.session.worktrees.launch.is_none());
     branches(&mut s);
-    let c = s.worktrees.launch.clone().expect("the send goes on once the branches are read");
+    let c = s.session.worktrees.launch.clone().expect("the send goes on once the branches are read");
     assert_eq!(c.base, "main", "the default base, not the gone one");
 }
 
@@ -343,12 +343,12 @@ fn a_restored_pick_stored_by_its_base_menu_is_checked_once_the_branches_load() {
     let mut s = empty_chat("/w/alpha");
     saved_new(&mut s, "gone");
     s.launch_workspace_act(&host(), WorkspaceAct::Open(Some(ui::composer::view::StripMenu::Base)));
-    assert!(s.worktrees.start_picks.contains_key("chat-1"), "the menu stores the pick");
+    assert!(s.session.worktrees.start_picks.contains_key("chat-1"), "the menu stores the pick");
     base_info(&mut s);
     branches(&mut s);
     assert_eq!(strip(&s).base.as_deref(), Some("main"));
     send(&mut s);
-    assert_eq!(s.worktrees.launch.clone().map(|c| c.base).as_deref(), Some("main"));
+    assert_eq!(s.session.worktrees.launch.clone().map(|c| c.base).as_deref(), Some("main"));
 }
 
 /// While the chat starts again elsewhere, a drop or a late picker result adds nothing the
@@ -370,7 +370,7 @@ fn a_pending_restart_takes_no_attachments() {
 #[test]
 fn a_relinked_restart_keeps_the_notes_the_send_carried() {
     let mut s = empty_chat("/w/alpha");
-    s.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true } } }));
+    s.session.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true } } }));
     s.notes_loaded(
         "chat-1".into(),
         Ok(Some(json!({ "revision": 1, "value": { "version": 1, "notes": [
@@ -383,9 +383,9 @@ fn a_relinked_restart_keeps_the_notes_the_send_carried() {
     s.draft_mut(&host()).edit = TextEdit::new(format!("see {}", ui::composer::doc::note_token("Keep", "n1")));
     s.composer_send(&host());
     // The note is deleted while the agent starts: the captured send still carries it.
-    s.chat.notes.by_chat.insert("chat-1".into(), Vec::new());
+    s.session.chat.notes.by_chat.insert("chat-1".into(), Vec::new());
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
-    let launch = s.composer.launching.clone().expect("the restart goes on");
+    let launch = s.session.composer.launching.clone().expect("the restart goes on");
     let ui::composer::Send::Blocks { wire, .. } = &launch.send else { panic!("blocks") };
     assert!(wire.iter().any(|b| b["type"] == "resource_link"), "the image is linked by path: {wire:?}");
     assert!(!wire.iter().any(|b| b["type"] == "image"), "no inline image for this agent");
@@ -410,7 +410,7 @@ fn a_failed_branch_read_keeps_the_send_and_says_so() {
             base_info(&mut s);
             failed(&mut s, WorktreeFetch::LaunchBranches { project: "p-a".into() });
         }
-        assert!(s.worktrees.launch.is_none() && s.composer.launching.is_none(), "nothing is made ({base_info_fails})");
+        assert!(s.session.worktrees.launch.is_none() && s.session.composer.launching.is_none(), "nothing is made ({base_info_fails})");
         assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
         let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
         assert!(titles.contains(&"Couldn't read the branches".to_owned()), "{titles:?}");
@@ -441,14 +441,14 @@ fn a_waiting_send_is_dropped_when_its_files_or_pick_change() {
         let mut s = empty_chat("/w/alpha");
         saved_new(&mut s, "gone");
         send(&mut s);
-        assert!(s.worktrees.start_waiting.contains_key("chat-1"), "the send waits ({change})");
+        assert!(s.session.worktrees.start_waiting.contains_key("chat-1"), "the send waits ({change})");
         match change {
             "file" => s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]),
             _ => s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing)),
         }
         base_info(&mut s);
         branches(&mut s);
-        assert!(s.worktrees.launch.is_none() && s.composer.launching.is_none(), "nothing starts after the {change} changed");
+        assert!(s.session.worktrees.launch.is_none() && s.session.composer.launching.is_none(), "nothing starts after the {change} changed");
         assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays to send again ({change})");
     }
 }
@@ -464,7 +464,7 @@ fn a_picked_base_is_kept_over_an_older_branch_list() {
     s.launch_workspace_act(&host(), WorkspaceAct::Base("fresh".into()));
     assert_eq!(strip(&s).base.as_deref(), Some("fresh"), "the pick is not swapped for the default");
     send(&mut s);
-    assert_eq!(s.worktrees.launch.clone().map(|c| c.base).as_deref(), Some("fresh"));
+    assert_eq!(s.session.worktrees.launch.clone().map(|c| c.base).as_deref(), Some("fresh"));
 }
 
 /// A saved draft read that lands after an attachment-only Send is not part of that send and
@@ -474,16 +474,16 @@ fn a_picked_base_is_kept_over_an_older_branch_list() {
 fn a_saved_draft_landing_during_the_restart_is_kept() {
     for restart_fails in [false, true] {
         let mut s = empty_chat("/w/alpha");
-        s.composer.attach.shown.borrow_mut().push(host());
+        s.session.composer.attach.shown.borrow_mut().push(host());
         s.composer_drafts_tick();
-        assert!(s.composer.saved.by_host.get(&host()).is_some_and(|d| d.reading), "the saved draft is being read");
+        assert!(s.session.composer.saved.by_host.get(&host()).is_some_and(|d| d.reading), "the saved draft is being read");
         s.attach_files(&host(), vec![crate::composer_attach::ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() }]);
         s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
         s.composer_send(&host());
         assert!(s.composer_locked(&host()), "the chat starts again ({restart_fails})");
         s.saved_draft_read(host(), Ok(Some(json!({ "revision": 3, "value": model::persistence::stored(json!("left over")) }))));
         assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some(""), "nothing lands in the locked composer");
-        let launch = s.composer.launching.clone().expect("the restart");
+        let launch = s.session.composer.launching.clone().expect("the restart");
         assert!(!format!("{:?}", launch.send).contains("left over"), "the captured send is unchanged");
         if restart_fails {
             s.launch_spawned(Err(troupe_protocol::ws::WsError { code: "INTERNAL".into(), message: "no agent".into(), details: None }));
@@ -504,11 +504,11 @@ fn a_saved_draft_landing_during_the_restart_is_kept() {
 #[test]
 fn a_restart_waits_for_the_agents_settings() {
     let mut s = empty_chat("/w/alpha");
-    s.composer.agents.clear();
-    s.composer.agents_read = false;
+    s.session.composer.agents.clear();
+    s.session.composer.agents_read = false;
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     send(&mut s);
-    assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && s.composer.launching.is_none(), "nothing is sent in place");
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && s.session.composer.launching.is_none(), "nothing is sent in place");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert!(titles.contains(&"The agent is still loading".to_owned()), "{titles:?}");
@@ -519,11 +519,11 @@ fn a_restart_waits_for_the_agents_settings() {
 #[test]
 fn a_restart_whose_agent_is_gone_is_kept_and_says_so() {
     let mut s = empty_chat("/w/alpha");
-    s.composer.agents.clear();
-    s.composer.agents_read = true;
+    s.session.composer.agents.clear();
+    s.session.composer.agents_read = true;
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
     send(&mut s);
-    assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && s.composer.launching.is_none(), "nothing is sent in place");
+    assert!(calls(&s, WsRequestType::SendPrompt).is_empty() && s.session.composer.launching.is_none(), "nothing is sent in place");
     assert_eq!(s.draft(&host()).map(|d| d.edit.text.as_str()), Some("go"), "the draft stays");
     let titles: Vec<String> = s.toasts.visible().iter().map(|t| t.title.clone()).collect();
     assert!(titles.contains(&"This chat's agent is no longer available".to_owned()), "{titles:?}");
@@ -564,8 +564,8 @@ fn an_empty_chat_moved_to_another_agent_remembers_it() {
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered before any send");
     send(&mut s);
     assert_eq!(calls(&s, WsRequestType::SpawnAgent)[0]["config"]["configId"], "cfg-b", "it starts again on the armed agent");
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
-    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
+    assert_eq!(s.session.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the send does not remember it twice");
 
     let mut same = empty_chat("/w/alpha");
@@ -585,8 +585,8 @@ fn an_empty_chat_switched_in_place_remembers_its_new_agent() {
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered");
     send(&mut s);
-    assert_eq!(s.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
-    assert_eq!(s.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
+    assert_eq!(s.session.chat.acp.selected_agent_config_id.as_deref(), Some("cfg-b"), "the agent is selected");
+    assert_eq!(s.session.composer.picked.as_deref(), Some("cfg-b"), "the launcher starts new chats on it");
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the send does not remember it twice");
 
     let mut plain = empty_chat("/w/alpha");
@@ -605,7 +605,7 @@ fn a_started_chat_switching_agents_remembers_nothing() {
         "streaming": false, "timestamp": 1.0, "seq": 1,
     }))
     .expect("message");
-    s.chat.acp.messages.insert("chat-1".into(), vec![message]);
+    s.session.chat.acp.messages.insert("chat-1".into(), vec![message]);
     let mut tx = rune::Tx::default();
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     assert!(last_selected_writes(&s).is_empty(), "a started chat does not change the new-chat agent");
@@ -617,7 +617,7 @@ fn a_started_chat_switching_agents_remembers_nothing() {
 fn an_empty_chat_that_cancels_its_switch_remembers_its_own_agent() {
     let mut s = empty_chat("/w/alpha");
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
-    s.composer.picked = Some("cfg".into());
+    s.session.composer.picked = Some("cfg".into());
     let mut tx = rune::Tx::default();
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered");
@@ -635,7 +635,7 @@ fn an_empty_chat_that_cancels_its_switch_remembers_its_own_agent() {
 fn picking_its_own_agent_again_remembers_that_agent() {
     let mut s = empty_chat("/w/alpha");
     s.agents_loaded(Some(json!([{ "id": "cfg", "name": "A", "command": "a-acp" }, { "id": "cfg-b", "name": "B", "command": "b-acp" }])));
-    s.composer.picked = Some("cfg".into());
+    s.session.composer.picked = Some("cfg".into());
     let mut tx = rune::Tx::default();
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     s.composer_switch(&host(), SwitchAct::Agent("cfg".into()), &mut tx);
@@ -657,7 +657,7 @@ fn arming_another_agent_remembers_it_before_the_agent_list_loads() {
         cfg("cfg", "A").as_object().cloned().expect("object"),
         cfg("cfg-b", "B").as_object().cloned().expect("object"),
     ]));
-    assert!(s.composer.agents.iter().all(|agent| agent.id != "cfg-b"), "the composer's list has not caught up");
+    assert!(s.session.composer.agents.iter().all(|agent| agent.id != "cfg-b"), "the composer's list has not caught up");
     let mut tx = rune::Tx::default();
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered anyway");

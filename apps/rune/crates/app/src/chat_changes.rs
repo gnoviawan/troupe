@@ -148,10 +148,10 @@ impl State {
     /// the tool calls or the git store's entries change.
     pub(crate) fn chat_changes(&self, session: &str) -> Option<Rc<ChangesView>> {
         let cwd = self.chat_cwd(session)?;
-        let tools = self.chat.acp.tool_calls.get(session).map_or(&[][..], Vec::as_slice);
-        let cache = &self.git.cache;
+        let tools = self.session.chat.acp.tool_calls.get(session).map_or(&[][..], Vec::as_slice);
+        let cache = &self.session.git.cache;
         let key: CacheKey = (cwd.clone(), tools.len(), settled(tools), cache.status_revision());
-        if let Some((built, view)) = self.chat.changes.cache.borrow().get(session)
+        if let Some((built, view)) = self.session.chat.changes.cache.borrow().get(session)
             && *built == key
         {
             return Some(view.clone());
@@ -163,13 +163,13 @@ impl State {
         let changes = changed_files::chat_changed_files_in(&cwd, tools, git);
         let status_error = errors.status.filter(|_| changes.source == Source::Git);
         let view = Rc::new(ChangesView { cwd, changes, first_read, status_error });
-        self.chat.changes.cache.borrow_mut().insert(session.to_owned(), (key, view.clone()));
+        self.session.chat.changes.cache.borrow_mut().insert(session.to_owned(), (key, view.clone()));
         Some(view)
     }
 
     /// Whether `session`'s first Git read has run [`SKELETON_DELAY`], so its skeleton shows.
     pub(crate) fn changes_skeleton_shown(&self, session: &str) -> bool {
-        self.chat.changes.first_read_since.get(session).is_some_and(|since| self.now >= since + SKELETON_DELAY)
+        self.session.chat.changes.first_read_since.get(session).is_some_and(|since| self.now >= since + SKELETON_DELAY)
     }
 
     /// Times the visible chat's first Git read; returns when its skeleton is due to show.
@@ -186,12 +186,12 @@ impl State {
 
     /// The segment's blue dot: changed files not looked at yet.
     pub(crate) fn chat_changes_new(&self, session: &str, changes: &ChatChangedFiles) -> bool {
-        !changes.files.is_empty() && self.chat.changes.seen.get(session).map(String::as_str) != Some(changed_files::fingerprint(&changes.files).as_str())
+        !changes.files.is_empty() && self.session.chat.changes.seen.get(session).map(String::as_str) != Some(changed_files::fingerprint(&changes.files).as_str())
     }
 
     fn mark_changes_seen(&mut self, session: &str) {
         if let Some(view) = self.chat_changes(session) {
-            self.chat.changes.seen.insert(session.to_owned(), changed_files::fingerprint(&view.changes.files));
+            self.session.chat.changes.seen.insert(session.to_owned(), changed_files::fingerprint(&view.changes.files));
         }
     }
 
@@ -206,65 +206,65 @@ impl State {
         let visible = crate::view::active_chat_session(self);
         // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
         // `selection_visible` counts it, not only the active pane's tab.
-        if self.chat.selection.held.as_ref().is_some_and(|h| !self.chat.drawn.borrow().iter().any(|d| *d == h.session)) {
+        if self.session.chat.selection.held.as_ref().is_some_and(|h| !self.session.chat.drawn.borrow().iter().any(|d| *d == h.session)) {
             log::info!("[chat] selection dropped: its chat is no longer shown");
-            self.chat.selection.drop_held();
+            self.session.chat.selection.drop_held();
         }
         self.release_closed_watches();
         // Only the visible chat's first read is timed: a chat shown no more drops its timer.
-        self.chat.changes.first_read_since.retain(|s, _| visible.as_ref() == Some(s));
-        if self.status != client::link::Status::Live {
-            self.chat.changes.first_read_since.clear();
+        self.session.chat.changes.first_read_since.retain(|s, _| visible.as_ref() == Some(s));
+        if self.session.status != client::link::Status::Live {
+            self.session.chat.changes.first_read_since.clear();
             return (changed, None);
         }
         let Some(session) = visible else {
             return (changed, None);
         };
         // A closed chat's agent changes nothing more: no reads, no watch.
-        if self.chat.acp.sessions.get(&session).is_none_or(|s| s.status == SessionStatus::Closed) {
-            self.chat.changes.first_read_since.clear();
+        if self.session.chat.acp.sessions.get(&session).is_none_or(|s| s.status == SessionStatus::Closed) {
+            self.session.chat.changes.first_read_since.clear();
             return (changed, None);
         }
         let Some(cwd) = self.chat_cwd(&session) else {
-            self.chat.changes.first_read_since.clear();
+            self.session.chat.changes.first_read_since.clear();
             return (changed, None);
         };
         let skeleton = self.time_first_read(&session);
-        let tools = self.chat.acp.tool_calls.get(&session).map_or(&[][..], Vec::as_slice);
-        let trigger = (tools.len(), settled(tools), ui::chat::turn_active(&self.chat.acp, &session));
+        let tools = self.session.chat.acp.tool_calls.get(&session).map_or(&[][..], Vec::as_slice);
+        let trigger = (tools.len(), settled(tools), ui::chat::turn_active(&self.session.chat.acp, &session));
         let now = self.now;
-        let refresh = match self.chat.changes.refreshed.get(&session) {
+        let refresh = match self.session.chat.changes.refreshed.get(&session) {
             Some(r) if r.cwd == cwd && r.trigger == trigger => r.due.is_some_and(|due| due <= now),
             Some(r) if r.cwd == cwd => {
                 let due = now + REFRESH_DEBOUNCE;
-                self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: Some(due) });
+                self.session.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: Some(due) });
                 return (changed, [Some(due), skeleton].into_iter().flatten().reduce(f64::min));
             }
             _ => true,
         };
         // A git write in flight holds the index; the read runs once it settles.
-        if refresh && self.git.mutating {
+        if refresh && self.session.git.mutating {
             return (changed, skeleton);
         }
         if refresh {
-            self.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: None });
+            self.session.chat.changes.refreshed.insert(session.clone(), Refresh { cwd: cwd.clone(), trigger, due: None });
             self.refresh_chat_folder(&session, &cwd);
         }
         if self.git_view_shows(&cwd) && self.chat_changes(&session).is_some_and(|v| self.chat_changes_new(&session, &v.changes)) {
             self.mark_changes_seen(&session);
         }
-        let due = self.chat.changes.refreshed.get(&session).and_then(|r| r.due);
+        let due = self.session.chat.changes.refreshed.get(&session).and_then(|r| r.due);
         (changed, [due, skeleton].into_iter().flatten().reduce(f64::min))
     }
 
     fn refresh_chat_folder(&mut self, session: &str, cwd: &str) {
-        match self.chat.changes.watched.get(session) {
+        match self.session.chat.changes.watched.get(session) {
             Some(watched) if watched == cwd => {}
             previous => {
                 if let Some(previous) = previous.cloned() {
                     self.git_step(Event::UnwatchDiffStat(previous));
                 }
-                self.chat.changes.watched.insert(session.to_owned(), cwd.to_owned());
+                self.session.chat.changes.watched.insert(session.to_owned(), cwd.to_owned());
                 self.git_step(Event::WatchDiffStat(cwd.to_owned()));
             }
         }
@@ -274,9 +274,9 @@ impl State {
 
     /// A chat that closed or went away gives back its diff-stat watch and its cached view.
     fn release_closed_watches(&mut self) {
-        let sessions = &self.chat.acp.sessions;
+        let sessions = &self.session.chat.acp.sessions;
         let gone: Vec<String> = self
-            .chat
+            .session.chat
             .changes
             .watched
             .keys()
@@ -284,11 +284,11 @@ impl State {
             .cloned()
             .collect();
         for id in gone {
-            if let Some(cwd) = self.chat.changes.watched.remove(&id) {
+            if let Some(cwd) = self.session.chat.changes.watched.remove(&id) {
                 self.git_step(Event::UnwatchDiffStat(cwd));
             }
-            self.chat.changes.refreshed.remove(&id);
-            self.chat.changes.cache.borrow_mut().remove(&id);
+            self.session.chat.changes.refreshed.remove(&id);
+            self.session.chat.changes.cache.borrow_mut().remove(&id);
         }
     }
 
@@ -296,8 +296,8 @@ impl State {
     /// desktop Changes panel or the phone Git sheet is open on it.
     fn git_view_shows(&self, cwd: &str) -> bool {
         let key = normalize_path(cwd);
-        let tab_shows = self.workspace.record().is_some()
-            && model::workspace::leaves(self.workspace.root()).into_iter().any(|leaf| {
+        let tab_shows = self.session.workspace.record().is_some()
+            && model::workspace::leaves(self.session.workspace.root()).into_iter().any(|leaf| {
                 leaf.tabs.iter().any(|tab| match tab {
                     Tab::Git { id, cwd } => leaf.active_tab_id.as_deref() == Some(id.as_str()) && normalize_path(cwd) == key,
                     _ => false,
@@ -319,28 +319,28 @@ impl State {
 
     /// Opens or closes a chat's Changes panel; opening counts its changes as seen.
     pub(crate) fn set_changes_open(&mut self, session: &str, open: bool) {
-        if self.chat.changes.phase(session) == Phase::Confirm {
-            self.chat.changes.phases.remove(session);
+        if self.session.chat.changes.phase(session) == Phase::Confirm {
+            self.session.chat.changes.phases.remove(session);
         }
         if open {
-            self.chat.changes.open = Some(session.to_owned());
+            self.session.chat.changes.open = Some(session.to_owned());
             self.mark_changes_seen(session);
-        } else if self.chat.changes.open.as_deref() == Some(session) {
-            self.chat.changes.open = None;
+        } else if self.session.chat.changes.open.as_deref() == Some(session) {
+            self.session.chat.changes.open = None;
         }
     }
 
     /// "Discard all" asks, or its Cancel: the open chat's own phase; a running discard stays.
     pub(crate) fn set_changes_phase(&mut self, session: &str, phase: Phase) {
-        if self.chat.changes.open.as_deref() == Some(session) && self.chat.changes.phase(session) != Phase::Running {
-            self.chat.changes.phases.insert(session.to_owned(), phase);
+        if self.session.chat.changes.open.as_deref() == Some(session) && self.session.chat.changes.phase(session) != Phase::Running {
+            self.session.chat.changes.phases.insert(session.to_owned(), phase);
         }
     }
 
     /// "Open in Git": the chat's own folder (its worktree), in a Git tab on the desktop
     /// (`GitPanel cwd={tab.cwd}`) and in the Git sheet on the phone (`openGitSheet(session.cwd)`).
     pub(crate) fn open_git_changes(&mut self, session: &str, phone: bool) {
-        self.chat.changes.open = None;
+        self.session.chat.changes.open = None;
         let cwd = self.chat_cwd(session);
         if phone {
             // A chat with no folder of its own: the project's sheet.
@@ -349,7 +349,7 @@ impl State {
         }
         let Some(cwd) = cwd else { return };
         log::info!("[chat-changes] open the Git tab for the chat's folder");
-        self.workspace.step(model::workspace::Event::AddGitTab(cwd, None));
+        self.session.workspace.step(model::workspace::Event::AddGitTab(cwd, None));
     }
 
     /// The confirmed Discard all: the chat's files, relative to the repository root. Only for
@@ -357,27 +357,27 @@ impl State {
     /// this chat's own repository in flight (a write elsewhere does not hold it: #2751).
     pub(crate) fn discard_chat_changes(&mut self, session: &str) {
         let Some(view) = self.chat_changes(session) else { return };
-        let busy = ui::chat::turn_active(&self.chat.acp, session) || self.chat.changes.phase(session) == Phase::Running;
+        let busy = ui::chat::turn_active(&self.session.chat.acp, session) || self.session.chat.changes.phase(session) == Phase::Running;
         if view.changes.source != Source::Git || view.changes.files.is_empty() || busy || self.git_write_busy_in(&view.changes.row_base) || !self.writes_admitted() {
             return;
         }
         let root = view.changes.row_base.clone();
         let paths: Vec<String> = view.changes.files.iter().map(|f| changed_files::repo_relative(&f.path, &root)).collect();
         log::info!("[chat-changes] discarding {} files", paths.len());
-        self.chat.changes.phases.insert(session.to_owned(), Phase::Running);
+        self.session.chat.changes.phases.insert(session.to_owned(), Phase::Running);
         self.git_chat_discard(session.to_owned(), view.cwd.clone(), root, paths);
     }
 
     /// A discard settled: it ends that chat's own phase and records that chat's error.
     pub(crate) fn chat_discard_settled(&mut self, session: String, cwd: String, root: String, error: Option<String>) {
-        self.chat.changes.phases.remove(&session);
+        self.session.chat.changes.phases.remove(&session);
         match error {
             Some(error) => {
                 log::warn!("[chat-changes] discard failed");
-                self.chat.changes.errors.insert(session, error);
+                self.session.chat.changes.errors.insert(session, error);
             }
             None => {
-                self.chat.changes.errors.remove(&session);
+                self.session.chat.changes.errors.remove(&session);
             }
         }
         // The discard refreshed the repository root; the chat reads its own folder.
@@ -388,7 +388,7 @@ impl State {
 
     /// The error's "Try again".
     pub(crate) fn retry_chat_changes(&mut self, session: &str) {
-        self.chat.changes.errors.remove(session);
+        self.session.chat.changes.errors.remove(session);
         if let Some(cwd) = self.chat_cwd(session) {
             self.git_step(Event::RefreshStatus(cwd));
         }
@@ -397,7 +397,7 @@ impl State {
     /// The transcript's selection changed. A clear while the pointer is on the button keeps it
     /// for the press; any other clear lets it and the button go.
     pub(crate) fn transcript_selected(&mut self, session: &str, selected: Option<ui::chat::Selected>) {
-        let sel = &mut self.chat.selection;
+        let sel = &mut self.session.chat.selection;
         match selected {
             Some(s) => sel.held = Some(Held { session: session.to_owned(), context: s.context, source: s.source, dragging: s.dragging, cleared: false }),
             None if sel.hover && sel.held.is_some() => {
@@ -411,10 +411,10 @@ impl State {
 
     /// The pointer entered or left "Add to context".
     pub(crate) fn selection_button_hover(&mut self, on: bool) {
-        self.chat.selection.hover = on;
+        self.session.chat.selection.hover = on;
         // A drag of Save to Notes leaves the chip with the selection in hand.
-        if !on && self.chat.selection.note_drag.is_none() && self.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
-            self.chat.selection.drop_held();
+        if !on && self.session.chat.selection.note_drag.is_none() && self.session.chat.selection.held.as_ref().is_some_and(|h| h.cleared) {
+            self.session.chat.selection.drop_held();
         }
     }
 
@@ -429,8 +429,8 @@ impl State {
     /// whichever pane holds it. Save to Notes needs only this: a question card in the
     /// composer's place does not stop it.
     pub(crate) fn selection_visible(&self, held: &Held) -> bool {
-        self.chat.drawn.borrow().iter().any(|d| *d == held.session)
-            && self.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
+        self.session.chat.drawn.borrow().iter().any(|d| *d == held.session)
+            && self.session.chat.selection.laid_out.borrow().as_deref() == Some(held.session.as_str())
     }
 
     /// Makes the pane holding `session`'s chat the active one, as a press inside it does: the
@@ -451,22 +451,22 @@ impl State {
             leaf.tabs.iter().any(|tab| matches!(tab, Tab::AgentChat { session_id, .. } if session_id == session))
         };
         let pane = pane
-            .filter(|id| model::workspace::find_leaf(self.workspace.root(), id).is_some_and(|leaf| holds(leaf)))
+            .filter(|id| model::workspace::find_leaf(self.session.workspace.root(), id).is_some_and(|leaf| holds(leaf)))
             .map(str::to_owned)
             .or_else(|| {
                 // No view in hand, or its pane is gone: the pane holding the chat.
-                model::workspace::leaves(self.workspace.root()).into_iter().find(|leaf| holds(leaf)).map(|leaf| leaf.id.clone())
+                model::workspace::leaves(self.session.workspace.root()).into_iter().find(|leaf| holds(leaf)).map(|leaf| leaf.id.clone())
             });
         if let Some(pane) = pane
-            && self.workspace.tree().active_pane_id != pane
+            && self.session.workspace.tree().active_pane_id != pane
         {
-            self.workspace.focus_pane(&pane);
+            self.session.workspace.focus_pane(&pane);
         }
     }
 
     /// Whether Cmd/Ctrl+L, arriving with `focused` focused, has a selection to add.
     pub(crate) fn can_add_selection(&self, focused: Option<&str>) -> bool {
-        self.chat
+        self.session.chat
             .selection
             .held
             .as_ref()
@@ -475,13 +475,13 @@ impl State {
 
     /// Adds the held selection to its chat's composer as a context pill at the caret.
     pub(crate) fn add_selection_context(&mut self, tx: &mut rune::Tx) -> bool {
-        let Some(held) = self.chat.selection.held.clone() else { return false };
+        let Some(held) = self.session.chat.selection.held.clone() else { return false };
         if !self.selection_shown(&held) {
-            self.chat.selection.drop_held();
+            self.session.chat.selection.drop_held();
             return false;
         }
-        self.chat.selection.drop_held();
-        self.chat.selection.hover = false;
+        self.session.chat.selection.drop_held();
+        self.session.chat.selection.hover = false;
         // The composer takes the keyboard, so its pane becomes the active one.
         self.focus_chat_pane(&held.session);
         let kind = if held.context.language.is_some() { "code" } else { "text" };
