@@ -183,6 +183,9 @@ mod workspace_restore_tests;
 mod file_link;
 #[cfg(test)]
 mod file_link_tests;
+mod fleet;
+#[cfg(test)]
+mod fleet_tests;
 mod host_session;
 mod host_switcher;
 mod host_switcher_picker;
@@ -636,6 +639,8 @@ pub struct State {
     pub updater: model::updater::Updater,
     /// The window's waker, kept for `reload`.
     pub(crate) waker: Option<Waker>,
+    /// The other computers this window has shown, parked with their links.
+    pub(crate) fleet: fleet::Fleet,
 }
 
 /// A resizable edge of the shell.
@@ -769,6 +774,7 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
+            fleet: fleet::Fleet::default(),
         };
         // The Rune client draws the server's browser pane on desktop and on the
         // web, so an agent tab opens here the way the desktop store opens it.
@@ -882,8 +888,10 @@ pub fn reload(state: &mut State) {
     setup(state, wake);
 }
 
-/// Drops every connection and all view state without killing host PTYs, then connects to the
-/// target host config (Rune's native equivalent of React's reload-on-switch `switchHost`).
+/// Shows the target host (Rune's native equivalent of React's reload-on-switch `switchHost`).
+/// A host this window showed before is still parked with its links, so it comes back as it
+/// was. Otherwise a fresh state connects with `config`. Either way the host shown until now
+/// is parked, not dropped, and host PTYs are never killed.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn reload_for_host(
     state: &mut State,
@@ -892,17 +900,21 @@ pub(crate) fn reload_for_host(
     is_local_supervised: bool,
     config: Option<Config>,
 ) {
-    log::info!("[app] reload for host {active_host_id}");
-    let desktop = state.host_switcher.is_desktop;
-    *state = State::default();
-    state.host_switcher.is_desktop = desktop;
-    state.host_switcher.active_host_id = active_host_id;
-    state.host_switcher.is_local_supervised = is_local_supervised;
-    state.host_switcher.device_auth = config.as_ref().and_then(|c| c.device.clone());
-    if let Some(config) = &config {
-        state.session.server = config.base_url.clone();
-        state.session.device_id = config.device_id.clone();
+    if state.focus_parked(&active_host_id) {
+        log::info!("[app] show parked host {active_host_id}");
+        return;
     }
+    log::info!("[app] connect host {active_host_id}");
+    let mut fresh = State::default();
+    fresh.host_switcher.is_desktop = state.host_switcher.is_desktop;
+    fresh.host_switcher.active_host_id = active_host_id;
+    fresh.host_switcher.is_local_supervised = is_local_supervised;
+    fresh.host_switcher.device_auth = config.as_ref().and_then(|c| c.device.clone());
+    if let Some(config) = &config {
+        fresh.session.server = config.base_url.clone();
+        fresh.session.device_id = config.device_id.clone();
+    }
+    state.focus(fresh);
     setup_with_config(state, wake, config);
 }
 
@@ -963,6 +975,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.close_top();
     }
     changed |= state.pump(now);
+    let (parked_changed, next_parked) = state.tick_parked(now);
+    changed |= parked_changed;
     changed |= state.host_switcher_tick();
     changed |= state.worktree_autoname();
     let next_worktrees = state.worktree_reconcile_tick(now);
@@ -1164,6 +1178,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_notify,
         next_lifecycle,
         next_connection,
+        next_parked,
         next_qr,
     ];
     for due in waits.into_iter().flatten() {

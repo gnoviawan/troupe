@@ -688,6 +688,7 @@ impl State {
     }
 
     fn finish_host_removal(&mut self, host_id: &str) {
+        self.drop_parked(host_id);
         self.host_switcher.removing = false;
         self.host_switcher.remove_error = None;
         self.host_switcher.pending_remove = None;
@@ -791,6 +792,8 @@ impl State {
                     host_local: None,
                     device,
                 };
+                // A new link for this host replaces any parked one.
+                self.drop_parked(&target_host_id);
                 crate::reload_for_host(self, wake, target_host_id, false, Some(config));
             }
         }
