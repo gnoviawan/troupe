@@ -9,15 +9,15 @@ fn with_terminal(output: &[u8]) -> State {
     let mut s = State::default();
     let mut term = Term::new(20, 5);
     term.advance(output);
-    s.terms.views.insert("pty-1".into(), TermView::new(Arc::new(Mutex::new(term))));
-    s.terms.focused = Some("pty-1".into());
+    s.session.terms.views.insert("pty-1".into(), TermView::new(Arc::new(Mutex::new(term))));
+    s.session.terms.focused = Some("pty-1".into());
     s
 }
 
 #[test]
 fn the_focused_cursor_blinks_every_600_ms_from_the_last_input() {
     let mut s = with_terminal(b"$ ");
-    s.terms.blink_from = 10.0;
+    s.session.terms.blink_from = 10.0;
     s.now = 10.3;
     assert!(s.cursor_shown("pty-1", true));
     assert_eq!(s.next_blink(), Some(10.6));
@@ -37,13 +37,13 @@ fn a_program_that_asks_for_the_mouse_gets_drags_and_steady_cursors_do_not_wake()
     assert_eq!(s.next_blink(), None, "DECSCUSR 2 asked for a steady block");
     let plain = with_terminal(b"$ ");
     assert!(!plain.terminal_wants_mouse("pty-1"));
-    s.terms.views.get_mut("pty-1").unwrap().cells.lock().unwrap().advance(b"\x1b[?1000l");
+    s.session.terms.views.get_mut("pty-1").unwrap().cells.lock().unwrap().advance(b"\x1b[?1000l");
     assert!(!s.terminal_wants_mouse("pty-1"));
 }
 
 /// The `data` of every write sent to the PTY.
 fn writes(s: &State) -> Vec<String> {
-    s.terms
+    s.session.terms
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -58,9 +58,9 @@ fn writes(s: &State) -> Vec<String> {
 /// `with_terminal` with a live session, so writes go out.
 fn live(output: &[u8]) -> State {
     let mut s = with_terminal(output);
-    s.terms.sessions.spawn(9, "p", None);
+    s.session.terms.sessions.spawn(9, "p", None);
     let spawned = model::terminal::Spawned { id: "pty-1".into(), shell: "sh".into(), cwd: "/".into(), pid: 1, cols: 20, rows: 5, claim: "c".into() };
-    s.terms.sessions.spawned(9, spawned);
+    s.session.terms.sessions.spawned(9, spawned);
     s
 }
 
@@ -72,13 +72,13 @@ fn wheel(dy: f32, x: f32) -> rune::WheelEvent {
 fn the_wheel_goes_to_the_program_once_per_event() {
     let mut s = live(b"$ ");
     assert!(!s.terminal_wheel_input("pty-1", 3, &wheel(60.0, 10.0)), "the normal screen scrolls its history");
-    s.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1049h");
+    s.session.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1049h");
     assert!(s.terminal_wheel_input("pty-1", -5, &wheel(-100.0, 10.0)), "less and vim hear arrow keys");
     assert!(s.terminal_wheel_input("pty-1", 0, &wheel(-2.0, 10.0)), "a part line still belongs to the program");
     assert_eq!(writes(&s), ["\x1b[B"], "one arrow for the whole event");
-    s.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1000h\x1b[?1006h");
+    s.session.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1000h\x1b[?1006h");
     // Mid first cell, whatever the mono face's advance is.
-    let mid = s.terms.metrics().cell_w / 2.0;
+    let mid = s.session.terms.metrics().cell_w / 2.0;
     assert!(s.terminal_wheel_input("pty-1", 4, &wheel(80.0, mid)));
     assert_eq!(writes(&s)[1..], ["\x1b[<80;1;1M".to_owned()], "one wheel-up report with Ctrl, not four (cell {mid})");
 }
@@ -86,9 +86,9 @@ fn the_wheel_goes_to_the_program_once_per_event() {
 #[test]
 fn a_default_encoded_report_past_column_95_is_not_sent_and_moves_report_once_per_cell() {
     let mut s = live(b"\x1b[?1003h");
-    s.terms.views.insert("pty-1".into(), TermView::new(Arc::new(Mutex::new(Term::new(200, 5)))));
-    s.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1003h");
-    let m = s.terms.metrics();
+    s.session.terms.views.insert("pty-1".into(), TermView::new(Arc::new(Mutex::new(Term::new(200, 5)))));
+    s.session.terms.views["pty-1"].cells.lock().unwrap().advance(b"\x1b[?1003h");
+    let m = s.session.terms.metrics();
     let at = |col: f32| (col * m.cell_w + 1.0, 1.0);
     let none = rune::Mods::default();
     use troupe_term::mouse::{Action, Button};
@@ -138,7 +138,7 @@ fn an_image_pasted_while_the_command_editor_owns_input_sends_nothing() {
     };
     s.terminal_output(lifecycle("InitShell", None));
     s.terminal_output(lifecycle("PromptReady", Some(1)));
-    assert_eq!(s.terms.editor.sessions.read("pty-1").mode, model::terminal::session::Mode::Editor, "a trusted prompt mounts the editor");
+    assert_eq!(s.session.terms.editor.sessions.read("pty-1").mode, model::terminal::session::Mode::Editor, "a trusted prompt mounts the editor");
     s.terminal_paste_content("pty-1", &png());
     assert!(writes(&s).is_empty(), "the editor owns input: no Ctrl+V");
 }

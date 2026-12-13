@@ -45,7 +45,7 @@ fn opening_the_strip_qr_asks_for_a_pairing_code() {
         s.toggle_strip_qr();
     });
     assert!(rt.state.strip_qr.open);
-    assert!(rt.state.sync.sent.iter().any(|command| matches!(
+    assert!(rt.state.session.sync.sent.iter().any(|command| matches!(
         command,
         Command::Call { kind, payload, ledgered, .. } if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "full-control"
     )));
@@ -70,7 +70,7 @@ fn a_web_strip_without_server_config_asks_for_view_only() {
         s.about.config = None;
         s.toggle_strip_qr();
     });
-    assert!(rt.state.sync.sent.iter().any(|command| matches!(
+    assert!(rt.state.session.sync.sent.iter().any(|command| matches!(
         command,
         Command::Call { kind, payload, ledgered, .. } if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
     )));
@@ -87,7 +87,7 @@ fn a_loopback_page_uses_the_configured_write_flag() {
         s.toggle_strip_qr();
     });
     assert!(
-        rt.state.sync.sent.iter().any(|command| matches!(
+        rt.state.session.sync.sent.iter().any(|command| matches!(
             command,
             Command::Call { kind, payload, ledgered, .. }
                 if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
@@ -103,7 +103,7 @@ fn a_loopback_page_uses_the_configured_write_flag() {
         s.about.config = Some(writes_config(true));
         s.toggle_strip_qr();
     });
-    assert!(rt.state.sync.sent.iter().any(|command| matches!(
+    assert!(rt.state.session.sync.sent.iter().any(|command| matches!(
         command,
         Command::Call { kind, payload, ledgered, .. } if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "full-control"
     )));
@@ -178,7 +178,7 @@ fn a_full_control_reply_is_dropped_when_only_view_only_is_allowed() {
         s.about.config = Some(writes_config(false));
         s.strip_pairing_replied(1, Ok(Some(code_body())));
         assert_ne!(s.strip_qr.face(), Face::Ready);
-        assert!(s.sync.sent.iter().any(|command| matches!(
+        assert!(s.session.sync.sent.iter().any(|command| matches!(
             command,
             Command::Call { kind, payload, ledgered, .. }
                 if *ledgered && *kind == WsRequestType::PairingCreate && payload["access"] == "view-only"
@@ -245,7 +245,7 @@ fn an_open_checking_panel_resumes_when_policy_is_known() {
         s.first_run.remote_policy = None;
         s.toggle_strip_qr();
         assert_eq!(s.strip_qr.face(), Face::Checking);
-        assert!(!s.sync.sent.iter().any(|command| matches!(
+        assert!(!s.session.sync.sent.iter().any(|command| matches!(
             command,
             Command::Call { kind, .. } if *kind == WsRequestType::PairingCreate
         )));
@@ -254,7 +254,7 @@ fn an_open_checking_panel_resumes_when_policy_is_known() {
         s.about.config = Some(writes_config(true));
         let (changed, _) = s.strip_qr_tick();
         assert!(changed);
-        assert!(s.sync.sent.iter().any(|command| matches!(
+        assert!(s.session.sync.sent.iter().any(|command| matches!(
             command,
             Command::Call { kind, .. } if *kind == WsRequestType::PairingCreate
         )));

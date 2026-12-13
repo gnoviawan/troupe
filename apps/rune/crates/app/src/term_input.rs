@@ -27,7 +27,7 @@ impl State {
     /// A move to the cell the last report named is not reported again, as xterm.js drops
     /// equal events.
     fn mouse_report(&mut self, id: &str, button: Button, action: Action, at: (f32, f32), mods: rune::Mods) -> Option<String> {
-        let m = self.terms.metrics();
+        let m = self.session.terms.metrics();
         let view = self.session.terms.views.get(id)?;
         let term = view.cells.lock().ok()?;
         if term.modes().mouse == MouseProtocol::None {
@@ -46,7 +46,7 @@ impl State {
     /// Whether terminal `id`'s program takes pointer events: then a drag reports instead of
     /// selecting.
     pub(crate) fn terminal_wants_mouse(&self, id: &str) -> bool {
-        let Some(view) = self.terms.views.get(id) else { return false };
+        let Some(view) = self.session.terms.views.get(id) else { return false };
         view.cells.lock().is_ok_and(|t| t.modes().mouse != MouseProtocol::None)
     }
 
@@ -65,7 +65,7 @@ impl State {
 
     /// The pointer moved with no button held: programs in any-event mode hear it.
     pub(crate) fn terminal_mouse_motion(&mut self, id: &str, x: f32, y: f32) {
-        let any = self.terms.views.get(id).and_then(|v| v.cells.lock().ok().map(|t| t.modes().mouse == MouseProtocol::Any));
+        let any = self.session.terms.views.get(id).and_then(|v| v.cells.lock().ok().map(|t| t.modes().mouse == MouseProtocol::Any));
         if any == Some(true)
             && let Some(bytes) = self.mouse_report(id, Button::None, Action::Move, (x, y), rune::Mods::default())
         {
@@ -78,7 +78,7 @@ impl State {
     /// per event while the program takes the wheel (none when it cannot be encoded), else one
     /// arrow key per event on the alternate screen. False leaves the scrollback to scroll.
     pub(crate) fn terminal_wheel_input(&mut self, id: &str, lines: i32, e: &rune::WheelEvent) -> bool {
-        let Some(view) = self.terms.views.get(id) else { return false };
+        let Some(view) = self.session.terms.views.get(id) else { return false };
         let Ok(term) = view.cells.lock() else { return false };
         let (wheel, alt, app) = (wants_wheel(term.modes()), term.alt_screen(), term.modes().application_cursor_keys);
         drop(term);
@@ -119,7 +119,7 @@ impl State {
     pub(crate) fn terminal_paste_content(&mut self, id: &str, content: &ClipboardContent) {
         if content.image().is_some() {
             log::info!("[term] image paste sent as Ctrl+V");
-            self.terms.blink_from = self.now;
+            self.session.terms.blink_from = self.now;
             self.terminal_write(id, IMAGE_PASTE);
             return;
         }
@@ -132,7 +132,7 @@ impl State {
         if text.is_empty() {
             return;
         }
-        if self.terms.editor.lines.contains_key(id) {
+        if self.session.terms.editor.lines.contains_key(id) {
             self.command_paste(id, text);
             return;
         }
@@ -140,47 +140,47 @@ impl State {
             log::warn!("[term] paste of {} bytes refused; the most is {MAX_PASTE}", text.len());
             return;
         }
-        let Some(view) = self.terms.views.get_mut(id) else { return };
+        let Some(view) = self.session.terms.views.get_mut(id) else { return };
         let Ok(term) = view.cells.lock() else { return };
         let data = paste(term.modes(), text);
         drop(term);
         view.scrolled = 0;
         view.selection = None;
         log::info!("[term] paste of {} bytes into {id}", text.len());
-        self.terms.blink_from = self.now;
+        self.session.terms.blink_from = self.now;
         self.terminal_write(id, &data);
     }
 
     /// Whether terminal `id`'s cursor shows now: a blinking cursor is off for every other
     /// 600 ms since the last input or output, and only the focused terminal blinks.
     pub(crate) fn cursor_shown(&self, id: &str, blinks: bool) -> bool {
-        if !blinks || self.terms.focused.as_deref() != Some(id) {
+        if !blinks || self.session.terms.focused.as_deref() != Some(id) {
             return true;
         }
-        (((self.now - self.terms.blink_from).max(0.0) / BLINK) as u64).is_multiple_of(2)
+        (((self.now - self.session.terms.blink_from).max(0.0) / BLINK) as u64).is_multiple_of(2)
     }
 
     /// Whether the focused cursor turned on or off since the last call: the frame redraws.
     pub(crate) fn blink_flipped(&mut self) -> bool {
-        let shown = self.terms.focused.clone().and_then(|id| {
-            let blinks = self.terms.views.get(&id)?.cells.lock().ok()?.cursor().blink.unwrap_or(true);
+        let shown = self.session.terms.focused.clone().and_then(|id| {
+            let blinks = self.session.terms.views.get(&id)?.cells.lock().ok()?.cursor().blink.unwrap_or(true);
             Some(self.cursor_shown(&id, blinks))
         });
-        let flipped = shown != self.terms.blink_shown;
-        self.terms.blink_shown = shown;
+        let flipped = shown != self.session.terms.blink_shown;
+        self.session.terms.blink_shown = shown;
         flipped
     }
 
     /// When the focused terminal's cursor next turns on or off, if it blinks.
     pub(crate) fn next_blink(&self) -> Option<f64> {
-        let id = self.terms.focused.as_deref()?;
-        let view = self.terms.views.get(id)?;
+        let id = self.session.terms.focused.as_deref()?;
+        let view = self.session.terms.views.get(id)?;
         let blinks = view.cells.lock().ok()?.cursor().blink.unwrap_or(true);
         if !blinks {
             return None;
         }
-        let since = (self.now - self.terms.blink_from).max(0.0);
-        Some(self.terms.blink_from + ((since / BLINK).floor() + 1.0) * BLINK)
+        let since = (self.now - self.session.terms.blink_from).max(0.0);
+        Some(self.session.terms.blink_from + ((since / BLINK).floor() + 1.0) * BLINK)
     }
 }
 

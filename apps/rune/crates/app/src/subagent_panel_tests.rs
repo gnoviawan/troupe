@@ -22,7 +22,7 @@ fn chat() -> Runtime<State> {
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -83,7 +83,7 @@ fn key(rt: &mut Runtime<State>, key: Key) {
 }
 
 fn panel_open(rt: &Runtime<State>) -> Option<String> {
-    rt.state.chat.reader.subagent_panel("chat-1").map(str::to_owned)
+    rt.state.session.chat.reader.subagent_panel("chat-1").map(str::to_owned)
 }
 
 fn working_first() -> Runtime<State> {
@@ -215,7 +215,7 @@ fn a_nested_subagent_opens_over_its_parent_and_back_returns() {
     assert!(present(&rt, &format!("subagent-row-{nested}")), "the nested subagent shows as a row in its parent's work");
     tap(&mut rt, &format!("subagent-row-{nested}"));
     assert!(present(&rt, &format!("subagent-panel-{nested}")), "its panel opens over the parent's");
-    assert_eq!(rt.state.chat.reader.subagent_stack("chat-1"), [FIRST]);
+    assert_eq!(rt.state.session.chat.reader.subagent_stack("chat-1"), [FIRST]);
     tap(&mut rt, "subagent-back-chat-1");
     assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "Back returns to the parent");
     tap(&mut rt, "subagent-back-chat-1");
@@ -246,7 +246,7 @@ fn a_nested_subagent_opened_from_the_pill_shows() {
     let nested = "termul-subagent:child-nested";
     step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 25));
     rt.update_if(|s, _| {
-        s.chat.reader.open_subagent("chat-1", nested, &[FIRST.to_owned(), nested.to_owned()]);
+        s.session.chat.reader.open_subagent("chat-1", nested, &[FIRST.to_owned(), nested.to_owned()]);
         true
     });
     rt.frame(0.1);
@@ -261,7 +261,7 @@ fn a_sibling_the_chat_no_longer_holds_is_skipped() {
     tap(&mut rt, &format!("subagent-row-{SECOND}"));
     assert!(has_text(&rt, "Subagent of this chat · 2 of 2"));
     rt.update_if(|s, _| {
-        let calls = s.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
+        let calls = s.session.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
         calls.retain(|c| c.get("toolCallId").and_then(Value::as_str) != Some(FIRST));
         true
     });
@@ -278,11 +278,11 @@ fn a_nested_subagent_whose_ancestors_were_trimmed_still_shows() {
     let nested = "termul-subagent:child-nested";
     step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": "mid" }), 25));
     rt.update_if(|s, _| {
-        let calls = s.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
+        let calls = s.session.chat.acp.tool_calls.get_mut("chat-1").expect("calls");
         calls.retain(|c| c.get("toolCallId").and_then(Value::as_str) != Some(FIRST));
         let mid = json!({ "toolCallId": "mid", "title": "Read", "status": "completed", "parentToolCallId": FIRST });
         calls.insert(0, serde_json::from_value(mid).expect("a call"));
-        s.chat.reader.open_subagent("chat-1", nested, &[nested.to_owned()]);
+        s.session.chat.reader.open_subagent("chat-1", nested, &[nested.to_owned()]);
         true
     });
     rt.frame(0.1);
@@ -323,16 +323,16 @@ fn a_prompt_expanded_in_one_chat_stays_collapsed_in_another() {
 #[test]
 fn escape_closes_the_panel_of_the_chat_on_screen() {
     let mut s = crate::tests::loaded();
-    s.chat.reader.open_subagent("chat-1", "a", &[]);
-    s.chat.reader.open_subagent("chat-q", "b", &[]);
+    s.session.chat.reader.open_subagent("chat-1", "a", &[]);
+    s.session.chat.reader.open_subagent("chat-q", "b", &[]);
     s.new_chat.quick = Some(crate::new_chat::QuickView::Chat("chat-q".into()));
     let escape = KeyEvent { key: Key::Escape, mods: Mods::default() };
     assert!(s.subagent_key(&escape, None));
-    assert_eq!(s.chat.reader.subagent_panel("chat-q"), None, "the quick chat's panel closes");
-    assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"), "the hidden workspace chat's stays");
+    assert_eq!(s.session.chat.reader.subagent_panel("chat-q"), None, "the quick chat's panel closes");
+    assert_eq!(s.session.chat.reader.subagent_panel("chat-1"), Some("a"), "the hidden workspace chat's stays");
     s.new_chat.quick = Some(crate::new_chat::QuickView::Launcher);
     assert!(!s.subagent_key(&escape, None), "the quick launcher hides the workspace too");
-    assert_eq!(s.chat.reader.subagent_panel("chat-1"), Some("a"));
+    assert_eq!(s.session.chat.reader.subagent_panel("chat-1"), Some("a"));
 }
 
 /// On the phone the panel joins the back stack, so system Back (the browser's back button
@@ -344,17 +344,17 @@ fn back_closes_the_phone_panel() {
         s.apply(Output::Reply { call: 8, result: Ok(None) });
         s.apply(Output::Reply { call: 9, result: Ok(None) });
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-        s.chat.motion.observe_phone(phone);
-        s.chat.reader.open_subagent("chat-1", "a", &[]);
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.chat.motion.observe_phone(phone);
+        s.session.chat.reader.open_subagent("chat-1", "a", &[]);
         s.sync_subagent_sheet();
         assert_eq!(s.overlays.is_open(crate::subagent_panel_view::SUBAGENT_SHEET), phone, "on the back stack only on the phone ({phone})");
         if phone {
             assert!(s.close_top(), "Back pops the top overlay");
-            assert_eq!(s.chat.reader.subagent_panel("chat-1"), None, "and the panel closes");
-            s.chat.reader.open_subagent("chat-1", "a", &[]);
+            assert_eq!(s.session.chat.reader.subagent_panel("chat-1"), None, "and the panel closes");
+            s.session.chat.reader.open_subagent("chat-1", "a", &[]);
             s.sync_subagent_sheet();
-            s.chat.reader.close_subagent("chat-1");
+            s.session.chat.reader.close_subagent("chat-1");
             s.sync_subagent_sheet();
             assert!(!s.overlays.is_open(crate::subagent_panel_view::SUBAGENT_SHEET), "closed by its own button: off the stack");
         }
@@ -372,7 +372,7 @@ fn a_prompt_that_wraps_past_three_lines_clamps() {
     tap(&mut rt, &format!("subagent-row-{FIRST}"));
     rt.frame(0.4);
     rt.frame(0.5);
-    assert!(rt.state.chat.reader.subagent_prompt_width().is_some(), "the panel reported its width");
+    assert!(rt.state.session.chat.reader.subagent_prompt_width().is_some(), "the panel reported its width");
     assert!(has_text(&rt, "Show full prompt"), "the wrapped prompt clamps: {:?}", texts(&rt));
 }
 

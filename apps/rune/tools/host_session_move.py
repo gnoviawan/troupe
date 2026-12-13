@@ -15,6 +15,7 @@ every `HostSession` field, in at most N files (sorted by path), so the explicit
 paths land in PRs of reviewable size.
 
     python apps/rune/tools/host_session_move.py fix [cargo check args]
+    python apps/rune/tools/host_session_move.py fix --raw [exact cargo check args]
 
 then lets `cargo check` finish: `.session.` on a receiver that is not `State`
 is undone, and a field reached through another name gains `session.`.
@@ -120,7 +121,7 @@ def rewrite(max_files):
     print(f"rewrote accesses in {len(touched)} files")
 
 
-STATE_TYPE = re.compile(r"no field `(\w+)` on type `&?(mut )?(crate::)?State`")
+STATE_TYPE = re.compile(r"no field `(\w+)` on type `&?('\w+ )?(mut )?(crate::)?State`")
 NOT_STATE = re.compile(r"no field `session` on type")
 BORROW = {"E0499", "E0502", "E0503", "E0505", "E0506"}
 
@@ -144,7 +145,10 @@ def diagnostics(extra):
     import json
     import subprocess
 
-    cmd = ["cargo", "check", "--workspace", "--tests", "--message-format=json", *extra]
+    if extra[:1] == ["--raw"]:
+        cmd = ["cargo", "check", "--message-format=json", *extra[1:]]
+    else:
+        cmd = ["cargo", "check", "--workspace", "--tests", "--message-format=json", *extra]
     run = subprocess.run(cmd, cwd=RUNE, capture_output=True, text=True, encoding="utf-8")
     seen = False
     for line in run.stdout.splitlines():

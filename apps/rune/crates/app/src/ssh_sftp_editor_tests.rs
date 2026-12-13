@@ -11,7 +11,7 @@ use crate::ssh::{Explorer, FILE_EDITOR, UNSAVED_FILE};
 use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
 
 fn sent(s: &State, kind: WsRequestType) -> Vec<(u64, Value)> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
