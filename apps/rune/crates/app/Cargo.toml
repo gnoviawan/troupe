@@ -12,7 +12,7 @@ url = "2"
 troupe-editor = { path = "../editor" }
 troupe-flow = { path = "../flow" }
 model = { path = "../model" }
-rune = { workspace = true, features = ["tooling"] }
+rune = { workspace = true }
 rune-kit = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
@@ -25,6 +25,9 @@ base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Rune's headless flags (`--snap`, `--tree`, ...) for troupe-rune. The browser has no command
+# line, so the web bundle leaves them out.
+rune = { workspace = true, features = ["tooling"] }
 dirs = "6"
 troupe-canvas = { path = "../canvas" }
 # The local time zone for the phone Recents times (`clock`: the system zone, nothing else).
