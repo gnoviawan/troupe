@@ -27,16 +27,23 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 return super::subagent_update::event(ctx.t, s, &m.id, &update, &message_text(m), ctx.lenses);
             }
             scan_message(ctx, m);
-            user(ctx, s, &m.id, &message_text(m), &m.blocks, last)
+            let inputs = ("user", stamp(ctx, s, *i), last, Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
             let streaming = m.streaming && last;
             let retry = (ctx.lenses.can_retry)(s, &ctx.session);
-            let words = message_text(m);
-            // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
-            let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-            reply(ctx, s, m, &words, &copy, streaming, *tail && !m.streaming, last, retry)
+            let tail = *tail && !m.streaming;
+            // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
+            let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
+            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || {
+                let words = message_text(m);
+                // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
+                let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
+                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry)
+            })
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
@@ -56,6 +63,46 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     }
     let ink = super::user_chips::note_hue(ctx.t, color);
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
+}
+
+/// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).
+fn stamp<S>(ctx: &Ctx<S>, s: &S, index: usize) -> u64 {
+    let state = (ctx.lenses.acp)(s);
+    ctx.messages(s).get(index).map_or(0, |m| super::cache::message_stamp(state, &ctx.session, index, m))
+}
+
+/// What a message row reads besides its message and hooks: the theme, the phone shell, and
+/// select-text mode with what its Save to Notes reads.
+#[derive(Hash)]
+struct Shown {
+    tokens: usize,
+    phone: bool,
+    still: bool,
+    selecting: bool,
+    /// Select mode's Save to Notes, and whether it has a selection to save.
+    save: Option<bool>,
+}
+
+impl Shown {
+    fn of<S>(ctx: &Ctx<S>, s: &S, id: &str) -> Shown {
+        let selecting = (ctx.lenses.reader)(s).selecting() == Some(id);
+        let save = (ctx.phone && selecting && (ctx.lenses.keeps_notes)(s, &ctx.session)).then(|| (ctx.lenses.has_selection)(s, &ctx.session));
+        Shown {
+            tokens: markdown::probe::tokens_id(ctx.t),
+            phone: ctx.phone,
+            still: crate::base::shimmer_text::reduced_motion(),
+            selecting,
+            save,
+        }
+    }
+}
+
+/// A message row's body, built again only when `inputs` or a hook answer it showed changes.
+/// Handlers inside capture the session, the message id and text the inputs cover, never the
+/// row's place.
+fn cached_row<S>(ctx: &Ctx<S>, key: &str, inputs: impl std::hash::Hash, build: impl FnOnce() -> El) -> El {
+    let id = format!("chat-row-{}-{key}", ctx.session);
+    markdown::probe::cached(id.clone(), id, inputs, &ctx.hooks, build)
 }
 
 /// `formatTurnDuration`.
@@ -214,7 +261,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 #[allow(clippy::too_many_arguments)]
 fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
-    let prose = markdown::prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
+    let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks) {
         content = content.child(media);
@@ -508,23 +555,26 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
 /// The id `useEnterTracker` knows a turn item by: a message's or tool call's id, a thought
 /// run's first message's id. None for an agent switch, or an index no longer in the session.
 pub(super) fn enter_id<S: 'static>(ctx: &Ctx<S>, s: &S, item: &Item) -> Option<String> {
+    item_id(ctx.messages(s), ctx.tools(s), item)
+}
+
+fn item_id(messages: &[model::acp::types::ChatMessage], tools: &[model::acp::types::Object], item: &Item) -> Option<String> {
     match item {
-        Item::Message(i) => ctx.messages(s).get(*i).map(|m| m.id.clone()),
-        Item::Thoughts(run) => run.first().and_then(|i| ctx.messages(s).get(*i)).map(|m| m.id.clone()),
-        Item::Tool(i) => ctx.tools(s).get(*i).map(|t| tool_id(t).to_owned()),
+        Item::Message(i) => messages.get(*i).map(|m| m.id.clone()),
+        Item::Thoughts(run) => run.first().and_then(|i| messages.get(*i)).map(|m| m.id.clone()),
+        Item::Tool(i) => tools.get(*i).map(|t| tool_id(t).to_owned()),
         Item::Switch(_) => None,
     }
 }
 
-/// The transcript's timeline ids in order, for `Reader::track_enter`: each row's message, or
+/// The timeline ids of `rows` in order, for `Reader::track_enter`: each row's message, or
 /// each item of its turn.
-pub(super) fn enter_ids<S: 'static>(ctx: &Ctx<S>, s: &S) -> Vec<String> {
-    let messages = ctx.messages(s);
+pub(super) fn enter_ids_of(rows: &[Row], messages: &[model::acp::types::ChatMessage], tools: &[model::acp::types::Object]) -> Vec<String> {
     let mut out = Vec::new();
-    for row in &ctx.rows {
+    for row in rows {
         match &row.kind {
             RowKind::User(i) | RowKind::Reply { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
-            RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| enter_id(ctx, s, item))),
+            RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| item_id(messages, tools, item))),
             RowKind::Switch(_) | RowKind::Worktree => {}
         }
     }

@@ -114,8 +114,10 @@ impl State {
         {
             self.trim_live_window(session_id, fx);
         }
-        if let Some(calls) = self.tool_calls.get_mut(session_id)
-            && calls.len() > MAX_LIVE_TOOL_CALLS
+        // Measured before borrowing mutably: a mutable borrow moves the revision the
+        // transcript view caches its rows by.
+        if self.tool_calls.get(session_id).is_some_and(|calls| calls.len() > MAX_LIVE_TOOL_CALLS)
+            && let Some(calls) = self.tool_calls.get_mut(session_id)
         {
             trim_live_tool_calls(calls);
         }

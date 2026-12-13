@@ -15,6 +15,7 @@ pub mod audio;
 pub mod page;
 pub mod playable;
 pub mod background;
+mod cache;
 pub mod changes;
 pub mod comu_consent;
 pub mod consent;
@@ -67,6 +68,8 @@ mod plan_motion_tests;
 mod plan_tests;
 #[cfg(test)]
 mod older_status_tests;
+#[cfg(test)]
+mod row_cache_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
@@ -631,7 +634,7 @@ impl<S> Copy for Lenses<S> {}
 pub(crate) struct Ctx<S> {
     pub t: &'static Tokens,
     pub session: String,
-    pub rows: Vec<Row>,
+    pub rows: Rc<Vec<Row>>,
     pub lenses: Lenses<S>,
     pub hooks: Hooks<S>,
     /// The phone shell: message actions come from a long press and a sheet.
@@ -727,23 +730,36 @@ pub fn transcript_on<S: 'static>(
     let tools = acp_state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
-    let mut rows = rows(messages, tools, switches, active);
-    if (lenses.worktree_card)(state, t, session_id).is_some() {
-        // `AgentChatPanel`: right after the first user message, else first.
-        let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);
-        rows.insert(at, Row { key: format!("worktree:{session_id}"), kind: RowKind::Worktree });
-    }
-    if rows.is_empty() {
+    let worktree = (lenses.worktree_card)(state, t, session_id).is_some();
+    let listed = cache::listed(
+        acp_state,
+        session_id,
+        active,
+        worktree,
+        || {
+            let mut rows = rows(messages, tools, switches, active);
+            if worktree {
+                // `AgentChatPanel`: right after the first user message, else first.
+                let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);
+                rows.insert(at, Row { key: format!("worktree:{session_id}"), kind: RowKind::Worktree });
+            }
+            rows
+        },
+        |rows| rows::enter_ids_of(rows, messages, tools),
+    );
+    if listed.rows.is_empty() {
         return empty(t, state, session_id, lenses);
     }
-    let count = rows.len();
+    let count = listed.rows.len();
     let away = (lenses.reader)(state).is_away(session_id);
     let new = (lenses.reader)(state).new_rows(session_id, count);
     let step = lenses.step;
     let marks = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
-    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows, lenses, hooks, phone, marks });
+    // Cached rows ask the hooks through this recorder, so a row knows what it showed.
+    let hooks = crate::markdown::probe::recording(&hooks);
+    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
-    (lenses.reader)(state).track_enter(session_id, &rows::enter_ids(&ctx, state));
+    (lenses.reader)(state).track_enter(session_id, &listed.enter);
     let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());
     let sources = std::rc::Rc::new(message_sources(messages));
     let selecting = session_id.to_owned();
@@ -765,6 +781,8 @@ pub fn transcript_on<S: 'static>(
         .max_w(COLUMN_MAX_W)
         .self_center()
         .growth(GrowthSpec::default())
+        // The keys change only with the row list, so layout reads them only then.
+        .virtual_rows_version(listed.version)
         .virtual_rows(
             count,
             120.0,
