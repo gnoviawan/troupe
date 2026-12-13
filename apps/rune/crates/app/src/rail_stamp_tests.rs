@@ -58,6 +58,15 @@ fn back(rt: &mut Runtime<State>) {
     rt.frame(0.032);
 }
 
+/// The chat menu's item labelled `label`.
+fn menu_item(rt: &Runtime<State>, label: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item")))
+        .find(|e| e.label.as_deref() == Some(label) || e.text.as_deref() == Some(label))
+        .and_then(|e| e.key)
+}
+
 fn key(rt: &mut Runtime<State>, key: Key) {
     rt.key(KeyEvent { key, mods: Mods::default() });
     rt.frame(0.016);
@@ -97,11 +106,17 @@ fn a_menu_a_rename_and_a_theme_preview_show_on_the_cached_rail() {
     assert!(rt.state.overlays.is_open(crate::rail::CHAT_MENU));
     back(&mut rt);
     assert!(!rt.state.overlays.is_open(crate::rail::CHAT_MENU));
-    rt.update(|s, tx| s.start_chat_rename("chat-1", "Chat 1", tx));
-    rt.frame(0.016);
+    secondary(&mut rt, "rail-chat-chat-1");
+    let rename = menu_item(&rt, "Rename").expect("a project chat's menu offers Rename");
+    tap(&mut rt, &rename);
     assert!(present(&rt, crate::rail_forms::RENAME_FIELD));
+    assert!(!present(&rt, "rail-chat-chat-1"), "the field takes the row's place");
+    for c in "Nope".chars() {
+        rt.key(KeyEvent { key: Key::Text(c.to_string()), mods: Mods::default() });
+        rt.frame(0.016);
+    }
     key(&mut rt, Key::Escape);
-    assert!(!present(&rt, crate::rail_forms::RENAME_FIELD));
+    assert!(rt.state.rail.rename.is_none());
     assert_eq!(label(&rt, "rail-chat-chat-1").as_deref(), Some("Chat 1"), "the row is back");
     tap(&mut rt, "rail-color-themes");
     // The picker is already open, so this commit changes only the theme the rail paints in.
