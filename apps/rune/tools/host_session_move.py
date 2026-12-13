@@ -17,6 +17,9 @@ paths land in PRs of reviewable size.
     python apps/rune/tools/host_session_move.py fix [cargo check args]
     python apps/rune/tools/host_session_move.py fix --raw [exact cargo check args]
 
+(`fix` always reads JSON diagnostics, so any `--message-format` it is given is
+dropped.)
+
 then lets `cargo check` finish: `.session.` on a receiver that is not `State`
 is undone, and a field reached through another name gains `session.`.
 Every step is a no-op when rerun.
@@ -145,10 +148,21 @@ def diagnostics(extra):
     import json
     import subprocess
 
-    if extra[:1] == ["--raw"]:
-        cmd = ["cargo", "check", "--message-format=json", *extra[1:]]
-    else:
-        cmd = ["cargo", "check", "--workspace", "--tests", "--message-format=json", *extra]
+    raw = extra[:1] == ["--raw"]
+    args = extra[1:] if raw else extra
+    # The JSON format is always set here, so a format the caller passes is dropped
+    # rather than handed to cargo twice.
+    kept = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg == "--message-format":
+            skip = True
+        elif not arg.startswith("--message-format="):
+            kept.append(arg)
+    base = ["cargo", "check"] if raw else ["cargo", "check", "--workspace", "--tests"]
+    cmd = [*base, "--message-format=json", *kept]
     run = subprocess.run(cmd, cwd=RUNE, capture_output=True, text=True, encoding="utf-8")
     seen = False
     for line in run.stdout.splitlines():
@@ -167,6 +181,7 @@ def fix(extra):
     """Let the compiler finish the move: `.session.` on a non-State receiver is
     undone, a moved field reached through another name gains `session.`, and
     the lines of a borrow conflict the `Deref` causes get explicit paths."""
+    fields = set(session_fields())
     while True:
         edits = {}
         borrows = {}
@@ -185,7 +200,7 @@ def fix(extra):
                     lines.update(range(sp["line_start"], sp["line_end"] + 1))
             elif NOT_STATE.search(m["message"]):
                 edits.setdefault(path, set()).add(("drop", span["byte_start"]))
-            elif STATE_TYPE.search(m["message"]):
+            elif (hit := STATE_TYPE.search(m["message"])) and hit.group(1) in fields:
                 edits.setdefault(path, set()).add(("add", span["byte_start"]))
         if borrows:
             done = sum(explicit_on_lines(path, lines) for path, lines in borrows.items())
