@@ -135,3 +135,51 @@ fn switching_to_a_parked_host_shows_it_without_a_new_link() {
     assert!(s.session.host.is_none(), "a parked host keeps its own link; none is opened");
     assert_eq!(project_ids(&s.fleet.parked[LOCAL_HOST_ID]), local_projects);
 }
+
+#[test]
+fn the_connect_account_follows_the_window_and_remote_access_status_stays_with_its_host() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.troupe_connect.model.connect_url = "https://connect.example".into();
+    s.troupe_connect.model.sign_in_generation = 3;
+    s.troupe_connect.model.error = Some("local status".into());
+    let mut b = fresh("host-b");
+    b.troupe_connect.model.error = Some("host-b status".into());
+
+    s.focus(b);
+
+    assert_eq!(s.troupe_connect.model.connect_url, "https://connect.example");
+    assert_eq!(s.troupe_connect.model.sign_in_generation, 3);
+    assert_eq!(s.troupe_connect.model.error.as_deref(), Some("host-b status"));
+    s.tick_parked(1.0);
+    assert_eq!(s.troupe_connect.model.error.as_deref(), Some("host-b status"));
+    assert_eq!(s.fleet.parked[LOCAL_HOST_ID].troupe_connect.model.error.as_deref(), Some("local status"));
+}
+
+#[test]
+fn a_parked_host_runs_the_turn_ends_its_pump_deferred() {
+    let mut s = shown(LOCAL_HOST_ID);
+    let mut b = fresh("host-b");
+    b.session.chat.deferred.push(model::acp::Event::TurnEnd(model::acp::turn::TurnEnd {
+        session_id: "chat-1".into(),
+        stop_reason: None,
+        turn_id: None,
+    }));
+    s.fleet.parked.insert("host-b".into(), Box::new(b));
+
+    s.tick_parked(1.0);
+
+    assert!(s.fleet.parked["host-b"].session.chat.deferred.is_empty());
+}
+
+#[test]
+fn removing_the_shown_host_drops_it_instead_of_parking_it() {
+    let mut s = shown("host-b");
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.is_desktop = true;
+    s.fleet.parked.insert(LOCAL_HOST_ID.into(), Box::new(fresh(LOCAL_HOST_ID)));
+
+    s.finish_host_removal("host-b");
+
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+    assert!(s.fleet.parked.is_empty(), "{:?}", s.fleet.parked.keys().collect::<Vec<_>>());
+}

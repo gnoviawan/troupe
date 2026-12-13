@@ -687,7 +687,7 @@ impl State {
         }
     }
 
-    fn finish_host_removal(&mut self, host_id: &str) {
+    pub(crate) fn finish_host_removal(&mut self, host_id: &str) {
         self.drop_parked(host_id);
         self.host_switcher.removing = false;
         self.host_switcher.remove_error = None;
@@ -717,6 +717,8 @@ impl State {
                     .unwrap_or_else(|| LOCAL_HOST_ID.to_owned())
             };
             self.switch_host(&next_id);
+            // Switching away parked the removed host; it must not keep its links.
+            self.drop_parked(host_id);
         }
     }
 

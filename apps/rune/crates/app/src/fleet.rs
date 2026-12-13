@@ -15,13 +15,14 @@ pub(crate) struct Fleet {
 
 impl State {
     /// Trades the fields that belong to the window rather than to a computer:
-    /// the saved computers, the offline chat cache, the Troupe Connect account,
-    /// device keys and the updater. One fresh copy travels with whichever
-    /// `State` runs, so a parked computer never writes back a stale one.
+    /// the saved computers, the offline chat cache, device keys and the updater.
+    /// One fresh copy travels with whichever `State` runs, so a parked computer
+    /// never writes back a stale one. `troupe_connect` is not traded: besides the
+    /// account it holds this computer's Remote access status, forms and writes.
+    /// Only its account follows the window, in `focus`.
     pub(crate) fn trade_window(&mut self, other: &mut State) {
         std::mem::swap(&mut self.remote_hosts, &mut other.remote_hosts);
         std::mem::swap(&mut self.offline_chats, &mut other.offline_chats);
-        std::mem::swap(&mut self.troupe_connect, &mut other.troupe_connect);
         std::mem::swap(&mut self.device_security, &mut other.device_security);
         std::mem::swap(&mut self.updater, &mut other.updater);
         std::mem::swap(&mut self.whats_new, &mut other.whats_new);
@@ -33,6 +34,7 @@ impl State {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn focus(&mut self, mut incoming: State) {
         self.trade_window(&mut incoming);
+        incoming.carry_connect_account(self);
         incoming.fleet = std::mem::take(&mut self.fleet);
         let outgoing = std::mem::replace(self, incoming);
         let id = outgoing.host_switcher.active_host_id.clone();
@@ -41,6 +43,20 @@ impl State {
         if !id.is_empty() && id != self.host_switcher.active_host_id {
             self.fleet.parked.insert(id, Box::new(outgoing));
         }
+    }
+
+    /// Takes the Troupe Connect account (sign-in, plan, server) from the state
+    /// shown until now: one account serves the window, while each computer keeps
+    /// its own Remote access status and forms.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn carry_connect_account(&mut self, from: &State) {
+        let (to, from) = (&mut self.troupe_connect.model, &from.troupe_connect.model);
+        to.initialized = from.initialized;
+        to.connect_url = from.connect_url.clone();
+        to.meta = from.meta.clone();
+        to.session = from.session.clone();
+        to.entitlement = from.entitlement.clone();
+        to.sign_in_generation = from.sign_in_generation;
     }
 
     /// Shows the parked computer `host_id`, if there is one.
@@ -88,6 +104,8 @@ impl State {
     fn background_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         self.now = now;
         let mut changed = self.pump(now);
+        // The turn ends this pump deferred, as `poll`'s `chat_tick` runs them.
+        changed |= self.flush_chat();
         changed |= self.pump_terminals(now);
         let (connection, next_connection) = self.connection_tick();
         let (retried, next_retry) = self.fire_retries(now);
