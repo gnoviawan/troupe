@@ -62,11 +62,11 @@ impl State {
 
     /// `GET /acp/factory-key`. One request answers every sign-in that is waiting.
     fn read_factory_key(&mut self, effect: Effect) {
-        let first = self.chat.factory_key.is_empty();
+        let first = self.session.chat.factory_key.is_empty();
         log::info!("[chat] reading whether the host stores a Factory key");
-        self.chat.factory_key.push(effect);
+        self.session.chat.factory_key.push(effect);
         if first {
-            if let Some(host) = &mut self.host {
+            if let Some(host) = &mut self.session.host {
                 host.fetch("/acp/factory-key".to_owned(), crate::host::Fetch::FactoryKey);
             }
         }
@@ -75,7 +75,7 @@ impl State {
     /// The Factory key status arrived. `None` when the host could not say.
     /// Every sign-in that was waiting gets the same answer.
     pub(crate) fn factory_key_fetched(&mut self, result: Result<Value, client::http::HttpError>) {
-        let waiting = std::mem::take(&mut self.chat.factory_key);
+        let waiting = std::mem::take(&mut self.session.chat.factory_key);
         if waiting.is_empty() {
             return;
         }
@@ -103,7 +103,7 @@ impl State {
     pub(crate) fn auth_methods_loaded(&mut self, data: Option<Value>, authoritative: bool) {
         let replace = authoritative && !self.auth_methods_held();
         if let Some(map) = data.and_then(|value| value.as_object().cloned()) {
-            let book = &mut self.chat.acp.book.remembered_auth_methods;
+            let book = &mut self.session.chat.acp.book.remembered_auth_methods;
             if replace {
                 book.clear();
             }
@@ -126,7 +126,7 @@ impl State {
         if !self.release_held_auth_methods() {
             return;
         }
-        let data = serde_json::to_value(&self.chat.acp.book.remembered_auth_methods).unwrap_or(Value::Null);
+        let data = serde_json::to_value(&self.session.chat.acp.book.remembered_auth_methods).unwrap_or(Value::Null);
         self.write_shared(Shared::AcpAuthMethods, data);
     }
 }

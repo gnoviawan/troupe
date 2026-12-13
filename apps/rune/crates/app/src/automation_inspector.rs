@@ -79,7 +79,7 @@ fn area(
 
 fn fields(s: &mut State) -> &mut crate::automation_fields::Fields {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")
@@ -174,7 +174,7 @@ fn choices<T: Copy + PartialEq + 'static>(
 }
 
 fn inspected_id(s: &State) -> String {
-    s.automations
+    s.session.automations
         .editor
         .as_ref()
         .and_then(|e| e.inspected.clone())
@@ -555,7 +555,7 @@ pub(crate) fn inspector(
             NodeSpec::McpTool {
                 server_id, tool, ..
             } => crate::automation_step_fields::tool_input_schema(
-                &s.chat.acp.mcp_tools,
+                &s.session.chat.acp.mcp_tools,
                 server_id,
                 tool,
             ),
@@ -643,7 +643,7 @@ pub(crate) fn inspector(
                 .key("automation-inspector-delete")
                 .on_press(|s: &mut State| {
                     let id = inspected_id(s);
-                    if let Some(editor) = s.automations.editor.as_mut() {
+                    if let Some(editor) = s.session.automations.editor.as_mut() {
                         editor.flow.selection = Some(Selection::Card(id));
                     }
                     s.automation_delete_selected();

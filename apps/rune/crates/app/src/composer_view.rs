@@ -11,11 +11,11 @@ use crate::composer::Host;
 
 /// The composer of `host`.
 pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El {
-    let draft = s.draft(host).unwrap_or(&s.composer.empty);
+    let draft = s.draft(host).unwrap_or(&s.session.composer.empty);
     if let Host::Chat(id) = host {
-        s.chat.restore.note_draft(id, s.resumable_stop(id) && draft.edit.text.is_empty() && draft.attachments.is_empty());
+        s.session.chat.restore.note_draft(id, s.resumable_stop(id) && draft.edit.text.is_empty() && draft.attachments.is_empty());
     }
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     let busy = match host {
         Host::Chat(id) => s.chat_busy(id),
         Host::Launcher(_) => false,
@@ -26,16 +26,16 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         Host::Launcher(_) => None,
     };
     let closed = match host {
-        Host::Chat(id) => s.chat.acp.sessions.get(id).is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed),
+        Host::Chat(id) => s.session.chat.acp.sessions.get(id).is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed),
         Host::Launcher(_) => false,
     };
     let codex = match host {
-        Host::Chat(id) => s.chat.acp.sessions.get(id).and_then(|x| x.last_error.clone().flatten()).as_deref() == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT),
+        Host::Chat(id) => s.session.chat.acp.sessions.get(id).and_then(|x| x.last_error.clone().flatten()).as_deref() == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT),
         Host::Launcher(_) => false,
     };
     // The launcher waits while a chat starts: its own launch, or another project's.
     let launching = match host {
-        Host::Launcher(id) => s.composer.launching.as_ref().map(|l| &l.project_id == id),
+        Host::Launcher(id) => s.session.composer.launching.as_ref().map(|l| &l.project_id == id),
         Host::Chat(_) => None,
     };
     let placeholder = if stopped.is_some() && !codex {
@@ -67,13 +67,13 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         busy,
         // A chat's draft waits for its transcript: the model refuses a prompt for a session it
         // has not installed, and Send clears the draft.
-        disabled: s.host.is_none()
+        disabled: s.session.host.is_none()
             || match host {
-                Host::Launcher(id) => s.composer.launching.is_some() || !s.launcher_ready(id),
+                Host::Launcher(id) => s.session.composer.launching.is_some() || !s.launcher_ready(id),
                 // A clean stop keeps its field: the first keystroke resumes it.
                 // An empty chat starting again elsewhere keeps the draft it sent until the new chat
                 // takes its tab: edits made meanwhile would be lost.
-                Host::Chat(id) => !s.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
+                Host::Chat(id) => !s.session.chat.loaded.contains(id) || (closed && !s.resumable_stop(id)) || s.restart_pending(id),
             },
         placeholder: placeholder.to_owned(),
         agent: s.agent_label(host),
@@ -95,7 +95,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         tools_open: draft.tools_open,
         matched: match host {
             Host::Launcher(id) => Some(morph_id(id)),
-            Host::Chat(id) => s.composer.morphed.get(id).map(|project| morph_id(project)).or_else(|| crate::chat_start::morph_id(s, id)),
+            Host::Chat(id) => s.session.composer.morphed.get(id).map(|project| morph_id(project)).or_else(|| crate::chat_start::morph_id(s, id)),
         },
         queue: s.queue_rows(host),
         // `defaultOpen={!isMobileShell}`.
@@ -111,14 +111,14 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 let at_limit = limit.is_some();
                 let notice = stopped.or(limit).or_else(|| crate::chat_view::error_notice(s, t, id));
                 let permission = s
-                    .chat
+                    .session.chat
                     .acp
                     .pending_permissions
                     .values()
                     .find(|p| &p.session_id == id)
                     .map(|p| {
                         // `askingOrchestratedSubagent`: an orchestrated child's request names it.
-                        let child = s.chat.acp.asking_subagent(id, &p.agent_id);
+                        let child = s.session.chat.acp.asking_subagent(id, &p.agent_id);
                         let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {
                             child,
                             glyph: (crate::chat_view::lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
@@ -126,7 +126,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                         ui::chat::approvals::permission_prompt(t, p, asking, phone, crate::chat_view::lenses())
                     });
                 // The near-limit warning only while no notice shows and the composer is usable.
-                let usable = !closed && s.chat.loaded.contains(id);
+                let usable = !closed && s.session.chat.loaded.contains(id);
                 let warning = if notice.is_none() && !at_limit && usable { limit_dock(s, t, id, phone, false) } else { None };
                 let parts: Vec<El> = [notice, permission, warning].into_iter().flatten().collect();
                 match parts.len() {

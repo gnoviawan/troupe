@@ -32,8 +32,8 @@ fn texts(rt: &Runtime<State>) -> Vec<String> {
 }
 
 fn active_tab(s: &State) -> Option<String> {
-    let pane = s.workspace.tree().active_pane_id.clone();
-    model::workspace::leaves(s.workspace.root()).into_iter().find(|l| l.id == pane).and_then(|l| l.active_tab_id.clone())
+    let pane = s.session.workspace.tree().active_pane_id.clone();
+    model::workspace::leaves(s.session.workspace.root()).into_iter().find(|l| l.id == pane).and_then(|l| l.active_tab_id.clone())
 }
 
 fn open_file(path: &str, dirty: bool) -> OpenFile {
@@ -51,10 +51,10 @@ fn open_file(path: &str, dirty: bool) -> OpenFile {
 #[test]
 fn the_drawer_has_an_editors_tab_that_lists_editor_kind_tabs() {
     let mut rt = drawer(|s| {
-        s.workspace.step(Event::AddGitHistoryTab("/w/alpha".into(), None));
-        s.workspace.step(Event::AddEditorTab("/w/alpha/src/main.rs".into(), None));
-        s.workspace.step(Event::AddGitTab("/w/alpha".into(), None));
-        s.workspace.step(Event::AddDiffTab("/w/alpha".into(), "src/lib.rs".into(), true, None));
+        s.session.workspace.step(Event::AddGitHistoryTab("/w/alpha".into(), None));
+        s.session.workspace.step(Event::AddEditorTab("/w/alpha/src/main.rs".into(), None));
+        s.session.workspace.step(Event::AddGitTab("/w/alpha".into(), None));
+        s.session.workspace.step(Event::AddDiffTab("/w/alpha".into(), "src/lib.rs".into(), true, None));
     });
     assert_eq!(rt.state.phone.section, Section::Editors, "a Diff tab shows, so Editors is preselected");
     assert_eq!(element_label(&rt, "drawer-tab-editors").as_deref(), Some("Editors"));
@@ -92,8 +92,8 @@ fn browse_files_hands_off_to_the_files_sheet() {
 #[test]
 fn a_row_shows_its_tab_and_closes_the_drawer() {
     let mut rt = drawer(|s| {
-        s.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
-        s.workspace.step(Event::AddEditorTab("/w/alpha/b.md".into(), None));
+        s.session.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
+        s.session.workspace.step(Event::AddEditorTab("/w/alpha/b.md".into(), None));
     });
     let first = rows(&rt.state).remove(0);
     assert_ne!(active_tab(&rt.state).as_deref(), Some(first.tab.id()));
@@ -105,10 +105,10 @@ fn a_row_shows_its_tab_and_closes_the_drawer() {
 #[test]
 fn close_removes_a_clean_tab_and_asks_first_for_a_dirty_one() {
     let mut rt = drawer(|s| {
-        s.workspace.step(Event::AddEditorTab("/w/alpha/clean.md".into(), None));
-        s.workspace.step(Event::AddEditorTab("/w/alpha/dirty.md".into(), None));
-        s.workspace.files.open.push(open_file("/w/alpha/clean.md", false));
-        s.workspace.files.open.push(open_file("/w/alpha/dirty.md", true));
+        s.session.workspace.step(Event::AddEditorTab("/w/alpha/clean.md".into(), None));
+        s.session.workspace.step(Event::AddEditorTab("/w/alpha/dirty.md".into(), None));
+        s.session.workspace.files.open.push(open_file("/w/alpha/clean.md", false));
+        s.session.workspace.files.open.push(open_file("/w/alpha/dirty.md", true));
     });
     let [clean, dirty]: [super::EditorRow; 2] = rows(&rt.state).try_into().expect("two rows");
     assert_eq!(element_label(&rt, &format!("drawer-editor-{}", dirty.tab.id())).as_deref(), Some("dirty.md, unsaved changes"));
@@ -119,7 +119,7 @@ fn close_removes_a_clean_tab_and_asks_first_for_a_dirty_one() {
     assert_eq!(labels(&rt), ["dirty.md"], "a clean file closes at once");
     assert!(rt.state.overlays.is_open(crate::DRAWER), "and the drawer stays");
     tap(&mut rt, &format!("drawer-editor-close-{}", dirty.tab.id()));
-    assert_eq!(rt.state.workspace.confirm_close.as_deref(), Some("/w/alpha/dirty.md"), "a dirty file asks first");
+    assert_eq!(rt.state.session.workspace.confirm_close.as_deref(), Some("/w/alpha/dirty.md"), "a dirty file asks first");
     assert_eq!(labels(&rt), ["dirty.md"]);
     assert!(!rt.state.overlays.is_open(crate::DRAWER), "and the drawer gets out of the confirm's way");
 }
@@ -128,7 +128,7 @@ fn close_removes_a_clean_tab_and_asks_first_for_a_dirty_one() {
 fn labels_follow_reacts_editor_tab_label() {
     let mut s = crate::tests::showing_alpha();
     let tab = |e: Event, s: &mut State| {
-        s.workspace.step(e);
+        s.session.workspace.step(e);
         rows(s).pop().expect("a row").tab
     };
     let commit = tab(Event::AddCommitDiffTab("/w".into(), "0123456789abc".into(), "src/x.rs".into(), None, None), &mut s);
@@ -161,9 +161,9 @@ fn every_section_pill_fills_with_primary_fill() {
 fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open() {
     use model::workspace::{Direction, Tab};
     let mut rt = drawer(|s| {
-        s.workspace.step(Event::AddEditorTab("/w/alpha/a.ts".into(), None));
-        let pane1 = model::workspace::leaves(s.workspace.root())[0].id.clone();
-        s.workspace.step(Event::SplitPane(
+        s.session.workspace.step(Event::AddEditorTab("/w/alpha/a.ts".into(), None));
+        let pane1 = model::workspace::leaves(s.session.workspace.root())[0].id.clone();
+        s.session.workspace.step(Event::SplitPane(
             pane1,
             Direction::Horizontal,
             Tab::Editor {
@@ -173,8 +173,8 @@ fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open
             None,
             None,
         ));
-        let pane2 = model::workspace::leaves(s.workspace.root())[1].id.clone();
-        s.workspace.step(Event::AddTabToPane(
+        let pane2 = model::workspace::leaves(s.session.workspace.root())[1].id.clone();
+        s.session.workspace.step(Event::AddTabToPane(
             pane2,
             Tab::Editor {
                 id: model::workspace::editor_tab_id("/w/alpha/b.ts"),
@@ -182,8 +182,8 @@ fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open
             },
             None,
         ));
-        s.workspace.files.open.push(open_file("/w/alpha/a.ts", false));
-        s.workspace.files.open.push(open_file("/w/alpha/b.ts", false));
+        s.session.workspace.files.open.push(open_file("/w/alpha/a.ts", false));
+        s.session.workspace.files.open.push(open_file("/w/alpha/b.ts", false));
     });
     let initial = rows(&rt.state);
     assert_eq!(initial.len(), 3);
@@ -200,7 +200,7 @@ fn closing_the_second_panes_duplicate_editor_row_leaves_the_first_panes_tab_open
         "closing pane 2's row leaves pane 1's duplicate tab open"
     );
     assert!(
-        rt.state.workspace.files.get("/w/alpha/a.ts").is_some(),
+        rt.state.session.workspace.files.get("/w/alpha/a.ts").is_some(),
         "shared open file record stays open while pane 1 still holds a.ts"
     );
 }

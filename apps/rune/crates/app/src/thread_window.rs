@@ -129,7 +129,7 @@ impl State {
     /// Read the chat list again after it failed.
     pub(crate) fn retry_chat_list(&mut self) {
         log::info!("[thread-window] retry the chat list");
-        self.chats_list_error = false;
+        self.session.chats_list_error = false;
         self.list_chats();
     }
 
@@ -138,7 +138,7 @@ impl State {
         let Route::ThreadWindow(id) = &self.route else {
             return None;
         };
-        let live = self.chat.acp.sessions.contains_key(id);
+        let live = self.session.chat.acp.sessions.contains_key(id);
         (live || self.in_history(id) == Some(true)).then(|| id.clone())
     }
 }
@@ -209,7 +209,7 @@ pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> E
     wasm::remember_bounds();
     let c = &t.colors;
     let (project, title) = labels(s, session_id);
-    let body = if s.chats_list_error && !s.chats.is_loaded && s.in_history(session_id) != Some(true)
+    let body = if s.session.chats_list_error && !s.session.chats.is_loaded && s.in_history(session_id) != Some(true)
     {
         message(
             t,
@@ -221,8 +221,8 @@ pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> E
             |s: &mut State| s.retry_chat_list(),
         )
     } else if s.in_history(session_id) == Some(false)
-        && !s.chat.acp.sessions.contains_key(session_id)
-        && !s.chat.acp.history_opening(session_id)
+        && !s.session.chat.acp.sessions.contains_key(session_id)
+        && !s.session.chat.acp.history_opening(session_id)
     {
         message(
             t,
@@ -254,10 +254,10 @@ pub fn screen(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> E
 }
 
 fn labels(s: &State, session_id: &str) -> (String, String) {
-    let chat = s.chats.get(session_id);
+    let chat = s.session.chats.get(session_id);
     let project_id = chat.and_then(|c| c.project());
     let project = project_id
-        .and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id))
+        .and_then(|id| s.session.projects.store.projects.iter().find(|p| p.id == id))
         .map(|p| p.name.clone())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "No project".to_owned());

@@ -25,11 +25,11 @@ pub(crate) enum Morph {
 /// running (`useChatTimelineEmpty`), no worktree card, and its plain composer showing. A chat
 /// that leaves it has its transcript enter after the composer's flight.
 pub(crate) fn shown(s: &State, t: &'static Tokens, session_id: &str) -> bool {
-    let start = s.chat.loaded.contains(session_id)
-        && ui::chat::timeline_empty(&s.chat.acp, session_id)
+    let start = s.session.chat.loaded.contains(session_id)
+        && ui::chat::timeline_empty(&s.session.chat.acp, session_id)
         && s.session_worktree_card(t, session_id).is_none()
         && crate::chat_view::composer_shown(s, session_id);
-    let mut morph = s.chat.start_morph.borrow_mut();
+    let mut morph = s.session.chat.start_morph.borrow_mut();
     match (start, morph.get(session_id)) {
         (true, _) => {
             morph.insert(session_id.to_owned(), Morph::Start);
@@ -44,13 +44,13 @@ pub(crate) fn shown(s: &State, t: &'static Tokens, session_id: &str) -> bool {
 
 /// Whether the chat's start screen showed on its last draw.
 pub(crate) fn on_start_screen(s: &State, session_id: &str) -> bool {
-    s.chat.start_morph.borrow().get(session_id) == Some(&Morph::Start)
+    s.session.chat.start_morph.borrow().get(session_id) == Some(&Morph::Start)
 }
 
 /// The composer's shared-element id while it can morph (`useComposerMorph`): the start block's
 /// composer and the dock's carry the same one, so the first send flies it down.
 pub(crate) fn morph_id(s: &State, session_id: &str) -> Option<String> {
-    s.chat.start_morph.borrow().contains_key(session_id).then(|| format!("composer-start-{session_id}"))
+    s.session.chat.start_morph.borrow().contains_key(session_id).then(|| format!("composer-start-{session_id}"))
 }
 
 /// The hero exits in place on the first send: opacity 1 to 0 and scale to 0.98
@@ -64,7 +64,7 @@ fn exits(e: El) -> El {
 /// the start screen can exit in it and the transcript enter. The transcript rises 8 points and
 /// fades in 80 ms after the composer moved, once; later draws keep it in place.
 pub(crate) fn stage(s: &State, session_id: &str, body: El) -> El {
-    let mut morph = s.chat.start_morph.borrow_mut();
+    let mut morph = s.session.chat.start_morph.borrow_mut();
     let Some(now) = morph.get(session_id).copied() else { return body };
     let timeline = col().key(format!("chat-timeline-{session_id}")).w_full().grow(1.0).min_h(0.0).child(body);
     // No transition otherwise: a `none` here would make the transcript's own exits instant.
@@ -86,14 +86,14 @@ fn stage_frame(session_id: &str) -> El {
 /// "What should we do?". A chat whose project is unknown here asks about "this folder".
 fn hero(s: &State, t: &'static Tokens, session_id: &str) -> El {
     // The live session's record, else the chat list's row (as `file_link_roots` reads them).
-    let live = s.chat.acp.sessions.get(session_id).map(|x| &x.rest);
-    let listed = s.chats.get(session_id);
+    let live = s.session.chat.acp.sessions.get(session_id).map(|x| &x.rest);
+    let listed = s.session.chats.get(session_id);
     let kind = live.and_then(|r| r.get("kind")).and_then(serde_json::Value::as_str).or_else(|| listed.and_then(|c| c.kind.as_deref()));
     if kind == Some("quick") {
         return ui::shell::launcher_question(t, "What should we do?".to_owned());
     }
-    let project_id = s.chat.acp.session_project_id(session_id).or_else(|| listed.and_then(|c| c.project_id.as_deref()));
-    let project = project_id.and_then(|id| s.projects.store.projects.iter().find(|p| p.id == id));
+    let project_id = s.session.chat.acp.session_project_id(session_id).or_else(|| listed.and_then(|c| c.project_id.as_deref()));
+    let project = project_id.and_then(|id| s.session.projects.store.projects.iter().find(|p| p.id == id));
     ui::shell::launcher_heading(t, project.map_or("this folder", |p| p.name.as_str()))
 }
 

@@ -23,7 +23,7 @@ fn settings(size: (f32, f32), page: &'static str) -> Runtime<State> {
 }
 
 fn writes(rt: &Runtime<State>) -> usize {
-    rt.state.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreWrite, .. })).count()
+    rt.state.session.sync.sent.iter().filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreWrite, .. })).count()
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn switch_back_on_the_experimental_page_goes_to_the_classic_client() {
 fn switch_back_from_the_palette_goes_to_the_classic_client() {
     let mut rt = runtime_at((1280.0, 800.0));
     tap(&mut rt, "rail-search");
-    let recent = rt.state.sync.last_call();
+    let recent = rt.state.session.sync.last_call();
     for call in [recent - 1, recent] {
         let reply = json!({ "value": { "_version": 1, "data": [] }, "revision": 0, "clientInstanceId": null });
         rt.update_if(move |s, _| {

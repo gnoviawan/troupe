@@ -54,7 +54,7 @@ pub struct ProjectAccountsUi {
 impl State {
     /// The project the form edits, for the account choices.
     fn accounts_project(&self) -> Option<String> {
-        self.project_ui.inited.clone()
+        self.session.project_ui.inited.clone()
     }
 
     fn usage_of(&self, p: Provider) -> impl Fn(&str) -> Option<Value> + '_ {
@@ -69,29 +69,29 @@ impl State {
 
     /// The choice the page shows for `p`.
     pub(crate) fn project_account_value(&self, p: Provider) -> Option<String> {
-        self.project_ui.accounts.picks[index(p)].value(self.project_account_saved(p).as_deref())
+        self.session.project_ui.accounts.picks[index(p)].value(self.project_account_saved(p).as_deref())
     }
 
     pub(crate) fn project_accounts_dirty(&self) -> bool {
         // A saved pick waiting for the reloaded list is not a change.
         Provider::ALL.iter().any(|p| {
-            self.project_ui.accounts.settle[index(*p)].is_none()
-                && self.project_ui.accounts.picks[index(*p)].dirty(self.project_account_saved(*p).as_deref())
+            self.session.project_ui.accounts.settle[index(*p)].is_none()
+                && self.session.project_ui.accounts.picks[index(*p)].dirty(self.project_account_saved(*p).as_deref())
         })
     }
 
     pub(crate) fn project_accounts_reset(&mut self) {
-        for pick in &mut self.project_ui.accounts.picks {
+        for pick in &mut self.session.project_ui.accounts.picks {
             pick.reset();
         }
-        self.project_ui.accounts.settle = [None; 3];
+        self.session.project_ui.accounts.settle = [None; 3];
     }
 
     /// An account list read arrived: a pick saved before it asked is now the saved choice.
     pub(crate) fn project_accounts_listed(&mut self, p: Provider, seq: u64) {
-        if self.project_ui.accounts.settle[index(p)].is_some_and(|asked| seq >= asked) {
-            self.project_ui.accounts.settle[index(p)] = None;
-            self.project_ui.accounts.picks[index(p)].reset();
+        if self.session.project_ui.accounts.settle[index(p)].is_some_and(|asked| seq >= asked) {
+            self.session.project_ui.accounts.settle[index(p)] = None;
+            self.session.project_ui.accounts.picks[index(p)].reset();
         }
     }
 
@@ -102,9 +102,9 @@ impl State {
             return;
         }
         let saved = self.project_account_saved(p);
-        self.project_ui.accounts.settle[index(p)] = None;
-        self.project_ui.accounts.revision[index(p)] += 1;
-        self.project_ui.accounts.picks[index(p)].set(choice, saved.as_deref());
+        self.session.project_ui.accounts.settle[index(p)] = None;
+        self.session.project_ui.accounts.revision[index(p)] += 1;
+        self.session.project_ui.accounts.picks[index(p)].set(choice, saved.as_deref());
     }
 
     /// Manage accounts: Settings → Accounts, once nothing is left unsaved.
@@ -121,11 +121,11 @@ impl State {
     pub(crate) fn save_project_accounts(&mut self, project: &str) {
         for p in Provider::ALL {
             let saved = self.project_account_saved(p);
-            if self.project_ui.accounts.settle[index(p)].is_some() || !self.project_ui.accounts.picks[index(p)].dirty(saved.as_deref()) {
+            if self.session.project_ui.accounts.settle[index(p)].is_some() || !self.session.project_ui.accounts.picks[index(p)].dirty(saved.as_deref()) {
                 continue;
             }
             let value = self.project_account_value(p);
-            let revision = self.project_ui.accounts.revision[index(p)];
+            let revision = self.session.project_ui.accounts.revision[index(p)];
             log::info!("[project-settings] save the {} account choice", p.id());
             self.acp_step(Event::RenewAgentCredentials(rules::config_id(p).to_owned(), project.to_owned()));
             self.call(set_kind(p), json!({ "projectId": project, "accountId": value }), Pending::Accounts(AccountsCall::ProjectChoice(p, project.to_owned(), revision)));
@@ -144,8 +144,8 @@ impl State {
                     self.apply_project_account(p, project);
                 }
                 self.accounts_reload(p);
-                if self.accounts_project().as_deref() == Some(project) && self.project_ui.accounts.revision[index(p)] == revision {
-                    self.project_ui.accounts.settle[index(p)] = Some(self.account_group(p).list_asked);
+                if self.accounts_project().as_deref() == Some(project) && self.session.project_ui.accounts.revision[index(p)] == revision {
+                    self.session.project_ui.accounts.settle[index(p)] = Some(self.account_group(p).list_asked);
                 }
                 return;
             }
@@ -155,7 +155,7 @@ impl State {
                     Some(sentence) => {
                         let id = self.toasts.push(self.now, ToastKind::Error, sentence, None);
                         self.toasts.action(id, "Open Accounts");
-                        self.project_ui.accounts.refusal_toasts.push(id);
+                        self.session.project_ui.accounts.refusal_toasts.push(id);
                     }
                     None => {
                         let words = format!("Could not save the {} account: {}", p.name(), e.message);
@@ -169,7 +169,7 @@ impl State {
 
     /// A refusal toast's "Open Accounts".
     pub(crate) fn run_refusal_toast(&mut self, toast: u64) {
-        let toasts = &mut self.project_ui.accounts.refusal_toasts;
+        let toasts = &mut self.session.project_ui.accounts.refusal_toasts;
         let Some(at) = toasts.iter().position(|id| *id == toast) else { return };
         toasts.remove(at);
         self.toasts.dismiss(toast);

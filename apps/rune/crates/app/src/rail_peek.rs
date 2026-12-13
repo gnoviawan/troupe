@@ -40,7 +40,7 @@ impl State {
             return;
         }
         let project = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -63,7 +63,7 @@ impl State {
         }
         let sid = key.strip_prefix("rail-chat-")?;
         let project = self
-            .projects
+            .session.projects
             .store
             .projects
             .iter()
@@ -120,7 +120,7 @@ impl State {
             renaming
         };
         let Some(sid) = sid else { return false };
-        let Some(project) = self.projects.store.projects.iter().find(|p| p.id == *id) else { return false };
+        let Some(project) = self.session.projects.store.projects.iter().find(|p| p.id == *id) else { return false };
         self.rail_project_chats(project).iter().any(|c| c.session_id == sid)
     }
 
@@ -129,7 +129,7 @@ impl State {
     /// with no cards or a hidden list).
     fn peek_target_drawable(&self, target: &Target) -> bool {
         let (Target::Chats(id) | Target::Card(id)) = target;
-        let drawn = self.projects.store.projects.iter().find(|p| p.id == *id && p.is_archived != Some(true));
+        let drawn = self.session.projects.store.projects.iter().find(|p| p.id == *id && p.is_archived != Some(true));
         let Some(project) = drawn else { return false };
         match target {
             Target::Card(_) => true,
@@ -142,7 +142,7 @@ impl State {
     /// The working copies the collapsed rail's project cards read their diff stat from: every
     /// open project with a path that is not known to be outside git.
     fn stat_cwds(&self) -> BTreeSet<String> {
-        let (groups, ungrouped) = crate::rail_view::layout(&self.projects.store.projects, &self.projects.store.groups);
+        let (groups, ungrouped) = crate::rail_view::layout(&self.session.projects.store.projects, &self.session.projects.store.groups);
         groups
             .into_iter()
             .flat_map(|(_, members)| members)
@@ -153,7 +153,7 @@ impl State {
     }
 
     fn sync_stat_watches(&mut self, collapsed: bool) {
-        if self.status != client::link::Status::Live && collapsed {
+        if self.session.status != client::link::Status::Live && collapsed {
             return;
         }
         let want = if collapsed { self.stat_cwds() } else { BTreeSet::new() };

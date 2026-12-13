@@ -31,7 +31,7 @@ fn changes_label(count: usize, phone: bool) -> String {
 
 fn flow_lens(s: &mut State) -> &mut FlowState {
     &mut s
-        .automations
+        .session.automations
         .editor
         .as_mut()
         .expect("the editor is open")
@@ -318,7 +318,7 @@ fn conflict_banner(
                 .build(t)
                 .key("automation-conflict-dismiss")
                 .on_press(|s: &mut State| {
-                    if let Some(editor) = s.automations.editor.as_mut() {
+                    if let Some(editor) = s.session.automations.editor.as_mut() {
                         editor.draft = model::automations::draft::reduce(
                             &editor.draft,
                             model::automations::draft::Action::DismissConflict,
@@ -353,7 +353,7 @@ fn dock(t: &Tokens, ed: &EditorUi, phone: bool) -> El {
                     .build(t)
                     .key("automation-issues-toggle")
                     .on_press(|s: &mut State| {
-                        if let Some(editor) = s.automations.editor.as_mut() {
+                        if let Some(editor) = s.session.automations.editor.as_mut() {
                             editor.dock_open = !editor.dock_open;
                         }
                     }),
@@ -418,7 +418,7 @@ fn dock(t: &Tokens, ed: &EditorUi, phone: bool) -> El {
                         .size(ButtonSize::Xs)
                         .build(t)
                         .on_press(move |s: &mut State| {
-                            if let Some(editor) = s.automations.editor.as_mut() {
+                            if let Some(editor) = s.session.automations.editor.as_mut() {
                                 editor.flow.selection = Some(Selection::Card(target.clone()));
                             }
                             s.automation_inspect(Some(target.clone()));
@@ -436,7 +436,7 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         return;
     }
     let count = s
-        .automations
+        .session.automations
         .editor
         .as_ref()
         .map_or(0, |e| e.draft.pending.len());

@@ -73,7 +73,7 @@ fn pick(rt: &Runtime<State>) -> Option<String> {
 }
 
 fn sent(rt: &Runtime<State>, path: &str) -> Vec<HttpRequest> {
-    rt.state.worktrees.sent.iter().filter(|r| r.path == path).cloned().collect()
+    rt.state.session.worktrees.sent.iter().filter(|r| r.path == path).cloned().collect()
 }
 
 fn reply(rt: &mut Runtime<State>, tag: WorktreeFetch, result: Result<Value, HttpError>) {
@@ -90,17 +90,17 @@ fn the_switcher_lists_working_copies_and_picks_one() {
     open(&mut rt);
     assert!(present(&rt, "worktree-switcher-content"));
     assert!(present(&rt, "option-0") && present(&rt, "option-1") && present(&rt, "option-2"));
-    assert_eq!(rt.state.worktrees.switcher.highlight, 0, "the project folder is picked");
+    assert_eq!(rt.state.session.worktrees.switcher.highlight, 0, "the project folder is picked");
     tap(&mut rt, "option-2");
     assert_eq!(pick(&rt).as_deref(), Some(ONE));
-    assert!(rt.state.worktrees.switcher.open.is_none());
+    assert!(rt.state.session.worktrees.switcher.open.is_none());
     assert!(present(&rt, "worktree-branch"), "the rail shows the pick");
 
     // Reopened, it starts on the picked row; Down then Enter picks the next one.
     open(&mut rt);
-    assert_eq!(rt.state.worktrees.switcher.highlight, 2);
+    assert_eq!(rt.state.session.worktrees.switcher.highlight, 2);
     key(&mut rt, Key::Down);
-    assert_eq!(rt.state.worktrees.switcher.highlight, 0, "the highlight wraps");
+    assert_eq!(rt.state.session.worktrees.switcher.highlight, 0, "the highlight wraps");
     key(&mut rt, Key::Enter);
     assert_eq!(pick(&rt), None, "the project folder clears the pick");
 }
@@ -114,7 +114,7 @@ fn the_branch_chip_opens_the_switcher() {
     });
     frame(&mut rt);
     tap(&mut rt, "worktree-branch");
-    assert_eq!(rt.state.worktrees.switcher.open.as_deref(), Some("p-a"));
+    assert_eq!(rt.state.session.worktrees.switcher.open.as_deref(), Some("p-a"));
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn the_branch_chip_does_not_also_select_its_project() {
     });
     frame(&mut rt);
     tap(&mut rt, "worktree-branch");
-    assert_eq!(rt.state.worktrees.switcher.open.as_deref(), Some("p-a"));
+    assert_eq!(rt.state.session.worktrees.switcher.open.as_deref(), Some("p-a"));
     assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"), "the chip stops at the switcher");
 }
 
@@ -150,8 +150,8 @@ fn a_query_filters_and_offers_a_new_worktree() {
     assert_eq!(body["name"], json!("new-idea"));
     assert_eq!(body["branch"], json!("new-idea"));
     assert_eq!(body["isNewBranch"], json!(true));
-    assert!(rt.state.projects.store.is_worktree_operation_locked);
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    assert!(rt.state.session.projects.store.is_worktree_operation_locked);
+    let progress = rt.state.session.worktrees.switcher.creating.clone().expect("a create").progress;
 
     let made = "/w/alpha/.termul/worktrees/new-idea";
     reply(
@@ -159,11 +159,11 @@ fn a_query_filters_and_offers_a_new_worktree() {
         WorktreeFetch::Create { progress },
         Ok(json!({"name": "new-idea", "branch": "new-idea", "path": made, "headCommit": "c"})),
     );
-    assert!(!rt.state.projects.store.is_worktree_operation_locked);
-    assert!(rt.state.worktrees.switcher.open.is_none(), "a create closes the switcher");
-    assert!(rt.state.worktrees.ops.is_empty());
+    assert!(!rt.state.session.projects.store.is_worktree_operation_locked);
+    assert!(rt.state.session.worktrees.switcher.open.is_none(), "a create closes the switcher");
+    assert!(rt.state.session.worktrees.ops.is_empty());
     assert_eq!(pick(&rt), None, "picked once listed, not before");
-    let request = rt.state.worktrees.list_reads["p-a"];
+    let request = rt.state.session.worktrees.list_reads["p-a"];
     reply(
         &mut rt,
         WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request },
@@ -185,17 +185,17 @@ fn the_switcher_refuses_an_existing_name_and_a_failed_create_toasts() {
         true
     });
     frame(&mut rt);
-    assert_eq!(rt.state.worktrees.switcher.error.as_deref(), Some("A worktree for branch \"feat-one\" already exists"));
+    assert_eq!(rt.state.session.worktrees.switcher.error.as_deref(), Some("A worktree for branch \"feat-one\" already exists"));
     assert!(sent(&rt, "/worktree/create").is_empty());
 
     rt.update_if(|s, _| {
         s.switcher_create("fresh");
         true
     });
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    let progress = rt.state.session.worktrees.switcher.creating.clone().expect("a create").progress;
     reply(&mut rt, WorktreeFetch::Create { progress }, Err(HttpError::Refused { status: 500, code: "GIT_ERROR".into(), message: "boom".into() }));
-    assert!(!rt.state.projects.store.is_worktree_operation_locked);
-    assert_eq!(rt.state.worktrees.switcher.open.as_deref(), Some("p-a"), "a failed create keeps the switcher");
+    assert!(!rt.state.session.projects.store.is_worktree_operation_locked);
+    assert_eq!(rt.state.session.worktrees.switcher.open.as_deref(), Some("p-a"), "a failed create keeps the switcher");
     assert_eq!(rt.state.toasts.visible().len(), 1);
 }
 
@@ -209,7 +209,7 @@ fn a_created_worktree_links_the_symlink_folders() {
         s.switcher_create("linked");
         true
     });
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    let progress = rt.state.session.worktrees.switcher.creating.clone().expect("a create").progress;
     let made = "/w/alpha/.termul/worktrees/linked";
     reply(&mut rt, WorktreeFetch::Create { progress }, Ok(json!({"name": "linked", "branch": "linked", "path": made, "headCommit": "c"})));
     let links = sent(&rt, "/worktree/create-symlinks");
@@ -259,8 +259,8 @@ fn a_rows_terminal_opens_in_that_working_copy() {
     let mut rt = desktop();
     open(&mut rt);
     tap(&mut rt, "worktree-terminal-1");
-    assert!(rt.state.worktrees.switcher.open.is_none());
-    assert_eq!(rt.state.terms.sessions.spawning.len(), 1);
+    assert!(rt.state.session.worktrees.switcher.open.is_none());
+    assert_eq!(rt.state.session.terms.sessions.spawning.len(), 1);
 }
 
 #[test]
@@ -270,24 +270,24 @@ fn a_newer_project_pick_drops_the_deferred_terminal() {
         assert!(matches!(s.open_terminal_at("p-b", "/w/beta".into()), crate::worktree_switcher::TerminalOpen::Deferred));
         true
     });
-    assert!(rt.state.worktrees.switcher.terminal_when_shown.is_some());
+    assert!(rt.state.session.worktrees.switcher.terminal_when_shown.is_some());
     rt.update_if(|s, _| {
         s.select_project("p-b");
         true
     });
-    assert!(rt.state.worktrees.switcher.terminal_when_shown.is_some(), "the switch it waits on keeps it");
+    assert!(rt.state.session.worktrees.switcher.terminal_when_shown.is_some(), "the switch it waits on keeps it");
     rt.update_if(|s, _| {
         s.select_project("p-c");
         true
     });
-    assert!(rt.state.worktrees.switcher.terminal_when_shown.is_none());
+    assert!(rt.state.session.worktrees.switcher.terminal_when_shown.is_none());
     frame(&mut rt);
     rt.update_if(|s, _| {
         s.select_project("p-b");
         true
     });
     frame(&mut rt);
-    assert!(rt.state.terms.sessions.spawning.is_empty(), "no terminal opens later in beta");
+    assert!(rt.state.session.terms.sessions.spawning.is_empty(), "no terminal opens later in beta");
 }
 
 #[test]
@@ -314,7 +314,7 @@ fn a_chats_relative_file_link_resolves_in_its_worktree() {
     rt.update_if(|s, _| {
         let chat = json!({ "sessionId": "chat-w", "projectId": "p-a", "title": "w", "lastActivityAt": 0.0, "cwd": ONE });
         let first = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "first", "lastActivityAt": 0.0 });
-        s.chats.replace(vec![serde_json::from_value(first).expect("a chat"), serde_json::from_value(chat).expect("a chat")]);
+        s.session.chats.replace(vec![serde_json::from_value(first).expect("a chat"), serde_json::from_value(chat).expect("a chat")]);
         true
     });
     let (cwd, root) = rt.state.file_link_roots(Some("chat-w"));
@@ -343,20 +343,20 @@ fn open_in_split_moves_the_chat_beside_the_active_pane() {
     frame(&mut rt);
     // A second tab in the chat's pane, so the chat can split off it.
     rt.update_if(|s, _| {
-        s.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/a.md".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/a.md".into(), None));
         true
     });
-    let before = model::workspace::find_pane_containing_tab(rt.state.workspace.root(), "chat-chat-1").map(|l| l.id.clone());
-    let panes = model::workspace::leaves(rt.state.workspace.root()).len();
+    let before = model::workspace::find_pane_containing_tab(rt.state.session.workspace.root(), "chat-chat-1").map(|l| l.id.clone());
+    let panes = model::workspace::leaves(rt.state.session.workspace.root()).len();
     rt.update_if(|s, _| {
         s.open_chat_in_split("chat-1");
         true
     });
     frame(&mut rt);
-    let after = model::workspace::find_pane_containing_tab(rt.state.workspace.root(), "chat-chat-1").map(|l| l.id.clone());
+    let after = model::workspace::find_pane_containing_tab(rt.state.session.workspace.root(), "chat-chat-1").map(|l| l.id.clone());
     assert!(after.is_some(), "the chat tab is open");
     assert_ne!(after, before, "the chat moved to another pane");
-    assert_eq!(model::workspace::leaves(rt.state.workspace.root()).len(), panes + 1, "a new split");
+    assert_eq!(model::workspace::leaves(rt.state.session.workspace.root()).len(), panes + 1, "a new split");
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
             s.switcher_create(name);
             true
         });
-        let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+        let progress = rt.state.session.worktrees.switcher.creating.clone().expect("a create").progress;
         let path = format!("/w/alpha/.termul/worktrees/{name}");
         reply(rt, WorktreeFetch::Create { progress }, Ok(json!({"name": name, "branch": name, "path": path, "headCommit": "c"})));
     };
@@ -379,14 +379,14 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
     ]);
     // A failed listing leaves the pick waiting for the next one.
     create(&mut rt, "fresh");
-    let request = rt.state.worktrees.list_reads["p-a"];
+    let request = rt.state.session.worktrees.list_reads["p-a"];
     reply(&mut rt, WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request }, Err(HttpError::Network("down".into())));
-    assert!(rt.state.worktrees.switcher.pending_pick.is_some());
+    assert!(rt.state.session.worktrees.switcher.pending_pick.is_some());
     rt.update_if(|s, _| {
         s.reconcile_worktrees("p-a");
         true
     });
-    let request = rt.state.worktrees.list_reads["p-a"];
+    let request = rt.state.session.worktrees.list_reads["p-a"];
     reply(&mut rt, WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request }, Ok(listing.clone()));
     assert_eq!(pick(&rt).as_deref(), Some(made));
 
@@ -402,7 +402,7 @@ fn a_newer_choice_or_a_failed_listing_does_not_lose_the_pick_order() {
     });
     let mut later = listing.clone();
     later.as_array_mut().expect("a list").push(json!({"name": "later", "branch": "later", "path": "/w/alpha/.termul/worktrees/later", "headCommit": "d"}));
-    let request = rt.state.worktrees.list_reads["p-a"];
+    let request = rt.state.session.worktrees.list_reads["p-a"];
     reply(&mut rt, WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request }, Ok(later));
     assert_eq!(pick(&rt), None);
 }
@@ -417,12 +417,12 @@ fn a_choice_made_while_the_create_runs_is_kept() {
         s.worktree_switch_shortcut("worktreeSwitchRoot");
         true
     });
-    let progress = rt.state.worktrees.switcher.creating.clone().expect("a create").progress;
+    let progress = rt.state.session.worktrees.switcher.creating.clone().expect("a create").progress;
     let made = "/w/alpha/.termul/worktrees/mid";
     reply(&mut rt, WorktreeFetch::Create { progress }, Ok(json!({"name": "mid", "branch": "mid", "path": made, "headCommit": "c"})));
-    assert!(!rt.state.projects.store.is_worktree_operation_locked, "the create still settles");
-    assert!(rt.state.worktrees.switcher.pending_pick.is_none());
-    let request = rt.state.worktrees.list_reads["p-a"];
+    assert!(!rt.state.session.projects.store.is_worktree_operation_locked, "the create still settles");
+    assert!(rt.state.session.worktrees.switcher.pending_pick.is_none());
+    let request = rt.state.session.worktrees.list_reads["p-a"];
     reply(
         &mut rt,
         WorktreeFetch::List { project: "p-a".into(), root: "/w/alpha".into(), request },
@@ -453,9 +453,9 @@ fn a_rows_right_click_opens_its_terminal_menu() {
     assert!(rt.state.overlays.is_open(crate::worktree_switcher::ROW_MENU), "the row's menu opens");
     let item = menu_item(&rt).expect("the menu lists Open terminal here");
     tap(&mut rt, &item);
-    assert!(rt.state.worktrees.switcher.open.is_none(), "the switcher closes");
+    assert!(rt.state.session.worktrees.switcher.open.is_none(), "the switcher closes");
     assert!(!rt.state.overlays.is_open(crate::worktree_switcher::ROW_MENU), "the menu closes");
-    assert_eq!(rt.state.terms.sessions.spawning.len(), 1, "a terminal opens in that working copy");
+    assert_eq!(rt.state.session.terms.sessions.spawning.len(), 1, "a terminal opens in that working copy");
 }
 
 #[test]
@@ -465,6 +465,6 @@ fn escape_closes_the_row_menu_and_keeps_the_switcher() {
     right_click(&mut rt, "row-1");
     key(&mut rt, Key::Escape);
     assert!(!rt.state.overlays.is_open(crate::worktree_switcher::ROW_MENU));
-    assert!(rt.state.worktrees.switcher.menu.is_none());
-    assert!(rt.state.worktrees.switcher.open.is_some(), "the switcher stays open");
+    assert!(rt.state.session.worktrees.switcher.menu.is_none());
+    assert!(rt.state.session.worktrees.switcher.open.is_some(), "the switcher stays open");
 }

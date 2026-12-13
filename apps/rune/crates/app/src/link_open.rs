@@ -247,7 +247,7 @@ impl State {
         else {
             return false;
         };
-        if self.active_project().is_none() || self.workspace.tree().active_pane_id.is_empty() {
+        if self.active_project().is_none() || self.session.workspace.tree().active_pane_id.is_empty() {
             log::warn!("[link] skipped opening a link in the Troupe browser: no active pane");
             return false;
         }

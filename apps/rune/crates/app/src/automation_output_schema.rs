@@ -65,7 +65,7 @@ pub fn section(t: &'static Tokens, ed: &EditorUi, layer: &mut Vec<El>) -> El {
                 .key("automation-schema-json")
                 .on_edit_menu(|s: &mut State| {
                     &mut s
-                        .automations
+                        .session.automations
                         .editor
                         .as_mut()
                         .expect("editor")
@@ -88,7 +88,7 @@ fn header(t: &Tokens, _open: bool, kind: &str) -> El {
         .items_center()
         .justify_between()
         .on_press(|s: &mut State| {
-            if let Some(editor) = s.automations.editor.as_mut() {
+            if let Some(editor) = s.session.automations.editor.as_mut() {
                 editor.schema_open = !editor.schema_open;
             }
         })
@@ -186,7 +186,7 @@ fn parse_or_keep(text: &str, current: &Value) -> Value {
 }
 
 fn inspected(s: &State) -> String {
-    s.automations
+    s.session.automations
         .editor
         .as_ref()
         .and_then(|editor| editor.inspected.clone())

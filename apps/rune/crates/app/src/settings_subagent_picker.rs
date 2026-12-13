@@ -52,7 +52,7 @@ impl State {
         let own = profile["agentId"].as_str().unwrap_or_default();
         let pinned = rules::agent_lock_reason(profile, all).is_some();
         let launchable = |id: &str| all.iter().any(|p| p["agentId"] == json!(id) && p.get("agentName").is_some_and(|n| !n.is_null()));
-        self.composer
+        self.session.composer
             .agents
             .iter()
             .filter(|a| if pinned { a.id == own } else { launchable(&a.id) })
@@ -63,13 +63,13 @@ impl State {
     /// An agent's known model list.
     pub(crate) fn subagent_catalog(&self, agent: &str) -> Option<sel::ModelCatalog> {
         let (cwd, _) = self.subagents_place();
-        sel::known_catalog(&self.chat.acp, &self.composer.selector.catalogs, &cwd, agent)
+        sel::known_catalog(&self.session.chat.acp, &self.session.composer.selector.catalogs, &cwd, agent)
     }
 
     /// An agent's known modes: its warm session's, else the options cache's, else its saved list's.
     fn subagent_modes(&self, agent: &str) -> Option<Value> {
         let (cwd, _) = self.subagents_place();
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         let usable = |m: &&Value| m.get("availableModes").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
         let prepared = (!cwd.is_empty())
             .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(agent, &cwd)))
@@ -78,7 +78,7 @@ impl State {
             .and_then(|s| s.rest.get("modes"))
             .filter(usable);
         let cached = || acp.agent_options_cache.get(agent).and_then(|c| c.get("modes")).filter(usable);
-        let saved = || self.composer.selector.catalogs.by_config.get(agent).and_then(Option::as_ref).and_then(|c| c.get("modes")).filter(usable);
+        let saved = || self.session.composer.selector.catalogs.by_config.get(agent).and_then(Option::as_ref).and_then(|c| c.get("modes")).filter(usable);
         prepared.or_else(cached).or_else(saved).cloned()
     }
 
@@ -86,7 +86,7 @@ impl State {
     /// options cache's, as `composerOptionControls` reads them (`useProfilePicker`'s `effective`).
     fn subagent_options(&self, agent: &str) -> Vec<Value> {
         let (cwd, _) = self.subagents_place();
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         let prepared = (!cwd.is_empty())
             .then(|| acp.prepared_sessions.get(&model::acp::State::prepare_key(agent, &cwd)))
             .flatten()
@@ -109,10 +109,10 @@ impl State {
 
     fn subagents_start_prepare(&mut self, agent: &str, fresh: bool) {
         let (cwd, project) = self.subagents_place();
-        if cwd.is_empty() || !self.composer.agents.iter().any(|a| a.id == agent) {
+        if cwd.is_empty() || !self.session.composer.agents.iter().any(|a| a.id == agent) {
             return;
         }
-        let status = self.chat.acp.prepare_status(agent, &cwd);
+        let status = self.session.chat.acp.prepare_status(agent, &cwd);
         if fresh {
             self.acp_step(Event::CancelPreparedChat(model::acp::State::prepare_key(agent, &cwd)));
         } else if status.prepared || status.preparing || status.error.is_some() {
@@ -133,8 +133,8 @@ impl State {
             return true;
         }
         let key = model::acp::State::prepare_key(agent, &cwd);
-        let status = self.chat.acp.prepare_status(agent, &cwd);
-        let acp = &self.chat.acp;
+        let status = self.session.chat.acp.prepare_status(agent, &cwd);
+        let acp = &self.session.chat.acp;
         if status.prepared || status.error.is_some() {
             self.subagents_ui.preparing.remove(&key);
             return true;
@@ -154,7 +154,7 @@ impl State {
             return true;
         }
         log::warn!("[subagents] {agent} went away before its session started");
-        self.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "exited", "label": AGENT_GONE, "detail": AGENT_GONE_DETAIL }));
+        self.session.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "exited", "label": AGENT_GONE, "detail": AGENT_GONE_DETAIL }));
         false
     }
 
@@ -192,7 +192,7 @@ impl State {
         if cwd.is_empty() {
             return ModeField::Error(NO_PROJECT.into(), false);
         }
-        let status = self.chat.acp.prepare_status(agent, &cwd);
+        let status = self.session.chat.acp.prepare_status(agent, &cwd);
         if let Some(error) = status.error.as_ref() {
             let label = PrepareError::from_value(error).map_or_else(|| "Could not start the agent".to_owned(), |e| e.label);
             return ModeField::Error(label, true);
@@ -436,7 +436,7 @@ pub(crate) fn model_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Objec
     let mut menu = Menu::new(format!("subagent-model-menu-{id}")).width(320.0).open(open).name(format!("Models for {id}")).on_close(|s: &mut State| s.subagents_ui.model_menu = None);
     if choices.is_empty() {
         let (cwd, _) = s.subagents_place();
-        let status = s.chat.acp.prepare_status(&own, &cwd);
+        let status = s.session.chat.acp.prepare_status(&own, &cwd);
         let words = if cwd.is_empty() {
             NO_PROJECT.to_owned()
         } else if let Some(e) = status.error.as_ref() {

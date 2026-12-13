@@ -445,7 +445,7 @@ impl State {
     pub(crate) fn ssh_workspace_shortcut(&mut self, id: &str) -> bool {
         if !self.ssh.model.workspace_open
             || !self.ssh_available()
-            || self.workspace.tree().agent_launcher_pane_id.is_some()
+            || self.session.workspace.tree().agent_launcher_pane_id.is_some()
         {
             return false;
         }

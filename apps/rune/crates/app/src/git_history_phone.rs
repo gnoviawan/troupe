@@ -19,8 +19,8 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     let c = &t.colors;
     // A refresh of a loaded list keeps `Read::Ready`, so the in-flight set is what disables
     // the button. The first load has no rows yet and is busy too.
-    let refreshing = s.history.log_pending.contains(cwd);
-    let loading = refreshing || !matches!(s.history.log.get(cwd), Some(Read::Ready(_)) | Some(Read::Failed(_)));
+    let refreshing = s.session.history.log_pending.contains(cwd);
+    let loading = refreshing || !matches!(s.session.history.log.get(cwd), Some(Read::Ready(_)) | Some(Read::Failed(_)));
     let refresh_cwd = cwd.to_owned();
     let mut refresh = row()
         .key("git-history-phone-refresh")
@@ -57,7 +57,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.border.alpha(0.6))
-        .on_edit_menu(move |s: &mut State| &mut s.history.filters.entry(edit_cwd.clone()).or_default().query);
+        .on_edit_menu(move |s: &mut State| &mut s.session.history.filters.entry(edit_cwd.clone()).or_default().query);
     let head = col()
         .w_full()
         .px(12.0)
@@ -92,7 +92,7 @@ fn list(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     // The author pick is on the desktop toolbar and is stored for this folder. It shortens
     // the rows, so the full-list graph stays hidden, as `history_tab` does.
     let filtering = !query.is_empty() || filters.author.is_some();
-    match s.history.log.get(cwd) {
+    match s.session.history.log.get(cwd) {
         None | Some(Read::Loading) => note(t, "Loading history..."),
         Some(Read::Failed(_)) => empty(t, true),
         Some(Read::Ready(commits)) if commits.is_empty() => empty(t, false),

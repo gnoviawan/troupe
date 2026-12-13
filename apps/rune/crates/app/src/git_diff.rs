@@ -39,20 +39,20 @@ enum ModeRead {
 impl State {
     /// The saved layout is read once, as the first diff is about to show.
     pub(crate) fn read_diff_mode(&mut self) {
-        let down = crate::connection::link_is_down(&self.status);
-        if down || self.git.diff_mode.read != ModeRead::Unasked {
+        let down = crate::connection::link_is_down(&self.session.status);
+        if down || self.session.git.diff_mode.read != ModeRead::Unasked {
             return;
         }
-        self.git.diff_mode.read = ModeRead::Asked;
+        self.session.git.diff_mode.read = ModeRead::Asked;
         let key = self.device_key(MODE_KEY);
         self.call(WsRequestType::StoreRead, json!({ "key": key }), Pending::ReadDiffMode);
     }
 
     pub(crate) fn diff_mode_loaded(&mut self, saved: Option<Value>) {
-        if self.git.diff_mode.read != ModeRead::Asked {
+        if self.session.git.diff_mode.read != ModeRead::Asked {
             return;
         }
-        self.git.diff_mode.read = ModeRead::Settled;
+        self.session.git.diff_mode.read = ModeRead::Settled;
         let mode = if saved.as_ref().and_then(Value::as_str) == Some("split") { DiffMode::Split } else { DiffMode::Unified };
         self.show_diff_mode(mode);
     }
@@ -60,14 +60,14 @@ impl State {
     /// A lost read is asked again on the next link; any other failure keeps inline.
     pub(crate) fn diff_mode_unread(&mut self, code: &str) {
         log::warn!("[git] reading the diff layout failed: {code}");
-        if self.git.diff_mode.read == ModeRead::Asked {
-            self.git.diff_mode.read = if code == CLOSED { ModeRead::Unasked } else { ModeRead::Settled };
+        if self.session.git.diff_mode.read == ModeRead::Asked {
+            self.session.git.diff_mode.read = if code == CLOSED { ModeRead::Unasked } else { ModeRead::Settled };
         }
     }
 
     /// The layout toggle: every open diff switches and the choice is saved.
     pub(crate) fn set_diff_mode(&mut self, mode: DiffMode) {
-        self.git.diff_mode.read = ModeRead::Settled;
+        self.session.git.diff_mode.read = ModeRead::Settled;
         self.show_diff_mode(mode);
         let value = Value::from(if mode == DiffMode::Split { "split" } else { "inline" });
         self.write(MODE_KEY, value, Pending::Write(MODE_KEY.to_owned()));
@@ -76,8 +76,8 @@ impl State {
 
     /// Lay out every open diff as `mode`; a switch drops the line selection, as React's does.
     fn show_diff_mode(&mut self, mode: DiffMode) {
-        self.git.diff_mode.mode = mode;
-        for diff in self.git.diff_views.values_mut().filter(|diff| diff.view.mode() != mode) {
+        self.session.git.diff_mode.mode = mode;
+        for diff in self.session.git.diff_views.values_mut().filter(|diff| diff.view.mode() != mode) {
             diff.view.set_mode(mode);
             diff.view.set_selection(None);
         }
@@ -89,7 +89,7 @@ thread_local! {
 }
 
 fn view_of<'a>(s: &'a State, id: &str) -> &'a DiffState {
-    s.git.diff_views.get(id).map_or_else(|| EMPTY.with(|e| *e), |diff| &diff.view)
+    s.session.git.diff_views.get(id).map_or_else(|| EMPTY.with(|e| *e), |diff| &diff.view)
 }
 
 /// The body of a diff tab, or `None` for another kind.
@@ -124,12 +124,12 @@ pub fn header(t: &Tokens, id: &str, path: &str, staged: bool) -> El {
 /// The diff of one file side under view key `id`: the view, its read failure, or a note.
 pub fn diff_body(s: &State, t: &'static Tokens, id: &str, cwd: &str, path: &str, staged: bool) -> El {
     let c = &t.colors;
-    match (s.git.diff_views.get(id), s.git.cache.diff_error(cwd, path, staged)) {
+    match (s.session.git.diff_views.get(id), s.session.git.cache.diff_error(cwd, path, staged)) {
         (Some(diff), _) if diff.text.trim().is_empty() => note(t, "No changes to show"),
         (Some(_), _) => {
             let (get, get_mut, select_id) = (id.to_owned(), id.to_owned(), id.to_owned());
             let (ann_id, ann_cwd, ann_path) = (id.to_owned(), cwd.to_owned(), path.to_owned());
-            let split = s.git.diff_mode.mode == DiffMode::Split;
+            let split = s.session.git.diff_mode.mode == DiffMode::Split;
             let toggle = Button::new(if split { "Inline" } else { "Side-by-side" })
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
@@ -138,12 +138,12 @@ pub fn diff_body(s: &State, t: &'static Tokens, id: &str, cwd: &str, path: &str,
                 .on_press(move |s: &mut State| s.set_diff_mode(if split { DiffMode::Unified } else { DiffMode::Split }));
             let view = DiffView::new(
                 move |s: &State| view_of(s, &get),
-                move |s: &mut State| &mut s.git.diff_views.entry(get_mut.clone()).or_insert_with(WorkingDiffView::empty).view,
+                move |s: &mut State| &mut s.session.git.diff_views.entry(get_mut.clone()).or_insert_with(WorkingDiffView::empty).view,
             )
             .annotation(move |s, annotation| hunk_annotation(s, t, &ann_id, &ann_cwd, &ann_path, staged, annotation))
             // React's side-by-side view has no line selection.
             .on_select(move |s: &mut State, _, _| {
-                if let Some(diff) = s.git.diff_views.get_mut(&select_id).filter(|diff| diff.view.mode() == DiffMode::Split) {
+                if let Some(diff) = s.session.git.diff_views.get_mut(&select_id).filter(|diff| diff.view.mode() == DiffMode::Split) {
                     diff.view.set_selection(None);
                 }
             })
@@ -181,18 +181,18 @@ fn hunk_annotation(s: &State, t: &'static Tokens, view_id: &str, cwd: &str, path
     let Some(index) = annotation.id.strip_prefix("hunk-action-").and_then(|i| i.parse::<usize>().ok()) else {
         return col();
     };
-    let Some(diff) = s.git.diff_views.get(view_id) else {
+    let Some(diff) = s.session.git.diff_views.get(view_id) else {
         return col();
     };
     let Some(action) = diff.hunks.get(index) else {
         return col();
     };
     let verb = if staged { "Unstage" } else { "Stage" };
-    let busy = s.git.busy();
+    let busy = s.session.git.busy();
     let press = |patch: String| {
         let (view_id, cwd, path) = (view_id.to_owned(), cwd.to_owned(), path.to_owned());
         move |s: &mut State| {
-            if let Some(diff) = s.git.diff_views.get_mut(&view_id) {
+            if let Some(diff) = s.session.git.diff_views.get_mut(&view_id) {
                 diff.view.set_selection(None);
             }
             if staged {

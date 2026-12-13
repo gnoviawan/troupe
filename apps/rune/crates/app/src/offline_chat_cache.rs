@@ -240,10 +240,10 @@ impl State {
         let Some(host_id) = self.current_host_id() else {
             return;
         };
-        let Some(session) = self.chat.acp.sessions.get(session_id) else {
+        let Some(session) = self.session.chat.acp.sessions.get(session_id) else {
             return;
         };
-        let listed = self.chats.get(session_id);
+        let listed = self.session.chats.get(session_id);
         let project_id = listed
             .and_then(|c| c.project_id.clone())
             .or_else(|| session.rest.get("projectId").and_then(|v| v.as_str()).map(str::to_owned))
@@ -253,7 +253,7 @@ impl State {
             .clone()
             .or_else(|| listed.and_then(|c| c.named_title()).map(str::to_owned))
             .unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned());
-        let messages = self.chat.acp.messages.get(session_id).cloned().unwrap_or_default();
+        let messages = self.session.chat.acp.messages.get(session_id).cloned().unwrap_or_default();
         let now = crate::ids::now_ms();
         let payload = CachedChatPayload {
             metadata: CachedChatMetadata {
@@ -269,7 +269,7 @@ impl State {
                 kind: listed.and_then(|c| c.kind.clone()),
             },
             messages,
-            tool_calls: self.chat.acp.tool_calls.get(session_id).cloned().unwrap_or_default(),
+            tool_calls: self.session.chat.acp.tool_calls.get(session_id).cloned().unwrap_or_default(),
         };
         let Ok(json) = serde_json::to_string(&payload) else {
             return;
@@ -330,15 +330,15 @@ impl State {
             background_commands: None,
             rest,
         };
-        self.chat.acp.sessions.entry(chat_id.to_owned()).or_insert(session);
+        self.session.chat.acp.sessions.entry(chat_id.to_owned()).or_insert(session);
         if !payload.messages.is_empty() {
-            self.chat.acp.messages.entry(chat_id.to_owned()).or_insert(payload.messages);
+            self.session.chat.acp.messages.entry(chat_id.to_owned()).or_insert(payload.messages);
         }
         if !payload.tool_calls.is_empty() {
-            self.chat.acp.tool_calls.entry(chat_id.to_owned()).or_insert(payload.tool_calls);
+            self.session.chat.acp.tool_calls.entry(chat_id.to_owned()).or_insert(payload.tool_calls);
         }
-        if self.chats.get(chat_id).is_none() {
-            self.chats.list.push(Chat {
+        if self.session.chats.get(chat_id).is_none() {
+            self.session.chats.list.push(Chat {
                 session_id: chat_id.to_owned(),
                 project_id,
                 title: title_opt.unwrap_or_else(|| UNTITLED_HOST_TITLE.to_owned()),
@@ -357,8 +357,8 @@ impl State {
                 absorbed: Vec::new(),
             });
         }
-        self.chats.is_loaded = true;
-        self.chat.loaded.insert(chat_id.to_owned());
+        self.session.chats.is_loaded = true;
+        self.session.chat.loaded.insert(chat_id.to_owned());
         true
     }
 }

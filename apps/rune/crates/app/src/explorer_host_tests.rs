@@ -9,7 +9,7 @@ use crate::State;
 fn editing(files: &[&str]) -> State {
     let mut s = State::default();
     for path in files {
-        s.workspace.files.open.push(OpenFile {
+        s.session.workspace.files.open.push(OpenFile {
             file_path: (*path).into(),
             cursor_position: Cursor { line: 1, col: 1 },
             scroll_top: 0.0,
@@ -18,26 +18,26 @@ fn editing(files: &[&str]) -> State {
             draft_content: Some("xdisk".into()),
             last_modified: 0.0,
         });
-        s.editors.open(path, None);
+        s.session.editors.open(path, None);
         let read = Read { content: "disk".into(), modified_at: 1.0, content_hash: Some(sha256_hex("disk")) };
-        s.editors.step(Event::Loaded { path: (*path).into(), result: Ok(read) });
-        s.editors.key(path, &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+        s.session.editors.step(Event::Loaded { path: (*path).into(), result: Ok(read) });
+        s.session.editors.key(path, &KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
     }
-    s.editors.effects.clear();
-    s.explorer.step(Tree::Root(Some("/w/alpha".into())));
+    s.session.editors.effects.clear();
+    s.session.explorer.step(Tree::Root(Some("/w/alpha".into())));
     s
 }
 
 fn renamed(s: &mut State, from: &str, to: &str, dir: bool) {
     let entry = Entry { name: from.rsplit('/').next().unwrap().into(), path: from.into(), dir, ignored: false };
-    s.explorer.tree.listings.insert("/w/alpha".into(), model::explorer::Listing::Ready(vec![entry.clone()]));
-    s.explorer.step(Tree::StartRename(from.into()));
-    s.explorer.step(Tree::Done { op: Op::Rename { from: from.into(), to: to.into() }, result: Ok(()) });
+    s.session.explorer.tree.listings.insert("/w/alpha".into(), model::explorer::Listing::Ready(vec![entry.clone()]));
+    s.session.explorer.step(Tree::StartRename(from.into()));
+    s.session.explorer.step(Tree::Done { op: Op::Rename { from: from.into(), to: to.into() }, result: Ok(()) });
     s.run_explorer_effects();
 }
 
 fn buffer(s: &State, path: &str) -> Option<(String, bool)> {
-    s.editors.docs.docs.get(path).map(|d| (d.editor.text(), d.is_dirty()))
+    s.session.editors.docs.docs.get(path).map(|d| (d.editor.text(), d.is_dirty()))
 }
 
 #[test]
@@ -46,9 +46,9 @@ fn renaming_a_file_with_unsaved_edits_keeps_them_under_the_new_name() {
     renamed(&mut s, "/w/alpha/a.rs", "/w/alpha/b.rs", false);
     assert_eq!(buffer(&s, "/w/alpha/b.rs"), Some(("xdisk".into(), true)));
     assert_eq!(buffer(&s, "/w/alpha/a.rs"), None);
-    let record = s.workspace.files.get("/w/alpha/b.rs").expect("the record follows");
+    let record = s.session.workspace.files.get("/w/alpha/b.rs").expect("the record follows");
     assert_eq!((record.is_dirty, record.draft_content.as_deref()), (true, Some("xdisk")));
-    assert!(s.workspace.files.get("/w/alpha/a.rs").is_none());
+    assert!(s.session.workspace.files.get("/w/alpha/a.rs").is_none());
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn renaming_a_folder_moves_every_open_file_inside_it_with_its_edits() {
     assert_eq!(buffer(&s, "/w/alpha/lib/a.rs"), Some(("xdisk".into(), true)));
     assert_eq!(buffer(&s, "/w/alpha/lib/deep/b.rs"), Some(("xdisk".into(), true)));
     assert_eq!(buffer(&s, "/w/alpha/srcx.rs"), Some(("xdisk".into(), true)), "a sibling sharing the prefix stays");
-    assert!(s.workspace.files.get("/w/alpha/lib/deep/b.rs").is_some());
+    assert!(s.session.workspace.files.get("/w/alpha/lib/deep/b.rs").is_some());
 }
 
 /// The app with its project's folder listed as `a.rs` and `b.rs`, on screen.
@@ -68,9 +68,9 @@ fn listed_tree() -> rune::Runtime<State> {
         let root = s.active_project().and_then(|p| p.path.clone()).expect("the project has a folder");
         let file = |name: &str| Entry { name: name.into(), path: format!("{root}/{name}"), dir: false, ignored: false };
         let entries = vec![file("a.rs"), file("b.rs")];
-        s.explorer.step(Tree::Root(Some(root.clone())));
-        s.explorer.step(Tree::Listed { dir: root, result: Ok(entries) });
-        s.explorer.effects.clear();
+        s.session.explorer.step(Tree::Root(Some(root.clone())));
+        s.session.explorer.step(Tree::Listed { dir: root, result: Ok(entries) });
+        s.session.explorer.effects.clear();
         s.layout_step(model::shell_layout::Event::SetSidePanelVisible(serde_json::json!(true)));
         true
     });
@@ -87,36 +87,36 @@ fn shortcut(rt: &mut rune::Runtime<State>, key: Key) {
 #[test]
 fn the_rename_and_delete_shortcuts_act_on_the_explorer_only_while_it_has_focus() {
     let mut rt = listed_tree();
-    let root = rt.state.explorer.tree.root.clone().expect("a root");
+    let root = rt.state.session.explorer.tree.root.clone().expect("a root");
     let a = format!("{root}/a.rs");
     rt.update_if(|s, _tx| {
-        s.explorer.step(Tree::Select(a.clone()));
+        s.session.explorer.step(Tree::Select(a.clone()));
         true
     });
     shortcut(&mut rt, Key::Function(2));
-    assert!(rt.state.explorer.tree.inline.is_none(), "F2 elsewhere leaves the explorer alone");
+    assert!(rt.state.session.explorer.tree.inline.is_none(), "F2 elsewhere leaves the explorer alone");
     crate::tests::tap(&mut rt, &ui::explorer::row_key(&a));
     shortcut(&mut rt, Key::Delete);
-    assert_eq!(rt.state.explorer.tree.deleting.len(), 1, "Delete asks to delete the selection");
+    assert_eq!(rt.state.session.explorer.tree.deleting.len(), 1, "Delete asks to delete the selection");
     rt.update_if(|s, _tx| {
-        s.explorer.step(Tree::CancelDelete);
+        s.session.explorer.step(Tree::CancelDelete);
         true
     });
     crate::tests::tap(&mut rt, &ui::explorer::row_key(&a));
     shortcut(&mut rt, Key::Function(2));
-    assert!(matches!(&rt.state.explorer.tree.inline, Some(model::explorer::Inline::Rename { entry }) if entry.path == a));
+    assert!(matches!(&rt.state.session.explorer.tree.inline, Some(model::explorer::Inline::Rename { entry }) if entry.path == a));
 }
 
 #[test]
 fn a_search_match_opens_its_file_with_the_caret_waiting_for_its_line() {
     use model::explorer::search::{FileHits, Match};
     let mut rt = listed_tree();
-    let root = rt.state.explorer.tree.root.clone().expect("a root");
+    let root = rt.state.session.explorer.tree.root.clone().expect("a root");
     let path = format!("{root}/a.rs");
     let hits = FileHits { path: path.clone(), matches: vec![Match { line: 7, text: "fn main() {}".into() }] };
     rt.update_if(|s, _tx| {
-        s.explorer.query = rune::TextEdit::new("main");
-        let search = &mut s.explorer.tree.search;
+        s.session.explorer.query = rune::TextEdit::new("main");
+        let search = &mut s.session.explorer.tree.search;
         search.query = "main".into();
         search.completed = "main".into();
         search.results = vec![hits.clone()];
@@ -128,7 +128,7 @@ fn a_search_match_opens_its_file_with_the_caret_waiting_for_its_line() {
     assert!(crate::tests::present(&rt, "explorer-search-results"), "the results show for a query");
     assert!(!crate::tests::present(&rt, "explorer-rows"), "the tree gives way to current results");
     crate::tests::tap(&mut rt, &format!("explorer-search-match-{path}:7:0"));
-    let tabs: Vec<String> = model::workspace::leaves(rt.state.workspace.root())
+    let tabs: Vec<String> = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -137,12 +137,12 @@ fn a_search_match_opens_its_file_with_the_caret_waiting_for_its_line() {
         })
         .collect();
     assert!(tabs.contains(&path), "the file opens in a tab: {tabs:?}");
-    assert_eq!(rt.state.editors.lines.get(&path), Some(&7), "the caret waits for the file to load");
-    assert_eq!(rt.state.explorer.tree.search.active.as_ref().map(|(p, l, _)| (p.as_str(), *l)), Some((path.as_str(), 7)));
+    assert_eq!(rt.state.session.editors.lines.get(&path), Some(&7), "the caret waits for the file to load");
+    assert_eq!(rt.state.session.explorer.tree.search.active.as_ref().map(|(p, l, _)| (p.as_str(), *l)), Some((path.as_str(), 7)));
 }
 
 fn editor_tabs(rt: &rune::Runtime<State>) -> Vec<String> {
-    model::workspace::leaves(rt.state.workspace.root())
+    model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -162,13 +162,13 @@ fn press(rt: &mut rune::Runtime<State>, key: Key, mods: Mods) {
 fn searched(files_tab: bool) -> (rune::Runtime<State>, String, String) {
     use model::explorer::search::{FileHits, Match, Tab as SearchTab};
     let mut rt = listed_tree();
-    let root = rt.state.explorer.tree.root.clone().expect("a root");
+    let root = rt.state.session.explorer.tree.root.clone().expect("a root");
     let (a, b) = (format!("{root}/a.rs"), format!("{root}/b.rs"));
     let hits = FileHits { path: b.clone(), matches: vec![Match { line: 2, text: "fn b() {}".into() }] };
     rt.update_if(|s, _tx| {
-        s.explorer.step(Tree::Select(a.clone()));
-        s.explorer.query = rune::TextEdit::new("fn b");
-        let search = &mut s.explorer.tree.search;
+        s.session.explorer.step(Tree::Select(a.clone()));
+        s.session.explorer.query = rune::TextEdit::new("fn b");
+        let search = &mut s.session.explorer.tree.search;
         search.query = "fn b".into();
         search.completed = "fn b".into();
         search.results = vec![hits.clone()];
@@ -197,7 +197,7 @@ fn return_on_a_focused_search_result_opens_the_match_not_the_hidden_tree_selecti
     let tabs = editor_tabs(&rt);
     assert!(tabs.contains(&b), "the match opens: {tabs:?}");
     assert!(!tabs.contains(&a), "the tree's hidden selection does not open: {tabs:?}");
-    assert_eq!(rt.state.editors.lines.get(&b), Some(&2));
+    assert_eq!(rt.state.session.editors.lines.get(&b), Some(&2));
 }
 
 #[test]
@@ -209,12 +209,12 @@ fn keys_from_the_search_field_skip_the_hidden_tree_and_reach_the_results() {
     });
     rt.frame(0.4);
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.explorer.tree.selected.as_deref(), Some(a.as_str()), "Down does not walk the hidden tree");
+    assert_eq!(rt.state.session.explorer.tree.selected.as_deref(), Some(a.as_str()), "Down does not walk the hidden tree");
     let ctrl = Mods { ctrl: true, ..Mods::default() };
     press(&mut rt, Key::Text("a".into()), ctrl);
     press(&mut rt, Key::Text("c".into()), ctrl);
-    assert!(rt.state.explorer.tree.clipboard.is_none(), "Ctrl+C does not copy the hidden selection");
-    assert_eq!(rt.state.explorer.tree.selection.len(), 1, "Ctrl+A does not select the hidden rows");
+    assert!(rt.state.session.explorer.tree.clipboard.is_none(), "Ctrl+C does not copy the hidden selection");
+    assert_eq!(rt.state.session.explorer.tree.selection.len(), 1, "Ctrl+A does not select the hidden rows");
     press(&mut rt, Key::Enter, Mods::default());
     let tabs = editor_tabs(&rt);
     assert!(tabs.contains(&b) && !tabs.contains(&a), "Return opens the first file result: {tabs:?}");
@@ -223,13 +223,13 @@ fn keys_from_the_search_field_skip_the_hidden_tree_and_reach_the_results() {
 #[test]
 fn shift_with_an_arrow_leaves_the_tree_alone() {
     let mut rt = listed_tree();
-    let root = rt.state.explorer.tree.root.clone().expect("a root");
+    let root = rt.state.session.explorer.tree.root.clone().expect("a root");
     let a = format!("{root}/a.rs");
     crate::tests::tap(&mut rt, &ui::explorer::row_key(&a));
     press(&mut rt, Key::Down, Mods { shift: true, ..Mods::default() });
-    assert_eq!(rt.state.explorer.tree.selected.as_deref(), Some(a.as_str()));
+    assert_eq!(rt.state.session.explorer.tree.selected.as_deref(), Some(a.as_str()));
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.explorer.tree.selected, Some(format!("{root}/b.rs")));
+    assert_eq!(rt.state.session.explorer.tree.selected, Some(format!("{root}/b.rs")));
 }
 
 /// `poll`'s blur check, with the focus as the frame left it. The test runtime does not run `poll`.
@@ -247,7 +247,7 @@ fn name_blur(rt: &mut rune::Runtime<State>) -> bool {
 fn blur_cancels_an_inline_name_after_the_field_has_had_focus() {
     let mut rt = listed_tree();
     rt.update_if(|s, _| {
-        s.explorer.step(model::explorer::Event::StartCreate { parent: None, kind: model::explorer::Kind::File });
+        s.session.explorer.step(model::explorer::Event::StartCreate { parent: None, kind: model::explorer::Kind::File });
         true
     });
     rt.frame(0.05);
@@ -263,25 +263,25 @@ fn blur_cancels_an_inline_name_after_the_field_has_had_focus() {
     rt.update(|_, tx| tx.blur());
     rt.frame(0.14);
     assert!(name_blur(&mut rt), "focus leaving the field cancels it");
-    assert!(rt.state.explorer.tree.inline.is_none());
+    assert!(rt.state.session.explorer.tree.inline.is_none());
 }
 
 #[test]
 fn a_create_stays_on_screen_while_a_search_hides_the_tree() {
     let mut rt = listed_tree();
     rt.update_if(|s, _| {
-        s.explorer.step(model::explorer::Event::StartCreate { parent: None, kind: model::explorer::Kind::Folder });
-        s.explorer.query = rune::TextEdit::new("main");
-        let search = &mut s.explorer.tree.search;
+        s.session.explorer.step(model::explorer::Event::StartCreate { parent: None, kind: model::explorer::Kind::Folder });
+        s.session.explorer.query = rune::TextEdit::new("main");
+        let search = &mut s.session.explorer.tree.search;
         search.query = "main".into();
         search.completed = "main".into();
         search.due = None;
         true
     });
     rt.frame(0.2);
-    assert!(!rt.state.explorer.tree.search.shows_tree(), "the query hides the tree");
+    assert!(!rt.state.session.explorer.tree.search.shows_tree(), "the query hides the tree");
     assert!(rt.find(ui::explorer::NAME_KEY).is_some(), "the name field stays above the results");
-    assert!(rt.state.explorer.tree.inline.is_some());
+    assert!(rt.state.session.explorer.tree.inline.is_some());
 }
 
 #[test]
@@ -289,25 +289,25 @@ fn a_live_link_retries_a_failed_root_and_leaves_a_listed_one() {
     use client::link::Status;
     use client::ws::Output;
     let mut s = State::default();
-    s.status = Status::Reconnecting { tries: 1, delay_s: 1.0 };
-    s.explorer.step(model::explorer::Event::Root(Some("/w/alpha".into())));
-    s.explorer.step(model::explorer::Event::Listed { dir: "/w/alpha".into(), result: Err("nope".into()) });
-    s.explorer.effects.clear();
+    s.session.status = Status::Reconnecting { tries: 1, delay_s: 1.0 };
+    s.session.explorer.step(model::explorer::Event::Root(Some("/w/alpha".into())));
+    s.session.explorer.step(model::explorer::Event::Listed { dir: "/w/alpha".into(), result: Err("nope".into()) });
+    s.session.explorer.effects.clear();
     s.apply(Output::Status(Status::Live));
-    assert!(matches!(s.explorer.tree.listings.get("/w/alpha"), Some(model::explorer::Listing::Loading)));
-    assert!(s.explorer.effects.iter().any(|e| matches!(e, model::explorer::Effect::List(d) if d == "/w/alpha")));
-    s.explorer.effects.clear();
-    s.explorer.step(model::explorer::Event::Listed { dir: "/w/alpha".into(), result: Ok(vec![]) });
+    assert!(matches!(s.session.explorer.tree.listings.get("/w/alpha"), Some(model::explorer::Listing::Loading)));
+    assert!(s.session.explorer.effects.iter().any(|e| matches!(e, model::explorer::Effect::List(d) if d == "/w/alpha")));
+    s.session.explorer.effects.clear();
+    s.session.explorer.step(model::explorer::Event::Listed { dir: "/w/alpha".into(), result: Ok(vec![]) });
     s.apply(Output::Status(Status::Live));
-    assert!(s.explorer.effects.is_empty(), "a link that is already live does not list the root again");
+    assert!(s.session.explorer.effects.is_empty(), "a link that is already live does not list the root again");
 }
 
 #[test]
 fn a_match_in_a_file_that_opens_without_a_text_doc_leaves_no_line_waiting() {
     let mut s = editing(&[]);
-    s.editors.reveal_line("/w/alpha/logo.png", 4);
+    s.session.editors.reveal_line("/w/alpha/logo.png", 4);
     s.sync_editors();
-    assert!(s.editors.lines.is_empty(), "no doc will ever take the line");
+    assert!(s.session.editors.lines.is_empty(), "no doc will ever take the line");
 }
 
 const A: &str = "/w/alpha/a.rs";
@@ -316,17 +316,17 @@ const B: &str = "/w/alpha/b.rs";
 /// `a.rs` holding unsaved edits, on a host that answers nothing by itself.
 fn editing_on_a_host() -> State {
     let mut s = editing(&[A]);
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     s
 }
 
 fn rename_asked(s: &mut State) {
-    s.explorer.effects.push(model::explorer::Effect::Run(Op::Rename { from: A.into(), to: B.into() }));
+    s.session.explorer.effects.push(model::explorer::Effect::Run(Op::Rename { from: A.into(), to: B.into() }));
     s.run_explorer_effects();
 }
 
 fn rename_sent(s: &State) -> bool {
-    s.editor_host.renames.iter().any(|hold| hold.from == A && hold.sent)
+    s.session.editor_host.renames.iter().any(|hold| hold.from == A && hold.sent)
 }
 
 fn rename_answered(s: &mut State, result: Result<serde_json::Value, client::http::HttpError>) {
@@ -346,11 +346,11 @@ fn a_rename_waits_for_the_auto_save_in_flight_and_the_file_keeps_saving_under_it
     s.auto_save_tick(10.0);
     s.now = 11.0;
     s.auto_save_tick(11.0);
-    assert_eq!(s.editors.docs.docs[A].saving.as_deref(), Some("xdisk"), "the auto save is on the wire");
+    assert_eq!(s.session.editors.docs.docs[A].saving.as_deref(), Some("xdisk"), "the auto save is on the wire");
 
     rename_asked(&mut s);
     assert!(!rename_sent(&s), "the rename waits for the write in flight");
-    s.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    s.session.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
     write_answered(&mut s, A, "xdisk");
     assert!(rename_sent(&s), "the write landed, so the rename goes");
 
@@ -358,17 +358,17 @@ fn a_rename_waits_for_the_auto_save_in_flight_and_the_file_keeps_saving_under_it
         s.now = now;
         s.auto_save_tick(now);
     }
-    let doc = &s.editors.docs.docs[A];
+    let doc = &s.session.editors.docs.docs[A];
     assert!(doc.saving.is_none() && doc.is_dirty(), "a write asked for during the rename waits for it");
-    assert_eq!(s.editor_host.writes.len(), 1);
+    assert_eq!(s.session.editor_host.writes.len(), 1);
 
     rename_answered(&mut s, Ok(serde_json::Value::Null));
-    let doc = &s.editors.docs.docs[B];
+    let doc = &s.session.editors.docs.docs[B];
     let text = doc.editor.text();
     assert_eq!(doc.saving.as_deref(), Some(text.as_str()), "the held save writes the new path");
-    assert_eq!(s.editor_host.writes.last().map(|w| w.0.as_str()), Some(B));
+    assert_eq!(s.session.editor_host.writes.last().map(|w| w.0.as_str()), Some(B));
     write_answered(&mut s, B, &text);
-    let doc = &s.editors.docs.docs[B];
+    let doc = &s.session.editors.docs.docs[B];
     assert!(doc.saving.is_none() && !doc.is_dirty(), "the file keeps saving under its new name");
     assert!(s.toasts.visible().is_empty(), "both writes were auto saves");
 }
@@ -378,12 +378,12 @@ fn a_save_asked_for_during_a_rename_that_fails_writes_the_old_path() {
     let mut s = editing_on_a_host();
     rename_asked(&mut s);
     assert!(rename_sent(&s), "nothing in flight: the rename goes at once");
-    s.editors.save(A);
+    s.session.editors.save(A);
     s.run_editor_effects();
-    assert!(s.editor_host.writes.is_empty(), "the save waits for the rename");
+    assert!(s.session.editor_host.writes.is_empty(), "the save waits for the rename");
     rename_answered(&mut s, Err(client::http::HttpError::Refused { status: 409, code: "EXISTS".into(), message: "taken".into() }));
-    assert!(s.editor_host.renames.is_empty());
-    assert_eq!(s.editor_host.writes.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), [A]);
+    assert!(s.session.editor_host.renames.is_empty());
+    assert_eq!(s.session.editor_host.writes.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), [A]);
     write_answered(&mut s, A, "xdisk");
     assert!(s.toasts.visible().iter().any(|t| t.title == "a.rs saved"));
 }
@@ -392,13 +392,13 @@ fn a_save_asked_for_during_a_rename_that_fails_writes_the_old_path() {
 fn an_overwrite_held_by_a_rename_stays_an_overwrite_when_a_save_follows() {
     let mut s = editing_on_a_host();
     rename_asked(&mut s);
-    s.editors.step(Event::Overwrite { path: A.into() });
+    s.session.editors.step(Event::Overwrite { path: A.into() });
     s.run_editor_effects();
-    s.editors.save(A);
+    s.session.editors.save(A);
     s.run_editor_effects();
-    assert!(s.editor_host.writes.is_empty(), "both wait for the rename");
+    assert!(s.session.editor_host.writes.is_empty(), "both wait for the rename");
     rename_answered(&mut s, Ok(serde_json::Value::Null));
-    assert_eq!(s.editor_host.writes.iter().map(|w| (w.0.as_str(), w.2.as_deref())).collect::<Vec<_>>(), [(B, None)]);
+    assert_eq!(s.session.editor_host.writes.iter().map(|w| (w.0.as_str(), w.2.as_deref())).collect::<Vec<_>>(), [(B, None)]);
 }
 
 #[test]
@@ -407,18 +407,18 @@ fn a_save_held_by_a_rename_arms_no_auto_save_and_writes_the_later_edits_with_its
     s.set_setting("editorAutoSaveDelayMs", serde_json::json!(1000));
     s.set_setting("editorAutoSave", serde_json::json!(true));
     rename_asked(&mut s);
-    s.editors.save(A);
+    s.session.editors.save(A);
     s.run_editor_effects();
-    s.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    s.session.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
     for now in [10.0, 11.0, 12.0] {
         s.now = now;
         s.auto_save_tick(now);
         assert_eq!(s.next_auto_save(), None, "no auto save timer runs for a held save");
     }
-    assert!(!s.editor_host.auto.writing.contains(A), "no auto save came due");
-    assert!(s.editor_host.writes.is_empty());
+    assert!(!s.session.editor_host.auto.writing.contains(A), "no auto save came due");
+    assert!(s.session.editor_host.writes.is_empty());
     rename_answered(&mut s, Ok(serde_json::Value::Null));
-    assert_eq!(s.editor_host.writes, [(B.to_owned(), "xydisk".to_owned(), Some(sha256_hex("disk")))]);
+    assert_eq!(s.session.editor_host.writes, [(B.to_owned(), "xydisk".to_owned(), Some(sha256_hex("disk")))]);
     write_answered(&mut s, B, "xydisk");
     assert!(s.toasts.visible().iter().any(|t| t.title == "b.rs saved"));
 }
@@ -429,14 +429,14 @@ fn auto_save_picks_a_file_up_again_once_its_held_save_is_released_and_fails() {
     s.set_setting("editorAutoSaveDelayMs", serde_json::json!(1000));
     s.set_setting("editorAutoSave", serde_json::json!(true));
     rename_asked(&mut s);
-    s.editors.save(A);
+    s.session.editors.save(A);
     s.run_editor_effects();
-    s.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
+    s.session.editors.key(A, &KeyEvent { key: Key::Text("y".into()), mods: Mods::default() });
     s.now = 10.0;
     s.auto_save_tick(10.0);
     assert_eq!(s.next_auto_save(), None, "held");
     rename_answered(&mut s, Err(client::http::HttpError::Refused { status: 409, code: "EXISTS".into(), message: "taken".into() }));
-    assert_eq!(s.editor_host.writes.iter().map(|w| (w.0.as_str(), w.1.as_str())).collect::<Vec<_>>(), [(A, "xydisk")]);
+    assert_eq!(s.session.editor_host.writes.iter().map(|w| (w.0.as_str(), w.1.as_str())).collect::<Vec<_>>(), [(A, "xydisk")]);
     s.editor_fetched(
         crate::host::Fetch::FileWrite { path: A.into(), content: "xydisk".into() },
         Err(client::http::HttpError::Refused { status: 500, code: "WRITE_FAILED".into(), message: "disk full".into() }),
@@ -451,18 +451,18 @@ fn auto_save_picks_a_file_up_again_once_its_held_save_is_released_and_fails() {
 #[test]
 fn a_rename_answering_after_its_project_was_left_moves_the_visible_projects_overlapping_files() {
     let mut s = State::default();
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     activate_project(&mut s, "project-a", "/p", "/p/src/a.md", true);
     let rename = Op::Rename { from: "/p/src".into(), to: "/p/lib".into() };
-    s.explorer.effects.push(model::explorer::Effect::Run(rename.clone()));
+    s.session.explorer.effects.push(model::explorer::Effect::Run(rename.clone()));
     s.run_explorer_effects();
-    assert!(s.editor_host.renames.iter().any(|hold| hold.sent), "project A's rename is on the wire");
+    assert!(s.session.editor_host.renames.iter().any(|hold| hold.sent), "project A's rename is on the wire");
 
     activate_project(&mut s, "project-b", "/p/src", "/p/src/b.md", false);
     s.sync_editors();
     s.explorer_fetched(crate::host::Fetch::ExplorerOp(rename), Ok(serde_json::Value::Null));
 
-    let tabs: Vec<String> = model::workspace::leaves(s.workspace.root())
+    let tabs: Vec<String> = model::workspace::leaves(s.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter())
         .filter_map(|tab| match tab {
@@ -471,8 +471,8 @@ fn a_rename_answering_after_its_project_was_left_moves_the_visible_projects_over
         })
         .collect();
     assert_eq!(tabs, ["/p/lib/b.md"], "project B's tab follows its folder");
-    assert!(s.workspace.files.get("/p/lib/b.md").is_some(), "and its record");
-    assert!(s.workspace.files.get("/p/src/b.md").is_none());
+    assert!(s.session.workspace.files.get("/p/lib/b.md").is_some(), "and its record");
+    assert!(s.session.workspace.files.get("/p/src/b.md").is_none());
 }
 
 /// One project, rooted at `root`, with `path` open in a tab and its record.
@@ -496,7 +496,7 @@ fn activate_project(s: &mut State, project: &str, root: &str, path: &str, dirty:
             "activePaneId": "left"
         }
     });
-    let hydrated = model::persistence::hydrate(Some(record), Some(root), &[], None, s.workspace.ids(), &mut Vec::new());
+    let hydrated = model::persistence::hydrate(Some(record), Some(root), &[], None, s.session.workspace.ids(), &mut Vec::new());
     s.activate_workspace(project, Some(hydrated));
 }
 
@@ -506,12 +506,12 @@ fn activate_project(s: &mut State, project: &str, root: &str, path: &str, dirty:
 fn a_new_roots_status_read_waits_for_a_git_write_to_settle() {
     let mut s = crate::git_tests::on_alpha();
     crate::git_tests::answer_all(&mut s, crate::git_tests::host);
-    s.explorer.step(Tree::Root(None));
-    s.git.mutating = true;
-    let status = |s: &State| s.git.unsent.iter().filter(|(_, r)| r.path == "/git/status").count();
+    s.session.explorer.step(Tree::Root(None));
+    s.session.git.mutating = true;
+    let status = |s: &State| s.session.git.unsent.iter().filter(|(_, r)| r.path == "/git/status").count();
     s.sync_explorer();
     assert_eq!(status(&s), 0, "no read during the write");
-    s.git.mutating = false;
+    s.session.git.mutating = false;
     s.sync_explorer();
     assert_eq!(status(&s), 1, "the read once the write settles");
     s.sync_explorer();

@@ -89,7 +89,7 @@ pub fn body(
         .gap(1.0)
         .role("list")
         .label("Projects");
-    let (groups, ungrouped) = layout(&s.projects.store.projects, &s.projects.store.groups);
+    let (groups, ungrouped) = layout(&s.session.projects.store.projects, &s.session.projects.store.groups);
     let drag_preview = crate::rail_project_drag::preview_ids(s);
     let mut grouped = col().w_full().px(8.0).gap(4.0).role("list").label("Groups");
     let has_groups = !groups.is_empty();
@@ -176,7 +176,7 @@ pub fn body(
             .gap(1.0)
             .role("list")
             .label("Quick chats")
-            .children(chat_list(s, t, QUICK_LIST, s.chats.quick().collect(), false, false));
+            .children(chat_list(s, t, QUICK_LIST, s.session.chats.quick().collect(), false, false));
         if has_groups {
             let new_group = shell::rail_button(
                 t,

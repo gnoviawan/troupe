@@ -25,7 +25,7 @@ fn a_paste_of_files_does_not_also_type_the_text_beside_them() {
 fn chat(image: bool, embed: bool) -> (State, Host) {
     let mut s = loaded();
     s.install_new_chat("chat-1", "agent-1");
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "capabilities": { "promptCapabilities": { "image": image, "embeddedContext": embed } } }),
     );
@@ -189,12 +189,12 @@ fn a_picker_answer_for_a_closed_chat_never_recreates_its_draft() {
     let (mut s, host) = chat(true, true);
     // The native dialog held focus while the chat closed: its mounted draft is gone.
     s.draft_mut(&host).edit.insert("draft");
-    s.composer.drafts.remove(&host);
+    s.session.composer.drafts.remove(&host);
     let path = dir.file("main.rs", b"fn main() {}");
     let mut tx = rune::Tx::default();
     s.picker_answered(&host, Ok(Some(path)), true, &mut tx);
     assert!(s.draft(&host).is_none(), "a late pick does not recreate the draft");
-    assert!(!s.composer.drafts.contains_key(&host), "no stale entry is inserted");
+    assert!(!s.session.composer.drafts.contains_key(&host), "no stale entry is inserted");
     assert_eq!(tx.focused(), None, "and nothing takes focus");
 }
 
@@ -215,7 +215,7 @@ fn a_picker_answer_for_a_closed_chat_with_a_retained_draft_is_dropped() {
 fn a_picker_answer_reaches_a_shown_composer_with_no_draft_yet() {
     let dir = Scratch::new("fresh-pick");
     let (mut s, host) = chat(true, true);
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     let path = dir.file("main.rs", b"fn main() {}");
     s.picker_answered(&host, Ok(Some(path)), false, &mut rune::Tx::default());
     assert_eq!(staged(&s, &host).len(), 1, "an untouched composer on screen takes the pick");
@@ -227,10 +227,10 @@ fn a_picker_answer_follows_the_chat_that_replaced_it() {
     let (mut s, old) = chat(true, true);
     s.install_new_chat("chat-2", "agent-1");
     let new = Host::Chat("chat-2".into());
-    s.composer.replaced.insert("chat-1".into(), "chat-2".into());
+    s.session.composer.replaced.insert("chat-1".into(), "chat-2".into());
     // The replacement's composer is mounted on screen; the closed chat's stale entry must not
     // take it.
-    s.composer.attach.shown.borrow_mut().push(new.clone());
+    s.session.composer.attach.shown.borrow_mut().push(new.clone());
     s.draft_mut(&new);
     s.draft_mut(&old).edit.insert("stale");
     let path = dir.file("main.rs", b"fn main() {}");
@@ -272,7 +272,7 @@ fn files_read_by_bytes_follow_add_files_and_toast_each_refusal_once() {
 #[test]
 fn the_web_refuses_an_image_for_an_agent_without_images() {
     let (mut s, host) = chat(false, true);
-    s.composer.attach.no_temp_files = true;
+    s.session.composer.attach.no_temp_files = true;
     s.attach_files(&host, vec![ReadFile { name: "a.png".into(), mime: Some("image/png".into()), size: 4, bytes: vec![1; 4] }]);
     assert!(staged(&s, &host).is_empty());
     assert_eq!(toasts(&s), [NO_IMAGES]);
@@ -293,8 +293,8 @@ fn showing_chats(chats: &[&str]) -> rune::Runtime<State> {
         let id = (*id).to_owned();
         rt.update_if(move |s, _| {
             s.install_new_chat(&id, "agent-1");
-            s.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }));
-            s.workspace.step(model::workspace::Event::AddAgentChatTab(id.clone(), None));
+            s.session.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }));
+            s.session.workspace.step(model::workspace::Event::AddAgentChatTab(id.clone(), None));
             true
         });
         rt.frame(0.05);
@@ -307,11 +307,11 @@ fn a_page_drop_lands_in_the_composer_last_used_while_it_is_shown() {
     let mut rt = showing_chats(&["chat-1"]);
     let host = Host::Chat("chat-1".into());
     let s = &mut rt.state;
-    assert!(s.composer.attach.shown.borrow().contains(&host), "the frame recorded the chat's composer");
-    s.composer.attach.last_host = Some(host.clone());
+    assert!(s.session.composer.attach.shown.borrow().contains(&host), "the frame recorded the chat's composer");
+    s.session.composer.attach.last_host = Some(host.clone());
     let mut arrival = text_drop();
     arrival.failed = 1;
-    s.composer.attach.inbox.borrow_mut().push(arrival);
+    s.session.composer.attach.inbox.borrow_mut().push(arrival);
     assert!(s.drain_attachments());
     assert_eq!(staged(s, &host).len(), 1, "the files read still stage");
     assert_eq!(toasts(s), [attach::READ_FAILED], "the one the browser could not read is reported");
@@ -323,11 +323,11 @@ fn a_page_drop_never_lands_in_a_hidden_chats_draft() {
     let mut rt = showing_chats(&["chat-a", "chat-b"]);
     let (a, b) = (Host::Chat("chat-a".into()), Host::Chat("chat-b".into()));
     let s = &mut rt.state;
-    assert!(!s.composer.attach.shown.borrow().contains(&a), "chat A's tab is behind chat B's");
+    assert!(!s.session.composer.attach.shown.borrow().contains(&a), "chat A's tab is behind chat B's");
     // Chat A was typed in before chat B's tab came up: its draft stays, hidden.
     s.draft_mut(&a).edit.insert("draft");
-    s.composer.attach.last_host = Some(a.clone());
-    s.composer.attach.inbox.borrow_mut().push(text_drop());
+    s.session.composer.attach.last_host = Some(a.clone());
+    s.session.composer.attach.inbox.borrow_mut().push(text_drop());
     s.drain_attachments();
     assert!(staged(s, &a).is_empty(), "the hidden draft takes nothing");
     assert_eq!(staged(s, &b).len(), 1, "the chat on screen takes the drop");
@@ -338,19 +338,19 @@ fn focusing_a_shown_composer_makes_it_the_one_last_used() {
     let mut rt = showing_chats(&["chat-1"]);
     let host = Host::Chat("chat-1".into());
     let s = &mut rt.state;
-    s.composer.attach.last_host = None;
+    s.session.composer.attach.last_host = None;
     s.note_composer_focus(Some("composer-chat-elsewhere-field"));
-    assert_eq!(s.composer.attach.last_host, None, "a composer not on screen is never recorded");
+    assert_eq!(s.session.composer.attach.last_host, None, "a composer not on screen is never recorded");
     s.note_composer_focus(Some("composer-chat-chat-1-field"));
-    assert_eq!(s.composer.attach.last_host, Some(host));
+    assert_eq!(s.session.composer.attach.last_host, Some(host));
 }
 
 #[test]
 fn a_page_drop_with_no_composer_on_screen_says_so() {
     let (mut s, host) = chat(true, true);
     s.draft_mut(&host);
-    s.composer.attach.last_host = Some(host.clone());
-    s.composer.attach.inbox.borrow_mut().push(text_drop());
+    s.session.composer.attach.last_host = Some(host.clone());
+    s.session.composer.attach.inbox.borrow_mut().push(text_drop());
     s.drain_attachments();
     assert!(staged(&s, &host).is_empty());
     assert_eq!(toasts(&s), [attach::NO_COMPOSER]);
@@ -367,7 +367,7 @@ fn a_pasted_image_past_10_mb_for_an_agent_that_takes_images_is_refused_as_react_
 #[test]
 fn sent_temp_files_stay_for_the_turn_and_go_when_the_session_closes() {
     let (mut s, host) = chat(false, true);
-    s.chat.loaded.insert("chat-1".into());
+    s.session.chat.loaded.insert("chat-1".into());
     s.attach_pasted(&host, &png(64));
     let path = staged(&s, &host)[0].owned_temp().map(PathBuf::from).expect("a temp link");
     s.composer_send(&host);
@@ -375,7 +375,7 @@ fn sent_temp_files_stay_for_the_turn_and_go_when_the_session_closes() {
     assert!(path.exists(), "the agent reads it during the turn");
     assert!(s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-1".into() }).is_none());
     assert!(!path.exists(), "closing the session deletes it");
-    assert!(s.composer.attach.session_temps.is_empty());
+    assert!(s.session.composer.attach.session_temps.is_empty());
 }
 
 #[test]
@@ -387,10 +387,10 @@ fn a_locked_composer_drops_its_drop_target_and_a_gone_attachment_closes_the_view
     s.draft_mut(&host).attachments.clear();
     s.attach_tick();
     assert!(!s.overlays.is_open(VIEWER), "the viewer's attachment is gone");
-    assert_eq!(s.composer.attach.viewer, None);
+    assert_eq!(s.session.composer.attach.viewer, None);
     let launcher = Host::Launcher("p-a".into());
     s.draft_mut(&launcher).drop_active = true;
-    s.composer.launching = Some(crate::launch::Launch {
+    s.session.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w/alpha".into(),
@@ -411,7 +411,7 @@ fn a_disabled_phone_tile_never_opens_the_picker() {
     crate::tests::tap(&mut rt, "composer-launcher-p-a-add");
     assert!(crate::tests::present(&rt, "add-tile-files"));
     rt.update_if(|s, _| {
-        s.composer.launching = Some(crate::launch::Launch {
+        s.session.composer.launching = Some(crate::launch::Launch {
             project_id: "p-a".into(),
             pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
             cwd: "/w/alpha".into(),
@@ -438,7 +438,7 @@ fn a_launch_with_an_embedded_file_for_an_agent_that_embeds_nothing_keeps_the_dra
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.composer.launching = Some(crate::launch::Launch {
+    s.session.composer.launching = Some(crate::launch::Launch {
         project_id: "p-a".into(),
         pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None,
         cwd: "/w/alpha".into(),
@@ -449,7 +449,7 @@ fn a_launch_with_an_embedded_file_for_an_agent_that_embeds_nothing_keeps_the_dra
         },
     });
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": true } }, "authMethods": [], "hostAuthReady": false }))));
-    assert!(s.composer.launching.is_none());
+    assert!(s.session.composer.launching.is_none());
     assert_eq!(toasts(&s), [NO_EMBED]);
 }
 
@@ -467,7 +467,7 @@ fn a_tap_on_an_image_chip_opens_the_viewer_and_remove_closes_it() {
     assert!(!s.overlays.is_open(VIEWER), "a text file has no picture");
     s.composer_attachment(&host, AttachAct::View(1));
     assert!(s.overlays.is_open(VIEWER));
-    assert_eq!(s.composer.attach.viewer, Some((host.clone(), 1)));
+    assert_eq!(s.session.composer.attach.viewer, Some((host.clone(), 1)));
     s.remove_attachment(&host, 1);
     s.close_viewer();
     assert!(!s.overlays.is_open(VIEWER));
@@ -487,7 +487,7 @@ fn the_hover_card_follows_the_pointer_on_its_chip() {
 #[test]
 fn send_carries_the_attachments_as_react_blocks() {
     let (mut s, host) = chat(true, true);
-    s.chat.loaded.insert("chat-1".into());
+    s.session.chat.loaded.insert("chat-1".into());
     s.draft_mut(&host).edit.insert("look");
     s.attach_files(
         &host,
@@ -496,9 +496,9 @@ fn send_carries_the_attachments_as_react_blocks() {
             ReadFile { name: "a.md".into(), mime: None, size: 2, bytes: b"hi".to_vec() },
         ],
     );
-    let sent = s.sync.sent.len();
+    let sent = s.session.sync.sent.len();
     s.composer_send(&host);
-    let content: Vec<Value> = s.sync.sent[sent..]
+    let content: Vec<Value> = s.session.sync.sent[sent..]
         .iter()
         .find_map(|c| match c {
             client::ws::Command::Call { kind: troupe_protocol::ws::WsRequestType::SendPrompt, payload, .. } => payload["content"].as_array().cloned(),
@@ -534,11 +534,11 @@ fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     let host = Host::Launcher("p-a".into());
     s.attach_files(&host, vec![ReadFile { name: "shot.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] }]);
     let send = ui::composer::compose(&Default::default(), &[], None, &staged(&s, &host)).ok().flatten().expect("a send");
-    s.composer.launching =
+    s.session.composer.launching =
         Some(crate::launch::Launch { project_id: "p-a".into(), pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None, cwd: "/w/alpha".into(), config_id: "cfg".into(), send });
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
     assert!(toasts(&s).is_empty(), "no refusal: {:?}", toasts(&s));
-    let launch = s.composer.launching.clone().expect("the launch goes on");
+    let launch = s.session.composer.launching.clone().expect("the launch goes on");
     let ui::composer::Send::Blocks { wire, .. } = &launch.send else { panic!("blocks") };
     assert_eq!(wire[0]["type"], "resource_link");
     let all = staged(&s, &host);
@@ -546,7 +546,7 @@ fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
         panic!("a temp link: {all:?}");
     };
     assert_eq!(std::fs::read(path).expect("the temp file"), [1, 2, 3]);
-    s.composer.launching = None;
+    s.session.composer.launching = None;
     s.remove_attachment(&host, 0);
     assert!(!std::path::Path::new(path).exists());
 }
@@ -626,13 +626,13 @@ fn open_chat(size: (f32, f32)) -> rune::Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.host = Some(crate::host::Host::quiet());
+    s.session.host = Some(crate::host::Host::quiet());
     s.install_new_chat("chat-1", "agent-1");
-    s.chat.acp.agents.insert(
+    s.session.chat.acp.agents.insert(
         "agent-1".into(),
         json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }),
     );
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     let mut rt = rune::Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.05);
@@ -658,14 +658,14 @@ fn a_web_pick_from_the_attach_row_hands_focus_back_on_the_next_poll() {
     let (mut s, host) = chat(true, true);
     let mut picked = s.pick_answer(&host, true);
     picked.files = vec![text_file()];
-    s.composer.attach.inbox.borrow_mut().push(picked);
+    s.session.composer.attach.inbox.borrow_mut().push(picked);
     assert!(s.drain_attachments(), "the picker's answer is a poll change");
     assert_eq!(staged(&s, &host).len(), 1, "the picked file stages");
     assert_eq!(s.take_pick_refocus(), Some(host.clone()), "the poll focuses the prompt once");
     assert_eq!(s.take_pick_refocus(), None, "and only once");
 
     let cancelled = s.pick_answer(&host, true);
-    s.composer.attach.inbox.borrow_mut().push(cancelled);
+    s.session.composer.attach.inbox.borrow_mut().push(cancelled);
     assert!(s.drain_attachments(), "a cancel is a poll change too");
     assert_eq!(s.take_pick_refocus(), Some(host), "a cancel hands the prompt back as well");
 }
@@ -675,13 +675,13 @@ fn a_web_pick_from_the_phone_sheet_leaves_the_prompt_unfocused() {
     let (mut s, host) = chat(true, true);
     let mut picked = s.pick_answer(&host, false);
     picked.files = vec![text_file()];
-    s.composer.attach.inbox.borrow_mut().push(picked);
+    s.session.composer.attach.inbox.borrow_mut().push(picked);
     assert!(s.drain_attachments(), "the picker's answer is a poll change");
     assert_eq!(staged(&s, &host).len(), 1, "the picked file stages");
     assert_eq!(s.take_pick_refocus(), None, "no keyboard pops up after a pick");
 
     let cancelled = s.pick_answer(&host, false);
-    s.composer.attach.inbox.borrow_mut().push(cancelled);
+    s.session.composer.attach.inbox.borrow_mut().push(cancelled);
     assert!(s.drain_attachments(), "a cancel is a poll change too");
     assert_eq!(s.take_pick_refocus(), None, "no keyboard pops up after a cancel");
 }
@@ -745,8 +745,8 @@ fn an_os_drop_on_the_launcher_stages_the_file_there() {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.host = Some(crate::host::Host::quiet());
-    s.composer.picked_read = true;
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.composer.picked_read = true;
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.05);

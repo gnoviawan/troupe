@@ -100,7 +100,7 @@ fn check_row(t: &'static Tokens, at: &ItemRef, check: &Check, ui_state: &crate::
     }
     let mut out = col().w_full().border_sides([0.0, 0.0, 0.5, 0.0], c.border).child(line);
     if let (true, Some(job)) = (open, check.job_id) {
-        let log = s.github.cache.log(&at.cwd, at.repo, job);
+        let log = s.session.github.cache.log(&at.cwd, at.repo, job);
         let body = match (log.and_then(|l| l.data.as_ref()), log.map(|l| l.status)) {
             (Some(data), _) => {
                 let mut body = col().w_full().gap(4.0);

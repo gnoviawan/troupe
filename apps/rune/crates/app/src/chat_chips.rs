@@ -62,10 +62,10 @@ pub(crate) fn index_of(value: Value) -> Result<HashMap<String, String>, serde_js
 
 /// The transcript's chip hooks for the chat `session`.
 pub(crate) fn hooks(s: &State, session: Option<&str>) -> ChipHooks {
-    let index = session.map(|id| s.skills_index_root(id)).and_then(|root| s.chat.skill_index.get(&root).and_then(|e| e.index.clone()));
+    let index = session.map(|id| s.skills_index_root(id)).and_then(|root| s.session.chat.skill_index.get(&root).and_then(|e| e.index.clone()));
     // Only this chat's notes can be chipped here, so its map holds only their colours.
     let colors: HashMap<String, model::notes::NoteColor> = session
-        .and_then(|id| s.chat.notes.by_chat.get(id))
+        .and_then(|id| s.session.chat.notes.by_chat.get(id))
         .map(|notes| notes.iter().map(|note| (note.id.clone(), note.color)).collect())
         .unwrap_or_default();
     ChipHooks {
@@ -80,22 +80,22 @@ impl State {
     pub(crate) fn skills_index_root(&self, session: &str) -> String {
         let host = Host::Chat(session.to_owned());
         let Some(project) = self.project_of(&host) else { return String::new() };
-        self.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
+        self.session.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| p.path.clone()).unwrap_or_default()
     }
 
     /// Each frame: reads the skill index of each drawn chat's project on first sight, and again
     /// when a chat is drawn anew (a mount) and its index is stale or failed. A chat that stays
     /// on screen does not poll.
     pub(crate) fn skill_index_tick(&mut self) {
-        if self.host.is_none() {
+        if self.session.host.is_none() {
             return;
         }
-        let drawn = self.chat.drawn.borrow().clone();
-        let before = std::mem::replace(&mut self.chat.skill_index_shown, drawn.iter().cloned().collect());
+        let drawn = self.session.chat.drawn.borrow().clone();
+        let before = std::mem::replace(&mut self.session.chat.skill_index_shown, drawn.iter().cloned().collect());
         let now = self.now;
         for session in drawn {
             let root = self.skills_index_root(&session);
-            let read = match self.chat.skill_index.get(&root) {
+            let read = match self.session.chat.skill_index.get(&root) {
                 None => true,
                 Some(entry) => !before.contains(&session) && !entry.fresh(now),
             };
@@ -106,7 +106,7 @@ impl State {
     }
 
     fn read_skill_index(&mut self, root: String, now: f64) {
-        let entry = self.chat.skill_index.entry(root.clone()).or_default();
+        let entry = self.session.chat.skill_index.entry(root.clone()).or_default();
         entry.loading = true;
         entry.fetched_at = now;
         let path = if root.is_empty() {
@@ -115,7 +115,7 @@ impl State {
             format!("/skills-index?projectRoot={}", ui::composer::encode_query(&root))
         };
         log::info!("[chat] indexing skill files");
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.session.host {
             host.fetch(path, crate::host::Fetch::SkillIndex(root));
         }
     }
@@ -123,11 +123,11 @@ impl State {
     /// A new host drops the replies of the reads the old one had out: none is pending any
     /// more, and every drawn chat mounts again on the new host.
     pub(crate) fn skill_index_host_replaced(&mut self) {
-        for entry in self.chat.skill_index.values_mut() {
+        for entry in self.session.chat.skill_index.values_mut() {
             entry.loading = false;
             entry.index = None;
         }
-        self.chat.skill_index_shown.clear();
+        self.session.chat.skill_index_shown.clear();
     }
 
     /// The skill index for `root` is in; a failed read leaves every chip static, as React's
@@ -147,7 +147,7 @@ impl State {
                 None
             }
         };
-        let entry = self.chat.skill_index.entry(root).or_default();
+        let entry = self.session.chat.skill_index.entry(root).or_default();
         entry.index = index;
         entry.loading = false;
     }

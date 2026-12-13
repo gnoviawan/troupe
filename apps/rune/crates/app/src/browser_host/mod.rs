@@ -47,7 +47,7 @@ impl State {
             return;
         };
         self.leave_quick_view("new-browser-tab");
-        let tab_id = format!("browser-{}", self.workspace.ids().next_id());
+        let tab_id = format!("browser-{}", self.session.workspace.ids().next_id());
         let initial_url = url
             .as_deref()
             .and_then(normalize_browser_input_url)
@@ -61,7 +61,7 @@ impl State {
             .panes
             .insert(tab_id.clone(), PaneRuntime::new(project_id, &initial_url));
         self.browser.focused = Some(tab_id.clone());
-        self.workspace
+        self.session.workspace
             .step(WorkspaceEvent::AddBrowserTab(tab_id.clone(), pane));
         log::info!("[browser] opened pane tab");
         if !initial_url.is_empty() {
@@ -626,7 +626,7 @@ impl State {
             .or_else(|| self.active_project().map(|project| project.id.clone()))
             .unwrap_or_default();
         if known == Some(true) {
-            self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
+            self.session.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
                 tab_id.to_owned(),
                 (!project_id.is_empty()).then_some(project_id),
             ));
@@ -671,7 +671,7 @@ impl State {
                 host_tab_id: tab_id.to_owned(),
             }),
         );
-        self.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
+        self.session.workspace.step(WorkspaceEvent::OpenAgentBrowserTab(
             tab_id.to_owned(),
             (!project_id.is_empty()).then_some(project_id),
         ));
@@ -688,7 +688,7 @@ impl State {
             SessionEvent::RemoveTab(tab_id.to_owned()),
             now_u64(),
         );
-        self.workspace.step(WorkspaceEvent::RemoveTab(format!("browser-{tab_id}")));
+        self.session.workspace.step(WorkspaceEvent::RemoveTab(format!("browser-{tab_id}")));
     }
 
     /// Re-attaches every open browser pane after `/ws` reconnects.

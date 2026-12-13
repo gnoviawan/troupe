@@ -14,7 +14,7 @@ use crate::tests::read_reply;
 
 /// The call reading cfg-a's saved picks, sent since `from`.
 fn saved_picks_read(s: &State, from: usize) -> u64 {
-    s.sync.sent[from..]
+    s.session.sync.sent[from..]
         .iter()
         .find_map(|c| match c {
             Command::Call { call, kind: WsRequestType::StoreRead, payload, .. }
@@ -55,7 +55,7 @@ fn created_before_the_read() -> (State, u64) {
     s.open_new_quick_chat("test");
     let host = Host::Launcher(QUICK.into());
     s.draft_mut(&host).edit.insert("hi");
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.composer_send(&host);
     let read = saved_picks_read(&s, from);
     quick_chat_created(&mut s);
@@ -67,7 +67,7 @@ fn picked_before_the_read() -> State {
     let mut s = ready();
     s.open_new_quick_chat("test");
     let host = Host::Launcher(QUICK.into());
-    s.composer.selector.launcher_picks.insert(host.clone(), ("cfg-a".into(), json!({ "modelId": "opus" })));
+    s.session.composer.selector.launcher_picks.insert(host.clone(), ("cfg-a".into(), json!({ "modelId": "opus" })));
     s.draft_mut(&host).edit.insert("hi");
     s.composer_send(&host);
     quick_chat_created(&mut s);
@@ -112,14 +112,14 @@ fn a_launch_whose_saved_picks_never_land_still_applies_the_launchers_own_picks()
 #[test]
 fn the_quick_launcher_shows_its_agents_saved_model_before_send() {
     let mut s = ready();
-    s.chat.acp.agent_options_cache.insert("cfg-a".into(), json!({ "models": models() }));
+    s.session.chat.acp.agent_options_cache.insert("cfg-a".into(), json!({ "models": models() }));
     s.open_new_quick_chat("test");
     let host = Host::Launcher(QUICK.into());
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     let shown_model = |s: &State| s.selector_ctx(&host).catalog().and_then(|c| c.current_value);
     assert_eq!(shown_model(&s).as_deref(), Some("sonnet"), "the cached list's model before the read");
 
-    let from = s.sync.sent.len();
+    let from = s.session.sync.sent.len();
     s.launcher_warm();
     let read = saved_picks_read(&s, from);
     s.apply(read_reply(read, json!({ "modelId": "opus" })));

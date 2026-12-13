@@ -150,7 +150,7 @@ impl State {
     /// The web entry's boot: probe `/health` before the link starts.
     pub(crate) fn first_run_start(&mut self, mut config: Config, wake: Waker) {
         // The router took a `#token=` landing off the URL at launch.
-        if let Some(token) = self.chat_route.landing_token.take() {
+        if let Some(token) = self.session.chat_route.landing_token.take() {
             log::info!("[first-run] took the access token from the landing link");
             page::save_token(&token);
             config.token = Some(token);
@@ -174,9 +174,9 @@ impl State {
             _ => self.first_run.config.as_ref().and_then(|c| c.token.clone()),
         };
         let mut config = self.first_run.config.clone().unwrap_or_else(|| Config {
-            base_url: self.server.clone(),
+            base_url: self.session.server.clone(),
             token: None,
-            device_id: self.device_id.clone(),
+            device_id: self.session.device_id.clone(),
             client_instance_id: String::new(),
             seed: 0,
             host_local: None,
@@ -223,7 +223,7 @@ impl State {
         if self.first_run.gate != Gate::Off
             && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
             && matches!(
-                &self.status,
+                &self.session.status,
                 client::link::Status::Halted { code, .. }
                     if code.eq_ignore_ascii_case("unauthorized")
                         || code == "AUTH_INVALID_SECRET"
@@ -416,9 +416,9 @@ impl State {
     /// Whether the startup link for this exact config is already live or trying to connect.
     fn first_run_link_active(&self, config: &Config) -> bool {
         self.first_run.connected_config.as_ref() == Some(config)
-            && self.host.is_some()
+            && self.session.host.is_some()
             && matches!(
-                self.status,
+                self.session.status,
                 client::link::Status::Connecting | client::link::Status::Live | client::link::Status::Reconnecting { .. }
             )
     }
@@ -437,7 +437,7 @@ impl State {
         {
             self.first_run.connect_attempts += 1;
         }
-        self.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
+        self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
         let race = self.route_race_config(&config);
         self.connect(crate::Host::connect_with_race(config, wake, race));
     }
@@ -641,14 +641,14 @@ impl State {
         Facts {
             host_read,
             completed_at: self.settings.get("onboardingCompletedAt").as_str().map(str::to_owned),
-            projects_loaded: self.projects.store.is_loaded,
-            project_count: self.projects.store.projects.len(),
+            projects_loaded: self.session.projects.store.is_loaded,
+            project_count: self.session.projects.store.projects.len(),
             writes,
         }
     }
 
     fn onboarding_latch(&mut self) {
-        if self.first_run.latched.is_none() && self.status == client::link::Status::Live {
+        if self.first_run.latched.is_none() && self.session.status == client::link::Status::Live {
             let live = setup::decide(&self.onboarding_facts());
             if live != Decision::Pending {
                 log::info!("[onboarding] first run {}", if live == Decision::Show { "shows" } else { "skipped" });
@@ -672,14 +672,14 @@ impl State {
 
     /// The project step's two choices open the new project modal over onboarding.
     pub(crate) fn onboarding_new_project(&mut self) {
-        self.first_run.known_projects = Some(self.projects.store.projects.iter().map(|p| p.id.clone()).collect());
+        self.first_run.known_projects = Some(self.session.projects.store.projects.iter().map(|p| p.id.clone()).collect());
         self.overlays.open(crate::rail::NEW_PROJECT);
     }
 
     /// A project the modal created shows up in the registry: it is the step's pick.
     fn onboarding_pick_created(&mut self) {
         let Some(known) = &self.first_run.known_projects else { return };
-        if let Some(new) = self.projects.store.projects.iter().find(|p| !known.contains(&p.id)) {
+        if let Some(new) = self.session.projects.store.projects.iter().find(|p| !known.contains(&p.id)) {
             log::info!("[onboarding] Project created");
             self.first_run.project = Some(new.id.clone());
             self.first_run.known_projects = None;

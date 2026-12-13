@@ -248,10 +248,10 @@ impl State {
         let seq = self.troupe_connect.intent_launch_seq.take()?;
         let repo_pending = std::mem::take(&mut self.troupe_connect.intent_launch_repo_pending);
         let attachments = std::mem::take(&mut self.troupe_connect.intent_launch_attachments);
-        if seq != self.composer.launch_seq {
+        if seq != self.session.composer.launch_seq {
             return None;
         }
-        let launch = self.composer.launching.as_ref()?;
+        let launch = self.session.composer.launching.as_ref()?;
         let project = if repo_pending {
             None
         } else if launch.project_id.is_empty() {

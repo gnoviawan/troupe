@@ -11,9 +11,9 @@ fn shows(rt: &rune::Runtime<crate::State>, line: &str) -> bool {
 fn live() -> rune::Runtime<crate::State> {
     let mut rt = crate::term_select::tests::shown(b"$ exit\r\n");
     rt.update_if(|s, _| {
-        s.terms.sessions.spawn(1, "p-a", None);
+        s.session.terms.sessions.spawn(1, "p-a", None);
         let pty = model::terminal::Spawned { id: "pty-1".into(), shell: "bash".into(), cwd: "/a".into(), pid: 10, cols: 80, rows: 24, claim: "c".into() };
-        s.terms.sessions.spawned(1, pty);
+        s.session.terms.sessions.spawned(1, pty);
         true
     });
     rt.frame(0.1);
@@ -21,7 +21,7 @@ fn live() -> rune::Runtime<crate::State> {
 }
 
 fn spawns(rt: &rune::Runtime<crate::State>) -> usize {
-    rt.state.terms.sent.iter().filter(|c| matches!(c, Command::Call { kind: WebTerminalRequestType::Spawn, .. })).count()
+    rt.state.session.terms.sent.iter().filter(|c| matches!(c, Command::Call { kind: WebTerminalRequestType::Spawn, .. })).count()
 }
 
 /// React `ConnectedTerminal.tsx:1767-1771,1965-2005`: when the PTY exits the pane shows
@@ -46,7 +46,7 @@ fn an_exited_pty_shows_session_interrupted_and_reconnect_restarts_it() {
     rt.pointer_up(x, y);
     rt.frame(0.3);
     assert_eq!(spawns(&rt), before + 1, "Reconnect spawns a fresh shell for the tab");
-    assert_eq!(rt.state.terms.restarts.values().collect::<Vec<_>>(), ["pty-1"], "and it replaces pty-1");
+    assert_eq!(rt.state.session.terms.restarts.values().collect::<Vec<_>>(), ["pty-1"], "and it replaces pty-1");
 }
 
 #[test]

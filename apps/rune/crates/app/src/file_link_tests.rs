@@ -17,12 +17,12 @@ fn state() -> State {
         json!({ "sessionId": "chat-a", "projectId": "p-a", "title": "a", "lastActivityAt": 0.0 }),
         json!({ "sessionId": "chat-q", "projectId": "__unassigned__", "title": "q", "lastActivityAt": 0.0, "cwd": "/home/u", "kind": "quick" }),
     ];
-    s.chats.replace(chats.into_iter().map(|c| serde_json::from_value(c).expect("a chat")).collect());
+    s.session.chats.replace(chats.into_iter().map(|c| serde_json::from_value(c).expect("a chat")).collect());
     s
 }
 
 fn editor_tabs(s: &State) -> Vec<String> {
-    model::workspace::leaves(s.workspace.root())
+    model::workspace::leaves(s.session.workspace.root())
         .iter()
         .flat_map(|l| l.tabs.iter())
         .filter_map(|t| match t {
@@ -41,9 +41,9 @@ fn pending(s: &mut State, session: &str, raw: &str) -> u64 {
     let (cwd, root) = s.file_link_roots(Some(session));
     let paths = model::file_links::candidates(raw, cwd.as_deref(), root.as_deref()).expect("candidates");
     let (probe, _) = Probe::start(paths);
-    let request = s.chat.next_file_link;
-    s.chat.next_file_link += 1;
-    s.chat.file_links.insert(request, (raw.to_owned(), probe));
+    let request = s.session.chat.next_file_link;
+    s.session.chat.next_file_link += 1;
+    s.session.chat.file_links.insert(request, (raw.to_owned(), probe));
     request
 }
 
@@ -75,7 +75,7 @@ fn a_dotdot_escape_opens_nothing() {
     let mut s = state();
     s.open_file_link(Some("chat-w"), "../../../.ssh/config");
     assert!(editor_tabs(&s).is_empty());
-    assert!(s.chat.file_links.is_empty(), "nothing asked of the host");
+    assert!(s.session.chat.file_links.is_empty(), "nothing asked of the host");
     assert_eq!(toasts(&s), ["File not found: ../../../.ssh/config"]);
 }
 
@@ -84,7 +84,7 @@ fn an_absolute_link_outside_the_chats_folders_opens_nothing() {
     let mut s = state();
     s.open_file_link(Some("chat-w"), "/etc/shadow");
     assert!(editor_tabs(&s).is_empty());
-    assert!(s.chat.file_links.is_empty());
+    assert!(s.session.chat.file_links.is_empty());
     assert_eq!(toasts(&s), ["File not found: /etc/shadow"]);
 }
 
@@ -95,7 +95,7 @@ fn a_link_opens_once_the_host_calls_it_a_file() {
         let request = pending(s, "chat-a", "src/a.rs:4");
         assert!(editor_tabs(s).is_empty(), "nothing opens before the host answers");
         s.file_link_answered(request, Ok(json!({ "type": "file" })));
-        assert!(s.chat.file_links.is_empty());
+        assert!(s.session.chat.file_links.is_empty());
         true
     });
     rt.frame(0.016);
@@ -107,7 +107,7 @@ fn a_link_with_no_server_toasts_and_opens_nothing() {
     let mut s = state();
     s.open_file_link(Some("chat-w"), "./src/a.rs");
     assert!(editor_tabs(&s).is_empty());
-    assert!(s.chat.file_links.is_empty());
+    assert!(s.session.chat.file_links.is_empty());
     assert_eq!(toasts(&s), ["Failed to open file from chat."]);
 }
 

@@ -40,11 +40,11 @@ fn the_desktop_strip_opens_a_browser_tab_and_hides_the_lamp() {
     assert!(present(&rt, "tool-strip-browser"), "New browser tab");
     assert!(!present(&rt, "connection-lamp"), "the desktop app hides the lamp");
     rt.update(|s, _| {
-        s.connection.note_control(&Status::HostOffline, s.now);
+        s.session.connection.note_control(&Status::HostOffline, s.now);
         s.retry_host_offline();
     });
     tap(&mut rt, "tool-strip-browser");
-    let browser = model::workspace::leaves(rt.state.workspace.root())
+    let browser = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
         .flat_map(|leaf| leaf.tabs.iter().cloned())
         .any(|tab| matches!(tab, Tab::Browser { .. }));
@@ -65,8 +65,8 @@ fn the_web_strip_shows_the_lamp_and_hides_the_browser_button() {
         .and_then(|e| e.label.clone());
     assert_eq!(label.as_deref(), Some("Connected"));
     rt.update(|s, _| {
-        s.connection.note_control(&Status::HostOffline, s.now);
-        s.status = Status::HostOffline;
+        s.session.connection.note_control(&Status::HostOffline, s.now);
+        s.session.status = Status::HostOffline;
     });
     rt.frame(0.05);
     let lamp = rt
@@ -85,15 +85,15 @@ fn notes_on_a_chat() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(crate::tests::read_reply(8, Value::Null));
     s.apply(crate::tests::read_reply(9, Value::Null));
-    assert!(s.workspace.ready, "alpha's workspace shows");
+    assert!(s.session.workspace.ready, "alpha's workspace shows");
     // The layout record has loaded, so the strip's press opens the side panel. Answering read 1
     // instead would send the default layout's write as call 9, ahead of the terminals read.
     s.layout.status = model::shell_layout::Status::Ready;
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     rt.update(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-        s.chat.notes.by_chat.insert(
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.chat.notes.by_chat.insert(
             "chat-1".into(),
             vec![
                 ThreadNote {

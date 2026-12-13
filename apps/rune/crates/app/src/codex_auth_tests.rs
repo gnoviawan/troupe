@@ -5,7 +5,7 @@ use troupe_protocol::ws::WsRequestType;
 use crate::tests::connected;
 
 fn lists(s: &crate::State) -> usize {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter(|c| matches!(c, Command::Call { kind, .. } if *kind == WsRequestType::ListCodexAccounts))
@@ -62,15 +62,15 @@ fn a_new_link_asks_again_when_the_list_was_lost() {
 fn a_logout_marks_every_chat_on_the_agent() {
     let mut s = connected();
     let key = "acp-registry:codex-acp\u{0}/work\u{0}project\u{0}p-a";
-    s.chat
+    s.session.chat
         .acp
         .config_to_live_agent
         .insert(key.into(), json!("agent-1"));
-    s.chat
+    s.session.chat
         .acp
         .sessions
         .insert("c1".into(), session("c1", "agent-1"));
-    s.chat
+    s.session.chat
         .acp
         .sessions
         .insert("c2".into(), session("c2", "agent-1"));
@@ -87,7 +87,7 @@ fn a_logout_marks_every_chat_on_the_agent() {
     });
     s.codex_auth_listed(Ok(Some(signed_out)));
     let marked = |s: &crate::State, id: &str| {
-        s.chat
+        s.session.chat
             .acp
             .sessions
             .get(id)

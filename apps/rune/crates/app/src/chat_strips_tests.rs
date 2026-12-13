@@ -18,7 +18,7 @@ pub(crate) fn chat() -> Runtime<State> {
 /// [`chat`] in a window of `size`.
 pub(crate) fn chat_at(size: (f32, f32)) -> Runtime<State> {
     let mut rt = unread_chat_at(size);
-    set(&mut rt, |s| s.strips.snoozes_read = SnoozeRead::Settled);
+    set(&mut rt, |s| s.session.strips.snoozes_read = SnoozeRead::Settled);
     rt
 }
 
@@ -35,7 +35,7 @@ fn unread_chat_at(size: (f32, f32)) -> Runtime<State> {
     rt.frame(0.0);
     set(&mut rt, |s| {
         s.install_chat("chat-1", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     });
     rt
 }
@@ -54,7 +54,7 @@ pub(crate) fn set(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 }
 
 pub(crate) fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -88,7 +88,7 @@ fn the_browser_strip_stops_the_agent_once_and_says_when_it_stopped() {
         true
     });
     assert_eq!(sent(&rt.state, WsRequestType::BrowserStop).len(), 1, "no second Stop while one is in flight");
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     set(&mut rt, |s| s.apply(Output::Reply { call, result: Err(refuse("failed")) }));
     assert_eq!(rt.state.toasts.visible().len(), 1, "a failed Stop says so");
     raw(&mut rt, "browser_stop_changed", json!({ "sessionId": "chat-1", "stopped": true }));
@@ -102,7 +102,7 @@ fn the_comu_strip_follows_the_host_events_and_posts_stop() {
     raw(&mut rt, "comu_session_active", json!({ "sessionId": "chat-1", "active": true, "seq": 2 }));
     assert!(present(&rt, "comu-agent-indicator-chat-1"));
     tap(&mut rt, "comu-agent-indicator-stop-chat-1");
-    assert_eq!(rt.state.strips.sent, [("/host/comu/stop".to_owned(), Some(json!({ "sessionId": "chat-1" })))]);
+    assert_eq!(rt.state.session.strips.sent, [("/host/comu/stop".to_owned(), Some(json!({ "sessionId": "chat-1" })))]);
     set(&mut rt, |s| s.strip_fetched(StripFetch::ComuStop("chat-1".into()), Err(HttpError::Network("down".into()))));
     assert_eq!(rt.state.toasts.visible().len(), 1, "a failed Stop says so");
     raw(&mut rt, "comu_stop_changed", json!({ "sessionId": "chat-1", "stopped": true, "seq": 3 }));
@@ -125,7 +125,7 @@ fn a_comu_consent_card_answers_with_the_option_pressed_and_comes_back_when_refus
         s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
     });
     assert!(present(&rt, "comu-consent-host:comu-1"), "the card shows over the composer");
-    assert!(rt.state.chat.acp.pending_permissions.is_empty(), "not an agent approval");
+    assert!(rt.state.session.chat.acp.pending_permissions.is_empty(), "not an agent approval");
     arm_consents(&mut rt);
     tap(&mut rt, "comu-consent-allow_project");
     assert_eq!(
@@ -133,7 +133,7 @@ fn a_comu_consent_card_answers_with_the_option_pressed_and_comes_back_when_refus
         [json!({ "agentId": "agent-1", "requestId": "host:comu-1", "optionId": "allow_project" })]
     );
     assert!(!present(&rt, "comu-consent-host:comu-1"), "the answered card leaves");
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     set(&mut rt, |s| s.apply(Output::Reply { call, result: Err(refuse("TICKET_TOO_EARLY")) }));
     assert!(present(&rt, "comu-consent-host:comu-1"), "a too-early answer brings the card back");
     assert_eq!(rt.state.toasts.visible().len(), 1);
@@ -154,7 +154,7 @@ fn sent_prompt(s: &mut State, id: &str, text: &str) {
         read_only_guard: None,
         rest,
     };
-    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+    s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
 }
 
 fn hit() -> Value {
@@ -166,7 +166,7 @@ fn offered(rt: &mut Runtime<State>) {
         sent_prompt(s, "u1", "summarize PRs");
         s.suggestions_tick(0.0);
     });
-    let (path, body) = rt.state.strips.sent.last().cloned().expect("a match was asked");
+    let (path, body) = rt.state.session.strips.sent.last().cloned().expect("a match was asked");
     assert_eq!(path, "/api/automation-suggestions/match");
     let body = body.expect("a body");
     assert_eq!((body["project_id"].as_str(), body["text"].as_str()), (Some("p-a"), Some("summarize PRs")));
@@ -182,12 +182,12 @@ fn a_repeated_prompt_offers_one_card_and_not_now_hides_it() {
     set(&mut rt, |s| {
         s.suggestions_tick(0.0);
     });
-    assert_eq!(rt.state.strips.sent.len(), 1, "the same prompt is not asked twice");
+    assert_eq!(rt.state.session.strips.sent.len(), 1, "the same prompt is not asked twice");
     tap(&mut rt, "automation-suggestion-later-chat-1");
     assert!(!present(&rt, "automation-suggestion-card-chat-1"));
     let now = crate::ids::now_ms();
-    assert!(rt.state.strips.snoozes.is_snoozed("p-a", "fp1", now + 23.0 * 3_600_000.0), "hidden for the day");
-    assert!(!rt.state.strips.snoozes.is_snoozed("p-a", "fp1", now + 25.0 * 3_600_000.0), "back after 24 h, not 1,000 days");
+    assert!(rt.state.session.strips.snoozes.is_snoozed("p-a", "fp1", now + 23.0 * 3_600_000.0), "hidden for the day");
+    assert!(!rt.state.session.strips.snoozes.is_snoozed("p-a", "fp1", now + 25.0 * 3_600_000.0), "back after 24 h, not 1,000 days");
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn the_setting_off_asks_nothing() {
         sent_prompt(s, "u1", "summarize PRs");
         s.suggestions_tick(0.0);
     });
-    assert!(rt.state.strips.sent.is_empty());
+    assert!(rt.state.session.strips.sent.is_empty());
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn dont_suggest_waits_for_the_host_and_says_when_it_refused() {
     let mut rt = chat();
     offered(&mut rt);
     tap(&mut rt, "automation-suggestion-dismiss-chat-1");
-    assert_eq!(rt.state.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/dismiss"));
+    assert_eq!(rt.state.session.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/dismiss"));
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card waits for the host");
     let refused = HttpError::Refused { status: 500, code: "IO".into(), message: "disk full".into() };
     set(&mut rt, |s| s.strip_fetched(StripFetch::Dismiss { session: "chat-1".into() }, Err(refused)));
@@ -223,7 +223,7 @@ fn create_automation_seeds_the_launcher_and_records_the_accept() {
     tap(&mut rt, "automation-suggestion-create-chat-1");
     let draft = rt.state.draft(&Host::Launcher("p-a".into())).map(|d| ui::composer::field::doc_of(&d.edit).display_text()).unwrap_or_default();
     assert!(draft.starts_with("Turn this repeated request into a scheduled background automation"), "{draft}");
-    assert_eq!(rt.state.strips.sent.last().map(|(p, b)| (p.as_str(), b.clone())), Some(("/api/automation-suggestions/accept", Some(json!({ "project_id": "p-a", "fingerprint": "fp1" })))));
+    assert_eq!(rt.state.session.strips.sent.last().map(|(p, b)| (p.as_str(), b.clone())), Some(("/api/automation-suggestions/accept", Some(json!({ "project_id": "p-a", "fingerprint": "fp1" })))));
     assert!(!present(&rt, "automation-suggestion-card-chat-1"));
 }
 
@@ -232,19 +232,19 @@ fn a_launch_that_did_not_start_keeps_the_card_and_records_nothing() {
     let mut rt = chat();
     offered(&mut rt);
     set(&mut rt, |s| {
-        s.composer.picked_read = true;
-        s.composer.agents.clear();
+        s.session.composer.picked_read = true;
+        s.session.composer.agents.clear();
     });
-    let sent = rt.state.strips.sent.len();
+    let sent = rt.state.session.strips.sent.len();
     tap(&mut rt, "automation-suggestion-create-chat-1");
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card stays to try again");
-    assert_eq!(rt.state.strips.sent.len(), sent, "no accept for a chat that never started");
+    assert_eq!(rt.state.session.strips.sent.len(), sent, "no accept for a chat that never started");
     let host = Host::Launcher("p-a".into());
     let left = rt.state.draft(&host).map(|d| d.edit.text.clone()).unwrap_or_default();
     assert!(left.trim().is_empty(), "the failed launch takes its prompt back out of the launcher: {left}");
     tap(&mut rt, "automation-suggestion-create-chat-1");
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the next click retries the start");
-    assert_eq!(rt.state.strips.sent.len(), sent, "the next click does not accept the card");
+    assert_eq!(rt.state.session.strips.sent.len(), sent, "the next click does not accept the card");
 }
 
 #[test]
@@ -252,19 +252,19 @@ fn a_leftover_build_prompt_retries_the_start_instead_of_accepting() {
     let mut rt = chat();
     offered(&mut rt);
     let prompt = {
-        let (_, suggestion) = rt.state.strips.offers.card("chat-1").expect("the card");
+        let (_, suggestion) = rt.state.session.strips.offers.card("chat-1").expect("the card");
         model::automation_suggestion::prompt(suggestion)
     };
-    let sent = rt.state.strips.sent.len();
+    let sent = rt.state.session.strips.sent.len();
     let host = Host::Launcher("p-a".into());
     set(&mut rt, |s| {
-        s.composer.picked_read = true;
-        s.composer.agents.clear();
+        s.session.composer.picked_read = true;
+        s.session.composer.agents.clear();
         s.draft_mut(&host).edit = ui::composer::field::edit_of(&ui::composer::parse_display(&prompt));
     });
     tap(&mut rt, "automation-suggestion-create-chat-1");
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the prompt a failed launch left is not a user draft");
-    assert_eq!(rt.state.strips.sent.len(), sent, "the click retries the start and does not accept");
+    assert_eq!(rt.state.session.strips.sent.len(), sent, "the click retries the start and does not accept");
 }
 
 #[test]
@@ -272,19 +272,19 @@ fn a_launch_that_ends_still_holding_the_build_prompt_takes_it_back() {
     let mut rt = chat();
     offered(&mut rt);
     let prompt = {
-        let (_, suggestion) = rt.state.strips.offers.card("chat-1").expect("the card");
+        let (_, suggestion) = rt.state.session.strips.offers.card("chat-1").expect("the card");
         model::automation_suggestion::prompt(suggestion)
     };
-    let sent = rt.state.strips.sent.len();
+    let sent = rt.state.session.strips.sent.len();
     let host = Host::Launcher("p-a".into());
     set(&mut rt, |s| {
-        s.strips.offers.set_busy("chat-1", true);
-        s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
+        s.session.strips.offers.set_busy("chat-1", true);
+        s.session.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
         s.draft_mut(&host).edit = ui::composer::field::edit_of(&ui::composer::parse_display(&prompt));
         s.suggestions_tick(0.0);
     });
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "the card stays");
-    assert_eq!(rt.state.strips.sent.len(), sent, "a launch that did not start records no accept");
+    assert_eq!(rt.state.session.strips.sent.len(), sent, "a launch that did not start records no accept");
     let left = rt.state.draft(&host).map(|d| d.edit.text.clone()).unwrap_or_default();
     assert!(left.trim().is_empty(), "the ended launch takes the build prompt back: {left}");
 }
@@ -320,7 +320,7 @@ fn a_ticket_the_host_closed_stays_gone_when_its_answer_fails_late() {
     });
     arm_consents(&mut rt);
     tap(&mut rt, "comu-consent-allow_session");
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     set(&mut rt, |s| {
         s.acp_step(serde_json::from_value::<Event>(json!({ "_onBrowserTicketClosed": { "requestId": "host:comu-2" } })).expect("closed"));
         s.apply(Output::Reply { call, result: Err(refuse("rate_limited")) });
@@ -329,9 +329,9 @@ fn a_ticket_the_host_closed_stays_gone_when_its_answer_fails_late() {
 }
 
 fn close_chat_tab(s: &mut State) {
-    let leaf = model::workspace::leaves(s.workspace.root())[0].clone();
+    let leaf = model::workspace::leaves(s.session.workspace.root())[0].clone();
     if let Some(tab) = leaf.tabs.iter().find(|t| matches!(t, model::workspace::Tab::AgentChat { session_id, .. } if session_id == "chat-1")) {
-        s.workspace.step(model::workspace::Event::CloseTab(leaf.id.clone(), tab.id().to_owned()));
+        s.session.workspace.step(model::workspace::Event::CloseTab(leaf.id.clone(), tab.id().to_owned()));
     }
 }
 
@@ -344,7 +344,7 @@ fn failed_match(rt: &mut Runtime<State>) {
     set(rt, |s| {
         s.suggestions_tick(0.0);
     });
-    assert_eq!(rt.state.strips.sent.len(), 1, "no retry loop while the chat stays open");
+    assert_eq!(rt.state.session.strips.sent.len(), 1, "no retry loop while the chat stays open");
 }
 
 #[test]
@@ -356,10 +356,10 @@ fn a_failed_match_is_asked_again_when_the_chat_reopens() {
         s.suggestions_tick(0.0);
     });
     set(&mut rt, |s| {
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         s.suggestions_tick(0.0);
     });
-    assert_eq!(rt.state.strips.sent.len(), 2, "the remounted chat asks again");
+    assert_eq!(rt.state.session.strips.sent.len(), 2, "the remounted chat asks again");
 }
 
 #[test]
@@ -373,36 +373,36 @@ fn a_failed_match_is_asked_again_after_the_setting_toggles_with_no_chat_open() {
     });
     set(&mut rt, |s| {
         s.settings.settings.insert("suggestAutomations".into(), json!(true));
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         s.suggestions_tick(0.0);
     });
-    assert_eq!(rt.state.strips.sent.len(), 2);
+    assert_eq!(rt.state.session.strips.sent.len(), 2);
 }
 
 #[test]
 fn the_accept_waits_for_the_build_chat_to_start() {
     let mut rt = chat();
     offered(&mut rt);
-    let sent = rt.state.strips.sent.len();
+    let sent = rt.state.session.strips.sent.len();
     let host = Host::Launcher("p-a".into());
     // A launch in flight that then fails: its prompt is still in the launcher.
     set(&mut rt, |s| {
-        s.strips.offers.set_busy("chat-1", true);
-        s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
+        s.session.strips.offers.set_busy("chat-1", true);
+        s.session.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
         s.draft_mut(&host).edit = ui::composer::field::edit_of(&ui::composer::parse_display("Turn this"));
         s.suggestions_tick(0.0);
     });
     assert!(present(&rt, "automation-suggestion-card-chat-1"), "a failed launch keeps the card");
-    assert!(!rt.state.strips.offers.is_busy("chat-1"));
-    assert_eq!(rt.state.strips.sent.len(), sent, "and records no accept");
+    assert!(!rt.state.session.strips.offers.is_busy("chat-1"));
+    assert_eq!(rt.state.session.strips.sent.len(), sent, "and records no accept");
     assert_eq!(rt.state.draft(&host).map(|d| d.edit.text.as_str()), Some("Turn this"), "a draft that is not the build prompt stays");
     // A launch that started: the prompt left the launcher.
     set(&mut rt, |s| {
-        s.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
+        s.session.strips.launching = Some(("chat-1".into(), "p-a".into(), "fp1".into()));
         s.draft_mut(&host).edit.clear();
         s.suggestions_tick(0.0);
     });
-    assert_eq!(rt.state.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/accept"));
+    assert_eq!(rt.state.session.strips.sent.last().map(|(p, _)| p.as_str()), Some("/api/automation-suggestions/accept"));
     assert!(!present(&rt, "automation-suggestion-card-chat-1"));
 }
 
@@ -415,15 +415,15 @@ fn reloaded_with(stored: Value) -> Runtime<State> {
         sent_prompt(s, "u1", "summarize PRs");
         s.suggestions_tick(0.0);
     });
-    assert!(rt.state.strips.sent.is_empty(), "no match is asked before the snoozes are read");
+    assert!(rt.state.session.strips.sent.is_empty(), "no match is asked before the snoozes are read");
     let read = sent(&rt.state, WsRequestType::StoreRead).pop().expect("the snoozes are read");
     assert!(read["key"].as_str().is_some_and(|k| k.starts_with("device/") && k.ends_with(SNOOZES)));
-    let call = rt.state.sync.last_call();
+    let call = rt.state.session.sync.last_call();
     set(&mut rt, |s| s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 3, "value": stored }))) }));
     set(&mut rt, |s| {
         s.suggestions_tick(0.0);
     });
-    let (path, _) = rt.state.strips.sent.last().cloned().expect("a match is asked once read");
+    let (path, _) = rt.state.session.strips.sent.last().cloned().expect("a match is asked once read");
     assert_eq!(path, "/api/automation-suggestions/match");
     set(&mut rt, |s| s.strip_fetched(StripFetch::Match { session: "chat-1".into(), project: "p-a".into(), message: "u1".into() }, Ok(hit())));
     rt

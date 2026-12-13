@@ -33,7 +33,7 @@ fn library() -> Vec<model::ssh::Profile> {
 }
 
 fn sent(s: &State, kind: WsRequestType) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -55,7 +55,7 @@ fn hosts_workspace(profiles: Vec<model::ssh::Profile>) -> Runtime<State> {
     s.apply(read_reply(8, Value::Null));
     s.apply(read_reply(9, Value::Null));
     s.install_new_chat("chat-0", "agent-1");
-    s.workspace.step(model::workspace::Event::AddAgentChatTab(
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab(
         "chat-0".into(),
         None,
     ));

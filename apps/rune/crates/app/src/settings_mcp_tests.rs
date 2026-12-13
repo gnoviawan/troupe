@@ -26,7 +26,7 @@ fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
 /// The registry calls sent, oldest first: (call, kind, payload).
 fn registry_calls(rt: &Runtime<State>) -> Vec<(u64, WsRequestType, Value)> {
     rt.state
-        .sync
+        .session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -79,8 +79,8 @@ fn toasts(rt: &Runtime<State>) -> Vec<String> {
 fn probe_answer(rt: &mut Runtime<State>, id: &str, reply: Result<Value, HttpError>) {
     let effect = model::acp::Effect::ProbeMcpServer {
         config: Default::default(),
-        server: rt.state.chat.acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).cloned().unwrap(),
-        deletions: rt.state.chat.acp.mcp_deletions(id),
+        server: rt.state.session.chat.acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).cloned().unwrap(),
+        deletions: rt.state.session.chat.acp.mcp_deletions(id),
     };
     edit(rt, move |s| s.mcp_fetched(effect, reply));
 }
@@ -94,7 +94,7 @@ fn the_page_reads_the_registry_shows_cards_and_probes_each_enabled_server_once()
     let probed: Vec<String> = posted(&rt, "/mcp-servers/probe").iter().map(|b| b["name"].as_str().unwrap().to_owned()).collect();
     assert_eq!(probed, ["files", "Linear"], "the server that is off is not probed");
     assert_eq!(posted(&rt, "/mcp-servers/oauth/status"), vec![json!({ "projectId": "p-a", "serverUrl": "https://mcp.linear.app/mcp" })]);
-    assert!(rt.state.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Store, scope } if scope == KEY)));
+    assert!(rt.state.session.sync.sent.iter().any(|c| matches!(c, Command::Watch { watch: WsWatchName::Store, scope } if scope == KEY)));
 }
 
 #[test]
@@ -102,8 +102,8 @@ fn a_probe_answer_sets_the_status_word_and_a_transport_failure_reads_unreachable
     let mut rt = opened();
     probe_answer(&mut rt, "fs", Ok(json!({ "status": "connected", "tools": [{ "name": "read" }, { "name": "write" }] })));
     probe_answer(&mut rt, "lin", Err(HttpError::Network("down".into())));
-    assert_eq!(rt.state.server_status(&rt.state.chat.acp.mcp_servers[0]).label, "Connected");
-    assert_eq!(rt.state.server_status(&rt.state.chat.acp.mcp_servers[1]).label, "Unreachable");
+    assert_eq!(rt.state.server_status(&rt.state.session.chat.acp.mcp_servers[0]).label, "Connected");
+    assert_eq!(rt.state.server_status(&rt.state.session.chat.acp.mcp_servers[1]).label, "Unreachable");
     assert!(present(&rt, "retry"), "an unreachable server offers Try again");
 }
 
@@ -150,7 +150,7 @@ fn a_successful_probe_without_auth_shows_none_needed() {
 fn a_successful_probe_with_oauth_connected_shows_oauth_signed_in() {
     let mut rt = opened();
     probe_answer(&mut rt, "lin", Ok(json!({ "status": "connected", "tools": [] })));
-    let deletions = rt.state.chat.acp.mcp_deletions("lin");
+    let deletions = rt.state.session.chat.acp.mcp_deletions("lin");
     let effect = model::acp::Effect::HasMcpOAuthToken {
         project_id: "p-a".into(),
         url: "https://mcp.linear.app/mcp".into(),
@@ -190,13 +190,13 @@ fn remove_deletes_exactly_that_server_and_undo_puts_it_back() {
 fn a_failed_toggle_restores_the_list_and_says_so() {
     let mut rt = opened();
     tap(&mut rt, "mcp-server-card-fs/head/switch");
-    assert_eq!(rt.state.chat.acp.mcp_servers[0]["enabled"], json!(false), "the switch moves at once");
+    assert_eq!(rt.state.session.chat.acp.mcp_servers[0]["enabled"], json!(false), "the switch moves at once");
     let (call, _, _) = last_write(&rt);
     answer(&mut rt, call, Err(WsError { code: "REVISION_CONFLICT".into(), message: "stale".into(), details: None }));
-    assert_eq!(rt.state.chat.acp.mcp_servers[0]["enabled"], json!(true));
+    assert_eq!(rt.state.session.chat.acp.mcp_servers[0]["enabled"], json!(true));
     let shown = toasts(&rt);
     assert!(shown.contains(&"Could not update the MCP server. Your previous setting was restored.".to_owned()), "{shown:?}");
-    assert!(!rt.state.composer.rejected, "the composer is not told about it");
+    assert!(!rt.state.session.composer.rejected, "the composer is not told about it");
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn connect_opens_the_paste_dialog_and_a_fresh_token_finishes_it() {
     let mut rt = opened();
     probe_answer(&mut rt, "lin", Ok(json!({ "status": "authRequired", "tools": [] })));
     tap(&mut rt, "mcp-server-card-lin/foot/connect");
-    let start = rt.state.chat.acp.mcp_oauth_connecting.get("lin").cloned();
+    let start = rt.state.session.chat.acp.mcp_oauth_connecting.get("lin").cloned();
     assert_eq!(start, Some(json!(true)));
     assert_eq!(posted(&rt, "/mcp-servers/oauth/start"), vec![json!({ "projectId": "p-a", "serverUrl": "https://mcp.linear.app/mcp" })]);
     let effect = model::acp::Effect::StartMcpOAuth {
@@ -296,7 +296,7 @@ fn a_bad_paste_says_what_to_paste_without_a_host_call() {
     assert!(posted(&rt, "/mcp-servers/oauth/complete").is_empty());
     tap(&mut rt, "dismiss");
     assert!(!rt.state.overlays.is_open(PASTE));
-    assert_eq!(rt.state.chat.acp.mcp_oauth_connecting.get("lin"), Some(&json!(false)));
+    assert_eq!(rt.state.session.chat.acp.mcp_oauth_connecting.get("lin"), Some(&json!(false)));
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn escape_does_not_dismiss_a_paste_that_is_completing() {
         s.close_top();
     });
     assert!(rt.state.overlays.is_open(PASTE), "Escape waits for the paste");
-    assert_eq!(rt.state.chat.acp.mcp_oauth_connecting.get("lin"), Some(&json!(true)), "the flow is not cancelled");
+    assert_eq!(rt.state.session.chat.acp.mcp_oauth_connecting.get("lin"), Some(&json!(true)), "the flow is not cancelled");
 }
 
 fn json_text(rt: &Runtime<State>) -> String {
