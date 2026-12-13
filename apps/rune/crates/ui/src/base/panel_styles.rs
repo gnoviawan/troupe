@@ -207,7 +207,7 @@ pub fn panel_header(t: &Tokens, title: impl Into<String>, actions: Vec<El>) -> E
         .pl(16.0)
         .pr(6.0)
         .child(
-            text(title)
+            text(title.into())
                 .font(sans(12.0, 500.0, 16.8))
                 .color(t.colors.foreground)
                 .role("heading"),

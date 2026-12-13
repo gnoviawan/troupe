@@ -756,7 +756,7 @@ pub(crate) fn active_chat_session(s: &State) -> Option<String> {
 
 /// The visible project's active pane's active tab.
 fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
-    s.session.workspace.record()?;
+    s.session.workspace.ready.then_some(())?;
     if s.session.workspace.project() != s.active_project().map(|p| p.id.as_str()) {
         return None;
     }

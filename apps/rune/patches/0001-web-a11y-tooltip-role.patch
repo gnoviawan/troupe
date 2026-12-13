@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Troupe <troupe-patches@localhost>
-Date: Tue, 24 Nov 2026 01:55:03 +0100
+Date: Sun, 13 Dec 2026 16:33:18 +0100
 Subject: [PATCH 1/3] a11y(web): mirror tooltips with their ARIA role
 
 The web mirror dropped a tooltip's role. Make tooltip a role-carrying
@@ -11,14 +11,14 @@ tooltip line remains.
 
 Upstream issue: drafted in Troupe's R4c report, not filed yet.
 ---
- crates/rune/src/a11y/roles.rs | 2 +-
+ crates/rune/src/a11y/roles/catalog.rs | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/crates/rune/src/a11y/roles.rs b/crates/rune/src/a11y/roles.rs
-index 1a2734cae..4475d3279 100644
---- a/crates/rune/src/a11y/roles.rs
-+++ b/crates/rune/src/a11y/roles.rs
-@@ -169,7 +169,7 @@ pub(crate) const ROLES: &[RoleSpec] = &[
+diff --git a/crates/rune/src/a11y/roles/catalog.rs b/crates/rune/src/a11y/roles/catalog.rs
+index d687ad2..2880d3a 100644
+--- a/crates/rune/src/a11y/roles/catalog.rs
++++ b/crates/rune/src/a11y/roles/catalog.rs
+@@ -157,7 +157,7 @@ pub(crate) const ROLES: &[RoleSpec] = &[
      RoleSpec::role("grid", Role::Grid).aria_container(),
      RoleSpec::new("none", AkRole::Omit),
      RoleSpec::role("img", Role::Image),

@@ -541,7 +541,13 @@ fn bundle_response(
         )
             .into_response()
     };
-    let headers = response.headers_mut();
+    revalidate_bundle_file(response.headers_mut(), &opaque);
+    response
+}
+
+/// The cache headers every bundle file carries, 200 or 304. `opaque` is the
+/// quoted tag.
+fn revalidate_bundle_file(headers: &mut HeaderMap, opaque: &str) {
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-cache"),
@@ -553,7 +559,6 @@ fn bundle_response(
     if let Ok(etag) = HeaderValue::from_str(&format!("W/{opaque}")) {
         headers.insert(header::ETAG, etag);
     }
-    response
 }
 
 pub mod rune;

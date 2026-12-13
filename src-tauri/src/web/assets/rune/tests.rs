@@ -2,12 +2,14 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use axum::body::{to_bytes, Body};
-use axum::http::{header, Method, Request, StatusCode};
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
 use axum::Router;
 use tower::ServiceExt as _;
 
-use super::{layer, layer_with, resolve_with, BundleFile, RuneClient, Source};
-use crate::web::assets::static_service_from;
+use super::{
+    accepted_encodings, layer, layer_with, resolve_with, BundleFile, Encoding, RuneClient, Source,
+};
+use crate::web::assets::{static_compression_layer, static_service_from};
 
 const REACT_INDEX: &str = "<!doctype html><title>react</title>";
 const RUNE_INDEX: &str = "<!doctype html><title>rune</title>";
@@ -54,6 +56,7 @@ fn fake_embedded(path: &str) -> Option<BundleFile> {
     let data: &'static [u8] = match path {
         "index.html" => EMBEDDED_INDEX.as_bytes(),
         "app_bg.wasm" => WASM,
+        "app_bg.wasm.br" => b"embedded br",
         "fonts/my font.woff2" => b"spaced",
         _ => return None,
     };
@@ -74,7 +77,16 @@ struct Reply {
     location: Option<String>,
     set_cookie: Option<String>,
     cache_control: Option<String>,
+    headers: HeaderMap,
     body: Vec<u8>,
+}
+
+impl Reply {
+    fn header(&self, name: header::HeaderName) -> Option<&str> {
+        self.headers
+            .get(name)
+            .map(|value| value.to_str().expect("ascii"))
+    }
 }
 
 async fn send(app: Router, request: Request<Body>) -> Reply {
@@ -90,6 +102,7 @@ async fn send(app: Router, request: Request<Body>) -> Reply {
     let set_cookie = header_value(header::SET_COOKIE);
     let cache_control = header_value(header::CACHE_CONTROL);
     let status = response.status();
+    let headers = response.headers().clone();
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("body")
@@ -100,6 +113,7 @@ async fn send(app: Router, request: Request<Body>) -> Reply {
         location,
         set_cookie,
         cache_control,
+        headers,
         body,
     }
 }
@@ -280,6 +294,259 @@ async fn refuses_methods_other_than_get_and_head() {
         .expect("request");
     let reply = send(app(&f.react, Some(&f.rune)), request).await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+// --- encodings and validators ---
+
+const WASM_ETAG: &str = "W/\"93a44bbb96c751218e4c00d479e4c14358122a389acca16205b1e4d0dc5f9476\"";
+const APP_JS_ETAG: &str = "W/\"f2ed650f15f224fa0836d26fabb81f0e219e1e3515d41640040073b222ffcbfd\"";
+const APP_JS_2_ETAG: &str =
+    "W/\"4cdd0811057b29ff58f03a0e805c72460db24973c1289cf991dee2e1467df743\"";
+
+/// Writes the wasm's `br` and `gzip` copies. They are big enough that the
+/// compression layer would compress them again if it were allowed to.
+fn precompressed(f: &Fixture) -> (Vec<u8>, Vec<u8>) {
+    let br = vec![b'b'; 1000];
+    let gz = vec![b'g'; 1000];
+    std::fs::write(f.rune.join("app_bg.wasm.br"), &br).expect("br copy");
+    std::fs::write(f.rune.join("app_bg.wasm.gz"), &gz).expect("gz copy");
+    (br, gz)
+}
+
+async fn get_encoded(app: Router, uri: &str, accept: &str) -> Reply {
+    let request = Request::get(uri)
+        .header(header::ACCEPT_ENCODING, accept)
+        .body(Body::empty())
+        .expect("request");
+    send(app, request).await
+}
+
+#[tokio::test]
+async fn sends_the_br_copy_to_a_browser() {
+    let f = fixture();
+    let (br, _) = precompressed(&f);
+    let reply = get_encoded(
+        app(&f.react, Some(&f.rune)),
+        "/rune/app_bg.wasm",
+        "gzip, deflate, br, zstd",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, br);
+    assert_eq!(reply.header(header::CONTENT_ENCODING), Some("br"));
+    assert_eq!(reply.content_type.as_deref(), Some("application/wasm"));
+    assert_eq!(reply.header(header::VARY), Some("accept-encoding"));
+    assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG));
+    assert_eq!(reply.cache_control.as_deref(), Some("private, no-cache"));
+    assert_eq!(
+        reply.header(header::X_CONTENT_TYPE_OPTIONS),
+        Some("nosniff")
+    );
+}
+
+#[tokio::test]
+async fn sends_the_gzip_copy_when_br_is_not_wanted() {
+    let f = fixture();
+    let (_, gz) = precompressed(&f);
+    for accept in [
+        "gzip",
+        "br;q=0, gzip",
+        "gzip, br;q=0.5",
+        "x-gzip",
+        "GZIP;Q=1",
+    ] {
+        let reply = get_encoded(app(&f.react, Some(&f.rune)), "/rune/app_bg.wasm", accept).await;
+        assert_eq!(reply.status, StatusCode::OK, "{accept}");
+        assert_eq!(reply.body, gz, "{accept}");
+        assert_eq!(
+            reply.header(header::CONTENT_ENCODING),
+            Some("gzip"),
+            "{accept}"
+        );
+        assert_eq!(
+            reply.content_type.as_deref(),
+            Some("application/wasm"),
+            "{accept}"
+        );
+        assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG), "{accept}");
+    }
+}
+
+#[tokio::test]
+async fn sends_the_only_copy_there_is() {
+    let f = fixture();
+    std::fs::write(f.rune.join("app_bg.wasm.gz"), b"gz only").expect("gz copy");
+    let reply = get_encoded(
+        app(&f.react, Some(&f.rune)),
+        "/rune/app_bg.wasm",
+        "br, gzip",
+    )
+    .await;
+    assert_eq!(reply.body, b"gz only");
+    assert_eq!(reply.header(header::CONTENT_ENCODING), Some("gzip"));
+}
+
+#[tokio::test]
+async fn sends_the_plain_file_without_an_accepted_copy() {
+    let f = fixture();
+    precompressed(&f);
+    for accept in ["identity", "deflate, zstd", "br;q=0, gzip;q=0", "*;q=0"] {
+        let reply = get_encoded(app(&f.react, Some(&f.rune)), "/rune/app_bg.wasm", accept).await;
+        assert_eq!(reply.body, WASM, "{accept}");
+        assert_eq!(reply.header(header::CONTENT_ENCODING), None, "{accept}");
+        assert_eq!(
+            reply.header(header::VARY),
+            Some("accept-encoding"),
+            "{accept}"
+        );
+        assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG), "{accept}");
+    }
+    let reply = get(app(&f.react, Some(&f.rune)), "/rune/app_bg.wasm").await;
+    assert_eq!(reply.body, WASM, "no Accept-Encoding");
+    assert_eq!(
+        reply.header(header::CONTENT_ENCODING),
+        None,
+        "no Accept-Encoding"
+    );
+    // A file with no copies beside it.
+    let reply = get_encoded(app(&f.react, Some(&f.rune)), "/rune/app.js", "br, gzip").await;
+    assert_eq!(reply.body, b"export default 1");
+    assert_eq!(reply.header(header::CONTENT_ENCODING), None);
+    assert_eq!(reply.header(header::ETAG), Some(APP_JS_ETAG));
+}
+
+#[test]
+fn ranks_the_accepted_encodings() {
+    let accepted = |value: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT_ENCODING, value.parse().expect("header"));
+        accepted_encodings(&headers)
+    };
+    assert_eq!(
+        accepted("gzip, deflate, br, zstd"),
+        [Encoding::Br, Encoding::Gzip]
+    );
+    assert_eq!(
+        accepted("gzip;q=1, br;q=0.8"),
+        [Encoding::Gzip, Encoding::Br]
+    );
+    assert_eq!(accepted("*"), [Encoding::Br, Encoding::Gzip]);
+    assert_eq!(accepted("br;q=0, *"), [Encoding::Gzip]);
+    assert_eq!(accepted("gzip;q=abc, br"), [Encoding::Br]);
+    assert!(accepted("identity").is_empty());
+    assert!(accepted_encodings(&HeaderMap::new()).is_empty());
+}
+
+#[tokio::test]
+async fn the_compression_layer_leaves_a_precompressed_copy_alone() {
+    use std::io::Read as _;
+    let f = fixture();
+    let (br, gz) = precompressed(&f);
+    std::fs::write(f.rune.join("big.js"), "x".repeat(4096)).expect("big js");
+    let served = layer(react_router(&f.react), RuneClient::Dir(f.rune.clone()))
+        .layer(static_compression_layer());
+    for (accept, body, encoding) in [("gzip, br", &br, "br"), ("gzip", &gz, "gzip")] {
+        let reply = get_encoded(served.clone(), "/rune/app_bg.wasm", accept).await;
+        assert_eq!(reply.body, *body, "{accept}");
+        let encodings: Vec<_> = reply
+            .headers
+            .get_all(header::CONTENT_ENCODING)
+            .iter()
+            .collect();
+        assert_eq!(encodings, [encoding], "{accept}");
+        assert_eq!(
+            reply.headers.get_all(header::VARY).iter().count(),
+            1,
+            "{accept}"
+        );
+    }
+    // A file with no copy is still gzipped on the fly, as before.
+    let reply = get_encoded(served.clone(), "/rune/big.js", "gzip, br").await;
+    assert_eq!(reply.header(header::CONTENT_ENCODING), Some("gzip"));
+    assert_eq!(reply.header(header::VARY), Some("accept-encoding"));
+    let mut plain = String::new();
+    flate2::read::GzDecoder::new(reply.body.as_slice())
+        .read_to_string(&mut plain)
+        .expect("gunzip");
+    assert_eq!(plain, "x".repeat(4096));
+}
+
+#[tokio::test]
+async fn a_matching_tag_gets_304_whatever_the_encoding() {
+    let f = fixture();
+    let (br, _) = precompressed(&f);
+    let served = app(&f.react, Some(&f.rune));
+    let conditional = |accept: &str, tag: &str| {
+        Request::get("/rune/app_bg.wasm")
+            .header(header::ACCEPT_ENCODING, accept)
+            .header(header::IF_NONE_MATCH, tag)
+            .body(Body::empty())
+            .expect("request")
+    };
+    for accept in ["br", "gzip", "identity"] {
+        let reply = send(served.clone(), conditional(accept, WASM_ETAG)).await;
+        assert_eq!(reply.status, StatusCode::NOT_MODIFIED, "{accept}");
+        assert!(reply.body.is_empty(), "{accept}");
+        assert_eq!(reply.header(header::ETAG), Some(WASM_ETAG), "{accept}");
+        assert_eq!(
+            reply.header(header::VARY),
+            Some("accept-encoding"),
+            "{accept}"
+        );
+        assert_eq!(reply.header(header::CONTENT_ENCODING), None, "{accept}");
+        assert_eq!(
+            reply.cache_control.as_deref(),
+            Some("private, no-cache"),
+            "{accept}"
+        );
+    }
+    let reply = send(served.clone(), conditional("br", "W/\"stale\"")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body, br);
+}
+
+#[tokio::test]
+async fn hashes_a_file_once_per_version() {
+    let f = fixture();
+    let served = app(&f.react, Some(&f.rune));
+    let path = f.rune.join("app.js");
+    let set_modified = |at: std::time::SystemTime| {
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open app.js")
+            .set_modified(at)
+            .expect("set modified");
+    };
+    let first = get(served.clone(), "/rune/app.js").await;
+    assert_eq!(first.header(header::ETAG), Some(APP_JS_ETAG));
+    let modified = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .expect("modified");
+    // Same length and modified time: the cached tag stands, so the new bytes
+    // were not hashed.
+    std::fs::write(&path, "export default 2").expect("rewrite app.js");
+    set_modified(modified);
+    let cached = get(served.clone(), "/rune/app.js").await;
+    assert_eq!(cached.body, b"export default 2");
+    assert_eq!(cached.header(header::ETAG), Some(APP_JS_ETAG));
+    // A new modified time is a new version.
+    set_modified(modified + std::time::Duration::from_secs(1));
+    let changed = get(served.clone(), "/rune/app.js").await;
+    assert_eq!(changed.header(header::ETAG), Some(APP_JS_2_ETAG));
+}
+
+#[tokio::test]
+async fn sends_the_embedded_br_copy() {
+    let f = fixture();
+    let reply = get_encoded(embedded_app(&f.react), "/rune/app_bg.wasm", "gzip, br").await;
+    assert_eq!(reply.body, b"embedded br");
+    assert_eq!(reply.header(header::CONTENT_ENCODING), Some("br"));
+    assert_eq!(reply.content_type.as_deref(), Some("application/wasm"));
+    assert_eq!(reply.header(header::ETAG), Some("W/\"fake\""));
+    let reply = get_encoded(embedded_app(&f.react), "/rune/app_bg.wasm", "gzip").await;
+    assert_eq!(reply.body, WASM);
+    assert_eq!(reply.header(header::CONTENT_ENCODING), None);
 }
 
 // --- the embedded bundle and the off switch ---

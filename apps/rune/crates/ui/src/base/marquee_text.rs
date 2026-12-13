@@ -20,7 +20,7 @@ pub fn marquee_text(
     still: bool,
 ) -> El {
     let overflow = content - room;
-    let line = text(s).font(font).color(t.colors.foreground).single_line();
+    let line = text(s.into()).font(font).color(t.colors.foreground).single_line();
     if overflow <= 0.0 || still {
         return line.truncate().min_w(0.0).grow(1.0);
     }

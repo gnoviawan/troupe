@@ -309,6 +309,8 @@ mod phone_terminal_sheet;
 mod phone_terminals;
 #[cfg(test)]
 mod plan_motion_tests;
+#[cfg(test)]
+mod poll_idle_tests;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -921,6 +923,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
+    ui::markdown::wake_on_web_diagrams(wake.clone());
     state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());

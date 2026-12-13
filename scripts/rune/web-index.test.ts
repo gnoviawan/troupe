@@ -255,6 +255,21 @@ describe('Rune web startup ordering', () => {
   })
 })
 
+describe('Rune web wasm download', () => {
+  test('the page preloads the wasm under the URL and mode the boot fetch uses', () => {
+    const head = html.slice(0, html.indexOf('<script type="module">'))
+    const preload = head.match(/<link rel="preload" href="([^"]+)" as="fetch" crossorigin>/)?.[1]
+    const boot = html.match(/wasm: \(\) => fetch\(new URL\('([^']+)', import\.meta\.url\)\)/)?.[1]
+    expect(preload).toBe('./app_bg.wasm')
+    expect(boot).toBe('./app_bg.wasm')
+    // A plain fetch() is cors with same-origin credentials, which is what a `crossorigin`
+    // preload asks for, so the browser hands the boot fetch the preloaded response.
+    const page = 'https://host.example/rune/?host=h1&chat=c1'
+    expect(new URL(preload ?? '', page).href).toBe('https://host.example/rune/app_bg.wasm')
+    expect(new URL(boot ?? '', page).href).toBe('https://host.example/rune/app_bg.wasm')
+  })
+})
+
 describe('Rune web boot failure fallback', () => {
   const { bootFallback, RUNE_BOOT_FALLBACK_URL } = new Function(
     `${block('bootFallback')}\nreturn { bootFallback, RUNE_BOOT_FALLBACK_URL }`

@@ -296,7 +296,7 @@ impl State {
     /// desktop Changes panel or the phone Git sheet is open on it.
     fn git_view_shows(&self, cwd: &str) -> bool {
         let key = normalize_path(cwd);
-        let tab_shows = self.session.workspace.record().is_some()
+        let tab_shows = self.session.workspace.ready
             && model::workspace::leaves(self.session.workspace.root()).into_iter().any(|leaf| {
                 leaf.tabs.iter().any(|tab| match tab {
                     Tab::Git { id, cwd } => leaf.active_tab_id.as_deref() == Some(id.as_str()) && normalize_path(cwd) == key,
