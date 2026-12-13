@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import zlib from 'node:zlib'
-import { compress, measure, table } from './web-size.mjs'
+import { compress, measure, overBudget, table } from './web-size.mjs'
 
 const script = join(import.meta.dirname, 'web-size.mjs')
 
@@ -13,6 +13,7 @@ function bundle() {
   const dir = mkdtempSync(join(tmpdir(), 'web-size-'))
   writeFileSync(join(dir, 'app_bg.wasm'), Buffer.alloc(100_000, 7))
   writeFileSync(join(dir, 'app.js'), 'export default 1;\n'.repeat(50))
+  writeFileSync(join(dir, 'app.js.gz'), 'stale')
   return dir
 }
 
@@ -24,7 +25,7 @@ test('compress returns Brotli and gzip that decode to the input', async () => {
   assert.ok(br.length < 100 && gz.length < 100)
 })
 
-test('measure writes .br and .gz sidecars that decode to app_bg.wasm and app.js', async () => {
+test('measure writes .br copies that decode to app_bg.wasm and app.js, and drops old .gz copies', async () => {
   const dir = bundle()
   try {
     const rows = await measure(dir)
@@ -38,10 +39,9 @@ test('measure writes .br and .gz sidecars that decode to app_bg.wasm and app.js'
     for (const r of rows) {
       const bytes = readFileSync(join(dir, r.name))
       const br = readFileSync(join(dir, `${r.name}.br`))
-      const gz = readFileSync(join(dir, `${r.name}.gz`))
-      assert.deepEqual([br.length, gz.length], [r.br, r.gz])
+      assert.equal(br.length, r.br)
       assert.deepEqual(zlib.brotliDecompressSync(br), bytes)
-      assert.deepEqual(zlib.gunzipSync(gz), bytes)
+      assert.equal(existsSync(join(dir, `${r.name}.gz`)), false)
       assert.ok(r.br < r.raw && r.gz < r.raw, `${r.name} compresses`)
     }
   } finally {
@@ -73,4 +73,17 @@ test('the CLI prints the table and appends it to the job summary', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('overBudget names each limit app_bg.wasm is over', () => {
+  const budget = { name: 'app_bg.wasm', raw: 1000, br: 300 }
+  const row = (raw, br) => [
+    { name: 'app.js', raw: 9999, gz: 9999, br: 9999 },
+    { name: 'app_bg.wasm', raw, gz: 0, br }
+  ]
+  assert.deepEqual(overBudget(row(1000, 300), budget), [])
+  assert.deepEqual(overBudget(row(1001, 301), budget), [
+    'app_bg.wasm is 1001 B raw, over its 1000 B budget',
+    'app_bg.wasm is 301 B as Brotli, over its 300 B budget'
+  ])
 })
