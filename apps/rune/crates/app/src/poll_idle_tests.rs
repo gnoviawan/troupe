@@ -6,14 +6,15 @@ use client::ws::Output;
 use rune::{App, AppSpec, Env, Runtime, Tx};
 use serde_json::json;
 
-use crate::poll_probe;
+use crate::poll_probe::{self, Probe};
 use crate::{State, view};
 
 #[derive(Default)]
 struct Polls {
-    changed: Vec<bool>,
+    changed: Vec<Option<&'static str>>,
     allocations: Vec<u64>,
     ticks: BTreeMap<&'static str, u64>,
+    waits: Vec<(usize, f64)>,
 }
 
 thread_local! {
@@ -21,18 +22,19 @@ thread_local! {
 }
 
 fn counted_poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    poll_probe::take_marks();
+    poll_probe::take();
     let before = poll_probe::allocations();
     let changed = crate::poll(s, now, tx);
     let allocations = poll_probe::allocations() - before;
-    let marks = poll_probe::take_marks();
+    let probe: Probe = poll_probe::take();
     POLLS.with(|polls| {
         let mut polls = polls.borrow_mut();
-        polls.changed.push(changed);
+        polls.changed.push(changed.then_some(probe.first_changed.unwrap_or("?")));
         polls.allocations.push(allocations);
-        for (name, n) in marks {
+        for (name, n) in probe.ticks {
             *polls.ticks.entry(name).or_default() += n;
         }
+        polls.waits = probe.waits;
     });
     changed
 }
@@ -59,18 +61,19 @@ fn an_idle_frame_changes_nothing_and_allocates_little() {
         rt.frame(0.016);
     }
     POLLS.with(|polls| *polls.borrow_mut() = Polls::default());
-    let frames = 30;
-    for _ in 0..frames {
+    for _ in 0..30 {
         rt.frame(0.016);
     }
     let polls = POLLS.with(|polls| std::mem::take(&mut *polls.borrow_mut()));
     let mut ranked: Vec<_> = polls.ticks.iter().filter(|(_, n)| **n > 0).collect();
     ranked.sort_by(|a, b| b.1.cmp(a.1));
     let mut report = format!(
-        "poll-idle: {} polls, {} changed, allocations per poll {:?}\n",
+        "poll-idle: {} polls, changed by {:?}, allocations per poll {:?}, waits {:?}, next wake {:?}\n",
         polls.changed.len(),
-        polls.changed.iter().filter(|c| **c).count(),
-        polls.allocations
+        polls.changed,
+        polls.allocations,
+        polls.waits,
+        rt.next_wake()
     );
     for (name, n) in ranked {
         report.push_str(&format!("poll-idle tick {name}: {n}\n"));
