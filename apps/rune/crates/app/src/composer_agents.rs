@@ -19,8 +19,8 @@ impl State {
         if let Host::Chat(id) = host
             && let Some(target) = self.armed_config(id)
         {
-            let model = self.chat.acp.switch_target_session(id).and_then(|s| crate::controls::models_of(&s.rest)).and_then(|m| m.current_name());
-            let name = self.composer.agents.iter().find(|a| a.id == target).map_or(target.clone(), |a| a.name.clone());
+            let model = self.session.chat.acp.switch_target_session(id).and_then(|s| crate::controls::models_of(&s.rest)).and_then(|m| m.current_name());
+            let name = self.session.composer.agents.iter().find(|a| a.id == target).map_or(target.clone(), |a| a.name.clone());
             return Some(format!("→ {}", model.unwrap_or(name)));
         }
         if let Host::Chat(id) = host
@@ -39,18 +39,18 @@ impl State {
     /// A chat's own agent config (`useCurrentAgentConfigId`), else none; the launcher's pick,
     /// else the first config.
     pub(crate) fn shown_agent(&self, host: &Host) -> Option<&AgentConfig> {
-        let agents = &self.composer.agents;
+        let agents = &self.session.composer.agents;
         let by_id = |id: &str| agents.iter().find(|a| a.id == id);
         match host {
             Host::Chat(id) => self.chat_config_id(id).as_deref().and_then(by_id),
-            Host::Launcher(_) => self.composer.picked.as_deref().and_then(by_id).or_else(|| agents.first()),
+            Host::Launcher(_) => self.session.composer.picked.as_deref().and_then(by_id).or_else(|| agents.first()),
         }
     }
 
     /// `useCurrentAgentConfigId`: the live reuse key that runs the chat's agent, then the
     /// config its history names (`stableAgentNamespace` `config:<id>`), then its index row.
     pub(crate) fn chat_config_id(&self, session_id: &str) -> Option<String> {
-        let acp = &self.chat.acp;
+        let acp = &self.session.chat.acp;
         let agent = acp.sessions.get(session_id).map(|s| s.agent_id.as_str()).filter(|a| !a.is_empty());
         let live = agent.and_then(|agent| {
             acp.config_to_live_agent
@@ -59,7 +59,7 @@ impl State {
                 .and_then(|(key, _)| key.split('\0').next().map(str::to_owned))
         });
         live.or_else(|| {
-            self.composer
+            self.session.composer
                 .namespaces
                 .get(session_id)
                 .and_then(|ns| ns.strip_prefix("config:"))
@@ -90,13 +90,13 @@ impl State {
     fn prompt_capability(&self, host: &Host, name: &str) -> Option<bool> {
         let Host::Chat(id) = host else { return None };
         let session = match self.armed_config(id) {
-            Some(_) => match self.chat.acp.switch_target_session(id) {
+            Some(_) => match self.session.chat.acp.switch_target_session(id) {
                 Some(target) => target,
                 None => return Some(false),
             },
-            None => self.chat.acp.sessions.get(id)?,
+            None => self.session.chat.acp.sessions.get(id)?,
         };
-        let capabilities = self.chat.acp.agents.get(&session.agent_id)?.get("capabilities")?;
+        let capabilities = self.session.chat.acp.agents.get(&session.agent_id)?.get("capabilities")?;
         Some(capabilities.pointer(&format!("/promptCapabilities/{name}")).and_then(Value::as_bool) == Some(true))
     }
 
@@ -130,7 +130,7 @@ impl State {
     /// while it starts again elsewhere: nothing writes into the draft the launch is sending.
     pub(crate) fn composer_locked(&self, host: &Host) -> bool {
         match host {
-            Host::Launcher(_) => self.composer.launching.is_some(),
+            Host::Launcher(_) => self.session.composer.launching.is_some(),
             Host::Chat(session) => self.restart_pending(session),
         }
     }
@@ -147,13 +147,13 @@ impl State {
             self.acp_step(model::acp::Event::PickModel(session.clone(), id.to_owned(), None));
             return;
         }
-        if !self.composer.agents.iter().any(|a| a.id == id) {
+        if !self.session.composer.agents.iter().any(|a| a.id == id) {
             return;
         }
         log::info!("[composer] launcher agent: {id}");
         // The agent the launcher shows (the first one before any pick), not only the saved pick.
         let changed = self.shown_agent(host).map(|a| a.id.as_str()) != Some(id);
-        self.composer.picked = Some(id.to_owned());
+        self.session.composer.picked = Some(id.to_owned());
         self.launcher_selects(host, id);
         if changed && let Host::Launcher(project) = host {
             // The new agent's saved worktree choice replaces the last one's.
@@ -169,13 +169,13 @@ impl State {
     pub fn agent_choices(&self, host: &Host) -> Vec<ui::composer::view::AgentChoice> {
         if let Host::Chat(id) = host {
             if self.armed_config(id).is_some() {
-                let target = self.chat.acp.switch_target_session(id);
+                let target = self.session.chat.acp.switch_target_session(id);
                 return target.and_then(|s| crate::controls::models_of(&s.rest)).map(|m| m.choices()).unwrap_or_default();
             }
             return self.chat_models(id).map(|m| m.choices()).unwrap_or_default();
         }
         let shown = self.shown_agent(host).map(|a| a.id.as_str());
-        self.composer
+        self.session.composer
             .agents
             .iter()
             .map(|a| ui::composer::view::AgentChoice {
@@ -190,8 +190,8 @@ impl State {
     /// The agent configs (`acp/agents`) as the host holds them: its read reply or a change it
     /// pushed. Only that counts as the list's first read.
     pub(crate) fn agents_loaded(&mut self, data: Option<Value>) {
-        let first = !self.composer.agents_read;
-        self.composer.agents_read = true;
+        let first = !self.session.composer.agents_read;
+        self.session.composer.agents_read = true;
         self.agents_edited(data);
         // `useAcpAgents` selects once the configs load; a later change (a removed agent) keeps
         // the selection until the next project switch or pick.
@@ -203,7 +203,7 @@ impl State {
     /// The agent configs as this client changed them (a save shown before the host answers,
     /// or its rollback): the list only, which may come before the host's first reply.
     pub(crate) fn agents_edited(&mut self, data: Option<Value>) {
-        self.composer.agents = data
+        self.session.composer.agents = data
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default()
             .into_iter()
@@ -213,8 +213,8 @@ impl State {
                 Some(AgentConfig { id, name, raw })
             })
             .collect();
-        log::info!("[composer] {} agent configs", self.composer.agents.len());
-        let configs = self.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
+        log::info!("[composer] {} agent configs", self.session.composer.agents.len());
+        let configs = self.session.composer.agents.iter().filter_map(|a| a.raw.as_object().cloned()).collect();
         self.acp_step(model::acp::Event::AgentConfigsChanged(configs));
         self.import_agents_changed();
     }
@@ -222,25 +222,25 @@ impl State {
     /// `readLastSelectedAgentId`: the saved pick counts only when its mode is `acp`, and never
     /// over an agent the user picked while the read was out.
     pub(crate) fn last_agent_loaded(&mut self, data: Option<Value>) {
-        self.composer.picked_read = true;
+        self.session.composer.picked_read = true;
         // A folderless project's selection was settled when the configs loaded.
         let folder = self.active_project_has_folder();
-        if self.composer.picked.is_some() {
+        if self.session.composer.picked.is_some() {
             if folder {
                 self.sync_selected_agent();
             }
             return;
         }
-        self.composer.picked = data
+        self.session.composer.picked = data
             .filter(|v| v.get("mode").and_then(Value::as_str) == Some("acp"))
             .and_then(|v| v.get("agentId").and_then(Value::as_str).map(str::to_owned));
         if folder {
             self.sync_selected_agent();
         }
         // A launcher already on screen restores for the agent it now shows.
-        if self.composer.picked.is_some()
-            && self.workspace.launcher_pane().is_some()
-            && let Some(project) = self.workspace.project().map(str::to_owned)
+        if self.session.composer.picked.is_some()
+            && self.session.workspace.launcher_pane().is_some()
+            && let Some(project) = self.session.workspace.project().map(str::to_owned)
         {
             self.restore_launch_isolation(&project);
         }
@@ -256,7 +256,7 @@ impl State {
             self.select_agent(None);
             return;
         }
-        if !self.composer.picked_read {
+        if !self.session.composer.picked_read {
             return;
         }
         let selected = self.shown_agent_id(&Host::Launcher(String::new()));
@@ -269,7 +269,7 @@ impl State {
 
     /// `setSelectedAgentConfigId`.
     pub(crate) fn select_agent(&mut self, selected: Option<String>) {
-        if self.chat.acp.selected_agent_config_id != selected {
+        if self.session.chat.acp.selected_agent_config_id != selected {
             log::info!("[composer] selected agent: {}", selected.as_deref().unwrap_or("none"));
             self.acp_step(model::acp::Event::SetSelectedAgentConfigId(selected));
         }
@@ -283,14 +283,14 @@ impl State {
         let warms = project == crate::new_chat::QUICK
             || self.project_by_id(project).and_then(|p| p.path.as_deref()).is_some_and(|p| !p.trim().is_empty());
         if warms {
-            self.composer.selector.launcher_selected.insert(host.clone(), id.to_owned());
+            self.session.composer.selector.launcher_selected.insert(host.clone(), id.to_owned());
             self.select_agent(Some(id.to_owned()));
         }
     }
 
     /// `rememberNewChatAgent`: the launcher starts new chats on this agent, which is selected.
     pub(crate) fn remember_new_chat_agent(&mut self, id: &str) {
-        self.composer.picked = Some(id.to_owned());
+        self.session.composer.picked = Some(id.to_owned());
         self.select_agent(Some(id.to_owned()));
         let key = "agents/last-selected";
         self.write(key, serde_json::json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));

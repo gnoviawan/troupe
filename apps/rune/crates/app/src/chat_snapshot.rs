@@ -40,7 +40,7 @@ impl State {
         self.replay_pending_permissions(&session_id, pending_permissions.clone());
         self.replay_pending_questions(&session_id, pending_questions.clone());
         self.replay_pending_elicitations(&session_id, pending_elicitations.clone());
-        if !self.chat.acp.sessions.contains_key(&session_id) {
+        if !self.session.chat.acp.sessions.contains_key(&session_id) {
             log::warn!(
                 "[chat] snapshot for {session_id} has no chat; {} events were not installed",
                 snapshot.events.len()
@@ -49,7 +49,7 @@ impl State {
         }
         // The client subscribed this session. Events apply only for a chat the
         // app follows.
-        self.chat.loaded.insert(session_id.clone());
+        self.session.chat.loaded.insert(session_id.clone());
         log::info!(
             "[chat] installed snapshot for {session_id}: {} events, watermark {}",
             snapshot.events.len(),
@@ -63,7 +63,7 @@ impl State {
         self.replay_pending_questions(&session_id, pending_questions);
         self.replay_pending_elicitations(&session_id, pending_elicitations);
         self.note_snapshot_watermark(&session_id, snapshot.watermark);
-        if self.chat.acp.prompt_command_states.contains_key(&session_id) {
+        if self.session.chat.acp.prompt_command_states.contains_key(&session_id) {
             self.acp_step(Event::ResendPendingPrompts(Some(session_id.clone())));
         }
         self.clear_degraded_note(&session_id);
@@ -72,7 +72,7 @@ impl State {
     /// A live-only host cannot replay what the client missed.
     pub(crate) fn session_degraded(&mut self, session_id: &str) {
         log::warn!("[chat] session {session_id} recovered live-only; events while disconnected may be missing");
-        let Some(session) = self.chat.acp.sessions.get_mut(session_id) else {
+        let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
         session.last_error = Some(Some(DEGRADED_RECOVERY.to_owned()));
@@ -83,7 +83,7 @@ impl State {
     /// The host refused the session. The transcript stays; the chat says why.
     pub(crate) fn session_lost(&mut self, session_id: &str, error: &WsError) {
         log::warn!("[chat] session {session_id} was refused: {}: {}", error.code, error.message);
-        let Some(session) = self.chat.acp.sessions.get_mut(session_id) else {
+        let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
         let note = if error.message.is_empty() {
@@ -100,7 +100,7 @@ impl State {
     /// the drop, then goes out again when the link is live. A halt does not
     /// resend: the host is not taking commands.
     pub(crate) fn note_link_status(&mut self, previous: &Status) {
-        let next = self.status.clone();
+        let next = self.session.status.clone();
         // Host-offline holds prompts the same way a reconnect does. The retry
         // then goes HostOffline -> Connecting -> Live, so the resend has to
         // see Connecting as well as HostOffline.
@@ -122,26 +122,26 @@ impl State {
 
     fn install_snapshot_events(&mut self, session_id: &str, mut events: Vec<WsEvent>) {
         let pending_turn = self
-            .chat
+            .session.chat
             .acp
             .prompt_command_states
             .get(session_id)
             .and_then(|state| state.get("commandId"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let agent_id = self.chat.acp.sessions.get(session_id).map(|session| session.agent_id.clone());
-        let agent_status = agent_id.as_ref().and_then(|id| self.chat.acp.agent_status.get(id).cloned());
-        let permissions = self.chat.acp.pending_permissions.clone();
-        let questions = self.chat.acp.pending_questions.clone();
-        let elicitations = self.chat.acp.pending_elicitations.clone();
+        let agent_id = self.session.chat.acp.sessions.get(session_id).map(|session| session.agent_id.clone());
+        let agent_status = agent_id.as_ref().and_then(|id| self.session.chat.acp.agent_status.get(id).cloned());
+        let permissions = self.session.chat.acp.pending_permissions.clone();
+        let questions = self.session.chat.acp.pending_questions.clone();
+        let elicitations = self.session.chat.acp.pending_elicitations.clone();
 
         // The watermark belongs to the log this snapshot replaces. Leaving it
         // in place drops every event at or under it.
-        self.chat.acp.book.history_watermarks.remove(session_id);
-        if let Some(messages) = self.chat.acp.messages.get_mut(session_id) {
+        self.session.chat.acp.book.history_watermarks.remove(session_id);
+        if let Some(messages) = self.session.chat.acp.messages.get_mut(session_id) {
             messages.retain(|message| message.id.starts_with(SPLICE));
         }
-        if let Some(tools) = self.chat.acp.tool_calls.get_mut(session_id) {
+        if let Some(tools) = self.session.chat.acp.tool_calls.get_mut(session_id) {
             tools.retain(|call| {
                 call.get("toolCallId")
                     .and_then(Value::as_str)
@@ -154,12 +154,12 @@ impl State {
         // tool handlers drop that session unless a replay is in flight, so the
         // fold would keep the user prompts and lose the agent's reply.
         let prior_replaying = self
-            .chat
+            .session.chat
             .acp
             .sessions
             .get(session_id)
             .and_then(|session| session.replaying.clone());
-        if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+        if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.replaying = Some(Some(Replaying::Streaming));
         }
         let open = snapshot_turn_open(&events);
@@ -173,7 +173,7 @@ impl State {
             })
         });
 
-        let deferred = self.chat.deferred.len();
+        let deferred = self.session.chat.deferred.len();
         for event in &mut events {
             if event.sid.is_none() {
                 event.sid = Some(session_id.to_owned());
@@ -182,23 +182,23 @@ impl State {
         }
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
-        self.chat.deferred.truncate(deferred);
-        if let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+        self.session.chat.deferred.truncate(deferred);
+        if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.replaying = prior_replaying;
         }
 
-        put_back(permissions, &mut self.chat.acp.pending_permissions, session_id, |prompt| &prompt.session_id);
-        put_back(questions, &mut self.chat.acp.pending_questions, session_id, |prompt| &prompt.session_id);
-        put_back(elicitations, &mut self.chat.acp.pending_elicitations, session_id, |prompt| &prompt.session_id);
+        put_back(permissions, &mut self.session.chat.acp.pending_permissions, session_id, |prompt| &prompt.session_id);
+        put_back(questions, &mut self.session.chat.acp.pending_questions, session_id, |prompt| &prompt.session_id);
+        put_back(elicitations, &mut self.session.chat.acp.pending_elicitations, session_id, |prompt| &prompt.session_id);
         if !ended_on_timeout
             && let Some(id) = agent_id
         {
             match agent_status {
                 Some(status) => {
-                    self.chat.acp.agent_status.insert(id, status);
+                    self.session.chat.acp.agent_status.insert(id, status);
                 }
                 None => {
-                    self.chat.acp.agent_status.remove(&id);
+                    self.session.chat.acp.agent_status.remove(&id);
                 }
             }
         }
@@ -216,20 +216,20 @@ impl State {
         }
         // A queue flush during that close started a newer turn. Leave it.
         let flushed = completed_turn.is_some()
-            && self.chat.acp.sessions.get(session_id).is_some_and(|session| {
+            && self.session.chat.acp.sessions.get(session_id).is_some_and(|session| {
                 session.active_turn
                     && session
                         .open_turn_id
                         .as_deref()
                         .is_some_and(|id| completed_turn.as_deref() != Some(id))
             });
-        if !flushed && let Some(session) = self.chat.acp.sessions.get_mut(session_id) {
+        if !flushed && let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.active_turn = open;
             if !open {
                 session.open_turn_id = None;
             }
         }
-        if let Some(messages) = self.chat.acp.messages.get_mut(session_id) {
+        if let Some(messages) = self.session.chat.acp.messages.get_mut(session_id) {
             for message in messages.iter_mut().filter(|message| !message.id.starts_with(SPLICE)) {
                 message.streaming = false;
             }
@@ -238,7 +238,7 @@ impl State {
 
     fn note_snapshot_watermark(&mut self, session_id: &str, watermark: u64) {
         if watermark == 0 {
-            self.chat.acp.book.history_watermarks.remove(session_id);
+            self.session.chat.acp.book.history_watermarks.remove(session_id);
             return;
         }
         self.acp_step(Event::NoteHistoryWatermark(
@@ -253,7 +253,7 @@ impl State {
     }
 
     fn clear_degraded_note(&mut self, session_id: &str) {
-        let Some(session) = self.chat.acp.sessions.get_mut(session_id) else {
+        let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) else {
             return;
         };
         if session.last_error.as_ref().and_then(|error| error.as_deref()) == Some(DEGRADED_RECOVERY) {
