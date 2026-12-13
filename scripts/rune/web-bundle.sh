@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the troupe-web bundle (app.js, app_bg.wasm, index.html, Inter faces) into <out dir>
-# with the pinned Rune checkout's scripts/web-build.sh and optimizes the wasm with wasm-opt.
-# web-size.mjs then writes Brotli and gzip copies of app_bg.wasm and app.js beside them (for the
-# server to send as they are) and prints their sizes.
+# with the pinned Rune checkout's scripts/web-build.sh. web-size.mjs then writes Brotli copies
+# of app_bg.wasm and app.js beside them (for the server to send as they are), prints their
+# sizes and fails the build when app_bg.wasm is over its budget.
 # Every workflow that ships the bundle calls this script, so they all build it the same way.
 # Needs the wasm32 target and a wasm-bindgen CLI at the version in apps/rune/Cargo.lock.
 #   scripts/rune/web-bundle.sh <out dir>
@@ -19,7 +19,6 @@ rune_root=$(node -e "
   const path = require('node:path');
   console.log(path.dirname(path.dirname(path.dirname(p.manifest_path))));
 ")
-bash "$here/install-binaryen.sh"
 # wasm SIMD: Rune's glyph coverage takes its 128-bit lane path and LLVM vectorizes the CPU
 # canvas's pixel loops. Browsers without it (Safari before 16.4, Chrome before 91) can't load
 # the module. web-build.sh appends its own flags to RUSTFLAGS.
@@ -29,10 +28,7 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL:-z} \
 CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-fat} \
 RUSTFLAGS="-C target-feature=+simd128 ${RUSTFLAGS:-}" \
   bash "$rune_root/scripts/web-build.sh" troupe-web --out "$out" --no-html
-# The pinned wasm-opt instead of web-build.sh's --opt, which lists features without SIMD. With
-# no feature flags, wasm-opt takes them (SIMD included) from the module's target_features section.
-node "$here/web-size.mjs" "$out"
-wasm-opt -Oz "$out/app_bg.wasm" -o "$out/app_bg.opt.wasm"
-mv "$out/app_bg.opt.wasm" "$out/app_bg.wasm"
+# No wasm-opt pass: on this module -Oz cut the raw wasm by 11% but grew its Brotli copy by 4%,
+# and the Brotli copy is what a browser downloads.
 cp crates/web/index.html "$out/"
 node "$here/web-size.mjs" "$out"
