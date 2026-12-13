@@ -112,7 +112,7 @@ fn messages(tool: &Object) -> Vec<Message<'_>> {
 }
 
 fn small(t: &Tokens, words: impl Into<String>) -> El {
-    text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
 }
 
 fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
