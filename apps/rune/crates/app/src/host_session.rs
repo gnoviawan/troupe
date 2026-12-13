@@ -63,20 +63,3 @@ pub struct HostSession {
     /// The snapshots page, its dialogs and `model::snapshots`.
     pub snapshots: snapshots::SnapshotsUi,
 }
-
-/// Lets call sites reach a moved field as `state.field` while they are
-/// rewritten to `state.session.field` in reviewable batches. Removed once no
-/// call site needs it.
-impl std::ops::Deref for State {
-    type Target = HostSession;
-
-    fn deref(&self) -> &HostSession {
-        &self.session
-    }
-}
-
-impl std::ops::DerefMut for State {
-    fn deref_mut(&mut self) -> &mut HostSession {
-        &mut self.session
-    }
-}
