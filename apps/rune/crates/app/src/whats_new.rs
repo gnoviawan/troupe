@@ -57,7 +57,7 @@ impl State {
         }
         // Setup runs before the link: without a host there is no release record to show, so
         // the check waits for `connect` rather than consuming its one launch.
-        if self.host.is_none() {
+        if self.session.host.is_none() {
             return;
         }
         self.whats_new.started = true;
@@ -71,7 +71,7 @@ impl State {
                 self.whats_new.asked = true;
                 let version = model::whats_new::normalize_version(&current);
                 log::info!("[whats-new] updated to {version}; fetching release notes");
-                self.host.as_mut().expect("checked above").fetch(format!("/host/release-notes/{version}"), crate::host::Fetch::ReleaseNotes);
+                self.session.host.as_mut().expect("checked above").fetch(format!("/host/release-notes/{version}"), crate::host::Fetch::ReleaseNotes);
             }
         }
     }

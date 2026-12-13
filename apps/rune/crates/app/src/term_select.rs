@@ -92,13 +92,13 @@ impl State {
     /// names, a move extends it, and a click that selected nothing clears it. Ctrl or Cmd on
     /// that click opens the link under it, as React's terminal link provider does.
     pub(crate) fn terminal_drag(&mut self, id: &str, d: &Drag, tx: &mut rune::Tx) -> bool {
-        let m = self.terms.metrics();
-        self.terms.focused = Some(id.to_owned());
+        let m = self.session.terms.metrics();
+        self.session.terms.focused = Some(id.to_owned());
         if self.terminal_wants_mouse(id) {
             self.terminal_mouse_drag(id, d);
             return true;
         }
-        let Some(view) = self.terms.views.get_mut(id) else { return false };
+        let Some(view) = self.session.terms.views.get_mut(id) else { return false };
         let cells = view.cells.clone();
         let Ok(term) = cells.lock() else { return false };
         let top = top(&term, view);
@@ -136,8 +136,8 @@ impl State {
     /// The pointer moved over terminal `id`'s screen: underline the link under it.
     pub(crate) fn terminal_hover(&mut self, id: &str, x: f32, y: f32) -> bool {
         self.terminal_mouse_motion(id, x, y);
-        let m = self.terms.metrics();
-        let Some(view) = self.terms.views.get_mut(id) else { return false };
+        let m = self.session.terms.metrics();
+        let Some(view) = self.session.terms.views.get_mut(id) else { return false };
         let link = match view.cells.lock() {
             Ok(term) => crate::terminal::paths::hover_at(term.lines(), point_at(&term, top(&term, view), &m, x, y, false)),
             Err(_) => None,
@@ -151,7 +151,7 @@ impl State {
 
     /// Terminal `id`'s selected text, when it has a selection that is not empty.
     pub(crate) fn terminal_selection_text(&self, id: &str) -> Option<String> {
-        let view = self.terms.views.get(id)?;
+        let view = self.session.terms.views.get(id)?;
         let term = view.cells.lock().ok()?;
         let text = view.selection.and_then(|h| h.current(&term)).map(|s| s.text(term.lines()))?;
         (!text.is_empty()).then_some(text)
@@ -166,15 +166,15 @@ impl State {
     }
 
     pub(crate) fn terminal_select_all(&mut self, id: &str) {
-        let Some(view) = self.terms.views.get_mut(id) else { return };
+        let Some(view) = self.session.terms.views.get_mut(id) else { return };
         let Ok(term) = view.cells.lock() else { return };
         view.selection = Some(Held::new(Selection::all(term.lines()), &term));
     }
 
     /// The Terminal Search shortcut: open the focused terminal's find bar, or focus it again.
     pub(crate) fn open_terminal_find(&mut self, tx: &mut Tx) -> bool {
-        let Some(id) = self.terms.focused.clone() else { return false };
-        let Some(view) = self.terms.views.get_mut(&id) else { return false };
+        let Some(id) = self.session.terms.focused.clone() else { return false };
+        let Some(view) = self.session.terms.views.get_mut(&id) else { return false };
         let find = view.find.get_or_insert_with(Find::default);
         find.stale = true;
         log::info!("[term] find opened in {id}");
@@ -185,8 +185,8 @@ impl State {
     /// Escape outside the terminal (in its find field): close the find bar of the terminal
     /// that had focus last. A focused terminal sends its own Escape to the program.
     pub(crate) fn close_focused_find(&mut self, tx: &mut Tx) -> bool {
-        let Some(id) = self.terms.focused.clone() else { return false };
-        if self.terms.views.get(&id).is_none_or(|v| v.find.is_none()) {
+        let Some(id) = self.session.terms.focused.clone() else { return false };
+        if self.session.terms.views.get(&id).is_none_or(|v| v.find.is_none()) {
             return false;
         }
         self.close_terminal_find(&id, tx);
@@ -194,7 +194,7 @@ impl State {
     }
 
     pub(crate) fn close_terminal_find(&mut self, id: &str, tx: &mut Tx) {
-        if let Some(view) = self.terms.views.get_mut(id) {
+        if let Some(view) = self.session.terms.views.get_mut(id) {
             view.find = None;
         }
         tx.focus(format!("terminal-surface-{id}"), false);
@@ -202,7 +202,7 @@ impl State {
 
     /// Next (or previous) match: scroll it into view.
     pub(crate) fn terminal_find_step(&mut self, id: &str, forward: bool) {
-        let Some(view) = self.terms.views.get_mut(id) else { return };
+        let Some(view) = self.session.terms.views.get_mut(id) else { return };
         let cells = view.cells.clone();
         let Ok(term) = cells.lock() else { return };
         let shown_top = top(&term, view);
@@ -225,7 +225,7 @@ impl State {
     /// Re-reads the matches of every open find bar whose query or output changed.
     pub(crate) fn refresh_terminal_finds(&mut self, changed: &[String], now: f64) -> bool {
         let mut redraw = false;
-        for (id, view) in &mut self.terms.views {
+        for (id, view) in &mut self.session.terms.views {
             let scrolled = view.scrolled;
             let Some(find) = &mut view.find else { continue };
             if changed.contains(id) {
@@ -265,7 +265,7 @@ impl State {
 
     /// When an open find bar next reads its matches again after output, if one waits.
     pub(crate) fn next_find_refresh(&self) -> Option<f64> {
-        self.terms.views.values().filter_map(|v| v.find.as_ref()?.output_at).map(|at| at + FIND_DEBOUNCE).reduce(f64::min)
+        self.session.terms.views.values().filter_map(|v| v.find.as_ref()?.output_at).map(|at| at + FIND_DEBOUNCE).reduce(f64::min)
     }
 }
 
