@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Tue, 8 Dec 2026 06:38:59 +0000
+Date: Sun, 13 Dec 2026 16:34:45 +0100
 Subject: [PATCH 3/3] fix(text_input): a single-line field centres its line
 
 A web <input> centres its line in its box. A Rune text field drew it at the
@@ -16,16 +16,16 @@ multi-line field (a textarea fills from the top), keep their insets.
 Upstream issue: drafted in Troupe's apps/rune/patches/README.md, not filed.
 ---
  crates/rune/src/runtime.rs                    |  2 +
- crates/rune/src/runtime/anchor.rs             | 17 +++++++
- .../src/runtime/single_line_centre_tests.rs   | 45 +++++++++++++++++++
- 3 files changed, 64 insertions(+)
+ crates/rune/src/runtime/anchor/layout.rs      | 17 +++++++
+ .../src/runtime/single_line_centre_tests.rs   | 46 +++++++++++++++++++
+ 3 files changed, 65 insertions(+)
  create mode 100644 crates/rune/src/runtime/single_line_centre_tests.rs
 
 diff --git a/crates/rune/src/runtime.rs b/crates/rune/src/runtime.rs
-index 9786e9f0c..56e554d12 100644
+index 681416e..1c8c4dd 100644
 --- a/crates/rune/src/runtime.rs
 +++ b/crates/rune/src/runtime.rs
-@@ -282,6 +282,8 @@ mod grid_tracks_tests;
+@@ -302,6 +302,8 @@ mod grid_tracks_tests;
  #[cfg(test)]
  mod truncate_tests;
  #[cfg(test)]
@@ -34,11 +34,11 @@ index 9786e9f0c..56e554d12 100644
  mod clip_x_tests;
  #[cfg(test)]
  mod truncate_fade_tests;
-diff --git a/crates/rune/src/runtime/anchor.rs b/crates/rune/src/runtime/anchor.rs
-index d1e17ed45..b6fe1a8f4 100644
---- a/crates/rune/src/runtime/anchor.rs
-+++ b/crates/rune/src/runtime/anchor.rs
-@@ -325,6 +325,22 @@ pub(super) fn resolved_placement(
+diff --git a/crates/rune/src/runtime/anchor/layout.rs b/crates/rune/src/runtime/anchor/layout.rs
+index ee184f6..dab1709 100644
+--- a/crates/rune/src/runtime/anchor/layout.rs
++++ b/crates/rune/src/runtime/anchor/layout.rs
+@@ -239,6 +239,22 @@ pub(in crate::runtime) fn resolved_placement(
      (side, align)
  }
  
@@ -59,10 +59,10 @@ index d1e17ed45..b6fe1a8f4 100644
 +}
 +
  impl Measurement<'_> {
-     /// Places every node from `taffy`'s layout: ids, local and window rects, insets, and
-     /// anchored overlays beside their anchors.
-@@ -349,6 +365,7 @@ impl Measurement<'_> {
-             if nodes[i].flow == Flow::Rtl {
+     fn anchor_window_bounds(&self, backdrop: bool) -> [f32; 4] {
+         if backdrop {
+@@ -291,6 +307,7 @@ impl Measurement<'_> {
+             if nodes[i].flow() == Flow::Rtl {
                  l.inset.swap(0, 2);
              }
 +            centre_single_line(&nodes[i], &mut l.inset, l.h);
@@ -71,10 +71,11 @@ index d1e17ed45..b6fe1a8f4 100644
              let mut x = px + l.x;
 diff --git a/crates/rune/src/runtime/single_line_centre_tests.rs b/crates/rune/src/runtime/single_line_centre_tests.rs
 new file mode 100644
-index 000000000..0d83803bd
+index 0000000..da2bd3e
 --- /dev/null
 +++ b/crates/rune/src/runtime/single_line_centre_tests.rs
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,46 @@
++@@ -0,0 +1,45 @@
 +//! A single-line text field taller than its line centres the line, as a web `<input>` does:
 +//! the caret sits midway, a field whose line fills it is unchanged, and a multi-line field
 +//! keeps its line at the top.
