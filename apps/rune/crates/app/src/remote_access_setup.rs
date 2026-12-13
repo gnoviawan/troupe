@@ -27,6 +27,7 @@ const NEW_DEVICE_SKEW_MS: u64 = 5_000;
 /// The fragment parameter first run adds to the landing URL (`#setup=remote-access`).
 pub const FRAGMENT: &str = "setup=remote-access";
 /// Set while a web GitHub sign-in started from the flow leaves the page.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub const RESUME_KEY: &str = "troupe.remoteAccessSetup.resume";
 
 /// The three steps (spec section 3.2).

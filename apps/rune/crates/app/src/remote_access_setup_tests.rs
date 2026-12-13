@@ -203,7 +203,7 @@ fn at_the_computer_limit_it_lists_the_other_computers_to_disconnect() {
     let mut rt = flow(|s| {
         status(s, false, false);
         signed_in(s);
-        s.troupe_connect.model.quota_exceeded = Some(model::connect::QuotaExceededState { plan: "free".into(), max_hosts: 3, active_hosts: 3 });
+        s.troupe_connect.model.quota_exceeded = Some(model::connect::QuotaExceededState { plan: "free".into(), max_hosts: 3, active_hosts: 3, message: String::new() });
         s.troupe_connect.model.fleet_hosts = vec![fleet_host("studio-mac"), fleet_host("host-home")];
     });
     tick(&mut rt, 1.0);
