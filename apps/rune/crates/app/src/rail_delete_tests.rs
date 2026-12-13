@@ -43,7 +43,7 @@ fn quick_row(id: &str, from: Option<&str>) -> serde_json::Map<String, Value> {
 fn switched_quick_chat() -> Runtime<State> {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update_if(|s, _| {
-        s.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
+        s.chats.list_mut().push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 })));
         s.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
         s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
@@ -74,8 +74,8 @@ fn open_delete(rt: &mut Runtime<State>, id: &str) {
 fn switched_quick_rows() -> Runtime<State> {
     let mut rt = runtime_at((1280.0, 800.0));
     rt.update_if(|s, _| {
-        s.chats.list.push(chat(json!({ "sessionId": "q0", "projectId": "__unassigned__", "kind": "quick", "title": "switch test", "lastActivityAt": 0.0 })));
-        s.chats.list.push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Untitled Chat", "continuedFrom": "q0", "lastActivityAt": 1.0 })));
+        s.chats.list_mut().push(chat(json!({ "sessionId": "q0", "projectId": "__unassigned__", "kind": "quick", "title": "switch test", "lastActivityAt": 0.0 })));
+        s.chats.list_mut().push(chat(json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Untitled Chat", "continuedFrom": "q0", "lastActivityAt": 1.0 })));
         s.chat.acp.session_index = vec![quick_row("q0", None), quick_row("q1", Some("q0"))];
         s.chat.acp.agents.insert("agent-9".into(), json!({ "capabilities": { "sessionCapabilities": {} } }));
         true
@@ -305,7 +305,7 @@ fn the_delete_confirm_closes_once_its_chat_leaves_the_list() {
     assert!(present(&rt, "confirm"));
     // Another device deletes q0.
     rt.update_if(|s, _| {
-        s.chats.list.retain(|c| c.session_id != "q0");
+        s.chats.list_mut().retain(|c| c.session_id != "q0");
         true
     });
     rt.update_if(|s, _| s.close_gone_chat_overlays());
@@ -326,7 +326,7 @@ fn a_row_menu_closes_once_its_chat_leaves_the_list() {
     let items = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chat-menu-item"))).count();
     assert!(items(&rt) > 0, "the menu is open");
     rt.update_if(|s, _| {
-        s.chats.list.retain(|c| c.session_id != "q1");
+        s.chats.list_mut().retain(|c| c.session_id != "q1");
         true
     });
     rt.update_if(|s, _| s.close_gone_chat_overlays());

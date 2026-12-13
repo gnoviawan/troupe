@@ -4,7 +4,7 @@
 //! (`useProjectChats`), and the needs-you count's open (`openOutsideNeedsYou`).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use model::acp::types::SessionStatus;
 use model::chat_activity::{ChatActivity, LiveState, live_state};
@@ -14,6 +14,8 @@ use model::workspace::Tab;
 use serde_json::Value;
 
 use crate::State;
+
+type Entry = serde_json::Map<String, Value>;
 
 /// How long terminal output keeps its project's activity spinner on (`use-terminal-fit`'s
 /// 2 s quiet), in seconds of the frame clock.
@@ -107,12 +109,17 @@ impl State {
 
     /// `useChatLiveState`: the host's record, plus this client's own running turn.
     pub(crate) fn chat_live_state(&self, session_id: &str) -> LiveState {
+        self.live_state_in(session_id, &self.viewing())
+    }
+
+    /// [`Self::chat_live_state`] with the chats on screen already read.
+    fn live_state_in(&self, session_id: &str, viewing: &BTreeSet<String>) -> LiveState {
         if self.chat.acp.is_ephemeral_session(session_id) {
             return LiveState::Idle;
         }
         let record = self.rail.live.activity.get(session_id);
         let busy = self.chat_turn_busy(session_id);
-        let unread = record.is_some_and(|r| r.unread) && !self.viewing().contains(session_id);
+        let unread = record.is_some_and(|r| r.unread) && !viewing.contains(session_id);
         live_state(record.is_some_and(|r| r.needs_you), busy, unread)
     }
 
@@ -161,15 +168,25 @@ impl State {
     /// A project row's marks (`useProjectRail.status`): live work, needs you, crashed. The
     /// count covers every request; the row narrows it to those its list does not draw.
     pub(crate) fn project_status(&self, project_id: &str) -> ProjectStatus {
-        let working = self.rail.live.activity.sessions.iter().any(|(id, r)| r.busy && self.chat_project(id).as_deref() == Some(project_id))
-            || self.chat.acp.sessions.keys().any(|id| self.local_busy(id) && self.chat_project(id).as_deref() == Some(project_id));
+        self.project_status_in(project_id, &self.needs_you_chats(), &self.working_projects())
+    }
+
+    /// The projects with a chat working now: the host's busy records and this client's own
+    /// running turns.
+    fn working_projects(&self) -> BTreeSet<String> {
+        let host = self.rail.live.activity.sessions.iter().filter(|(_, r)| r.busy).map(|(id, _)| id.as_str());
+        let local = self.chat.acp.sessions.keys().map(String::as_str).filter(|id| self.local_busy(id));
+        host.chain(local).filter_map(|id| self.chat_project(id)).collect()
+    }
+
+    /// [`Self::project_status`] over the needs-you chats and working projects already read.
+    fn project_status_in(&self, project_id: &str, needs: &BTreeMap<String, String>, working: &BTreeSet<String>) -> ProjectStatus {
         let terminals = || self.terms.sessions.of_project(project_id);
         let printing = terminals().any(|t| self.rail.live.output_at.contains_key(&t.id));
         let crashed = terminals().any(|t| t.status != model::terminal::Status::Live);
-        let needs = self.needs_you_chats();
         let mine = needs.iter().filter(|(_, p)| p.as_str() == project_id);
         ProjectStatus {
-            activity: working || printing,
+            activity: working.contains(project_id) || printing,
             attention: mine.clone().count(),
             crashed,
             first: mine.map(|(id, _)| id.clone()).next(),
@@ -179,41 +196,33 @@ impl State {
     /// `useProjectChats`: the project's chats, newest first, scoped by the worktree pick (a
     /// picked worktree keeps its own chats; the project folder keeps all of them).
     pub(crate) fn rail_project_chats<'a>(&'a self, project: &Project) -> Vec<Cow<'a, Chat>> {
+        let scoped = self.worktree_scoped(project, self.chats.list().iter().filter(|c| c.project_id.as_deref() == Some(project.id.as_str())));
+        self.fold_switched(scoped)
+    }
+
+    /// The chats `chats` keeps under the project's worktree pick.
+    fn worktree_scoped<'a>(&self, project: &Project, chats: impl Iterator<Item = &'a Chat>) -> Vec<&'a Chat> {
         let pick = self.layout.record.worktree_pick_by_project.get(&project.id).map(String::as_str);
         let narrow = model::worktrees::active_worktree(project, pick).map(|w| model::workspace::normalize_path(&w.path));
-        let project_id = project.id.clone();
-        let scoped = self
-            .chats
-            .list
-            .iter()
-            .filter(|c| c.project_id.as_deref() == Some(project_id.as_str()))
+        chats
             .filter(|c| {
                 narrow.as_ref().is_none_or(|key| {
                     c.cwd.as_deref().and_then(|cwd| model::working_copies::working_copy_key(cwd, project)).as_ref() == Some(key)
                 })
             })
-            .collect();
-        self.fold_switched(scoped)
+            .collect()
     }
 
     /// `foldEntries`: a chat continued after an agent switch is one row. The edge is the
     /// host's, or the index's while the host's has not landed yet.
     pub(crate) fn fold_switched<'a>(&self, chats: Vec<&'a Chat>) -> Vec<Cow<'a, Chat>> {
-        // One pass over the index instead of a scan per chat: each rail build folds every project.
-        let mut continued: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+        let mut continued: HashMap<&str, &Entry> = HashMap::new();
         for entry in self.chat.acp.session_index.iter().chain(&self.rail.listed) {
-            if let Some(id) = entry.get("id").and_then(Value::as_str)
-                && let std::collections::hash_map::Entry::Vacant(slot) = continued.entry(id)
-            {
-                slot.insert(entry.get("continuedFrom").and_then(Value::as_str).unwrap_or_default());
+            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                continued.entry(id).or_insert(entry);
             }
         }
-        model::chats::fold_chains(chats, |c| {
-            c.continued_from.clone().filter(|from| !from.is_empty()).or_else(|| {
-                let from = continued.get(c.session_id.as_str())?;
-                (!from.is_empty()).then(|| (*from).to_owned())
-            })
-        })
+        fold_in(chats, |id| continued.get(id).copied())
     }
 
     /// The row a menu or sheet acts on: the row its list rendered (React's `entry`), so a
@@ -255,36 +264,14 @@ impl State {
 
     /// The chat's agents in run order (the index's `agents`, consecutive repeats folded).
     pub(crate) fn chat_agents(&self, session_id: &str) -> Vec<String> {
-        let agents: Vec<String> = self
-            .index_entry(session_id)
-            .and_then(|e| e.get("agents"))
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-            .unwrap_or_default();
-        model::chat_activity::stack_agent_ids(&agents)
+        chat_agents_in(self.index_entry(session_id))
     }
 
     /// A row's agents: a switched conversation's sequence across its sessions
     /// (`mergedAgentSequence`, a member without `agents` counting its `agentConfigId`) when
     /// that names two or more, else the newest session's.
     pub(crate) fn row_agents(&self, chat: &Chat) -> Vec<String> {
-        if chat.absorbed.is_empty() {
-            return self.chat_agents(&chat.session_id);
-        }
-        let mut merged: Vec<String> = Vec::new();
-        for id in chat.absorbed.iter().chain([&chat.session_id]) {
-            let entry = self.index_entry(id);
-            let sequence: Vec<String> = match entry.and_then(|e| e.get("agents")).and_then(Value::as_array) {
-                Some(agents) => agents.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
-                None => entry.and_then(|e| e.get("agentConfigId")).and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_owned).into_iter().collect(),
-            };
-            for agent in sequence {
-                if merged.last() != Some(&agent) {
-                    merged.push(agent);
-                }
-            }
-        }
-        if merged.len() > 1 { merged } else { self.chat_agents(&chat.session_id) }
+        row_agents_in(chat, |id| self.index_entry(id))
     }
 
     /// "Started by <title>" for a chat another chat's agent started.
@@ -295,10 +282,7 @@ impl State {
 
     /// "Started by <title>" for a known parent chat id: its index title, else its listed label.
     pub(crate) fn started_by_parent(&self, parent: &str) -> Option<String> {
-        model::chat_activity::started_by_label(Some(parent), |id| {
-            let title = self.index_entry(id).and_then(|e| e.get("title")).and_then(Value::as_str).map(str::to_owned);
-            title.or_else(|| self.chats.get(id).map(|c| c.label().to_owned()))
-        })
+        started_by_in(parent, |id| self.index_entry(id), |id| self.chats.get(id))
     }
 
     /// The needs-you count's press (`openOutsideNeedsYou`, `openNeedsYou`): opens the first
@@ -323,6 +307,132 @@ impl State {
             self.chat.open_when_shown = Some((project_id.to_owned(), session_id.to_owned()));
             self.select_project(project_id);
         }
+    }
+}
+
+/// `foldEntries` with each chat's index row read through `entry`.
+fn fold_in<'a, 'e>(chats: Vec<&'a Chat>, entry: impl Fn(&str) -> Option<&'e Entry>) -> Vec<Cow<'a, Chat>> {
+    model::chats::fold_chains(chats, |c| {
+        c.continued_from.as_deref().filter(|from| !from.is_empty()).or_else(|| {
+            entry(c.session_id.as_str()).and_then(|e| e.get("continuedFrom")).and_then(Value::as_str).filter(|from| !from.is_empty())
+        })
+    })
+}
+
+/// The index row's `agents` in run order, consecutive repeats folded.
+fn chat_agents_in(entry: Option<&Entry>) -> Vec<String> {
+    let agents: Vec<String> = entry
+        .and_then(|e| e.get("agents"))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    model::chat_activity::stack_agent_ids(&agents)
+}
+
+/// [`State::row_agents`] with each session's index row read through `entry`.
+fn row_agents_in<'e>(chat: &Chat, entry: impl Fn(&str) -> Option<&'e Entry>) -> Vec<String> {
+    if chat.absorbed.is_empty() {
+        return chat_agents_in(entry(chat.session_id.as_str()));
+    }
+    let mut merged: Vec<String> = Vec::new();
+    for id in chat.absorbed.iter().chain([&chat.session_id]) {
+        let row = entry(id.as_str());
+        let sequence: Vec<String> = match row.and_then(|e| e.get("agents")).and_then(Value::as_array) {
+            Some(agents) => agents.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+            None => row.and_then(|e| e.get("agentConfigId")).and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_owned).into_iter().collect(),
+        };
+        for agent in sequence {
+            if merged.last() != Some(&agent) {
+                merged.push(agent);
+            }
+        }
+    }
+    if merged.len() > 1 { merged } else { chat_agents_in(entry(chat.session_id.as_str())) }
+}
+
+/// [`State::started_by_parent`] with index rows read through `entry` and listed chats through
+/// `listed`.
+fn started_by_in<'e, 'c>(parent: &str, entry: impl Fn(&str) -> Option<&'e Entry>, listed: impl Fn(&str) -> Option<&'c Chat>) -> Option<String> {
+    model::chat_activity::started_by_label(Some(parent), |id| {
+        let title = entry(id).and_then(|e| e.get("title")).and_then(Value::as_str).map(str::to_owned);
+        title.or_else(|| listed(id).map(|c| c.label().to_owned()))
+    })
+}
+
+/// What one rail build reads of the chat index, the chat list and live work, looked up once
+/// per build instead of scanned again for every project and row. Its answers are the
+/// [`State`] methods' of the same names.
+pub(crate) struct RailIndex<'a> {
+    pub s: &'a State,
+    /// Index rows by id: the session index's first, then the host's listed rows.
+    entries: HashMap<&'a str, &'a Entry>,
+    /// The listed chats by project, newest first.
+    by_project: HashMap<&'a str, Vec<&'a Chat>>,
+    /// The listed chats by id, the first of a repeated id as `Chats::get` finds it.
+    chats: HashMap<&'a str, &'a Chat>,
+    viewing: BTreeSet<String>,
+    needs_you: BTreeMap<String, String>,
+    working: BTreeSet<String>,
+}
+
+impl<'a> RailIndex<'a> {
+    pub(crate) fn new(s: &'a State) -> Self {
+        let mut entries: HashMap<&'a str, &'a Entry> = HashMap::new();
+        for entry in s.chat.acp.session_index.iter().chain(&s.rail.listed) {
+            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                entries.entry(id).or_insert(entry);
+            }
+        }
+        let mut by_project: HashMap<&'a str, Vec<&'a Chat>> = HashMap::new();
+        let mut chats: HashMap<&'a str, &'a Chat> = HashMap::new();
+        for chat in s.chats.list() {
+            if let Some(project) = chat.project_id.as_deref() {
+                by_project.entry(project).or_default().push(chat);
+            }
+            chats.entry(chat.session_id.as_str()).or_insert(chat);
+        }
+        Self { s, entries, by_project, chats, viewing: s.viewing(), needs_you: s.needs_you_chats(), working: s.working_projects() }
+    }
+
+    fn entry(&self, session_id: &str) -> Option<&'a Entry> {
+        self.entries.get(session_id).copied()
+    }
+
+    /// [`State::rail_project_chats`].
+    pub(crate) fn project_chats(&self, project: &Project) -> Vec<Cow<'a, Chat>> {
+        let own = self.by_project.get(project.id.as_str()).map_or(&[][..], Vec::as_slice);
+        self.fold(self.s.worktree_scoped(project, own.iter().copied()))
+    }
+
+    /// [`State::fold_switched`].
+    pub(crate) fn fold(&self, chats: Vec<&'a Chat>) -> Vec<Cow<'a, Chat>> {
+        fold_in(chats, |id| self.entry(id))
+    }
+
+    /// [`State::row_agents`].
+    pub(crate) fn row_agents(&self, chat: &Chat) -> Vec<String> {
+        row_agents_in(chat, |id| self.entry(id))
+    }
+
+    /// [`State::chat_started_by`].
+    pub(crate) fn started_by(&self, session_id: &str) -> Option<String> {
+        let parent = self.entry(session_id)?.get("startedBy")?.as_str()?;
+        started_by_in(parent, |id| self.entry(id), |id| self.chats.get(id).copied())
+    }
+
+    /// [`State::chat_live_state`].
+    pub(crate) fn live_state(&self, session_id: &str) -> LiveState {
+        self.s.live_state_in(session_id, &self.viewing)
+    }
+
+    /// [`State::project_status`].
+    pub(crate) fn project_status(&self, project_id: &str) -> ProjectStatus {
+        self.s.project_status_in(project_id, &self.needs_you, &self.working)
+    }
+
+    /// [`State::needs_you_chats`].
+    pub(crate) fn needs_you(&self) -> &BTreeMap<String, String> {
+        &self.needs_you
     }
 }
 

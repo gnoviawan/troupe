@@ -778,7 +778,7 @@ fn cold_offline_deep_link_hydrates_and_opens_chat_from_persistent_cache() {
             .to_string(),
         )
         .expect("seed react snapshot");
-    cold.chats.list.push(model::chats::Chat {
+    cold.chats.list_mut().push(model::chats::Chat {
         session_id: "s-react".into(),
         project_id: Some("p-a".into()),
         title: "From React Cache".into(),

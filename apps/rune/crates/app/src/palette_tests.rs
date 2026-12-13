@@ -277,7 +277,7 @@ fn a_chat_row_names_its_agent_branch_and_parent_chat() {
     rt.update_if(|s, _| {
         s.composer.agents = vec![crate::composer::AgentConfig { id: "cfg-a".into(), name: "Claude".into(), raw: Value::Null }];
         s.composer.namespaces.insert("c-new".into(), "config:cfg-a".into());
-        if let Some(chat) = s.chats.list.iter_mut().find(|chat| chat.session_id == "c-new") {
+        if let Some(chat) = s.chats.list_mut().iter_mut().find(|chat| chat.session_id == "c-new") {
             chat.worktree_path = Some("/w/alpha-wt".into());
             chat.worktree_branch = Some("feature/login".into());
             chat.started_by = Some("c-old".into());

@@ -92,7 +92,7 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
 #[test]
 fn a_chat_reads_mentions_and_skills_from_its_own_folder() {
     let (mut s, host) = chat();
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     list[0].cwd = Some("/w/alpha-wt".into());
     s.chats.replace(list);
     assert_eq!(s.root_of(&host).as_deref(), Some("/w/alpha-wt"));

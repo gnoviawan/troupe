@@ -211,7 +211,7 @@ fn host_quick_chats_list_under_quick_chats_newest_created_first() {
         ],
         json!({}),
     );
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     list.iter_mut()
         .find(|c| c.session_id == "q-old")
         .unwrap()
@@ -516,7 +516,7 @@ fn an_edit_left_as_the_shown_title_renames_nothing_and_a_refusal_restores_the_st
 #[test]
 fn a_refused_rename_puts_back_the_title_source_it_replaced() {
     let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
-    if let Some(chat) = s.chats.list.iter_mut().find(|c| c.session_id == "c1") {
+    if let Some(chat) = s.chats.list_mut().iter_mut().find(|c| c.session_id == "c1") {
         chat.title_source = Some("derived_first_message".into());
     }
     assert!(s.rename_chat("c1", "Untitled Chat 9", "Title c1", "Title c1"));
@@ -762,7 +762,7 @@ fn a_leftover_search_that_hides_the_current_chat_lands_the_drawer_on_close() {
 #[test]
 fn the_drawer_lists_a_switched_chat_once() {
     let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
     s.chats.replace(list);
     let mut rt = runtime_with(s, PHONE);
@@ -774,7 +774,7 @@ fn the_drawer_lists_a_switched_chat_once() {
 #[test]
 fn the_drawer_lands_on_a_folded_row_open_on_its_older_session() {
     let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
     s.chats.replace(list);
     s.open_chat("c0");
@@ -790,7 +790,7 @@ fn closing_a_folded_rows_rename_unedited_renames_nothing() {
     // Quick chat q0 switched to q1: the folded row shows the chain's title, "Title q0", the
     // sheet q1's own.
     let mut s = seeded(&[("q0", None, 1.0), ("q1", None, 2.0)], json!({}));
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     let q1 = list.iter_mut().find(|c| c.session_id == "q1").unwrap();
     q1.continued_from = Some("q0".into());
     q1.title = "Untitled Chat".into();
@@ -811,7 +811,7 @@ fn closing_a_folded_rows_rename_unedited_renames_nothing() {
 /// Project chat c0 switched to c1, with a tab still on c0.
 fn folded_open_on_older() -> State {
     let mut s = seeded(&[("c0", Some("p-a"), 1.0), ("c1", Some("p-a"), 2.0)], json!({}));
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     list.iter_mut().find(|c| c.session_id == "c1").unwrap().continued_from = Some("c0".into());
     s.chats.replace(list);
     s.open_chat("c0");
@@ -832,7 +832,7 @@ fn a_folded_row_open_on_its_older_session_offers_close_chat() {
 fn a_folded_row_open_on_its_older_session_focuses_that_tab() {
     let mut s = folded_open_on_older();
     let tab = super::open_chat_tabs(&s)[0].0.clone();
-    let row = s.fold_switched(s.chats.list.iter().collect()).into_iter().next().unwrap().into_owned();
+    let row = s.fold_switched(s.chats.list().iter().collect()).into_iter().next().unwrap().into_owned();
     assert_eq!(row.session_id, "c1");
     s.recents_open(&row, true);
     let tabs = super::open_chat_tabs(&s);
@@ -844,7 +844,7 @@ fn a_folded_row_open_on_its_older_session_focuses_that_tab() {
 /// Quick chat q0 "Title q0" switched to q1 "Untitled Chat", the sheet open on the folded row.
 fn folded_quick_sheet() -> Runtime<State> {
     let mut s = seeded(&[("q0", None, 1.0), ("q1", None, 2.0)], json!({}));
-    let mut list = s.chats.list.clone();
+    let mut list = s.chats.list().to_vec();
     let q1 = list.iter_mut().find(|c| c.session_id == "q1").unwrap();
     q1.continued_from = Some("q0".into());
     q1.title = "Untitled Chat".into();
@@ -862,7 +862,7 @@ fn a_folded_quick_sheet_reads_the_newest_sessions_live_title() {
     assert!(texts(&rt).iter().any(|t| t == "Untitled Chat"), "{:?}", texts(&rt));
     // Another device renames q1 while the sheet is open.
     rt.update_if(|s, _| {
-        let mut list = s.chats.list.clone();
+        let mut list = s.chats.list().to_vec();
         list.iter_mut().find(|c| c.session_id == "q1").unwrap().title = "Remote".into();
         s.chats.replace(list);
         true
@@ -896,7 +896,7 @@ fn the_recents_sheet_closes_once_its_chat_leaves_the_list() {
     let mut rt = folded_quick_sheet();
     assert!(present(&rt, "recents-delete"));
     rt.update_if(|s, _| {
-        s.chats.list.retain(|c| c.session_id != "q1");
+        s.chats.list_mut().retain(|c| c.session_id != "q1");
         true
     });
     rt.update_if(|s, _| s.close_gone_chat_overlays());

@@ -12,6 +12,7 @@ use ui::shell;
 use ui::type_::{mono, sans};
 
 use crate::State;
+use crate::rail_live::RailIndex;
 use crate::rail_view::{hidden_count, row_shown};
 
 /// The panels' width (`w-60`).
@@ -40,7 +41,8 @@ fn square(t: &'static Tokens) -> El {
 
 /// A project's chats on the collapsed rail: an agent icon per shown chat at its expanded y,
 /// then "···" when some do not fit. Resting on the list opens the chat peek.
-pub(crate) fn collapsed_chats(s: &State, t: &'static Tokens, project: &Project, chats: &[&Chat], still: bool) -> El {
+pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Project, chats: &[&Chat], still: bool) -> El {
+    let s = ix.s;
     let open = crate::view::active_chat_session(s);
     let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
     let all = s.rail.shown_all.contains(&project.id);
@@ -55,7 +57,7 @@ pub(crate) fn collapsed_chats(s: &State, t: &'static Tokens, project: &Project, 
         .pb(4.0)
         .on_hover_change(move |s: &mut State, on: bool, _tx: &mut Tx| s.peek_hover(Target::Chats(pid.clone()), on));
     for (i, chat) in chats.iter().enumerate().filter(|(i, _)| row_shown(*i, pinned, all)) {
-        list = list.child(chat_icon_row(s, t, chat, Some(i) == pinned, still));
+        list = list.child(chat_icon_row(ix, t, chat, Some(i) == pinned, still));
     }
     if hidden > 0 || all {
         let key = project.id.clone();
@@ -77,9 +79,10 @@ pub(crate) fn collapsed_chats(s: &State, t: &'static Tokens, project: &Project, 
 
 /// One chat on the collapsed rail: its agent icon with the status dot on its corner; the title,
 /// agents, started-by and state stay in the accessible name.
-fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: bool) -> El {
+fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, still: bool) -> El {
+    let s = ix.s;
     let c = &t.colors;
-    let facts = crate::rail_live_view::chat_facts(s, chat);
+    let facts = crate::rail_live_view::chat_facts_in(ix, chat);
     let hovered = s.rail.hovered_chat.as_deref() == Some(chat.session_id.as_str());
     // An open chat sits on the Rail keycap (`RailChatRow` `open`), and its cutouts take it.
     let surface = if open {
@@ -91,7 +94,7 @@ fn chat_icon_row(s: &State, t: &'static Tokens, chat: &Chat, open: bool, still: 
     };
     let mut boxed = el()
         .size(14.0, 14.0)
-        .child(crate::rail_live_view::chat_icon_in(s, t, chat, surface, 12.0, false, true));
+        .child(crate::rail_live_view::chat_icon_in(ix, t, chat, surface, 12.0, true));
     if let Some(dot) = shell::chat_status_dot(t, facts.state, still) {
         boxed = boxed.child(dot);
     }
@@ -206,7 +209,8 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     match dragged_from.as_ref().or(s.rail.peek.shown()) {
         Some(Target::Chats(id)) => {
             let Some(project) = s.projects.store.projects.iter().find(|p| p.id == *id) else { return };
-            let folded = s.rail_project_chats(project);
+            let ix = &RailIndex::new(s);
+            let folded = ix.project_chats(project);
             let chats: Vec<&Chat> = folded.iter().map(|c| &**c).collect();
             let hidden = s.layout.record.chats_hidden_by_project.get(&project.id) == Some(&true);
             if chats.is_empty() || hidden {
@@ -215,7 +219,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let trail = worktree_branch(s, t, project).into_iter().collect();
             let panel = panel(t, "rail-chat-peek", project)
                 .child(panel_project_row(s, t, project, trail))
-                .children(crate::rail_view::chat_list(s, t, &project.id, chats, true, true));
+                .children(crate::rail_view::chat_list(ix, t, &project.id, chats, true, true));
             crate::view::push_floating(layer, if hidden_drag_source { panel.opacity(0.0).a11y_hidden() } else { panel });
         }
         Some(Target::Card(id)) => {

@@ -85,7 +85,7 @@ impl State {
         let request = self.import_request(Request::List(token));
         // The store tells an importable session from a known one by its chat index, which
         // here holds only the chats this client opened: the rail's chats go along apart.
-        let known = self.chats.list.iter().map(|c| c.session_id.clone()).collect();
+        let known = self.chats.list().iter().map(|c| c.session_id.clone()).collect();
         let chats = &self.import_ui.chats;
         let event = Event::ListImportableSessions(config, chats.cwd.clone(), Some(chats.project_id.clone()), request, known);
         self.acp_step(event);

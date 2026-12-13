@@ -308,7 +308,7 @@ fn a_retry_in_flight_survives_the_first_attempts_refusal() {
 #[test]
 fn a_second_success_drops_a_row_an_older_list_put_back() {
     let mut rt = desktop();
-    let listed = rt.state.chats.list.clone();
+    let listed = rt.state.chats.list().to_vec();
     for _ in 0..2 {
         secondary(&mut rt, "rail-chat-chat-1");
         tap(&mut rt, "chat-menu-item11");
@@ -320,7 +320,7 @@ fn a_second_success_drops_a_row_an_older_list_put_back() {
     assert_eq!(rt.state.rail.deleting.get("chat-1"), Some(&1), "the other attempt is still counted");
     // A list read before the delete lands and puts the row back.
     rt.update_if(|s, _| {
-        s.chats.list = listed.clone();
+        *s.chats.list_mut() = listed.clone();
         true
     });
     rt.frame(0.016);
@@ -347,7 +347,7 @@ fn with_quick_chat() -> Runtime<State> {
     let mut rt = desktop();
     rt.update_if(|s, _| {
         let chat = json!({ "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Scratch", "lastActivityAt": 0.0 });
-        s.chats.list.push(serde_json::from_value(chat).expect("a chat"));
+        s.chats.list_mut().push(serde_json::from_value(chat).expect("a chat"));
         true
     });
     rt.frame(0.016);
@@ -455,7 +455,7 @@ fn an_older_chat_has_no_rename() {
         let chat = json!({ "sessionId": "o1", "projectId": "__unassigned__", "title": "Old", "lastActivityAt": 0.0 });
         let chat: model::chats::Chat = serde_json::from_value(chat).expect("a chat");
         assert!(!crate::rail_menus::can_rename(&chat), "an older chat is read-only");
-        s.chats.list.push(chat);
+        s.chats.list_mut().push(chat);
         true
     });
     let quick: model::chats::Chat = serde_json::from_value(
@@ -851,7 +851,7 @@ fn the_default_shell_submenu_checks_the_basename_match_and_saves_the_pick() {
 fn the_chat_reference_names_the_folder_the_chat_ran_in() {
     let mut rt = desktop();
     rt.update_if(|s, _| {
-        s.chats.list.iter_mut().find(|c| c.session_id == "chat-1").expect("the chat").cwd = Some("/w/alpha".into());
+        s.chats.list_mut().iter_mut().find(|c| c.session_id == "chat-1").expect("the chat").cwd = Some("/w/alpha".into());
         true
     });
     assert_eq!(
