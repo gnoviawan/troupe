@@ -22,7 +22,7 @@ const DOCUMENT: &str = r#"{"currentPage":1,"selection":[18446744073709551615,12]
 
 /// The editor messages `canvases` sent, by method: (id, params).
 fn to_editor(s: &mut State) -> Vec<(String, u64, String)> {
-    s.canvases
+    s.session.canvases
         .take_effects()
         .into_iter()
         .flat_map(|e| match e {
@@ -34,18 +34,18 @@ fn to_editor(s: &mut State) -> Vec<(String, u64, String)> {
 }
 
 fn reply(s: &mut State, id: u64, result: &str) {
-    s.canvases.editor_messages(PROJECT, &[json!({ "id": id, "ok": true, "result": result, "mountSeq": 4 })], 2_000.0);
+    s.session.canvases.editor_messages(PROJECT, &[json!({ "id": id, "ok": true, "result": result, "mountSeq": 4 })], 2_000.0);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
 }
 
 fn fail(s: &mut State, id: u64, code: &str) {
-    s.canvases.editor_messages(PROJECT, &[json!({ "id": id, "ok": false, "error": { "code": code, "message": "x" }, "mountSeq": 4 })], 2_000.0);
+    s.session.canvases.editor_messages(PROJECT, &[json!({ "id": id, "ok": false, "error": { "code": code, "message": "x" }, "mountSeq": 4 })], 2_000.0);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
 }
 
 /// Opens the project's canvas through its whole mount (`open` to `document-loaded`).
 fn open_canvas(s: &mut State) {
-    let c = &mut s.canvases;
+    let c = &mut s.session.canvases;
     c.facts.client_instance_id = "win-1".into();
     c.facts.in_process = true;
     c.open(PROJECT, "/w/alpha/design.figcraft", true, 1_000.0);
@@ -63,25 +63,25 @@ fn open_canvas(s: &mut State) {
 /// The editor's mount after its `event.ready`: describe, read and open the document.
 fn finish_mount(s: &mut State) {
     let describe = to_editor(s).into_iter().find(|(m, ..)| m == "host.describe").expect("describe").1;
-    let c = &mut s.canvases;
+    let c = &mut s.session.canvases;
     c.editor_messages(PROJECT, &[json!({ "id": describe, "ok": true, "result": r#"{"tag":"termul-v0.6.0"}"#, "mountSeq": 4 })], 1_030.0);
     let _ = c.take_effects();
     c.replied(PROJECT, Then::ReadDocument { mount_seq: 4 }, Ok(json!({ "bytes": "UEsDBA==" })), 1_040.0);
     let open = to_editor(s).into_iter().find(|(m, ..)| m == "host.openDocument").expect("openDocument").1;
-    let c = &mut s.canvases;
+    let c = &mut s.session.canvases;
     c.editor_messages(PROJECT, &[json!({ "id": open, "ok": true, "result": r#"{"contentVersion":1}"#, "mountSeq": 4 })], 1_050.0);
     let _ = c.take_effects();
     let loaded = json!({ "dirty": false, "contentVersion": "1", "savedVersion": "1", "saveError": null, "conflict": null });
     c.replied(PROJECT, Then::DocumentLoaded { mount_seq: 4 }, Ok(loaded), 1_060.0);
     let _ = c.take_effects();
-    assert!(matches!(s.canvases.session(PROJECT).map(|x| &x.phase), Some(Phase::Ready { .. })));
+    assert!(matches!(s.session.canvases.session(PROJECT).map(|x| &x.phase), Some(Phase::Ready { .. })));
 }
 
 /// A chat of project `p-a` with an `@` typed in its composer.
 fn chat(canvas: bool) -> (State, Host) {
     let mut s = crate::tests::loaded();
     s.install_new_chat("chat-1", "agent-1");
-    s.composer.launched.insert("chat-1".into(), Launched { project_id: PROJECT.into(), cwd: "/w/alpha".into() });
+    s.session.composer.launched.insert("chat-1".into(), Launched { project_id: PROJECT.into(), cwd: "/w/alpha".into() });
     if canvas {
         open_canvas(&mut s);
     }
@@ -101,7 +101,7 @@ fn pick(s: &mut State, host: &Host, label: &str) {
 }
 
 fn prompts(s: &State) -> Vec<Value> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -200,11 +200,11 @@ fn a_missing_layer_or_a_closed_canvas_is_named_on_the_wire() {
 
 /// Closes the project's canvas: the host's unmount and its reply.
 fn close_canvas(s: &mut State) {
-    s.canvases.unmount(PROJECT, true);
-    let _ = s.canvases.take_effects();
-    s.canvases.replied(PROJECT, Then::Close { mount_seq: 4, discard: true }, Ok(json!({})), 3_000.0);
-    let _ = s.canvases.take_effects();
-    assert!(!s.canvases.is_ready(PROJECT), "the canvas is closed");
+    s.session.canvases.unmount(PROJECT, true);
+    let _ = s.session.canvases.take_effects();
+    s.session.canvases.replied(PROJECT, Then::Close { mount_seq: 4, discard: true }, Ok(json!({})), 3_000.0);
+    let _ = s.session.canvases.take_effects();
+    assert!(!s.session.canvases.is_ready(PROJECT), "the canvas is closed");
 }
 
 fn notice(s: &State, host: &Host) -> Option<String> {
@@ -245,7 +245,7 @@ fn a_listing_whose_lookups_cannot_start_fails() {
     let (mut s, host) = chat(true);
     pick(&mut s, &host, "Canvas");
     let inspect = to_editor(&mut s)[0].1;
-    s.canvases.editor_messages(PROJECT, &[json!({ "id": inspect, "ok": true, "result": DOCUMENT, "mountSeq": 4 })], 2_000.0);
+    s.session.canvases.editor_messages(PROJECT, &[json!({ "id": inspect, "ok": true, "result": DOCUMENT, "mountSeq": 4 })], 2_000.0);
     close_canvas(&mut s);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
     assert_eq!(s.canvas_mention_due(), None, "nothing waits");
@@ -294,7 +294,7 @@ fn retry_reads_the_mentioned_layers_again() {
         "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": format!("tweak {pill}") }], "streaming": false, "timestamp": 1.0
     }))
     .expect("a message");
-    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+    s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
     assert!(s.can_offer_retry("chat-1"));
     s.retry_last_turn("chat-1");
     assert!(prompts(&s).is_empty(), "Retry waits for the layer");
@@ -333,8 +333,8 @@ fn a_stopped_retry_is_dropped_when_the_chat_was_resumed_meanwhile() {
             "id": "turn:t0", "role": "user", "blocks": [{ "type": "text", "text": format!("tweak {pill}") }], "streaming": false, "timestamp": 1.0
         }))
         .expect("a message");
-        s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
-        let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
         session.status = model::acp::types::SessionStatus::Error;
         session.last_error = Some(Some("the agent crashed".into()));
         assert!(s.can_retry_stopped("chat-1"));
@@ -342,11 +342,11 @@ fn a_stopped_retry_is_dropped_when_the_chat_was_resumed_meanwhile() {
         let call = to_editor(&mut s);
         assert_eq!(call.len(), 1, "the Retry reads the layer first");
         if resumed {
-            s.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = model::acp::types::SessionStatus::Active;
+            s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = model::acp::types::SessionStatus::Active;
         }
-        let before = s.sync.sent.len();
+        let before = s.session.sync.sent.len();
         reply(&mut s, call[0].1, r#"{"id":20,"name":"ds4a / Components","type":"SECTION","width":80,"height":400}"#);
-        assert_eq!(s.sync.sent.len() == before, resumed, "a resumed chat is not restarted; a stopped one is ({resumed})");
+        assert_eq!(s.session.sync.sent.len() == before, resumed, "a resumed chat is not restarted; a stopped one is ({resumed})");
     }
 }
 
@@ -370,7 +370,7 @@ fn with_chat_mention(s: &mut State, host: &Host) {
 }
 
 fn transcript_reads(s: &State) -> Vec<u64> {
-    s.sync
+    s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
@@ -438,18 +438,18 @@ fn a_reopened_launcher_does_not_run_the_send_it_left_waiting() {
         s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
         s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
         open_canvas(&mut s);
-        s.composer.picked_read = true;
+        s.session.composer.picked_read = true;
         let host = Host::Launcher(PROJECT.into());
         s.draft_mut(&host).edit.insert("tweak @");
         with_pill(&mut s, &host, &["20"]);
-        s.composer.attach.shown.borrow_mut().push(host.clone());
+        s.session.composer.attach.shown.borrow_mut().push(host.clone());
         s.composer_send(&host);
         let layer = to_editor(&mut s);
         assert_eq!(layer.len(), 1, "the launcher's Send reads the layer first");
         if reopened {
-            s.composer.attach.shown.borrow_mut().clear();
+            s.session.composer.attach.shown.borrow_mut().clear();
             s.drop_unshown_launcher_reads();
-            s.composer.attach.shown.borrow_mut().push(host.clone());
+            s.session.composer.attach.shown.borrow_mut().push(host.clone());
         }
         s.drop_unshown_launcher_reads();
         reply(&mut s, layer[0].1, LAYER);
@@ -466,9 +466,9 @@ fn a_timed_out_read_releases_its_editor_call() {
     with_pill(&mut s, &host, &["20"]);
     s.composer_send(&host);
     assert_eq!(to_editor(&mut s).len(), 1);
-    assert_eq!(s.canvases.local_calls_waiting(), 1);
+    assert_eq!(s.session.canvases.local_calls_waiting(), 1);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms() + 15_001.0);
-    assert_eq!(s.canvases.local_calls_waiting(), 0, "the timed-out call is released");
+    assert_eq!(s.session.canvases.local_calls_waiting(), 0, "the timed-out call is released");
     assert_eq!(prompts(&s).len(), 1, "the send goes with the layer named as unreadable");
 }
 
@@ -481,9 +481,9 @@ fn an_open_canvas_panel_reads_the_editor_again_after_a_reload() {
     let inspect = to_editor(&mut s)[0].1;
     reply(&mut s, inspect, r#"{"currentPage":1,"selection":[],"pages":[{"id":1,"name":"ds4a","children":[{"id":20,"name":"Old","type":"FRAME","width":1,"height":1}]}]}"#);
     assert_eq!(labels(&s, &host), ["Old"]);
-    s.canvases.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 3_000.0);
+    s.session.canvases.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 3_000.0);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
-    assert!(!s.canvases.is_ready(PROJECT), "the editor is reloading");
+    assert!(!s.session.canvases.is_ready(PROJECT), "the editor is reloading");
     finish_mount(&mut s);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
     let again = to_editor(&mut s);
@@ -514,14 +514,14 @@ fn a_launcher_dismissed_and_reopened_in_one_frame_does_not_send() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
-    s.composer.picked_read = true;
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.composer.picked_read = true;
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.open_new_chat(Some(PROJECT), None, "test");
-    assert!(s.workspace.launcher_pane().is_some(), "the launcher is open");
+    assert!(s.session.workspace.launcher_pane().is_some(), "the launcher is open");
     let host = Host::Launcher(PROJECT.into());
     s.draft_mut(&host).edit.insert("tweak @");
     with_pill(&mut s, &host, &["20"]);
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     s.composer_send(&host);
     let layer = to_editor(&mut s);
     assert_eq!(layer.len(), 1, "the launcher's Send reads the layer first");
@@ -549,7 +549,7 @@ fn with_canvas_turn(s: &mut State, id: &str) {
         "id": id, "role": "user", "blocks": [{ "type": "text", "text": format!("tweak {pill}") }], "streaming": false, "timestamp": 1.0
     }))
     .expect("a message");
-    s.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
+    s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message);
 }
 
 /// Retry is bound to the turn it was pressed on: a later turn with the same text is not it,
@@ -575,15 +575,15 @@ fn a_launcher_send_keeps_the_agent_it_was_pressed_with() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
-    s.composer.picked_read = true;
+    s.session.composer.picked_read = true;
     let host = Host::Launcher(PROJECT.into());
     s.draft_mut(&host).edit.insert("tweak @");
     with_pill(&mut s, &host, &["20"]);
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     s.composer_send(&host);
     let layer = to_editor(&mut s);
     assert_eq!(layer.len(), 1);
-    s.composer.picked = Some("another-agent".into());
+    s.session.composer.picked = Some("another-agent".into());
     reply(&mut s, layer[0].1, LAYER);
     assert!(!s.toasts.visible().iter().any(|t| t.title == "No agent to start"), "no launch with the later pick");
 }
@@ -597,7 +597,7 @@ fn a_closed_canvas_panel_is_not_read_again_on_reload() {
     reply(&mut s, inspect, DOCUMENT);
     let _ = to_editor(&mut s);
     s.draft_mut(&host).panel = ui::composer::menu::Panel::Root;
-    s.canvases.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 3_000.0);
+    s.session.canvases.editor_messages(PROJECT, &[json!({ "method": "event.ready", "params": "{}", "mountSeq": 4 })], 3_000.0);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
     finish_mount(&mut s);
     s.drain_canvas_mentions(crate::editor_host::epoch_ms());
@@ -610,9 +610,9 @@ fn a_closed_canvas_panel_is_not_read_again_on_reload() {
 fn a_replaced_listing_releases_its_calls() {
     let (mut s, host) = chat(true);
     pick(&mut s, &host, "Canvas");
-    assert_eq!(s.canvases.local_calls_waiting(), 1, "the first inspect waits");
+    assert_eq!(s.session.canvases.local_calls_waiting(), 1, "the first inspect waits");
     s.read_canvas_listing(&host);
-    assert_eq!(s.canvases.local_calls_waiting(), 1, "only the new inspect waits");
+    assert_eq!(s.session.canvases.local_calls_waiting(), 1, "only the new inspect waits");
 }
 
 /// A new explicit Send while a two-layer read is half answered reads both layers again: the
@@ -627,7 +627,7 @@ fn a_new_send_does_not_reuse_a_half_answered_read() {
     reply(&mut s, calls[0].1, LAYER);
     s.composer_send(&host);
     assert_eq!(to_editor(&mut s).len(), 2, "both layers are read again");
-    assert_eq!(s.canvases.local_calls_waiting(), 2, "the old read's unanswered call is released");
+    assert_eq!(s.session.canvases.local_calls_waiting(), 2, "the old read's unanswered call is released");
 }
 
 /// A live Retry left waiting when the chat stopped is dropped by the stopped Retry that sends
@@ -639,20 +639,20 @@ fn a_stopped_retry_drops_the_live_retry_left_waiting() {
     s.retry_last_turn("chat-1");
     let live = to_editor(&mut s);
     assert_eq!(live.len(), 1);
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
     session.status = model::acp::types::SessionStatus::Error;
     session.last_error = Some(Some("the agent crashed".into()));
     s.retry_stopped("chat-1");
     let stopped = to_editor(&mut s);
     reply(&mut s, stopped[0].1, LAYER);
-    assert_eq!(s.canvases.local_calls_waiting(), 0, "the live Retry's read is dropped with its call");
+    assert_eq!(s.session.canvases.local_calls_waiting(), 0, "the live Retry's read is dropped with its call");
     // The restarted chat is idle again when the live Retry's reply lands.
-    let session = s.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+    let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
     session.status = model::acp::types::SessionStatus::Active;
     session.last_error = None;
-    let sent = s.sync.sent.len();
+    let sent = s.session.sync.sent.len();
     reply(&mut s, live[0].1, LAYER);
-    assert_eq!(s.sync.sent.len(), sent, "the live Retry's late reply sends nothing");
+    assert_eq!(s.session.sync.sent.len(), sent, "the live Retry's late reply sends nothing");
     assert!(to_editor(&mut s).is_empty());
 }
 
@@ -663,15 +663,15 @@ fn launcher_waiting(size: (f32, f32)) -> (rune::Runtime<State>, u64) {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
-    s.composer.picked_read = true;
-    s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.session.composer.picked_read = true;
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
     s.open_new_chat(Some(PROJECT), None, "test");
     let host = Host::Launcher(PROJECT.into());
     s.draft_mut(&host).edit.insert("tweak @");
     with_pill(&mut s, &host, &["20"]);
     let mut rt = crate::tests::runtime_with(s, size);
     rt.frame(0.0);
-    assert!(rt.state.composer.attach.shown.borrow().contains(&host), "the launcher is drawn");
+    assert!(rt.state.session.composer.attach.shown.borrow().contains(&host), "the launcher is drawn");
     rt.state.composer_send(&host);
     let layer = to_editor(&mut rt.state);
     assert_eq!(layer.len(), 1, "the launcher's Send reads the layer first");
@@ -683,7 +683,7 @@ fn reopen_and_answer(rt: &mut rune::Runtime<State>, call: u64) {
         s.open_new_chat(Some(PROJECT), None, "test");
         true
     });
-    assert!(rt.state.workspace.launcher_pane().is_some(), "the launcher is open again");
+    assert!(rt.state.session.workspace.launcher_pane().is_some(), "the launcher is open again");
     reply(&mut rt.state, call, LAYER);
     assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "No agent to start"), "the dismissed launcher's Send does not run");
 }
@@ -696,11 +696,11 @@ fn escape_and_reopen_before_a_poll_drop_the_launchers_send() {
     rt.update_if(|s, tx| {
         let escape = rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() };
         assert!(crate::keys::on_key(s, &escape, tx), "Escape is handled");
-        assert!(s.workspace.launcher_pane().is_none(), "Escape closed the launcher");
+        assert!(s.session.workspace.launcher_pane().is_none(), "Escape closed the launcher");
         s.open_new_chat(Some(PROJECT), None, "test");
         true
     });
-    assert!(rt.state.workspace.launcher_pane().is_some(), "the launcher is open again");
+    assert!(rt.state.session.workspace.launcher_pane().is_some(), "the launcher is open again");
     reply(&mut rt.state, call, LAYER);
     assert!(!rt.state.toasts.visible().iter().any(|t| t.title == "No agent to start"), "the dismissed launcher's Send does not run");
 }
@@ -709,9 +709,9 @@ fn escape_and_reopen_before_a_poll_drop_the_launchers_send() {
 #[test]
 fn the_phone_close_button_drops_the_launchers_send() {
     let (mut rt, call) = launcher_waiting((390.0, 844.0));
-    let pane = rt.state.workspace.tree().active_pane_id.clone();
+    let pane = rt.state.session.workspace.tree().active_pane_id.clone();
     crate::tests::tap(&mut rt, &format!("agent-launcher-close-{pane}"));
-    assert!(rt.state.workspace.launcher_pane().is_none(), "the close button closed the launcher");
+    assert!(rt.state.session.workspace.launcher_pane().is_none(), "the close button closed the launcher");
     reopen_and_answer(&mut rt, call);
 }
 
@@ -724,17 +724,17 @@ fn a_launcher_send_waiting_on_a_transcript_keeps_its_agent() {
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     open_canvas(&mut s);
-    s.composer.picked_read = true;
+    s.session.composer.picked_read = true;
     let host = Host::Launcher(PROJECT.into());
     s.draft_mut(&host).edit.insert("tweak @");
     with_pill(&mut s, &host, &["20"]);
     with_chat_mention(&mut s, &host);
-    s.composer.attach.shown.borrow_mut().push(host.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
     s.composer_send(&host);
     let layer = to_editor(&mut s);
     reply(&mut s, layer[0].1, LAYER);
     let tail = *transcript_reads(&s).first().expect("then the mentioned chat is read");
-    s.composer.picked = Some("another-agent".into());
+    s.session.composer.picked = Some("another-agent".into());
     s.apply(client::ws::Output::Reply { call: tail, result: Ok(Some(transcript())) });
     assert!(to_editor(&mut s).is_empty(), "no canvas read for the later agent");
     assert!(!s.toasts.visible().iter().any(|t| t.title == "No agent to start"), "no launch with the later agent");
@@ -749,7 +749,7 @@ fn a_retry_read_is_bound_to_its_turns_blocks() {
     s.retry_last_turn("chat-1");
     let layer = to_editor(&mut s);
     assert_eq!(layer.len(), 1);
-    let turn = s.chat.acp.messages.get_mut("chat-1").and_then(|m| m.last_mut()).expect("the turn");
+    let turn = s.session.chat.acp.messages.get_mut("chat-1").and_then(|m| m.last_mut()).expect("the turn");
     turn.blocks.push(json!({ "type": "resource_link", "uri": "file:///w/b.txt", "name": "b.txt" }));
     reply(&mut s, layer[0].1, LAYER);
     assert!(prompts(&s).is_empty(), "nothing is sent for the changed turn");

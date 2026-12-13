@@ -32,7 +32,7 @@ fn style_choices(s: &crate::State, host: &Host) -> Vec<(String, bool)> {
 fn set_option(rt: &mut rune::Runtime<crate::State>, host: &Host, option_id: &str, value: &str) -> u64 {
     let act = SelectorAct::SetOption { option_id: option_id.into(), value: value.into() };
     rt.update(|s, tx| s.selector_act(host, act.clone(), tx));
-    rt.state.sync.last_call()
+    rt.state.session.sync.last_call()
 }
 
 fn fail(rt: &mut rune::Runtime<crate::State>, call: u64, code: &str) {
@@ -46,7 +46,7 @@ fn fail(rt: &mut rune::Runtime<crate::State>, call: u64, code: &str) {
 #[test]
 fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is_not() {
     let (mut rt, host) = live_chat_panel_with(&[style()]);
-    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    rt.state.session.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
     let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
     let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
     let reads_of = |s: &crate::State| store_calls(s, WsRequestType::StoreRead, 0).into_iter().filter(|(_, k, _)| *k == key).count();
@@ -67,7 +67,7 @@ fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is
     fail(&mut rt, call, "INVALID_PARAMS");
     assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false)], "the refused value is hidden");
     let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, 0).into_iter().rev().find(|(_, k, _)| *k == key).expect("the record is read first");
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     rt.state.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 2, "value": { "_version": 1, "data": { "mode": ["x"] } } }))) });
     let writes: Vec<_> = store_calls(&rt.state, WsRequestType::StoreWrite, from).into_iter().filter(|(_, k, _)| *k == key).collect();
     assert_eq!(writes.len(), 1);
@@ -77,11 +77,11 @@ fn a_value_the_agent_refuses_is_hidden_and_saved_for_its_agent_but_a_lost_set_is
 #[test]
 fn the_panel_opens_with_the_agents_saved_refusals_and_a_refused_current_value_disabled() {
     let (mut rt, host) = live_chat_panel_with(&[style()]);
-    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    rt.state.session.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
     let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
     let key = rt.state.device_key(&format!("agents/rejected-option-values/{config}"));
     rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(false), tx));
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
     let (read, _, _) = store_calls(&rt.state, WsRequestType::StoreRead, from)
         .into_iter()
@@ -100,7 +100,7 @@ fn tone() -> Value {
 
 /// The chat's agent config and the store key of its saved refusals.
 fn refusals_key(rt: &mut rune::Runtime<crate::State>) -> String {
-    rt.state.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    rt.state.session.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
     let config = rt.state.chat_config_id("chat-1").expect("the chat's agent");
     rt.state.device_key(&format!("agents/rejected-option-values/{config}"))
 }
@@ -126,7 +126,7 @@ fn a_failed_read_before_a_save_writes_nothing_and_the_next_save_keeps_the_stored
     let (mut rt, host) = live_chat_panel_with(&[style(), tone()]);
     let key = refusals_key(&mut rt);
 
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     let call = set_option(&mut rt, &host, "style", "chatty");
     fail(&mut rt, call, "INVALID_PARAMS");
     let read = *reads_since(&rt.state, &key, from).last().expect("the record is read before the save");
@@ -150,14 +150,14 @@ fn a_failed_read_before_a_save_writes_nothing_and_the_next_save_keeps_the_stored
 fn a_save_whose_read_failed_is_tried_again_when_the_panel_opens() {
     let (mut rt, host) = live_chat_panel_with(&[style()]);
     let key = refusals_key(&mut rt);
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     let call = set_option(&mut rt, &host, "style", "chatty");
     fail(&mut rt, call, "INVALID_PARAMS");
     let read = *reads_since(&rt.state, &key, from).last().expect("the record is read before the save");
     fail(&mut rt, read, "timeout");
 
     rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(false), tx));
-    let reopened = rt.state.sync.sent.len();
+    let reopened = rt.state.session.sync.sent.len();
     rt.update(|s, tx| s.selector_act(&host, SelectorAct::Open(true), tx));
     let reads = reads_since(&rt.state, &key, reopened);
     assert_eq!(reads.len(), 2, "the panel's own read and the save's read");
@@ -175,9 +175,9 @@ fn arming_a_switch_with_the_panel_open_reads_the_new_agents_refusals() {
         { "id": "agent-1", "name": "Agent", "command": "agent", "args": [], "env": {} },
         { "id": "agent-2", "name": "Other", "command": "other", "args": [], "env": {} }
     ])));
-    rt.state.chat.acp.agent_options_cache.insert("agent-2".into(), json!({ "configOptions": [style()] }));
+    rt.state.session.chat.acp.agent_options_cache.insert("agent-2".into(), json!({ "configOptions": [style()] }));
     let key = rt.state.device_key("agents/rejected-option-values/agent-2");
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     rt.state.acp_step(Event::ArmAgentSwitch("chat-1".into(), "agent-2".into(), 0));
     assert_eq!(rt.state.selector_ctx(&host).effective(), Some("agent-2"), "the switch is armed");
     assert_eq!(style_choices(&rt.state, &host), [("terse".to_owned(), false), ("chatty".to_owned(), false)]);
@@ -198,9 +198,9 @@ fn arming_a_switch_with_the_panel_open_reads_the_new_agents_refusals() {
 fn a_new_advertised_option_list_reads_the_agents_refusals_again() {
     let (mut rt, _host) = live_chat_panel_with(&[style()]);
     let key = refusals_key(&mut rt);
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
 
-    let options = rt.state.chat.acp.sessions.get_mut("chat-1").expect("the chat").rest.get_mut("configOptions").and_then(Value::as_array_mut).expect("its options");
+    let options = rt.state.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").rest.get_mut("configOptions").and_then(Value::as_array_mut).expect("its options");
     options.push(tone());
 
     poll(&mut rt);
@@ -226,7 +226,7 @@ fn a_save_whose_write_fails_keeps_its_refusals_for_the_next_save() {
     fail(&mut rt, write, "closed");
 
     // The next refusal reads again and keeps the value the failed write carried.
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     let call = set_option(&mut rt, &host, "tone", "warm");
     fail(&mut rt, call, "INVALID_PARAMS");
     let read = *reads_since(&rt.state, &key, from).last().expect("the record is read again");
@@ -251,7 +251,7 @@ fn a_save_whose_write_failed_is_tried_again_when_the_link_reconnects() {
         .expect("the save writes");
     fail(&mut rt, write, "closed");
 
-    let from = rt.state.sync.sent.len();
+    let from = rt.state.session.sync.sent.len();
     rt.update_if(|s, _| {
         s.selector_reconnected();
         true

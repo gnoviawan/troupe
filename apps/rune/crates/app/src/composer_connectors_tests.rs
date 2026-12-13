@@ -14,14 +14,14 @@ fn chat_on_desktop() -> rune::Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
-    s.chat.acp.mcp_servers_loaded = true;
+    s.session.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
+    s.session.chat.acp.mcp_servers_loaded = true;
     s.mcp_ui.revision = Some(1);
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);
@@ -29,7 +29,7 @@ fn chat_on_desktop() -> rune::Runtime<State> {
 }
 
 fn enabled(s: &State, id: &str) -> Option<bool> {
-    let server = s.chat.acp.mcp_servers.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(id))?;
+    let server = s.session.chat.acp.mcp_servers.iter().find(|m| m.get("id").and_then(|v| v.as_str()) == Some(id))?;
     Some(server.get("enabled").and_then(|v| v.as_bool()) != Some(false))
 }
 
@@ -46,7 +46,7 @@ fn the_connectors_button_opens_the_servers_and_a_row_switches_one() {
     // The registry takes one write at a time: the host lands Linear's before GitHub's runs.
     let call = rt
         .state
-        .sync
+        .session.sync
         .sent
         .iter()
         .rev()
@@ -78,16 +78,16 @@ fn manage_opens_the_mcp_settings() {
 fn opening_the_menu_reads_a_registry_not_read_yet() {
     let mut rt = chat_on_desktop();
     rt.update_if(|s, _| {
-        s.chat.acp.mcp_servers.clear();
-        s.chat.acp.mcp_servers_loaded = false;
+        s.session.chat.acp.mcp_servers.clear();
+        s.session.chat.acp.mcp_servers_loaded = false;
         // The connection's own read already failed (or never left): a new ask is allowed.
-        s.chat.acp.mcp_read_pending = false;
+        s.session.chat.acp.mcp_read_pending = false;
         true
     });
     rt.frame(0.1);
-    let before = rt.state.sync.sent.len();
+    let before = rt.state.session.sync.sent.len();
     tap(&mut rt, "composer-chat-chat-1-connectors");
-    let reads = rt.state.sync.sent[before..]
+    let reads = rt.state.session.sync.sent[before..]
         .iter()
         .filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreRead, payload, .. } if payload["key"] == model::settings::mcp::KEY))
         .count();
@@ -99,14 +99,14 @@ fn the_phone_sheet_lists_the_servers_and_a_row_switches_one() {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
-    s.chat.acp.mcp_servers_loaded = true;
+    s.session.chat.acp.mcp_servers = vec![server("gh", "GitHub", true), server("linear", "Linear", false)];
+    s.session.chat.acp.mcp_servers_loaded = true;
     s.mcp_ui.revision = Some(1);
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         s.install_new_chat("chat-1", "agent-1");
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
         true
     });
     rt.frame(0.05);

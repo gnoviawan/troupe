@@ -141,9 +141,9 @@ impl State {
     /// The host's list, else the session index (a launched chat's own row), says `session`
     /// is a quick chat.
     fn is_quick_chat(&self, session: &str) -> bool {
-        self.chats.get(session).is_some_and(model::chats::Chat::is_quick)
+        self.session.chats.get(session).is_some_and(model::chats::Chat::is_quick)
             || self
-                .chat
+                .session.chat
                 .acp
                 .session_index
                 .iter()
@@ -161,7 +161,7 @@ impl State {
     /// Reads the saved draft of every composer on screen once, then writes each change.
     /// Returns when the next write is due.
     pub(crate) fn composer_drafts_tick(&mut self) -> Option<f64> {
-        let shown: Vec<Host> = self.composer.attach.shown.borrow().clone();
+        let shown: Vec<Host> = self.session.composer.attach.shown.borrow().clone();
         let mut mounted_now: std::collections::BTreeSet<Host> = self
             .chats_open_anywhere()
             .into_iter()
@@ -172,9 +172,9 @@ impl State {
                 mounted_now.insert(host.clone());
             }
         }
-        let prev_mounted = std::mem::replace(&mut self.composer.saved.mounted, mounted_now);
+        let prev_mounted = std::mem::replace(&mut self.session.composer.saved.mounted, mounted_now);
         let unmounted: Vec<Host> = prev_mounted
-            .difference(&self.composer.saved.mounted)
+            .difference(&self.session.composer.saved.mounted)
             .cloned()
             .collect();
         for host in &unmounted {
@@ -184,7 +184,7 @@ impl State {
         let now = self.now;
         let mut next: Option<f64> = None;
         for host in shown {
-            match self.composer.saved.by_host.get(&host) {
+            match self.session.composer.saved.by_host.get(&host) {
                 Some(s) if !s.unread => continue,
                 Some(s) if s.retry_at > now => {
                     next = Some(next.map_or(s.retry_at, |n| n.min(s.retry_at)));
@@ -195,12 +195,12 @@ impl State {
             let Some(key) = self.draft_store_key(&host) else { continue };
             self.read_saved_draft(host, key);
         }
-        let hosts: Vec<Host> = self.composer.saved.by_host.keys().cloned().collect();
+        let hosts: Vec<Host> = self.session.composer.saved.by_host.keys().cloned().collect();
         for host in hosts {
-            if self.composer.saved.by_host.get(&host).is_some_and(|s| s.held.is_some()) {
+            if self.session.composer.saved.by_host.get(&host).is_some_and(|s| s.held.is_some()) {
                 // Held text waits for the restart; a restart that ended here gives it back.
                 if !self.restart_locked(&host)
-                    && let Some(text) = self.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take())
+                    && let Some(text) = self.session.composer.saved.by_host.get_mut(&host).and_then(|s| s.held.take())
                 {
                     self.restore_saved_text(&host, &text);
                 }
@@ -208,7 +208,7 @@ impl State {
             }
             // A composer with no draft in memory has nothing to save; never delete for it.
             let Some(text) = self.draft_text(&host) else { continue };
-            let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { continue };
+            let Some(saved) = self.session.composer.saved.by_host.get_mut(&host) else { continue };
             if saved.reading || saved.unread || saved.seeded {
                 continue;
             }
@@ -249,14 +249,14 @@ impl State {
         let reading = key.is_some();
         let mut seq = 0;
         if let Some(key) = &key {
-            self.composer.saved.next_read_seq += 1;
-            seq = self.composer.saved.next_read_seq;
+            self.session.composer.saved.next_read_seq += 1;
+            seq = self.session.composer.saved.next_read_seq;
             let device_key = self.device_key(key);
             self.call(WsRequestType::StoreRead, json!({ "key": device_key }), Pending::ReadDraft(host.clone(), seq));
         }
         // A retried read keeps what the first one learnt: a message Edit's `seeded`, and an
         // edit made before it, so a clear or send in between still counts.
-        let saved = self.composer.saved.by_host.entry(host).or_default();
+        let saved = self.session.composer.saved.by_host.entry(host).or_default();
         saved.key = key;
         saved.reading = reading;
         saved.read_seq = seq;
@@ -266,7 +266,7 @@ impl State {
     /// A draft's write or delete came back. A failure leaves the stored copy unknown, so the
     /// next poll saves the composer's text again (once the link is back, for a dropped one).
     pub(crate) fn saved_draft_written(&mut self, host: Host, result: Result<Option<Value>, WsError>) {
-        let Some(saved) = self.composer.saved.by_host.get_mut(&host) else { return };
+        let Some(saved) = self.session.composer.saved.by_host.get_mut(&host) else { return };
         saved.in_flight = false;
         if let Err(e) = result {
             log::warn!("[composer] saving a draft failed: {}", e.code);
@@ -322,7 +322,7 @@ impl State {
             // The chat's Send already went to its restart: the text is not part of it, and the
             // old chat's draft is cleared once the replacement opens. Hold it for that one.
             log::info!("[composer] held a saved draft read while the chat starts again");
-            if let Some(saved) = self.composer.saved.by_host.get_mut(&host) {
+            if let Some(saved) = self.session.composer.saved.by_host.get_mut(&host) {
                 saved.held = Some(value);
             }
             return;
@@ -359,7 +359,7 @@ impl State {
     /// The user edited `host`'s composer (`composer_changed`): before its saved draft is
     /// read, that edit wins over the stored copy.
     pub(crate) fn composer_draft_edited(&mut self, host: &Host) {
-        if let Some(saved) = self.composer.saved.by_host.get_mut(host).filter(|s| s.reading || s.unread) {
+        if let Some(saved) = self.session.composer.saved.by_host.get_mut(host).filter(|s| s.reading || s.unread) {
             saved.touched = true;
         }
     }
@@ -367,11 +367,11 @@ impl State {
     /// A message Edit seeded `host`: its draft is no longer saved (`seedNonce` set) for the
     /// lifetime of this chat mount.
     pub(crate) fn composer_draft_seeded(&mut self, host: &Host) {
-        let saved = self.composer.saved.by_host.entry(host.clone()).or_default();
+        let saved = self.session.composer.saved.by_host.entry(host.clone()).or_default();
         saved.seeded = true;
         saved.waiting = None;
         if matches!(host, Host::Chat(_)) {
-            self.composer.saved.mounted.insert(host.clone());
+            self.session.composer.saved.mounted.insert(host.clone());
         }
     }
 
@@ -380,7 +380,7 @@ impl State {
     /// again without leaking the edited message into storage.
     pub(crate) fn composer_unmount_seeded(&mut self, host: &Host) {
         if self
-            .composer
+            .session.composer
             .saved
             .by_host
             .get(host)
@@ -392,8 +392,8 @@ impl State {
             );
             self.invalidate_pending_attach_reads(host);
             self.cleanup_draft_attachments(host);
-            self.composer.saved.by_host.remove(host);
-            self.composer.drafts.remove(host);
+            self.session.composer.saved.by_host.remove(host);
+            self.session.composer.drafts.remove(host);
         }
     }
 
@@ -405,7 +405,7 @@ impl State {
             return true;
         }
         let root = self.root_of(host).unwrap_or_default();
-        let listed = self.composer.skills.contains_key(&root) && !self.composer.skills_loading.contains(&root);
+        let listed = self.session.composer.skills.contains_key(&root) && !self.session.composer.skills_loading.contains(&root);
         if listed {
             return true;
         }

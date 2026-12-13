@@ -138,13 +138,13 @@ impl EditorImages {
 impl State {
     /// Starts the reads the previews asked for since the last poll.
     pub(crate) fn pump_editor_images(&mut self) {
-        let Some(store) = self.editor_images.clone() else { return };
+        let Some(store) = self.session.editor_images.clone() else { return };
         store.set_root(self.active_project().and_then(|p| p.path.clone()));
         let wanted = store.take_wanted();
         if wanted.is_empty() {
             return;
         }
-        match &mut self.host {
+        match &mut self.session.host {
             Some(host) => {
                 log::info!("[editor] reading {} preview image(s)", wanted.len());
                 for path in wanted {
@@ -161,14 +161,14 @@ impl State {
 
     /// A file was saved, renamed or deleted: the preview images read it again.
     pub(crate) fn editor_images_forget(&self, path: &str) {
-        if let Some(store) = &self.editor_images {
+        if let Some(store) = &self.session.editor_images {
             store.forget(path);
         }
     }
 
     /// Hands a raw read to the preview images; true when it was theirs.
     pub(crate) fn editor_image_read(&mut self, path: &str, result: &Result<Vec<u8>, (String, String)>) -> bool {
-        let Some(store) = &self.editor_images else { return false };
+        let Some(store) = &self.session.editor_images else { return false };
         if let Err((code, _)) = result
             && store.reading.borrow().contains(path)
         {
