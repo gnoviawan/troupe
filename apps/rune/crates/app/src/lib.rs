@@ -927,6 +927,10 @@ pub(crate) fn reload_for_host(
 fn setup(state: &mut State, wake: Waker) {
     let config = LAUNCH.get().and_then(|l| l.config.clone());
     setup_with_config(state, wake, config);
+    // Every saved computer connects in the background, so the Projects list can show its
+    // projects without switching to it.
+    #[cfg(not(target_arch = "wasm32"))]
+    state.connect_saved_hosts();
 }
 
 fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
@@ -942,6 +946,35 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
+    #[cfg(target_arch = "wasm32")]
+    composer_attach_web::install_drop(wake.clone());
+    if let Some(config) = config {
+        // The web client asks `/health` first: a server in setup mode or one that refuses its
+        // token shows a first-run screen before the link starts.
+        if cfg!(target_arch = "wasm32") {
+            setup_host_caches(state, &wake);
+            state.first_run_start(config, wake);
+            return;
+        }
+        setup_host(state, wake, config);
+    } else {
+        setup_host_caches(state, &wake);
+    }
+}
+
+/// The per-host half of `setup_with_config`: the image and clip caches that wake the
+/// window, then the terminal and `/ws` links. A parked host is set up with this alone,
+/// since the launch hash, push, What's New and back-press hooks belong to the window.
+pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config) {
+    setup_host_caches(state, &wake);
+    state.remember_launch_config(&config);
+    state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
+    let race = state.route_race_config(&config);
+    state.connect(Host::connect_with_race(config, wake, race));
+}
+
+fn setup_host_caches(state: &mut State, wake: &Waker) {
+    state.waker = Some(wake.clone());
     state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
@@ -955,20 +988,6 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.session.editors.svg = Some(std::rc::Rc::new(move |text: &str| svg.raster_svg(text)));
     state.session.editor_images = Some(editor_images);
     state.session.viewers.waker = Some(wake.clone());
-    #[cfg(target_arch = "wasm32")]
-    composer_attach_web::install_drop(wake.clone());
-    if let Some(config) = config {
-        // The web client asks `/health` first: a server in setup mode or one that refuses its
-        // token shows a first-run screen before the link starts.
-        if cfg!(target_arch = "wasm32") {
-            state.first_run_start(config, wake);
-            return;
-        }
-        state.remember_launch_config(&config);
-        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-        let race = state.route_race_config(&config);
-        state.connect(Host::connect_with_race(config, wake, race));
-    }
 }
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {

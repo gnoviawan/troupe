@@ -19,6 +19,10 @@ fn fresh(host_id: &str) -> State {
 }
 
 fn save_host(s: &mut State, id: &str) {
+    save_host_at(s, id, &format!("https://{id}.example"));
+}
+
+fn save_host_at(s: &mut State, id: &str, url: &str) {
     let host = AuthHost {
         id: id.into(),
         display_name: id.into(),
@@ -26,12 +30,16 @@ fn save_host(s: &mut State, id: &str) {
         generation: 1,
     };
     let route = Route {
-        url: format!("https://{id}.example"),
+        url: url.into(),
         kind: RouteKind::Tunnel,
         source: RouteSource::Advertised,
     };
     s.remote_hosts.upsert_host(&host, &[route], NOW).unwrap();
 }
+
+/// A route on the discard port: the link threads start, are refused at once and
+/// end when the test drops the state.
+const REFUSED: &str = "http://127.0.0.1:9";
 
 fn project_ids(s: &State) -> Vec<String> {
     s.session.projects.store.projects.iter().map(|p| p.id.clone()).collect()
@@ -282,4 +290,45 @@ fn a_repository_token_reaches_the_parked_computer_whose_launch_asked_for_it() {
     let (tag, _) = s.troupe_connect.sent[sent_before..].last().expect("ensure-repo request");
     assert_eq!(*tag, ConnectFetch::EnsureRepoLaunch { seq });
     assert!(crate::settings_troupe_connect_api::drain_inbox(&s.troupe_connect.inbox).is_empty());
+}
+
+#[test]
+fn saved_hosts_connect_parked_without_being_shown() {
+    let mut s = shown(LOCAL_HOST_ID);
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    save_host_at(&mut s, "host-b", REFUSED);
+    save_host_at(&mut s, "host-c", REFUSED);
+    let local_projects = project_ids(&s);
+
+    s.connect_saved_hosts();
+
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+    assert_eq!(project_ids(&s), local_projects);
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-b", "host-c"]);
+    let b = &s.fleet.parked["host-b"];
+    assert_eq!(b.host_switcher.active_host_id, "host-b");
+    assert_eq!(b.session.server, REFUSED);
+    assert!(b.session.host.is_some() && b.session.terms.host.is_some(), "both links start");
+    assert_eq!(s.remote_hosts.hosts().len(), 2, "the window keeps the saved hosts");
+    assert!(b.remote_hosts.hosts().is_empty(), "the parked state lent them back");
+}
+
+#[test]
+fn connecting_saved_hosts_skips_archived_shown_and_parked_ones() {
+    let mut s = shown("host-b");
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.host_switcher.now_override = Some(NOW);
+    save_host_at(&mut s, "host-b", REFUSED);
+    save_host_at(&mut s, "host-c", REFUSED);
+    save_host_at(&mut s, "host-d", REFUSED);
+    s.remote_hosts.set_archived("host-d", true, NOW);
+    let mut c = fresh("host-c");
+    c.session.server = "kept".into();
+    s.fleet.parked.insert("host-c".into(), Box::new(c));
+
+    s.connect_saved_hosts();
+
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-c"]);
+    assert_eq!(s.fleet.parked["host-c"].session.server, "kept");
 }

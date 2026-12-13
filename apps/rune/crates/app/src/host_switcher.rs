@@ -411,7 +411,7 @@ impl State {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn config_for_host(&self, host_id: &str) -> Option<client::Config> {
+    pub(crate) fn config_for_host(&self, host_id: &str) -> Option<client::Config> {
         if host_id == LOCAL_HOST_ID {
             return crate::LAUNCH.get().and_then(|launch| launch.config.clone());
         }

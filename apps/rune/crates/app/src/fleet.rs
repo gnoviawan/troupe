@@ -58,6 +58,50 @@ impl State {
         true
     }
 
+    /// Connects every saved computer that is not archived, shown or parked yet,
+    /// parked, so its projects and chats load without it being shown.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn connect_saved_hosts(&mut self) {
+        let ids: Vec<String> = self
+            .remote_hosts
+            .hosts()
+            .into_iter()
+            .filter(|host| !host.archived)
+            .map(|host| host.id)
+            .collect();
+        for id in ids {
+            self.connect_parked(&id);
+        }
+    }
+
+    /// Opens links to `host_id` in a new parked state.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn connect_parked(&mut self, host_id: &str) {
+        if host_id.is_empty()
+            || host_id == self.host_switcher.active_host_id
+            || self.fleet.parked.contains_key(host_id)
+        {
+            return;
+        }
+        let Some(wake) = self.waker.clone() else { return };
+        let Some(config) = self.config_for_host(host_id) else { return };
+        log::info!("[fleet] connect parked host {host_id}");
+        let mut fresh = State::default();
+        fresh.host_switcher.is_desktop = self.host_switcher.is_desktop;
+        fresh.host_switcher.active_host_id = host_id.to_owned();
+        fresh.host_switcher.is_local_supervised = host_id == model::remote_cache::LOCAL_HOST_ID
+            && config.host_local.is_some();
+        fresh.host_switcher.device_auth = config.device.clone();
+        fresh.session.server = config.base_url.clone();
+        fresh.session.device_id = config.device_id.clone();
+        // The window fields are lent while the links start: the route race reads the
+        // saved hosts.
+        self.trade_window(&mut fresh);
+        crate::setup_host(&mut fresh, wake, config);
+        self.trade_window(&mut fresh);
+        self.fleet.parked.insert(host_id.to_owned(), Box::new(fresh));
+    }
+
     /// Disconnects and forgets a parked computer.
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
         if self.fleet.parked.remove(host_id).is_some() {
