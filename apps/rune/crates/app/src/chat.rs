@@ -59,6 +59,9 @@ pub struct ChatUi {
     pub reader: ui::chat::Reader,
     /// Sessions whose payload was asked for (loaded or not).
     pub(crate) requested: BTreeSet<String>,
+    /// The open chat tabs at the last `sync_chats` (`open_chat_tabs`), kept while they walk
+    /// the same.
+    open_tabs: Vec<String>,
     /// Sessions whose payload is in.
     pub loaded: BTreeSet<String>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.
@@ -236,20 +239,29 @@ impl State {
     pub(crate) fn sync_chats(&mut self) {
         if let Some((project, _)) = &self.session.chat.open_when_shown
             && self.session.workspace.project() == Some(project.as_str())
-            && self.session.workspace.record().is_some()
+            && self.session.workspace.ready
             && let Some((_, session)) = self.session.chat.open_when_shown.take()
         {
             self.add_chat_tab(&session);
         }
         self.open_deferred_terminal();
-        let tabs = self.open_chat_tabs();
+        if !self.open_chats_are(false, &self.session.chat.open_tabs) {
+            self.session.chat.open_tabs = self.open_chat_tabs();
+        }
+        let tabs = &self.session.chat.open_tabs;
         // The model remaps a switched chat's tab only when it knows the tab is open.
-        self.session.chat.acp.book.open_chat_tabs = tabs.iter().cloned().collect();
+        let book = &mut self.session.chat.acp.book.open_chat_tabs;
+        if !(tabs.iter().all(|tab| book.contains(tab)) && book.iter().all(|open| tabs.contains(open))) {
+            *book = tabs.iter().cloned().collect();
+        }
         self.forget_closed_restores();
         // A closed chat's cancel-then-switch has no composer left to arm.
+        let tabs = &self.session.chat.open_tabs;
         self.session.chat.pending_arm.retain(|session, _| tabs.contains(session));
         if self.session.host.is_some() {
+            let tabs = std::mem::take(&mut self.session.chat.open_tabs);
             self.restore_shown_chats(&tabs);
+            self.session.chat.open_tabs = tabs;
         }
     }
 

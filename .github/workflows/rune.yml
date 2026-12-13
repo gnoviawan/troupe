@@ -7,7 +7,7 @@ name: Rune
 # scene of the design-system gallery. A wasm job builds hello and the gallery for
 # wasm32-unknown-unknown, and the Troupe shell (troupe-dev natively, troupe-web
 # as a web bundle).
-# check-pin keeps the `rune` dependency and the nine [patch.crates-io] revs in
+# check-pin keeps the `rune` dependency and the five [patch.crates-io] revs in
 # apps/rune/Cargo.toml equal to apps/rune/rune.pin. Linux draws through Mesa's
 # lavapipe Vulkan driver, Windows through WARP and macOS through a virtual
 # Metal adapter — the runners have no GPU.

@@ -23,11 +23,7 @@ winit = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.wini
 sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['sctk-adwaita'] ?? PIN}" }
 parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.parley_engine ?? PIN}" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['wgpu-hal'] ?? PIN}" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_windows ?? PIN}" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_macos ?? PIN}" }
 naga = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.naga ?? PIN}" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_atspi_common ?? PIN}" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.accesskit_unix ?? PIN}" }
 `
 
 const member = (rev) =>
@@ -52,7 +48,7 @@ const fixture = (tomlText, pin, memberToml = null) => {
   return dir
 }
 
-test('passes when the dependency and all nine patch revs equal rune.pin', () => {
+test('passes when the dependency and all five patch revs equal rune.pin', () => {
   assert.deepEqual(check(toml(PIN), PIN), [])
 })
 
@@ -74,8 +70,8 @@ test('fails when the rune dependency rev differs', () => {
 })
 
 test('fails when a patch entry is missing', () => {
-  const errors = check(toml(PIN).replace(/^accesskit_macos = .*$/m, ''), PIN)
-  assert.deepEqual(errors, ['missing [patch.crates-io] entry accesskit_macos'])
+  const errors = check(toml(PIN).replace(/^naga = .*$/m, ''), PIN)
+  assert.deepEqual(errors, ['missing [patch.crates-io] entry naga'])
 })
 
 test('the script exits 0 on a matching tree and 1 on a differing patch rev', () => {

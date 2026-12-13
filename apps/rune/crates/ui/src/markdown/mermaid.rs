@@ -72,6 +72,13 @@ pub fn fullscreen_fit(t: &Tokens, source: &str, viewport: [f32; 2]) -> f32 {
 }
 
 
+/// Redraws when the browser's diagram module, or a diagram it laid out off the main thread,
+/// arrives, so a Mermaid fence swaps its stand-in for the drawing without waiting for another
+/// wake. Does nothing off the web, where diagrams draw in place.
+pub fn wake_on_web_diagrams(wake: rune::Waker) {
+    rune_kit::mermaid::set_web_waker(move || wake());
+}
+
 /// `source` as a static, self-contained SVG document in mermaid's light default style
 /// (`downloadSVG`'s re-render), or None when it is outside the supported subset.
 pub fn diagram_svg(_t: &Tokens, source: &str) -> Option<String> {
