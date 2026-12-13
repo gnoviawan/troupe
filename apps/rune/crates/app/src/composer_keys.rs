@@ -25,7 +25,7 @@ impl State {
     /// A chat runs a turn, or its agent works on its own while the chat is live
     /// (`sessionTurnBusy`): Send turns into Stop and Escape stops it.
     pub(crate) fn chat_busy(&self, session_id: &str) -> bool {
-        self.chat.acp.sessions.get(session_id).is_some_and(|session| session.turn_busy())
+        self.session.chat.acp.sessions.get(session_id).is_some_and(|session| session.turn_busy())
     }
 
     /// The browse holds while the composer still shows its recalled prompt.
@@ -57,7 +57,7 @@ impl State {
     /// view (`WorkspaceMain` renders `QuickChatMain` in place of the panes, unmounting them).
     pub(crate) fn end_unseen_history(&mut self) {
         let drawn = self.drawn_chats();
-        for (host, draft) in self.composer.drafts.iter_mut() {
+        for (host, draft) in self.session.composer.drafts.iter_mut() {
             let Host::Chat(session) = host else { continue };
             if draft.history.nav.index.is_some() && !drawn.contains(session) {
                 log::info!("[composer-prompt-history] browse ended (chat switched)");
@@ -93,7 +93,7 @@ impl State {
         let (nav, entries) = if browsing {
             (draft.history.nav.clone(), draft.history.entries.clone())
         } else {
-            let messages = self.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
+            let messages = self.session.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
             (Nav::default(), prompt_history::entries(messages))
         };
         let Some(step) = prompt_history::step(&nav, &entries, direction, &current) else {
@@ -147,7 +147,7 @@ impl State {
     /// A queued prompt's handle moved it to `to` (a drag or ArrowUp and ArrowDown). A move to
     /// its own place, or past the list, does nothing.
     pub(crate) fn move_queued(&mut self, session_id: &str, id: String, to: usize) {
-        let Some(queue) = self.chat.acp.prompt_queues.get(session_id) else { return };
+        let Some(queue) = self.session.chat.acp.prompt_queues.get(session_id) else { return };
         let from = queue.iter().position(|item| item.get("id").and_then(Value::as_str) == Some(id.as_str()));
         let count = queue.len();
         if from.is_none_or(|from| from == to) || to >= count {

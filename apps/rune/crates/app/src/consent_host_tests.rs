@@ -99,7 +99,7 @@ fn the_corner_copy_waits_again_when_its_chat_leaves_the_screen() {
     assert!(rt.state.consent_armed(Surface::Chat, "host:comu-10"), "the chat's card armed");
     set(&mut rt, |s| {
         s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
-        s.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
+        s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
     });
     arm_poll(&mut rt);
     assert!(!present(&rt, "comu-consent-host:comu-10"), "chat-1 is behind chat-2's tab");
@@ -296,7 +296,7 @@ fn a_ticket_armed_on_the_strip_waits_again_in_the_chat_card() {
     let mut rt = chat();
     // The browser strip showed the ticket long enough to arm: its key is in the last draw set.
     rt.update_if(|s, _| {
-        s.strips.consent_shown.borrow_mut().insert(Surface::Strip.key("host:ticket-1"));
+        s.session.strips.consent_shown.borrow_mut().insert(Surface::Strip.key("host:ticket-1"));
         s.consent_arm_tick(s.now);
         s.now += model::consent_arm::ARM_DELAY;
         s.consent_arm_tick(s.now);
@@ -310,7 +310,7 @@ fn a_ticket_armed_on_the_strip_waits_again_in_the_chat_card() {
             }, 9] }))
             .expect("an event"),
         );
-        s.strips.consent_shown.borrow_mut().insert(Surface::Strip.key("host:ticket-1"));
+        s.session.strips.consent_shown.borrow_mut().insert(Surface::Strip.key("host:ticket-1"));
         true
     });
     assert!(rt.state.consent_armed(Surface::Strip, "host:ticket-1"), "the strip's card armed");
@@ -456,11 +456,11 @@ fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEv
 fn a_resubscribe_restores_a_computer_use_consent_the_history_watermark_hides() {
     let mut rt = chat();
     set(&mut rt, |s| {
-        s.chat.acp.book.history_watermarks.insert("chat-1".into(), 40.0);
+        s.session.chat.acp.book.history_watermarks.insert("chat-1".into(), 40.0);
         let event = json!({ "_onPermissionRequest": [comu_permission("chat-1", "host:comu-replay"), 12] });
         s.acp_step(serde_json::from_value::<Event>(event).expect("an event"));
     });
-    assert!(rt.state.chat.acp.pending_comu_consents.is_empty(), "seq 12 is history: the card is not installed");
+    assert!(rt.state.session.chat.acp.pending_comu_consents.is_empty(), "seq 12 is history: the card is not installed");
     set(&mut rt, |s| {
         s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-replay")]))));
     });
@@ -526,15 +526,15 @@ fn a_consent_whose_answer_is_in_flight_is_not_restored() {
 fn a_resubscribe_restores_a_browser_consent_and_an_agent_approval() {
     let mut rt = chat();
     set(&mut rt, |s| {
-        s.chat.acp.book.history_watermarks.insert("chat-1".into(), 40.0);
+        s.session.chat.acp.book.history_watermarks.insert("chat-1".into(), 40.0);
         s.apply(Output::Subscribed(subscribed(
             "chat-1",
             Some(vec![browser_permission("chat-1", "host:ticket-1"), approval("chat-1", "perm-1")]),
         )));
     });
     assert!(present(&rt, "browser-consent-host:ticket-1"), "the browser consent is back in the chat");
-    assert!(rt.state.chat.acp.pending_permissions.contains_key("perm-1"), "the approval is back");
-    assert!(!rt.state.chat.acp.pending_permissions.contains_key("host:ticket-1"), "the browser ticket is not an approval");
+    assert!(rt.state.session.chat.acp.pending_permissions.contains_key("perm-1"), "the approval is back");
+    assert!(!rt.state.session.chat.acp.pending_permissions.contains_key("host:ticket-1"), "the browser ticket is not an approval");
 }
 
 /// #2500 (1): a rail hover panel floats over the rail without covering the workspace. React

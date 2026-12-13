@@ -219,31 +219,31 @@ impl State {
     /// Each poll: log a lamp change, and ask `/health` when a probe is due.
     pub(crate) fn connection_tick(&mut self) -> (bool, Option<f64>) {
         let now = self.now;
-        let (control, terminal) = self.connection.shown(now);
+        let (control, terminal) = self.session.connection.shown(now);
         let words = summary(control, terminal);
-        let changed = words != self.connection.logged;
+        let changed = words != self.session.connection.logged;
         if changed {
             let level_error = worst(control, terminal) == Channel::Disconnected;
             if level_error {
                 log::error!("[connection] lamp: {words}");
-            } else if !self.connection.logged.is_empty() {
-                log::warn!("[connection] lamp: {} → {words}", self.connection.logged);
+            } else if !self.session.connection.logged.is_empty() {
+                log::warn!("[connection] lamp: {} → {words}", self.session.connection.logged);
             } else {
                 log::info!("[connection] lamp: {words}");
             }
-            self.connection.logged = words;
+            self.session.connection.logged = words;
         }
-        if self.connection.probe_due.is_some_and(|due| now >= due) && !self.connection.probing {
+        if self.session.connection.probe_due.is_some_and(|due| now >= due) && !self.session.connection.probing {
             self.probe_host();
         }
-        (changed, self.connection.next_wake(now))
+        (changed, self.session.connection.next_wake(now))
     }
 
     /// The lamp's press while the host is offline. Starts the link again, which
     /// races saved routes when this device has them. A press does not clear an
     /// in-flight `/health` probe or start a second one.
     pub(crate) fn retry_host_offline(&mut self) {
-        if !self.connection.host_offline(self.now) {
+        if !self.session.connection.host_offline(self.now) {
             return;
         }
         log::info!("[connection] retrying a host that is offline");
@@ -252,12 +252,12 @@ impl State {
 
     /// A replaced link drops the previous probe. The new link arms its own.
     pub(crate) fn reset_host_probe(&mut self) {
-        self.connection.probing = false;
-        self.connection.probe_due = None;
+        self.session.connection.probing = false;
+        self.session.connection.probe_due = None;
     }
 
     fn probe_host(&mut self) {
-        if self.connection.probing {
+        if self.session.connection.probing {
             return;
         }
         let Some(host) = &mut self.session.host else {
@@ -270,29 +270,29 @@ impl State {
     }
 
     pub(crate) fn host_health(&mut self, result: Result<Value, HttpError>) {
-        self.connection.probing = false;
+        self.session.connection.probing = false;
         if result.is_ok() {
             log::info!("[connection] the host answered /health; reconnecting");
-            self.connection.probe_due = None;
+            self.session.connection.probe_due = None;
             self.retry_offline_channels();
             return;
         }
         log::warn!("[connection] the host is still offline");
-        if self.connection.control.raw == Channel::HostOffline
-            || self.connection.terminal.raw == Channel::HostOffline
+        if self.session.connection.control.raw == Channel::HostOffline
+            || self.session.connection.terminal.raw == Channel::HostOffline
         {
-            self.connection.probe_due = Some(self.now + PROBE_S);
+            self.session.connection.probe_due = Some(self.now + PROBE_S);
         }
     }
 
     fn retry_offline_channels(&mut self) {
-        if self.connection.control.raw == Channel::HostOffline
-            && let Some(host) = &mut self.host
+        if self.session.connection.control.raw == Channel::HostOffline
+            && let Some(host) = &mut self.session.host
         {
             host.send(client::ws::Command::RetryHost);
         }
-        if self.connection.terminal.raw == Channel::HostOffline
-            && let Some(host) = &mut self.terms.host
+        if self.session.connection.terminal.raw == Channel::HostOffline
+            && let Some(host) = &mut self.session.terms.host
         {
             host.send(client::terminal::Command::RetryHost);
         }
