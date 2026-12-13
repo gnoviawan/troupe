@@ -12,6 +12,8 @@ pub(crate) struct Fleet {
     /// fields outside `HostSession` (layout, settings, agents, MCP) stay with
     /// the computer they came from.
     pub(crate) parked: std::collections::BTreeMap<String, Box<State>>,
+    /// The computers whose Projects section is folded, by host id.
+    pub(crate) folded: std::collections::BTreeSet<String>,
 }
 
 impl State {
@@ -121,6 +123,22 @@ impl State {
         self.trade_window(&mut fresh);
         fresh.shed_window_copies();
         self.fleet.parked.insert(host_id.to_owned(), Box::new(fresh));
+    }
+
+    /// Folds or unfolds a computer's section in the Projects list.
+    pub(crate) fn toggle_computer_fold(&mut self, host_id: &str) {
+        if !self.fleet.folded.remove(host_id) {
+            self.fleet.folded.insert(host_id.to_owned());
+        }
+    }
+
+    /// Shows the computer `host_id` and opens `project_id` on it: a press on a
+    /// parked computer's project in the Projects list.
+    pub(crate) fn show_project_on(&mut self, host_id: &str, project_id: &str) {
+        self.switch_host(host_id);
+        if self.host_switcher.active_host_id == host_id {
+            self.select_project(project_id);
+        }
     }
 
     /// Disconnects and forgets a parked computer.

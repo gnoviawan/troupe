@@ -261,7 +261,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .child(el().h(10.0))
             .child(shell::section_divider(t))
             .child(el().h(2.0))
-            .child(projects);
+            .child(crate::rail_hosts_view::sections(s, t, projects, true));
     } else {
         body = body.child(el().h(22.0));
         let quick = col()
@@ -291,7 +291,7 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
         body = body
             .child(shell::section_header(t, "Projects", add))
             .child(el().h(2.0))
-            .child(projects)
+            .child(crate::rail_hosts_view::sections(s, t, projects, false))
             .child(el().h(12.0))
             .child(shell::section_header(
                 t,

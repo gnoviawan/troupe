@@ -70,7 +70,7 @@ fn part(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
 }
 
 /// How many named parts the stamp has.
-const PARTS: usize = 18;
+const PARTS: usize = 19;
 
 /// The lists' inputs: the window and theme they draw in, the rail's own state, and every
 /// model value a project row, chat row or status mark reads.
@@ -173,6 +173,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ),
         ("agent_icons", s.agent_icons.revision()),
         ("project_icons", part(|h| project_icons(s, collapsed, h))),
+        ("computers", part(|h| computers(s, h))),
     ]
 }
 
@@ -211,3 +212,27 @@ fn project_icons(s: &State, collapsed: bool, h: &mut DefaultHasher) {
 #[cfg(test)]
 #[path = "rail_stamp_tests.rs"]
 mod tests;
+
+/// The Projects list's computer sections (`rail_hosts_view::sections`): which computer is
+/// shown, each parked computer's name, status, fold and projects, and its icons' readiness.
+fn computers(s: &State, h: &mut DefaultHasher) {
+    if s.fleet.parked.is_empty() {
+        return;
+    }
+    (&s.host_switcher.active_host_id, &s.fleet.folded).hash(h);
+    crate::rail_hosts_view::computer_label(s, &s.host_switcher.active_host_id).hash(h);
+    crate::rail_hosts_view::status_words(&s.session.status).hash(h);
+    for (id, parked) in &s.fleet.parked {
+        (id, crate::rail_hosts_view::computer_label(s, id)).hash(h);
+        crate::rail_hosts_view::status_words(&parked.session.status).hash(h);
+        let store = &parked.session.projects.store;
+        parked.rail.stamps.projects(store).hash(h);
+        let images = parked.session.chat.images.as_ref();
+        for project in store.projects.iter().filter(|p| p.is_archived != Some(true)) {
+            let ready = crate::project_icons::data_uri(project)
+                .and_then(|src| images?.get(src))
+                .map(|image| image.is_ready() && image.error().is_none());
+            (&project.id, ready).hash(h);
+        }
+    }
+}

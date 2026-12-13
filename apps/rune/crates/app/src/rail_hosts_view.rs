@@ -1,0 +1,163 @@
+//! The Projects section grouped by computer: one folding section per computer
+//! the window is connected to, This computer first. The shown computer keeps
+//! its full rows (chats, actions, drag). A parked computer lists its open
+//! projects, and pressing one shows that computer with the project open.
+
+use client::link::Status;
+use model::projects::Project;
+use model::remote_cache::{LOCAL_HOST_ID, LOCAL_HOST_LABEL};
+use rune::{El, col, el, icon, row, text};
+use theme::Tokens;
+use ui::shell;
+use ui::type_::sans;
+
+use crate::State;
+use crate::rail_view::layout;
+
+fn glyph(name: &str) -> &'static rune::Icon {
+    theme::icons::named(name).unwrap_or(&theme::icons::X)
+}
+
+/// The words a computer's header shows after its name; none while it is live.
+pub(crate) fn status_words(status: &Status) -> Option<&'static str> {
+    match status {
+        Status::Live => None,
+        Status::Connecting => Some("connecting"),
+        Status::Reconnecting { .. } => Some("reconnecting"),
+        Status::Halted { .. } | Status::HostOffline | Status::Stopped => Some("offline"),
+    }
+}
+
+/// The name a computer goes by in the rail.
+pub(crate) fn computer_label(s: &State, host_id: &str) -> String {
+    if host_id == LOCAL_HOST_ID {
+        return LOCAL_HOST_LABEL.to_owned();
+    }
+    s.remote_hosts
+        .hosts()
+        .into_iter()
+        .find(|h| h.id == host_id)
+        .map(|h| h.display_name)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| host_id.to_owned())
+}
+
+/// The computers in rail order: This computer, then the rest by name.
+fn computers(s: &State) -> Vec<(String, &State)> {
+    let mut all: Vec<(String, &State)> = std::iter::once((s.host_switcher.active_host_id.clone(), s))
+        .chain(s.fleet.parked.iter().map(|(id, parked)| (id.clone(), &**parked)))
+        .collect();
+    all.sort_by_key(|(id, _)| (id != LOCAL_HOST_ID, computer_label(s, id).to_lowercase()));
+    all
+}
+
+/// Puts the shown computer's rows (`shown_rows`) in its section, between the
+/// other computers' sections. With no other computer the rows come back as they
+/// are, so a window with one computer looks as it did.
+pub(crate) fn sections(s: &State, t: &'static Tokens, shown_rows: El, collapsed: bool) -> El {
+    if s.fleet.parked.is_empty() {
+        return shown_rows;
+    }
+    let mut shown_rows = Some(shown_rows);
+    let mut out = col().w_full().gap(if collapsed { 6.0 } else { 2.0 });
+    for (index, (id, state)) in computers(s).into_iter().enumerate() {
+        let shown = std::ptr::eq(state, s);
+        let folded = s.fleet.folded.contains(&id);
+        let label = computer_label(s, &id);
+        if collapsed {
+            if index > 0 {
+                out = out.child(shell::section_divider(t));
+            }
+        } else {
+            out = out.child(header(t, &id, &label, &state.session.status, folded));
+            if folded {
+                continue;
+            }
+        }
+        if !shown {
+            out = out.child(parked_rows(t, &id, &label, state, collapsed));
+        } else if let Some(rows) = shown_rows.take() {
+            out = out.child(rows);
+        }
+    }
+    out
+}
+
+fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bool) -> El {
+    let c = &t.colors;
+    let words = status_words(status);
+    let fold_id = id.to_owned();
+    let dot = match words {
+        None => el().size(6.0, 6.0).radius(3.0).fill(c.success),
+        Some(_) => el().size(6.0, 6.0).radius(3.0).border(1.0, c.muted_foreground),
+    };
+    let mut header = row()
+        .key(format!("rail-computer-{id}"))
+        .role("button")
+        .label(match words {
+            None => label.to_owned(),
+            Some(words) => format!("{label}, {words}"),
+        })
+        .expanded(!folded)
+        .w_full()
+        .h(28.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover(c.row_hover)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            icon(glyph(if folded { "ChevronRight" } else { "ChevronDown" }), 12.0)
+                .color(c.muted_foreground)
+                .a11y_hidden(),
+        )
+        .child(
+            icon(glyph(if id == LOCAL_HOST_ID { "Monitor" } else { "Server" }), 13.0)
+                .color(c.muted_foreground)
+                .a11y_hidden(),
+        )
+        .child(
+            text(label.to_owned())
+                .font(sans(12.0, 600.0, 16.0))
+                .color(c.secondary_foreground)
+                .single_line(),
+        )
+        .child(row().grow(1.0));
+    if let Some(words) = words {
+        header = header.child(
+            text(words.to_owned())
+                .font(sans(11.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .single_line(),
+        );
+    }
+    let header = header
+        .child(dot.a11y_hidden())
+        .on_press(move |s: &mut State| s.toggle_computer_fold(&fold_id));
+    // The project rows' 8 px inset, so the header's hover lines up with theirs.
+    row().w_full().px(8.0).child(header)
+}
+
+fn parked_rows(t: &'static Tokens, host_id: &str, label: &str, parked: &State, collapsed: bool) -> El {
+    let store = &parked.session.projects.store;
+    let (groups, ungrouped) = layout(&store.projects, &store.groups);
+    let projects = groups.into_iter().flat_map(|(_, members)| members).chain(ungrouped);
+    col()
+        .w_full()
+        .px(if collapsed { 0.0 } else { 8.0 })
+        .gap(1.0)
+        .role("list")
+        .label(format!("Projects on {label}"))
+        .children(projects.map(|project| parked_row(t, host_id, parked, project, collapsed)))
+}
+
+fn parked_row(t: &'static Tokens, host_id: &str, parked: &State, project: &Project, collapsed: bool) -> El {
+    let host = host_id.to_owned();
+    let id = project.id.clone();
+    let lead = crate::project_icons::view(parked, t, project, 16.0);
+    shell::project_row(t, &project.name, lead, false, collapsed, None, None, |_: &mut State| {})
+        .key(format!("computer-{host_id}-project-{}", project.id))
+        .on_press(move |s: &mut State| s.show_project_on(&host, &id))
+}
